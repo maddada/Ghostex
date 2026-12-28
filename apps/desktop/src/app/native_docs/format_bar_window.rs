@@ -90,6 +90,18 @@ impl GhostexGpuiApp {
         .into_any_element()
     }
 
+    /// The app's zoom changed: the same numbers are another place now, for the bar, the note
+    /// composer and the drawer.
+    pub(crate) fn native_docs_forget_window_places(&mut self) {
+        let docs = &mut self.native_docs;
+        docs.format_bar_window.measured.set(None);
+        docs.format_bar_window.frame = docs.format_bar_window.frame.map(|_| Bounds::default());
+        docs.notes_windows.forget_place();
+        if let Some(drawer) = docs.drawer.as_mut() {
+            drawer.forget_place();
+        }
+    }
+
     /// Where the bar's frosted window sits in the main window, when `window` is it.
     pub(crate) fn native_docs_format_bar_window_origin(
         &self,
@@ -213,6 +225,7 @@ fn apply_format_bar_window(app: gpui::Entity<GhostexGpuiApp>, cx: &mut gpui::App
         },
         move |window, cx| {
             window.set_background_corner_radius(px(BAR_RADIUS));
+            crate::app::helpers::glass_behind_menu(window);
             attach_bar_window(window, parent);
             let view = cx.new(|cx| DocsFormatBarView {
                 app: observed.downgrade(),

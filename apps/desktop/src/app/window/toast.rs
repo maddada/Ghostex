@@ -9,7 +9,10 @@ mod card;
 mod placement;
 mod switch_request;
 
-pub(crate) use card::{StandingUndo, standing_toast, standing_toast_room};
+pub(crate) use card::{
+    StandingUndo, TOAST_CARD_HEIGHT, list_behind_toast, standing_toast, standing_toast_corner,
+    standing_toast_room,
+};
 use card::{
     behind_divider, one_line, toast_detail_line, toast_dot, toast_row, toast_surface,
     toast_title_line, toast_word,
@@ -259,6 +262,8 @@ pub(crate) enum GpuiAppToastAction {
     /// (gx_store/create/agent.rs `show_agent_not_installed_notice`): Pick another agent on the
     /// missing-agent notice, and the button of a failed install.
     OpenAgentSettings,
+    /// Settings > Sync, where a computer that follows the main one can go back.
+    OpenSyncSettings { label: &'static str },
     /// Install <Agent> on the "<Agent> isn't installed" notice: installs the agent with the method
     /// Settings > Agents would pick, then starts the chat that was refused in `group_id`
     /// (app/agent_install_notice.rs). The notice's other button, Pick another agent, is
@@ -391,6 +396,7 @@ impl GpuiAppToastAction {
             Self::OpenViewSettings => "Open Settings",
             Self::OpenCanvas => "Open Canvas",
             Self::OpenAgentSettings => "Pick another agent",
+            Self::OpenSyncSettings { label } => label,
             Self::InstallAgent { .. } => "Install",
             Self::OpenUpdateDownloadPage => "Open download page",
             Self::ChatUndo(undo) => undo.label.as_deref().unwrap_or("Undo"),

@@ -48,7 +48,7 @@ pub const BACKFILL_BATCH: usize = 96;
 pub const ROOT_AGENT_PATH: &str = "/root";
 
 /// What the transcript projection remembers between frames.
-/// Agent work Quiet: a card the agent waits on, and the gap after it leaves.
+/// A card the agent waits on, and the gap after it leaves.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum QuietCard {
     #[default]
@@ -58,7 +58,7 @@ pub enum QuietCard {
     /// The card left and nothing has reported since: the newest row it rests on.
     Left(String),
     /// The user stopped the agent: the newest row then, which an unanswered question no longer
-    /// holds open (`working::quiet_holds_turn_open`) until a new row arrives.
+    /// holds open (`working::turn_waits_on_user`) until a new row arrives.
     Stopped(String),
 }
 
@@ -293,7 +293,6 @@ pub struct ProjectionInputs {
     /// [`crate::session::working::quiet_finished_before`], which a new run's lifecycle can move with
     /// no row changing.
     pub quiet_finished_before: Option<i64>,
-    pub summary: bool,
     pub detail_revision: u64,
     pub backfill_revision: u64,
     /// The prompt queue, which is a dependency of the composition memo

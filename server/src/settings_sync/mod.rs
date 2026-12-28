@@ -13,6 +13,7 @@ mod follow_main;
 mod group_view;
 mod http;
 mod lists_bridge;
+mod own_report;
 mod primary;
 mod runner;
 mod sidebar_tags;

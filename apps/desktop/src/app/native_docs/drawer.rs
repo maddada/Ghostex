@@ -30,6 +30,12 @@ pub(crate) struct DocsDrawerHost {
     placed: Bounds<Pixels>,
 }
 
+impl DocsDrawerHost {
+    pub(super) fn forget_place(&mut self) {
+        self.placed = Bounds::default();
+    }
+}
+
 /// The drawer window's root. It borrows the app entity and draws the same files list the docked
 /// layout draws.
 pub(crate) struct DocsDrawerWindow {
@@ -538,10 +544,10 @@ fn show_drawer_window(
         GhostexGpuiDocsDrawerShow(
             native_view,
             parent,
-            f64::from(frame.origin.x.as_f32()),
-            f64::from(frame.origin.y.as_f32()),
-            f64::from(frame.size.width.as_f32()),
-            f64::from(frame.size.height.as_f32()),
+            crate::app::app_zoom::system_points(frame.origin.x.as_f32()),
+            crate::app::app_zoom::system_points(frame.origin.y.as_f32()),
+            crate::app::app_zoom::system_points(frame.size.width.as_f32()),
+            crate::app::app_zoom::system_points(frame.size.height.as_f32()),
             slide_seconds,
         );
     }
@@ -651,7 +657,12 @@ pub(crate) fn round_floating_panel(native_view: *mut std::ffi::c_void) {
     unsafe extern "C" {
         fn GhostexGpuiRoundFloatingPanel(view: *mut std::ffi::c_void, radius: f64);
     }
-    unsafe { GhostexGpuiRoundFloatingPanel(native_view, f64::from(FLOATING_PANEL_CORNER_RADIUS)) };
+    unsafe {
+        GhostexGpuiRoundFloatingPanel(
+            native_view,
+            crate::app::app_zoom::system_points(FLOATING_PANEL_CORNER_RADIUS),
+        )
+    };
 }
 
 #[cfg(not(target_os = "macos"))]

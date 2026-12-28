@@ -265,6 +265,9 @@ impl GhostexGpuiApp {
             GpuiAppToastAction::OpenAgentSettings => {
                 self.open_gpui_settings_tab("agents", None, cx);
             }
+            GpuiAppToastAction::OpenSyncSettings { .. } => {
+                self.open_gpui_settings_tab("sync", None, cx);
+            }
             GpuiAppToastAction::InstallAgent {
                 agent_id,
                 name,

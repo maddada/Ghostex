@@ -43,6 +43,7 @@ mod linux_x11_round_window;
 mod linux_x11_scale;
 mod navigation_history;
 mod notification_feed;
+mod opened_into_view;
 mod plugins_modal;
 mod profiling;
 #[cfg(any(not(target_os = "macos"), test))]
@@ -523,6 +524,8 @@ fn main() {
         // While Display scale is Automatic, follow the desktop's scale live (#1735).
         #[cfg(target_os = "linux")]
         linux_display_scale_watch::start(cx);
+        // Before the first window opens, which is placed in zoomed points.
+        crate::app::interface_scale_zoom::sync_app_zoom(cx);
         gpui_component::init(cx);
         gpui_component::Theme::update(cx, |theme| {
             theme.cursor_blink = gpui_component::input::CursorBlink::default()
@@ -684,6 +687,7 @@ fn main() {
         // surface has focus.
         crate::app::shell_hotkeys::gpui_bind_hotkeys_from_settings(cx);
         gpui_prewarm_ghostex_editor_daemon();
+        crate::app::interface_scale_zoom::answer_zoom_keys_everywhere(cx);
         cx.on_action(|_: &NewGhostexGpuiWindow, cx| {
             // A key press dispatches while its window is mid-update; the new window reads that
             // window's frame and project, so it opens on the next turn.

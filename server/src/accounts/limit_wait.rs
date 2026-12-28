@@ -932,7 +932,7 @@ pub(super) fn announce_blocked_chat(
             subtitle,
             body: reason.to_string(),
             agent_name: notification_agent_icon(session),
-            attention_event_id: None,
+            attention_event_id: Some(crate::notification_feed::blocks::BLOCKS_MARK.to_string()),
         },
     ) else {
         return;

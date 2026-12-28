@@ -428,40 +428,26 @@ async fn read_only_hook_releases_fair_busy_turn_immediately() {
         insert_stand_in_session(&db, project_id, session_id, "{}");
     }
 
-    // Hold a short external lock so a no-op hook (`agent-hook-agent-mismatch`) actually takes
-    // a fair_busy ticket before acquiring BEGIN IMMEDIATE and committing with zero DB writes
-    // (where SQLite skips commit_hook).
-    let (lock_tx, lock_rx) = mpsc::channel();
-    let db_file = paths.state_db_file.clone();
-    let locker = std::thread::spawn(move || {
-        let conn = rusqlite::Connection::open(&db_file).expect("open external conn");
-        conn.execute_batch("BEGIN IMMEDIATE")
-            .expect("begin external lock");
-        let _ = lock_tx.send(());
-        std::thread::sleep(Duration::from_millis(60));
-        conn.execute_batch("COMMIT").expect("release external lock");
-    });
-
-    lock_rx.recv().expect("external lock acquired");
-
-    // Run a read-only no-op hook on a thread that keeps its db connection open briefly after
-    // dispatch returns: if fair_busy was not released on transaction commit, the waiter below
-    // would stall up to HOLDER_GONE (500ms) or connection drop (350ms).
-    let state_ro = Arc::clone(&state);
-    let (ro_tx, ro_rx) = mpsc::channel();
-    let ro_thread = std::thread::spawn(move || {
-        let prev = crate::storage::set_off_worker(true);
-        let db = open_gxserver_database(&state_ro.paths).expect("open db");
-        let repository = DomainRepository::new(&db, &state_ro.metadata.server_id);
+    // Hold the database until the no-op hook (`agent-hook-agent-mismatch`) stands in line, so its
+    // `BEGIN IMMEDIATE` has a ticket when it then commits with zero writes.
+    let (opened_tx, opened_rx) = mpsc::channel();
+    let (locked_tx, locked_rx) = mpsc::channel();
+    let hook_state = Arc::clone(&state);
+    let hook = std::thread::spawn(move || {
+        crate::storage::set_off_worker(true);
+        let db = open_gxserver_database(&hook_state.paths).expect("open db");
+        let repository = DomainRepository::new(&db, &hook_state.metadata.server_id);
         let mut params = Map::new();
         params.insert("projectId".to_string(), json!(project_id));
         params.insert("sessionId".to_string(), json!(session_id));
         params.insert("agentName".to_string(), json!("codex")); // mismatches session's `claude`
         params.insert("eventName".to_string(), json!("Stop"));
+        opened_tx.send(()).expect("say the connection is open");
+        locked_rx.recv().expect("the database is locked");
         let output = crate::agents::dispatch_agent_endpoint(
             &repository,
             &db,
-            &state_ro.paths.home_dir,
+            &hook_state.paths.home_dir,
             "/api/ingestAgentHookEvent",
             &params,
             None,
@@ -471,50 +457,31 @@ async fn read_only_hook_releases_fair_busy_turn_immediately() {
             output.result.get("reason").and_then(Value::as_str),
             Some("agent-hook-agent-mismatch")
         );
-        // Keep `db` alive while the second writer tests fair_busy wakeup latency.
-        let _ = ro_tx.send(());
-        std::thread::sleep(Duration::from_millis(350));
+        // The connection is still open, and closing it ends a ticket too.
+        let held = crate::storage::holds_turn();
         drop(db);
-        crate::storage::set_off_worker(prev);
+        held
     });
 
-    locker.join().expect("locker thread");
-    ro_rx.recv().expect("read-only hook finished");
+    opened_rx.recv().expect("the hook's connection is open");
+    let lock = rusqlite::Connection::open(&paths.state_db_file).expect("open external conn");
+    lock.execute_batch("BEGIN IMMEDIATE")
+        .expect("begin external lock");
+    locked_tx.send(()).expect("tell the hook");
+    // The hook gives up after 5 s at the head of the line, so it is there long before this ends.
+    let give_up = Instant::now() + Duration::from_secs(30);
+    while !crate::storage::took_turn(hook.thread().id()) {
+        assert!(
+            Instant::now() < give_up && !hook.is_finished(),
+            "the hook never stood in line for the locked database"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    lock.execute_batch("COMMIT").expect("release external lock");
 
-    // Trigger a brief busy wait on a second off-worker thread; if the first thread still held its
-    // fair_busy ticket, this thread would sit behind it until HOLDER_GONE (500ms) or drop (350ms).
-    let (lock2_tx, lock2_rx) = mpsc::channel();
-    let db_file2 = paths.state_db_file.clone();
-    let locker2 = std::thread::spawn(move || {
-        let conn = rusqlite::Connection::open(&db_file2).expect("open external conn 2");
-        conn.execute_batch("BEGIN IMMEDIATE")
-            .expect("begin external lock 2");
-        let _ = lock2_tx.send(());
-        std::thread::sleep(Duration::from_millis(20));
-        conn.execute_batch("COMMIT")
-            .expect("release external lock 2");
-    });
-    lock2_rx.recv().expect("external lock 2 acquired");
-
-    let started = Instant::now();
-    let prev = crate::storage::set_off_worker(true);
-    let db2 = open_gxserver_database(&paths).expect("open db2");
-    let tx2 = rusqlite::Transaction::new_unchecked(&db2, rusqlite::TransactionBehavior::Immediate)
-        .expect("tx2 immediate");
-    tx2.commit().expect("tx2 commit");
-    drop(db2);
-    crate::storage::set_off_worker(prev);
-    let elapsed = started.elapsed();
-
-    locker2.join().expect("locker2");
-    ro_thread.join().expect("ro_thread");
-
-    eprintln!(
-        "[hook-ingest-bench] read-only-release-wakeup: elapsed={}ms",
-        elapsed.as_millis()
-    );
     assert!(
-        elapsed < Duration::from_millis(250),
-        "second writer waited {elapsed:?} behind a completed read-only hook transaction"
+        !hook.join().expect("hook thread"),
+        "the read-only hook kept its turn after its transaction ended, so every other writer waits \
+         for it"
     );
 }

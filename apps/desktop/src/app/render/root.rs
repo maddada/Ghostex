@@ -250,6 +250,7 @@ impl Render for GhostexGpuiApp {
             self.native_docs_drop_unseen_notes_windows(cx);
         }
         self.main_window_display_id = window.display(cx).map(|display| display.id());
+        crate::app::app_zoom::set_display_scale(window);
         self.background_page_frame = Some((
             self.background_browser_page_bounds(window),
             window.scale_factor(),
@@ -687,6 +688,12 @@ impl Render for GhostexGpuiApp {
                         this.child(self.render_sidebar_with_column(sidebar_frame, window, cx))
                     })
                     .when(sidebar_frame.animating && !sidebar_in_column, |this| {
+                        // Its rows move while it is pinned (floating_reveal/pin.rs).
+                        if self.floating_sidebar_drawn_docked()
+                            && let Some(host) = &self.native_sidebar.host
+                        {
+                            window.render_view_this_frame(host.entity_id());
+                        }
                         this.child(crate::app::panel_motion::clip_panel_horizontally(
                             sidebar_frame,
                             false,

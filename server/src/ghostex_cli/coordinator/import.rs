@@ -183,6 +183,18 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
             agents::text(row, "title")
         )
     });
+    print_group(
+        &result["scheduledReminders"],
+        "Scheduled reminders",
+        |row| {
+            format!(
+                "{}: {} (due {})",
+                agents::text(row, "tag"),
+                agents::text(row, "message"),
+                agents::text(row, "dueAt")
+            )
+        },
+    );
     print_group(&result["statuses"], "Unread statuses", |row| {
         format!(
             "{}: {}",
@@ -199,6 +211,35 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
             "Sleeping threads left behind ({}): pass --include-sleeping to move them too.",
             sleeping.len()
         );
+    }
+
+    if let Some(skipped) = result.pointer("/receipt/skipped").and_then(Value::as_array) {
+        let extra_skipped: Vec<&Value> = skipped
+            .iter()
+            .filter(|row| !matches!(row["kind"].as_str(), Some("policy" | "thread" | "workItem")))
+            .collect();
+        if !extra_skipped.is_empty() {
+            println!("Skipped ({}):", extra_skipped.len());
+            for row in extra_skipped {
+                println!("  - {}", format_skipped_row(row));
+            }
+        }
+    }
+    if let Some(blocked) = result
+        .pointer("/receipt/blocked")
+        .and_then(Value::as_array)
+        .filter(|arr| !arr.is_empty())
+    {
+        println!("Blocked ({}):", blocked.len());
+        for row in blocked {
+            println!(
+                "  - {} ({}): {} [{}]",
+                agents::text(row, "id"),
+                agents::text(row, "kind"),
+                agents::text(row, "title"),
+                agents::text(row, "reason"),
+            );
+        }
     }
 
     let policy = &result["skippedPolicy"];
@@ -241,5 +282,41 @@ fn print_group(list: &Value, heading: &str, format_row: impl Fn(&Value) -> Strin
     println!("{heading} ({}):", items.len());
     for row in items {
         println!("  - {}", format_row(row));
+    }
+}
+
+fn format_skipped_row(row: &Value) -> String {
+    let id = agents::text(row, "id");
+    let kind = match agents::text(row, "kind") {
+        "scheduledReminder" => "scheduled reminder",
+        "queuedPrompt" => "queued message",
+        "delayedSend" => "delayed send",
+        "agentDelivery" => "pending delivery",
+        other => other,
+    };
+    let title = agents::text(row, "title");
+    let reason = match agents::text(row, "reason") {
+        "requiresOwnerOrUpgrade" => "stays with the old coordinator",
+        other => other,
+    };
+    format!("{id} ({kind}): {title}, {reason}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_skipped_row_uses_plain_words_for_owner_only_reminders() {
+        let row = json!({
+            "id": "rem-2",
+            "kind": "scheduledReminder",
+            "title": "Follow up on 14.4.0 release (due 2026-12-28T06:07:01Z)",
+            "reason": "requiresOwnerOrUpgrade",
+        });
+        assert_eq!(
+            format_skipped_row(&row),
+            "rem-2 (scheduled reminder): Follow up on 14.4.0 release (due 2026-12-28T06:07:01Z), stays with the old coordinator"
+        );
     }
 }

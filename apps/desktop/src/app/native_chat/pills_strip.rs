@@ -62,7 +62,7 @@ fn view_chip_icon(id: &str) -> &'static str {
 }
 
 /// The strip's height (unscaled): a pill's 25px with 5px above and below, and its 1px hairline.
-const STRIP_HEIGHT: f32 = 25.0 + 2.0 * 5.0;
+pub(super) const STRIP_HEIGHT: f32 = 25.0 + 2.0 * 5.0;
 /// The strip's side padding (unscaled), inside the chat box's border: the gap between the box's
 /// edge and its first and last pill. The Inbox bar above the box (work_cards/
 /// `work_dock_header`) keeps its content this far in from its own border too, so its Inbox label

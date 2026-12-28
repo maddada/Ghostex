@@ -463,6 +463,15 @@ impl GxserverEventHub {
             .retain(|client| client.client_id != client_id);
     }
 
+    /// Whether a desktop app is connected now, for code that isn't async (`false` while the list
+    /// is in use: the caller asks again in its next round).
+    pub(crate) fn has_open_app(&self) -> bool {
+        self.inner
+            .renderer_clients
+            .try_lock()
+            .is_ok_and(|clients| clients.iter().any(|client| !client.sender.is_closed()))
+    }
+
     pub async fn has_renderer_client(&self) -> bool {
         self.open_renderer_client().await.is_some()
     }

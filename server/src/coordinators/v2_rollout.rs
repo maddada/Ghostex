@@ -1117,6 +1117,167 @@ pub(crate) fn run_ready_queued_conversions(
     converted
 }
 
+/// Populates `req` with the agent, active model/effort, account, session mode, and launch
+/// settings of `source_session` so a v2 upgrade or role handoff keeps the coordinator's chosen
+/// model instead of falling back to the global default (GitHub #2797).
+pub(super) fn populate_successor_session_create_params(
+    req: &mut Map<String, Value>,
+    project: &Value,
+    source_session: &Value,
+    source_key: &SessionKey,
+) {
+    if let Some(agent_id) = source_session
+        .get("agentId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    {
+        req.insert("agentId".to_string(), json!(agent_id));
+    }
+
+    let runtime = source_session
+        .get("runtimeSettings")
+        .and_then(Value::as_object);
+    let source_launch = source_session
+        .get("launchSettings")
+        .and_then(Value::as_object);
+
+    let read_non_empty = |map: Option<&Map<String, Value>>, key: &str| {
+        map.and_then(|m| m.get(key))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    let non_placeholder = |value: Option<String>| {
+        value.filter(|v| !ghostex_gx_chat_core::menus::catalog::is_placeholder_model_value(v))
+    };
+
+    let family = crate::agents::session_agent_family_id(project, source_session).or_else(|| {
+        source_session
+            .get("agentId")
+            .and_then(Value::as_str)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    });
+    let agent_session_id = source_session
+        .get("agentSessionId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let live_pin = family.as_deref().and_then(|fam| {
+        crate::agent_model_pins::session_choice(&source_key.0, &source_key.1, fam, agent_session_id)
+    });
+    let pin_obj = runtime
+        .and_then(|rt| rt.get(crate::agent_model_pins::SESSION_PIN_KEY))
+        .and_then(Value::as_object);
+    let pin_model = non_placeholder(read_non_empty(pin_obj, "model"));
+    let pin_effort = read_non_empty(pin_obj, "effort");
+    let legacy_model = non_placeholder(read_non_empty(runtime, "agentModel"));
+    let legacy_effort = read_non_empty(runtime, "agentEffort");
+    let source_cmd = read_non_empty(source_launch, "agentCommand")
+        .or_else(|| read_non_empty(runtime, "agentCommand"));
+    let (cmd_model, cmd_effort) = family
+        .as_deref()
+        .zip(source_cmd.as_deref())
+        .map(|(fam, cmd)| crate::acp::spec::extract_safe_model_and_effort_from_command(fam, cmd))
+        .unwrap_or((None, None));
+    let cmd_model = non_placeholder(cmd_model);
+
+    let (chosen_model, chosen_effort) =
+        if let Some(model) = non_placeholder(live_pin.as_ref().map(|p| p.model.clone())) {
+            let effort = live_pin
+                .as_ref()
+                .and_then(|p| p.effort.clone())
+                .filter(|e| !e.trim().is_empty())
+                .or_else(|| {
+                    (pin_model.as_deref() == Some(model.as_str()))
+                        .then(|| pin_effort.clone())
+                        .flatten()
+                });
+            (Some(model), effort)
+        } else if let Some(model) = pin_model {
+            (Some(model), pin_effort.or(legacy_effort).or(cmd_effort))
+        } else if let Some(model) = legacy_model {
+            (Some(model), legacy_effort.or(cmd_effort))
+        } else {
+            (cmd_model, cmd_effort)
+        };
+
+    if let Some(model) = chosen_model {
+        req.insert("agentModel".to_string(), json!(model));
+    }
+    if let Some(effort) = chosen_effort {
+        req.insert("agentEffort".to_string(), json!(effort));
+    }
+
+    if let Some(runtime) = runtime {
+        for key_name in ["account", "agentSessionMode"] {
+            if let Some(val) = runtime.get(key_name) {
+                if !val.is_null() {
+                    req.insert(key_name.to_string(), val.clone());
+                }
+            }
+        }
+        if !req.contains_key("account") {
+            if let Some(account_id) = read_non_empty(Some(runtime), "accountId") {
+                let rt = req
+                    .entry("runtimeSettings".to_string())
+                    .or_insert_with(|| Value::Object(Map::new()));
+                if let Some(rt_obj) = rt.as_object_mut() {
+                    rt_obj.insert("accountId".to_string(), json!(account_id));
+                }
+            }
+        }
+    }
+
+    let mut launch_settings = Map::new();
+    for key_name in ["agentCommand", "icon"] {
+        if let Some(val) =
+            read_non_empty(source_launch, key_name).or_else(|| read_non_empty(runtime, key_name))
+        {
+            launch_settings.insert(key_name.to_string(), json!(val));
+        }
+    }
+    if !launch_settings.is_empty() {
+        req.insert("launchSettings".to_string(), Value::Object(launch_settings));
+    }
+}
+
+/// Builds `create_agent_session_params_for_project` for a successor coordinator, falling back
+/// cleanly if a carried model or effort is no longer accepted by the agent launch validator.
+pub(super) fn create_successor_session_params(
+    db: &Connection,
+    project: &Value,
+    prepared_req: &Map<String, Value>,
+) -> Result<Map<String, Value>, DomainStateError> {
+    match create_agent_session_params_for_project(db, project, prepared_req) {
+        Ok(params) => Ok(params),
+        Err(first_err) => {
+            if prepared_req.contains_key("agentEffort") {
+                let mut without_effort = prepared_req.clone();
+                without_effort.remove("agentEffort");
+                if let Ok(params) =
+                    create_agent_session_params_for_project(db, project, &without_effort)
+                {
+                    return Ok(params);
+                }
+            }
+            if prepared_req.contains_key("agentModel") || prepared_req.contains_key("agentEffort") {
+                let mut without_model = prepared_req.clone();
+                without_model.remove("agentModel");
+                without_model.remove("agentEffort");
+                if let Ok(params) =
+                    create_agent_session_params_for_project(db, project, &without_model)
+                {
+                    return Ok(params);
+                }
+            }
+            Err(first_err)
+        }
+    }
+}
+
 /// Executes a v1 -> v2 coordinator upgrade:
 /// 1. Creates a fresh v2 coordinator (empty goal, memory, and standing instructions), transferring
 ///    the project's main coordinator label if needed.
@@ -1156,36 +1317,7 @@ pub(crate) fn execute_v1_to_v2_conversion(
     let mut req = Map::new();
     req.insert("projectId".to_string(), json!(old_key.0));
     req.insert("title".to_string(), json!(clean_title));
-    if let Some(agent_id) = old_session
-        .get("agentId")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-    {
-        req.insert("agentId".to_string(), json!(agent_id));
-    }
-    if let Some(runtime) = old_session
-        .get("runtimeSettings")
-        .and_then(Value::as_object)
-    {
-        for key_name in ["agentModel", "agentEffort", "account", "agentSessionMode"] {
-            if let Some(val) = runtime.get(key_name) {
-                if !val.is_null() {
-                    req.insert(key_name.to_string(), val.clone());
-                }
-            }
-        }
-        let mut launch_settings = Map::new();
-        for key_name in ["agentCommand", "icon"] {
-            if let Some(val) = runtime.get(key_name).and_then(Value::as_str) {
-                if !val.trim().is_empty() {
-                    launch_settings.insert(key_name.to_string(), json!(val));
-                }
-            }
-        }
-        if !launch_settings.is_empty() {
-            req.insert("launchSettings".to_string(), Value::Object(launch_settings));
-        }
-    }
+    populate_successor_session_create_params(&mut req, &project, &old_session, old_key);
     req.insert(
         "coordinator".to_string(),
         json!({
@@ -1197,7 +1329,7 @@ pub(crate) fn execute_v1_to_v2_conversion(
 
     let mut prepared_req = crate::server::prepare_coordinator_create_params(&req)?;
     crate::no_project::place_home_cwd(&project, &mut prepared_req);
-    let create_params = create_agent_session_params_for_project(db, &project, &prepared_req)?;
+    let create_params = create_successor_session_params(db, &project, &prepared_req)?;
     let created_session = repository.create_session(&create_params, false)?;
     let new_project_id = created_session
         .get("projectId")

@@ -344,6 +344,7 @@ impl NativeChatView {
             .when(line_above, |header| {
                 header.child(dock_group_line(p))
             })
+            .child(self.board.dock_opened.row())
             .on_click(cx.listener(move |this, _, _, cx| {
                 let next_open = this.toggle_optimistic_dock_section(kind.section, core_open, cx);
                 let mut command = serde_json::json!({ "type": "inboxStatuses", "op": if next_open { "unfold" } else { "fold" } });

@@ -988,6 +988,13 @@ impl GhostexGpuiApp {
             authoritative project path, configured command, launch policy,
             and attach metadata.
             */
+            let start = self.gx_store_start_of_agent(
+                &message.project_id,
+                &message.agent_id,
+                message.account_id.as_deref(),
+                message.first_input_draft.as_deref(),
+                draft_move.clone(),
+            );
             let account_id = message.account_id;
             let agent_effort = message.agent_effort;
             let agent_id = message.agent_id;
@@ -1013,6 +1020,8 @@ impl GhostexGpuiApp {
                     .await;
                 let _ = this.update(cx, |this, cx| match result {
                     Ok((key, plan)) => {
+                        // Its text is in the new chat now, wherever the user is.
+                        this.gx_store_finish_draft_move(draft_move, cx);
                         // It runs already, and waits in the sidebar for a user who went elsewhere.
                         if !this.gx_store_created_session_opens(&asked, &key) {
                             if let Some(request_id) = request_id.as_deref() {
@@ -1023,7 +1032,6 @@ impl GhostexGpuiApp {
                             return;
                         }
                         this.gx_store_take_created_session(&key, cx);
-                        this.gx_store_finish_draft_move(draft_move, cx);
                         let requested_pane_id = this.agents_workspace.focused_pane;
                         this.local_workspace_latest_focus_key = Some(key.clone());
                         let cleanup_key = key.clone();
@@ -1060,13 +1068,13 @@ impl GhostexGpuiApp {
                             );
                         }
                     }
-                    Err(message) => {
-                        this.show_agent_launch_failure(message.as_str(), cx);
+                    Err(error) => {
+                        this.gx_store_native_start_failed(start, &error, cx);
                         if let Some(request_id) = request_id.as_deref() {
                             this.dispatch_gpui_first_launch_create_project_session_result(
                                 request_id,
                                 false,
-                                Some(message.as_str()),
+                                Some(error.message.as_str()),
                                 cx,
                             );
                         }
@@ -1103,6 +1111,11 @@ impl GhostexGpuiApp {
             PowerShell process, or route creation back through CEF.
             */
             let project_id = message.project_id;
+            let start = crate::app::gx_store::Start::terminal(
+                ghostex_gx_core::ProjectKey::local(project_id.as_str()),
+                None,
+            )
+            .asked_from(self.gx_store_asked_from());
             let request_id = message.request_id;
             let background = _cx.background_executor().clone();
             let asked = self.gx_store_asked_from();
@@ -1150,18 +1163,13 @@ impl GhostexGpuiApp {
                             );
                         }
                     }
-                    Err(message) => {
-                        this.dispatch_gpui_app_modal_toast(
-                            "warning",
-                            "Terminal unavailable",
-                            message.as_str(),
-                            cx,
-                        );
+                    Err(error) => {
+                        this.gx_store_native_start_failed(start, &error, cx);
                         if let Some(request_id) = request_id.as_deref() {
                             this.dispatch_gpui_first_launch_create_project_session_result(
                                 request_id,
                                 false,
-                                Some(message.as_str()),
+                                Some(error.message.as_str()),
                                 cx,
                             );
                         }
@@ -1280,6 +1288,10 @@ impl GhostexGpuiApp {
         origin: GpuiLocalWorkspaceAttachOrigin,
         cx: &mut gpui::Context<Self>,
     ) {
+        // One that was never made (start_failure_panes.rs).
+        if ghostex_gx_core::is_pending_session_id(&key.session_id) {
+            return;
+        }
         // A restore pass runs on every sidebar snapshot; it does not ask again for a session whose
         // account gxserver refused, while that account is unchanged. A click, fork or wake asks.
         if origin == GpuiLocalWorkspaceAttachOrigin::SurfacedRestore {
@@ -1356,6 +1368,10 @@ impl GhostexGpuiApp {
                     }
                     Ok(_) => {
                         this.local_workspace_attach_refused.remove(&key);
+                        let of = GpuiWorkspaceTerminalSessionKey::Local(key.clone());
+                        if this.terminals_not_attached.remove(&of).is_some() {
+                            cx.notify();
+                        }
                     }
                     Err(_) => {}
                 }
@@ -1483,6 +1499,7 @@ impl GhostexGpuiApp {
                             GpuiLocalWorkspaceAttachOrigin::SurfacedRestore
                                 | GpuiLocalWorkspaceAttachOrigin::BackgroundSelect
                         ) {
+                            this.say_surfaced_terminal_not_attached(&key, &error, cx);
                             return;
                         }
                         this.cancel_sidebar_focus_border_handoff();

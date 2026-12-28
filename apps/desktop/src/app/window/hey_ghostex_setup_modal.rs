@@ -202,8 +202,8 @@ impl GpuiHeyGhostexSetupModalWindow {
             HeyGhostexSetupStep::Ready => (
                 "Hey Ghostex is on",
                 match super::settings_modal::tabs::hey_ghostex_shortcut::label() {
-                    Some(keys) => format!("In any app, say \u{201c}Hey Ghostex\u{201d}, talk, point at what you mean with arrows and boxes, and end with \u{201c}over\u{201d}. To type instead, press {keys}. Click it in Settings to pick other keys."),
-                    None => "In any app, say \u{201c}Hey Ghostex\u{201d}, talk, point at what you mean with arrows and boxes, and end with \u{201c}over\u{201d}.".into(),
+                    Some(keys) => format!("In any app, say \u{201c}Hey Ghostex\u{201d}, talk, press A to point at what you mean with an arrow, and end with \u{201c}over\u{201d} or just stop talking. To type instead, press {keys}. Click it in Settings to pick other keys."),
+                    None => "In any app, say \u{201c}Hey Ghostex\u{201d}, talk, press A to point at what you mean with an arrow, and end with \u{201c}over\u{201d} or just stop talking.".into(),
                 },
             ),
         }

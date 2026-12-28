@@ -135,7 +135,7 @@ async fn listing(state: &Arc<AppState>, computer: &ConnectedComputer) -> Result<
             state,
             Some(&owner),
             "/api/listProjects",
-            json!({ "slim": true }),
+            json!({ "slim": true, "mutes": true }),
             LIST_TIMEOUT,
         ),
     );
@@ -156,15 +156,15 @@ async fn listing(state: &Arc<AppState>, computer: &ConnectedComputer) -> Result<
 ///
 /// CDXC:VoiceMode 2026-11-27 DECISION: User accepted the recommendation to leave which of a connected computer's sessions are threads out of the voice call, so it does not ask that computer: there the call cannot tell threads from sessions and lists and announces them like sessions, approvals included (Help says so).
 fn read_listing(computer: &Computer, rows: &Value, projects: &Value) -> Listing {
-    let projects: Vec<ProjectInfo> = projects
-        .get("projects")
-        .and_then(Value::as_array)
-        .into_iter()
+    let projects: Vec<ProjectInfo> = crate::inbox_list::take_marked_projects(projects.clone())
+        .iter()
         .flatten()
-        .filter_map(sessions::project_info)
-        .map(|mut project| {
+        .filter_map(|marked| {
+            let mut project = sessions::project_info(marked)?;
             project.computer = Some(computer.clone());
-            project
+            // That computer's own answer: an id means another project here.
+            project.muted = marked["muted"] == true;
+            Some(project)
         })
         .collect();
     let now = crate::presentation::now_iso();

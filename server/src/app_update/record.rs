@@ -92,6 +92,20 @@ pub(super) fn write_record(paths: &GxserverPaths, record: &AppUpdateRecord) {
     }
 }
 
+/// How Ghostex's own update ended, in the bell (notification_feed/standing_still.rs).
+pub(super) fn note_in_bell(result: &InstallResult) {
+    use crate::notification_feed::standing_still::{update_failed, update_settled};
+    let Some(state) = crate::collab_shim::sidecar::app_state() else {
+        return;
+    };
+    if result.outcome == "failed" {
+        let message = result.message.as_deref().unwrap_or("The update failed.");
+        update_failed(&state, "app", "Ghostex", message, None);
+    } else {
+        update_settled(&state, "app");
+    }
+}
+
 /// The record with a finished install moved into `last_result`: a gxserver running another version than the one the install started from is the new build answering; the same version after the timeout means the install never landed.
 pub(super) fn read_settled_record(paths: &GxserverPaths) -> AppUpdateRecord {
     let mut record = read_record(paths);
@@ -121,6 +135,7 @@ pub(super) fn read_settled_record(paths: &GxserverPaths) -> AppUpdateRecord {
     };
     if let Some(result) = settled {
         record.pending_install = None;
+        note_in_bell(&result);
         record.last_result = Some(result);
         write_record(paths, &record);
     }

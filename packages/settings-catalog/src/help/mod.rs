@@ -219,6 +219,12 @@ pub const HEY_GHOSTEX_SETTING: &str = "heyGhostexEnabled";
 /// CDXC:HeyGhostex 2026-12-26 DECISION: User (Q3006): "cmd + ctrl + d on mac and ctrl + alt + d on window if possible please but let ppl change it as they like". Cmd+Ctrl is Ctrl+Alt on Windows and Linux.
 pub const HEY_GHOSTEX_SHORTCUT: &str = "cmd+ctrl+d";
 
+/// Hey Ghostex's two waits (apps/desktop/src/app/hey_ghostex/), each with its default in seconds.
+///
+/// CDXC:HeyGhostex 2026-12-28 DECISION: User: "if I stop talking for, let's say not five seconds, let's say seven seconds, okay?" for the end of a message, and "wait for five seconds for this one and send" for the chat that is picked.
+pub const HEY_GHOSTEX_PAUSE: (&str, &str) = ("heyGhostexSendAfterPause", "7");
+pub const HEY_GHOSTEX_PICKED_WAIT: (&str, &str) = ("heyGhostexSendToPicked", "5");
+
 fn agent_denied_key(key: &str) -> bool {
     if key == "analyticsEnabled"
         || key == AGENT_PAGES_OPEN_WITHOUT_ASKING_SETTING

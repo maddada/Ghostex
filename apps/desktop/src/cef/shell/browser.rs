@@ -79,6 +79,9 @@ pub(super) fn creating_with_cpu_frames() -> bool {
 ///
 /// CDXC:FocusRouting 2026-12-16 WHY:
 /// User, on Windows: "opening a live page often closes now". Opening a Live page whose card picture is missing or stale makes a hidden browser in the main window to take that picture (`picture_stale_opened_page`). On Windows CEF creates a windowed browser active, so the main window came forward about 0.3s after the Live page window opened; the page window's click-away rule (`close_app_modal_on_click_in_ghostex`) read that as a click in Ghostex and hid the page (logs: the page hidden 120ms after the main window became the foreground window, with no press). `WS_EX_NOACTIVATE` makes CEF create the browser without activating anything. Only background browsers get it: a page the user clicks into must still activate its window.
+///
+/// CDXC:FocusRouting 2026-12-28 WHY:
+/// A page in Catch up is made this way too. Its window took the keyboard while it was made, so Catch up's own keys (Escape, the arrows) went nowhere until a click. CEF takes the style off again once the window shows, so a click in the page still gives it the keyboard.
 pub fn create_without_activating_window<R>(create: impl FnOnce() -> R) -> R {
     let was = CREATING_WITHOUT_ACTIVATION.with(|flag| flag.replace(true));
     let result = create();
@@ -238,7 +241,7 @@ impl CefBrowser {
             },
             |(bounds, scale_factor)| {
                 let scale = if cfg!(target_os = "macos") {
-                    1.0
+                    crate::app::app_zoom::app_zoom()
                 } else {
                     scale_factor.max(1.0)
                 };
@@ -254,10 +257,11 @@ impl CefBrowser {
         // its size (app/element/page_frame.rs).
         let (view_width, view_height, view_scale) =
             initial_frame.map_or((1, 1, 1.0), |(bounds, scale_factor)| {
+                let (page, scale) = crate::app::app_zoom::page_place(bounds, scale_factor);
                 (
-                    (bounds.size.width.as_f32().round() as i32).max(1),
-                    (bounds.size.height.as_f32().round() as i32).max(1),
-                    scale_factor.max(0.5),
+                    (page.size.width.round() as i32).max(1),
+                    (page.size.height.round() as i32).max(1),
+                    scale.max(0.5),
                 )
             });
         let view = OffscreenView::new(view_width, view_height, view_scale, windowless);
@@ -653,12 +657,19 @@ impl CefBrowser {
             // page lays out at that size and paints at that scale. `screen_origin` places what CEF
             // shows outside the page (its own menus, the input method's window).
             let screen = self.screen_origin.get();
+            let (page, page_scale) = crate::app::app_zoom::page_place(bounds, scale_factor);
             let taken = self.view.place(
                 &self.browser.borrow(),
                 PagePlace {
-                    size: (width.round() as i32, height.round() as i32),
-                    scale: scale_factor,
-                    screen: (screen.0 + x.round() as i32, screen.1 + y.round() as i32),
+                    size: (
+                        page.size.width.round() as i32,
+                        page.size.height.round() as i32,
+                    ),
+                    scale: page_scale,
+                    screen: (
+                        screen.0 + page.origin.x.round() as i32,
+                        screen.1 + page.origin.y.round() as i32,
+                    ),
                     display: self.host_display.get(),
                 },
             );
@@ -735,10 +746,9 @@ impl CefBrowser {
 
     /// Where the window's content starts on screen, in logical pixels (`set_bounds`; windowless).
     pub fn set_screen_origin(&self, origin: gpui::Point<Pixels>) {
-        let origin = (
-            origin.x.as_f32().round() as i32,
-            origin.y.as_f32().round() as i32,
-        );
+        let dips =
+            |length: Pixels| crate::app::app_zoom::system_points(length.as_f32()).round() as i32;
+        let origin = (dips(origin.x), dips(origin.y));
         if self.screen_origin.replace(origin) != origin {
             *self.last_bounds.borrow_mut() = None;
         }

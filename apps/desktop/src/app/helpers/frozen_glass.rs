@@ -228,18 +228,99 @@ fn dim(pixel: &mut [u8; 4]) {
 
 /// The system blur of a card in a window of its own (macOS), held back like the picture. Call it
 /// from the card's render: the blur follows the Menu blur setting while the card is open.
-pub(crate) fn apply_card_blur(window: &gpui::Window, light: bool) {
-    super::apply_frosted_menu_blur(window);
+pub(crate) fn apply_card_blur(window: &gpui::Window) {
+    super::apply_frosted_dialog_blur(window);
+    // Windows rounds a borderless window only when asked.
+    #[cfg(all(target_os = "windows", not(ghostex_web)))]
+    if super::window_glass_active() {
+        window.set_background_corner_radius(px(SYSTEM_CARD_RADIUS));
+    }
+}
+
+/// Holds back the system blur of a dialog's or card's window on macOS: nothing brighter than
+/// `MOST_LIGHT_ON_DARK` behind it in dark mode, nothing darker than `LEAST_LIGHT_ON_LIGHT` in light
+/// mode. Every frosted window takes this or `glass_behind_menu` with its blur, because without it
+/// the window turns light grey in a picture of the window (CDXC:Theming 2026-12-28 in
+/// native/macos/GpuiCardGlass.m).
+pub(crate) fn hold_back_system_blur(window: &gpui::Window) {
+    lay_system_glass(window, false);
+}
+
+/// What a menu's own window has behind its colour on macOS: the theme's blurred artwork, lined up
+/// with the window the menu belongs to, and without an artwork the held back system blur.
+///
+/// CDXC:Theming 2026-12-28 DECISION:
+/// User, of the lists above the chat box coming out light grey in a picture of the window: "What's the best option to fix this always? ... we can even put the image in the background, really blurred, to make it look like it has glass, and use this everywhere in the app to fix this issue always please." Of four ways shown in the real app they picked "Theme artwork, everywhere" (Q3347): every menu, list and popover in a window of its own paints the theme's blurred artwork as the pieces inside the window do (CDXC:Theming 2026-11-29 in floating_glass.rs), and what has no artwork keeps the held back system blur. Dialogs and cards keep the Inbox card's look the user picked for them (CDXC:AppModal 2026-12-26 above).
+pub(crate) fn glass_behind_menu(window: &gpui::Window) {
+    lay_system_glass(window, menu_artwork_ready());
+}
+
+/// Hands the artwork on screen to the menus' native layer when it changed, and says whether they
+/// have one.
+#[cfg(all(target_os = "macos", not(ghostex_web)))]
+fn menu_artwork_ready() -> bool {
+    unsafe extern "C" {
+        fn GhostexGpuiHasMenuArtwork(key: u64) -> bool;
+        fn GhostexGpuiSetMenuArtwork(
+            key: u64,
+            bgra: *const u8,
+            width: usize,
+            height: usize,
+            red: f64,
+            green: f64,
+            blue: f64,
+        );
+    }
+    let Some(artwork) = super::MenuArtwork::on_screen() else {
+        return false;
+    };
+    let key = artwork.key();
+    // SAFETY: called on the main thread, like every caller of the native layer.
+    if unsafe { GhostexGpuiHasMenuArtwork(key) } {
+        return true;
+    }
+    let size = artwork.image.size(0);
+    let (width, height) = (size.width.0 as usize, size.height.0 as usize);
+    let Some(pixels) = artwork
+        .pixels()
+        .filter(|pixels| pixels.len() == width * height * 4)
+    else {
+        return false;
+    };
+    let base = artwork.base;
+    // SAFETY: as above; the pixels outlive the call, which copies them.
+    unsafe {
+        GhostexGpuiSetMenuArtwork(
+            key,
+            pixels.as_ptr(),
+            width,
+            height,
+            f64::from(base.r),
+            f64::from(base.g),
+            f64::from(base.b),
+        );
+        GhostexGpuiHasMenuArtwork(key)
+    }
+}
+
+#[cfg(not(all(target_os = "macos", not(ghostex_web))))]
+fn menu_artwork_ready() -> bool {
+    false
+}
+
+fn lay_system_glass(window: &gpui::Window, artwork: bool) {
     #[cfg(all(target_os = "macos", not(ghostex_web)))]
     if let Ok(view) = super::cef_parent_native_view(window) {
         unsafe extern "C" {
             fn GhostexGpuiHoldBackCardGlass(
                 view: *mut std::ffi::c_void,
                 on: bool,
+                artwork: bool,
                 light: bool,
                 shade: f64,
             );
         }
+        let light = super::chrome_uses_light_appearance();
         let shade = if light {
             LEAST_LIGHT_ON_LIGHT
         } else {
@@ -250,18 +331,14 @@ pub(crate) fn apply_card_blur(window: &gpui::Window, light: bool) {
             GhostexGpuiHoldBackCardGlass(
                 view.cast(),
                 super::window_glass_active(),
+                artwork,
                 light,
                 f64::from(shade),
             );
         }
     }
-    // Windows rounds a borderless window only when asked.
-    #[cfg(all(target_os = "windows", not(ghostex_web)))]
-    if super::window_glass_active() {
-        window.set_background_corner_radius(px(SYSTEM_CARD_RADIUS));
-    }
     #[cfg(not(all(target_os = "macos", not(ghostex_web))))]
-    let _ = light;
+    let _ = (window, artwork);
 }
 
 /// The corners macOS gives the window of a card, which the card rounds itself on Linux, where the

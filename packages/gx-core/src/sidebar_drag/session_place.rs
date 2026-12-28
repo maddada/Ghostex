@@ -11,7 +11,7 @@
 //! SEE-ALSO: packages/gx-core/src/sidebar_drag/session_drop.rs (the caller),
 //! packages/gx-core/src/sidebar_view/placed_chats.rs (what draws the place),
 //! packages/gx-core/src/flow_lanes/ (where it is saved),
-//! apps/desktop/src/app/native_sidebar/drag.rs (the highlight and the line).
+//! apps/desktop/src/app/native_sidebar/drag.rs (the highlight), drop_lines.rs (the line).
 
 use std::collections::HashMap;
 
