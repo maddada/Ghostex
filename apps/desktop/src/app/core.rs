@@ -1090,11 +1090,11 @@ pub struct GhostexGpuiApp {
     pub(crate) titlebar_popup_menu: Option<GpuiTitlebarPopupState>,
     pub(crate) context_menu: Option<crate::app::context_menu::GpuiContextMenu>,
     pub(crate) titlebar_popup_window: Option<WindowHandle<GpuiTitlebarPopupWindow>>,
-    /// A menu dropdown drawn inside the main window instead of `titlebar_popup_window`
-    /// (titlebar/in_window_popup.rs).
     /// The zoom and the bell an open Notifications dropdown was last fitted to
     /// (`fit_open_notifications_dropdown`).
     pub(crate) notifications_dropdown_fitted: Option<(f32, Bounds<Pixels>)>,
+    /// A menu dropdown drawn inside the main window instead of `titlebar_popup_window`
+    /// (titlebar/in_window_popup.rs).
     pub(crate) titlebar_popup_in_window:
         Option<crate::app::titlebar::in_window_popup::InWindowTitlebarPopup>,
     /// Machine targeted by an open Resources popup (`None` = this computer).

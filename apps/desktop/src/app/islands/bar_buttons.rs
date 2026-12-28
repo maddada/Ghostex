@@ -81,8 +81,9 @@ pub(super) struct DrawnBar {
     pub(super) buttons: Rc<RefCell<Vec<BarButton>>>,
     pub(super) strip: TabStrip,
     pub(super) scroll: ScrollHandle,
-    /// The tab the strip was last scrolled to, its place, and the room the tabs had.
-    pub(super) revealed: Option<(TabId, usize, f32)>,
+    /// The tab the strip was last scrolled to, its place, the room the tabs had, and how wide the
+    /// strip was when it was last laid out.
+    pub(super) revealed: Option<(TabId, usize, f32, Pixels)>,
 }
 
 /// A row that waits for its pane to stand still, for what it opens hangs from the pane's bar.

@@ -57,12 +57,13 @@ impl IslandsStage {
             let drawn = bars.entry(tile.id).or_default();
             let shown = tile.tabs.get(tile.active).map(|tab| tab.id);
             let before = drawn.revealed;
-            // Before it was laid out once, it does not know that it scrolls and forgets what to show.
-            let new = room > 0.0 && drawn.scroll.bounds().size.width <= px(0.0);
-            if new {
+            // It scrolls to a tab by the width it had in the frame before, so a new width takes
+            // another frame to show the tab whole, and a strip that was never laid out has none.
+            let laid = drawn.scroll.bounds().size.width;
+            drawn.revealed = shown.map(|id| (id, tile.active, room, laid));
+            if before != drawn.revealed {
                 window.request_animation_frame();
             }
-            drawn.revealed = shown.filter(|_| !new).map(|id| (id, tile.active, room));
             drawn.strip.begin(count);
             // After the mouse closed a tab they stay where they are.
             let held = drawn.strip.held_width().is_some();
