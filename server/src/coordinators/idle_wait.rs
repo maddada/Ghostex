@@ -659,14 +659,12 @@ fn queued_harness_rows(session: &Value, path: &mut super::delivery::ThreadTransc
     let Some(path) = path.file() else {
         return 0;
     };
-    static CACHE: std::sync::OnceLock<
-        std::sync::Mutex<
-            crate::lru_map::LruMap<
-                std::path::PathBuf,
-                (crate::session_chat::TranscriptFileVersion, usize),
-            >,
-        >,
-    > = std::sync::OnceLock::new();
+    type QueuedRowsCache = crate::lru_map::LruMap<
+        std::path::PathBuf,
+        (crate::session_chat::TranscriptFileVersion, usize),
+    >;
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<QueuedRowsCache>> =
+        std::sync::OnceLock::new();
     let cache = CACHE.get_or_init(|| std::sync::Mutex::new(crate::lru_map::LruMap::new(512)));
     let Ok(version) = crate::session_chat::read_transcript_file_version(path) else {
         return 0;

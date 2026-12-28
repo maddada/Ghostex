@@ -252,14 +252,12 @@ pub(crate) fn has_one_hour_cache(repository: &DomainRepository<'_>, session: &Va
 /// cache, 5 minutes when it wrote to the 5-minute one.
 fn claude_last_cache_life_ms(path: &std::path::Path) -> Option<i64> {
     use std::io::{Read, Seek, SeekFrom};
-    static CACHE: std::sync::OnceLock<
-        std::sync::Mutex<
-            crate::lru_map::LruMap<
-                std::path::PathBuf,
-                (crate::session_chat::TranscriptFileVersion, Option<i64>),
-            >,
-        >,
-    > = std::sync::OnceLock::new();
+    type CacheLifeCache = crate::lru_map::LruMap<
+        std::path::PathBuf,
+        (crate::session_chat::TranscriptFileVersion, Option<i64>),
+    >;
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<CacheLifeCache>> =
+        std::sync::OnceLock::new();
     let cache = CACHE.get_or_init(|| std::sync::Mutex::new(crate::lru_map::LruMap::new(512)));
     let version = crate::session_chat::read_transcript_file_version(path).ok()?;
     if let Ok(mut cache) = cache.lock() {

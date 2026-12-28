@@ -225,7 +225,9 @@ pub(crate) fn page_bytes(page: &SessionChatTailPage) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session_chat_tail::read_session_chat_tail_page;
+    use crate::session_chat_tail::{
+        read_session_chat_tail_page, read_session_chat_transcript_tail_file_for_agent,
+    };
     use serde_json::json;
     use std::io::Write;
 
@@ -269,22 +271,29 @@ mod tests {
             write_turn(&mut f, "u1", None, "a1", "td1", "turn one");
             write_turn(&mut f, "u2", Some("a1"), "a2", "td2", "turn two");
         }
-        // Populate live tail cache (limit=2) and a historical page (before_offset=Some(...)).
-        let live1 = read_session_chat_tail_page(SessionChatTranscriptAgent::Claude, &path, 2, None)
-            .unwrap();
-        let SessionChatTailPage::Page { before_offset, .. } = *live1 else {
-            panic!("expected page");
-        };
-        let hist1 = read_session_chat_tail_page(
-            SessionChatTranscriptAgent::Claude,
+        let agent = SessionChatTranscriptAgent::Claude;
+        let initial = read_session_chat_transcript_tail_file_for_agent(
+            agent,
             &path,
             2,
-            Some(before_offset),
+            session_chat_line_decoder(agent),
+            true,
+            None,
+            session_chat_lifecycle_decoder(agent),
         )
         .unwrap();
+        let growth1 = initial.growth.expect("initial TailGrowth");
+        let from1 = initial.consumed_to;
+        let page1 = SessionChatTailPage::Page {
+            codex_stats: None,
+            messages: initial.messages,
+            lifecycle: initial.lifecycle,
+            has_more: initial.has_more,
+            before_offset: initial.before_offset,
+        };
 
-        // Append turn 3 whose prompt hangs off `a2` (past `td2`): `grown_page` must succeed AND
-        // `tail_cache::grow` must preserve the cached historical `Arc` page!
+        // Append turn 3 whose prompt hangs off `a2` (past `td2`): `grown_page` must succeed
+        // incrementally with zero dependency on global cache/rewind state.
         {
             let mut f = std::fs::OpenOptions::new()
                 .append(true)
@@ -292,26 +301,26 @@ mod tests {
                 .unwrap();
             write_turn(&mut f, "u3", Some("a2"), "a3", "td3", "turn three");
         }
-        let live2 = read_session_chat_tail_page(SessionChatTranscriptAgent::Claude, &path, 2, None)
-            .unwrap();
-        let SessionChatTailPage::Page { messages, .. } = &*live2 else {
-            panic!("expected page");
+        let to2 = std::fs::metadata(&path).unwrap().len();
+        let (page2, growth2) = grown_page(agent, &path, &page1, &growth1, 2, from1, to2)
+            .expect("linear append after turn_duration must grow in-place");
+        let SessionChatTailPage::Page { messages, .. } = &page2 else {
+            panic!("expected Page");
         };
         assert_eq!(messages.len(), 2);
-        let hist2 = read_session_chat_tail_page(
-            SessionChatTranscriptAgent::Claude,
-            &path,
-            2,
-            Some(before_offset),
-        )
-        .unwrap();
-        assert!(
-            std::sync::Arc::ptr_eq(&hist1, &hist2),
-            "linear append after turn_duration should grow in-place and preserve historical page"
-        );
+        let grown_texts: Vec<&str> = messages
+            .iter()
+            .filter_map(|m| {
+                m.blocks.iter().find_map(|b| match b {
+                    SessionChatBlock::Text { text } => Some(text.as_str()),
+                    _ => None,
+                })
+            })
+            .collect();
+        assert_eq!(grown_texts, vec!["turn three", "reply turn three"]);
 
         // Now append a real rewind prompt hanging off `a1` (retracting u2/a2/u3/a3):
-        // `grown_page` must bail out so full branch retraction runs and drops u2/u3!
+        // `grown_page` must return `None` so full branch retraction runs and drops u2/u3!
         {
             let mut f = std::fs::OpenOptions::new()
                 .append(true)
@@ -326,9 +335,12 @@ mod tests {
                 "rewound branch",
             );
         }
-        let live3 =
-            read_session_chat_tail_page(SessionChatTranscriptAgent::Claude, &path, 10, None)
-                .unwrap();
+        let to3 = std::fs::metadata(&path).unwrap().len();
+        assert!(
+            grown_page(agent, &path, &page2, &growth2, 2, to2, to3).is_none(),
+            "real rewind must bail out of grown_page"
+        );
+        let live3 = read_session_chat_tail_page(agent, &path, 10, None).unwrap();
         let SessionChatTailPage::Page { messages, .. } = &*live3 else {
             panic!("expected page");
         };

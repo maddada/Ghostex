@@ -429,24 +429,7 @@ fn grow(
             entry.version.identity == version.identity && entry.version.size >= version.size
         });
         if !newer {
-            // `grown_page` proved the append was strictly linear (same inode, matching seam, no
-            // branch retraction, no leaf marker, no queue op, same rewind generation), so cached
-            // historical pages strictly before `from` remain exact for `version`.
-            kept.retain(|existing_key, existing| {
-                if existing_key.path != key.path {
-                    return true;
-                }
-                if existing_key.agent == key.agent
-                    && existing_key.before_offset.is_some_and(|off| off <= from)
-                    && existing.version.identity == version.identity
-                    && existing.version.size == from
-                    && existing.rewinds == rewinds
-                {
-                    existing.version = version.clone();
-                    return true;
-                }
-                false
-            });
+            retain_compatible_historical_entries(&mut kept, key, from, version, rewinds);
             let entry = Kept {
                 version: version.clone(),
                 rewinds,
@@ -464,6 +447,33 @@ fn grow(
         }
     }
     Some(answer)
+}
+
+/// `grown_page` proved the append was strictly linear (same inode, matching seam, no branch
+/// retraction, no leaf marker, no queue op, same rewind generation), so cached historical pages
+/// strictly before `from` remain exact for `version` while stale live/mismatched entries drop.
+fn retain_compatible_historical_entries(
+    kept: &mut HashMap<Key, Kept>,
+    key: &Key,
+    from: u64,
+    version: &TranscriptFileVersion,
+    rewinds: u64,
+) {
+    kept.retain(|existing_key, existing| {
+        if existing_key.path != key.path {
+            return true;
+        }
+        if existing_key.agent == key.agent
+            && existing_key.before_offset.is_some_and(|off| off <= from)
+            && existing.version.identity == version.identity
+            && existing.version.size == from
+            && existing.rewinds == rewinds
+        {
+            existing.version = version.clone();
+            return true;
+        }
+        false
+    });
 }
 
 /// Drops answers past the budgets while ensuring historical (`before_offset: Some(_)`) backward
@@ -683,5 +693,78 @@ mod tests {
         assert_eq!(live_msgs.len(), eof_msgs.len());
         assert!(lifecycle.is_none());
         assert!(codex_stats.is_none());
+    }
+
+    #[test]
+    fn retain_compatible_historical_entries_keeps_exact_historical_pages_and_drops_mismatched() {
+        let path = PathBuf::from("/tmp/linear-growth.jsonl");
+        let agent = std::mem::discriminant(&SessionChatTranscriptAgent::Claude);
+        let v1 = TranscriptFileVersion {
+            identity: "1:42".to_string(),
+            size: 1000,
+            mtime_ms: 10,
+            ctime_ms: 10,
+        };
+        let v2 = TranscriptFileVersion {
+            identity: "1:42".to_string(),
+            size: 1200,
+            mtime_ms: 20,
+            ctime_ms: 20,
+        };
+        let make_kept = |version: TranscriptFileVersion, rewinds: u64| Kept {
+            version,
+            rewinds,
+            omp_sidecar_len: 0,
+            limit: 20,
+            page: std::sync::Arc::new(SessionChatTailPage::NotFound),
+            bytes: 0,
+            growth: None,
+            asked: 20,
+            used: Instant::now(),
+        };
+        let live_key = Key {
+            agent,
+            path: path.clone(),
+            before_offset: None,
+            codex_limit: None,
+        };
+        let hist_ok = Key {
+            agent,
+            path: path.clone(),
+            before_offset: Some(500),
+            codex_limit: None,
+        };
+        let hist_stale_rewinds = Key {
+            agent,
+            path: path.clone(),
+            before_offset: Some(600),
+            codex_limit: None,
+        };
+        let hist_wrong_inode = Key {
+            agent,
+            path: path.clone(),
+            before_offset: Some(700),
+            codex_limit: None,
+        };
+        let mut map = HashMap::new();
+        map.insert(live_key.clone(), make_kept(v1.clone(), 3));
+        map.insert(hist_ok.clone(), make_kept(v1.clone(), 3));
+        map.insert(hist_stale_rewinds.clone(), make_kept(v1.clone(), 2));
+        map.insert(
+            hist_wrong_inode.clone(),
+            make_kept(
+                TranscriptFileVersion {
+                    identity: "1:99".to_string(),
+                    ..v1
+                },
+                3,
+            ),
+        );
+
+        retain_compatible_historical_entries(&mut map, &live_key, 1000, &v2, 3);
+        assert!(!map.contains_key(&live_key));
+        assert_eq!(map.get(&hist_ok).map(|e| &e.version), Some(&v2));
+        assert!(!map.contains_key(&hist_stale_rewinds));
+        assert!(!map.contains_key(&hist_wrong_inode));
     }
 }

@@ -462,14 +462,15 @@ fn follow_rows(
             last_rows.clear();
         }
         // The prompt under a hook row that hangs elsewhere hangs elsewhere too.
-        if row.leaf_marker.is_none() && (!row.start_hook || hangs_on_last) {
-            if !last_rows.contains(&row.id) {
-                if last_rows.len() >= MAX_LAST_ROWS {
-                    // Keep index 0 (the decoded anchor) and drop the oldest trailing metadata id.
-                    last_rows.remove(1);
-                }
-                last_rows.push(row.id);
+        if row.leaf_marker.is_none()
+            && (!row.start_hook || hangs_on_last)
+            && !last_rows.contains(&row.id)
+        {
+            if last_rows.len() >= MAX_LAST_ROWS {
+                // Keep index 0 (the decoded anchor) and drop the oldest trailing metadata id.
+                last_rows.remove(1);
             }
+            last_rows.push(row.id);
         }
     }
     Some(last_rows)
