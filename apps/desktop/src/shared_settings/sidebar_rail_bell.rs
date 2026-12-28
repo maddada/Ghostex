@@ -269,6 +269,27 @@ pub(crate) fn sidebar_rail_all_panes_marker_file() -> std::path::PathBuf {
         .join("sidebar-rail-all-panes-under-flow")
 }
 
+/// Pins Live pages right under Search on `sidebarRailPins` in an existing settings file, once, when
+/// it got its page (`pin_live_pages_on_saved_rail_pins` in packages/settings-catalog/src/lib.rs).
+pub fn migrate_sidebar_rail_live_pages_once() {
+    edit_settings_once(
+        sidebar_rail_live_pages_marker_file(),
+        ghostex_settings_catalog::pin_live_pages_on_saved_rail_pins,
+        (
+            "saved rail pins, livePages pinned",
+            "no saved rail pins without livePages",
+        ),
+        "pin Live pages on the rail",
+    );
+}
+
+/// The marker of [`migrate_sidebar_rail_live_pages_once`].
+pub(crate) fn sidebar_rail_live_pages_marker_file() -> std::path::PathBuf {
+    ghostex_storage_paths()
+        .state_dir
+        .join("sidebar-rail-live-pages-pinned")
+}
+
 /// Pins Media Gen on `sidebarRailPins` in an existing settings file, once.
 pub fn migrate_sidebar_rail_media_gen_once() {
     edit_settings_once(

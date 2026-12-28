@@ -14,6 +14,7 @@ mod found;
 mod hotkeys;
 mod icons;
 mod names;
+mod pages;
 mod preview;
 mod projects;
 mod prompts;
@@ -38,7 +39,7 @@ pub use data::{
     HotkeyPlatformWire, QuickAccessCollection, QuickAccessData, QuickAccessExtension,
     QuickAccessHiddenItems, QuickAccessInboxItem, QuickAccessMachine, QuickAccessOpenTarget,
     QuickAccessRecoveredDraft, QuickAccessRemoteScreen, QuickAccessRunState, QuickAccessSession,
-    QuickAccessStorage, QuickAccessStoreGroup,
+    QuickAccessSpace, QuickAccessStorage, QuickAccessStoreGroup,
 };
 pub use store_groups::quick_access_store_groups;
 pub use text::{FixedClock, HotkeyPlatform, QuickAccessClock};

@@ -33,6 +33,7 @@ pub(crate) mod native_changes;
 pub(crate) mod native_chat;
 pub(crate) mod native_inbox;
 pub(crate) mod native_kanban;
+pub(crate) mod native_live_pages;
 pub(crate) mod native_media_gen;
 pub(crate) mod native_sidebar;
 pub(crate) mod native_storage;
@@ -41,6 +42,7 @@ pub(crate) mod notice_modal_host;
 pub(crate) mod owner_security;
 /// The chat box under a Live page (the desktop's file).
 pub(crate) mod page_change_box;
+pub(crate) mod page_pictures;
 /// The window panels' tween alone (the page has none of the desktop's panels), which the chat's
 /// docked Session details column slides on.
 #[allow(dead_code)]

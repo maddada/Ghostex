@@ -11,6 +11,8 @@ pub(crate) enum QuickAccessTabId {
     RecentSessions,
     RecentProjects,
     Files,
+    /// Live pages.
+    Pages,
     Inbox,
     Commands,
     Settings,
@@ -21,7 +23,9 @@ impl QuickAccessTabId {
     pub(crate) fn modal_kind(self) -> crate::GpuiAppModalKind {
         match self {
             // The kinds without a window kind of their own share the search's.
-            Self::All | Self::Inbox | Self::Settings => crate::GpuiAppModalKind::QuickAccess,
+            Self::All | Self::Pages | Self::Inbox | Self::Settings => {
+                crate::GpuiAppModalKind::QuickAccess
+            }
             Self::Commands => crate::GpuiAppModalKind::CommandPalette,
             Self::RecentProjects => crate::GpuiAppModalKind::RecentProjects,
             Self::RecentSessions => crate::GpuiAppModalKind::PreviousSessions,
@@ -40,6 +44,7 @@ impl QuickAccessTabId {
             Self::RecentSessions => "recentSessions",
             Self::SavedPrompts => "savedPrompts",
             Self::Files => "files",
+            Self::Pages => "pages",
         }
     }
 
@@ -47,6 +52,7 @@ impl QuickAccessTabId {
         [
             Self::All,
             Self::RecentSessions,
+            Self::Pages,
             Self::RecentProjects,
             Self::Files,
             Self::Inbox,
@@ -217,6 +223,9 @@ pub(crate) enum QuickAccessRow {
         /// The message that holds the words, on a second line.
         #[serde(default)]
         chat_match: Option<QuickAccessChatMatch>,
+        /// A Live page, whose small picture stands where the icon does.
+        #[serde(default)]
+        picture: Option<QuickAccessPicture>,
     },
 }
 
@@ -239,6 +248,18 @@ impl QuickAccessRow {
             _ => true,
         }
     }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct QuickAccessPicture {
+    pub(crate) page_id: String,
+    /// Empty for this computer.
+    #[serde(default)]
+    pub(crate) machine_id: String,
+    /// The page has a video on it.
+    #[serde(default)]
+    pub(crate) video: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]

@@ -129,6 +129,9 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     item("allAutomations", "All Automations", "General"),
     // CDXC:Achievements 2026-12-27 DECISION: User: "we need to have achievements in ghostex in the rail unpinned". Never pinned by default; a click opens the page in the work area (apps/desktop/src/app/native_achievements/).
     item("achievements", "Achievements", "General"),
+    // CDXC:LivePages 2026-12-29 DECISION:
+    // User, on a place for all Live pages: "yes put it as an icon in the rail". Pinned and in view, right under Search, by default and on saved pins once (`pin_live_pages_on_saved_rail_pins` in packages/settings-catalog); a new user's rail, whose first icons the user chose themselves, has it behind the arrow. A click opens the page in the work area (apps/desktop/src/app/native_live_pages/).
+    item("livePages", "Live pages", "General"),
     item("commands", "Commands", "General"),
     // CDXC:RemoteMachines 2026-12-14 DECISION:
     // Devices opens Settings › Devices, the one home for computers and phones (Live page option A). Not pinned by default; it keeps the pin, drag and menu behavior of the other buttons so anyone can pin it from ⋯. The key stays `remote` so saved pins keep working. Supersedes the 2026-12-13 Remote rail page.
@@ -213,6 +216,11 @@ pub const EXTENSION_PLACES: &[ExtensionPlace] = &[
         "achievements",
         "badges trophies progress what have i done learn ghostex",
     ),
+    place(
+        "livePages",
+        "livePages",
+        "visual pages html pages answers questions videos pictures starred browse all",
+    ),
     place("gbots", "gbots", "ghostex bots"),
     place("allAutomations", "allAutomations", ""),
     place("bots", "hermes", ""),
@@ -273,6 +281,7 @@ pub const RAIL_DEFAULT_PINS: &[&str] = &[
     RAIL_FLOW_ITEM,
     RAIL_ALL_PANES_ITEM,
     "search",
+    "livePages",
     "gbots",
     "heyGhostex",
     "allAutomations",
@@ -308,7 +317,13 @@ pub const RAIL_KEPT_SETTINGS_KEY: &str = "sidebarRailKept";
 ///
 /// CDXC:Sidebar 2026-12-27 DECISION:
 /// User: "also please remove ghostex ai from sidebar i feel it doesn't need to be pinned in the rail or even ever shown in the rail since in the sidebar anyways / and unpin agents hub in the rail, it should be under the 3 dots". So Ghostex AI is no rail item at all, pinned or in ⋯, for anyone (a saved `mainHub` pin is dropped as the pins are read), and Agents Hub is a row of ⋯ until it is pinned. Agents Hub moves only on a rail nobody has changed: saved pins stay, and so does a saved choice to keep it in view (`rail_layout`). Supersedes both among the icons that stay, in the 2026-12-22 decision above, and the 2026-11-21 decision that showed Main Hub's button while the sidebar had no row for it.
-pub const RAIL_DEFAULT_KEPT: &[&str] = &[RAIL_FLOW_ITEM, RAIL_ALL_PANES_ITEM, "search", "settings"];
+pub const RAIL_DEFAULT_KEPT: &[&str] = &[
+    RAIL_FLOW_ITEM,
+    RAIL_ALL_PANES_ITEM,
+    "search",
+    "livePages",
+    "settings",
+];
 
 /// What stays in view on a rail whose pins the user changed before choosing what stays: the
 /// defaults of 2026-12-22 without Ghostex AI, and as many of the other top icons as they had (Classic,
@@ -317,6 +332,7 @@ const RAIL_KEPT_BESIDE_SAVED_PINS: &[&str] = &[
     RAIL_FLOW_ITEM,
     RAIL_ALL_PANES_ITEM,
     "search",
+    "livePages",
     "agentsHub",
     "settings",
 ];

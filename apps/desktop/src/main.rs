@@ -443,6 +443,8 @@ fn main() {
         shared_settings::sidebar_rail_bell::migrate_sidebar_rail_flow_once();
         // Flow's overview got its button, right under Flow (the same file).
         shared_settings::sidebar_rail_bell::migrate_sidebar_rail_all_panes_once();
+        // Live pages got a page of their own, whose button is right under Search (the same file).
+        shared_settings::sidebar_rail_bell::migrate_sidebar_rail_live_pages_once();
         // A running turn shows as one line with the agent's newest thought
         // (shared_settings/working_line_default.rs).
         shared_settings::working_line_default::show_one_working_line_once();

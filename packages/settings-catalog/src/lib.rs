@@ -703,6 +703,24 @@ pub fn move_all_panes_under_flow_on_saved_rail_pins(
     moved
 }
 
+/// Pins Live pages on the rail's saved pins, right under Search where that is pinned, and keeps it in
+/// view, once, when it got its page (CDXC:LivePages 2026-12-29 on gx-core `RAIL_ITEMS`). Returns
+/// whether it changed anything. The desktop runs this behind its own marker file
+/// (`migrate_sidebar_rail_live_pages_once`), so unpinning or moving it afterwards sticks. A new
+/// user's rail gets the pin only: what stays in view there is the user's own choice (new_rail.rs).
+pub fn pin_live_pages_on_saved_rail_pins(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let kept = new_rail::started_new(settings)
+        .then(|| settings.get("sidebarRailKept").cloned())
+        .flatten();
+    let changed = pin_first_and_keep(settings, "livePages", Some("search"));
+    if let Some(kept) = kept {
+        settings.insert("sidebarRailKept".to_string(), kept);
+    }
+    changed
+}
+
 /// Pins `item` first, or right under `below` where that is pinned.
 fn pin_first_and_keep(
     settings: &mut serde_json::Map<String, serde_json::Value>,

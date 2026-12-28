@@ -2,7 +2,7 @@
 //! and `RAIL_DEFAULT_KEPT` in sidebar_rail.rs) until they change it.
 //!
 //! CDXC:Sidebar 2026-12-27 DECISION:
-//! User, who set it up on the page "The rail for new users": on the rail Search and Devices; behind the arrow Flow, Media Gen, Docs and Usage; in ⋯, in this order, Voice Call, Agents Hub, Theme, Commands, Storage, Dev servers and Resources; everything else off, Classic, Remote screen and Autopilot too. The arrow and ⋯ stay two levels ("keep"). It is only for new users: a rail from before stays as it is. All Automations was off on the page as well; it has no button until it is released, and its place is chosen then. Hey Ghostex came after the page and is where its own decision puts it (CDXC:HeyGhostex 2026-12-27 in apps/desktop/src/app/hey_ghostex/rail.rs): behind the arrow until it is set up. All panes came after it too, first on the rail (CDXC:Islands 2026-12-28 on gx-core `RAIL_ALL_PANES_ITEM`).
+//! User, who set it up on the page "The rail for new users": on the rail Search and Devices; behind the arrow Flow, Media Gen, Docs and Usage; in ⋯, in this order, Voice Call, Agents Hub, Theme, Commands, Storage, Dev servers and Resources; everything else off, Classic, Remote screen and Autopilot too. The arrow and ⋯ stay two levels ("keep"). It is only for new users: a rail from before stays as it is. All Automations was off on the page as well; it has no button until it is released, and its place is chosen then. Hey Ghostex came after the page and is where its own decision puts it (CDXC:HeyGhostex 2026-12-27 in apps/desktop/src/app/hey_ghostex/rail.rs): behind the arrow until it is set up. All panes came after it too, first on the rail (CDXC:Islands 2026-12-28 on gx-core `RAIL_ALL_PANES_ITEM`). Live pages came later still, and is behind the arrow (CDXC:LivePages 2026-12-29 on gx-core `RAIL_ITEMS`).
 //! WHY: it is saved at the first start of an install, where Flow is turned on (`flow::seed_new_install`), rather than read from the defaults, because an install from before that never changed its rail reads the defaults. The items that have a switch of their own (GBots, Claude and the like) are pinned: they are drawn once their switch is on, behind the arrow.
 
 use serde_json::{json, Map, Value};
@@ -22,7 +22,7 @@ pub fn apply(settings: &mut Map<String, Value>) {
         NEW_RAIL_KEY: true,
         "sidebarRailPins": [
             "allPanes", "search", "remote",
-            "flow", "mediaGen", "docs", "usage", "heyGhostex",
+            "flow", "livePages", "mediaGen", "docs", "usage", "heyGhostex",
             "gbots", "remoteScreen", "hermes", "autopilot", "claude", "grok", "codexWeb",
             "hermesWeb", "freefall", "settings",
         ],
