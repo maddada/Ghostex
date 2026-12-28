@@ -10,6 +10,7 @@ use super::super::super::palette::SettingsPalette;
 use super::CloudBoxesTab;
 use super::cloud_spend::{CAP_KEY, usd, whole};
 use super::rows::{plain_title, row_info};
+use crate::app::window::hsla;
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
     IntoElement, ParentElement as _, Styled as _, Window, div, px,
