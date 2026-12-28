@@ -11,6 +11,7 @@ path = "../src/lib.rs"
 [dependencies]
 anyhow = { workspace = true }
 aes-gcm = { workspace = true }
+async-recursion = { workspace = true }
 axum = { workspace = true }
 base64 = { workspace = true }
 bytes = { workspace = true }
@@ -26,6 +27,7 @@ ghostex-spaceo-heal = { workspace = true }
 ghostex-hey-ghostex = { workspace = true }
 ghostex-gx-protocol = { workspace = true }
 ghostex-i18n = { workspace = true }
+ghostex-first-use = { workspace = true }
 ghostex-gx-cloud = { workspace = true }
 ghostex-docs = { workspace = true }
 ghostex-find = { workspace = true }
@@ -88,7 +90,6 @@ zbus = { workspace = true }
 rustix = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-ghostex-video-convert = { workspace = true }
 core-foundation = { workspace = true }
 core-foundation-sys = { workspace = true }
 

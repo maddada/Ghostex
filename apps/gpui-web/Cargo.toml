@@ -31,7 +31,7 @@ url = "2"
 uuid = { version = "1", features = ["v4", "js"] }
 ghostex-paths = { path = "../../packages/paths" }
 # The Space editor rasterizes a picked SVG logo (space_editor_logo.rs); the version gpui already locks, without the desktop's system-font features a page cannot use.
-resvg = { version = "0.45", default-features = false }
+resvg = { version = "0.50.0", default-features = false }
 base64 = "0.23"
 chrono = { version = "0.4.45", default-features = false, features = ["std", "clock", "wasmbind"] }
 icu_normalizer = "2"

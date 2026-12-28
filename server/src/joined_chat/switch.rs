@@ -847,6 +847,7 @@ pub(crate) async fn stop_turn(state: &Arc<AppState>, project_id: &str, session_i
     }
 }
 
+#[crate::one_copy]
 async fn switch(
     state: &Arc<AppState>,
     params: Map<String, Value>,

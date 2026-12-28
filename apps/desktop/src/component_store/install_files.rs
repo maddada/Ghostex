@@ -1,26 +1,22 @@
 use std::{
-    fs,
-    fs::File,
-    io,
+    fs, io,
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
-
-use flate2::read::GzDecoder;
 
 use super::*;
 #[cfg(target_os = "macos")]
 use std::process::Command;
 
-pub(crate) fn unpack_tar_gz(archive_path: &Path, destination: &Path) -> Result<(), String> {
-    let file = File::open(archive_path).map_err(|error| {
+/// Unpacks a verified component, `.tar.gz` or `.tar.xz`.
+pub(crate) fn unpack_component(archive_path: &Path, destination: &Path) -> Result<(), String> {
+    let stream = ghostex_first_use::packing::tar_stream(archive_path).map_err(|error| {
         format!(
             "Could not open verified component archive {}: {error}",
             archive_path.display()
         )
     })?;
-    let decoder = GzDecoder::new(file);
-    let mut archive = tar::Archive::new(decoder);
+    let mut archive = tar::Archive::new(stream);
     archive.unpack(destination).map_err(|error| {
         format!(
             "Could not unpack verified component archive {}: {error}",

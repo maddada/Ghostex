@@ -151,9 +151,22 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
         }
         _ => Vec::new(),
     };
-    effects.extend(sync(state));
-    crate::questions::press_guard::settle(state, context);
-    crate::questions::unreachable_retry::stamp_answer_send(state, context, &mut effects);
+    let reads = settle_cards(state, context, &mut effects);
+    effects.extend(reads);
     effects.extend(crate::questions::unreachable_retry::settle(state, context));
     effects
+}
+
+/// The cards after whatever this event did: in line with the session, with the press guard and the
+/// resend of the answer in `effects` following them. Returns what the cards still have to read (a
+/// saved draft, an answer recorded on the page).
+pub(super) fn settle_cards(
+    state: &mut ChatState,
+    context: &ChatContext,
+    effects: &mut Vec<Effect>,
+) -> Vec<Effect> {
+    let reads = sync(state);
+    crate::questions::press_guard::settle(state, context);
+    crate::questions::unreachable_retry::stamp_answer_send(state, context, effects);
+    reads
 }

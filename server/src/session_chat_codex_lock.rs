@@ -188,6 +188,7 @@ impl Drop for RecoveryGuard {
     }
 }
 
+#[crate::one_copy]
 pub(crate) async fn recover(
     state: &AppState,
     params: &Map<String, Value>,

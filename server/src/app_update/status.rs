@@ -17,6 +17,7 @@ pub(super) enum AppAnswer {
     Refused(String),
 }
 
+#[crate::one_copy]
 pub(super) async fn ask_app(state: &AppState, op: &str) -> AppAnswer {
     let mut payload = Map::new();
     payload.insert("op".to_string(), json!(op));
