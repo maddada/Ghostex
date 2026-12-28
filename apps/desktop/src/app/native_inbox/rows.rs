@@ -25,9 +25,9 @@ use super::page::{InboxPage, ListedRow, session_of};
 use super::parts::{
     COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, icon_button, small_button,
 };
-use crate::app::gx_store::done_words;
+use crate::app::gx_store::{InboxWrite, done_words};
 use crate::app::native_chat::fonts::label_width;
-use crate::app::native_chat::{DISMISS_ICON, QUEUE_ICON, rest_word};
+use crate::app::native_chat::{COMMENT_ICON, DISMISS_ICON, QUEUE_ICON, rest_word};
 use crate::app::native_sidebar::status::{APPROVAL_COLOR, QUESTION_COLOR};
 use crate::app::screenshot_mode::{masked_command, masked_string};
 use crate::app::window::native_modal_kit::{ModalPalette, hsla, ui_hover_wash};
@@ -576,6 +576,7 @@ impl InboxPage {
         if let Some(queue_it) = queue_it {
             let dismiss = super::run::run_dismiss(row).unwrap_or_default();
             let queued = crate::app::gx_store::queued_in(row);
+            let row_comment = row["comment"].clone();
             for (name, icon, label, command, words) in [
                 (
                     "queue",
@@ -609,6 +610,25 @@ impl InboxPage {
                         }))
                         .into_any_element(),
                 );
+                // Between the two: its card opens with the box to write in.
+                if name == "queue" && row_comment["command"].is_object() {
+                    let open_key = key.to_string();
+                    buttons.push(
+                        icon_button(
+                            id("comment"),
+                            COMMENT_ICON,
+                            suggestion_types::COMMENT_AND_QUEUE,
+                            p,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let key = open_key.clone();
+                            this.with_app(cx, move |app, cx| {
+                                app.write_in_inbox_run(&key, InboxWrite::Comment, cx)
+                            });
+                        }))
+                        .into_any_element(),
+                    );
+                }
             }
             return buttons;
         }

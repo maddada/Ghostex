@@ -29,6 +29,9 @@ pub struct QueuedSuggestion {
     pub title: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub suggestion_type: String,
+    /// The user's words about it, which the entry's message carries.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub comment: String,
 }
 
 /// The `suggestions` column.

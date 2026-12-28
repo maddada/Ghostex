@@ -131,7 +131,7 @@ pub(super) fn found_by(note: &StatusNote, owner: &str) -> String {
 }
 
 /// `op: "do" | "reply"` on a suggestion status (`/api/coordinatorBoard {item: "S3", text}`): marks
-/// it seen with its answer. `do` queues it; a reply's message is saved and its delivery starts.
+/// it seen with its answer. `do` queues it, with `text` as the user's comment; a reply's message is saved and its delivery starts.
 pub(super) fn answer(
     state: &AppState,
     db: &rusqlite::Connection,
@@ -168,7 +168,9 @@ pub(super) fn answer(
         note.seen_at = crate::coordinators::now_iso();
         note.queued_at = note.seen_at.clone();
         note.answer = suggestion_queue::QUEUED.to_string();
-        let handled = super::suggestion_cards::Handled::answered(note, "", &note.seen_at);
+        note.comment = words;
+        let handled =
+            super::suggestion_cards::Handled::answered(note, &note.comment, &note.seen_at);
         record.keep_handled(handled);
         store::write(db, &project_id, &session_id, &record)?;
         changed(state, db, repository, &project_id, &session_id, &record);

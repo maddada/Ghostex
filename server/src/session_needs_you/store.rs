@@ -252,6 +252,10 @@ pub(crate) struct StatusNote {
     /// The entry of the chat's queue it waits in then, by its row's id.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) queued_in: String,
+    /// What the user wrote about it as they queued it, which goes to the agent with it. It stays
+    /// when they take it back, so its box opens with the words. Additive.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) comment: String,
     /// Its agent is still asked whether the project has it already (suggestions.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) held: Option<super::suggestions::Held>,
@@ -1151,6 +1155,9 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
                 value["queuedAt"] = json!(note.queued_at);
                 value["queuedIn"] = json!(note.queued_in);
             }
+            if !note.comment.is_empty() && (note.is_queued() || note.seen_at.is_empty()) {
+                value["comment"] = json!(note.comment);
+            }
             if !note.raised_at.is_empty() {
                 value["raisedAt"] = json!(note.raised_at);
             }
@@ -1168,6 +1175,8 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
         }).collect::<Vec<_>>(),
         // This gxserver queues suggestions and sends them together (suggestion_queue.rs).
         "queuesSuggestions": true,
+        // Queue it takes the user's comment (`op: "do"` with `text`); an older one would drop it.
+        "queueComments": true,
         // This gxserver sends a Reply from Recent to whoever asked (recent_reply.rs).
         "repliesFromRecent": true,
         // This gxserver keeps why the user dismissed a suggestion (`op: "seen"` with `text`).

@@ -291,6 +291,7 @@ pub fn suggestion_asks(statuses: &[Value]) -> Vec<Value> {
                 ask["dismiss"] = own["notNow"]["command"].clone();
                 ask["dismissLabel"] = own["notNow"]["label"].clone();
                 ask["reply"] = own["reply"].clone();
+                ask["comment"] = own["comment"].clone();
             }
             ask
         })

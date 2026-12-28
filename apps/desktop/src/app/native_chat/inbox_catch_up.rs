@@ -358,12 +358,16 @@ impl NativeChatView {
                 return true;
             }
             (_, Some(answer)) if answer.starts_with("catchUpAnswer") => {
-                let Some(answer) = answers::by_hotkey(answers::of(&value), answer) else {
+                let Some(answer) = answers::by_hotkey(&answers::of(&value), answer) else {
                     return true;
                 };
                 // Held down, the key would answer every ask that slides in.
                 if event.is_held || !self.look().settled() {
                     return true;
+                }
+                if answer["comment"].is_object() {
+                    let row = json!({ "reply": answer["comment"] });
+                    return self.reply_to_row_from_key(&row, window, cx);
                 }
                 answer["command"].clone()
             }
@@ -782,7 +786,7 @@ impl NativeChatView {
         // Many answers scroll in their own room, so the text above keeps most of the card.
         let most = px(300.0 * s).min(px(height) * low_room::ANSWERS_SHARE);
         let around = gpui::size(px(room), px(height));
-        let answers = self.catch_up_answers(answers::of(value), around, most, p, cx);
+        let answers = self.catch_up_answers(&answers::of(value), around, most, p, cx);
         let bar = self.catch_up_bar(value, room, beside, p, cx);
         let card = div()
             .flex_1()

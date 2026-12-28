@@ -37,6 +37,50 @@ pub(super) fn do_it_label(state: &ChatState) -> &'static str {
     }
 }
 
+/// What follows a suggestion's key in the row its comment's draft is kept under.
+const COMMENT_DRAFT: &str = ":comment";
+
+/// Where the comment typed for the suggestion with row key `key` is kept until it is queued.
+pub(super) fn comment_key(key: &str) -> String {
+    format!("{key}{COMMENT_DRAFT}")
+}
+
+/// Whether the Reply draft row `row` is one suggestion's own (its comment, or why it is
+/// dismissed), which never becomes the session's one Reply draft.
+pub fn is_own_draft(row: &str) -> bool {
+    row.ends_with(COMMENT_DRAFT) || row.ends_with(super::suggestion_reports::WHY_DRAFT)
+}
+
+/// The Reply box that queues suggestion `id` with the user's words about it, both in one message.
+/// `null` while gxserver takes none: an older one would queue it and drop the words.
+///
+/// CDXC:Coordinators 2026-12-28 DECISION:
+/// User, on issue #3085, where a comment typed in the chat box went out alone and the queued
+/// suggestion followed later: "I'll add a button to not queue, but to comment + queue so your
+/// comment goes out with it". The button stands beside Queue it wherever that is. Its field is
+/// every card's floating Reply box (the 2026-12-08 decision in `inbox_statuses.rs`), and what was
+/// typed and not queued stays with its own suggestion.
+pub(super) fn comment(state: &ChatState, note: &Value, key: &str, title: &str) -> Value {
+    let takes = (state.session.needs_you.as_ref()).is_some_and(|v| v["queueComments"] == true);
+    if !takes || !queues(state) {
+        return Value::Null;
+    }
+    json!({
+        "key": comment_key(key),
+        "label": suggestion_types::COMMENT_AND_QUEUE,
+        // It waits in the queue, where Edit puts it in the chat box.
+        "sendOnly": true,
+        "sendLabel": suggestion_types::COMMENT_AND_QUEUE,
+        "hint": suggestion_types::COMMENT_HINT,
+        "tag": "",
+        "name": super::work_cards::reply_name(title),
+        "title": super::work_cards::reply_title(title),
+        // Queued with a comment before and taken back.
+        "words": text(note, "comment"),
+        "send": { "type": "inboxStatuses", "op": "answer", "id": text(note, "id"), "answer": "do" },
+    })
+}
+
 /// What was done with one, once its button was pressed.
 pub(super) fn said(state: &ChatState) -> &'static str {
     if queues(state) {
@@ -136,6 +180,7 @@ pub(super) fn rows(state: &ChatState) -> Vec<Value> {
             text(note, "id"),
             text(note, "title"),
             text(note, "suggestionType"),
+            text(note, "comment"),
         );
         // gxserver says where it waits, so its queue has the entry or has just let it go.
         row["placed"] = json!(!text(note, "queuedIn").is_empty());
@@ -144,7 +189,7 @@ pub(super) fn rows(state: &ChatState) -> Vec<Value> {
     waiting.iter().map(row).collect()
 }
 
-fn row(id: &str, title: &str, kind: &str) -> Value {
+fn row(id: &str, title: &str, kind: &str, comment: &str) -> Value {
     json!({
         "id": note_key(id),
         "title": suggestion_types::plain_title(title, kind),
@@ -153,6 +198,7 @@ fn row(id: &str, title: &str, kind: &str) -> Value {
             "word": kind.word,
             "icon": kind.icon,
         })),
+        "comment": comment,
         "takeBack": {
             "label": suggestion_types::TAKE_BACK,
             // Whether it was sent meanwhile is gxserver's to say (`settle_note`).
@@ -194,6 +240,7 @@ pub(crate) fn put_in_queue(state: &ChatState, queue: &[Value], prompts: &mut Vec
                     text(item, "id"),
                     text(item, "title"),
                     text(item, "suggestionType"),
+                    text(item, "comment"),
                 )
             })
             .collect();
@@ -220,22 +267,60 @@ pub(crate) fn put_in_queue(state: &ChatState, queue: &[Value], prompts: &mut Vec
     }
 }
 
+/// The start of a comment, on one line.
+fn short(comment: &str) -> String {
+    const MOST: usize = 40;
+    let words = comment.split_whitespace().collect::<Vec<_>>().join(" ");
+    match words.chars().count() > MOST {
+        true => {
+            let start: String = words.chars().take(MOST - 1).collect();
+            format!("{}\u{2026}", start.trim_end())
+        }
+        false => words,
+    }
+}
+
 /// How an entry reads: one line in the queue however many are in it, all of them on a hover (a
 /// press on the phone), and each with its Take back in the popup a click opens.
 fn show_entry(prompt: &mut QueuedPrompt, items: Vec<Value>) {
     let titles: Vec<&str> = items.iter().map(|item| text(item, "title")).collect();
+    let comments: Vec<&str> = (items.iter().map(|item| text(item, "comment")))
+        .filter(|comment| !comment.is_empty())
+        .collect();
     (prompt.preview, prompt.full_text, prompt.detail_title) = match titles.as_slice() {
-        [only] => (
-            format!("Suggestion: {only}"),
-            String::new(),
-            "Queued suggestion".to_string(),
-        ),
-        many => (
-            format!("{} suggestions: {}", many.len(), many.join(" · ")),
-            // A long title takes two lines there.
-            format!("• {}", many.join("\n• ")),
-            format!("{} queued suggestions", many.len()),
-        ),
+        [only] => {
+            // The comment first: the line is cut at its end, and the title is the longer one.
+            let (preview, full) = match comments.as_slice() {
+                [] => (format!("Suggestion: {only}"), String::new()),
+                [comment, ..] => (
+                    format!(
+                        "Suggestion with your comment \u{201c}{}\u{201d}: {only}",
+                        short(comment)
+                    ),
+                    format!("{only}\n\nYour comment: {comment}"),
+                ),
+            };
+            (preview, full, "Queued suggestion".to_string())
+        }
+        many => {
+            let with = match comments.len() {
+                0 => "",
+                1 => " (with your comment)",
+                _ => " (with your comments)",
+            };
+            let lines: Vec<String> = (items.iter())
+                .map(|item| match text(item, "comment") {
+                    "" => format!("• {}", text(item, "title")),
+                    comment => format!("• {}\n   Your comment: {comment}", text(item, "title")),
+                })
+                .collect();
+            (
+                format!("{} suggestions{with}: {}", many.len(), many.join(" · ")),
+                // A long title takes two lines there.
+                lines.join("\n"),
+                format!("{} queued suggestions", many.len()),
+            )
+        }
     };
     // The message the agent gets is not the user's own words: the titles stand for it.
     prompt.more_lines = String::new();

@@ -104,6 +104,9 @@ pub(super) fn count_label(note: &Value) -> String {
     .join(" ")
 }
 
+/// What follows a suggestion's key in the row the reason's draft is kept under.
+pub(super) const WHY_DRAFT: &str = ":why";
+
 /// The Reply box that dismisses a suggestion with the user's reason, which the next agent that
 /// comes across the same thing reads. `null` while gxserver keeps none.
 pub(super) fn dismiss_why(state: &ChatState, id: &str, key: &str, title: &str) -> Value {
@@ -116,7 +119,7 @@ pub(super) fn dismiss_why(state: &ChatState, id: &str, key: &str, title: &str) -
         return Value::Null;
     }
     json!({
-        "key": format!("{key}:why"),
+        "key": format!("{key}{WHY_DRAFT}"),
         // Only dismisses: it is no message to the agent, so nothing of it goes in the chat box.
         "sendOnly": true,
         "sendLabel": ghostex_gx_protocol::suggestion_types::DISMISS,

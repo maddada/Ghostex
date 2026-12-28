@@ -384,7 +384,7 @@ impl NativeChatView {
         // typed on this row before and not sent (`KEPT_REPLIES`).
         // Every Reply card, a quoted selection's too, keeps the session's one draft. Why a
         // suggestion is dismissed is no reply: it stays with its own card, and a reply begun
-        // elsewhere never becomes the reason.
+        // elsewhere never becomes the reason. A comment queued with a suggestion is the same.
         let why = command["question"]["sendLabel"].is_string();
         let kept = {
             let row = match command["question"]["key"].as_str() {
@@ -410,6 +410,8 @@ impl NativeChatView {
                 typed = kept_replies()
                     .get(key)
                     .map(|draft| draft.text.clone())
+                    // What it was queued with before it was taken back.
+                    .or_else(|| command["question"]["words"].as_str().map(str::to_owned))
                     .unwrap_or_default();
             } else {
                 keep_reply(key, &typed, *seen);
@@ -598,11 +600,28 @@ impl NativeChatView {
     }
 
     /// Undo of words that still waited: they are the draft again, and the box they were written in
-    /// opens with them where it was.
-    pub(super) fn reopen_undone_reply(&mut self, row: &str, words: &str, cx: &mut Context<Self>) {
-        self.keep_session_reply(words, cx);
+    /// opens with them where it was. `draft` names a suggestion's own one (its comment), which
+    /// never becomes the session's.
+    pub(super) fn reopen_undone_reply(
+        &mut self,
+        row: &str,
+        draft: Option<&str>,
+        words: &str,
+        cx: &mut Context<Self>,
+    ) {
+        match draft {
+            Some(draft) => {
+                keep_reply(&self.kept_reply_key(draft), words, false);
+                self.note_reply_edit(draft.to_owned(), cx);
+            }
+            None => self.keep_session_reply(words, cx),
+        }
         let Some((handle, command)) = self.reply_popover.last.clone().filter(|(_, command)| {
-            command["question"][ghostex_gx_chat_core::extras::inbox_undo::PARAM] == row
+            let question = &command["question"];
+            match draft {
+                Some(draft) => question["key"] == draft,
+                None => question[ghostex_gx_chat_core::extras::inbox_undo::PARAM] == row,
+            }
         }) else {
             return;
         };
@@ -746,6 +765,16 @@ impl NativeChatView {
                 }
                 for (row, text) in drafts {
                     if row == SESSION_REPLY_ROW {
+                        continue;
+                    }
+                    if ghostex_gx_chat_core::extras::suggestion_queue::is_own_draft(row) {
+                        if let Some(text) = text.as_str() {
+                            kept.entry(format!("{scope}{row}"))
+                                .or_insert_with(|| KeptReply {
+                                    text: text.to_owned(),
+                                    seen: false,
+                                });
+                        }
                         continue;
                     }
                     legacy.push(row.clone());

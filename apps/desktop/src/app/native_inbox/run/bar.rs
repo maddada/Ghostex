@@ -3,6 +3,7 @@
 
 use ghostex_gx_chat_core::extras::inbox_hints;
 use ghostex_gx_core::{InboxMark, InboxRun, InboxRunPhase, InboxRunStep, InboxStepId};
+use ghostex_gx_protocol::suggestion_types;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, Context, IntoElement as _, ParentElement as _, Pixels,
@@ -14,6 +15,7 @@ use serde_json::{Value, json};
 
 use super::ReplyBox;
 use super::parts::{Look, RunButton, key_cap, key_of};
+use crate::app::gx_store::InboxWrite;
 use crate::app::helpers::floating_glass_active;
 use crate::app::native_chat::card_deck::{CARD_WIDTH, CardDeck as _};
 use crate::app::native_chat::seats::{SEATS_GAP, SeatSizes, seat_sizes};
@@ -197,10 +199,26 @@ pub(super) fn run_item_answers(row: &Value) -> Vec<Value> {
     if approve.is_object() {
         return vec![json!({ "label": "Approve", "command": approve, "approves": true })];
     }
+    let comment = &row["comment"];
     (row["answers"].as_array().into_iter().flatten())
         .filter(|answer| !dismisses(row, answer))
         .cloned()
+        // After Queue it: a press opens the box for the words that go with it.
+        .chain(
+            comment["command"]
+                .is_object()
+                .then(|| json!({ "label": comment["label"], "comments": true })),
+        )
         .collect()
+}
+
+/// The icon of an answer that queues a suggestion, with the user's comment or without.
+pub(super) fn queue_icon(answer: &Value) -> Option<&'static str> {
+    if answer["comments"] == true {
+        Some(crate::app::native_chat::COMMENT_ICON)
+    } else {
+        (answer["queues"] == true).then_some(crate::app::native_chat::QUEUE_ICON)
+    }
 }
 
 impl InboxPage {
@@ -347,11 +365,14 @@ impl InboxPage {
                     })),
             )
             .child(
-                RunButton::new("Send")
-                    .key("\u{21b5}")
-                    .look(Look::Primary)
-                    .draw("inbox-run-reply-send", p)
-                    .on_click(cx.listener(|this, _, _, cx| this.send_run_reply(cx))),
+                RunButton::new(match reply.write {
+                    InboxWrite::Comment => suggestion_types::COMMENT_AND_QUEUE,
+                    _ => "Send",
+                })
+                .key("\u{21b5}")
+                .look(Look::Primary)
+                .draw("inbox-run-reply-send", p)
+                .on_click(cx.listener(|this, _, _, cx| this.send_run_reply(cx))),
             );
         Some(row)
     }
@@ -439,7 +460,7 @@ impl InboxPage {
                         "inbox-run-reply",
                         p,
                         cx.listener(move |this, _, window, cx| {
-                            this.open_run_reply(&on, window, cx)
+                            this.open_run_reply(&on, InboxWrite::Reply, window, cx)
                         }),
                     )
             }
@@ -591,20 +612,33 @@ impl InboxPage {
     pub(super) fn open_run_reply(
         &mut self,
         on: &InboxStepId,
+        write: InboxWrite,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let InboxStepId(key) = on;
         let unsent = (self.app.upgrade())
-            .and_then(|app| app.update(cx, |app, _| app.take_unsent_inbox_words(on)));
-        let words = (self.run_view.drafts.get(key).cloned())
+            .and_then(|app| app.update(cx, |app, _| app.take_unsent_inbox_words(on, write)));
+        let comment = match write {
+            InboxWrite::Comment => (self.run(cx).and_then(|run| self.run_item(&run)))
+                .map(|(_, row)| row["comment"].clone()),
+            _ => None,
+        }
+        .unwrap_or_default();
+        let words = (self.run_view.drafts.get(&(key.clone(), write)).cloned())
             .or(unsent)
+            // What it was queued with before it was taken back.
+            .or_else(|| comment["words"].as_str().map(str::to_string))
             .unwrap_or_default();
+        let hint = match comment["hint"].as_str() {
+            Some(hint) => ghostex_i18n::tr(hint).to_string(),
+            None => "Write a reply".to_string(),
+        };
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, REPLY_ROWS)
                 .submit_on_enter(true)
-                .placeholder("Write a reply")
+                .placeholder(hint)
                 .default_value(words)
         });
         let events = cx.subscribe_in(
@@ -623,6 +657,7 @@ impl InboxPage {
             input.set_selected_range(end..end, cx);
         });
         self.run_view.reply = Some(ReplyBox {
+            write,
             input,
             _events: events,
         });
@@ -638,9 +673,9 @@ impl InboxPage {
         if let Some((_, Some(InboxStepId(key)))) = self.run_view.shown.clone() {
             // A key pasted here by mistake is never kept.
             if words.is_empty() || self.reply_holds_secret(&words, cx) {
-                self.run_view.drafts.remove(&key);
+                self.run_view.drafts.remove(&(key, reply.write));
             } else {
-                self.run_view.drafts.insert(key, words);
+                self.run_view.drafts.insert((key, reply.write), words);
             }
         }
     }
