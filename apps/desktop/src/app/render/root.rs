@@ -195,6 +195,7 @@ impl GhostexGpuiApp {
 
 impl Render for GhostexGpuiApp {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        self.fit_open_notifications_dropdown(window, cx);
         let _profile = crate::profiling::span(crate::profiling::Metric::AppRender);
         // Only the main workspace window renders this entity, so this keeps
         // the authoritative frame and display every child popup anchors against.

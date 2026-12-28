@@ -71,6 +71,14 @@ pub(crate) fn note_typed_in_page(key: i32, command: bool) {
     }
 }
 
+/// Whether the user types into a page right now: it took the last key. A page that has the keys is
+/// no focus the app knows of, except on macOS.
+pub(crate) fn typing_in_page() -> bool {
+    let page = LAST_TYPED_IN_PAGE.load(Ordering::Relaxed);
+    page >= LAST_TYPED.load(Ordering::Relaxed)
+        && typed_recently(page, millis_since_start(Instant::now()))
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) fn composing_text() -> bool {
     unsafe extern "C" {

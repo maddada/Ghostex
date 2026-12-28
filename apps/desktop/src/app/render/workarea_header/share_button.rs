@@ -97,13 +97,14 @@ impl GhostexGpuiApp {
         &self,
         cx: &mut gpui::Context<Self>,
     ) -> Option<AnyElement> {
-        self.render_share_button(self.session_details_target_session()?, cx)
+        self.render_share_button(self.session_details_target_session()?, 1.0, cx)
     }
 
-    /// The button for the chat of `session`, which is the one in front.
+    /// The button for the chat of `session`, which is the one in front, `scale` times as big.
     pub(crate) fn render_share_button(
         &self,
         session: TerminalSessionId,
+        scale: f32,
         cx: &mut gpui::Context<Self>,
     ) -> Option<AnyElement> {
         let collab = self.share_button_collab(session, cx)?;
@@ -127,19 +128,30 @@ impl GhostexGpuiApp {
                 .flex()
                 .flex_shrink_0()
                 .items_center()
-                .gap(px(5.0))
-                .h(px(TITLEBAR_CONTROL_HEIGHT))
-                .px(px(TITLEBAR_BUTTON_HORIZONTAL_PADDING))
-                .rounded(px(TITLEBAR_BUTTON_RADIUS))
+                .gap(px(5.0 * scale))
+                .h(px(TITLEBAR_CONTROL_HEIGHT * scale))
+                .px(px(TITLEBAR_BUTTON_HORIZONTAL_PADDING * scale))
+                .rounded(px(TITLEBAR_BUTTON_RADIUS * scale))
                 .cursor_default()
-                .text_size(px(12.0))
+                .text_size(px(12.0 * scale))
                 .text_color(text)
                 .when(cfg!(target_os = "windows"), |this| this.occlude())
                 .when(open, |this| this.bg(titlebar_button_hover_color()))
                 .hover(|this| this.bg(titlebar_button_hover_color()))
-                .child(super::header_pins::header_icon("titlebar/users.svg", text))
+                .child(
+                    crate::app::helpers::titlebar::header_pins_look::header_icon_at(
+                        "titlebar/users.svg",
+                        text,
+                        scale,
+                    ),
+                )
                 .when(shared, |this| {
-                    this.child(div().size(px(6.0)).rounded_full().bg(gpui::rgb(0x4ade80)))
+                    this.child(
+                        div()
+                            .size(px(6.0 * scale))
+                            .rounded_full()
+                            .bg(gpui::rgb(0x4ade80)),
+                    )
                 })
                 .child(label)
                 .tooltip(move |window, cx| {

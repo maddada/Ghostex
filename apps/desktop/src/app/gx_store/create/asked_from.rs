@@ -143,6 +143,10 @@ impl GhostexGpuiApp {
         if beside.is_some() && beside != asked.beside {
             return false;
         }
+        // Its waiting tab may be in front already, with a website beside it that they type in.
+        if typing_in_page() && typed_since(asked.at) {
+            return false;
+        }
         let shown = self.gx_store.core.focus().focused_session.as_ref();
         if created.is_some_and(|new| shown == Some(new) || self.new_chats_tab_in_front(new)) {
             return true;
@@ -178,19 +182,26 @@ impl GhostexGpuiApp {
         if self.page_in_front().is_some() {
             return false;
         }
+        // A website beside it has the keys, and `shell_focus` may still say the chat.
+        if typing_in_page() {
+            return false;
+        }
         if self.islands_on() {
             return self.islands_focused_session().is_some_and(is_it);
         }
         // The keys may go to the side panel beside it: they still have the chat in front of them.
         // While they type there it stays: going along takes the panel and the keys away.
-        if self.focus_beside_the_chats().is_some() && self.types_beside_the_chats() {
-            return false;
+        if self.focus_beside_the_chats().is_some() {
+            if self.side_panel_chat_key_for_shell_session(shell).is_some() {
+                return true;
+            }
+            if self.types_beside_the_chats() {
+                return false;
+            }
         }
         let workspace = &self.agents_workspace;
-        let in_front = workspace.active_session_in_pane(workspace.focused_pane) == Some(shell);
-        in_front && self.agents_workspace_visible()
-            || self.focus_beside_the_chats().is_some()
-                && self.side_panel_chat_key_for_shell_session(shell).is_some()
+        workspace.active_session_in_pane(workspace.focused_pane) == Some(shell)
+            && self.agents_workspace_visible()
     }
 
     /// The browser build is for tests and shows one chat, which it asks about where it opens one
@@ -284,7 +295,17 @@ fn typed_since(at: Instant) -> bool {
     crate::app::voice_agent::typing::typed_since(at)
 }
 
+#[cfg(not(ghostex_web))]
+fn typing_in_page() -> bool {
+    crate::app::voice_agent::typing::typing_in_page()
+}
+
 /// The page does not watch its keys.
+#[cfg(ghostex_web)]
+fn typing_in_page() -> bool {
+    false
+}
+
 #[cfg(ghostex_web)]
 fn typed_since(_at: Instant) -> bool {
     false

@@ -141,6 +141,14 @@ impl GhostexGpuiApp {
         self.islands_uncover();
         let stage = self.islands_stage(cx);
         let content = self.island_opened(session.clone(), kind);
+        // CDXC:Drafts 2026-12-28 WHY:
+        // An island has no Agents tab, so the Chat launch intent that claims a new chat's first text never runs for it: a chat that a card started with text opened with an empty box. The island asks itself when it opens. A chat that is no draft any more has outlived that text.
+        if open.is_none() && kind == ContentKind::Chat {
+            let row = self.gx_store.core.presentation().session(&session);
+            if row.is_none_or(|row| row.is_draft) {
+                self.request_session_chat_launch_draft(shell_id(content.id), cx);
+            }
+        }
         let (row, order) = self.islands_row_for(&session, Some(content.id), cx);
         let over = match asked {
             Some(RowOpen::InPlace) => self.islands_chats_by_use(cx),
