@@ -231,5 +231,5 @@ pub fn jump(
         return Vec::new();
     }
     let timestamp = request["timestamp"].as_i64();
-    crate::composer::sent_history::jump(state, context, &message_id, timestamp)
+    crate::composer::sent_history::jump(state, context, &message_id, timestamp, false)
 }

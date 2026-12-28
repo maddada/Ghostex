@@ -206,12 +206,25 @@ fn typed(action: &UserAction) -> Option<&str> {
     match action.kind {
         ActionKind::QuestionsReply => field("reply"),
         ActionKind::InlineAnswerText | ActionKind::RequestPageChanges => field("text"),
-        ActionKind::InboxStatuses if field("answer") == Some("reply") => field("text"),
+        // A comment on a suggestion too (`draft_of`).
+        ActionKind::InboxStatuses if matches!(field("answer"), Some("reply" | "do")) => {
+            field("text")
+        }
         ActionKind::CoordinatorBoardAnswer if field("op") == Some("reply") => field("label"),
         ActionKind::RecentReply if field("op") == Some("reply") => field("text"),
         _ => None,
     }
     .filter(|words| !words.trim().is_empty())
+}
+
+/// The draft the words [`typed`] gives go back to, when it is not the session's one Reply draft: a
+/// queued suggestion's comment stays with its own suggestion.
+fn draft_of(action: &UserAction) -> Option<String> {
+    let field = |name: &str| action.param(name).and_then(Value::as_str);
+    (action.kind == ActionKind::InboxStatuses && field("answer") == Some("do")).then(|| {
+        let key = crate::extras::inbox_statuses::note_key(field("id").unwrap_or_default());
+        crate::extras::suggestion_queue::comment_key(&key)
+    })
 }
 
 /// Puts an answer behind its Undo and moves the run on. `None` when there is nothing to hold (it
@@ -523,26 +536,28 @@ pub(crate) fn undo_toast(state: &ChatState, now_ms: i64) -> Option<Value> {
     let held = (run.held.iter().rev())
         .find(|held| held.from != Place::Run || !run.open)
         .filter(|held| held.until_ms > now_ms)?;
-    let typed = serde_json::from_str::<UserAction>(&held.command)
-        .ok()
-        .and_then(|action| typed(&action).map(str::to_string));
+    let action = serde_json::from_str::<UserAction>(&held.command).ok();
+    let typed = (action.as_ref()).and_then(|action| typed(action).map(str::to_string));
+    let draft = action.as_ref().and_then(draft_of);
     Some(json!({
         "id": held.id,
         "label": held.words,
         "detail": held.title,
         "undoLabel": "Undo",
         "remainingMs": held.until_ms - now_ms,
-        // `typed` goes back into the Reply box of `row`, which the renderer owns.
+        // `typed` goes back into the Reply box of `row`, which the renderer owns, as its `draft`.
         "command": {
-            "type": "inboxCatchUp", "op": "undoHeld", "id": held.id, "typed": typed, "row": held.item,
+            "type": "inboxCatchUp", "op": "undoHeld", "id": held.id, "typed": typed, "row": held.item, "draft": draft,
         },
     }))
 }
 
-/// What was typed for `item` and still waits, for the Undo of the open run.
-pub(super) fn typed_for(state: &ChatState, item: &str) -> Option<String> {
+/// What was typed for `item` and still waits, and the draft it goes back to (`draft_of`), for the
+/// Undo of the open run.
+pub(super) fn typed_for(state: &ChatState, item: &str) -> Option<(String, Option<String>)> {
     let held = (state.extras.panels.inbox_catch_up.held.iter()).find(|held| held.item == item)?;
-    typed(&serde_json::from_str(&held.command).ok()?).map(str::to_string)
+    let action: UserAction = serde_json::from_str(&held.command).ok()?;
+    Some((typed(&action)?.to_string(), draft_of(&action)))
 }
 
 /// The answers ticked on the row `item` when it was answered and undone.

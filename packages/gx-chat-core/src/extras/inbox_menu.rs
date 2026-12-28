@@ -31,6 +31,22 @@ pub(super) const FOR_AGENTS: &str = "forAgents";
 /// Dismisses a suggestion with the user's reason (`suggestion_reports::dismiss_why`).
 pub(super) const DISMISS_WHY: &str = "dismissWhy";
 
+/// First in every menu: the chat that sent the row, by name (`inbox_sender.rs` has the user's words).
+fn sender_entry(row: &Value) -> Option<Value> {
+    if !row["openThread"].is_object() {
+        return None;
+    }
+    // The same words as in the Inbox of every project (native_inbox/sender.rs `menu_row`).
+    let label = format!("Go to {}", text(&row["sender"], "title"));
+    let mut sender = entry("openThread", &label);
+    // Its label holds a name, which the shared list of letters can't know.
+    sender["letter"] = json!("g");
+    Some(sender)
+}
+
+/// Changes a suggestion's rating (`suggestion_rating.rs`); its choices are the row's `rate`.
+pub(super) const RATE: &str = "rate";
+
 fn entry(action: &str, label: &str) -> Value {
     json!({ "action": action, "label": label })
 }
@@ -42,12 +58,16 @@ fn for_agents(row: &Value) -> Option<Value> {
 /// Puts `menu` on each of `rows`: `[{heading, label} | {action, label}]`.
 pub(super) fn add(rows: &mut [Value]) {
     for row in rows {
-        row["menu"] = json!(rows_of(row));
+        let sender = sender_entry(row).into_iter();
+        row["menu"] = json!(sender.chain(rows_of(row)).collect::<Vec<_>>());
     }
 }
 
 fn rows_of(row: &Value) -> Vec<Value> {
-    let (answer, page) = super::page_menu::row_entries(row);
+    let (mut answer, page) = super::page_menu::row_entries(row);
+    if row[RATE].is_array() {
+        answer.push(entry(RATE, ghostex_gx_protocol::suggestion_ratings::MENU));
+    }
     if matches!(text(row, "kind"), "answered" | "finished" | "withdrawnPage") {
         return recent_rows_of(row, answer, page);
     }
@@ -55,7 +75,7 @@ fn rows_of(row: &Value) -> Vec<Value> {
     let has = |key: &str| row[key].is_object();
     let mut tell = Vec::new();
     if review {
-        tell.push(entry("approve", "Approve"));
+        tell.push(entry("approve", text(&row["review"]["approve"], "label")));
     }
     if has("reply") {
         tell.push(entry("reply", "Reply\u{2026}"));
@@ -134,9 +154,6 @@ fn recent_rows_of(row: &Value, answer: Vec<Value>, page: Vec<Value>) -> Vec<Valu
         back.push(entry("askLater", "Ask again later"));
     }
     let mut elsewhere = Vec::new();
-    if has("openThread") {
-        elsewhere.push(entry("openThread", "Open chat"));
-    }
     if has("showInChat") {
         elsewhere.push(entry("showInChat", "Show in chat"));
     }

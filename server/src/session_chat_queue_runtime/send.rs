@@ -1050,8 +1050,9 @@ fn settle_work_replies(
     );
     let work_replies = !crate::coordinators::chat_replies(text).is_empty();
     let todo_answers = !crate::session_needs_you::todo_pill_answers(text).is_empty();
+    let suggestion = crate::session_needs_you::names_queued_suggestion(text);
     if !from_user
-        || (!work_replies && !todo_answers)
+        || (!work_replies && !todo_answers && !suggestion)
         || text
             .lines()
             .any(|line| line.trim() == crate::coordinators::AGENT_MESSAGE_OPENER)
@@ -1067,6 +1068,14 @@ fn settle_work_replies(
         return;
     }
     if let Ok(db) = open_gxserver_database(&state.paths) {
+        if suggestion {
+            let _ = crate::session_needs_you::sent_from_chat_box(
+                &db,
+                state.metadata.server_id.as_str(),
+                (project_id, session_id),
+                text,
+            );
+        }
         if work_replies {
             let key = (project_id.to_string(), session_id.to_string());
             let _ = crate::coordinators::settle_chat_replies(&db, &key, text, image_paths.len());

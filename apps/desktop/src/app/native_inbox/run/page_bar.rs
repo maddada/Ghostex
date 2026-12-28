@@ -20,6 +20,7 @@ use crate::app::native_chat::seats::SEATS_GAP;
 use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_inbox::page::InboxPage;
 use crate::app::native_inbox::parts::{ROW_TEXT, at};
+use crate::app::native_inbox::rows::approve_word;
 use crate::app::screenshot_mode::masked_string;
 use crate::app::window::native_modal_kit::{ModalPalette, hsla, ui_focus_ring_inset};
 
@@ -28,7 +29,6 @@ use crate::app::window::native_modal_kit::{ModalPalette, hsla, ui_focus_ring_ins
 pub(super) const OWN_ROOM: f32 = 228.0;
 /// What of a button is not its words.
 const AROUND_LABEL: f32 = 22.0;
-const APPROVE: &str = "Approve";
 /// The same of the count.
 const AROUND_COUNT: f32 = 20.0;
 
@@ -80,13 +80,15 @@ impl InboxPage {
         if !self.row_takes_page_buttons() {
             return None;
         }
-        let approves = self.approves_in_row(row, gone, p);
+        // Approve, or Merge on work that waits for it.
+        let approve =
+            (self.approves_in_row(row, gone, p)).then(|| approve_word(&row["review"]["approve"]));
         let bar = self.page_bar().unwrap_or_default();
         let items: Vec<_> = [(bar.ask, Look::Plain), (bar.send, Look::Primary)]
             .into_iter()
             .filter_map(|(item, look)| Some((item?, look)))
             .collect();
-        if items.is_empty() && !approves {
+        if items.is_empty() && approve.is_none() {
             return None;
         }
         let wide = |words: &str| {
@@ -96,7 +98,7 @@ impl InboxPage {
             label_width(&words, font, FontWeight::MEDIUM, size, cx) / chat_scale() + AROUND_LABEL
         };
         let mut widths: Vec<f32> = items.iter().map(|(item, _)| wide(&item.label)).collect();
-        widths.extend(approves.then(|| wide(APPROVE)));
+        widths.extend(approve.map(wide));
         let gaps = SEATS_GAP * (widths.len() - 1) as f32;
         let short = widths.iter().sum::<f32>() + gaps > OWN_ROOM;
         let ring = p.focus_border;
@@ -125,13 +127,13 @@ impl InboxPage {
                 })
         });
         let buttons = h_flex().gap(at(SEATS_GAP)).children(buttons);
-        let approve = approves.then(|| {
+        let approve = approve.map(|word| {
             let (on, row) = (on.clone(), row.clone());
             let tip = match answer_key(0) {
-                key if key.is_empty() => "Approve it and go on".to_string(),
-                key => format!("Approve it and go on ({key})"),
+                key if key.is_empty() => format!("{word} it and go on"),
+                key => format!("{word} it and go on ({key})"),
             };
-            RunButton::new(APPROVE)
+            RunButton::new(word)
                 .look(Look::Primary)
                 .tip(tip)
                 .draw("inbox-run-approve", p)

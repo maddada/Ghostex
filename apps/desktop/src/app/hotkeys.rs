@@ -164,6 +164,7 @@ pub(crate) fn gpui_chat_owned_hotkey_action_id(action_id: &str) -> bool {
             | "inboxSnooze"
             | "inboxReply"
             | "inboxOpenLink"
+            | "inboxOpenChat"
             | "inboxMarkRead"
             | "catchUpLater"
             | "catchUpRead"
@@ -377,6 +378,7 @@ pub(crate) const GPUI_DEFAULT_GHOSTEX_HOTKEYS: &[(&str, &str)] = &[
     ("inboxSnooze", "s"),
     ("inboxReply", "r"),
     ("inboxOpenLink", "o"),
+    ("inboxOpenChat", "c"),
     ("inboxMarkRead", "right"),
     ("openCatchUp", "ctrl+alt+u"),
     ("catchUpLater", "left"),

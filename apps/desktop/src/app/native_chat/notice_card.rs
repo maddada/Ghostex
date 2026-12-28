@@ -270,6 +270,7 @@ impl NativeChatView {
                     .on_mouse_down(gpui::MouseButton::Right, cx.listener(Self::panel_text_menu)),
                 None => parts.head,
             };
+        let head = self.head_with_sender(head, &row, p, cx);
         let mut body: Vec<AnyElement> = Vec::new();
         if parts.has_body {
             body.push(parts.column.into_any_element());

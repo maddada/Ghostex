@@ -26,6 +26,7 @@ mod parts;
 mod render;
 mod rows;
 mod run;
+mod sender;
 
 pub(crate) use folds::{InboxFolds, fold_all_picture};
 pub(crate) use menus::on_this_client;

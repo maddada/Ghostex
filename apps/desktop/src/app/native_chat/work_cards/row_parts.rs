@@ -40,11 +40,19 @@ fn menu_action(action: &str, label: &str, row: &Value) -> Option<Value> {
                 "children": row["changeAnswer"],
             }));
         }
+        "rate" => {
+            return Some(json!({
+                "label": label,
+                "iconPath": "titlebar/arrows-sort.svg",
+                "tooltip": ghostex_gx_protocol::suggestion_ratings::MENU_HINT,
+                "children": row["rate"],
+            }));
+        }
         "openThread" => {
             let agent = text(&row["sender"], "agent");
             let mut item = json!({
                 "label": label,
-                "tooltip": "Open the chat this came from, where it was asked.",
+                "tooltip": "Open the chat that sent this, where it was sent. Its agent isn't started.",
                 "command": row["openThread"],
             });
             match crate::app::helpers::workspace_tab_agent_icon_path(&agent) {

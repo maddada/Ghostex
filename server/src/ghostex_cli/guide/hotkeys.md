@@ -21,6 +21,7 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | Inbox: Snooze Item | `s` |  | none |  | While the Session Inbox has keyboard focus, open the Snooze menu for the highlighted item. | `inboxSnooze` |
 | Inbox: Reply | `r` |  | none |  | While the Session Inbox has keyboard focus, reply to the highlighted item. | `inboxReply` |
 | Inbox: Open Link | `o` |  | none |  | While the Session Inbox has keyboard focus, open the highlighted item's link (an issue, a pull request or a page). | `inboxOpenLink` |
+| Inbox: Open the Chat | `c` |  | none |  | While the Session Inbox has keyboard focus, open the chat that sent the highlighted item, where it was sent. | `inboxOpenChat` |
 | Inbox: Mark Seen | `right` |  | none |  | While the Session Inbox has keyboard focus, mark the highlighted item seen. | `inboxMarkRead` |
 | Open Catch up | `ctrl+alt+u` | `cmd+alt+shift+u` | none |  | Go through everything waiting in the focused chat's Session Inbox, one at a time. | `openCatchUp` |
 | Catch up: Later | `left` |  | none |  | While Catch up is open, keep the current item in your Inbox for later and go on. | `catchUpLater` |

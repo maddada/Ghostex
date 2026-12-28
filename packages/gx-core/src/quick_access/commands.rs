@@ -470,6 +470,7 @@ const QUESTION_COMMAND_IDS: &[&str] = &[
     "inboxSnooze",
     "inboxReply",
     "inboxOpenLink",
+    "inboxOpenChat",
     "inboxMarkRead",
 ];
 

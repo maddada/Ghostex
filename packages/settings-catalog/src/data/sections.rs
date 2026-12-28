@@ -89,6 +89,7 @@ pub const HOTKEY_SETTINGS_SECTIONS: J = J::Arr(&[
                 J::Str("inboxSnooze"),
                 J::Str("inboxReply"),
                 J::Str("inboxOpenLink"),
+                J::Str("inboxOpenChat"),
                 J::Str("inboxMarkRead"),
                 J::Str("openCatchUp"),
                 J::Str("catchUpLater"),
