@@ -11,20 +11,21 @@ use gpui::{
     Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::{ElementExt as _, h_flex, v_flex};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::menus::{
-    MenuItems, PROJECTS_MENU, all_menu, project_menu, projects_menu, section_of, suggestions_menu,
+    MenuItems, PROJECTS_MENU, project_menu, projects_menu, section_of, suggestions_menu,
     urgent_menu,
 };
 use super::motion::{Rows, Side, SplitFrame, finished_name, head_name};
 use super::page::{InboxPage, ListedProject, ListedRow, session_of};
+use super::page_rows::{ProjectRows, RowRun};
 use super::parts::{
     LOOK_AT_FINISHED, ROW_TEXT, at, clear_button, finished_to_see, icon_at, icon_button,
     small_button, suggestions_tile, urgent_tile,
 };
 use super::rows::{ROW, text};
-use crate::app::element::{count_badge, on_screen};
+use crate::app::element::count_badge;
 use crate::app::gx_store::{InboxSweep, SnoozeSection, can_sweep};
 use crate::app::helpers::floating_glass_active;
 use crate::app::helpers::workspace_column_background;
@@ -72,7 +73,8 @@ impl InboxPage {
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let list = self.list(cx);
+        let rows = self.page_rows(cx);
+        let list = rows.list.clone();
         let going = run.is_some();
         let owner = self.projects_button.clone();
         h_flex()
@@ -101,7 +103,7 @@ impl InboxPage {
                     .text_size(at(13.0))
                     .text_color(hsla(p.muted))
                     .when(self.page_width() >= SUMMARY_FROM, |line| {
-                        line.child(list.summary())
+                        line.child(rows.summary.clone())
                     }),
             )
             .children(
@@ -119,7 +121,7 @@ impl InboxPage {
                 },
             )
             .children(
-                Some(all_menu(&list))
+                Some(rows.all_menu.clone())
                     .filter(|items| !going && !items.is_empty())
                     .map(|items| {
                         let owner = MenuOwner::default();
@@ -142,7 +144,7 @@ impl InboxPage {
                             ))
                     }),
             )
-            .when(!going && list.to_catch_up() > 0, |bar| {
+            .when(!going && rows.to_catch_up > 0, |bar| {
                 bar.child(
                     small_button(
                         "inbox-catch-up-all",
@@ -318,28 +320,16 @@ impl InboxPage {
 
     fn render_project(
         &self,
-        list: &Rc<InboxList>,
-        project: &InboxProject,
-        urgent: bool,
+        project: &Rc<ProjectRows>,
         line_under: bool,
         place: &Rows,
         p: &ModalPalette,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let listed = ListedProject::of(list, project)?;
-        let key = project.key();
-        // The rows an agent waits for stand in the Urgent group on top.
-        let pings: Vec<&Value> = (project.pings.iter())
-            .filter(|row| !(urgent && row["urgent"] == true))
-            .collect();
-        let pending = pings
-            .iter()
-            .filter(|row| row["kind"] != "savedAnswer")
-            .count();
-        let folded = self.folded.contains(&key);
-        let unfolded = self.finished.contains(&key);
-        let head = (head_name(Some(&key)), HEAD_NAME, ROW);
-        let (head_of, look) = (listed.clone(), *p);
+    ) -> AnyElement {
+        let folded = self.folded.contains(&project.key);
+        let unfolded = self.finished.contains(&project.key);
+        let head = (head_name(Some(&project.key)), HEAD_NAME, ROW);
+        let (head_of, look) = (project.clone(), *p);
         let mut column = v_flex()
             .w_full()
             .py(at(8.0))
@@ -347,30 +337,24 @@ impl InboxPage {
                 column.border_b_1().border_color(hsla(p.hairline))
             })
             .child(self.line(head, false, place, cx, move |page, cx| {
-                page.project_head(&head_of, pending, &look, cx)
+                page.project_head(&head_of.listed, head_of.pending, &look, cx)
             }));
         if folded {
-            return Some(column.into_any_element());
+            return column.into_any_element();
         }
-        // CDXC:Inbox 2026-12-24 DECISION: User: "at first, we show the Review ones". What is for
-        // review stands right under the pings, never folded away with the finished work.
-        for row in pings.into_iter().chain(&project.review) {
-            column = column.children(self.render_row(list, (project, row), false, place, p, cx));
-        }
+        column = column.children(self.render_rows(&project.open, false, place, p, cx));
         if !project.finished.is_empty() {
-            let name = (finished_name(&key), (55.0, FOLD_LINE / 2.0), FOLD_LINE);
-            let look = *p;
+            let name = finished_name(&project.key);
+            let name = (name, (55.0, FOLD_LINE / 2.0), FOLD_LINE);
+            let (listed, look) = (project.listed.clone(), *p);
             column = column.child(self.line(name, false, place, cx, move |page, cx| {
                 page.finished_line(&listed, unfolded, &look, cx)
             }));
             if unfolded {
-                for row in &project.finished {
-                    let row = (project, row);
-                    column = column.children(self.render_row(list, row, false, place, p, cx));
-                }
+                column = column.children(self.render_rows(&project.finished, false, place, p, cx));
             }
         }
-        Some(column.into_any_element())
+        column.into_any_element()
     }
 
     /// The line a project's finished work is folded into.
@@ -440,14 +424,14 @@ impl InboxPage {
         &self,
         list: &Rc<InboxList>,
         group: Group,
-        rows: &[(&InboxProject, &Value)],
+        rows: &Rc<RowRun>,
         line_under: bool,
         place: &Rows,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (of, count, look) = (list.clone(), rows.len(), *p);
-        let mut column = v_flex()
+        let column = v_flex()
             .w_full()
             .py(at(8.0))
             .when(line_under, |column| {
@@ -463,10 +447,9 @@ impl InboxPage {
         if self.folded.contains(group.key()) {
             return column.into_any_element();
         }
-        for row in rows {
-            column = column.children(self.render_row(list, *row, true, place, p, cx));
-        }
-        column.into_any_element()
+        column
+            .children(self.render_rows(rows, true, place, p, cx))
+            .into_any_element()
     }
 
     fn group_head(
@@ -693,8 +676,8 @@ impl InboxPage {
     }
 
     fn render_foot(&self, p: &ModalPalette, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let list = self.list(cx);
-        let snoozed: Vec<_> = list.snoozed().collect();
+        let rows = self.page_rows(cx);
+        let (list, snoozed) = (&rows.list, &rows.snoozed);
         let muted: Vec<_> = list.muted().collect();
         let spaces = &list.muted_spaces;
         if snoozed.is_empty() && muted.is_empty() && spaces.is_empty() {
@@ -719,16 +702,9 @@ impl InboxPage {
                 })),
             );
             if self.snoozed_open {
-                for (project, row) in snoozed {
-                    let Some(listed) = ListedRow::of(&list, project, row) else {
-                        continue;
-                    };
-                    let (page, p) = (cx.entity(), *p);
-                    let line = on_screen(at(ROW), move |_, cx| {
-                        page.update(cx, |page, cx| page.render_snoozed(&listed, &p, cx))
-                    });
-                    column = column.child(line.follows_focus(&self.scroll, &self.follows_focus));
-                }
+                column = column.child(self.rows_as_lines(snoozed, p, cx, |page, row, _, p, cx| {
+                    page.render_snoozed(row, p, cx)
+                }));
             }
         }
         if !muted.is_empty() || !spaces.is_empty() {
@@ -750,7 +726,7 @@ impl InboxPage {
             );
             if self.muted_open {
                 for space in spaces {
-                    column = column.child(self.render_muted_space(&list, space, p, cx));
+                    column = column.child(self.render_muted_space(list, space, p, cx));
                 }
                 for project in muted {
                     column = column.child(self.render_muted(project, p, cx));
@@ -993,9 +969,10 @@ impl InboxPage {
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let list = self.list(cx);
+        let rows = self.page_rows(cx);
+        let list = rows.list.clone();
         if !split.moving() {
-            self.note_rows(&list);
+            self.note_rows(&rows);
         }
         let place = self.split.rows(Side::Alone, split, &self.scroll);
         let mut column = v_flex()
@@ -1020,37 +997,26 @@ impl InboxPage {
             );
         }
         // With nothing else left, the one that goes through what finished is offered on top.
-        if list.to_catch_up() == 0 && list.finished() > 0 {
-            column = column.child(self.render_only_finished(list.finished(), p, cx));
+        if rows.to_catch_up == 0 && rows.finished > 0 {
+            column = column.child(self.render_only_finished(rows.finished, p, cx));
         }
         let foot = (self.render_foot(p, cx)).map(|foot| place.row("foot", (0.0, 0.0), foot));
-        let urgent = list.urgent();
+        let (urgent, shown, suggestions) = (&rows.urgent, &rows.projects, &rows.suggestions);
         let empty = list.shown().next().is_none();
-        let suggestions = list.suggestions();
-        let shown: Vec<_> = (list.shown())
-            .filter(|project| {
-                let grouped = |row: &Value| {
-                    row["kind"] == "suggestion" || !urgent.is_empty() && row["urgent"] == true
-                };
-                project.rows().any(|row| !grouped(row))
-            })
-            .collect();
         let under = !suggestions.is_empty() || foot.is_some();
         if !urgent.is_empty() {
             let line_under = !shown.is_empty() || under;
             let group = Group::Urgent;
-            let rows = self.render_group(&list, group, &urgent, line_under, &place, p, cx);
+            let rows = self.render_group(&list, group, urgent, line_under, &place, p, cx);
             column = column.child(rows);
         }
         for (at, project) in shown.iter().enumerate() {
             let line_under = at + 1 < shown.len() || under;
-            let urgent = !urgent.is_empty();
-            let project = self.render_project(&list, project, urgent, line_under, &place, p, cx);
-            column = column.children(project);
+            column = column.child(self.render_project(project, line_under, &place, p, cx));
         }
         if !suggestions.is_empty() {
             let (group, line_under) = (Group::Suggestions, foot.is_some());
-            let rows = self.render_group(&list, group, &suggestions, line_under, &place, p, cx);
+            let rows = self.render_group(&list, group, suggestions, line_under, &place, p, cx);
             column = column.child(rows);
         }
         // The offline line already says why nothing shows.

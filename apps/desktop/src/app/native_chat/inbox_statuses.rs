@@ -13,8 +13,8 @@
 //! (apps/mobile/app/src/chat/native/cards/InboxStatuses.tsx).
 
 use super::work_cards::{
-    DOCK_GAP, DOCK_ROW_PAD_X, dock_group_label, dock_group_line, dock_rows_width, dock_text_cut,
-    dock_text_width, dock_trail_button,
+    DOCK_GAP, DOCK_ROW_PAD_X, StatusSection, dock_group_label, dock_group_line, dock_rows_width,
+    dock_text_cut, dock_text_width, dock_trail_button,
 };
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::native_chat::cursor::ChatCursor as _;
@@ -200,55 +200,19 @@ impl NativeChatView {
             .into_any_element()
     }
 
-    /// Statuses split by kind (Suggestions and Finished; the user's W243 and W261 decisions in
-    /// gx-chat-core `inbox_statuses::KINDS`), each its own section; a core from before the split
-    /// sends one. `value` is the dock's `statuses` with its rows held (inbox_hold.rs), so each
-    /// kind takes its rows from it, in their held order.
-    pub(super) fn work_dock_status_sections(
-        &self,
-        value: &Value,
-        above: bool,
-        open_above: &mut bool,
-        p: &ChatAppearance,
-        cx: &mut Context<Self>,
-    ) -> Vec<Vec<AnyElement>> {
-        let sections = value["sections"].as_array().cloned().unwrap_or_default();
-        if sections.is_empty() {
-            return vec![self.work_dock_statuses(value, "", above, open_above, p, cx)];
-        }
-        let mut above = above;
-        let mut out = Vec::new();
-        for mut section in sections {
-            let id = text(&section, "id");
-            section["rows"] = Value::Array(
-                value["rows"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter(|row| text(row, "section") == id)
-                    .cloned()
-                    .collect(),
-            );
-            ghostex_gx_chat_core::extras::inbox_hold::only_drawn(&mut section);
-            out.push(self.work_dock_statuses(&section, &id, above, open_above, p, cx));
-            above = true;
-        }
-        out
-    }
-
     /// A Statuses header and, unfolded, its rows and "N more". With rows `above` it, the groups'
     /// hairline runs along its top edge while it is open or moving.
-    fn work_dock_statuses(
+    pub(super) fn work_dock_statuses(
         &self,
-        value: &Value,
-        kind: &str,
+        section: &StatusSection,
         above: bool,
         open_above: &mut bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let s = p.scale;
-        let kind = statuses_kind(kind);
+        let value = &section.value;
+        let kind = statuses_kind(&section.id);
         let core_open = value["folded"] != true;
         let open = self.effective_dock_section_open(kind.section, core_open);
         let (motion, turn) = self.dock_fold(kind.motion, open, cx);
@@ -359,18 +323,18 @@ impl NativeChatView {
             let shown = value["shown"]
                 .as_u64()
                 .map_or(usize::MAX, |shown| shown as usize);
-            for (index, row) in value["rows"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .take(shown)
-                .enumerate()
-            {
-                body = body.child(if row["review"].is_object() {
-                    self.dock_review_row(row, index, p, cx)
-                } else {
-                    self.dock_status_row(row, index, kind.ink == StatusesInk::Finished, p, cx)
-                });
+            let rows = 0..shown.min(section.rows.len());
+            if !rows.is_empty() {
+                let green = kind.ink == StatusesInk::Finished;
+                body = body.child(self.dock_lines(&section.rows, rows, p, cx, {
+                    move |chat, row, index, p, cx| {
+                        if row["review"].is_object() {
+                            chat.dock_review_row(row, index, p, cx)
+                        } else {
+                            chat.dock_status_row(row, index, green, p, cx)
+                        }
+                    }
+                }));
             }
             if value["more"].is_object() {
                 let more = value["more"]["command"].clone();

@@ -81,6 +81,10 @@ impl InboxProject {
             .count()
     }
 
+    pub fn is_shown(&self) -> bool {
+        !self.muted && !self.left_out && self.open() > 0
+    }
+
     pub fn open(&self) -> usize {
         self.pings.len() + self.review.len() + self.finished.len() + self.suggestions.len()
     }
@@ -134,9 +138,7 @@ pub struct InboxList {
 impl InboxList {
     /// The projects the list shows: neither muted nor left out, with something open.
     pub fn shown(&self) -> impl Iterator<Item = &InboxProject> {
-        self.projects
-            .iter()
-            .filter(|project| !project.muted && !project.left_out && project.open() > 0)
+        self.projects.iter().filter(|project| project.is_shown())
     }
 
     /// The rows an agent has stopped for, with their project, for the Urgent group on top of the
