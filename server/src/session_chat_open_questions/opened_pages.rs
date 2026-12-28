@@ -261,8 +261,9 @@ fn lost_opens(
 }
 
 /// Puts back, once per computer, that the reader opened pages whose open was forgotten when they
-/// left the list of published pages (session_chat_resources.rs `waiting_status_page_ids`), so
-/// they leave Review again. One nothing proves they opened stays there. Blocking.
+/// left the list of published pages (session_chat_resources.rs `waiting_status_page_ids`). They
+/// stay in Review as opened, dimmed and uncounted: one kept for Later in the phone's Catch up saved
+/// its place too, so nothing here takes a page away. Blocking.
 pub(crate) fn put_back_lost_opens_once(state: &AppState) {
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return;
@@ -291,6 +292,7 @@ pub(crate) fn put_back_lost_opens_once(state: &AppState) {
     let Ok(sessions) = sessions else {
         return;
     };
+    let repository = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
     for (project_id, session_id) in sessions {
         let (project_id, session_id) = (project_id.as_str(), session_id.as_str());
         let mut opened = read_opened_page_ids(&db, project_id, session_id);
@@ -309,10 +311,21 @@ pub(crate) fn put_back_lost_opens_once(state: &AppState) {
             continue;
         }
         // In front: the list drops its oldest first.
-        opened.splice(0..0, lost);
+        opened.splice(0..0, lost.iter().cloned());
         crate::session_chat_resources::invalidate_session(project_id, session_id);
         if write_id_list(state, &db, project_id, session_id, OPENED_KEY, &opened).is_err() {
             return;
+        }
+        for id in &lost {
+            crate::session_needs_you::note_review_opened(
+                state,
+                &db,
+                &repository,
+                project_id,
+                session_id,
+                id,
+                true,
+            );
         }
         refresh(state, project_id, session_id, None);
     }

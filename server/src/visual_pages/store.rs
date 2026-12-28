@@ -1063,9 +1063,11 @@ pub(super) fn store_scroll(
     write_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)
 }
 
-/// Whether the reader has had page `id` open and scrolled it ([`store_scroll`]).
+/// Whether the reader has had page `id` on screen and scrolled it ([`store_scroll`]). A page closed
+/// before it knew its place may have saved 0, which proves nothing.
 pub(crate) fn was_scrolled(gxserver_state_dir: &Path, id: &str) -> bool {
-    read_record(gxserver_state_dir, id).is_some_and(|record| record.get("scrollY").is_some())
+    read_record(gxserver_state_dir, id)
+        .is_some_and(|record| record.get("scrollY").and_then(serde_json::Value::as_u64) > Some(0))
 }
 
 /// Notes on the record that the reader closed the old-layout notice (notice.rs). Closing it again
