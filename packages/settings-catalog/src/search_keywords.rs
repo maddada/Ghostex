@@ -714,6 +714,14 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "zcode",
         ],
         "remoteScreenApprovedDevices" => &["remote screen", "trusted devices"],
+        crate::pages::FLOW_ASK_BEFORE_WINDOW_CLOSE => &[
+            "confirm close",
+            "quit",
+            "exit",
+            "by mistake",
+            "close button",
+            "x button",
+        ],
         crate::pages::FLOW_BACK_FORWARD => &[
             "navigation",
             "history",
