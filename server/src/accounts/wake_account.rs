@@ -13,6 +13,13 @@ pub(crate) fn rebind_exhausted(
     session: Value,
 ) -> Result<Value, DomainStateError> {
     let session = super::space_hold::before_start(repository, project, session)?;
+    // A `/login` typed in this chat while its account runs on a one-year sign-in.
+    let runtime = &session["runtimeSettings"];
+    if runtime["accountProvider"] == "claude" {
+        if let (Ok(home), Some(slot)) = (launch::home(), runtime["accountSlot"].as_str()) {
+            super::restore::rescue(&home, slot);
+        }
+    }
     let Some((account, command)) = rebind_target(repository, project, &session)? else {
         refuse_turned_off(repository, project, &session)?;
         return Ok(session);

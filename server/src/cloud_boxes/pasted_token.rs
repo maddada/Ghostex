@@ -184,6 +184,49 @@ pub(crate) fn still_works(state: &AppState, account_id: &str) -> Option<bool> {
     }
 }
 
+/// Asks Claude whose the account's token is, unless that is known. An error is a sentence for the
+/// user. BLOCKING.
+pub(crate) fn make_sure(
+    state: &AppState,
+    account_id: &str,
+    organization: &str,
+) -> Result<(), String> {
+    if organization.is_empty() || super::long_token::is_sure(&state.paths, account_id) {
+        return Ok(());
+    }
+    let Some(sealed) = super::long_token::sealed_token(&state.paths, account_id) else {
+        return Ok(());
+    };
+    let token = crate::vault::unseal(&state.paths, &sealed)
+        .map_err(|_| "This computer can't open the saved token. Approve this account again.")?;
+    match check(&state.paths.home_dir, &token)?.organization {
+        Some(told) if told == organization => {
+            super::long_token::note_sure(&state.paths, account_id, &sealed)
+        }
+        Some(_) => Err(
+            "This one-year sign-in belongs to another Claude account. Approve this account again."
+                .to_string(),
+        ),
+        // An older Claude Code doesn't tell.
+        None => Ok(()),
+    }
+}
+
+/// Whether Claude says that the account's saved token belongs to `organization` and still works.
+/// `None` when that can't be told now. BLOCKING.
+pub(crate) fn belongs(state: &AppState, account_id: &str, organization: &str) -> Option<bool> {
+    let sealed = super::long_token::sealed_token(&state.paths, account_id)?;
+    let token = crate::vault::unseal(&state.paths, &sealed).ok()?;
+    match check(&state.paths.home_dir, &token) {
+        // An older Claude Code doesn't tell whose it is.
+        Ok(checked) => Some(
+            organization.is_empty() || checked.organization.is_none_or(|told| told == organization),
+        ),
+        Err(why) if why == REFUSED || why == TOKEN_OVER => Some(false),
+        Err(_) => None,
+    }
+}
+
 /// Sends one short message with the token, the way a chat on it would. An error is a sentence for
 /// the user. BLOCKING.
 pub(crate) fn check(home: &Path, token: &str) -> Result<Checked, String> {

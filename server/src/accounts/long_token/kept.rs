@@ -25,6 +25,8 @@ use crate::paths::GxserverPaths;
 const KEY: &str = "accounts.keptSignIns.v1";
 /// How long Claude's normal sign-in lives when it doesn't say it.
 const SIGN_IN_DAYS: i64 = 30;
+/// An ended one is thrown away only then, in case the clock was wrong.
+const FORGET_AFTER_DAYS: i64 = 7;
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,6 +49,16 @@ pub(super) fn until(account_id: &str) -> Option<DateTime<Utc>> {
         .into_iter()
         .find(|kept| kept.account_id == account_id && kept.ends_at > Utc::now())
         .map(|kept| kept.ends_at)
+}
+
+/// The accounts with a locked away sign-in that still works.
+pub(super) fn accounts() -> Vec<String> {
+    let now = Utc::now();
+    remembered()
+        .into_iter()
+        .filter(|kept| kept.ends_at > now)
+        .map(|kept| kept.account_id)
+        .collect()
 }
 
 pub(super) fn load(db: &Connection) {
@@ -78,6 +90,10 @@ fn write(db: &Connection, all: Vec<Kept>) -> Result<(), DomainStateError> {
 }
 
 /// Locks away `login`, the credentials Claude Swap holds for the account.
+///
+/// CDXC:AgentProviders 2026-12-28 WHY:
+/// The slot gets the one-year sign-in right after this, so this one commit goes to the disk at
+/// once: with the database's usual `synchronous=NORMAL` a power cut could lose it (storage/setup.rs).
 pub(super) fn put(
     paths: &GxserverPaths,
     db: &Connection,
@@ -97,30 +113,45 @@ pub(super) fn put(
         sealed,
         ends_at,
     });
-    write(db, all)
+    db.pragma_update(None, "synchronous", "FULL")
+        .map_err(store::error)?;
+    let written = write(db, all);
+    let _ = db.pragma_update(None, "synchronous", "NORMAL");
+    written
 }
 
-/// The login itself, to put it back: Claude's part and what belongs to it.
-pub(super) fn open(paths: &GxserverPaths, account_id: &str) -> Option<Map<String, Value>> {
-    let kept = remembered()
+/// The login itself, to put it back: Claude's part and what belongs to it. `None` when there is
+/// none that still works; an error when it can't be opened now.
+pub(super) fn open(
+    paths: &GxserverPaths,
+    account_id: &str,
+) -> Result<Option<Map<String, Value>>, DomainStateError> {
+    let Some(kept) = remembered()
         .into_iter()
-        .find(|kept| kept.account_id == account_id && kept.ends_at > Utc::now())?;
-    let login = crate::vault::unseal(paths, &kept.sealed).ok()?;
-    let mut login: Map<String, Value> = serde_json::from_str(&login).ok()?;
+        .find(|kept| kept.account_id == account_id && kept.ends_at > Utc::now())
+    else {
+        return Ok(None);
+    };
+    let closed = || {
+        DomainStateError::bad_request(
+            "The account's locked away sign-in can't be opened now. Unlock the computer, then try again.",
+        )
+    };
+    let login = crate::vault::unseal(paths, &kept.sealed).map_err(|_| closed())?;
+    let mut login: Map<String, Value> = serde_json::from_str(&login).map_err(|_| closed())?;
     // The rest is not the login's, and by now older than what the account's slot has.
     login.retain(|key, _| matches!(key.as_str(), "claudeAiOauth" | "trustedDeviceToken"));
-    Some(login)
+    Ok(Some(login))
 }
 
 pub(super) fn forget(db: &Connection, account_id: &str) {
     keep_only(db, |kept| kept.account_id != account_id);
 }
 
-/// Forgets the ones that ended and the accounts that are no longer saved here.
-pub(super) fn tidy(db: &Connection, is_saved: impl Fn(&str) -> bool) {
-    keep_only(db, |kept| {
-        kept.ends_at > Utc::now() && is_saved(&kept.account_id)
-    });
+/// Forgets the ones that ended.
+pub(super) fn tidy(db: &Connection) {
+    let oldest = Utc::now() - chrono::Duration::days(FORGET_AFTER_DAYS);
+    keep_only(db, |kept| kept.ends_at > oldest);
 }
 
 fn keep_only(db: &Connection, wanted: impl Fn(&Kept) -> bool) {

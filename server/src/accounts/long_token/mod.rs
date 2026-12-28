@@ -55,7 +55,7 @@ use crate::cloud_boxes::long_token::{self as tokens, ComputerState, TokenCompute
 use crate::domain::DomainStateError;
 use crate::server::AppState;
 
-pub(crate) use receive::{handle, ENDPOINT};
+pub(crate) use receive::{handle, try_changing, ENDPOINT};
 
 /// Every operation of `/api/agentAccounts` that belongs here starts with this.
 pub(crate) const OPERATION_PREFIX: &str = "longToken";
@@ -95,7 +95,7 @@ pub(crate) enum KindHere {
 }
 
 pub(crate) fn kind_here(account_id: &str) -> KindHere {
-    if night_cover::on(account_id).is_some() || held::find(account_id).is_some() {
+    if night_cover::on(account_id).is_some() || night_cover::runs_on_sent(account_id) {
         KindHere::OneYear
     } else {
         KindHere::SignIn
@@ -192,6 +192,9 @@ pub(super) fn dispatch(
                     "This computer isn't connected. Open Ghostex on it, then try again.",
                 ));
             };
+            if allowed {
+                make_sure(state, account()?)?;
+            }
             tokens::allow(
                 &state.paths,
                 &id,
@@ -210,6 +213,9 @@ pub(super) fn dispatch(
                     DomainStateError::bad_request("Choose whether the token may take over.")
                 })?;
             let id = &account()?.id;
+            if allowed {
+                make_sure(state, account()?)?;
+            }
             let note = || tokens::allow_night_cover(&state.paths, id, allowed);
             if !allowed && night_cover::is_covered(id) {
                 night_cover::end(state, id, note)?;
@@ -230,6 +236,14 @@ pub(super) fn dispatch(
     }
     // Making one can have added an account since; nothing here changes the list.
     serde_json::to_value(view(state, &accounts)).map_err(store::error)
+}
+
+/// A token made for boxes was never compared with the account. Before it becomes a login of the
+/// user's computers, Claude says whose it is.
+fn make_sure(state: &AppState, account: &SavedAccount) -> Result<(), DomainStateError> {
+    let (_, organization) = account.identity.split_once(':').unwrap_or_default();
+    crate::cloud_boxes::pasted_token::make_sure(state, &account.id, organization)
+        .map_err(DomainStateError::bad_request)
 }
 
 /// Takes the account's token back from this computer, its boxes and every computer it was sent to.

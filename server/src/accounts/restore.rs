@@ -146,6 +146,10 @@ pub(super) fn last_plan(selector: &str) -> Option<Plan> {
 /// Restores slot `selector` when the accounts snapshot reads it Needs sign-in, before a session
 /// starts, wakes, resumes or switches onto it. True when its login was put back.
 pub(crate) fn before_start(home: &Path, selector: &str) -> bool {
+    if rescue(home, selector) {
+        super::runtime::invalidate_snapshot();
+        return true;
+    }
     let snapshot = super::runtime::current_snapshot();
     let needs_sign_in = snapshot.accounts.iter().any(|account| {
         account.provider == Provider::Claude
@@ -349,28 +353,123 @@ pub(super) fn newest_login(home: &Path, selector: &str, email: &str) -> Result<O
     let Ok(slot) = ClaudeSlot::read(home, selector) else {
         return Ok(saved);
     };
-    // Something without a refresh token took the login's place while a Claude ran on the profile:
-    // what the profile still has is what was replaced.
-    let renews = saved.as_deref().is_some_and(|saved| {
-        serde_json::from_str::<Value>(saved)
-            .ok()
-            .and_then(|login| {
-                login["claudeAiOauth"]["refreshToken"]
-                    .as_str()
-                    .map(|token| !token.is_empty())
-            })
-            .unwrap_or(false)
-    });
-    if !renews && saved.is_some() && profile_is_stale(Path::new(&slot.session_dir())) {
-        return Ok(saved);
-    }
     let Some(profile) = profile_of(&slot)? else {
         return Ok(saved);
     };
+    // Something without a refresh token took the login's place while a Claude ran on the profile:
+    // what the profile still has is what was replaced, or a sign-in made there since.
+    let renews = saved
+        .as_deref()
+        .is_some_and(|saved| lineage(saved).is_some());
+    if !renews
+        && saved.is_some()
+        && profile_is_stale(Path::new(&slot.session_dir()))
+        && !is_new_sign_in(&profile)
+    {
+        return Ok(saved);
+    }
     let newer = Generation::read(&profile).is_some_and(|profile| {
         profile.newer_than(saved.as_deref().and_then(Generation::read).as_ref())
     });
     Ok(if newer { Some(profile) } else { saved })
+}
+
+/// Which sign-in these credentials are: `None` for what Claude can't renew, such as a one-year
+/// token, an API key or a login without content.
+pub(super) fn lineage(credentials: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(credentials).ok()?;
+    value["claudeAiOauth"]["refreshToken"]
+        .as_str()
+        .filter(|token| !token.is_empty())?;
+    Some(Generation::read(credentials)?.fingerprint)
+}
+
+/// The sign-ins a one-year token took the place of since gxserver started, by [`lineage`].
+static REPLACED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
+
+pub(super) fn note_replaced(lineage: &str) {
+    REPLACED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(lineage.to_string());
+}
+
+/// A sign-in in a profile whose slot got something else, made there since: Claude renews it while
+/// it runs, and the ended one that was replaced has no access key that still works.
+fn is_new_sign_in(profile: &str) -> bool {
+    let now = chrono::Utc::now().timestamp_millis();
+    Generation::read(profile).is_some_and(|login| login.expires_at > now)
+        && lineage(profile).is_some_and(|lineage| {
+            !REPLACED
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(&lineage)
+        })
+}
+
+/// Saves a sign-in that only the slot's session profile has into the slot, as [`restore`] does:
+/// true when it did. A Claude that runs on the profile goes on renewing it, so that waits.
+///
+/// CDXC:AgentProviders 2026-12-28 WHY:
+/// `cswap import` looks at the slot's saved copy only and then deletes the profile's login, or has
+/// the next `cswap run` delete it. A `/login` typed in a chat is only in the profile, so without
+/// this a one-year token went over a sign-in the user had just made.
+pub(super) fn bring_home(home: &Path, selector: &str, email: &str) -> Result<bool, ()> {
+    super::claude_resets::forget_keychain_reads();
+    let Some(newest) = newest_login(home, selector, email)? else {
+        return Ok(false);
+    };
+    if lineage(&newest).is_none()
+        || saved_login(home, selector, email)?.as_deref() == Some(newest.as_str())
+        || claudes_on_profile(home, selector) > 0
+    {
+        return Ok(false);
+    }
+    let slot = ClaudeSlot::read(home, selector).map_err(|_| ())?;
+    let saved = save_profile_login(home, &slot);
+    super::claude_resets::forget_keychain_reads();
+    saved.then_some(true).ok_or(())
+}
+
+/// A chat is about to start on a slot that got a token, or nothing, while the user signed in to
+/// the account in a chat there: cswap would delete that sign-in now. True when it is saved.
+pub(super) fn rescue(home: &Path, selector: &str) -> bool {
+    let Ok(slot) = ClaudeSlot::read(home, selector) else {
+        return false;
+    };
+    if !crate::agent_data_access::sign_ins_allowed()
+        || !profile_is_stale(Path::new(&slot.session_dir()))
+    {
+        return false;
+    }
+    // Whoever changes a login now looks for such a sign-in itself.
+    let Some(_changing) = super::long_token::try_changing() else {
+        return false;
+    };
+    let renews = match saved_login(home, selector, slot.email()) {
+        Ok(saved) => saved.is_none_or(|saved| lineage(&saved).is_some()),
+        Err(()) => true,
+    };
+    !renews && bring_home(home, selector, slot.email()) == Ok(true)
+}
+
+/// The copy cswap keeps of the slot's login before the present one.
+pub(super) fn previous_login(home: &Path, selector: &str, email: &str) -> Option<String> {
+    super::claude_resets::forget_keychain_reads();
+    keychain("claude-swap", &format!("account-{selector}-{email}.prev"))
+        .ok()
+        .flatten()
+        .or_else(|| read_vault(&vault_file(home, selector, email).with_extension("enc.prev")))
+}
+
+/// The computer's own `~/.claude` login.
+pub(super) fn default_login(home: &Path) -> Option<String> {
+    profile_text(
+        &ghostex_paths::agent_homes::claude_default_home(&home),
+        Some("Claude Code-credentials"),
+    )
+    .ok()
+    .flatten()
 }
 
 /// cswap's mark on a profile whose slot got another login while a Claude ran there, in both places
@@ -477,29 +576,47 @@ fn profile_names_account(session: &Path, slot: &ClaudeSlot) -> bool {
         })
 }
 
-/// Whether a Claude runs on slot `selector`'s session profile.
-pub(super) fn slot_profile_live(home: &Path, selector: &str) -> bool {
-    ClaudeSlot::read(home, selector).is_ok_and(|slot| profile_live(Path::new(&slot.session_dir())))
+/// How many Claudes run on slot `selector`'s session profile.
+pub(super) fn claudes_on_profile(home: &Path, selector: &str) -> usize {
+    ClaudeSlot::read(home, selector).map_or(0, |slot| running_on(Path::new(&slot.session_dir())))
+}
+
+/// Waits until the Claudes of chats that were just put to sleep have exited, which takes them a
+/// moment: false when one still runs. BLOCKING.
+pub(super) fn wait_until_quiet(home: &Path, selector: &str) -> bool {
+    let started = Instant::now();
+    while claudes_on_profile(home, selector) > 0 {
+        if started.elapsed() > Duration::from_secs(10) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    true
 }
 
 /// A Claude runs on the profile: Claude writes `sessions/<pid>.json` there while it runs. A record
 /// that cannot be read counts as running, as cswap counts it.
 fn profile_live(session: &Path) -> bool {
+    running_on(session) > 0
+}
+
+fn running_on(session: &Path) -> usize {
     let Ok(entries) = std::fs::read_dir(session.join("sessions")) else {
-        return false;
+        return 0;
     };
-    entries.flatten().any(|entry| {
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("json") {
-            return false;
-        }
-        std::fs::read(&path)
+    let runs = |path: &Path| {
+        std::fs::read(path)
             .ok()
             .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
             .and_then(|record| record["pid"].as_u64())
             .and_then(|pid| u32::try_from(pid).ok())
             .is_none_or(crate::platform::process::process_is_alive)
-    })
+    };
+    entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("json") && runs(path))
+        .count()
 }
 
 /// A Keychain item's secret, `None` when there is no such item, `Err` when the Keychain did not
@@ -752,6 +869,10 @@ mod tests {
         let mark = session.with_file_name(format!(".{name}.cswap-stale-credentials"));
         std::fs::write(&mark, "").unwrap();
         assert_eq!(newest(), Ok(Some(login("", 0))));
+        // Signed in again in that Claude since.
+        let tomorrow = chrono::Utc::now().timestamp_millis() + 86_400_000;
+        std::fs::write(session.join(".credentials.json"), login("again", tomorrow)).unwrap();
+        assert_eq!(newest(), Ok(Some(login("again", tomorrow))));
 
         // Unreadable is not the same as none.
         std::fs::write(&vault, "not a login").unwrap();

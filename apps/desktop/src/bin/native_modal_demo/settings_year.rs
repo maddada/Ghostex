@@ -7,7 +7,8 @@
 //! `accounts-year-approve`, `accounts-year-checking`, `accounts-year-wrong`,
 //! `accounts-year-wrong-unknown`, `accounts-year-confirm`, `accounts-year-refused`,
 //! `accounts-year-done`, `accounts-year-done-open` (one account's computers),
-//! `accounts-year-done-mixed` (eight accounts, some not done), `accounts-year-back`,
+//! `accounts-year-done-mixed` (eight accounts, some not done), `accounts-year-done-new` (a computer
+//! connected since), `accounts-year-back`,
 //! `accounts-year-lost` and `accounts-year-lost-checked` (one still works at Claude).
 use serde_json::{Value, json};
 
@@ -110,7 +111,9 @@ fn computers(state: &str) -> Vec<Value> {
             ("mac-mini", "Mac mini", "older"),
             ("windows-pc", "Windows PC", "off"),
         ] {
-            all.push(json!({ "serverId": id, "name": name, "reach": reach, "chosen": true }));
+            let new = state == "accounts-year-done-new" && id == "windows-pc";
+            let (reach, chosen) = if new { ("on", false) } else { (reach, true) };
+            all.push(json!({ "serverId": id, "name": name, "reach": reach, "chosen": chosen }));
         }
     }
     all
@@ -163,7 +166,14 @@ pub(super) fn answer(state: &str) -> Value {
                 ("studio-pc", if at == 2 { "oneYear" } else { "standsBy" }),
                 ("macbook", if at == 1 { "changing" } else { "oneYear" }),
                 ("mac-mini", "older"),
-                ("windows-pc", "waiting"),
+                (
+                    "windows-pc",
+                    if state == "accounts-year-done-new" {
+                        "off"
+                    } else {
+                        "waiting"
+                    },
+                ),
             ]
             .map(|(id, state)| {
                 // The account that was signed out had no sign-in to lock away.

@@ -392,6 +392,49 @@ fn forget_if_over(store: &mut Store, account_id: &str) {
     }
 }
 
+/// Makes the account's token the computers' too, unless it is already: false without one that still
+/// works. One from another computer never goes over this computer's own token for boxes.
+fn for_computers(store: &mut Store, account_id: &str) -> bool {
+    let Some(token) = store.token(account_id).filter(|token| !token.ended()) else {
+        return false;
+    };
+    let is_theirs = store
+        .long_tokens
+        .get(account_id)
+        .is_some_and(|long| long.sealed_token.as_deref() == Some(token.sealed.as_str()));
+    if !is_theirs {
+        store.put_token(account_id, &token, Uses::COMPUTERS);
+    }
+    true
+}
+
+/// Whether Claude said that the token is this account's.
+pub(crate) fn is_sure(paths: &GxserverPaths, account_id: &str) -> bool {
+    read_store(paths)
+        .token(account_id)
+        .is_some_and(|token| token.sure)
+}
+
+/// Claude said that the token `sealed` is this account's.
+pub(crate) fn note_sure(
+    paths: &GxserverPaths,
+    account_id: &str,
+    sealed: &str,
+) -> Result<(), String> {
+    update_store(paths, |store| {
+        if store
+            .token(account_id)
+            .is_none_or(|token| token.sealed != sealed)
+            || !for_computers(store, account_id)
+        {
+            return;
+        }
+        if let Some(long) = store.long_tokens.get_mut(account_id) {
+            long.sure = true;
+        }
+    })
+}
+
 /// Ticks a computer, which then does `uses` with the token, or unticks it with `None`. An error is
 /// a sentence for the user.
 pub(crate) fn allow(
@@ -416,12 +459,11 @@ pub(crate) fn allow(
             forget_if_over(store, account_id);
             return;
         };
-        let Some(token) = store.token(account_id).filter(|token| !token.ended()) else {
+        // From here on the token is the computers' too, so removing it from boxes keeps it.
+        if !for_computers(store, account_id) {
             missing = true;
             return;
-        };
-        // From here on the token is the computers' too, so removing it from boxes keeps it.
-        store.put_token(account_id, &token, Uses::COMPUTERS);
+        }
         let Some(long) = store.long_tokens.get_mut(account_id) else {
             return;
         };
@@ -452,13 +494,9 @@ pub(crate) fn allow_night_cover(
 ) -> Result<(), String> {
     let mut missing = false;
     update_store(paths, |store| {
-        if allowed {
-            let Some(token) = store.token(account_id).filter(|token| !token.ended()) else {
-                missing = true;
-                return;
-            };
-            // As in `allow`: from here on it is this computer's too, not only the boxes'.
-            store.put_token(account_id, &token, Uses::COMPUTERS);
+        if allowed && !for_computers(store, account_id) {
+            missing = true;
+            return;
         }
         if let Some(long) = store.long_tokens.get_mut(account_id) {
             long.night_cover = allowed;
@@ -525,7 +563,7 @@ pub(crate) fn keep_sent(
             made_at: token.made_at.to_string(),
             made_on: Some(made_on),
             sealed,
-            sure: true,
+            sure: token.sure,
         };
         new = keep_in(store, account_id, from, token, uses, picked_at);
     })?;
@@ -573,6 +611,8 @@ pub(crate) struct SentToken<'a> {
     /// RFC3339, when anybody knows it.
     pub(crate) ends_at: Option<&'a str>,
     pub(crate) picked_at: &'a str,
+    /// Claude told the other computer that it is this account's.
+    pub(crate) sure: bool,
 }
 
 /// What this computer knows of an account's token, for the readers that run for every row.

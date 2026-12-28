@@ -26,7 +26,8 @@ use super::widgets::{account_badge, account_text};
 use super::year_state::{KEEP_NONE, Step, is_ready, year_use};
 use super::{AccountsTab, Pane};
 use ghostex_gx_protocol::year_sign_in::{
-    YearAccount, YearAccountState, YearCheck, YearComputer, YearReach, YearUse, YearUseState,
+    YearAccount, YearAccountState, YearCheck, YearComputer, YearReach, YearSignInResult, YearUse,
+    YearUseState,
 };
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -1466,6 +1467,30 @@ impl AccountsTab {
             self.year_line(p, false, name, Some(note.into()), Vec::new())
                 .into_any_element()
         }));
+        // Connected since, or left out.
+        for computer in &answer.computers {
+            if computer.chosen || still_has_one(&answer, &computer.server_id) {
+                continue;
+            }
+            let add = self.year_button(
+                p,
+                format!("accounts-year-add-{}", computer.server_id),
+                "Set up…",
+                false,
+                Self::year_step(Step::Choose),
+                cx,
+            );
+            computer_rows.push(
+                self.year_line(
+                    p,
+                    false,
+                    computer.name.clone(),
+                    Some("Not set up".into()),
+                    vec![add],
+                )
+                .into_any_element(),
+            );
+        }
         let many = answer.computers.len() > 1;
         let mut parts = vec![self.year_heading(
             p,
@@ -1502,17 +1527,6 @@ impl AccountsTab {
                 .px(px(4.0))
                 .gap_x(px(20.0))
                 .flex_wrap()
-                .child(self.year_quiet_link(
-                    p,
-                    "accounts-year-change",
-                    if many {
-                        "Change accounts or computers"
-                    } else {
-                        "Change accounts"
-                    },
-                    Step::Choose,
-                    cx,
-                ))
                 .child(self.year_quiet_link(
                     p,
                     "accounts-year-back",
@@ -1855,6 +1869,15 @@ impl AccountsTab {
         }
         parts
     }
+}
+
+/// Whether something is still going on with the computer, so the last screen has a line for it.
+fn still_has_one(answer: &YearSignInResult, server_id: &str) -> bool {
+    answer
+        .accounts
+        .iter()
+        .filter_map(|account| year_use(account, server_id))
+        .any(|with| with.state != YearUseState::Off)
 }
 
 fn again_detail(accounts: usize) -> String {

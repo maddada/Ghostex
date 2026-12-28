@@ -41,6 +41,15 @@ pub(super) fn changing() -> std::sync::MutexGuard<'static, ()> {
     CHANGING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// `None` while a login is being changed, by this thread too.
+pub(crate) fn try_changing() -> Option<std::sync::MutexGuard<'static, ()>> {
+    match CHANGING.try_lock() {
+        Ok(changing) => Some(changing),
+        Err(std::sync::TryLockError::Poisoned(changing)) => Some(changing.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+    }
+}
+
 /// BLOCKING.
 pub(crate) fn handle(
     state: &AppState,
@@ -69,7 +78,7 @@ pub(crate) fn handle(
     }
     let id = text(params, "accountId");
     let kept = if op == "drop" {
-        drop_kept(state, server_id, id)?
+        drop_kept(state, server_id, id, text(params, "madeAt"))?
     } else {
         None
     };
@@ -176,18 +185,44 @@ pub(super) enum Login {
     SignIn,
 }
 
-/// Reads the slot's saved login afresh. The login never leaves this function.
+fn unread() -> DomainStateError {
+    DomainStateError::bad_request(
+        "The account's saved login couldn't be read. Unlock the computer, then try again.",
+    )
+}
+
+/// Reads the account's newest login afresh, also one that only a chat's Claude has so far
+/// ([`bring_home`] puts that into the slot).
 pub(super) fn login(home: &Path, row: &SwapRow) -> Result<Login, DomainStateError> {
     claude_resets::forget_keychain_reads();
-    let saved = restore::newest_login(home, &row.slot, &row.email).map_err(|()| {
-        DomainStateError::bad_request(
-            "The account's saved login couldn't be read. Unlock the computer, then try again.",
-        )
-    })?;
-    let Some(saved) = saved else {
-        return Ok(Login::Nothing);
+    restore::newest_login(home, &row.slot, &row.email)
+        .map(kind)
+        .map_err(|()| unread())
+}
+
+/// What Claude Swap's own copy is, which can still be a token after the user signed in in a chat.
+pub(super) fn saved(home: &Path, row: &SwapRow) -> Result<Login, DomainStateError> {
+    claude_resets::forget_keychain_reads();
+    restore::saved_login(home, &row.slot, &row.email)
+        .map(kind)
+        .map_err(|()| unread())
+}
+
+/// Puts a sign-in that only a chat's Claude had into the slot, once no Claude runs there: true when
+/// it did. The caller holds [`changing`].
+pub(super) fn bring_home(home: &Path, row: &SwapRow) -> Result<bool, DomainStateError> {
+    if row.slot.is_empty() {
+        return Ok(false);
+    }
+    restore::bring_home(home, &row.slot, &row.email).map_err(|()| unread())
+}
+
+/// The login never leaves this function.
+pub(super) fn kind(login: Option<String>) -> Login {
+    let Some(login) = login else {
+        return Login::Nothing;
     };
-    let value: Value = serde_json::from_str(&saved).unwrap_or(Value::Null);
+    let value: Value = serde_json::from_str(&login).unwrap_or(Value::Null);
     let oauth = &value["claudeAiOauth"];
     let filled = |key: &str| oauth[key].as_str().filter(|value| !value.is_empty());
     // As Claude Swap tells them apart: a setup token has no refresh token and may only talk to
@@ -197,13 +232,13 @@ pub(super) fn login(home: &Path, row: &SwapRow) -> Result<Login, DomainStateErro
         .is_some_and(|scopes| scopes.len() == 1 && scopes[0] == "user:inference");
     let now = chrono::Utc::now().timestamp_millis();
     let over = |key: &str| oauth[key].as_i64().is_some_and(|at| at <= now);
-    Ok(match (filled("accessToken"), filled("refreshToken")) {
+    match (filled("accessToken"), filled("refreshToken")) {
         (Some(token), None) if only_inference => Login::Token(held::fingerprint(token)),
         (None, None) if oauth.is_object() => Login::SignedOut,
         // Its own last day has passed: Claude can't renew it any more.
         _ if over("expiresAt") && over("refreshTokenExpiresAt") => Login::SignedOut,
         _ => Login::SignIn,
-    })
+    }
 }
 
 /// Reading and changing logins is off while the user chose Don't allow in Settings › Accounts.
@@ -274,6 +309,7 @@ fn save(
             made_at: text(params, "madeAt"),
             ends_at: Some(text(params, "endsAt")).filter(|at| !at.is_empty()),
             picked_at: text(params, "pickedAt"),
+            sure: params.get("sure").and_then(Value::as_bool) == Some(true),
         };
         let uses = TokenUse::from_wire(uses);
         if tokens::keep_sent(&state.paths, &id, sent_by, sent, uses)
@@ -508,17 +544,23 @@ fn drop_kept(
     state: &AppState,
     server_id: &str,
     id: &str,
+    made_at: &str,
 ) -> Result<Option<&'static str>, DomainStateError> {
     let sent = tokens::views(&state.paths)
         .remove(id)
-        .and_then(|view| view.from)
-        .is_some_and(|from| from.server_id == server_id);
+        .is_some_and(|view| match view.from {
+            Some(from) => from.server_id == server_id,
+            // A Ghostex from before the wizard ran here since and dropped the sender's name.
+            None => {
+                view.has_token && !made_at.is_empty() && view.added_at.as_deref() == Some(made_at)
+            }
+        });
     if !sent {
         return Ok(None);
     }
     let forget = || tokens::end(&state.paths, id);
     let gone = if held::find(id).is_none() {
-        night_cover::end(state, id, forget)?
+        night_cover::end(state, id, forget)? || night_cover::is_gone_soon(id)
     } else {
         forget().map_err(DomainStateError::bad_request)?;
         true
@@ -556,8 +598,13 @@ fn drop_token(
         held::keep(&db, id, None)?;
         return Ok("notHeld");
     };
+    bring_home(home, &row)?;
     match login(home, &row)? {
         Login::Token(fingerprint) if fingerprint == held.token_sha256 => {}
+        // Signed in in a chat that still runs: Claude Swap's copy is the token until it is idle.
+        Login::SignIn if saved(home, &row)? == Login::Token(held.token_sha256.clone()) => {
+            return Ok("inUse");
+        }
         // The user signed in here since, or put a token of their own there.
         Login::Token(_) | Login::SignIn | Login::SignedOut => {
             forget_previous(home, &row, &held.token_sha256);

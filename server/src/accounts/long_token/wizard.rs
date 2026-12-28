@@ -630,7 +630,9 @@ fn account_row(
 }
 
 fn own_use(id: &str) -> YearUse {
-    let state = if night_cover::on(id).is_some() || held::find(id).is_some() {
+    let state = if night_cover::still_has(id) {
+        YearUseState::Removing
+    } else if night_cover::on(id).is_some() || held::find(id).is_some() {
         YearUseState::OneYear
     } else if night_cover::changes_soon(id) {
         YearUseState::Changing

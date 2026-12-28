@@ -16,7 +16,10 @@ Environment:
         GHOSTEX_NATIVE_MODAL_DEMO_HOVER=<x>,<y> points at that spot first, for a tooltip;
         GHOSTEX_NATIVE_MODAL_DEMO_CLICKS=<x>,<y>;<x>,<y> clicks each spot in turn, for a click-through
             (`hover:<x>,<y>` in the list only points there, for a tooltip after the clicks);
-            (GHOSTEX_NATIVE_MODAL_DEMO_CLICK_WAIT_MS=<ms> waits less than a second after each click);
+            (GHOSTEX_NATIVE_MODAL_DEMO_CLICK_WAIT_MS=<ms> waits less than a second after each click,
+            an entry `wait:<ms>` waits there);
+        GHOSTEX_NATIVE_MODAL_DEMO_FILM=<dir> also saves about ten pictures a second while the clicks
+            run, and `moves.txt` with when and where each click was, to make a film of it;
         GHOSTEX_NATIVE_MODAL_DEMO_KEYS=<key>,<key> then presses each key, for a typing check;
         on Linux GHOSTEX_NATIVE_MODAL_DEMO_HEADLESS=1 draws it with no window at all)
     GHOSTEX_EXPORT_MODAL_DEMO_PREFS=<file>                    (Export's saved choices)
@@ -536,6 +539,11 @@ fn snapshot_after_wait(window: WindowHandle<Root>, path: String, cx: &mut App) {
                 .timer(std::time::Duration::from_millis(1500))
                 .await;
         }
+        let film = std::env::var_os("GHOSTEX_NATIVE_MODAL_DEMO_FILM").map(std::path::PathBuf::from);
+        let began = std::time::Instant::now();
+        if let Some(folder) = film.clone() {
+            film_window(window, folder, began, cx);
+        }
         // GHOSTEX_NATIVE_MODAL_DEMO_CLICKS=<x>,<y>;<x>,<y>…: left-click each point in turn (a
         // second apart) before drawing, for a click-through check (a tile, then Back). An entry
         // `key:<key>` presses that key at its place in the list (click a field, type, click Send),
@@ -547,6 +555,9 @@ fn snapshot_after_wait(window: WindowHandle<Root>, path: String, cx: &mut App) {
                 .filter_map(|spot| {
                     if let Some(key) = spot.strip_prefix("key:") {
                         return Some((Err(key.to_string()), false));
+                    }
+                    if spot.starts_with("wait:") {
+                        return Some((Err(spot.to_string()), false));
                     }
                     let (spot, hover_only) = match spot.strip_prefix("hover:") {
                         Some(spot) => (spot, true),
@@ -563,6 +574,27 @@ fn snapshot_after_wait(window: WindowHandle<Root>, path: String, cx: &mut App) {
                 })
                 .collect();
         for (step, hover_only) in steps {
+            if let Err(wait) = &step
+                && let Some(ms) = wait.strip_prefix("wait:")
+            {
+                let ms = ms.trim().parse().unwrap_or(1000);
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(ms))
+                    .await;
+                continue;
+            }
+            if let (Some(folder), Ok(position)) = (&film, &step) {
+                use std::io::Write as _;
+                let (x, y) = (f32::from(position.x), f32::from(position.y));
+                let kind = if hover_only { "point" } else { "click" };
+                let _ = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(folder.join("moves.txt"))
+                    .and_then(|mut file| {
+                        writeln!(file, "{} {kind} {x} {y}", began.elapsed().as_millis())
+                    });
+            }
             let position = match step {
                 Ok(position) if hover_only => {
                     let _ = cx.update_window(window.into(), |_, window, cx| {
@@ -670,6 +702,39 @@ fn snapshot_after_wait(window: WindowHandle<Root>, path: String, cx: &mut App) {
             Err(error) => eprintln!("couldn't draw the snapshot: {error}"),
         });
         let _ = cx.update(|cx| cx.quit());
+    })
+    .detach();
+}
+
+/// Saves what the window shows about ten times a second, named by the milliseconds since `began`.
+#[cfg(feature = "modal-demo-snapshot")]
+fn film_window(
+    window: WindowHandle<Root>,
+    folder: std::path::PathBuf,
+    began: std::time::Instant,
+    cx: &mut gpui::AsyncApp,
+) {
+    cx.spawn(async move |cx| {
+        loop {
+            let drawn = cx.update_window(window.into(), |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.render_to_image()
+            });
+            let Ok(image) = drawn else {
+                return;
+            };
+            if let Ok(image) = image {
+                let file = folder.join(format!("{:07}.png", began.elapsed().as_millis()));
+                cx.background_executor()
+                    .spawn(async move {
+                        let _ = image.save(file);
+                    })
+                    .detach();
+            }
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(80))
+                .await;
+        }
     })
     .detach();
 }

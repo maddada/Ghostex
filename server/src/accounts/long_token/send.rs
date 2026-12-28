@@ -238,7 +238,11 @@ fn run(
     errand: &Errand,
 ) -> Result<ComputerState, (ComputerState, String)> {
     let params = match errand {
-        Errand::Drop => json!({ "op": "drop", "accountId": account_id }),
+        Errand::Drop => json!({
+            "op": "drop",
+            "accountId": account_id,
+            "madeAt": tokens::views(&state.paths).remove(account_id).and_then(|view| view.added_at),
+        }),
         Errand::Send {
             made_at,
             sealed,
@@ -266,6 +270,7 @@ fn run(
             params["endsAt"] = json!(ends_at.map(|at| at.to_rfc3339()));
             params["use"] = json!(uses);
             params["pickedAt"] = json!(picked_at);
+            params["sure"] = json!(tokens::is_sure(&state.paths, account_id));
             params["token"] = json!(token);
             params
         }

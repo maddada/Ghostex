@@ -14,11 +14,11 @@
 //! the normal one ends, and changes over at once when the user points `~/.claude` elsewhere.
 //!
 //! Every step is stored before it is taken, so a restart of gxserver in the middle goes on from
-//! there, and no step leaves the account without a login that is either in the slot or locked away.
+//! there. At every moment the normal sign-in is in the slot, locked away, or older than one the user
+//! made since: a locked away one is forgotten only once Claude Swap's own copy is a sign-in.
 
 use super::super::kept;
 use super::*;
-use crate::accounts::restore;
 
 /// After something was in the way that chats don't show, such as a Claude outside Ghostex.
 const LOOK_AGAIN_AFTER_MINUTES: i64 = 5;
@@ -67,9 +67,9 @@ fn begin(state: &AppState, db: &Connection, id: &str) -> Result<(), DomainStateE
     };
     match receive::login(home, &row)? {
         Login::SignIn => {}
-        Login::Token(_) => {
+        Login::Token(sha) => {
             tokens::change_is_over(&state.paths, id);
-            return Ok(());
+            return adopt(state, db, id, &sha).map(|_| ());
         }
         Login::Nothing | Login::SignedOut => return Ok(()),
     }
@@ -86,6 +86,14 @@ fn begin(state: &AppState, db: &Connection, id: &str) -> Result<(), DomainStateE
     if running.iter().any(|(_, busy)| *busy) {
         return Ok(());
     }
+    // A Claude started outside Ghostex goes on renewing the login: its chats stay as they are until
+    // that one is closed.
+    if restore::claudes_on_profile(home, &row.slot) > running.len() {
+        return Ok(());
+    }
+    if !is_right(state, db, id, &account)? {
+        return Ok(());
+    }
     let now = Utc::now();
     change(db, |saved| {
         saved.covers.entry(id.to_string()).or_insert_with(|| Cover {
@@ -96,6 +104,58 @@ fn begin(state: &AppState, db: &Connection, id: &str) -> Result<(), DomainStateE
         });
     })?;
     go_on(state, db, id)
+}
+
+/// Claude itself says that the token is this account's, before it takes the place of a sign-in that
+/// still works.
+///
+/// CDXC:Security 2026-12-28 WHY:
+/// The pick and the token can both come from another computer of the user. If somebody got hold of
+/// that one, this keeps them from moving this computer's chats to a Claude account of theirs.
+fn is_right(
+    state: &AppState,
+    db: &Connection,
+    id: &str,
+    account: &SavedAccount,
+) -> Result<bool, DomainStateError> {
+    let Some(token) = tokens::cover_token(&state.paths, id) else {
+        return Ok(false);
+    };
+    let organization = account.identity.split_once(':').unwrap_or_default().1;
+    let right = crate::cloud_boxes::pasted_token::belongs(state, id, organization);
+    if right == Some(true) {
+        return Ok(true);
+    }
+    change(db, |saved| {
+        if right.is_none() {
+            let again = Utc::now() + chrono::Duration::minutes(LOOK_AGAIN_AFTER_MINUTES);
+            saved.not_before.insert(id.to_string(), again);
+        } else {
+            saved.refused.insert(id.to_string(), token.made_at);
+        }
+    })?;
+    log(
+        state,
+        "yearSignInNotRight",
+        id,
+        Some(format!("Claude said: {right:?}")),
+    );
+    Ok(false)
+}
+
+/// The user picked the change, and a normal sign-in is there to lock away.
+pub(super) fn can_replace(
+    state: &AppState,
+    account: &SavedAccount,
+) -> Result<bool, DomainStateError> {
+    let home = &state.paths.home_dir;
+    if !is_due(&account.id) || runs_on_default_login(home, account) {
+        return Ok(false);
+    }
+    match receive::swap_row(home, &account.identity) {
+        Some(row) => Ok(receive::login(home, &row)? == Login::SignIn),
+        None => Ok(false),
+    }
 }
 
 /// Whether the change is still wanted: the user can go back while it runs.
@@ -144,6 +204,11 @@ fn replace(state: &AppState, db: &Connection, id: &str) -> Result<bool, DomainSt
         endpoint::cycle(state, &repo, session, "/api/sleepSession")?;
         forget_screen(state, session);
     }
+    if receive::swap_row(home, &account.identity)
+        .is_some_and(|row| !restore::wait_until_quiet(home, &row.slot))
+    {
+        return Ok(false);
+    }
     renew_first(state, home, &account)?;
     let plain = crate::vault::unseal(&state.paths, &token.sealed)
         .map_err(|_| DomainStateError::bad_request("This computer can't open the saved token."))?;
@@ -159,12 +224,13 @@ fn replace(state: &AppState, db: &Connection, id: &str) -> Result<bool, DomainSt
         let Some(row) = receive::swap_row(home, &account.identity) else {
             return Ok(false);
         };
+        receive::bring_home(home, &row)?;
         match receive::login(home, &row)? {
             Login::Token(sha) if sha == fingerprint => {}
             Login::SignIn => {
                 // A Claude started outside Ghostex would go on renewing the login that is locked
                 // away, and leave it spent.
-                if restore::slot_profile_live(home, &row.slot) {
+                if restore::claudes_on_profile(home, &row.slot) > 0 {
                     return Ok(false);
                 }
                 let unread =
@@ -172,12 +238,21 @@ fn replace(state: &AppState, db: &Connection, id: &str) -> Result<bool, DomainSt
                 let login = restore::newest_login(home, &row.slot, &row.email)
                     .map_err(|()| unread())?
                     .ok_or_else(unread)?;
+                let Some(lineage) = restore::lineage(&login) else {
+                    // An API key: it never ends, so nothing has to take its place.
+                    tokens::change_is_over(&state.paths, id);
+                    return Ok(false);
+                };
                 kept::put(&state.paths, db, id, &login)?;
-                write_token(home, &row, &plain, true)?;
+                write_token(home, &row, &plain, true, Some(&lineage))?;
+                // It is locked away now, so no other copy of it stays.
+                restore::forget_previous_login(home, &row.slot, &row.email, |login| {
+                    restore::lineage(login).as_ref() == Some(&lineage)
+                });
             }
             // Locked away already before a restart, or over since: nothing here is worth keeping.
             Login::Token(_) | Login::Nothing | Login::SignedOut => {
-                write_token(home, &row, &plain, true)?;
+                write_token(home, &row, &plain, true, None)?;
             }
         }
         if receive::login(home, &row)? != Login::Token(fingerprint.clone()) {
@@ -218,9 +293,7 @@ fn stay(state: &AppState, db: &Connection, id: &str) -> Result<(), DomainStateEr
     // The slot may have been left without a login by a write that broke off.
     {
         let _changing = receive::changing();
-        if put_back(state, id)? {
-            kept::forget(db, id);
-        }
+        put_back(state, db, id)?;
     }
     start_chats(state, db, id, Start::OnSignIn)?;
     change(db, |saved| {
@@ -239,27 +312,33 @@ fn stay(state: &AppState, db: &Connection, id: &str) -> Result<(), DomainStateEr
     Ok(())
 }
 
-/// Puts the locked away sign-in into the account's slot, unless a sign-in is there: true when one
-/// is there afterwards. The caller holds [`receive::changing`].
-fn put_back(state: &AppState, id: &str) -> Result<bool, DomainStateError> {
+/// Puts the locked away sign-in into the account's slot, unless a newer one is there: true when the
+/// account has a sign-in afterwards. The caller holds [`receive::changing`].
+fn put_back(state: &AppState, db: &Connection, id: &str) -> Result<bool, DomainStateError> {
     let home = &state.paths.home_dir;
     let Some(row) = receive::slot_of(home, id) else {
         return Ok(false);
     };
-    if receive::login(home, &row)? == Login::SignIn {
-        return Ok(true);
+    receive::bring_home(home, &row)?;
+    if receive::login(home, &row)? != Login::SignIn {
+        let Some(login) = kept::open(&state.paths, id)? else {
+            return Ok(false);
+        };
+        // Leaves no copy of the token there, as in `take_out`.
+        empty_slot(home, &row)?;
+        write_slot(home, &row, login, true, None)?;
+        if receive::login(home, &row)? != Login::SignIn {
+            return Ok(false);
+        }
     }
-    let Some(login) = kept::open(&state.paths, id) else {
-        return Ok(false);
-    };
-    // Leaves no copy of the token there, as in `finish_ending`.
-    empty_slot(home, &row)?;
-    write_slot(home, &row, login, true)?;
-    Ok(receive::login(home, &row)? == Login::SignIn)
+    if receive::saved(home, &row)? == Login::SignIn {
+        kept::forget(db, id);
+    }
+    Ok(true)
 }
 
 /// The user goes back, or Claude no longer takes the one-year sign-in: the locked away one is this
-/// account's login here again, and its chats move over as they become idle.
+/// account's login here again at once. Its chats move over as they become idle ([`move_chats`]).
 pub(super) fn give_back(
     state: &AppState,
     db: &Connection,
@@ -268,7 +347,7 @@ pub(super) fn give_back(
     let was_away = kept::until(id).is_some();
     let is_back = {
         let _changing = receive::changing();
-        put_back(state, id)?
+        put_back(state, db, id)?
     };
     if !is_back {
         // It ended meanwhile: the account needs a sign-in, as without a locked away one.
@@ -276,9 +355,8 @@ pub(super) fn give_back(
             cover.phase = Phase::Ending;
             cover.since = Utc::now();
         })?;
-        return Ok(());
+        return take_out(state, id).map(|_| ());
     }
-    kept::forget(db, id);
     if was_away {
         crate::audit::record(
             crate::audit::Action::new(
@@ -292,4 +370,117 @@ pub(super) fn give_back(
         );
     }
     leave_for_sign_in(state, db, id)
+}
+
+/// The user signed in through Ghostex while the account changed over: the change may have locked
+/// away that very sign-in, a moment after it was made.
+pub(super) fn look_after_signed_in(state: &AppState, db: &Connection) {
+    let ids = std::mem::take(&mut *SIGNED_IN.lock().unwrap_or_else(|e| e.into_inner()));
+    for id in ids {
+        if let Err(error) = signed_in(state, db, &id) {
+            log(state, "yearSignInBackFailed", &id, Some(error.message));
+        }
+    }
+}
+
+fn signed_in(state: &AppState, db: &Connection, id: &str) -> Result<(), DomainStateError> {
+    if kept::until(id).is_none() {
+        return Ok(());
+    }
+    let home = &state.paths.home_dir;
+    let Some(row) = receive::slot_of(home, id) else {
+        return Ok(());
+    };
+    let _changing = receive::changing();
+    receive::bring_home(home, &row)?;
+    if receive::saved(home, &row)? == Login::SignIn {
+        kept::forget(db, id);
+        return Ok(());
+    }
+    change(db, |saved| {
+        let cover = saved.covers.entry(id.to_string()).or_default();
+        cover.phase = Phase::Returning;
+        cover.since = Utc::now();
+    })
+}
+
+/// Accounts this module no longer looks after although it should: gxserver stopped in the middle,
+/// an older Ghostex ran here for a while, or the account was removed from Ghostex, which leaves
+/// Claude Swap with the sign-in it had.
+pub(super) fn find_lost(state: &AppState, db: &Connection) {
+    let Ok(registry) = store::read(db) else {
+        return;
+    };
+    let mut ids: BTreeSet<String> = kept::accounts().into_iter().collect();
+    ids.extend(tokens::uses_here());
+    for id in ids {
+        if cover(&id).is_some() || held::find(&id).is_some() {
+            continue;
+        }
+        let account = registry.accounts.iter().find(|account| account.id == id);
+        if let Err(error) = look_after(state, db, &id, account) {
+            log(state, "yearSignInLostFailed", &id, Some(error.message));
+        }
+    }
+}
+
+fn look_after(
+    state: &AppState,
+    db: &Connection,
+    id: &str,
+    account: Option<&SavedAccount>,
+) -> Result<(), DomainStateError> {
+    let home = &state.paths.home_dir;
+    let _changing = receive::changing();
+    let Some(row) = receive::slot_of(home, id) else {
+        // Removed from Claude Swap too: the user wants none of it here.
+        if account.is_none() {
+            kept::forget(db, id);
+        }
+        return Ok(());
+    };
+    if let (Some(account), Login::Token(sha)) = (account, receive::login(home, &row)?) {
+        let is_theirs = tokens::here(id).is_some_and(|here| here.uses.is_some());
+        if is_theirs {
+            if !account.user_disabled && !runs_on_default_login(home, account) {
+                adopt(state, db, id, &sha)?;
+            }
+            return Ok(());
+        }
+    }
+    if kept::until(id).is_some() {
+        put_back(state, db, id)?;
+        state.accounts.invalidate();
+    }
+    Ok(())
+}
+
+/// The slot holds the account's one-year sign-in without a cover: it gets one, so newer ones reach
+/// the slot and taking it back finds it. False when it is another token.
+pub(super) fn adopt(
+    state: &AppState,
+    db: &Connection,
+    id: &str,
+    sha: &str,
+) -> Result<bool, DomainStateError> {
+    let Some(token) = tokens::cover_token(&state.paths, id) else {
+        return Ok(false);
+    };
+    if held::find(id).is_some() || saved_token(state, id).as_deref() != Some(sha) {
+        return Ok(false);
+    }
+    let now = Utc::now();
+    change(db, |saved| {
+        saved.covers.entry(id.to_string()).or_insert_with(|| Cover {
+            phase: Phase::On,
+            since: now,
+            sign_in_ended_at: now,
+            token_sha256: sha.to_string(),
+            token_made_at: token.made_at,
+            token_ends_at: token.ends_at,
+            ..Cover::default()
+        });
+    })?;
+    state.accounts.invalidate();
+    Ok(true)
 }
