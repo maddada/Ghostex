@@ -722,6 +722,7 @@ fn note_replaced(gxserver_state_dir: &Path, old: &str, new: &str) {
         fields.remove("changeRequest");
         Some(fields.remove("changeUnsent"))
     });
+    super::user_actions::forget_active_change_request(gxserver_state_dir, old, None);
     if let Some(words) = unsent.flatten() {
         super::change_send::add_unsent(gxserver_state_dir, new, old, words);
     }
