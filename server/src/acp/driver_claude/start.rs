@@ -5,10 +5,14 @@ use super::*;
 /// `get_settings` reads files already in Claude's memory; a Claude too busy to answer in this
 /// time leaves the rules unknown, which asks more, never less.
 pub(super) const CLAUDE_SETTINGS_TIMEOUT: Duration = Duration::from_secs(5);
-/// `initialize` waits longer than other control requests: on a loaded computer Claude Code can
-/// take about a minute to boot (plugins, MCP servers, hooks) before it answers. A Claude that
-/// exits answers at once (the reader drops pending requests), so this only stretches a slow boot.
-const CLAUDE_INIT_TIMEOUT: Duration = Duration::from_secs(180);
+/// How long one start of Claude may take, from the first look at its command line until it answers
+/// `initialize`. On a loaded computer Claude Code can take about a minute to boot (plugins, MCP
+/// servers, hooks) before it answers. A Claude that exits answers at once (the reader drops
+/// pending requests), so this only bounds one that is slow or stuck.
+///
+/// CDXC:AgentProviders 2026-12-28 DECISION:
+/// User, on the page "New chats that never open" (Q3253 B): Ghostex stops waiting for Claude after 2 minutes, however Claude is started. It was 3 minutes for `initialize` alone.
+const CLAUDE_START_LIMIT: Duration = Duration::from_secs(120);
 
 pub(super) struct ClaudeProcess {
     pub(super) child: Child,
@@ -37,6 +41,7 @@ pub(super) fn spawn_and_init_claude(
     process_gen: &Arc<AtomicU64>,
     my_gen: u64,
 ) -> Result<ClaudeProcess, String> {
+    let started = Instant::now();
     let ClaudeLaunch {
         acp_envs,
         prog,
@@ -1068,7 +1073,7 @@ pub(super) fn spawn_and_init_claude(
             "subtype": "initialize",
             "supportedDialogKinds": [model_switch_question::DIALOG_KIND],
         }),
-        CLAUDE_INIT_TIMEOUT,
+        CLAUDE_START_LIMIT.saturating_sub(started.elapsed()),
     ) {
         Ok(init_resp) => {
             use ghostex_gx_chat_core::menus::catalog::{
@@ -1200,7 +1205,7 @@ pub(super) fn spawn_and_init_claude(
             process_gen.fetch_add(1, Ordering::AcqRel);
             *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
             state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
-            let exited = child.try_wait().ok().flatten();
+            let exited = super::startup_error::exit_of_failed_start(&mut child, &err);
             stop_claude_gracefully(&transport, &mut child, &mut lifetime, child_pid);
             return Err(super::startup_error::startup_failure_message(
                 "Claude Native",

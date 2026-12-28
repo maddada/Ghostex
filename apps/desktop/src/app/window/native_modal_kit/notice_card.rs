@@ -4,7 +4,7 @@
 //!
 //! CDXC:DesignSystem 2026-12-04 DECISION:
 //! User (notices page, "please fix this. it looks ugly. i don't want any notices looking this basic"; picked look A, "icon beside the title"): a notice is never a bare grey line. It is this card: the panel fill and hairline of the surface it sits on, a 16px icon in the muted colour beside a 2-to-6-word title, at most two sentences under it, and one main filled button (a second, neutral one only when it helps), no coloured border or tint. The same look is the phone's (apps/mobile/app/src/screens/settings/SettingsControls.tsx `NoticeCard`). Settings > Updates keeps its one plain line per computer (CDXC:Updates 2026-11-07 in apps/desktop/src/app/updates/remote.rs), by the user's choice on the same page.
-//! SEE-ALSO: AGENTS.md "Card and notice wording" (titles and sentences), [`neutral_button_fills`] (filled buttons only).
+//! SEE-ALSO: ai/ui-rules.md "Card and notice wording" (titles and sentences), [`neutral_button_fills`] (filled buttons only).
 
 use super::*;
 use gpui::prelude::FluentBuilder as _;

@@ -739,13 +739,17 @@ never touches `~/Android/Sdk` or another agent's adb.
 **The one exception to "agents never approve".** User, 2026-11-20 (Q4320, asked
 whether to pair the smoke emulator each release): "i can't click approve for
 this so i allow u for the smoke to click on approve using /cua-driver please".
-It is narrow:
-- Only during a release smoke, and only to pair **the smoke's Android emulator
-  on m7-arch** with **a throwaway test server started for that run**
+Widened 2026-12-28 (Q3267, asked whether an agent may press Approve for a test
+phone before an over-the-air phone update, "always only with test phones and
+throwaway computers" and "never your phone or your computers"): "Yes, for phone
+updates too". It is narrow:
+- Only during a release smoke or the check before an over-the-air phone update,
+  and only to pair **that run's Android emulator on m7-arch** with **a throwaway
+  test server started for that run**
   (`cargo xtask test-server start …`, which gives it its own HOME; never
   `--real-home`). Never the user's real
   gxserver or their own Ghostex window, never a real phone or computer.
-- For that pairing only, the smoke agent may make the Connect a Phone code in
+- For that pairing only, the agent doing that run may make the Connect a Phone code in
   that test server's own window and press its **Approve** with cua-driver,
   after the checks in step 5 below, and it removes the pairing and the test
   server afterwards.
@@ -1060,7 +1064,7 @@ left. Then, by hand: close the page window (its `Close` button is in the
 tree), restore the clipboard, put the window frame back from
 `$W/window-frame-before.txt`, close the test copy and remove only the
 test server and display you created. List what you removed in
-the report (AGENTS.md: "Clean up what you create to test").
+the report (`ai/testing.md`: "Put everything back").
 
 ## The report
 

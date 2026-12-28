@@ -1,6 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -46,6 +46,176 @@ impl DbFileStamp {
     }
 }
 
+/// SQLite tables read (directly or transitively) by `read_presentation_snapshot`.
+///
+/// CDXC:StateSync 2026-12-27 WHY:
+/// `PresentationSnapshotCacheKey` previously held `DbFileStamp` (mtime + size of `state.db` and
+/// `state.db-wal`), so every unrelated WAL write (chat resources, message numbers, send ledgers,
+/// message deliveries, session handovers, WAL checkpoints) invalidated the snapshot cache even
+/// when nothing in `/api/readPresentationSnapshot` could have changed. Tracking pooled writes
+/// strictly on these 15 presentation-relevant tables via SQLite's `update_hook` keeps the cache
+/// warm across unrelated WAL writes while immediately invalidating even for non-broadcasting
+/// writers to any snapshot input.
+pub(crate) fn is_presentation_snapshot_table(table: &str) -> bool {
+    matches!(
+        table,
+        "sessions"
+            | "projects"
+            | "metadata"
+            | "notification_feed"
+            | "delayed_sends"
+            | "coordinators"
+            | "coordinator_threads"
+            | "coordinator_work_items"
+            | "coordinator_remote_threads"
+            | "lead_links"
+            | "subworker_links"
+            | "session_chat_queued_prompts"
+            | "session_chat_drafts"
+            | "session_agent_notes"
+            | "stashed_prompts"
+    )
+}
+
+/// Per-database SQLite write tracking for presentation snapshot caching.
+///
+/// Keyed by SQLite's resolved `db.path()` so pooled connections hold an `Arc` directly (zero
+/// mutex locks or map lookups in `update_hook` / `release_marks`) and distinct databases never
+/// interfere with one another.
+pub(crate) struct PresentationDbWriteTrack {
+    presentation_write_gen: AtomicU64,
+    presentation_active_writers: AtomicUsize,
+    any_pooled_write_gen: AtomicU64,
+}
+
+impl PresentationDbWriteTrack {
+    fn new() -> Self {
+        Self {
+            presentation_write_gen: AtomicU64::new(1),
+            presentation_active_writers: AtomicUsize::new(0),
+            any_pooled_write_gen: AtomicU64::new(1),
+        }
+    }
+
+    pub(crate) fn note_any_pooled_write(&self) {
+        self.any_pooled_write_gen.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub(crate) fn note_presentation_write_started(&self) {
+        self.presentation_active_writers
+            .fetch_add(1, Ordering::AcqRel);
+        self.presentation_write_gen.fetch_add(1, Ordering::Release);
+    }
+
+    pub(crate) fn note_presentation_written(&self) {
+        self.presentation_write_gen.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub(crate) fn note_presentation_write_finished(&self) {
+        self.presentation_write_gen.fetch_add(1, Ordering::Release);
+        self.presentation_active_writers
+            .fetch_sub(1, Ordering::AcqRel);
+    }
+
+    pub(crate) fn presentation_write_gen(&self) -> u64 {
+        self.presentation_write_gen.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn active_writers(&self) -> usize {
+        self.presentation_active_writers.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn any_pooled_write_gen(&self) -> u64 {
+        self.any_pooled_write_gen.load(Ordering::Acquire)
+    }
+}
+
+pub(crate) fn presentation_db_write_track(db_path: &str) -> Arc<PresentationDbWriteTrack> {
+    static TRACKS: OnceLock<Mutex<HashMap<String, Arc<PresentationDbWriteTrack>>>> =
+        OnceLock::new();
+    let mut tracks = TRACKS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    Arc::clone(
+        tracks
+            .entry(db_path.to_string())
+            .or_insert_with(|| Arc::new(PresentationDbWriteTrack::new())),
+    )
+}
+
+/// RAII guard for whole-database maintenance (`VACUUM`) on a `state.db` file: keeps
+/// `presentation_active_writers` non-zero until dropped strictly after maintenance finishes.
+pub(crate) struct PresentationSnapshotDbWriteGuard {
+    track: Option<Arc<PresentationDbWriteTrack>>,
+}
+
+impl PresentationSnapshotDbWriteGuard {
+    pub(crate) fn new(db: &Connection) -> Self {
+        let track = db
+            .path()
+            .filter(|path| !path.is_empty())
+            .map(presentation_db_write_track);
+        if let Some(track) = track.as_ref() {
+            track.note_any_pooled_write();
+            track.note_presentation_write_started();
+        }
+        Self { track }
+    }
+}
+
+impl Drop for PresentationSnapshotDbWriteGuard {
+    fn drop(&mut self) {
+        if let Some(track) = self.track.as_ref() {
+            track.note_presentation_write_finished();
+            track.note_any_pooled_write();
+        }
+    }
+}
+
+/// Non-SQLite / in-memory overlays read during `read_presentation_snapshot` whose writers may not
+/// broadcast a presentation event or write a tracked SQLite table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PresentationSnapshotOverlays {
+    coordinator_live_gen: u64,
+    thread_screen_waits_gen: u64,
+    stuck_sessions_gen: u64,
+    pending_switch_gen: u64,
+    host_mode_switching_gen: u64,
+    gave_up_gen: u64,
+    close_after_done_deadlines_gen: u64,
+    presented_bots_gen: u64,
+    owner_asks_gen: u64,
+    secret_requests_gen: u64,
+    autopilot_gen: u64,
+    dismissed_cards_gen: u64,
+    gbots_shown: bool,
+    gx_air_enabled: bool,
+    worker_alerts: crate::worker_alerts::WorkerAlerts,
+}
+
+impl PresentationSnapshotOverlays {
+    pub(crate) fn read() -> Self {
+        Self {
+            coordinator_live_gen: crate::coordinators::live_generation(),
+            thread_screen_waits_gen: crate::coordinators::thread_screen_waits_generation(),
+            stuck_sessions_gen: crate::coordinators::stuck_sessions_generation(),
+            pending_switch_gen: crate::acp::pending_switch::generation(),
+            host_mode_switching_gen: crate::acp::host_mode_switching::changes(),
+            gave_up_gen: crate::session_self_heal::gave_up_generation(),
+            close_after_done_deadlines_gen: crate::close_after_done::deadlines_generation(),
+            presented_bots_gen: crate::gbots::presented_bots_generation(),
+            owner_asks_gen: crate::owner_asks::generation(),
+            secret_requests_gen: crate::secret_requests::generation(),
+            autopilot_gen: crate::autopilot::presentation_generation(),
+            dismissed_cards_gen: crate::coordinators::dismissed_cards_generation(),
+            gbots_shown: crate::gbots::gbots_shown(),
+            gx_air_enabled: crate::coordinators::gx_air_on(),
+            worker_alerts: crate::worker_alerts::worker_alerts(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PresentationSnapshotCacheKey {
     db_path: String,
@@ -55,8 +225,33 @@ pub(crate) struct PresentationSnapshotCacheKey {
     sidebar_v2_selected: bool,
     sidebar_spaces_enabled: bool,
     workspaces_enabled: bool,
-    db_stamp: DbFileStamp,
+    presentation_db_write_gen: u64,
+    overlays: PresentationSnapshotOverlays,
     presentation_changes: u64,
+}
+
+impl PresentationSnapshotCacheKey {
+    pub(crate) fn db_path(&self) -> &str {
+        &self.db_path
+    }
+
+    #[cfg(test)]
+    pub(crate) fn presentation_db_write_gen(&self) -> u64 {
+        self.presentation_db_write_gen
+    }
+
+    #[cfg(test)]
+    pub(crate) fn overlays(&self) -> PresentationSnapshotOverlays {
+        self.overlays
+    }
+}
+
+#[cfg(test)]
+static SNAPSHOT_CACHE_FIFO_EVICTIONS: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(test)]
+pub(crate) fn snapshot_cache_fifo_evictions() -> u64 {
+    SNAPSHOT_CACHE_FIFO_EVICTIONS.load(Ordering::Acquire)
 }
 
 pub(crate) struct CachedPresentationSnapshot {
@@ -172,6 +367,12 @@ struct SnapshotCacheEntry {
     key: PresentationSnapshotCacheKey,
     /// The `SnapshotBuildTurn` that built it.
     build: u64,
+    /// `any_pooled_write_gen` captured before `db_stamp` when this entry was built. While
+    /// unchanged, a `db_stamp` mismatch proves an unpooled or external SQLite writer modified
+    /// `state.db`, invalidating the cache immediately without coupling it to unrelated pooled WAL
+    /// writes.
+    any_pooled_write_gen: u64,
+    db_stamp: DbFileStamp,
     cached_at: Instant,
     entry: Arc<CachedPresentationSnapshot>,
 }
@@ -212,42 +413,86 @@ pub(crate) fn presentation_snapshot_cache_key(
     sidebar_v2_selected: bool,
     sidebar_spaces_enabled: bool,
     presentation_changes: u64,
-) -> Option<PresentationSnapshotCacheKey> {
-    let db_path = db.path().filter(|path| !path.is_empty())?;
-    if !db.is_autocommit() {
-        return None;
+) -> (Option<PresentationSnapshotCacheKey>, u64) {
+    let Some(db_path) = db.path().filter(|path| !path.is_empty()) else {
+        return (None, 0);
+    };
+    if crate::storage::kept_rows::view(db) != Some(crate::storage::kept_rows::View::Latest) {
+        return (None, 0);
     }
-    Some(PresentationSnapshotCacheKey {
-        db_path: db_path.to_string(),
-        server_id: server_id.to_string(),
-        revision,
-        auto_settle_bits: auto_settle_after_days.map(f64::to_bits),
-        sidebar_v2_selected,
-        sidebar_spaces_enabled,
-        workspaces_enabled: crate::workspaces::workspaces_feature_enabled(),
-        db_stamp: DbFileStamp::read(db_path),
-        presentation_changes,
-    })
+    let track = presentation_db_write_track(db_path);
+    if track.active_writers() != 0 {
+        return (None, 0);
+    }
+    let presentation_db_write_gen = track.presentation_write_gen();
+    let any_pooled_write_gen = track.any_pooled_write_gen();
+    // Re-check after reading the generations so an in-flight writer that started between the two
+    // loads can never hand a mid-transaction generation to a reader.
+    if track.active_writers() != 0 {
+        return (None, 0);
+    }
+    let overlays = PresentationSnapshotOverlays::read();
+    (
+        Some(PresentationSnapshotCacheKey {
+            db_path: db_path.to_string(),
+            server_id: server_id.to_string(),
+            revision,
+            auto_settle_bits: auto_settle_after_days.map(f64::to_bits),
+            sidebar_v2_selected,
+            sidebar_spaces_enabled,
+            workspaces_enabled: crate::workspaces::workspaces_feature_enabled(),
+            presentation_db_write_gen,
+            overlays,
+            presentation_changes,
+        }),
+        any_pooled_write_gen,
+    )
 }
 
 pub(crate) fn get_cached_presentation_snapshot(
     key: &PresentationSnapshotCacheKey,
+    any_pooled_write_gen: u64,
 ) -> Option<Arc<CachedPresentationSnapshot>> {
-    let (hit, expired) = {
+    let (candidate, expired) = {
         let mut cache = snapshot_cache().lock().ok()?;
         let now = Instant::now();
         let expired = drain_expired_entries(&mut cache.entries, now);
-        let hit = cache.entries.iter().find_map(|item| {
+        let candidate = cache.entries.iter().find_map(|item| {
             if item.key == *key {
-                Some(Arc::clone(&item.entry))
+                let verify_external_stamp = (item.any_pooled_write_gen == any_pooled_write_gen)
+                    .then(|| item.db_stamp.clone());
+                Some((Arc::clone(&item.entry), verify_external_stamp, item.build))
             } else {
                 None
             }
         });
-        (hit, expired)
+        (candidate, expired)
     };
     drop(expired);
-    hit
+    let (entry, verify_external_stamp, build) = candidate?;
+    if let Some(expected_stamp) = verify_external_stamp {
+        if DbFileStamp::read(&key.db_path) != expected_stamp {
+            evict_cached_presentation_snapshot(&key.db_path, build);
+            return None;
+        }
+    }
+    Some(entry)
+}
+
+fn evict_cached_presentation_snapshot(db_path: &str, build: u64) {
+    let mut evicted = Vec::new();
+    if let Ok(mut cache) = snapshot_cache().lock() {
+        let mut kept = VecDeque::with_capacity(cache.entries.len());
+        for item in cache.entries.drain(..) {
+            if item.key.db_path == db_path && item.build == build {
+                evicted.push(item);
+            } else {
+                kept.push_back(item);
+            }
+        }
+        cache.entries = kept;
+    }
+    drop(evicted);
 }
 
 #[derive(Default)]
@@ -335,6 +580,8 @@ fn snapshot_built_after(
 pub(crate) fn put_cached_presentation_snapshot(
     turn: &SnapshotBuildTurn,
     key: PresentationSnapshotCacheKey,
+    any_pooled_write_gen: u64,
+    db_stamp: DbFileStamp,
     snapshot: Value,
 ) -> Arc<CachedPresentationSnapshot> {
     let entry = Arc::new(CachedPresentationSnapshot::new(snapshot));
@@ -353,12 +600,16 @@ pub(crate) fn put_cached_presentation_snapshot(
         cache.entries = kept;
         while cache.entries.len() >= MAX_CACHED_SNAPSHOT_DATABASES {
             if let Some(oldest) = cache.entries.pop_front() {
+                #[cfg(test)]
+                SNAPSHOT_CACHE_FIFO_EVICTIONS.fetch_add(1, Ordering::AcqRel);
                 evicted.push(oldest);
             }
         }
         cache.entries.push_back(SnapshotCacheEntry {
             key,
             build: turn.build,
+            any_pooled_write_gen,
+            db_stamp,
             cached_at: now,
             entry: Arc::clone(&entry),
         });

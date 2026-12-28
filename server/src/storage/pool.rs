@@ -38,6 +38,9 @@ struct PooledConnection {
     remote_threads_dirty: Arc<AtomicBool>,
     sessions_dirty: Arc<AtomicBool>,
     notification_feed_dirty: Arc<AtomicBool>,
+    any_write_dirty: Arc<AtomicBool>,
+    presentation_snapshot_dirty: Arc<AtomicBool>,
+    presentation_db_track: Arc<crate::presentation::PresentationDbWriteTrack>,
     last_used: Instant,
 }
 
@@ -60,6 +63,9 @@ pub struct GxserverDatabase {
     remote_threads_dirty: Arc<AtomicBool>,
     sessions_dirty: Arc<AtomicBool>,
     notification_feed_dirty: Arc<AtomicBool>,
+    any_write_dirty: Arc<AtomicBool>,
+    presentation_snapshot_dirty: Arc<AtomicBool>,
+    presentation_db_track: Arc<crate::presentation::PresentationDbWriteTrack>,
     row_writes: Arc<RowWrites>,
     path: PathBuf,
 }
@@ -109,6 +115,16 @@ impl GxserverDatabase {
         if self.notification_feed_dirty.swap(false, Ordering::AcqRel) {
             crate::notification_feed::store::note_notification_feed_write_finished();
         }
+        if self
+            .presentation_snapshot_dirty
+            .swap(false, Ordering::AcqRel)
+        {
+            self.presentation_db_track
+                .note_presentation_write_finished();
+        }
+        if self.any_write_dirty.swap(false, Ordering::AcqRel) {
+            self.presentation_db_track.note_any_pooled_write();
+        }
     }
 }
 
@@ -138,6 +154,9 @@ impl Drop for GxserverDatabase {
             remote_threads_dirty: Arc::clone(&self.remote_threads_dirty),
             sessions_dirty: Arc::clone(&self.sessions_dirty),
             notification_feed_dirty: Arc::clone(&self.notification_feed_dirty),
+            any_write_dirty: Arc::clone(&self.any_write_dirty),
+            presentation_snapshot_dirty: Arc::clone(&self.presentation_snapshot_dirty),
+            presentation_db_track: Arc::clone(&self.presentation_db_track),
             row_writes: Arc::clone(&self.row_writes),
             last_used: now,
         };
@@ -197,6 +216,9 @@ pub(super) fn borrow_gxserver_database(
         remote_threads_dirty,
         sessions_dirty,
         notification_feed_dirty,
+        any_write_dirty,
+        presentation_snapshot_dirty,
+        presentation_db_track,
         row_writes,
     ) = match pooled {
         Some(pooled) => (
@@ -206,6 +228,9 @@ pub(super) fn borrow_gxserver_database(
             pooled.remote_threads_dirty,
             pooled.sessions_dirty,
             pooled.notification_feed_dirty,
+            pooled.any_write_dirty,
+            pooled.presentation_snapshot_dirty,
+            pooled.presentation_db_track,
             pooled.row_writes,
         ),
         None => {
@@ -216,6 +241,11 @@ pub(super) fn borrow_gxserver_database(
             let remote_threads_dirty = Arc::new(AtomicBool::new(false));
             let sessions_dirty = Arc::new(AtomicBool::new(false));
             let notification_feed_dirty = Arc::new(AtomicBool::new(false));
+            let any_write_dirty = Arc::new(AtomicBool::new(false));
+            let presentation_snapshot_dirty = Arc::new(AtomicBool::new(false));
+            let presentation_db_track = crate::presentation::presentation_db_write_track(
+                connection.path().unwrap_or_default(),
+            );
             let row_writes = RowWrites::of(&connection);
             // A write that commits or rolls back ends its thread's turn in the busy queue.
             connection.commit_hook(Some(|| {
@@ -227,6 +257,9 @@ pub(super) fn borrow_gxserver_database(
             let remote_threads_dirty_for_rollback = Arc::clone(&remote_threads_dirty);
             let sessions_dirty_for_rollback = Arc::clone(&sessions_dirty);
             let notif_dirty_for_rollback = Arc::clone(&notification_feed_dirty);
+            let any_dirty_for_rollback = Arc::clone(&any_write_dirty);
+            let pres_dirty_for_rollback = Arc::clone(&presentation_snapshot_dirty);
+            let pres_track_for_rollback = Arc::clone(&presentation_db_track);
             let row_writes_for_rollback = Arc::clone(&row_writes);
             connection.rollback_hook(Some(move || {
                 super::fair_busy::release_current_thread();
@@ -246,16 +279,35 @@ pub(super) fn borrow_gxserver_database(
                 if notif_dirty_for_rollback.swap(false, Ordering::AcqRel) {
                     crate::notification_feed::store::note_notification_feed_write_finished();
                 }
+                if pres_dirty_for_rollback.swap(false, Ordering::AcqRel) {
+                    pres_track_for_rollback.note_presentation_write_finished();
+                }
+                if any_dirty_for_rollback.swap(false, Ordering::AcqRel) {
+                    pres_track_for_rollback.note_any_pooled_write();
+                }
             }))?;
             let dirty_for_update = Arc::clone(&work_items_dirty);
             let threads_dirty_for_update = Arc::clone(&coordinator_threads_dirty);
             let remote_threads_dirty_for_update = Arc::clone(&remote_threads_dirty);
             let sessions_dirty_for_update = Arc::clone(&sessions_dirty);
             let notif_dirty_for_update = Arc::clone(&notification_feed_dirty);
+            let any_dirty_for_update = Arc::clone(&any_write_dirty);
+            let pres_dirty_for_update = Arc::clone(&presentation_snapshot_dirty);
+            let pres_track_for_update = Arc::clone(&presentation_db_track);
             let row_writes_for_update = Arc::clone(&row_writes);
             connection.update_hook(Some(
                 move |_action: rusqlite::hooks::Action, _db: &str, table: &str, rowid: i64| {
                     row_writes_for_update.note(table, rowid);
+                    if !any_dirty_for_update.swap(true, Ordering::AcqRel) {
+                        pres_track_for_update.note_any_pooled_write();
+                    }
+                    if crate::presentation::is_presentation_snapshot_table(table) {
+                        if !pres_dirty_for_update.swap(true, Ordering::AcqRel) {
+                            pres_track_for_update.note_presentation_write_started();
+                        } else {
+                            pres_track_for_update.note_presentation_written();
+                        }
+                    }
                     if table == "coordinator_work_items" {
                         if !dirty_for_update.swap(true, Ordering::AcqRel) {
                             crate::coordinators::note_work_items_write_started();
@@ -296,6 +348,9 @@ pub(super) fn borrow_gxserver_database(
                 remote_threads_dirty,
                 sessions_dirty,
                 notification_feed_dirty,
+                any_write_dirty,
+                presentation_snapshot_dirty,
+                presentation_db_track,
                 row_writes,
             )
         }
@@ -312,6 +367,9 @@ pub(super) fn borrow_gxserver_database(
         remote_threads_dirty,
         sessions_dirty,
         notification_feed_dirty,
+        any_write_dirty,
+        presentation_snapshot_dirty,
+        presentation_db_track,
         row_writes,
         path: path.to_path_buf(),
     })
