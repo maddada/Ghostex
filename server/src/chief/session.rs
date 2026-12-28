@@ -408,9 +408,11 @@ pub(super) fn past_chats(repository: &DomainRepository<'_>, db: &Connection) -> 
         .into_iter()
         .filter(|session| {
             session
-                .get("title")
+                .get("sessionId")
                 .and_then(Value::as_str)
-                .is_some_and(is_ghostex_ai_title)
+                .is_some_and(|id| {
+                    was_ghostex_ai(db, &(record.project_id.clone(), id.to_string()), session)
+                })
         });
     let mut chats: Vec<Value> = recorded
         .chain(named)
@@ -445,15 +447,44 @@ pub(super) fn past_chats(repository: &DomainRepository<'_>, db: &Connection) -> 
     chats
 }
 
+/// "8 Nov, 13:30", the day [`dated_title`] writes.
+pub(super) fn is_started_day(started: &str) -> bool {
+    let Some((day, time)) = started.split_once(", ") else {
+        return false;
+    };
+    let Some((date, month)) = day.split_once(' ') else {
+        return false;
+    };
+    chrono::NaiveTime::parse_from_str(time, "%H:%M").is_ok()
+        && date
+            .parse::<u32>()
+            .is_ok_and(|date| (1..=31).contains(&date))
+        && [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ]
+        .contains(&month)
+}
+
+/// Whether a chat of Ghostex AI's home project that its record doesn't name was one of its chats:
+/// still called what Ghostex called it, and neither a coordinator nor a GBot's chat.
+fn was_ghostex_ai(db: &Connection, key: &SessionKey, session: &Value) -> bool {
+    session
+        .get("title")
+        .and_then(Value::as_str)
+        .is_some_and(is_ghostex_ai_title)
+        && !crate::agents::is_gbot_chat(session.get("runtimeSettings").and_then(Value::as_object))
+        && matches!(read_coordinator(db, &key.0, &key.1), Ok(None))
+}
+
 /// Whether `title` is one Ghostex gave a Ghostex AI chat: its name, or that name and its day
 /// ([`dated_title`]).
 fn is_ghostex_ai_title(title: &str) -> bool {
     std::iter::once(&super::CHIEF_TITLE)
         .chain(super::OLD_CHIEF_TITLES.iter())
         .any(|name| {
-            title
-                .strip_prefix(name)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with(" \u{b7} "))
+            title.strip_prefix(name).is_some_and(|rest| {
+                rest.is_empty() || rest.strip_prefix(" \u{b7} ").is_some_and(is_started_day)
+            })
         })
 }
 
@@ -468,11 +499,16 @@ fn belongs_to(db: &Connection, record: &ChiefRecord, key: &SessionKey) -> bool {
         || (record.project_id == key.0
             && db
                 .query_row(
-                    "SELECT title FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
+                    "SELECT title, runtimeSettingsJson FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
                     rusqlite::params![key.0, key.1],
-                    |row| row.get::<_, String>(0),
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
                 )
-                .is_ok_and(|title| is_ghostex_ai_title(&title)))
+                .is_ok_and(|(title, runtime)| {
+                    let runtime: Value = runtime
+                        .and_then(|text| serde_json::from_str(&text).ok())
+                        .unwrap_or_default();
+                    was_ghostex_ai(db, key, &json!({ "title": title, "runtimeSettings": runtime }))
+                }))
 }
 
 /// Whether `key` is the chat Ghostex AI's record names, open or closed.

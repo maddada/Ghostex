@@ -850,7 +850,7 @@ mod tests {
         // Closed: the current chat, and one from before the record kept closed chats.
         let last = create("Ghostex AI", "stopped");
         let older = create("Ghostex AI \u{b7} 8 Nov, 13:30", "stopped");
-        let other = create("Notes", "stopped");
+        let other = create("Ghostex AI \u{b7} plans", "stopped");
         let thread = create("Working thread", "running");
         db.execute(
             "INSERT INTO metadata (key, value, updatedAt) VALUES ('chiefSession', ?1, '')",

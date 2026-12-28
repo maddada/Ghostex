@@ -33,6 +33,11 @@ pub(crate) async fn handle_restore_previous_session_http(
                 paths: &worker_state.paths,
                 server_id: worker_state.metadata.server_id.as_str(),
             };
+            let closed = (request.project_id.clone(), request.session_id.clone());
+            // Its threads stay with Ghostex AI's record, not with the chat that comes back.
+            let is_ghostex_ai = db_access
+                .with_db(|_, db| Ok(crate::chief::is_recorded_chat(db, &closed)))
+                .unwrap_or(false);
             let answer = restore_previous_session_with_db(
                 &request,
                 &db_access,
@@ -41,10 +46,14 @@ pub(crate) async fn handle_restore_previous_session_http(
             )?;
             // A restored coordinator's threads on other computers that its close took with it
             // wake there (CDXC:Coordinators 2026-12-05 DECISION in coordinator_close.rs).
-            let restored = (
-                answer["projectId"].as_str().unwrap_or_default().to_string(),
-                answer["sessionId"].as_str().unwrap_or_default().to_string(),
-            );
+            let restored = if is_ghostex_ai {
+                closed
+            } else {
+                (
+                    answer["projectId"].as_str().unwrap_or_default().to_string(),
+                    answer["sessionId"].as_str().unwrap_or_default().to_string(),
+                )
+            };
             let is_coordinator = db_access
                 .with_db(|_, db| {
                     Ok(
