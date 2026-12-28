@@ -114,8 +114,12 @@ impl GhostexGpuiApp {
                             } else {
                                 row.display_title.clone()
                             },
-                            activity: row.activity.clone(),
-                            question: row.has_question(),
+                            // Listed without a dot while its project is muted.
+                            activity: match row.muted {
+                                true => "idle".to_string(),
+                                false => row.activity.clone(),
+                            },
+                            question: !row.muted && row.has_question(),
                             sleeping: row.lifecycle_state == "sleeping",
                             last_interaction_at: row.last_interaction_at.clone(),
                             last_user_message_at: row.last_user_message_at.clone(),

@@ -15,13 +15,15 @@ use ghostex_gx_core::{ProjectKey, SessionKey};
 use gpui::Context;
 use serde_json::{Value, json};
 
+use super::drafts::DraftSession;
 use super::targets::Target;
+use super::undo_send::{LastCall, SentPrompt};
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::gx_rpc;
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
 use crate::shared_settings;
 
-type Remote = Option<GpuiRemoteGxserverRequestTarget>;
+pub(super) type Remote = Option<GpuiRemoteGxserverRequestTarget>;
 
 /// Replaces each `[Image #N]` the user left in the text with its link, and adds the pictures the
 /// text never mentions at the end.
@@ -200,10 +202,17 @@ impl GhostexGpuiApp {
             }
         };
         let created = matches!(plan, Plan::NewSession { .. });
+        let project_title = match &plan {
+            Plan::NewSession { title, .. } => title.clone(),
+            Plan::Session { .. } => String::new(),
+        };
+        let wait_ms = crate::app::gx_chat::unsend_wait_ms();
+        let hold_id = uuid::Uuid::new_v4().to_string();
         self.ghostex_capture.prompt.sending = true;
         cx.notify();
+        let asked = self.gx_store_asked_from();
         cx.spawn(async move |this, cx| {
-            let result: Result<(SessionKey, String), String> = match plan {
+            let result: Result<(SessionKey, String, LastCall), String> = match plan {
                 Plan::NewSession {
                     remote,
                     key,
@@ -240,26 +249,17 @@ impl GhostexGpuiApp {
                         )
                         .await
                         .map_err(|error| error.message)?;
-                        let receipt = gx_rpc(
+                        let call = LastCall {
                             remote,
-                            "/api/queueSessionChatPrompt",
-                            json!({
+                            method: "queueSessionChatPrompt",
+                            params: json!({
                                 "projectId": project_id,
                                 "sessionId": session_id,
                                 "startupSend": true,
                                 "text": message,
                                 "sendRequestId": uuid::Uuid::new_v4().to_string(),
                             }),
-                        )
-                        .await
-                        .map_err(|error| error.message)?;
-                        if receipt
-                            .pointer("/prompt/id")
-                            .and_then(Value::as_str)
-                            .is_none_or(|id| id.trim().is_empty())
-                        {
-                            return Err("The new session did not accept the prompt.".to_string());
-                        }
+                        };
                         Ok((
                             SessionKey {
                                 machine: key.machine,
@@ -267,6 +267,7 @@ impl GhostexGpuiApp {
                                 session_id,
                             },
                             format!("Sent to a new session in {title}"),
+                            call,
                         ))
                     }
                     .await
@@ -277,36 +278,70 @@ impl GhostexGpuiApp {
                             upload_images(&remote, &key.project_id, &key.session_id, &images)
                                 .await?;
                         let message = compose(&text, &uploaded);
-                        gx_rpc(
+                        let call = LastCall {
                             remote,
-                            "/api/sendSessionChatMessage",
-                            json!({
+                            method: "sendSessionChatMessage",
+                            params: json!({
                                 "projectId": key.project_id,
                                 "sessionId": key.session_id,
                                 "text": message,
                                 "sendRequestId": uuid::Uuid::new_v4().to_string(),
                             }),
-                        )
-                        .await
-                        .map_err(|error| error.message)?;
-                        Ok((key, format!("Sent to {title}")))
+                        };
+                        Ok((key, format!("Sent to {title}"), call))
                     }
                     .await
                 }
             };
+            // With Undo the agent gets it once the wait is over; without it, now.
+            let result = match result {
+                Ok((session, note, call)) if wait_ms > 0 => {
+                    call.keep_copy(&hold_id, wait_ms).await;
+                    Ok((session, note, Some(call)))
+                }
+                Ok((session, note, call)) => call.send(None).await.map(|()| (session, note, None)),
+                Err(message) => Err(message),
+            };
             let _ = this.update(cx, |app, cx| {
                 app.ghostex_capture.prompt.sending = false;
                 match result {
-                    Ok((session, note)) => {
+                    Ok((session, note, waiting)) => {
+                        let kept_in = app.ghostex_capture.prompt.draft_session.clone();
                         app.clear_ghostex_capture_draft_session(cx);
                         let prompt = &mut app.ghostex_capture.prompt;
-                        prompt.draft.clear();
-                        prompt.attachments.clear();
-                        prompt.next_number = 0;
-                        prompt.target = None;
+                        let draft = std::mem::take(&mut prompt.draft);
+                        let attachments = std::mem::take(&mut prompt.attachments);
+                        let next_number = std::mem::take(&mut prompt.next_number);
+                        let mut back = (prompt.target.take(), kept_in);
                         app.close_ghostex_capture_prompt(cx);
-                        app.show_ghostex_capture_sent_session(&session, created, cx);
-                        app.show_ghostex_capture_note(note, session, cx);
+                        app.show_ghostex_capture_sent_session(&asked, &session, created, cx);
+                        if let Some(call) = waiting {
+                            if created {
+                                // Its session is there already: the words given back are its draft.
+                                let target = Target::Session {
+                                    session: session.to_sidebar_session_id(),
+                                    title: "Draft".into(),
+                                    project_title,
+                                };
+                                let kept = DraftSession {
+                                    key: session.clone(),
+                                    remote: call.remote.clone(),
+                                };
+                                back = (Some(target), Some(kept));
+                            }
+                            let sent = SentPrompt {
+                                id: hold_id,
+                                draft,
+                                attachments,
+                                next_number,
+                                target: back.0,
+                                draft_session: back.1,
+                                call,
+                            };
+                            app.send_ghostex_capture_after_undo(sent, note, session, wait_ms, cx);
+                        } else {
+                            app.show_ghostex_capture_note(note, session, None, cx);
+                        }
                     }
                     Err(message) => {
                         app.dispatch_gpui_app_modal_toast(
@@ -327,6 +362,7 @@ impl GhostexGpuiApp {
     /// front of the app the user is in.
     fn show_ghostex_capture_sent_session(
         &mut self,
+        asked: &crate::app::gx_store::AskedFrom,
         session: &SessionKey,
         created: bool,
         cx: &mut Context<Self>,
@@ -339,23 +375,7 @@ impl GhostexGpuiApp {
             self.gx_store_focus_activated_session(&session.to_sidebar_session_id(), cx);
             return;
         }
-        match session.machine.remote_id() {
-            // The store holds the focus on a new session until its row arrives.
-            None => self.gx_store_focus_created_session(
-                &session.project_id,
-                &session.session_id,
-                false,
-                None,
-                cx,
-            ),
-            Some(_) => {
-                let payload = ghostex_gx_core::open_remote_session_terminal(
-                    &session.to_sidebar_session_id(),
-                    false,
-                    None,
-                );
-                self.receive_sidebar_native_project_path_action_payload(&payload.to_string(), cx);
-            }
-        }
+        // The store holds the focus on a new session until its row arrives.
+        self.gx_store_open_created_session(asked, session, false, None, cx);
     }
 }

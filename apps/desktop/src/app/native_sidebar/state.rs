@@ -57,6 +57,8 @@ pub(crate) struct NativeSidebarState {
     pub(crate) bare: bool,
     pub(crate) handled_reveal: Option<u64>,
     pub(crate) scroll_animation: Option<super::scroll::SidebarScrollAnimation>,
+    /// Scrolls the list to what was opened in it.
+    pub(crate) opened: crate::opened_into_view::OpenedIntoView,
     pub(crate) reveal_flash: Option<(String, web_time::Instant)>,
     pub(crate) dragging: Option<(&'static str, String)>,
     /// The selected rows that go along with it.
@@ -69,6 +71,13 @@ pub(crate) struct NativeSidebarState {
     pub(crate) drop_memo: Option<(serde_json::Value, Option<serde_json::Value>)>,
     /// The list's scroll offset the last frame of a drag drew (scroll.rs).
     pub(crate) drag_scroll_offset: Option<gpui::Point<gpui::Pixels>>,
+    /// Where the drop line can stand (drop_lines.rs).
+    pub(crate) drop_lines: super::drop_lines::DropLines,
+    /// How far the list scrolls with each picture while a drag is held at its edge (scroll.rs).
+    pub(crate) drag_edge_step: gpui::Pixels,
+    /// The list changed under a drag: what lies under the pointer is looked up again once the new
+    /// one is painted (scroll.rs).
+    pub(crate) drag_aims_again: bool,
     pub(crate) name_editor: Option<super::rename::SidebarNameEditor>,
     /// The tab each extension panel shows and the text blocks expanded (extension_panel/).
     pub(crate) extension_panel_ui: ghostex_gx_core::extension_panel::ExtensionPanelUiState,
@@ -106,6 +115,8 @@ pub(crate) struct NativeSidebarState {
     pub(crate) links_card_session: Option<String>,
     /// The pointer is on the floating links card.
     pub(crate) links_card_hovered: bool,
+    /// The card was opened from the row's menu: it waits longer for the pointer to reach it.
+    pub(crate) links_card_from_menu: bool,
     /// Where the web build drew the card last, for telling whether the pointer is on it.
     #[cfg_attr(not(ghostex_web), allow(dead_code))]
     pub(crate) links_card_bounds: std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>,
@@ -149,6 +160,8 @@ pub(crate) struct NativeSidebarState {
     pub(crate) usage_rail_hover_generation: u64,
     /// Where the rows with a hint are, so that one goes with its row (hint_rows.rs).
     pub(super) hint_rows: super::hint_rows::HintRows,
+    /// The rows under each heading, ready to draw (section_rows.rs).
+    pub(super) section_rows: super::section_rows::SectionRows,
     /// Every painted session card's bounds. A tooltip captures its span the moment hover starts, so the card it belongs to must already be known then.
     pub(crate) session_card_bounds: std::collections::HashMap<String, gpui::Bounds<gpui::Pixels>>,
     /// Armed Delayed Send / Close After Done labels by sidebar session id, for every session rather than only the rows the snapshot shows (session_chat_armed_actions.rs).
@@ -180,6 +193,10 @@ impl GhostexGpuiApp {
         {
             self.native_sidebar.pending_reveal = Some(request.clone());
             self.native_sidebar.handled_reveal = Some(request.request_id);
+        }
+        if cx.has_active_drag() {
+            self.native_sidebar.drop_memo = None;
+            self.native_sidebar.drag_aims_again = true;
         }
         if let Some(menu) = self.native_sidebar.menu.as_mut() {
             menu.refresh(&snapshot);

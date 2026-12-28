@@ -12,7 +12,7 @@ use super::text;
 const NUMBERED: usize = 4;
 
 pub(super) struct Answers {
-    /// `[{label, tooltip, description, recommended, tone, number, command, signIn?}]`, or `null`.
+    /// `[{label, tooltip, description, recommended, tone, number, command, signIn?, staysOpen?}]`, or `null`.
     pub list: Value,
     /// The thread's approval as `relayed_approvals::project` draws it, or `null`.
     pub approval: Value,
@@ -51,6 +51,9 @@ pub(super) fn of(state: &ChatState, context: &ChatContext, row: &Value) -> Answe
             });
             if choice["signIn"].is_object() {
                 answer["signIn"] = choice["signIn"].clone();
+            }
+            if choice["staysOpen"] == true {
+                answer["staysOpen"] = json!(true);
             }
             answer
         }));
@@ -116,7 +119,7 @@ pub(super) fn with_roles(mut answers: Value) -> Value {
     answers
 }
 
-/// The commands that can answer an item.
+/// The commands that can answer an item. One that is new here is run in headless/inbox_turn.rs too.
 pub(super) fn may_answer(kind: &ActionKind) -> bool {
     matches!(
         kind,

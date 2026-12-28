@@ -15,7 +15,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { validateOnDemandManifestV2 } from './on-demand-manifest.mjs';
 import { validateWindowsUpdateFeed } from './windows-update-feed.mjs';
-import { renderCustomerDownloadNotes } from './customer-downloads.mjs';
+import { evaluateReleaseSizes, fetchPreviousStableReleaseAssets } from './size-guard.mjs';
+import { macInstallerName, renderCustomerDownloadNotes } from './customer-downloads.mjs';
 import { releaseProvenanceAssetName } from './provenance.mjs';
 import {
   advanceMainWithAppcast,
@@ -149,8 +150,8 @@ const artifactContracts = new Map([
   ['windows-x64', null],
   ['windows-arm64', null],
   ['android', ['ghostex-android.apk']],
-  ['gxserver-linux-x64', ['gxserver-linux-x64.tar.gz']],
-  ['gxserver-linux-arm64', ['gxserver-linux-arm64.tar.gz']],
+  ['gxserver-linux-x64', ['gxserver-linux-x64.tar.gz', 'gxserver-linux-x64.tar.xz']],
+  ['gxserver-linux-arm64', ['gxserver-linux-arm64.tar.gz', 'gxserver-linux-arm64.tar.xz']],
   ['gxserver-wsl-windows-x64', ['gxserver-wsl-windows-x64.zip']],
   ['gxserver-wsl-windows-arm64', ['gxserver-wsl-windows-arm64.zip']],
 ]);
@@ -488,11 +489,13 @@ function validateLiveRelease(liveRelease, { verifyProvenanceDigest = true } = {}
   if (Boolean(liveRelease.prerelease) !== expectedPrerelease) {
     throw new Error(`Live release prerelease=${liveRelease.prerelease}; expected ${expectedPrerelease}`);
   }
+  // The small Mac installer joins a release later (add-mac-installer.mjs).
+  const liveAssets = (liveRelease.assets ?? []).filter((asset) => asset.name !== macInstallerName(version));
   // A staged release grows as later stages amend it, so a stage only checks its own assets.
-  if (!publishStage && liveRelease.assets?.length !== expectedAssets.size) {
-    throw new Error(`Live release has ${liveRelease.assets?.length ?? 0} assets; expected ${expectedAssets.size}`);
+  if (!publishStage && liveAssets.length !== expectedAssets.size) {
+    throw new Error(`Live release has ${liveAssets.length} assets; expected ${expectedAssets.size}`);
   }
-  const liveByName = new Map((liveRelease.assets ?? []).map((asset) => [asset.name, asset]));
+  const liveByName = new Map(liveAssets.map((asset) => [asset.name, asset]));
   for (const [name, expectedSha] of expectedAssets) {
     if (name === provenanceAssetName && !verifyProvenanceDigest) continue;
     const asset = liveByName.get(name);
@@ -505,7 +508,7 @@ function validateLiveRelease(liveRelease, { verifyProvenanceDigest = true } = {}
     }
   }
   if (!publishStage) {
-    for (const asset of liveRelease.assets ?? []) {
+    for (const asset of liveAssets) {
       if (!expectedAssets.has(asset.name)) throw new Error(`Live release carries an unexpected asset: ${asset.name}`);
     }
   }
@@ -580,6 +583,30 @@ if (existingReleaseResult.status === 0) {
 if (run('git', ['tag', '-l', tag], { capture: true }))
   throw new Error(`Tag already exists without a public release: ${tag}`);
 if (publishStage && remoteTagExists(tag)) loseCreationRace(`${tag} already exists on origin`);
+
+/*
+ * CDXC:Release 2026-12-26 WHY: fail before tagging or uploading when any
+ * download exceeds its ceiling or grows by more than 2 MB over the previous
+ * stable release without a written reason in tooling/release-gpui/size-budgets.json.
+ */
+const previousRelease = fetchPreviousStableReleaseAssets({ currentVersion: version });
+if (!previousRelease) {
+  console.log('Release size guard: no previous stable release found; checking ceilings only.');
+}
+const sizeGuard = evaluateReleaseSizes({
+  artifacts: manifests.flatMap((manifest) => manifest.artifacts),
+  envReason: process.env.GHOSTEX_RELEASE_SIZE_GROWTH_REASON ?? '',
+  previousAssets: previousRelease?.assets ?? [],
+  previousTag: previousRelease?.tag ?? null,
+  version,
+});
+console.log(sizeGuard.report);
+if (process.env.GITHUB_STEP_SUMMARY) {
+  appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${sizeGuard.report}\n\n`);
+}
+if (!sizeGuard.ok) {
+  throw new Error(`Release size guard failed:\n- ${sizeGuard.violations.join('\n- ')}`);
+}
 
 if (macos && updateSparkle) {
   writeFileSync('appcast.xml', generatedAppcastXml);

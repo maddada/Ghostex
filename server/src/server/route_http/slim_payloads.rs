@@ -1,5 +1,10 @@
 //! The opt-in `slim` shapes of `/api/listSessions` and `/api/readPresentationSnapshot`.
 
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use serde::ser::{SerializeMap, SerializeSeq};
+use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
 
 /// `runtimeSettings` keys a slim `listSessions` row leaves out.
@@ -51,7 +56,11 @@ pub(super) fn slim_listed_sessions(sessions: &mut [Value]) {
 CDXC:StateSync 2026-12-08 WHY:
 The `ghostex sessions` inventory (which the phone's session list runs through, over SSH and on the `sessionsList` stream) reads the presentation snapshot only for its session fields, project fields and side state, and the snapshot was 2.2 MB on a working machine, three quarters of it the projects' icons. Two opt-ins trim what it never uses. `slim` drops the top-level `groups` (the CLI orders by the session rows) and each session's `tooltip` and `subtitle` (hover text the CLI never reads). `iconRefs` sends each project's discovered icon as `discoveredIconRef`, the same content ref `ghostex sessions --icon-refs` already gives the phone (ghostex_cli/sessions/icon_refs.rs), so the icons' base64 no longer crosses gxserver's loopback on every poll just to be hashed away. Space logos stay data URLs: the phone summary rebuilds each Space row and hashes its logo itself. Without the flags the snapshot is unchanged; an older gxserver ignores them and sends the full snapshot, which the CLI swaps itself as before.
 */
-pub(super) fn slim_presentation_snapshot(response: &mut Value, slim: bool, icon_refs: bool) {
+pub(in crate::server) fn slim_presentation_snapshot(
+    response: &mut Value,
+    slim: bool,
+    icon_refs: bool,
+) {
     let Some(snapshot) = response.get_mut("snapshot").and_then(Value::as_object_mut) else {
         return;
     };
@@ -168,4 +177,266 @@ pub(crate) fn deduplicate_snapshot_icons(snapshot: &Value) -> Value {
         root.insert("iconsByRef".to_string(), Value::Object(icons_by_ref));
     }
     deduped
+}
+
+/// Zero-clone `Serialize` view over a cached full `Arc<Value>` presentation snapshot that drops
+/// top-level `groups` and each session's `tooltip` / `subtitle`, matching
+/// `slim_presentation_snapshot(..., true, false)` byte-for-byte without deep-cloning the snapshot.
+pub(crate) struct SlimSnapshotView(Arc<Value>);
+
+impl SlimSnapshotView {
+    pub(crate) fn new(snapshot: Arc<Value>) -> Self {
+        Self(snapshot)
+    }
+}
+
+impl Serialize for SlimSnapshotView {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let Some(root) = self.0.as_object() else {
+            return self.0.serialize(serializer);
+        };
+        let len = root.len() - usize::from(root.contains_key("groups"));
+        let mut map = serializer.serialize_map(Some(len))?;
+        for (key, value) in root {
+            if key == "groups" {
+                continue;
+            }
+            if key == "sessions" {
+                if let Some(sessions) = value.as_array() {
+                    map.serialize_entry(key, &SlimSessionsRef(sessions))?;
+                    continue;
+                }
+            }
+            map.serialize_entry(key, value)?;
+        }
+        map.end()
+    }
+}
+
+/// Zero-clone `Serialize` view over a cached full `Arc<Value>` presentation snapshot narrowed to
+/// `onlySessions` (`sessionsOnly: false`), optionally slimming (`groups`, `tooltip`, `subtitle`)
+/// on the fly without deep-cloning projects, sessions, or side-state overlays.
+///
+/// Returns `None` from `try_new` if any requested `(projectId, sessionId)` key is absent from the
+/// cached full snapshot so the caller falls back to the keyed SQLite read.
+pub(crate) struct FilteredSnapshotView {
+    base: Arc<Value>,
+    kept_session_indices: Vec<usize>,
+    slim: bool,
+    kept_by_project: Option<HashMap<String, HashSet<String>>>,
+}
+
+impl FilteredSnapshotView {
+    pub(crate) fn try_new(base: Arc<Value>, keys: &[(String, String)], slim: bool) -> Option<Self> {
+        let root = base.as_object()?;
+        let wanted: HashSet<(&str, &str)> = keys
+            .iter()
+            .map(|(project_id, session_id)| (project_id.as_str(), session_id.as_str()))
+            .collect();
+        let mut matched: HashSet<(&str, &str)> = HashSet::with_capacity(wanted.len());
+        let mut kept_session_indices = Vec::with_capacity(keys.len());
+        let mut kept_by_project: HashMap<String, HashSet<String>> = HashMap::new();
+        if let Some(sessions) = root.get("sessions").and_then(Value::as_array) {
+            for (index, session) in sessions.iter().enumerate() {
+                let (Some(project_id), Some(session_id)) = (
+                    session.get("projectId").and_then(Value::as_str),
+                    session.get("sessionId").and_then(Value::as_str),
+                ) else {
+                    continue;
+                };
+                if wanted.contains(&(project_id, session_id)) {
+                    matched.insert((project_id, session_id));
+                    if !slim {
+                        kept_by_project
+                            .entry(project_id.to_string())
+                            .or_default()
+                            .insert(session_id.to_string());
+                    }
+                    kept_session_indices.push(index);
+                }
+            }
+        }
+        if matched.len() < wanted.len() {
+            return None;
+        }
+        Some(Self {
+            base,
+            kept_session_indices,
+            slim,
+            kept_by_project: (!slim).then_some(kept_by_project),
+        })
+    }
+}
+
+impl Serialize for FilteredSnapshotView {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let Some(root) = self.base.as_object() else {
+            return self.base.serialize(serializer);
+        };
+        let skip_groups = self.slim && root.contains_key("groups");
+        let len = root.len() - usize::from(skip_groups);
+        let mut map = serializer.serialize_map(Some(len))?;
+        for (key, value) in root {
+            if key == "sessions" {
+                let all_sessions = value.as_array().map(Vec::as_slice).unwrap_or(&[]);
+                map.serialize_entry(
+                    key,
+                    &FilteredSessionsRef {
+                        sessions: all_sessions,
+                        indices: &self.kept_session_indices,
+                        slim: self.slim,
+                    },
+                )?;
+                continue;
+            }
+            if key == "groups" {
+                if self.slim {
+                    continue;
+                }
+                if let (Some(groups), Some(kept_by_project)) =
+                    (value.as_array(), self.kept_by_project.as_ref())
+                {
+                    map.serialize_entry(
+                        key,
+                        &FilteredGroupsRef {
+                            groups,
+                            kept_by_project,
+                        },
+                    )?;
+                    continue;
+                }
+            }
+            map.serialize_entry(key, value)?;
+        }
+        map.end()
+    }
+}
+
+struct SlimSessionsRef<'a>(&'a [Value]);
+
+impl Serialize for SlimSessionsRef<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(self.0.len()))?;
+        for session in self.0 {
+            seq.serialize_element(&SlimSessionRef(session))?;
+        }
+        seq.end()
+    }
+}
+
+struct FilteredSessionsRef<'a> {
+    sessions: &'a [Value],
+    indices: &'a [usize],
+    slim: bool,
+}
+
+impl Serialize for FilteredSessionsRef<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(self.indices.len()))?;
+        for &index in self.indices {
+            if let Some(session) = self.sessions.get(index) {
+                if self.slim {
+                    seq.serialize_element(&SlimSessionRef(session))?;
+                } else {
+                    seq.serialize_element(session)?;
+                }
+            }
+        }
+        seq.end()
+    }
+}
+
+struct SlimSessionRef<'a>(&'a Value);
+
+impl Serialize for SlimSessionRef<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let Some(obj) = self.0.as_object() else {
+            return self.0.serialize(serializer);
+        };
+        let skipped = SLIM_SNAPSHOT_SESSION_KEYS
+            .iter()
+            .filter(|key| obj.contains_key(**key))
+            .count();
+        let mut map = serializer.serialize_map(Some(obj.len() - skipped))?;
+        for (key, value) in obj {
+            if SLIM_SNAPSHOT_SESSION_KEYS.contains(&key.as_str()) {
+                continue;
+            }
+            map.serialize_entry(key, value)?;
+        }
+        map.end()
+    }
+}
+
+struct FilteredGroupsRef<'a> {
+    groups: &'a [Value],
+    kept_by_project: &'a HashMap<String, HashSet<String>>,
+}
+
+impl Serialize for FilteredGroupsRef<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(self.groups.len()))?;
+        for group in self.groups {
+            seq.serialize_element(&FilteredGroupRef {
+                group,
+                kept_by_project: self.kept_by_project,
+            })?;
+        }
+        seq.end()
+    }
+}
+
+struct FilteredGroupRef<'a> {
+    group: &'a Value,
+    kept_by_project: &'a HashMap<String, HashSet<String>>,
+}
+
+impl Serialize for FilteredGroupRef<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let Some(obj) = self.group.as_object() else {
+            return self.group.serialize(serializer);
+        };
+        let project_id = obj
+            .get("projectId")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let kept_ids = self.kept_by_project.get(project_id);
+        let mut map = serializer.serialize_map(Some(obj.len()))?;
+        for (key, value) in obj {
+            if key == "sessionIds" {
+                if let Some(session_ids) = value.as_array() {
+                    map.serialize_entry(
+                        key,
+                        &FilteredSessionIdsRef {
+                            session_ids,
+                            kept_ids,
+                        },
+                    )?;
+                    continue;
+                }
+            }
+            map.serialize_entry(key, value)?;
+        }
+        map.end()
+    }
+}
+
+struct FilteredSessionIdsRef<'a> {
+    session_ids: &'a [Value],
+    kept_ids: Option<&'a HashSet<String>>,
+}
+
+impl Serialize for FilteredSessionIdsRef<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(None)?;
+        for id in self.session_ids {
+            if id
+                .as_str()
+                .is_some_and(|id| self.kept_ids.is_some_and(|set| set.contains(id)))
+            {
+                seq.serialize_element(id)?;
+            }
+        }
+        seq.end()
+    }
 }

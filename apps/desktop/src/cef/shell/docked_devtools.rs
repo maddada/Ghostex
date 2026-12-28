@@ -406,21 +406,24 @@ impl DockedDevTools {
             let Some(view) = self.view.borrow().clone() else {
                 return;
             };
-            self.last_bounds.set(Some((bounds, scale_factor)));
-            let (resized, rescaled) = view.set_geometry(
-                (bounds.size.width.as_f32().round() as i32).max(1),
-                (bounds.size.height.as_f32().round() as i32).max(1),
-                scale_factor,
-                (
-                    bounds.origin.x.as_f32().round() as i32,
-                    bounds.origin.y.as_f32().round() as i32,
-                ),
+            let Some(browser) = browser.as_ref() else {
+                return;
+            };
+            let (page, page_scale) = crate::app::app_zoom::page_place(bounds, scale_factor);
+            let taken = view.place(
+                browser,
+                PagePlace {
+                    size: (
+                        page.size.width.round() as i32,
+                        page.size.height.round() as i32,
+                    ),
+                    scale: page_scale,
+                    screen: (page.origin.x.round() as i32, page.origin.y.round() as i32),
+                    display: None,
+                },
             );
-            if rescaled {
-                host.notify_screen_info_changed();
-            }
-            if resized || rescaled {
-                host.was_resized();
+            if taken {
+                self.last_bounds.set(Some((bounds, scale_factor)));
             }
             return;
         }

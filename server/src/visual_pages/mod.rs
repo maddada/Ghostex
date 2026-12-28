@@ -26,6 +26,7 @@ mod forward;
 mod gone;
 mod guards;
 mod guest;
+mod held;
 mod images;
 mod import;
 mod kit;
@@ -108,6 +109,9 @@ pub(crate) use guards::{
 pub(crate) use guest::{
     guest_file_page, guest_page, guest_page_answers_message, save_guest_answers,
 };
+pub(crate) use held::{
+    is_hold_route, note_answered as note_held_answered, submit_http as submit_hold_http,
+};
 pub(crate) use images::{is_image_route, read as read_page_image, save as save_page_image};
 pub(crate) use import::{
     handle_import_http as handle_import_visual_page_answers_http,
@@ -171,10 +175,10 @@ pub(crate) use thumbnail::{
     READ_VISUAL_PAGE_THUMBNAIL_ENDPOINT, STORE_VISUAL_PAGE_THUMBNAIL_ENDPOINT,
 };
 pub(crate) use user_actions::{
-    clear_stale_change_requests_for_session, handle_request_changes_http,
-    handle_undo_withdraw_http, handle_withdraw_http, hydrate_page_resource_entry,
-    is_request_changes_route, resume_pending_withdrawals, strip_page_action_envelopes,
-    submit_request_changes_http, REQUEST_VISUAL_PAGE_CHANGES_ENDPOINT,
+    active_change_request_titles_for_coordinator, clear_stale_change_requests_for_session,
+    handle_request_changes_http, handle_undo_withdraw_http, handle_withdraw_http,
+    hydrate_page_resource_entry, is_request_changes_route, resume_pending_withdrawals,
+    strip_page_action_envelopes, submit_request_changes_http, REQUEST_VISUAL_PAGE_CHANGES_ENDPOINT,
     UNDO_WITHDRAW_VISUAL_PAGE_ENDPOINT, WITHDRAW_VISUAL_PAGE_ENDPOINT,
 };
 pub(crate) use version::{is_modern_page, PAGE_VERSION_META_TAG};

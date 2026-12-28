@@ -61,8 +61,9 @@ const CODEX_ADVANCED_REASONING_TITLE: &str = "Advanced Reasoning";
 const CODEX_MODEL_CHANGED_PREFIX: &str = "Model changed to ";
 /// Highlight marker on the picker's current row (and Codex's composer prompt).
 const CODEX_CURSOR: char = '\u{203a}';
-/// The reasoning lists' footer names this key since Codex 0.157 (`enter default · s session · esc back`).
-const CODEX_SESSION_KEY_HINT: &str = "s session";
+/// CDXC:AgentScreenDetection 2026-12-28 WHY:
+/// Codex 0.157 added session-only picks with footer `enter default · s session · esc back` (and `enter apply · s session · esc back` / `enter scope · s session · esc back`). Since Codex 0.178 (`tui/src/chatwidget/session_model_selection.rs` `picker_scope`), changing effort on the same model in a chat that already had a turn (or on a non-default provider) switches the footer to `<accept> session · <cancel> back` (`enter session · esc back` by default) while keeping `s` bound to `SelectSessionModel` (stripped by `bottom_pane/mod.rs` if `s` is bound to a list action, reverting the footer to `… select · … back`). Accepting both footers keeps pressing `s` strictly session-only in both versions without ever saving a default.
+const CODEX_SESSION_KEY_HINTS: [&str; 2] = ["s session", "enter session"];
 const CODEX_SESSION_KEY: &str = "s";
 /// CDXC:AgentScreenDetection 2026-09-28 WHY:
 /// What Codex adds to its change line when `s` applied the pick to this conversation alone. Codex 0.157 prints `for this session only` (`tui/src/app/model_defaults.rs`) while its conversation-default path still prints `for this conversation`; accepting only the older wording timed out every session-scoped pick after the change had already been applied.
@@ -390,6 +391,30 @@ fn effort_picker_rows(screen: &str, model: &str) -> Option<Vec<PickerRow>> {
     })
 }
 
+/// Whether a collapsed screen line is a Codex reasoning footer that offers a session-only pick.
+/// Matching `·`-separated hint segments (not a bare substring) avoids false positives on prose
+/// like `Changes apply only to this session.` (`…s session`).
+fn line_offers_session_hint(line: &str) -> bool {
+    let parts: Vec<&str> = line.split('\u{00b7}').map(str::trim).collect();
+    if parts.iter().any(|part| {
+        CODEX_SESSION_KEY_HINTS.iter().any(|hint| {
+            *part == *hint
+                || part
+                    .strip_suffix(hint)
+                    .is_some_and(|prefix| prefix.ends_with(' '))
+        })
+    }) {
+        return true;
+    }
+    // Rebound `list.accept` (e.g. `space session · esc back`): Codex still binds `s` to
+    // `SelectSessionModel` unless `s` itself is a list action (which reverts to `… select`).
+    parts.len() == 2
+        && parts[1].ends_with(" back")
+        && parts[0]
+            .strip_suffix(" session")
+            .is_some_and(|key| !key.is_empty() && key != "this" && !key.contains(' '))
+}
+
 /// Whether the highlighted effort offers Codex's session key. Builds before 0.157 do not.
 fn effort_picker_offers_session(screen: &str, model: &str) -> bool {
     let lines = screen_lines(screen);
@@ -401,7 +426,7 @@ fn effort_picker_offers_session(screen: &str, model: &str) -> bool {
         .is_some_and(|title| {
             lines[title + 1..]
                 .iter()
-                .any(|line| line.contains(CODEX_SESSION_KEY_HINT))
+                .any(|line| line_offers_session_hint(line))
         })
 }
 
@@ -1256,6 +1281,7 @@ impl PickerDriver<'_> {
     }
 }
 
+#[crate::one_copy]
 pub(crate) async fn run_codex_model_picker_job(
     project_id: &str,
     session_id: &str,
@@ -1324,6 +1350,7 @@ pub(crate) async fn run_codex_model_picker_job(
     }
 }
 
+#[crate::one_copy]
 pub(crate) async fn run_claude_model_picker_job(
     project_id: &str,
     session_id: &str,

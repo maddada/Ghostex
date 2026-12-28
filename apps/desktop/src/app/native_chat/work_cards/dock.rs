@@ -1,5 +1,7 @@
 //! The Inbox above the chat box: which rows it shows, open or folded.
 
+use std::rc::Rc;
+
 use super::*;
 
 impl NativeChatView {
@@ -113,16 +115,18 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.board.dock_top.set(None);
-        let dock = &self.snapshot["workDock"];
-        let board = &self.snapshot["coordinatorBoard"];
-        let rows: Vec<Value> = dock["rows"].as_array().cloned().unwrap_or_default();
+        let snapshot = self.snapshot.clone();
+        let dock = &snapshot["workDock"];
+        let board = &snapshot["coordinatorBoard"];
+        let rows = dock["rows"].as_array().map_or(&[][..], Vec::as_slice);
         self.board.approval_seen.borrow_mut().retain(|key, _| {
             rows.iter()
                 .any(|row| row["key"].as_str() == Some(key.as_str()))
         });
+        let lists = self.dock_lists();
         // An approval the agent waits on (or one just answered) keeps the whole dock up: it is
         // drawn nowhere else (gx-chat-core extras/dock_approvals.rs).
-        let stays = rows.iter().any(|row| row["stays"] == true);
+        let stays = lists.stays;
         // CDXC:Coordinators 2026-12-22 DECISION:
         // User: "i don't like inbox disappearing when i write a lot of text in the chat box we need to fix this", then on the options page the Inbox "folds to its bar past three lines", its bar and count staying, and opens again when the message is sent. Replaces hiding the whole dock past 280 characters. SEE-ALSO: `INBOX_FOLDS_PAST_LINES` in gx-chat-core composer/layout.rs; the phone's PillsStrip.tsx.
         let folded_for_room = error_shown || (!stays && self.composer_wants_inbox_room());
@@ -130,64 +134,12 @@ impl NativeChatView {
             self.board.dock_peeked = false;
         }
         self.board.dock_folded_for_room = folded_for_room;
-        let beside_panel = self.inbox_beside_work_panel();
-        // Beside the docked Work panel the work items' asks and blocked rows are its Needs you and
-        // Blocked groups, so only what the Work panel never lists is drawn here (`beside_panel`).
-        let rows: Vec<Value> = if beside_panel {
-            rows.into_iter()
-                .filter(|row| !ghostex_gx_chat_core::extras::work_panel::lists_inbox_row(row))
-                .collect()
-        } else {
-            rows
-        };
-        // The snoozed asks, forms, pages and to-dos, folded under one Snoozed row (`work_dock_snoozed`).
-        let snoozed: Vec<Value> = dock["snoozed"].as_array().cloned().unwrap_or_default();
-        // Combined Recent drawer (recently handled asks/approvals/to-dos + finished work items),
-        // falling back to answered + done for older chat cores.
-        let mut recent: Vec<Value> = if let Some(list) = dock["recent"].as_array() {
-            list.clone()
-        } else {
-            let mut merged = dock["answered"].as_array().cloned().unwrap_or_default();
-            merged.extend(dock["done"].as_array().cloned().unwrap_or_default());
-            merged
-        };
-        // Finished work items are the docked Work panel's Finished today.
-        if beside_panel {
-            recent.retain(|row| row["kind"] != "finished");
-        }
-        // The Live pages the user is waiting for (gx-chat-core `being_built`), `null` for none or
-        // from a core before it.
-        let mut being_built = dock["beingBuilt"].clone();
-        // Its running tasks are the docked Work panel's In progress: only the coming Live pages
-        // stay, and with none the section goes.
-        if beside_panel && being_built.is_object() {
-            let pages: Vec<Value> = being_built["panel"]["entries"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|entry| entry["kind"] != "work")
-                .cloned()
-                .collect();
-            if pages.is_empty() {
-                being_built = Value::Null;
-            } else {
-                let count = pages.len();
-                being_built["count"] = json!(count);
-                being_built["countLabel"] = json!(format!(
-                    "{count} {} in progress",
-                    if count == 1 { "page" } else { "pages" }
-                ));
-                being_built["panel"]["entries"] = Value::Array(pages);
-            }
-        }
-        // The pages that ask nothing, in their own section under the asks (inbox_statuses.rs),
-        // `null` for none or from a core before it.
-        let statuses = dock["statuses"].clone();
-        let has_dock_content = !rows.is_empty()
-            || statuses.is_object()
-            || !snoozed.is_empty()
-            || !recent.is_empty()
-            || being_built.is_object()
+        let beside_panel = lists.beside_panel;
+        let has_dock_content = lists.any_ping
+            || !lists.statuses.is_empty()
+            || !lists.snoozed.is_empty()
+            || !lists.recent.is_empty()
+            || lists.being_built.is_object()
             || dock["catchUp"].is_object();
         // Beside the docked Work panel a dock with nothing of its own left goes away: its bar's
         // counts are the panel's.
@@ -219,20 +171,25 @@ impl NativeChatView {
         let motion = self.disclosure_frame(DOCK_MOTION_KEY, open, cx);
         let turned = motion.map_or(if open { 1.0 } else { 0.0 }, |frame| frame.log);
         let header = self.work_dock_header(
-            &rows,
+            &lists,
             collapsible,
             open,
             hidden_in_core,
             folded_for_room,
             turned,
-            beside_panel,
             p,
             cx,
         );
+        // CDXC:Inbox 2026-12-28 DECISION:
+        // User, of the open Inbox in a low Flow pane, whose bar had gone up under the pane's title so it could not be folded: "we should have it match the height of the Inbox, like not go higher than the height of the actual pane". The Inbox gives way to its pane down to its bar, which always stays, and only its list scrolls (low_pane.rs).
         let mut surface = div()
             .relative()
             .w_full()
             .min_w_0()
+            .flex()
+            .flex_col()
+            .flex_shrink(crate::app::native_chat::low_pane::INBOX_GIVES_WAY)
+            .min_h(px(DOCK_BAR_HEIGHT * s + if open { 3.0 } else { 2.0 }))
             .rounded(px(12.0 * s))
             .border_1()
             .border_color(p.composer_border)
@@ -257,9 +214,7 @@ impl NativeChatView {
         if open || motion.is_some() {
             // While the pointer is over the list its rows hold their places, and the ones that
             // arrive wait behind the "N new" pill (inbox_hold.rs).
-            // Beside the docked Work panel these leave out the rows it lists (inbox_hold.rs).
-            let (rows, waiting_rows) = self.inbox_rows_shown();
-            let (statuses, waiting_statuses) = self.inbox_statuses_shown(&statuses);
+            let rows = &lists.pings;
             let limit = dock_limit(dock);
             let hidden = rows.len().saturating_sub(limit);
             let all = hidden > 0 && self.expanded.contains(DOCK_ALL_ROWS);
@@ -272,40 +227,23 @@ impl NativeChatView {
                 Some(height) if queued > 0.0 => height.min(most - queued),
                 _ => most - queued,
             };
-            let mut list = div()
+            let list_frame = div()
                 .id("work-dock-rows")
                 .w_full()
                 .min_w_0()
-                .when_some(kept, |list, height| list.min_h(px(height.min(list_height))))
+                .min_h_0()
                 .max_h(px(list_height))
                 .overflow_y_scroll()
                 .track_scroll(&self.board.dock_scroll)
+                .on_scroll({
+                    let opened = self.board.dock_opened.clone();
+                    move |_, _, _| opened.scrolled_by_hand()
+                })
                 .flex()
                 .flex_col()
                 .p(px(DOCK_LIST_PAD * s));
-            // The Pings header over the asks (inbox_pings.rs), `null` from a core before it or
-            // with no ping: then the rows sit straight under the Inbox bar, as before.
-            let mut pings = if rows.is_empty() && beside_panel {
-                Value::Null
-            } else {
-                dock["pings"].clone()
-            };
-            // Its bulk actions reach only the pings drawn here; Snooze all
-            // and Dismiss all, which name none, go.
-            if beside_panel && pings.is_object() {
-                pings["snoozeAll"] = Value::Null;
-                pings["dismissAll"] = Value::Null;
-                let unread: Vec<Value> = rows
-                    .iter()
-                    .filter(|row| row["unread"] == true)
-                    .map(|row| row["key"].clone())
-                    .collect();
-                if unread.is_empty() || !pings["markAllRead"].is_object() {
-                    pings["markAllRead"] = Value::Null;
-                } else {
-                    pings["markAllRead"]["command"]["keys"] = Value::Array(unread);
-                }
-            }
+            let mut list = div().w_full().min_w_0().flex_shrink_0().flex().flex_col();
+            let pings = &lists.pings_head;
             let pings_open = self.effective_dock_section_open("pings", pings["folded"] != true);
             let (pings_motion, pings_turn) = if pings.is_object() {
                 self.dock_fold(super::inbox_pings::PINGS_MOTION, pings_open, cx)
@@ -314,14 +252,17 @@ impl NativeChatView {
             };
             let pings_header = pings
                 .is_object()
-                .then(|| self.work_dock_pings_header(&pings, pings_open, pings_turn, p, cx));
+                .then(|| self.work_dock_pings_header(pings, pings_open, pings_turn, p, cx));
             let pings_shown = !pings.is_object() || pings_open || pings_motion.is_some();
             let mut pings_body = div().w_full().min_w_0().flex().flex_col();
+            let ping =
+                |chat: &Self, row: &Value, idx, p: &ChatAppearance, cx: &mut Context<Self>| {
+                    chat.dock_row_at(row, chat.board.inbox_focus == Some(idx), p, cx)
+                };
             // Folded and still, the rows are not built at all.
-            let drawn = if pings_shown { limit } else { 0 };
-            for (idx, row) in rows.iter().enumerate().take(drawn) {
-                let focused = self.board.inbox_focus == Some(idx);
-                pings_body = pings_body.child(self.dock_row_at(row, focused, p, cx));
+            if pings_shown && !rows.is_empty() {
+                let first = 0..limit.min(rows.len());
+                pings_body = pings_body.child(self.dock_lines(rows, first, p, cx, ping));
             }
             // The rows past the first `limit` open and shut under "Show N more" (`dock_fold`).
             let (all_motion, _) = if hidden > 0 {
@@ -330,16 +271,12 @@ impl NativeChatView {
                 (None, 0.0)
             };
             if pings_shown && hidden > 0 && (all || all_motion.is_some()) {
-                let mut more = div().w_full().min_w_0().flex().flex_col();
-                for (idx, row) in rows.iter().enumerate().skip(limit) {
-                    let focused = self.board.inbox_focus == Some(idx);
-                    more = more.child(self.dock_row_at(row, focused, p, cx));
-                }
+                let more = self.dock_lines(rows, limit..rows.len(), p, cx, ping);
                 pings_body = pings_body.child(self.disclosure_body_motion(
                     DOCK_ALL_MOTION,
                     all_motion,
                     0.0,
-                    more.into_any_element(),
+                    more,
                 ));
             }
             // Clear Inbox lives in the header's ⋯ menu (`work_dock_header_menu`), and its Undo, like
@@ -366,9 +303,7 @@ impl NativeChatView {
                                 .child(if all {
                                     "Show fewer".to_string()
                                 } else {
-                                    ghostex_gx_chat_core::extras::work_cards::dock_more_label(
-                                        &rows[limit.min(rows.len())..],
-                                    )
+                                    lists.more_label.clone()
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.free_inbox_height();
@@ -425,7 +360,7 @@ impl NativeChatView {
             // Nothing left to answer or read: one All caught up line where the pings were
             // (gx-chat-core `inbox_fold::caught_up`, Q1941 A).
             let caught_up =
-                rows.is_empty() && !statuses.is_object() && dock["caughtUp"].is_object();
+                rows.is_empty() && lists.statuses.is_empty() && dock["caughtUp"].is_object();
             if caught_up {
                 list = list.child(self.work_dock_caught_up(&dock["caughtUp"], p));
             }
@@ -437,35 +372,40 @@ impl NativeChatView {
             // Whether the group just above is open (or folding), so the next header draws the
             // hairline that closes it off (`dock_group_line`).
             let mut open_above = false;
-            if statuses.is_object() {
-                for parts in
-                    self.work_dock_status_sections(&statuses, rows_above, &mut open_above, p, cx)
-                {
-                    list = list.child(self.dock_sticky(parts, p));
-                }
+            let mut above = rows_above;
+            for section in &lists.statuses {
+                let parts = self.work_dock_statuses(section, above, &mut open_above, p, cx);
+                list = list.child(self.dock_sticky(parts, p));
+                above = true;
             }
-            let rows_above = rows_above || statuses.is_object();
-            if being_built.is_object() {
-                let parts =
-                    self.work_dock_being_built(&being_built, rows_above, &mut open_above, p, cx);
+            if lists.being_built.is_object() {
+                let parts = self.work_dock_being_built(&lists, above, &mut open_above, p, cx);
+                list = list.child(self.dock_sticky(parts, p));
+                above = true;
+            }
+            if !lists.snoozed.is_empty() {
+                let parts = self.work_dock_snoozed(&lists.snoozed, above, &mut open_above, p, cx);
+                list = list.child(self.dock_sticky(parts, p));
+                above = true;
+            }
+            if !lists.recent.is_empty() {
+                let parts = self.work_dock_recent(&lists.recent, above, &mut open_above, p, cx);
                 list = list.child(self.dock_sticky(parts, p));
             }
-            let shown_above = rows_above || being_built.is_object();
-            if !snoozed.is_empty() {
-                let parts = self.work_dock_snoozed(&snoozed, shown_above, &mut open_above, p, cx);
-                list = list.child(self.dock_sticky(parts, p));
-            }
-            if !recent.is_empty() {
-                let above = shown_above || !snoozed.is_empty();
-                let parts = self.work_dock_recent(&recent, above, &mut open_above, p, cx);
-                list = list.child(self.dock_sticky(parts, p));
-            }
+            list = list.child(self.board.dock_opened.content_end(&self.board.dock_scroll));
+            // What is kept is the height of what the list holds, so a low pane still cuts it.
+            let kept = kept.map(|height| height.min(list_height) - 2.0 * DOCK_LIST_PAD * s);
+            let list = list_frame
+                .child(list.when_some(kept, |list, height| list.min_h(px(height.max(0.0)))));
             let list_height = self.board.inbox_list_height.clone();
             let held = div()
                 .id("work-dock-list-hold")
                 .relative()
                 .w_full()
                 .min_w_0()
+                .min_h_0()
+                .flex()
+                .flex_col()
                 .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                     this.hold_inbox(*hovered, cx);
                 }))
@@ -478,8 +418,14 @@ impl NativeChatView {
                     .absolute()
                     .inset_0(),
                 )
-                .children(self.inbox_new_pill(waiting_rows + waiting_statuses, p, cx));
-            let body = div().w_full().min_w_0().flex().flex_col().child(held);
+                .children(self.inbox_new_pill(lists.waiting, p, cx));
+            let body = div()
+                .w_full()
+                .min_w_0()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(held);
             surface = surface.child(self.disclosure_body_motion(
                 DOCK_MOTION_KEY,
                 motion,
@@ -558,7 +504,7 @@ impl NativeChatView {
     /// edge while the group is open or moving.
     fn work_dock_snoozed(
         &self,
-        snoozed: &[Value],
+        snoozed: &Rc<DockRows>,
         above: bool,
         open_above: &mut bool,
         p: &ChatAppearance,
@@ -607,25 +553,17 @@ impl NativeChatView {
             )
             .child(super::work_cards::dock_header_end(Vec::new(), turn, p))
             .when(line_above, |header| header.child(dock_group_line(p)))
+            .child(self.board.dock_opened.row())
             .on_click(cx.listener(|this, _, _, cx| {
-                this.free_inbox_height();
-                if !this.expanded.remove(DOCK_SNOOZED_ROWS) {
-                    this.expanded.insert(DOCK_SNOOZED_ROWS.to_string());
-                }
-                this.notify_composer(cx);
+                let open = this.expanded.contains(DOCK_SNOOZED_ROWS);
+                this.press_dock_section(DOCK_SNOOZED_ROWS, open, cx);
             }));
         let mut out = vec![line.into_any_element()];
         if open || motion.is_some() {
-            let mut body = div().w_full().min_w_0().flex().flex_col();
-            for row in snoozed {
-                body = body.child(self.dock_group_row(row, p, cx));
-            }
-            out.push(self.disclosure_body_motion(
-                DOCK_SNOOZED_MOTION,
-                motion,
-                0.0,
-                body.into_any_element(),
-            ));
+            let body = self.dock_lines(snoozed, 0..snoozed.len(), p, cx, |chat, row, _, p, cx| {
+                chat.dock_group_row(row, p, cx)
+            });
+            out.push(self.disclosure_body_motion(DOCK_SNOOZED_MOTION, motion, 0.0, body));
         }
         out
     }

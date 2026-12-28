@@ -14,7 +14,7 @@ pub(crate) const FILES_LINE_NUMBER_SIZE: f32 = 12.0;
 /// `.manage-file-name`: 15.55px at weight 300.
 pub(crate) const FILES_NAME_SIZE: f32 = 15.55;
 
-/// Settings > Interface > Default files zoom (%).
+/// Settings > General > More size options > Files zoom (%).
 pub(crate) const FILES_ZOOM_SETTING: &str = "filesZoomPercent";
 /// The range Settings offers for it, the same as Default chat zoom's.
 const FILES_ZOOM_RANGE: (f32, f32) = (70.0, 200.0);
@@ -69,10 +69,23 @@ pub(crate) fn files_line_number_size() -> f32 {
     FILES_LINE_NUMBER_SIZE * files_zoom_scale()
 }
 
+/// Static Inter faces linked into the app once and shared with both GPUI text rendering and
+/// the Files embed page (`cef/shell/request_handling.rs`) so the embed bundle does not ship a
+/// second copy of Inter.
+pub(crate) const INTER_LIGHT_TTF: &[u8] =
+    include_bytes!("../../../.dependencies/app-fonts/inter/Inter-Light.ttf");
+pub(crate) const INTER_REGULAR_TTF: &[u8] =
+    include_bytes!("../../../.dependencies/app-fonts/inter/Inter-Regular.ttf");
+pub(crate) const INTER_MEDIUM_TTF: &[u8] =
+    include_bytes!("../../../.dependencies/app-fonts/inter/Inter-Medium.ttf");
+pub(crate) const INTER_SEMIBOLD_TTF: &[u8] =
+    include_bytes!("../../../.dependencies/app-fonts/inter/Inter-SemiBold.ttf");
 /// Inter Bold, shared with the Windows taskbar badge's digits (app_icon_badge/render.rs) so the
 /// face is linked into the app once.
 pub(crate) const INTER_BOLD_TTF: &[u8] =
     include_bytes!("../../../.dependencies/app-fonts/inter/Inter-Bold.ttf");
+pub(crate) const INTER_ITALIC_TTF: &[u8] =
+    include_bytes!("../../../.dependencies/app-fonts/inter/Inter-Italic.ttf");
 
 /// CDXC:DesignSystem 2026-09-26 WHY:
 /// The bundled static faces identify as Inter, not Inter Variable. Register them before the first window so chrome and Docs use the same metrics without relying on fonts installed on the host.
@@ -80,23 +93,13 @@ pub(crate) fn register(cx: &App) {
     static REGISTERED: std::sync::Once = std::sync::Once::new();
     REGISTERED.call_once(|| {
         let fonts = vec![
-            include_bytes!("../../../.dependencies/app-fonts/inter/Inter-Light.ttf")
-                .as_slice()
-                .into(),
-            include_bytes!("../../../.dependencies/app-fonts/inter/Inter-Regular.ttf")
-                .as_slice()
-                .into(),
-            include_bytes!("../../../.dependencies/app-fonts/inter/Inter-Medium.ttf")
-                .as_slice()
-                .into(),
-            include_bytes!("../../../.dependencies/app-fonts/inter/Inter-SemiBold.ttf")
-                .as_slice()
-                .into(),
+            INTER_LIGHT_TTF.into(),
+            INTER_REGULAR_TTF.into(),
+            INTER_MEDIUM_TTF.into(),
+            INTER_SEMIBOLD_TTF.into(),
             INTER_BOLD_TTF.into(),
             ghostex_settings_catalog::key_icons::KEY_FONT.into(),
-            include_bytes!("../../../.dependencies/app-fonts/inter/Inter-Italic.ttf")
-                .as_slice()
-                .into(),
+            INTER_ITALIC_TTF.into(),
         ];
         if let Err(error) = cx.text_system().add_fonts(fonts) {
             eprintln!("[ghostex-gpui] Could not register UI fonts: {error}");

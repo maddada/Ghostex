@@ -19,10 +19,9 @@ use super::pinned_drag::{PINNED_TARGET, pinned_scope};
 use crate::GhostexGpuiApp;
 use crate::app::helpers::chrome_color;
 use crate::app::native_sidebar::appearance::SidebarAppearance;
-use crate::app::native_sidebar::drag::{
-    SidebarDrag, SidebarDragPreview, SidebarDropTarget as _, drop_line,
-};
+use crate::app::native_sidebar::drag::{SidebarDrag, SidebarDragPreview, SidebarDropTarget as _};
 use crate::app::native_sidebar::drag_source::SidebarDragSource as _;
+use crate::app::native_sidebar::drop_lines::LineRow;
 use crate::app::native_sidebar::focus_order::SidebarStopPlace;
 use crate::app::native_sidebar::row_drag::{RowDragIdentity, RowDragPreview};
 use crate::app::native_sidebar::status::{self, FAILED_COLOR, QUESTION_COLOR, WORKING_COLOR};
@@ -91,7 +90,9 @@ pub(super) fn status_slot(
             }
         }
         (Some(UnifiedStatus::Approval), _) => Some(UnifiedStatus::Approval),
-        (_, Some(count)) if count > 0 && !card.row.is_worker() => Some(UnifiedStatus::Question),
+        (_, Some(count)) if count > 0 && !card.row.is_worker() && !card.row.muted => {
+            Some(UnifiedStatus::Question)
+        }
         (other, _) => other,
     }?;
     let scale = appearance.scale;
@@ -493,7 +494,11 @@ impl GhostexGpuiApp {
                     card.row.is_coordinator,
                 )
             })
-            .and_then(|work| work.pull_request.as_ref());
+            .and_then(|work| work.pull_request.as_ref())
+            .filter(|pull_request| {
+                self.native_session_links_display()
+                    .shows_card_pull_request(&pull_request.state)
+            });
         let pull_request_badge = || {
             pull_request.map(|pull_request| {
                 let color: Hsla = match pull_request.state.as_str() {
@@ -740,10 +745,10 @@ impl GhostexGpuiApp {
                 )
             })
             // The line a pinned drag draws where this card would take it (pinned_drag.rs).
-            .children(
-                self.unified_pinned_drop_line(&session.session_id)
-                    .map(|position| drop_line(position, scale)),
-            )
+            .when(cx.has_active_drag(), |row| {
+                let card = LineRow::UnifiedCard(session.session_id.clone());
+                row.child(self.native_sidebar.drop_lines.note(card, scale, 0.0, 0.0))
+            })
             .when(focused, |row| {
                 mark_active(
                     row,

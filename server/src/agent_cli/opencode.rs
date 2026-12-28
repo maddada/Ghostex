@@ -151,8 +151,11 @@ fn find_launch(home: &Path) -> Result<Option<PathBuf>, ()> {
         }));
     for candidate in candidates {
         if candidate.is_file()
-            && crate::agent_hooks::on_demand::classify(&candidate, home)
-                == crate::agent_hooks::on_demand::Kind::Real
+            && matches!(
+                crate::agent_hooks::on_demand::classify(&candidate, home),
+                crate::agent_hooks::on_demand::Kind::Real
+                    | crate::agent_hooks::on_demand::Kind::AsdfShim
+            )
             && release(&candidate, home) == Release::Two
         {
             return Ok(Some(candidate));

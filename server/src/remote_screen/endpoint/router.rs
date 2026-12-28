@@ -28,6 +28,8 @@ pub(crate) const REMOTE_SCREEN_RESET_PORTAL_TOKEN_ENDPOINT: &str =
     "/api/remoteScreenResetPortalToken";
 /// Opens or checks the floating permission guide on this Mac (its own Settings asks).
 pub(crate) const REMOTE_SCREEN_ASK_PERMISSIONS_ENDPOINT: &str = "/api/remoteScreenAskPermissions";
+/// Downloads the screen helper again after it failed (Settings' Try again).
+pub(crate) const REMOTE_SCREEN_DOWNLOAD_HELPER_ENDPOINT: &str = "/api/remoteScreenDownloadHelper";
 pub(crate) const REMOTE_SCREEN_DISPLAYS_ENDPOINT: &str = "/api/remoteScreenDisplays";
 pub(crate) const REMOTE_SCREEN_SCREENSHOT_ENDPOINT: &str = "/api/remoteScreenScreenshot";
 pub(crate) const REMOTE_SCREEN_WAIT_ENDPOINT: &str = "/api/remoteScreenWait";
@@ -45,6 +47,7 @@ pub(crate) const REMOTE_SCREEN_ENDPOINTS: &[&str] = &[
     REMOTE_SCREEN_REVOKE_ENDPOINT,
     REMOTE_SCREEN_RESET_PORTAL_TOKEN_ENDPOINT,
     REMOTE_SCREEN_ASK_PERMISSIONS_ENDPOINT,
+    REMOTE_SCREEN_DOWNLOAD_HELPER_ENDPOINT,
     mic::REMOTE_SCREEN_MIC_STATUS_ENDPOINT,
     mic::REMOTE_SCREEN_MIC_INSTALL_ENDPOINT,
     mic::REMOTE_SCREEN_MIC_RELOAD_ENDPOINT,
@@ -145,6 +148,9 @@ async fn dispatch_remote_screen_http(
             status::handle_ask_permissions(state, caller, &params)
                 .await
                 .map(EndpointReply::Ok)
+        }
+        REMOTE_SCREEN_DOWNLOAD_HELPER_ENDPOINT => {
+            status::handle_download_helper(state, caller).map(EndpointReply::Ok)
         }
         snapshot::REMOTE_SCREEN_SNAPSHOT_ENDPOINT => Ok(EndpointReply::Raw(
             snapshot::handle_snapshot_http(

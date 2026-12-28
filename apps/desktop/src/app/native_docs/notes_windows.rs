@@ -42,6 +42,12 @@ pub(crate) struct DocsNotesWindows {
     composer_busy: bool,
 }
 
+impl DocsNotesWindows {
+    pub(super) fn forget_place(&mut self) {
+        self.composer_frame = self.composer_frame.map(|_| Bounds::default());
+    }
+}
+
 struct DocsComposerWindowView {
     app: WeakEntity<GhostexGpuiApp>,
     _observe: Subscription,

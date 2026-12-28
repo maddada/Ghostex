@@ -2,6 +2,7 @@
 
 use super::*;
 
+#[crate::one_copy]
 pub(super) async fn deliver(
     state: Arc<AppState>,
     memory: Arc<Mutex<SupervisorMemory>>,

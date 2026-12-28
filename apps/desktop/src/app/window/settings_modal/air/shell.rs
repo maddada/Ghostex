@@ -1,6 +1,7 @@
 //! The frame of the simple settings: the list of pages, the page's title, and the way back to Gx Max.
 
 use super::super::super::native_modal_kit::*;
+use super::super::computer_title::{back_to_this_computer, other_computer, title_word};
 use super::super::fields::{icon, settings_icon};
 use super::super::model::SettingsTabId;
 use super::super::palette::SettingsPalette;
@@ -74,7 +75,7 @@ impl GpuiSettingsModalWindow {
                         .bg(hsla(p.raised))
                         .border_l_1()
                         .border_color(hsla(p.hairline))
-                        .child(self.air_title(p, title, cx))
+                        .child(self.air_title(p, tab, title, cx))
                         .child(body),
                 ),
         )
@@ -129,6 +130,7 @@ impl GpuiSettingsModalWindow {
     fn air_title(
         &self,
         p: &SettingsPalette,
+        tab: SettingsTabId,
         title: Option<&'static str>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -144,6 +146,19 @@ impl GpuiSettingsModalWindow {
                 press,
             )
         });
+        // A page can be another computer's (a sign-in or an update opened from a chat): the title says
+        // whose, also of Gx Max's own pages, which then leave theirs out (`draws_title`).
+        let other = other_computer(self.store.read(cx), tab);
+        let here = other
+            .is_some()
+            .then(|| back_to_this_computer(p, &self.store.clone(), cx));
+        let title_text = match &other {
+            Some(name) => {
+                let title = tr_text(title.unwrap_or(tab.title()));
+                Some(format!("{title} {} {name}", title_word("on")).into())
+            }
+            None => title.map(tr_text),
+        };
         let close = round_button(
             p,
             "air-settings-close",
@@ -171,8 +186,9 @@ impl GpuiSettingsModalWindow {
                     .text_size(px(21.0))
                     .line_height(px(28.0))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .children(title.map(tr_text)),
+                    .children(title_text.map(|title| div().min_w_0().truncate().child(title))),
             )
+            .children(here.map(|here| div().flex_shrink_0().mr(px(8.0)).child(here)))
             .child(close)
             .into_any_element()
     }

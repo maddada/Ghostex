@@ -59,6 +59,8 @@ pub(crate) struct RowSpec {
     /// The control takes its own full-width line under the label.
     pub(crate) wide: bool,
     pub(crate) badge: Option<SharedString>,
+    /// Set by [`setting_row`]: the row isn't changed where the page's title says.
+    pub(crate) elsewhere: Option<super::super::computer_title::Elsewhere>,
     /// Muted text after the label (`labelAddon`: the Theme colour row's colour name).
     pub(crate) readout: Option<SharedString>,
     /// The setting differs from its default: the asterisk shows and resets it.
@@ -539,6 +541,10 @@ pub(crate) fn setting_row<V: SettingsPage>(
     let control = control.into();
     let id = id.into();
     let from_primary = super::primary_line::followed_marker(&id, cx);
+    let mut spec = spec;
+    if from_primary.is_none() {
+        spec.elsewhere = super::super::computer_title::row_elsewhere(&id, cx);
+    }
     setting_row_bound(
         p,
         id,
@@ -577,6 +583,33 @@ pub(crate) fn editor_switch_row(
         control.toggle,
         None,
     )
+}
+
+/// A small icon beside a row's label that explains itself in its tooltip.
+fn label_marker(
+    p: &SettingsPalette,
+    id: String,
+    icon: &'static str,
+    tooltip: SharedString,
+) -> AnyElement {
+    placed_tooltip(
+        div()
+            .id(ElementId::Name(id.into()))
+            .flex_shrink_0()
+            .ml(px(2.0))
+            .size(px(16.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(settings_icon(icon, 13.0, p.muted)),
+        tr_text(tooltip),
+        ManagedTooltipPlacement::Below,
+        6.0,
+        None,
+        false,
+        true,
+    )
+    .into_any_element()
 }
 
 fn setting_row_bound(
@@ -671,6 +704,15 @@ fn setting_row_bound(
             .into_any_element(),
         );
     }
+    // Changed somewhere else than the page's title says: an icon too, so it never breaks a label.
+    if let Some(elsewhere) = spec.elsewhere {
+        label_line = label_line.child(label_marker(
+            p,
+            format!("{id}-elsewhere"),
+            elsewhere.icon,
+            elsewhere.tooltip.into(),
+        ));
+    }
     if let Some(tooltip) = tooltip {
         label_line = label_line.child(label_action_button(
             p,
@@ -684,30 +726,12 @@ fn setting_row_bound(
     }
     // CDXC:SettingsSync 2026-12-19 DECISION: User (Live page Q1977, Q1978, "please let's not show the same text 10 times"): a setting that follows the main computer shows a small computer icon beside its label, with "From <main>" in its tooltip, and the page says it once in a banner above (fields/primary_line.rs `followed_banner`). Supersedes the 2026-12-05 decision (Q487) that put a "From <primary>" line under every such row.
     if let Some(marker) = from_primary {
-        label_line = label_line.child(
-            placed_tooltip(
-                div()
-                    .id(ElementId::Name(format!("{id}-from-main").into()))
-                    .flex_shrink_0()
-                    .ml(px(2.0))
-                    .size(px(16.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(settings_icon(
-                        "modals/settings/device-desktop.svg",
-                        13.0,
-                        p.muted,
-                    )),
-                tr_text(marker.tooltip),
-                ManagedTooltipPlacement::Below,
-                6.0,
-                None,
-                false,
-                true,
-            )
-            .into_any_element(),
-        );
+        label_line = label_line.child(label_marker(
+            p,
+            format!("{id}-from-main"),
+            "modals/settings/device-desktop.svg",
+            marker.tooltip,
+        ));
     }
     // CDXC:Settings 2026-12-08 DECISION: the user picked mockups that show a hint on the row itself
     // (a switched-off title agent; what Use VS Code settings linked), a second exception to the
@@ -1002,6 +1026,18 @@ pub(crate) enum ListItemStatus {
     Neutral,
 }
 
+impl ListItemStatus {
+    /// The dot's fill. Neutral follows the theme: a white wash can't be seen on a light card.
+    pub(crate) fn dot_color(self, p: &SettingsPalette) -> gpui::Rgba {
+        match self {
+            Self::Success => modal_rgba(0x34d399, 0.8),
+            Self::Warning => modal_rgba(0xfbbf24, 0.85),
+            Self::Neutral if p.light => p.foreground_alpha(0.45),
+            Self::Neutral => modal_rgba(0xffffff, 0.2),
+        }
+    }
+}
+
 /// `SettingsListItem`: a management row (agents, actions, open targets) on the setting rows'
 /// geometry: optional status dot and 32px icon, title and one-line detail, trailing controls,
 /// which take a line of their own when the text would get less than [`LIST_ITEM_TEXT_ROOM`].
@@ -1082,16 +1118,11 @@ fn list_item(
                 .gap(px(ROW_GAP))
                 .items_center()
                 .children(status.map(|status| {
-                    let color = match status {
-                        ListItemStatus::Success => modal_rgba(0x34d399, 0.8),
-                        ListItemStatus::Warning => modal_rgba(0xfbbf24, 0.85),
-                        ListItemStatus::Neutral => modal_rgba(0xffffff, 0.2),
-                    };
                     div()
                         .flex_shrink_0()
                         .size(px(LIST_ITEM_DOT))
                         .rounded_full()
-                        .bg(hsla(color))
+                        .bg(hsla(status.dot_color(p)))
                 }))
                 .children(icon.map(|icon| {
                     div()

@@ -1276,12 +1276,13 @@ impl<'a> WorkContext<'a> {
     }
 
     /// The coordinator's own In progress for `item`, or Not being worked on when it last changed
-    /// the item before the start of its last turn.
+    /// the item before the start of its last turn or the user set it down.
     fn coordinator_on(&self, item: &WorkItem) -> (&'static str, Value) {
-        let idle = self.idle_floor.is_some_and(|floor| {
-            DateTime::parse_from_rfc3339(coordinator_changed_at(item))
-                .is_ok_and(|at| at.with_timezone(&Utc) < floor)
-        });
+        let idle = is_set_down(item)
+            || self.idle_floor.is_some_and(|floor| {
+                DateTime::parse_from_rfc3339(coordinator_changed_at(item))
+                    .is_ok_and(|at| at.with_timezone(&Utc) < floor)
+            });
         if idle && item.asks.iter().any(WorkAsk::is_open) {
             // Nobody is on it but it asks the user something: the ball is theirs.
             ("needs", json!({ "kind": "user", "label": "You" }))
@@ -1437,6 +1438,23 @@ pub fn coordinator_changed_at(item: &WorkItem) -> &str {
         .rev()
         .find(|event| !matches!(event.kind.as_str(), "answer" | "settle" | "moved"))
         .map_or(item.created_at.as_str(), |event| event.at.as_str())
+}
+
+/// The user moved `item` to Not being worked on on the board. Stored as In progress, whose quiet
+/// half that group is, with a `moved` event: `idle` is no stored status, and a gxserver from before
+/// this skips the event and works the group out as ever.
+pub(super) fn set_down_by_user(item: &mut WorkItem, at: &str) {
+    item.record("moved", status_heading("idle"), at);
+}
+
+/// Whether the user's move to Not being worked on is the last thing that happened to `item`: any
+/// change since then, the coordinator's or the user's own next move, takes it up again.
+fn is_set_down(item: &WorkItem) -> bool {
+    item.history
+        .iter()
+        .rev()
+        .find(|event| !matches!(event.kind.as_str(), "answer" | "settle"))
+        .is_some_and(|event| event.kind == "moved" && event.text == status_heading("idle"))
 }
 
 /// `W12`, `w12`, `B12` (the board's name for the same item) or `12`.
@@ -2303,6 +2321,7 @@ fn thread_value(thread: &WorkThread, row: Option<&Value>) -> Value {
         "waitKind",
         "waitSummary",
         "waitResetsAt",
+        "noReply",
     ] {
         let value = text(row, key);
         if !value.is_empty() {
@@ -2314,6 +2333,9 @@ fn thread_value(thread: &WorkThread, row: Option<&Value>) -> Value {
             out[key] = json!(true);
         }
     }
+    if !text(row, "resolvedAt").is_empty() {
+        out["closed"] = json!(true);
+    }
     if let Some(needs) = row.get("waitNeedsUser").and_then(Value::as_bool) {
         out["waitNeedsUser"] = json!(needs);
     }
@@ -2322,6 +2344,28 @@ fn thread_value(thread: &WorkThread, row: Option<&Value>) -> Value {
     }
     if let Some(links) = row.get("links").filter(|links| links.is_array()) {
         out["links"] = links.clone();
+    }
+    out
+}
+
+/// The thread that asked, as [`thread_value`] names it: only what tells who it is and whether it
+/// still takes a message.
+fn asker_value(thread: &WorkThread, row: Option<&Value>) -> Value {
+    let mut out = json!({
+        "serverId": thread.server_id,
+        "projectId": thread.project_id,
+        "sessionId": thread.session_id,
+    });
+    if let Some(row) = row {
+        for key in ["title", "state", "agent", "noReply"] {
+            let value = text(row, key);
+            if !value.is_empty() {
+                out[key] = json!(value);
+            }
+        }
+        if !text(row, "resolvedAt").is_empty() {
+            out["closed"] = json!(true);
+        }
     }
     out
 }
@@ -2358,6 +2402,10 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
         },
         "asks": item.asks.iter().map(|ask| {
             let mut out = ask_value(ask);
+            // Whose question it was, by name: what stands under Recent says so.
+            if let Some(thread) = &ask.from_thread {
+                out["fromThread"] = asker_value(thread, context.thread(thread));
+            }
             // Back after a day as a reminder, with its own choices (question_waits.rs).
             if ask.is_open() && !ask.is_snoozed(context.now) && context.waited_a_day_on(&ask.tag) {
                 out["reminder"] = json!(true);
@@ -2989,7 +3037,7 @@ pub struct WorkProblem {
 /// The end-of-turn problem kinds in the order `--check` prints them: a heading, the words
 /// `status` and the automatic `<ghostex-system>` note use, and the commands that settle one
 /// (`W<n>` stands for its item).
-pub const WORK_PROBLEM_KINDS: [(&str, &str, &str, &str); 10] = [
+pub const WORK_PROBLEM_KINDS: [(&str, &str, &str, &str); 11] = [
     (
         "request",
         "User requests with no work item yet",
@@ -3007,6 +3055,12 @@ pub const WORK_PROBLEM_KINDS: [(&str, &str, &str, &str); 10] = [
         "Published Live page not pasted in chat (added to Needs you automatically)",
         "unpasted Live page",
         "Paste its ```visual block in your reply, or run `ghostex page retire <id>` if obsolete.",
+    ),
+    (
+        "stale_page",
+        "Coming Live page held by you for over a day (removed from user's In progress)",
+        "stale coming page",
+        "Show the page with `ghostex show`, or drop it with `ghostex coordinator page drop <id>`.",
     ),
     (
         "reopened",
@@ -3179,6 +3233,24 @@ pub fn turn_problems(work: &Value) -> Vec<WorkProblem> {
         problems.push(WorkProblem {
             kind: "page",
             reference: short_id,
+            title: text(page, "title"),
+            detail,
+        });
+    }
+    for page in work["staleComingPages"].as_array().into_iter().flatten() {
+        let id = page.get("id").and_then(Value::as_str).unwrap_or_default();
+        if id.is_empty() {
+            continue;
+        }
+        let age = text(page, "age");
+        let detail = if age.is_empty() {
+            format!("held by you; show it or run `ghostex coordinator page drop {id}`")
+        } else {
+            format!("held by you for {age}; show it or run `ghostex coordinator page drop {id}`")
+        };
+        problems.push(WorkProblem {
+            kind: "stale_page",
+            reference: format!("P{id}"),
             title: text(page, "title"),
             detail,
         });
@@ -3899,6 +3971,32 @@ fn mark_items_with_open_live_pages(
 pub(super) fn attach_unpasted_pages(work: &mut Value, db: &Connection, key: &SessionKey) {
     let root = crate::paths::get_gxserver_paths(None).root_dir;
     mark_items_with_open_live_pages(work, &root, db, key);
+    let now = Utc::now();
+    let stale_pages = super::coming_pages::stale_coordinator_pages(db, key, now);
+    if !stale_pages.is_empty() {
+        let rows: Vec<Value> = stale_pages
+            .into_iter()
+            .map(|page| {
+                let age = parse_time(&page.asked_at)
+                    .map(|at| {
+                        let hours = now.signed_duration_since(at).num_hours().max(1);
+                        if hours >= 48 {
+                            format!("{}d", hours / 24)
+                        } else {
+                            format!("{hours}h")
+                        }
+                    })
+                    .unwrap_or_default();
+                json!({
+                    "id": page.id.to_string(),
+                    "title": page.title,
+                    "askedAt": page.asked_at,
+                    "age": age,
+                })
+            })
+            .collect();
+        work["staleComingPages"] = json!(rows);
+    }
     // Coordinators v2: `ghostex show` pages surface straight into the Inbox (both direct worker
     // publishes and the coordinator's own pages on turn end), so nagging the coordinator to paste
     // ```visual blocks or re-list `unlinkedPages` bloats chat replies for nothing (Q1129).
@@ -5701,7 +5799,14 @@ pub fn handle_work_request(
             } else {
                 None
             };
+            let was_set_down = is_set_down(&item);
             apply_edit(&mut item, params, &now, open_live_page_tag.as_deref())?;
+            if params.get("setDown").and_then(Value::as_bool) == Some(true) {
+                set_down_by_user(&mut item, &now);
+            } else if was_set_down && explicit_status && is_set_down(&item) {
+                // Back to In progress, which it is stored as already.
+                item.record("status", status_heading(&item.status), &now);
+            }
             if params.get("reminder").and_then(Value::as_bool) == Some(true) {
                 if item.status != "later" || item.reason != "reminder" {
                     item.status = "later".to_string();

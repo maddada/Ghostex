@@ -98,8 +98,10 @@ only by its own pid and window ids. What 12.2.0's run learned:
 - **On macOS** (14.1.0's run): start the test server before the app, because a
   copy that starts its own server gives it the real home (its launchd job
   passes `GHOSTEX_HOME`, not `HOME`). Set `CFFIXED_USER_HOME` to the same
-  folder as `HOME`. Run the copy from the internal disk, and sign its
-  `GhostexScreen.app` ad hoc with an id of its own before anything starts it.
+  folder as `HOME`. Run the copy from the internal disk. A release leaves
+  `GhostexScreen.app` out and downloads it once Remote screen is on: let the
+  copy download it, then sign the one in its `components/screen-helper/` ad hoc
+  with an id of its own before the first screen starts.
   Keep simulator devices on the internal disk too: one on an external disk
   opens a macOS prompt that blocks every `simctl` on that Mac.
 - **Run `smoke.sh` from a shell that sourced the test server's `env.sh`**, and
@@ -1088,7 +1090,7 @@ work.
 
 The script was tried on Linux on 2026-12-28 (14.3.0 to a newer build and back,
 and a terminal ended on purpose, which it reports). Its first run on a Mac is
-14.4.0's: correct here what turns out wrong.
+15.0.0's: correct here what turns out wrong.
 
 ### One-time pop-ups (extras)
 

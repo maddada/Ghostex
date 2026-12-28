@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::bar::{FILL_KEYS, menu_trigger};
 use super::chats::shell_id;
 use super::page_bar::PageAsked;
-use super::page_menu::{page_rows, wish_of_row};
+use super::page_menu::{DUPLICATE, HISTORY, page_rows, wish_of_row};
 use super::stage::{CloseAsked, IslandsStage, OtherViewAsked, PopOutAsked};
 use super::view_menu::ViewAsked;
 use crate::GhostexGpuiApp;
@@ -22,7 +22,7 @@ use crate::hotkey_label::terminal_overlay_hotkey_chord_label;
 /// What a picked row says it is for (native_sidebar/actions.rs).
 pub(super) const TYPE: &str = "islandsMenu";
 
-fn pin_command(slot: HeaderSlot, pinned: bool) -> Value {
+pub(super) fn pin_command(slot: HeaderSlot, pinned: bool) -> Value {
     json!({ "type": TYPE, "do": "pin", "slot": slot.key(), "pinned": pinned })
 }
 
@@ -35,6 +35,7 @@ impl IslandsStage {
         cx: &mut Context<Self>,
     ) {
         self.put_cards_away(of, cx);
+        self.outside_notice_meets_menu(Some(position), cx);
         let Some(items) = self.menu_items(of, cx) else {
             return;
         };
@@ -61,11 +62,24 @@ impl IslandsStage {
         let app = app.read(cx);
         let pinned = app.header_slot_pinned(slot);
         let in_use = app.island_slot_state(tile.content().id, slot, cx).in_use;
-        let mut items = vec![json!({
+        let unpin = json!({
             "label": header_pin_label(pinned, in_use),
             "icon": "pin-outline",
             "command": pin_command(slot, !pinned),
-        })];
+        });
+        self.show_menu_with(id, unpin, position, window, cx);
+    }
+
+    /// The pane's menu with `first` over its rows.
+    pub(super) fn show_menu_with(
+        &mut self,
+        id: TileId,
+        first: Value,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut items = vec![first];
         if let Some(Value::Array(rest)) = self.menu_items(DragSource::Tile(id), cx) {
             items.push(json!({ "separator": true }));
             items.extend(rest);
@@ -96,6 +110,7 @@ impl IslandsStage {
         cx: &mut Context<Self>,
     ) {
         self.put_cards_away(DragSource::Tile(id), cx);
+        self.outside_notice_meets_menu(press_position(press), cx);
         let (Some(items), Some(button)) = (self.menu_items(DragSource::Tile(id), cx), button)
         else {
             return;
@@ -106,6 +121,12 @@ impl IslandsStage {
             .toggled_by(menu_trigger(id), press_position(press));
         opener.align = SidebarMenuAlign::Right;
         GhostexGpuiApp::show_native_menu_in_region(&items, opener, room, window, cx);
+    }
+
+    fn outside_notice_meets_menu(&self, press: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+        let _ = self.app.update(cx, |app, _| {
+            app.outside_notice_meets_menu(press);
+        });
     }
 
     /// A chat's Work or Session details card hangs from the same three dots, in a window over this
@@ -161,7 +182,11 @@ impl IslandsStage {
             let bars = self.bars.borrow();
             let button = !bare && in_front && bars.get(&tile).is_some_and(|bar| bar.outside);
             let web = face.is_some_and(|page| page.web);
-            groups.push(page_rows(page.id, muted, web && !button, row));
+            let first = match tab {
+                Some(_) => face.is_some_and(|page| !page.empty).then_some(DUPLICATE),
+                None => Some(HISTORY),
+            };
+            groups.push(page_rows(page.id, first, muted, web && !button, row));
         }
         if let Some(content) = content
             && let Some(face) = self.face(content.id)
@@ -183,6 +208,7 @@ impl IslandsStage {
         let buttons = !bare && tab.is_none();
         if buttons && let Some(content) = content {
             groups.extend(self.slot_rows(tile, content.id, row, cx));
+            groups.push(self.view_rows_without_room(tile));
         } else if let Some(content) =
             content.filter(|content| !matches!(content.kind, ContentKind::Page | ContentKind::View))
             && let Some(popout) = ghostex_gx_core::session_menu_layout::entry("popout")
@@ -331,7 +357,9 @@ impl GhostexGpuiApp {
             Some("slot") => {
                 self.run_island_slot(command, window, cx);
             }
-            Some("newPane") => self.run_new_pane_menu(command, cx),
+            Some("newPane") => self.run_new_pane_menu(command, window, cx),
+            Some("views") => self.open_gpui_settings_views(Some(window), cx),
+            Some("pinView") => _ = self.run_new_pane_menu_part(command, cx),
             // Unpin, the first row of a control's right-click menu.
             Some("pin") => _ = self.run_islands_menu_pin(command, cx),
             Some("customize") => self.open_gpui_settings_header_buttons(Some(window), cx),
@@ -344,10 +372,17 @@ impl GhostexGpuiApp {
     }
 
     /// The pin of a row was pressed, or a control's Unpin: it goes to the bar or to the three dots,
-    /// as Classic's goes to its header or menu.
+    /// as Classic's goes to its header or menu. Or the pin or the x of a row of New pane's menu.
     /// Returns whether `command` was that.
     pub(crate) fn run_islands_menu_pin(&mut self, command: &Value, cx: &mut Context<Self>) -> bool {
-        if command["type"] != TYPE || command["do"] != "pin" {
+        if command["type"] != TYPE {
+            return false;
+        }
+        // The menu of New pane stays open for more.
+        if self.run_new_pane_menu_part(command, cx) {
+            return true;
+        }
+        if command["do"] != "pin" {
             return false;
         }
         if let Some(slot) = command["slot"].as_str().and_then(HeaderSlot::from_key) {

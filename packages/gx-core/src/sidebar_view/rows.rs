@@ -46,6 +46,8 @@ pub(crate) struct SideChatNeeds {
     pub(crate) questions: u64,
     pub(crate) awaiting_answer: bool,
     pub(crate) approval: bool,
+    /// The newest time one of them began to wait or was used.
+    pub(crate) since_ms: Option<i64>,
 }
 
 /// CDXC:SideChats 2026-11-02 WHY:
@@ -72,8 +74,28 @@ pub(crate) fn side_chat_needs(
         entry.questions += session.pending_question_count;
         entry.awaiting_answer |= session.awaiting_answer;
         entry.approval |= session.awaiting_approval;
+        entry.since_ms = entry
+            .since_ms
+            .max(attention_entered_ms(&session))
+            .max(last_interaction_at(&session).and_then(parse_iso_ms));
     }
     needs
+}
+
+fn attention_entered_ms(session: &PresentationSession) -> Option<i64> {
+    session
+        .attention
+        .as_ref()
+        .and_then(|attention| attention.entered_at.as_deref())
+        .and_then(parse_iso_ms)
+}
+
+fn last_interaction_at(session: &PresentationSession) -> Option<&str> {
+    session
+        .meaningful_activity_at
+        .as_deref()
+        .or(session.last_active_at.as_deref())
+        .or(Some(session.updated_at.as_str()))
 }
 
 /// `presentationLifecycleStateForSidebar`.
@@ -329,11 +351,7 @@ pub(crate) fn session_row(
     } else {
         tooltip
     };
-    let last_interaction_at = session
-        .meaningful_activity_at
-        .clone()
-        .or_else(|| session.last_active_at.clone())
-        .or_else(|| Some(session.updated_at.clone()));
+    let last_interaction_at = last_interaction_at(session).map(str::to_string);
 
     let session_kind = session_kind(&session.kind);
     // CDXC:SessionLinks 2026-12-22 DECISION: With Links off, a coordinator row carries
@@ -400,6 +418,7 @@ pub(crate) fn session_row(
         is_pinned: session.is_pinned || session.is_chief,
         is_chief: session.is_chief,
         is_autopilot_supervisor: false,
+        muted: false,
         named_by_computer: false,
         opened_by_chief: session
             .gbots_chat
@@ -427,6 +446,7 @@ pub(crate) fn session_row(
             sidebar_order_at_ms: session.sidebar_order_at.as_deref().and_then(parse_iso_ms),
             created_at: Some(session.created_at.clone()),
             last_interaction_ms: last_interaction_at.as_deref().and_then(parse_iso_ms),
+            waiting_since_ms: attention_entered_ms(session).max(side_chats.since_ms),
             working_started_ms: session.working_started_at.as_deref().and_then(parse_iso_ms),
             snoozed_until_ms: session.snoozed_until.as_deref().and_then(parse_iso_ms),
             quota_resets_at_ms: session.quota_resets_at.as_deref().and_then(parse_iso_ms),

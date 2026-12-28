@@ -88,6 +88,9 @@ struct HeldFile {
 struct KnownComputer {
     name: String,
     last_seen_ms: i64,
+    /// Whether it has a battery, once it said so (`note_laptop`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    laptop: Option<bool>,
 }
 
 /// How stale the stored "last seen" of a connected computer may get before it is written again.
@@ -206,11 +209,17 @@ pub(crate) fn note_registered(server_id: &str, name: &str) {
             known.name != name || now - known.last_seen_ms > KNOWN_WRITE_EVERY_MS
         });
         if stale {
+            let laptop = store
+                .file
+                .known
+                .get(server_id)
+                .and_then(|known| known.laptop);
             store.file.known.insert(
                 server_id.to_string(),
                 KnownComputer {
                     name: name.to_string(),
                     last_seen_ms: now,
+                    laptop,
                 },
             );
             save(&store);
@@ -218,6 +227,42 @@ pub(crate) fn note_registered(server_id: &str, name: &str) {
     }
     drop(store);
     nudge_delivery();
+}
+
+/// The name of a computer this one has been connected to, also while it can't be reached.
+pub(crate) fn known_name(server_id: &str) -> Option<String> {
+    store()
+        .file
+        .known
+        .get(server_id)
+        .map(|known| known.name.clone())
+}
+
+/// Whether the computer is a laptop; `None` until it said so. Kept in the file, so it is still
+/// known when gxserver starts while the laptop sleeps.
+pub(crate) fn known_laptop(server_id: &str) -> Option<bool> {
+    store().file.known.get(server_id)?.laptop
+}
+
+/// Keeps whether a computer this one has been connected to has a battery.
+pub(crate) fn note_laptop(server_id: &str, name: &str, laptop: bool) {
+    let mut store = store();
+    let known = store
+        .file
+        .known
+        .entry(server_id.to_string())
+        .or_insert_with(|| KnownComputer {
+            name: name.to_string(),
+            last_seen_ms: now_ms(),
+            laptop: None,
+        });
+    if known.laptop == Some(laptop) {
+        return;
+    }
+    known.laptop = Some(laptop);
+    if store.path.is_some() {
+        save(&store);
+    }
 }
 
 /// A message was just held: look at the waiting messages now.

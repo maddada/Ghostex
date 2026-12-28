@@ -24,7 +24,7 @@ const USAGE: &str =
     "Usage: ghostex coordinator board [add|move|note|done|drop] … (see ghostex coordinator --help)";
 
 /// Each group's heading, in the board's order.
-const HEADINGS: [(&str, &str); 8] = [
+const HEADINGS: [(&str, &str); 9] = [
     ("ideas", "Backlog"),
     ("later", "To do"),
     ("needs", "Needs you"),
@@ -32,6 +32,7 @@ const HEADINGS: [(&str, &str); 8] = [
     ("hold", "On hold"),
     // The `moving` group, read as In progress (see the CDXC DECISION in server/src/coordinators/board.rs).
     ("moving", "In progress"),
+    ("idle", "Not being worked on"),
     ("done", "Done today"),
     ("removed", "Removed"),
 ];
@@ -178,7 +179,8 @@ fn item_equivalent(verb: &str, name: &str, params: &Map<String, Value>) -> Optio
             Some((_, reason)) if !reason.is_empty() => {
                 format!("{base} edit {item} --status {reason}")
             }
-            _ => format!("{base} edit {item} --status later"),
+            Some(_) => format!("{base} edit {item} --status later"),
+            None => return None,
         },
         _ => return None,
     })

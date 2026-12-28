@@ -579,11 +579,16 @@ code_server_component_version() {
 	printf '%s\n' "$resolved_version"
 }
 
+# The packing of a version that is already published, else the smaller one (component-archive-name.mjs).
+code_server_component_asset_name() {
+	node "$REPO_ROOT/tooling/release-gpui/component-archive-name.mjs" code-server "$1" darwin-arm64
+}
+
 published_code_server_component_asset() {
 	local component_version component_tag asset_name sidecar_name published_asset_names
 	component_version="$(code_server_component_version)"
 	component_tag="code-server-$component_version"
-	asset_name="code-server-$component_version-darwin-arm64.tar.gz"
+	asset_name="$(code_server_component_asset_name "$component_version")"
 	sidecar_name="$asset_name.sha256"
 	if ! command -v gh >/dev/null 2>&1; then
 		return 1
@@ -603,7 +608,7 @@ stage_code_server_component_asset() {
 	component_tag="code-server-$component_version"
 	asset_dir="${GHOSTEX_ON_DEMAND_COMPONENT_ASSET_DIR:-$REPO_ROOT/build/on-demand-components/assets}"
 	component_manifest="${GHOSTEX_ON_DEMAND_COMPONENTS_MANIFEST:-$REPO_ROOT/build/on-demand-components/components.json}"
-	asset_path="$asset_dir/code-server-$component_version-darwin-arm64.tar.gz"
+	asset_path="$asset_dir/$(code_server_component_asset_name "$component_version")"
 	asset_sidecar="$asset_path.sha256"
 	if [[ "$GHOSTEX_MACOS_ARCH" != "arm64" ]]; then
 		echo "On-demand code-server component packaging currently supports macOS arm64 only." >&2

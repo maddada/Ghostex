@@ -504,6 +504,10 @@ pub struct Document {
     /// lines; absent where the host sends no Quiet View settings (the phone). Family b.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quiet_view: Option<crate::transcript::quiet_view::QuietViewDocument>,
+    /// The Summary view's shut replies (`transcript/reply_folds.rs`); absent in every other view.
+    /// Family b.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_folds: Option<crate::transcript::reply_folds::ReplyFolds>,
 
     // ---- modes and loading -----------------------------------------------
     pub summary_mode: bool,
@@ -511,8 +515,9 @@ pub struct Document {
     /// the renderers draw from it rather than from the records below.
     #[serde(default)]
     pub view_level: String,
-    /// Whether Live page cards start folded to a single compact row in the transcript: true in
-    /// Summary view (`transcript::view_level::collapse_page_cards`), absent otherwise.
+    /// Whether Live page cards start folded to a single compact row in the transcript, before the
+    /// row of the newest reply (`replyFolds.until`): true in Summary view
+    /// (`transcript::view_level::collapse_page_cards`), absent otherwise.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub collapse_page_cards: bool,
     /// The user's verbose override, or `null` to follow the setting.

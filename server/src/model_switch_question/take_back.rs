@@ -168,6 +168,7 @@ pub(super) fn refresh(state: &AppState, project_id: &str, session_id: &str) {
 
 /// The transcript and the row the chat goes back to, also after gxserver restarted under an open
 /// card: from the rewind record on disk, or read from the transcript again.
+#[crate::one_copy]
 async fn went_back_to(target: &SessionChatSendTarget) -> Option<(PathBuf, Option<String>)> {
     if let Some(held) = held().get(&key(&target.project_id, &target.session_id)) {
         return Some((held.path.clone(), held.leaf_id.clone()));
@@ -362,6 +363,7 @@ fn take_out_of_box(
 }
 
 /// The user's answer to the card `card`.
+#[crate::one_copy]
 pub(crate) async fn answer(
     state: &AppState,
     target: &SessionChatSendTarget,
@@ -420,6 +422,7 @@ async fn carry_on(state: &AppState, target: &SessionChatSendTarget) {
 }
 
 /// Makes Claude forget what was stopped, so it can't stop the next message. The card goes.
+#[crate::one_copy]
 pub(crate) async fn go_back(
     state: &AppState,
     target: &SessionChatSendTarget,

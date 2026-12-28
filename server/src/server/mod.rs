@@ -161,7 +161,6 @@ mod coordinator_work_menu;
 mod machine_settings;
 mod sent_agent_messages;
 mod title_agent_menu;
-pub(crate) use coordinator_compaction::v2_compaction_thresholds;
 pub(crate) use coordinator_remote_runtime::{
     deliver_remote_page_answers, remote_rpc, send_to_moved_chat, sync_moved_remote_thread_peer,
 };
@@ -203,8 +202,9 @@ mod session_keep_open;
 mod session_made;
 pub(crate) mod subworker_runtime;
 pub(crate) use previous_session_restore_http::handle_restore_previous_session_http;
-mod held_answers;
-mod inbox_http;
+pub(crate) mod held_answers;
+pub(crate) mod inbox_http;
+pub(crate) use inbox_http::INBOX_MAX_WAIT_MS;
 mod project_docs_http;
 pub mod project_paths;
 mod project_picker;
@@ -227,7 +227,7 @@ mod session_native_release_sweep;
 mod session_remove;
 mod session_self_heal_runtime;
 mod session_stall_runtime;
-mod sessions_list_stream;
+pub(crate) mod sessions_list_stream;
 mod stall_watch;
 pub(crate) use crate::collab_shim::http::{handle_collab_http, COLLAB_ENDPOINTS};
 pub(crate) use agent_default_model_menu::{

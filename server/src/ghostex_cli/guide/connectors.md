@@ -59,20 +59,31 @@ is allowed (see Slack).
 | Jira and Confluence | Atlassian's own server | Your Atlassian admin may have to allow it |
 | GitHub | GitHub CLI sign-in | Enter the code GitHub shows; Composio's GitHub also works |
 | Gmail, Google Calendar, Google Drive | Composio | See Google below |
-| Slack | Each agent's own, or Composio | See Slack below |
+| Slack | On your Claude accounts, or Composio | See Slack below |
 | Figma, Vercel | Composio | They only let approved apps use their own server |
 | Anything else | Composio, if it has the app | Or the service's own server, added by you by its address |
 
 ## Slack
 
-Ghostex has no Slack app of its own. Two ways:
+Three ways:
 
-- **Each agent's own Slack connector** (Claude: claude.ai › Customize ›
-  Connectors › Slack; Codex and Antigravity: their own connector settings).
-  It works without your Slack admin; you connect it once in each agent.
-- **Composio, once for every agent**: your Slack admin must approve
-  Composio's Slack app (or you are the admin). Pick it when you can get that
-  approval and don't want to set Slack up in every agent.
+- **On your Claude accounts** (Settings › Connectors › Connect app › Slack): sign
+  each Claude account in to the workspace's Slack, once per computer. Claude talks
+  to Slack directly, so it also works for an account on a one-year token. It uses
+  Claude's app in Slack: if your company's Slack already allows that app, your
+  admin usually has nothing to approve. Each workspace has its own Slack, so chats
+  in Work never see your personal one, even on the same Claude account. New chats
+  get it; restart open ones. Claude's own approvals decide when it posts, not the
+  Ask / Allow / Never rules here.
+- **Composio, once for every agent**: your Slack admin must approve Composio's
+  Slack app (or you are the admin). Pick it for Codex, Antigravity and the rest.
+- **An agent's own Slack connector** (claude.ai › Customize › Connectors › Slack;
+  Codex and Antigravity: their own connector settings). It keeps working beside
+  the others. claude.ai's connectors need a normal Claude sign-in, not a token.
+
+Signing a Claude account in or out of Slack is yours, in Settings. When you sign in
+from another computer's browser, the page after Allow doesn't load: copy its
+address into the field under the account and press Finish.
 
 ## Google: Gmail, Calendar and Drive
 
@@ -149,8 +160,8 @@ hub or sign out just to set this up.
   above chat and choose Model on executor.sh. If Local is pinned, only the
   owner can stop local use. Never replace a failed local request with login.
 
-Keep the command running. Approve in the Ghostex app on an owner computer,
-using the device lock (the phone can't approve this yet). Deny declines.
+Keep the command running. Approve in the Ghostex app on an owner computer or a
+paired phone, using the device lock. Deny declines.
 Requests expire after ten minutes. To withdraw, use
 `ghostex connectors executor setup --server-id <id> --cancel <request-id>`.
 

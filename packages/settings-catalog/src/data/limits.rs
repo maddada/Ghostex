@@ -4,6 +4,11 @@ pub const DEFAULT_CUSTOM_SIDEBAR_TITLEBAR_LIGHT_BACKGROUND_LIGHTNESS_PERCENT: f6
 
 pub const MAX_COMMANDS_PANEL_DEFAULT_HEIGHT_PX: f64 = 600.0;
 
+/// How long a plain pop-up stays, in seconds (`popUpSeconds`), with Unsend's lowest and highest.
+pub const DEFAULT_POP_UP_SECONDS: f64 = 8.0;
+pub const MIN_POP_UP_SECONDS: f64 = 1.0;
+pub const MAX_POP_UP_SECONDS: f64 = 60.0;
+
 /// The Chat Status Line's text size in pixels before Chat zoom; the row's height follows it.
 pub const DEFAULT_CHAT_STATUS_LINE_FONT_SIZE_PX: f64 = 11.0;
 pub const MIN_CHAT_STATUS_LINE_FONT_SIZE_PX: f64 = 9.0;

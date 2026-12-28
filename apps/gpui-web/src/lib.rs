@@ -55,6 +55,7 @@ mod fold_motion;
 mod ghostty_vt;
 mod host_name;
 mod hotkey_label;
+mod opened_into_view;
 /// The desktop's notification feed reads a bridge the browser build does not have; the bell stays hidden, so its state is always empty. Its count bubble and colours are also the extension mode buttons'.
 #[allow(dead_code)]
 mod notification_feed {
@@ -171,6 +172,7 @@ pub fn run() -> Result<(), JsValue> {
         app::helpers::apply_settings_theme_colours();
     }
     app.with_assets(assets::GhostexAssets).run(|cx: &mut App| {
+        shared_settings::sync_app_zoom(cx);
         // A Mac browser gets the Mac text editing keys in every text input (the chat composer's Cmd+Backspace and friends).
         cx.set_global(gpui_component::input::MacTextKeys(
             terminal_element::uses_macos_text_editing(),

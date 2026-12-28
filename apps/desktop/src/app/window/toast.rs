@@ -2,6 +2,7 @@
 // move, no logic changes; items made pub(crate) so main.rs and sibling
 // modules can still reach them). See docs/2026-08-22/repo-restructure/SPLITS.md C1.
 
+use super::native_modal_kit::{PartMark, part_mark};
 use crate::app::helpers::*;
 use crate::*;
 
@@ -9,7 +10,10 @@ mod card;
 mod placement;
 mod switch_request;
 
-pub(crate) use card::{StandingUndo, standing_toast, standing_toast_room};
+pub(crate) use card::{
+    StandingUndo, TOAST_CARD_HEIGHT, list_behind_toast, standing_toast, standing_toast_corner,
+    standing_toast_room,
+};
 use card::{
     behind_divider, one_line, toast_detail_line, toast_dot, toast_row, toast_surface,
     toast_title_line, toast_word,
@@ -23,6 +27,7 @@ pub(crate) const GPUI_APP_TOAST_WIDTH: f32 = 356.0;
 pub(crate) const GPUI_APP_TOAST_GAP: f32 = 10.0;
 pub(crate) const GPUI_APP_TOAST_BOTTOM_MARGIN: f32 = 47.0;
 pub(crate) const GPUI_APP_TOAST_MAX_VISIBLE: usize = 4;
+/// The time of a plain toast, which `popUpSeconds` in Settings replaces (`GpuiAppToast::shown_ms`).
 pub(crate) const GPUI_APP_TOAST_DEFAULT_DURATION_MS: u64 = 8_000;
 pub(crate) const GPUI_APP_TOAST_CLOSE_SIZE: f32 =
     super::round_close_button::ROUND_CLOSE_BUTTON_SIZE;
@@ -174,6 +179,15 @@ pub(crate) struct GpuiChatUndoToast {
 }
 
 impl GpuiChatUndoToast {
+    /// Whether what it takes back goes out by itself when the toast is over: it is then too late, so
+    /// the toast doesn't wait for the pointer.
+    pub(crate) fn ends_on_time(&self) -> bool {
+        ["undoPageSend", "undoCaptureSend"]
+            .iter()
+            .any(|own| self.command[own].is_string())
+            || matches!(self.command["op"].as_str(), Some("undoHeld" | "undoPage"))
+    }
+
     pub(crate) fn run(&self, cx: &mut gpui::App) {
         if let Some(run) = &self.run {
             run(cx);
@@ -239,6 +253,12 @@ pub(crate) enum GpuiAppToastAction {
     SwitchRequest(Box<GpuiSwitchRequestToast>),
     /// Undo on a chat's Inbox toast (`GpuiChatUndoToast`), drawn inline like `SwitchRequest`.
     ChatUndo(Box<GpuiChatUndoToast>),
+    /// A part someone waits for (app/first_use.rs), drawn inline as its mark alone: the toast's title
+    /// is what the mark says on hover, and a press on a failed one tries again.
+    FirstUsePart {
+        name: &'static str,
+        title: &'static str,
+    },
     /// Settings > Accounts, on this agent's accounts (`claude`, `codex`) when one is named.
     OpenAccounts { provider: Option<String> },
     /// Settings > Extensions, where views are turned on.
@@ -250,6 +270,8 @@ pub(crate) enum GpuiAppToastAction {
     /// (gx_store/create/agent.rs `show_agent_not_installed_notice`): Pick another agent on the
     /// missing-agent notice, and the button of a failed install.
     OpenAgentSettings,
+    /// Settings > Sync, where a computer that follows the main one can go back.
+    OpenSyncSettings { label: &'static str },
     /// Install <Agent> on the "<Agent> isn't installed" notice: installs the agent with the method
     /// Settings > Agents would pick, then starts the chat that was refused in `group_id`
     /// (app/agent_install_notice.rs). The notice's other button, Pick another agent, is
@@ -382,9 +404,11 @@ impl GpuiAppToastAction {
             Self::OpenViewSettings => "Open Settings",
             Self::OpenCanvas => "Open Canvas",
             Self::OpenAgentSettings => "Pick another agent",
+            Self::OpenSyncSettings { label } => label,
             Self::InstallAgent { .. } => "Install",
             Self::OpenUpdateDownloadPage => "Open download page",
             Self::ChatUndo(undo) => undo.label.as_deref().unwrap_or("Undo"),
+            Self::FirstUsePart { .. } => "Try again",
             Self::UndoSyncedChange { .. } => "Undo",
             Self::ResetInterfaceScale => "Set to 100%",
             Self::RepairSpaceo => "Repair",
@@ -474,7 +498,11 @@ pub(crate) fn gpui_app_toast_without_repeats_at(
 ) -> Option<GpuiAppToast> {
     if matches!(
         toast.action,
-        Some(GpuiAppToastAction::SwitchRequest(_) | GpuiAppToastAction::ChatUndo(_))
+        Some(
+            GpuiAppToastAction::SwitchRequest(_)
+                | GpuiAppToastAction::ChatUndo(_)
+                | GpuiAppToastAction::FirstUsePart { .. }
+        )
     ) || toast.in_progress()
         || shown.iter().any(|existing| existing.id == toast.id)
     {
@@ -500,6 +528,27 @@ pub(crate) fn gpui_app_toast_without_repeats_at(
 }
 
 impl GpuiAppToast {
+    /// How long the toast stays: a plain one as long as Settings > Interface says (`popUpSeconds`),
+    /// one raised for a multiple of the default for that multiple of it. A toast with an action
+    /// (Undo, a switch request) or any other time keeps its own. Read when the toast is raised, so
+    /// a change counts from the next one.
+    pub(crate) fn shown_ms(&self) -> u64 {
+        let own = self.duration_ms;
+        if self.action.is_some() || !own.is_multiple_of(GPUI_APP_TOAST_DEFAULT_DURATION_MS) {
+            return own;
+        }
+        let seconds = crate::shared_settings::shared_sidebar_settings_snapshot()
+            .object()
+            .get("popUpSeconds")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(ghostex_settings_catalog::DEFAULT_POP_UP_SECONDS)
+            .clamp(
+                ghostex_settings_catalog::MIN_POP_UP_SECONDS,
+                ghostex_settings_catalog::MAX_POP_UP_SECONDS,
+            );
+        own / GPUI_APP_TOAST_DEFAULT_DURATION_MS * (seconds * 1000.0) as u64
+    }
+
     /// CDXC:AppModal 2026-10-20 DECISION:
     /// User: "make the blue dot here animate to show that it's working and add ... after commiting. do this for all similar ones please". A toast posted while work runs (an Info toast that stays until its result replaces it: Committing…, Pushing…, Creating worktree…, Loading sessions…) pulses its dot like the chat's working agents, and its title ends with "…" where the title is written. Finished, failed and plain info toasts keep a still dot and no ellipsis.
     pub(crate) fn in_progress(&self) -> bool {
@@ -769,6 +818,55 @@ impl GpuiAppToastWindow {
         behind_divider(word, colors)
     }
 
+    /// A part someone waits for: its mark on a card no larger than itself.
+    fn render_first_use_part(
+        &self,
+        toast: &GpuiAppToast,
+        action: &GpuiAppToastAction,
+        colors: &GpuiAppToastColors,
+        light: bool,
+        frosted: bool,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let app = self.app.clone();
+        let action = action.clone();
+        let hover_id = toast.id.clone();
+        let mark = part_mark(
+            format!("{}-mark", toast.id),
+            &PartMark {
+                says: toast.title.clone(),
+                failed: !toast.in_progress(),
+            },
+            16.0,
+            colors.title,
+            GpuiAppToastLevel::Error.dot_color(light).into(),
+            move |_, cx| {
+                let app = app.clone();
+                let action = action.clone();
+                cx.defer(move |cx| {
+                    let _ = app.update(cx, |app, cx| app.run_gpui_app_toast_action(&action, cx));
+                });
+            },
+        );
+        div()
+            .w_full()
+            .flex()
+            .justify_center()
+            .pt(px(GPUI_APP_TOAST_CLOSE_OUTSET))
+            .child(
+                div()
+                    .id(format!("ghostex-gpui-app-toast-wrapper-{}", toast.id))
+                    .flex_none()
+                    .occlude()
+                    // A failed one stays while the pointer reads it.
+                    .on_hover(cx.listener(move |this, hovered, _, cx| {
+                        this.set_hovered_toast(&hover_id, *hovered, cx);
+                    }))
+                    .child(toast_surface(colors, light, frosted).p(px(5.0)).child(mark)),
+            )
+            .into_any_element()
+    }
+
     /// The × over the card's corner, shown while the toast is hovered.
     fn render_close_button(
         &self,
@@ -888,6 +986,9 @@ impl Render for GpuiAppToastWindow {
             .flex_col()
             .gap(px(GPUI_APP_TOAST_WRAPPER_GAP))
             .children(self.toasts.iter().map(|toast| {
+                if let Some(action @ GpuiAppToastAction::FirstUsePart { .. }) = &toast.action {
+                    return self.render_first_use_part(toast, action, &colors, light, frosted, cx);
+                }
                 let toast_id = toast.id.clone();
                 let hover_toast_id = toast.id.clone();
                 let hovered = hovered_toast_id.as_deref() == Some(toast.id.as_str());
@@ -986,6 +1087,7 @@ impl Render for GpuiAppToastWindow {
                     .when(hovered, |toast_element| {
                         toast_element.child(self.render_close_button(toast_id, light, cx))
                     })
+                    .into_any_element()
             }))
     }
 }

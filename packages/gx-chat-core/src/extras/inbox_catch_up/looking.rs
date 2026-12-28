@@ -103,7 +103,7 @@ fn way_back_of(run: &CatchUpState, id: &str, state: &str, past: &Past) -> Option
         return Some(Value::Null);
     }
     // An answer that still waits has the notice's Undo.
-    if run.held.as_ref().is_some_and(|held| held.item == id) || is_approved(run, id) {
+    if run.held.iter().any(|held| held.item == id) || is_approved(run, id) {
         return None;
     }
     if let Some(command) = past.take_back(id).or_else(|| past.unqueue(id)) {
@@ -319,7 +319,7 @@ pub(super) fn restore(state: &mut ChatState, context: &ChatContext, id: &str) ->
     // An answer goes back at gxserver first, which can refuse; the item is open again here when the
     // page says so (`reopened`).
     let run = &state.extras.panels.inbox_catch_up;
-    if started_row(run, id).is_some() && run.held.as_ref().is_none_or(|held| held.item != id) {
+    if started_row(run, id).is_some() && run.held.iter().all(|held| held.item != id) {
         let action = (past.take_back(id))
             .and_then(|back| serde_json::from_value::<crate::action::UserAction>(back).ok());
         if let Some(action) = action {

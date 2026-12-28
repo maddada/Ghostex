@@ -62,6 +62,7 @@ impl BatchedPostCompactionItem {
 
 /// Delivers accumulated post-compaction wake-worthy `Note` and `Finished` reports in arrival
 /// order, combining 2+ entries into a single `send_to_coordinator` call (`Q1115`).
+#[crate::one_copy]
 pub(super) async fn flush_post_compaction_batch(
     state: &Arc<AppState>,
     memory: &Arc<Mutex<SupervisorMemory>>,

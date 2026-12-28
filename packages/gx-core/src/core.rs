@@ -351,6 +351,27 @@ impl Core {
         Self::default()
     }
 
+    /// A core for one look at these computers' lists, each with its server id. It holds what
+    /// [`Event::SnapshotRead`] and a live connection leave in the store, and follows nothing after.
+    ///
+    /// CDXC:Islands 2026-12-26 WHY:
+    /// gxserver works out Flow's list this way. Through [`Core::handle`] it also carried the code
+    /// for every other event (stream frames, clicks, notices), 0.4 MB that never ran there.
+    pub fn reading(
+        computers: impl IntoIterator<Item = (MachineId, String, PresentationSnapshot)>,
+        now_ms: u64,
+    ) -> Self {
+        let mut core = Self::default();
+        for (machine, server_id, snapshot) in computers {
+            core.presentation
+                .apply_snapshot(&machine, &server_id, snapshot, SnapshotOrigin::Read);
+            core.presentation
+                .apply_connection(&machine, ConnectionUpdate::Live, now_ms);
+        }
+        core.focus.reconcile(&core.presentation);
+        core
+    }
+
     pub fn presentation(&self) -> &PresentationStore {
         &self.presentation
     }

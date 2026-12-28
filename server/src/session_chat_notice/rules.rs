@@ -1257,6 +1257,9 @@ pub fn session_chat_notice_kind_blocks_input(kind: &str) -> bool {
         // The refusal proves the terminal DID deliver the message — the model
         // declined it. A follow-up prompt goes through fine.
         SESSION_CHAT_NOTICE_API_REFUSAL => false,
+        // Manual input stays open so the user can rewind or send `/clear`; queued follow-ups pause
+        // via `blocks_queued_delivery`.
+        SESSION_CHAT_NOTICE_INPUT_REJECTED => false,
         SESSION_CHAT_NOTICE_CODEX_INPUT_BLOCKED | SESSION_CHAT_NOTICE_CLAUDE_INPUT_BLOCKED => true,
         SESSION_CHAT_NOTICE_CURSOR_INPUT_BLOCKED => true,
         SESSION_CHAT_NOTICE_GROK_INPUT_BLOCKED => true,

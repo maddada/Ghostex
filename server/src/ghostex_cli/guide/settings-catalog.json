@@ -87,6 +87,381 @@
       "agentWritable": true
     },
     {
+      "key": "sessionChatFontFamily",
+      "title": "App font",
+      "subtitle": "Pick one of the fonts installed on this computer for the whole app: sidebar, chat, menus, dialogs and Settings, then press Apply. App default keeps Ghostex's own fonts. Terminals and code use the Monospace font.",
+      "tab": "experience",
+      "tabTitle": "General",
+      "section": "textFonts",
+      "sectionTitle": "Text and size",
+      "type": "string",
+      "default": "",
+      "agentWritable": true
+    },
+    {
+      "key": "sessionChatTextStrengthPercent",
+      "title": "Text strength",
+      "subtitle": "How strong agents' replies and your messages read in chat, on the computer and the phone. 0% is the standard colour; 100% is full white in dark mode and full black in light mode. Muted text, links, code blocks and status colours stay as they are.",
+      "tab": "experience",
+      "tabTitle": "General",
+      "section": "textFonts",
+      "sectionTitle": "Text and size",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 100,
+      "step": 10,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "sessionChatMutedThinking",
+      "title": "Show thinking in grey",
+      "subtitle": "Show the agent's thinking in grey, so it reads apart from the agent's replies.",
+      "tab": "experience",
+      "tabTitle": "General",
+      "section": "textFonts",
+      "sectionTitle": "Text and size",
+      "type": "boolean",
+      "default": true,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "interfaceScalePercent",
+      "title": "Scale (%)",
+      "subtitle": "Scale the sidebar, every chat, files open in the Files view and the terminal text together, from 70% to 200%. Menus, dialogs, panels and headers follow it. Web pages keep their own zoom. Cmd+= and Cmd+- (Ctrl on Windows and Linux) change it from anywhere, and Cmd+0 sets 100%. Default: 100%.",
+      "tab": "experience",
+      "tabTitle": "General",
+      "section": "sizeZoom",
+      "sectionTitle": "Text and size",
+      "type": "number",
+      "default": 100,
+      "min": 70,
+      "max": 200,
+      "step": 5,
+      "agentWritable": true
+    },
+    {
+      "key": "interfaceScaleAreasSeparately",
+      "title": "Scale areas separately",
+      "subtitle": "Give the sidebar, chat, Files and terminal text their own sizes instead of one Scale. Cmd+= and Cmd+- then change only the area you are in. The terminal's own size is on the Terminal page. Default: off, or on when you had already changed one of those sizes.",
+      "tab": "experience",
+      "tabTitle": "General",
+      "section": "sizeZoom",
+      "sectionTitle": "Text and size",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "agentManagerZoomPercent",
+      "title": "Sidebar zoom (%)",
+      "subtitle": "Scale the sidebar, from 50% to 200%, when Scale areas separately is on.",
+      "tab": "experience",
+      "tabTitle": "General",
+      "section": "sizeZoom",
+      "sectionTitle": "Text and size",
+      "type": "number",
+      "default": 100,
+      "min": 50,
+      "max": 200,
+      "agentWritable": true
+    },
+    {
+      "key": "sessionChatZoomPercent",
+      "title": "Chat zoom (%)",
+      "subtitle": "Scale every desktop chat, including messages and the prompt composer, from 70% to 200% in 5% steps, when Scale areas separately is on. The top bar of Flow's panes and the notifications list follow it. Cmd+= and Cmd+- in a chat change it too, and Cmd+0 sets 100%. Default: 100%.",
+      "tab": "experience",
+      "tabTitle": "General",
+      "section": "sizeZoom",
+      "sectionTitle": "Text and size",
+      "type": "number",
+      "default": 100,
+      "min": 70,
+      "max": 200,
+      "step": 5,
+      "agentWritable": true
+    },
+    {
+      "key": "filesZoomPercent",
+      "title": "Files zoom (%)",
+      "subtitle": "Scale the text of a file open in the Files view (Markdown, text and code, with its line numbers) and the Changes diff, from 70% to 200% in 5% steps, when Scale areas separately is on. Cmd+= and Cmd+- (Ctrl on Windows and Linux) in an open file change it too, and Cmd+0 sets 100%. Default: 100%.",
+      "tab": "experience",
+      "tabTitle": "General",
+      "section": "sizeZoom",
+      "sectionTitle": "Text and size",
+      "type": "number",
+      "default": 100,
+      "min": 70,
+      "max": 200,
+      "step": 5,
+      "agentWritable": true
+    },
+    {
+      "key": "sidebarDefaultWidthPx",
+      "title": "Sidebar width on double-click",
+      "subtitle": "Width restored when double-clicking the sidebar resize handle.",
+      "tab": "experience",
+      "tabTitle": "General",
+      "section": "sizeZoom",
+      "sectionTitle": "Text and size",
+      "type": "number",
+      "default": 275,
+      "min": 150,
+      "max": 520,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "linuxDisplayScale",
+      "title": "Display scale",
+      "subtitle": "Linux only. How big the whole app is drawn: the header, menus, dialogs and web pages too. Automatic follows your desktop's display scale, also when it changes while Ghostex runs; pick a fixed one if Ghostex gets it wrong (a fixed one takes effect when Ghostex restarts). Scale applies on top. Default: Automatic.",
+      "tab": "experience",
+      "tabTitle": "General",
+      "section": "sizeZoom",
+      "sectionTitle": "Text and size",
+      "type": "enum",
+      "default": "auto",
+      "options": [
+        {
+          "label": "Automatic",
+          "value": "auto"
+        },
+        {
+          "label": "100%",
+          "value": "100"
+        },
+        {
+          "label": "125%",
+          "value": "125"
+        },
+        {
+          "label": "150%",
+          "value": "150"
+        },
+        {
+          "label": "175%",
+          "value": "175"
+        },
+        {
+          "label": "200%",
+          "value": "200"
+        },
+        {
+          "label": "250%",
+          "value": "250"
+        },
+        {
+          "label": "300%",
+          "value": "300"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "startServerAtLogin",
+      "title": "Start Ghostex's server when you log in",
+      "subtitle": "Runs Ghostex's server in the background from the moment you log in, so your other computers, your phone and coordinators keep working while the app is closed.",
+      "tab": "experience",
+      "tabTitle": "General",
+      "section": "computerStartup",
+      "sectionTitle": "When your computer starts",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "openAppAtLogin",
+      "title": "Also open the Ghostex app",
+      "subtitle": "Opens the Ghostex window after the server starts at login. Needs Start Ghostex's server when you log in.",
+      "tab": "experience",
+      "tabTitle": "General",
+      "section": "computerStartup",
+      "sectionTitle": "When your computer starts",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "resumeSessionsAfterRestart",
+      "title": "Resume sessions after a restart or power loss",
+      "subtitle": "Continues the agent sessions that were running when the computer shut down, restarted or lost power, each in its own chat. Sessions you closed, slept or that had already ended stay as they were. Needs Start Ghostex's server when you log in.",
+      "tab": "experience",
+      "tabTitle": "General",
+      "section": "computerStartup",
+      "sectionTitle": "When your computer starts",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "closeButtonsOnRight",
+      "title": "Close buttons",
+      "subtitle": "Where the X that closes dialogs and pop-up messages sits: Left or Right. Left (the default) is where macOS puts a window's close button.",
+      "tab": "experience",
+      "tabTitle": "General",
+      "section": "windowLayout",
+      "sectionTitle": "Window & Layout",
+      "type": "boolean",
+      "default": false,
+      "powerUserFlag": true,
+      "agentWritable": true,
+      "availability": "Only on macOS."
+    },
+    {
+      "key": "scrollbars",
+      "title": "Scrollbars",
+      "subtitle": "When scrollbars show in the chat, Settings, the sidebar, Quick Access, the Beads view and terminals. System follows your computer: always when Windows' Always show scrollbars, macOS's Show scroll bars: Always or GNOME's overlay scrolling being off asks for it, and otherwise like While scrolling. Always keeps them on screen; While scrolling shows them while a list moves or the pointer is on them.",
+      "tab": "experience",
+      "tabTitle": "General",
+      "section": "windowLayout",
+      "sectionTitle": "Window & Layout",
+      "type": "enum",
+      "default": "system",
+      "options": [
+        {
+          "label": "System",
+          "value": "system"
+        },
+        {
+          "label": "Always",
+          "value": "always"
+        },
+        {
+          "label": "While scrolling",
+          "value": "scrolling"
+        }
+      ],
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "showActivePaneOutline",
+      "title": "Show active pane outline",
+      "subtitle": "Show an outline around the currently focused pane.",
+      "tab": "experience",
+      "tabTitle": "General",
+      "section": "windowLayout",
+      "sectionTitle": "Window & Layout",
+      "type": "boolean",
+      "default": false,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "workspaceActivePaneBorderColor",
+      "title": "Active pane outline colour",
+      "subtitle": "Color of the outline around the currently focused pane.",
+      "tab": "experience",
+      "tabTitle": "General",
+      "section": "windowLayout",
+      "sectionTitle": "Window & Layout",
+      "type": "string",
+      "default": "#5581a9",
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "workspaceActivePaneBorderColorLight",
+      "title": "Active pane outline colour in light mode",
+      "subtitle": "Color of the outline around the currently focused pane. Kept apart for the Light setup.",
+      "tab": "experience",
+      "tabTitle": "General",
+      "section": "windowLayout",
+      "sectionTitle": "Window & Layout",
+      "type": "string",
+      "default": "#5581a9",
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "panelAnimationSpeed",
+      "title": "Animations",
+      "subtitle": "Set how fast the sidebar, the side panel, the Agents Panel and the bottom or right panel slide open and closed: Off, Slow, Normal or Fast. Off also stops the sliding in Ghostex Flow. Reduce Motion in your computer settings always turns it off.",
+      "tab": "experience",
+      "tabTitle": "General",
+      "section": "windowLayout",
+      "sectionTitle": "Window & Layout",
+      "type": "enum",
+      "default": "normal",
+      "options": [
+        {
+          "label": "Off",
+          "value": "off"
+        },
+        {
+          "label": "Slow",
+          "value": "slow"
+        },
+        {
+          "label": "Normal",
+          "value": "normal"
+        },
+        {
+          "label": "Fast",
+          "value": "fast"
+        }
+      ],
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "sidebarCollapseAnimationDurationMs",
+      "title": "Fold speed",
+      "subtitle": "How many milliseconds sidebar sections, groups and projects take to fold open and closed. 0 turns it off. Animations sets it too.",
+      "tab": "experience",
+      "tabTitle": "General",
+      "section": "windowLayout",
+      "sectionTitle": "Window & Layout",
+      "type": "number",
+      "default": 400,
+      "min": 0,
+      "max": 1000,
+      "step": 100,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "closeSidePanelWithLastTab",
+      "title": "Close side panel with its last tab",
+      "subtitle": "Close the side panel when you close its last tab, instead of showing the Open a view picker.",
+      "tab": "experience",
+      "tabTitle": "General",
+      "section": "windowLayout",
+      "sectionTitle": "Window & Layout",
+      "type": "boolean",
+      "default": true,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "keepPageOpenWhenOpenedOutside",
+      "title": "Keep the page open in Ghostex too",
+      "subtitle": "When you open a page or document outside Ghostex, leave it open here as well. Off closes it here.",
+      "tab": "experience",
+      "tabTitle": "General",
+      "section": "windowLayout",
+      "sectionTitle": "Window & Layout",
+      "type": "boolean",
+      "default": false,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "workspacePaneGap",
+      "title": "Pane gap",
+      "subtitle": "Gap in pixels between split panes in the Agents view.",
+      "tab": "experience",
+      "tabTitle": "General",
+      "section": "windowLayout",
+      "sectionTitle": "Window & Layout",
+      "type": "number",
+      "default": 6,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
       "key": "preferredAgentInterface",
       "title": "Default view for compatible agents",
       "subtitle": "Automatically switch to chat as soon as Ghostex detects that an agent session supports it.",
@@ -183,7 +558,7 @@
     {
       "key": "chatUnsend",
       "title": "Unsend",
-      "subtitle": "Every message you send waits a few seconds before the agent gets it, so you can unsend it. Press Esc or Ctrl+Z (Cmd+Z on a Mac), or the arrow beside the message, to get it back in the chat box. Answers to an agent's question go right away. Your phone follows this switch.",
+      "subtitle": "Every message you send waits a few seconds before the agent gets it, so you can unsend it. Press Esc or Ctrl+Z (Cmd+Z on a Mac), or the arrow beside the message, to get it back in the chat box. Answers from your Inbox, Catch up and Live pages wait too, with an Undo button, and 5 seconds also when this is off. A question you answer in its own chat goes right away. Your phone follows this switch.",
       "tab": "chat",
       "tabTitle": "Chat",
       "section": "chat",
@@ -195,7 +570,7 @@
     {
       "key": "chatUnsendSeconds",
       "title": "Unsend for",
-      "subtitle": "How many seconds a message waits before the agent gets it, from 1 to 60.",
+      "subtitle": "How many seconds a message or an answer waits before the agent gets it, from 1 to 60.",
       "tab": "chat",
       "tabTitle": "Chat",
       "section": "chat",
@@ -721,13 +1096,13 @@
     {
       "key": "chatQuietViewExpandLast",
       "title": "Expand the last turn in Quiet View",
-      "subtitle": "Show the work after the newest reply, or the turn that is running, open instead of as one line. It folds once a newer reply comes.",
+      "subtitle": "While the agent works, show every step of the turn that is running instead of one line with its newest thought and the number of calls so far. It folds as soon as the agent stops.",
       "tab": "chatTranscript",
       "tabTitle": "Chat Transcript",
       "section": "chatTranscript",
       "sectionTitle": "Chat Transcript",
       "type": "boolean",
-      "default": true,
+      "default": false,
       "agentWritable": true
     },
     {
@@ -1042,7 +1417,7 @@
     {
       "key": "sidebarActiveProjects",
       "title": "Show the Active projects star in the Spaces bar",
-      "subtitle": "Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy or waiting session, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it.",
+      "subtitle": "Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy session, one that started waiting for you in the last 24 hours, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it.",
       "tab": "sidebarLook",
       "tabTitle": "Sidebar",
       "section": "sidebarLook",
@@ -1211,13 +1586,13 @@
     {
       "key": "sidebarSessionLinks",
       "title": "Session links in the sidebar",
-      "subtitle": "How a session card shows the pull requests, issues and Linear tickets it is linked to. Always: a line of them under every card that has any. Selected session: that line only under the session you have open. Badge: the number of one link on the card, with + and how many more there are, coloured by the most pressing one, grey once all are merged or closed. Open work only: a line of the ones still open, none once they are all merged or closed. Hovering a card with links shows them all in a card beside the sidebar, except with Off, which shows nothing.",
+      "subtitle": "How a session card shows the pull requests, issues and Linear tickets it is linked to. Always: a line of them under every card that has any. Selected session: that line only under the session you have open. Badge: the number of one link on the card, with + and how many more there are, coloured by the most pressing one, grey once all are merged or closed. Open work only: a line of the ones still open, none once they are all merged or closed. Badge while open: the badge, gone once they are all merged or closed. Hovering a card with links shows them all in a card beside the sidebar, except with Off, which shows nothing: they are then under Links in the session's right-click menu and in its chat.",
       "tab": "sidebarLook",
       "tabTitle": "Sidebar",
       "section": "sidebarLook",
       "sectionTitle": "Sidebar look",
       "type": "enum",
-      "default": "badge",
+      "default": "off",
       "options": [
         {
           "label": "Always",
@@ -1234,6 +1609,10 @@
         {
           "label": "Open work only",
           "value": "open"
+        },
+        {
+          "label": "Badge while open",
+          "value": "openBadge"
         },
         {
           "label": "Off",
@@ -2040,7 +2419,7 @@
     {
       "key": "terminalFontSize",
       "title": "Terminal font size",
-      "subtitle": "The terminal text size in points. It follows Interface > Size & Zoom > Scale until you change it here, which turns on Scale areas separately and leaves the sidebar, chat and Files at the size they have. Cmd+= and Cmd+- in a terminal change it for that terminal only until it restarts. Default: 13.",
+      "subtitle": "The terminal text size in points. It follows General > Scale until you change it here, which turns on Scale areas separately and leaves the sidebar, chat and Files at the size they have. Cmd+= and Cmd+- in a terminal change it for that terminal only until it restarts. Default: 13.",
       "tab": "terminal",
       "tabTitle": "Terminal",
       "section": "terminal",
@@ -6342,20 +6721,6 @@
       "agentWritable": true
     },
     {
-      "key": "terminalShadersEnabled",
-      "title": "Terminal shaders",
-      "subtitle": "Apply the shaders from Ghostex's terminal config in order. They draw the background too, so Terminal background is hidden while this is on. Tested on Apple Silicon, not yet on Intel Macs. Turn off to restore ordinary rendering in the same sessions. Off by default.",
-      "tab": "terminal",
-      "tabTitle": "Terminal",
-      "section": "terminalColours",
-      "sectionTitle": "Colors",
-      "type": "boolean",
-      "default": false,
-      "powerUserFlag": true,
-      "agentWritable": true,
-      "availability": "Only on macOS."
-    },
-    {
       "key": "terminalFontWeight",
       "title": "Font weight",
       "subtitle": "Set terminal text weight.",
@@ -6628,7 +6993,7 @@
     {
       "key": "terminalScrollbar",
       "title": "Scrollbar",
-      "subtitle": "System shows the terminal's scrollbar the way Interface > Window & Layout > Scrollbars says; Never hides it.",
+      "subtitle": "System shows the terminal's scrollbar the way General > Power User Flags > Scrollbars says; Never hides it.",
       "tab": "terminal",
       "tabTitle": "Terminal",
       "section": "terminalBehavior",
@@ -7220,7 +7585,7 @@
     {
       "key": "showAppIconUnreadBadge",
       "title": "Unread count on app icon",
-      "subtitle": "Show the unread notification count on the app icon in the Dock or taskbar. Needs the Notifications bell, off by default (Settings > Extensions).",
+      "subtitle": "Show the number of notifications that need you on the app icon in the Dock or taskbar. Needs the Notifications bell, off by default (Settings > Extensions).",
       "tab": "notifications",
       "tabTitle": "Notifications",
       "section": "sounds",
@@ -7825,7 +8190,7 @@
     {
       "key": "videoFileOpenTarget",
       "title": "Videos",
-      "subtitle": "Choose whether videos linked in agent chat or the terminal, or opened with `ghostex open`, play in Files or open in the system app. Formats Files cannot play, such as .mp4 and .mov, always open in the system app.",
+      "subtitle": "Choose whether videos linked in agent chat or the terminal, or opened with `ghostex open`, play in Files or open in the system app. Formats Files cannot play, such as .avi and .mkv, always open in the system app.",
       "tab": "tools",
       "tabTitle": "Files & Links",
       "section": "fileOpening",
@@ -7884,7 +8249,7 @@
     {
       "key": "audioFileOpenTarget",
       "title": "Audio",
-      "subtitle": "Choose whether audio files linked in agent chat or the terminal, or opened with `ghostex open`, play in Files or open in the system app. Formats Files cannot play, such as .m4a, always open in the system app.",
+      "subtitle": "Choose whether audio files linked in agent chat or the terminal, or opened with `ghostex open`, play in Files or open in the system app. Formats Files cannot play, such as .aiff, always open in the system app.",
       "tab": "tools",
       "tabTitle": "Files & Links",
       "section": "fileOpening",
@@ -8220,40 +8585,26 @@
       "agentWritable": false
     },
     {
-      "key": "startServerAtLogin",
-      "title": "Start Ghostex's server when you log in",
-      "subtitle": "Runs Ghostex's server in the background from the moment you log in, so your other computers, your phone and coordinators keep working while the app is closed.",
-      "tab": "system",
-      "tabTitle": "Power & Sleep",
-      "section": "computerStartup",
-      "sectionTitle": "When your computer starts",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true
+      "key": "browserProfilesList",
+      "title": "Browser profiles",
+      "subtitle": "Each Browser profile keeps its own cookies, sign-ins and history, so you can be signed in to a site as two different accounts. Rename a profile or pick an icon for it; the icon shows on its pages' tabs and on the toolbar's Profile button. The toolbar's Profile menu switches a page's profile, and its Modify... row opens this group.",
+      "tab": "browser",
+      "tabTitle": "Browser",
+      "section": "browserProfiles",
+      "sectionTitle": "Browser Profiles",
+      "type": "ui",
+      "agentWritable": false
     },
     {
-      "key": "openAppAtLogin",
-      "title": "Also open the Ghostex app",
-      "subtitle": "Opens the Ghostex window after the server starts at login. Needs Start Ghostex's server when you log in.",
-      "tab": "system",
-      "tabTitle": "Power & Sleep",
-      "section": "computerStartup",
-      "sectionTitle": "When your computer starts",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true
-    },
-    {
-      "key": "resumeSessionsAfterRestart",
-      "title": "Resume sessions after a restart or power loss",
-      "subtitle": "Continues the agent sessions that were running when the computer shut down, restarted or lost power, each in its own chat. Sessions you closed, slept or that had already ended stay as they were. Needs Start Ghostex's server when you log in.",
-      "tab": "system",
-      "tabTitle": "Power & Sleep",
-      "section": "computerStartup",
-      "sectionTitle": "When your computer starts",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true
+      "key": "browserProfileDelete",
+      "title": "Delete a profile",
+      "subtitle": "Removes a profile with its cookies, sign-ins and history. It asks first and names the projects and links still using it; their pages move to the Default profile. Default can't be deleted.",
+      "tab": "browser",
+      "tabTitle": "Browser",
+      "section": "browserProfiles",
+      "sectionTitle": "Browser Profiles",
+      "type": "ui",
+      "agentWritable": false
     },
     {
       "key": "memoryGuardEnabled",
@@ -10109,6 +10460,24 @@
       "agentWritable": false
     },
     {
+      "key": "popUpSeconds",
+      "title": "Pop-ups stay for",
+      "subtitle": "How many seconds a pop-up message stays before it goes away, from 1 to 60. It stays longer while you point at it. Pop-ups with Undo keep their own time.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "number",
+      "default": 8,
+      "min": 1,
+      "max": 60,
+      "step": 1,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
       "key": "customSidebarTitlebarBackgroundDarknessPercent",
       "title": "Custom dark mode depth (set by Colourfulness)",
       "subtitle": "How deep the custom dark mode colour is. Colourfulness sets it whenever it moves; it has no control of its own.",
@@ -10167,388 +10536,9 @@
       "agentWritable": false
     },
     {
-      "key": "sessionChatFontFamily",
-      "title": "App font",
-      "subtitle": "Pick one of the fonts installed on this computer for the whole app: sidebar, chat, menus, dialogs and Settings, then press Apply. App default keeps Ghostex's own fonts. Terminals and code use the Monospace font.",
-      "tab": "textFonts",
-      "tabTitle": "Text & Fonts",
-      "group": "appearance",
-      "groupTitle": "Interface",
-      "section": "textFonts",
-      "sectionTitle": "Text & Fonts",
-      "type": "string",
-      "default": "",
-      "agentWritable": true
-    },
-    {
-      "key": "sessionChatTextStrengthPercent",
-      "title": "Text strength",
-      "subtitle": "How strong agents' replies and your messages read in chat, on the computer and the phone. 0% is the standard colour; 100% is full white in dark mode and full black in light mode. Muted text, links, code blocks and status colours stay as they are.",
-      "tab": "textFonts",
-      "tabTitle": "Text & Fonts",
-      "group": "appearance",
-      "groupTitle": "Interface",
-      "section": "textFonts",
-      "sectionTitle": "Text & Fonts",
-      "type": "number",
-      "default": 0,
-      "min": 0,
-      "max": 100,
-      "step": 10,
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "sessionChatMutedThinking",
-      "title": "Show thinking in grey",
-      "subtitle": "Show the agent's thinking in grey, so it reads apart from the agent's replies.",
-      "tab": "textFonts",
-      "tabTitle": "Text & Fonts",
-      "group": "appearance",
-      "groupTitle": "Interface",
-      "section": "textFonts",
-      "sectionTitle": "Text & Fonts",
-      "type": "boolean",
-      "default": true,
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "interfaceScalePercent",
-      "title": "Scale (%)",
-      "subtitle": "Scale the sidebar, every chat, files open in the Files view and the terminal text together, from 70% to 200%. The top bar of Flow's panes and the notifications list follow it. Other menus, dialogs and Classic's header keep their size. Cmd+= and Cmd+- (Ctrl on Windows and Linux) change it from anywhere, and Cmd+0 sets 100%. Default: 100%.",
-      "tab": "sizeZoom",
-      "tabTitle": "Size & Zoom",
-      "group": "appearance",
-      "groupTitle": "Interface",
-      "section": "sizeZoom",
-      "sectionTitle": "Size & Zoom",
-      "type": "number",
-      "default": 100,
-      "min": 70,
-      "max": 200,
-      "step": 5,
-      "agentWritable": true
-    },
-    {
-      "key": "interfaceScaleAreasSeparately",
-      "title": "Scale areas separately",
-      "subtitle": "Give the sidebar, chat, Files and terminal text their own sizes instead of one Scale. Cmd+= and Cmd+- then change only the area you are in. The terminal's own size is on the Terminal page. Default: off, or on when you had already changed one of those sizes.",
-      "tab": "sizeZoom",
-      "tabTitle": "Size & Zoom",
-      "group": "appearance",
-      "groupTitle": "Interface",
-      "section": "sizeZoom",
-      "sectionTitle": "Size & Zoom",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true
-    },
-    {
-      "key": "agentManagerZoomPercent",
-      "title": "Sidebar zoom (%)",
-      "subtitle": "Scale the sidebar, from 50% to 200%, when Scale areas separately is on.",
-      "tab": "sizeZoom",
-      "tabTitle": "Size & Zoom",
-      "group": "appearance",
-      "groupTitle": "Interface",
-      "section": "sizeZoom",
-      "sectionTitle": "Size & Zoom",
-      "type": "number",
-      "default": 100,
-      "min": 50,
-      "max": 200,
-      "agentWritable": true
-    },
-    {
-      "key": "sessionChatZoomPercent",
-      "title": "Chat zoom (%)",
-      "subtitle": "Scale every desktop chat, including messages and the prompt composer, from 70% to 200% in 5% steps, when Scale areas separately is on. The top bar of Flow's panes and the notifications list follow it. Cmd+= and Cmd+- in a chat change it too, and Cmd+0 sets 100%. Default: 100%.",
-      "tab": "sizeZoom",
-      "tabTitle": "Size & Zoom",
-      "group": "appearance",
-      "groupTitle": "Interface",
-      "section": "sizeZoom",
-      "sectionTitle": "Size & Zoom",
-      "type": "number",
-      "default": 100,
-      "min": 70,
-      "max": 200,
-      "step": 5,
-      "agentWritable": true
-    },
-    {
-      "key": "filesZoomPercent",
-      "title": "Files zoom (%)",
-      "subtitle": "Scale the text of a file open in the Files view (Markdown, text and code, with its line numbers) and the Changes diff, from 70% to 200% in 5% steps, when Scale areas separately is on. Cmd+= and Cmd+- (Ctrl on Windows and Linux) in an open file change it too, and Cmd+0 sets 100%. Default: 100%.",
-      "tab": "sizeZoom",
-      "tabTitle": "Size & Zoom",
-      "group": "appearance",
-      "groupTitle": "Interface",
-      "section": "sizeZoom",
-      "sectionTitle": "Size & Zoom",
-      "type": "number",
-      "default": 100,
-      "min": 70,
-      "max": 200,
-      "step": 5,
-      "agentWritable": true
-    },
-    {
-      "key": "sidebarDefaultWidthPx",
-      "title": "Sidebar width on double-click",
-      "subtitle": "Width restored when double-clicking the sidebar resize handle.",
-      "tab": "sizeZoom",
-      "tabTitle": "Size & Zoom",
-      "group": "appearance",
-      "groupTitle": "Interface",
-      "section": "sizeZoom",
-      "sectionTitle": "Size & Zoom",
-      "type": "number",
-      "default": 275,
-      "min": 150,
-      "max": 520,
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "linuxDisplayScale",
-      "title": "Display scale",
-      "subtitle": "Linux only. How big the whole app is drawn: the header, menus, dialogs and web pages too. Automatic follows your desktop's display scale, also when it changes while Ghostex runs; pick a fixed one if Ghostex gets it wrong (a fixed one takes effect when Ghostex restarts). Scale applies on top. Default: Automatic.",
-      "tab": "sizeZoom",
-      "tabTitle": "Size & Zoom",
-      "group": "appearance",
-      "groupTitle": "Interface",
-      "section": "sizeZoom",
-      "sectionTitle": "Size & Zoom",
-      "type": "enum",
-      "default": "auto",
-      "options": [
-        {
-          "label": "Automatic",
-          "value": "auto"
-        },
-        {
-          "label": "100%",
-          "value": "100"
-        },
-        {
-          "label": "125%",
-          "value": "125"
-        },
-        {
-          "label": "150%",
-          "value": "150"
-        },
-        {
-          "label": "175%",
-          "value": "175"
-        },
-        {
-          "label": "200%",
-          "value": "200"
-        },
-        {
-          "label": "250%",
-          "value": "250"
-        },
-        {
-          "label": "300%",
-          "value": "300"
-        }
-      ],
-      "agentWritable": true
-    },
-    {
-      "key": "closeButtonsOnRight",
-      "title": "Close buttons",
-      "subtitle": "Where the X that closes dialogs and pop-up messages sits: Left or Right. Left (the default) is where macOS puts a window's close button.",
-      "tab": "windowLayout",
-      "tabTitle": "Window & Layout",
-      "group": "appearance",
-      "groupTitle": "Interface",
-      "section": "windowLayout",
-      "sectionTitle": "Window & Layout",
-      "type": "boolean",
-      "default": false,
-      "powerUserFlag": true,
-      "agentWritable": true,
-      "availability": "Only on macOS."
-    },
-    {
-      "key": "scrollbars",
-      "title": "Scrollbars",
-      "subtitle": "When scrollbars show in the chat, Settings, the sidebar, Quick Access, the Beads view and terminals. System follows your computer: always when Windows' Always show scrollbars, macOS's Show scroll bars: Always or GNOME's overlay scrolling being off asks for it, and otherwise like While scrolling. Always keeps them on screen; While scrolling shows them while a list moves or the pointer is on them.",
-      "tab": "windowLayout",
-      "tabTitle": "Window & Layout",
-      "group": "appearance",
-      "groupTitle": "Interface",
-      "section": "windowLayout",
-      "sectionTitle": "Window & Layout",
-      "type": "enum",
-      "default": "system",
-      "options": [
-        {
-          "label": "System",
-          "value": "system"
-        },
-        {
-          "label": "Always",
-          "value": "always"
-        },
-        {
-          "label": "While scrolling",
-          "value": "scrolling"
-        }
-      ],
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "showActivePaneOutline",
-      "title": "Show active pane outline",
-      "subtitle": "Show an outline around the currently focused pane.",
-      "tab": "windowLayout",
-      "tabTitle": "Window & Layout",
-      "group": "appearance",
-      "groupTitle": "Interface",
-      "section": "windowLayout",
-      "sectionTitle": "Window & Layout",
-      "type": "boolean",
-      "default": false,
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "workspaceActivePaneBorderColor",
-      "title": "Active pane outline colour",
-      "subtitle": "Color of the outline around the currently focused pane.",
-      "tab": "windowLayout",
-      "tabTitle": "Window & Layout",
-      "group": "appearance",
-      "groupTitle": "Interface",
-      "section": "windowLayout",
-      "sectionTitle": "Window & Layout",
-      "type": "string",
-      "default": "#5581a9",
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "workspaceActivePaneBorderColorLight",
-      "title": "Active pane outline colour in light mode",
-      "subtitle": "Color of the outline around the currently focused pane. Kept apart for the Light setup.",
-      "tab": "windowLayout",
-      "tabTitle": "Window & Layout",
-      "group": "appearance",
-      "groupTitle": "Interface",
-      "section": "windowLayout",
-      "sectionTitle": "Window & Layout",
-      "type": "string",
-      "default": "#5581a9",
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "panelAnimationSpeed",
-      "title": "Animations",
-      "subtitle": "Set how fast the sidebar, the side panel, the Agents Panel and the bottom or right panel slide open and closed: Off, Slow, Normal or Fast. Off also stops the sliding in Ghostex Flow. Reduce Motion in your computer settings always turns it off.",
-      "tab": "windowLayout",
-      "tabTitle": "Window & Layout",
-      "group": "appearance",
-      "groupTitle": "Interface",
-      "section": "windowLayout",
-      "sectionTitle": "Window & Layout",
-      "type": "enum",
-      "default": "normal",
-      "options": [
-        {
-          "label": "Off",
-          "value": "off"
-        },
-        {
-          "label": "Slow",
-          "value": "slow"
-        },
-        {
-          "label": "Normal",
-          "value": "normal"
-        },
-        {
-          "label": "Fast",
-          "value": "fast"
-        }
-      ],
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "sidebarCollapseAnimationDurationMs",
-      "title": "Fold speed",
-      "subtitle": "How many milliseconds sidebar sections, groups and projects take to fold open and closed. 0 turns it off. Animations sets it too.",
-      "tab": "windowLayout",
-      "tabTitle": "Window & Layout",
-      "group": "appearance",
-      "groupTitle": "Interface",
-      "section": "windowLayout",
-      "sectionTitle": "Window & Layout",
-      "type": "number",
-      "default": 400,
-      "min": 0,
-      "max": 1000,
-      "step": 100,
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "closeSidePanelWithLastTab",
-      "title": "Close side panel with its last tab",
-      "subtitle": "Close the side panel when you close its last tab, instead of showing the Open a view picker.",
-      "tab": "windowLayout",
-      "tabTitle": "Window & Layout",
-      "group": "appearance",
-      "groupTitle": "Interface",
-      "section": "windowLayout",
-      "sectionTitle": "Window & Layout",
-      "type": "boolean",
-      "default": true,
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "keepPageOpenWhenOpenedOutside",
-      "title": "Keep the page open in Ghostex too",
-      "subtitle": "When you open a page or document outside Ghostex, leave it open here as well. Off closes it here.",
-      "tab": "windowLayout",
-      "tabTitle": "Window & Layout",
-      "group": "appearance",
-      "groupTitle": "Interface",
-      "section": "windowLayout",
-      "sectionTitle": "Window & Layout",
-      "type": "boolean",
-      "default": false,
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "workspacePaneGap",
-      "title": "Pane gap",
-      "subtitle": "Gap in pixels between split panes in the Agents view.",
-      "tab": "windowLayout",
-      "tabTitle": "Window & Layout",
-      "group": "appearance",
-      "groupTitle": "Interface",
-      "section": "windowLayout",
-      "sectionTitle": "Window & Layout",
-      "type": "number",
-      "default": 6,
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
       "key": "updatesUpdateAll",
       "title": "Update all",
-      "subtitle": "Updates everything the shown machine lists that has an update (Update all machines, beside the machine picker, updates every connected machine): the agents you use, Claude Swap and Codex Swap, Fast Computer Use, SpaceO, the tools Ghostex installed, extensions, remote machines, the VS Code view and the Chromium runtime. Ghostex itself updates last and restarts once; your agents keep running, and each agent whose CLI changed restarts into the same chat once it finishes its turn.",
+      "subtitle": "Updates everything the shown machine lists that has an update (Update all computers, at the top, updates every connected computer): the agents you use, Claude Swap and Codex Swap, Fast Computer Use, SpaceO, the tools Ghostex installed, extensions, remote machines, the VS Code view and the Chromium runtime. Ghostex itself updates last and restarts once; your agents keep running, and each agent whose CLI changed restarts into the same chat once it finishes its turn.",
       "tab": "updates",
       "tabTitle": "Updates",
       "section": "updates",
@@ -10784,7 +10774,6 @@
       "sectionTitle": "Debug controls",
       "type": "boolean",
       "default": false,
-      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -10858,7 +10847,6 @@
           "value": "native.extension.panels"
         }
       ],
-      "powerUserFlag": true,
       "agentWritable": false
     },
     {
@@ -11116,6 +11104,7 @@
       "type": "json",
       "default": [
         "flow",
+        "allPanes",
         "search",
         "heyGhostex",
         "allAutomations",
@@ -11142,6 +11131,7 @@
       "type": "json",
       "default": [
         "flow",
+        "allPanes",
         "search",
         "settings"
       ],
@@ -11229,6 +11219,30 @@
       "sectionTitle": "Internal state (not user settings)",
       "type": "string",
       "default": "send",
+      "agentWritable": false
+    },
+    {
+      "key": "chatUnsendAsked",
+      "title": "chatUnsendAsked",
+      "subtitle": "App-managed state saved with the settings; not a user preference.",
+      "tab": "about",
+      "tabTitle": "About",
+      "section": "internalState",
+      "sectionTitle": "Internal state (not user settings)",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
+      "key": "chatUnsendStartedOff",
+      "title": "chatUnsendStartedOff",
+      "subtitle": "App-managed state saved with the settings; not a user preference.",
+      "tab": "about",
+      "tabTitle": "About",
+      "section": "internalState",
+      "sectionTitle": "Internal state (not user settings)",
+      "type": "boolean",
+      "default": false,
       "agentWritable": false
     },
     {
@@ -11662,6 +11676,19 @@
       "type": "boolean",
       "default": false,
       "agentWritable": true
+    },
+    {
+      "key": "flowAskBeforeWindowClose",
+      "title": "Ask before closing the window",
+      "subtitle": "With a pane in view, the X in the window's corner asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.",
+      "tab": "flow",
+      "tabTitle": "Flow",
+      "section": "flow",
+      "sectionTitle": "Flow",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true,
+      "availability": "Only on Windows and Linux."
     },
     {
       "key": "flowBackForwardButtons",
@@ -13176,7 +13203,7 @@
     {
       "key": "claudeIdleCompactAbove",
       "title": "Compact chats above",
-      "subtitle": "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one.",
+      "subtitle": "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one. A coordinator this big is compacted at its next quiet moment, without a long idle wait.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "config",
@@ -14062,28 +14089,6 @@
       "agentWritable": true
     },
     {
-      "key": "browserProfilesList",
-      "title": "Browser profiles",
-      "subtitle": "Each Browser profile keeps its own cookies, sign-ins and history, so you can be signed in to a site as two different accounts. Rename a profile or pick an icon for it; the icon shows on its pages' tabs and on the toolbar's Profile button. The toolbar's Profile menu switches a page's profile, and its Modify... row opens this page.",
-      "tab": "browserProfiles",
-      "tabTitle": "Browser Profiles",
-      "section": "profiles",
-      "sectionTitle": "Profiles",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "browserProfileDelete",
-      "title": "Delete a profile",
-      "subtitle": "Removes a profile with its cookies, sign-ins and history. It asks first and names the projects and links still using it; their pages move to the Default profile. Default can't be deleted.",
-      "tab": "browserProfiles",
-      "tabTitle": "Browser Profiles",
-      "section": "profiles",
-      "sectionTitle": "Profiles",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
       "key": "cloudBoxesInstabox",
       "title": "Instabox",
       "subtitle": "Connect your Instabox.sh account in the browser, or paste an API key. Boxes run on your account and bill to it.",
@@ -14551,6 +14556,18 @@
       "key": "changesViewTabHidden",
       "title": "Hide Changes view",
       "subtitle": "Stop offering the Changes view, so it is missing from the view panel tab strip, its + menu and the view picker.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "viewOrder",
+      "sectionTitle": "Views",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "issuesViewTabHidden",
+      "title": "Hide Issues view",
+      "subtitle": "Stop offering the Issues view, which shows once Linear, Jira or GitHub is connected. Tickets stay linked to your chats.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "viewOrder",
@@ -15034,7 +15051,7 @@
     {
       "key": "notifications",
       "title": "Notifications",
-      "subtitle": "A bell in the sidebar's top row that lists what your agents finished or need from you, with its unread count on the app icon. Off by default.",
+      "subtitle": "A bell in the sidebar's top row that lists what your agents finished or need from you. Its number, also on the app icon, counts only what needs you. Off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15189,6 +15206,17 @@
       "key": "canvas",
       "title": "Canvas",
       "subtitle": "Hide the built-in drawing board. Its drawings stay in each project's .ghostex/drawings folder.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "issues",
+      "title": "Issues",
+      "subtitle": "Stop offering the Issues view, which shows once Linear, Jira or GitHub is connected. Tickets stay linked to your chats.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -17216,6 +17244,18 @@
       "agentWritable": true
     },
     {
+      "key": "syncEverythingElse",
+      "title": "Everything else",
+      "subtitle": "Keep the settings no switch above covers the same on your computers: how chats look and behave, the sidebar's look, sessions, the terminal, the browser, the voice agent and which extensions are on. Agent permissions, power and startup, storage clean-up, folders, programs, the microphone and other things of one computer stay on each. On for new installs, and once you have a main computer Ghostex shows what would change on the others before turning it on.",
+      "tab": "sync",
+      "tabTitle": "Sync",
+      "section": "whatSyncs",
+      "sectionTitle": "What syncs",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
       "key": "syncComputerList",
       "title": "Computers that sync",
       "subtitle": "Every computer connected to this one (Remote machines, Easy Connect, Tailscale) joins. Remove one to stop syncing with it; Add back lets it sync again.",
@@ -17917,7 +17957,7 @@
     {
       "key": "heyGhostexEnabled",
       "title": "Listen for “Hey Ghostex”",
-      "subtitle": "Say the name in any app, talk, point at things on the screen with arrows and boxes, and end with “over”. It goes to the right coordinator, with your pictures. Your microphone stays on, and only this computer listens.",
+      "subtitle": "Say the name in any app, talk, point at things on the screen with arrows and boxes, and end with “over” or just stop talking. It goes to the right coordinator, with your pictures. Your microphone stays on, and only this computer listens.",
       "tab": "dictation",
       "tabTitle": "Dictation",
       "section": "heyGhostex",
@@ -17948,6 +17988,58 @@
       "sectionTitle": "Hey Ghostex",
       "type": "string",
       "default": "cmd+ctrl+d",
+      "agentWritable": true
+    },
+    {
+      "key": "heyGhostexSendAfterPause",
+      "title": "Send after a pause",
+      "subtitle": "When you stop talking for this long, your message is done, as if you had said “over”. Every word starts the time again, and so does typing, drawing or a click on the card. The Send button counts down the last three seconds. Off: only “over” or the Send button ends it.",
+      "tab": "dictation",
+      "tabTitle": "Dictation",
+      "section": "heyGhostex",
+      "sectionTitle": "Hey Ghostex",
+      "type": "enum",
+      "default": "7",
+      "options": [
+        {
+          "label": "Off",
+          "value": "off"
+        },
+        {
+          "label": "5 s",
+          "value": "5"
+        },
+        {
+          "label": "7 s",
+          "value": "7"
+        },
+        {
+          "label": "10 s",
+          "value": "10"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "heyGhostexSendToPicked",
+      "title": "Send to the picked chat",
+      "subtitle": "Ghostex picks the chat, and without a word from you the message goes there after this long. Say “send it” to send it at once, “no” or “wait” to stop it, or another chat’s name. It never goes by itself when nothing you said points to a chat. Off: it waits for “send it”, unless you said “over” and the chat is clear.",
+      "tab": "dictation",
+      "tabTitle": "Dictation",
+      "section": "heyGhostex",
+      "sectionTitle": "Hey Ghostex",
+      "type": "enum",
+      "default": "5",
+      "options": [
+        {
+          "label": "Off",
+          "value": "off"
+        },
+        {
+          "label": "5 s",
+          "value": "5"
+        }
+      ],
       "agentWritable": true
     },
     {
@@ -19590,7 +19682,7 @@
     {
       "id": "openBrowserPane",
       "title": "Open Browser Pane",
-      "description": "Open a browser tab beside the focused tab.",
+      "description": "Open a browser tab beside the focused tab. In Ghostex Flow it adds an empty tab where the pane has a +, and opens a web page in a new pane beside a chat.",
       "defaultKey": "cmd+t",
       "retiredDefaultKeys": [
         "ctrl+shift+b",
