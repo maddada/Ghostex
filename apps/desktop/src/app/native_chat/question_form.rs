@@ -854,7 +854,6 @@ impl NativeChatView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
-        let answered = self.snapshot["questionForms"][id]["state"] == "answered";
         let skipped = draft["skipped"] == true;
         // The question keys' focus (question_steps.rs).
         let (stepped_question, stepped_answer) = match self.stepped_form_slot(id) {
