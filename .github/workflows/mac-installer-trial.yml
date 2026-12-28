@@ -1,185 +1,58 @@
 name: Mac installer trial
 
-# Builds the small Mac installer (ai/mac-installer.md) from a published release's own app, signs it, has Apple approve
-# it, installs it on the runner and keeps the disk image for the test on a real Mac. It publishes nothing: no release,
-# no update feed, no website.
-#
-# It starts on a push to a mac-installer-trial/<version> branch, because GitHub only offers "Run workflow" for a file
-# that is already on main.
-
+# For one commit only: which way of reading words from a picture works on GitHub's macOS 27.
 on:
   push:
     branches: ['mac-installer-trial/**']
-  workflow_dispatch:
-    inputs:
-      version:
-        description: Published release whose app is packed, such as 14.3.0
-        required: true
-        type: string
 
 permissions:
   contents: read
 
-concurrency:
-  group: mac-installer-trial-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
-  trial:
-    # For this commit only: the checks run on the disk image of run 52246888828.
-    if: false
-    runs-on: macos-15
-    timeout-minutes: 90
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-    env:
-      REQUESTED_VERSION: ${{ inputs.version }}
+  reading:
+    runs-on: xcode-27
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v6
-        with:
-          submodules: false
-          persist-credentials: false
-      - name: Read the version
-        id: version
+      - name: Try each way
         run: |
-          VERSION="${REQUESTED_VERSION:-${GITHUB_REF_NAME#mac-installer-trial/}}"
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Not a version: $VERSION"; exit 1; }
-          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-      # Here, so that no library's build script runs while the certificate is unlocked. The build below finds it done.
-      - name: Build the installer's program
-        working-directory: apps/mac-installer
-        run: cargo build --release --locked --target aarch64-apple-darwin
-      # The two steps below are release-gpui-macos.yml's own.
-      - name: Import Developer ID certificate
-        env:
-          CERTIFICATE_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
-          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
-          KEYCHAIN_PASSWORD: ${{ secrets.APPLE_KEYCHAIN_PASSWORD }}
-        run: |
-          CERTIFICATE_PATH="$RUNNER_TEMP/developer-id.p12"
-          KEYCHAIN_PATH="$RUNNER_TEMP/ghostex-signing.keychain-db"
-          printf '%s' "$CERTIFICATE_BASE64" | base64 --decode > "$CERTIFICATE_PATH"
-          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security import "$CERTIFICATE_PATH" -P "$CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
-          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain-db
-          rm -f "$CERTIFICATE_PATH"
-      - name: Configure App Store Connect notarization key
-        env:
-          NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
-          NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
-          NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
-          NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
-          NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
-          NOTARY_APP_PASSWORD: ${{ secrets.APPLE_NOTARY_APP_PASSWORD }}
-        run: |
-          if [[ -n "$NOTARY_KEY_BASE64" && -n "$NOTARY_KEY_ID" && -n "$NOTARY_ISSUER_ID" ]]; then
-            NOTARY_KEY_PATH="$RUNNER_TEMP/AuthKey_${NOTARY_KEY_ID}.p8"
-            printf '%s' "$NOTARY_KEY_BASE64" | base64 --decode > "$NOTARY_KEY_PATH"
-            xcrun notarytool store-credentials notarytool-profile \
-              --key "$NOTARY_KEY_PATH" \
-              --key-id "$NOTARY_KEY_ID" \
-              --issuer "$NOTARY_ISSUER_ID"
-          elif [[ -n "$NOTARY_APPLE_ID" && -n "$NOTARY_TEAM_ID" && -n "$NOTARY_APP_PASSWORD" ]]; then
-            xcrun notarytool store-credentials notarytool-profile \
-              --apple-id "$NOTARY_APPLE_ID" \
-              --team-id "$NOTARY_TEAM_ID" \
-              --password "$NOTARY_APP_PASSWORD"
-          else
-            echo "Configure either App Store Connect API-key or Apple ID notarization secrets" >&2
-            exit 1
-          fi
-      - name: Build, sign and get Apple's approval
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: tooling/release-gpui/macos-installer.sh "$VERSION"
-      - name: Keep the disk image for the test on a real Mac
-        uses: actions/upload-artifact@v7
-        with:
-          name: ghostex-${{ env.VERSION }}-mac-installer-trial
-          path: build/release-gpui/${{ env.VERSION }}/macos-installer/ghostex-${{ env.VERSION }}-arm64-installer.dmg
-          if-no-files-found: error
-          retention-days: 14
-
-  # On Macs that never saw the installer, one for each macOS Ghostex runs on.
-  look:
-    # For this commit only: these passed in run 52251184681.
-    if: false
-    permissions:
-      actions: read
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        # xcode-27 is GitHub's name for its macOS 27.
-        runner: [macos-15, macos-26, xcode-27]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
-    env:
-      VERSION: 14.3.0
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          submodules: false
-          persist-credentials: false
-      - uses: actions/download-artifact@v8
-        with:
-          name: ghostex-${{ env.VERSION }}-mac-installer-trial
-          path: ${{ runner.temp }}/trial
-          run-id: 52246888828
-          github-token: ${{ github.token }}
-      - name: Install it here and look at the result
-        run: |
-          PUBLISHED="$RUNNER_TEMP/ghostex-$VERSION-arm64.dmg"
-          curl -fsSL --retry 4 -o "$PUBLISHED" "https://github.com/maddada/Ghostex/releases/download/v$VERSION/ghostex-$VERSION-arm64.dmg"
-          tooling/release-gpui/macos-installer-check.sh "$PUBLISHED" "$RUNNER_TEMP/trial/ghostex-$VERSION-arm64-installer.dmg" "$RUNNER_TEMP/installer-report"
-      - name: Keep the report and pictures
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: ghostex-${{ env.VERSION }}-mac-installer-report-${{ matrix.runner }}
-          path: ${{ runner.temp }}/installer-report
-          if-no-files-found: ignore
-          retention-days: 14
-
-  # A permission given to the release before this one has to live through the installer.
-  permissions_kept:
-    permissions:
-      actions: read
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [xcode-27]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
-    env:
-      OLDER: 14.2.0
-      VERSION: 14.3.0
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          submodules: false
-          persist-credentials: false
-      - uses: actions/download-artifact@v8
-        with:
-          name: ghostex-${{ env.VERSION }}-mac-installer-trial
-          path: ${{ runner.temp }}/trial
-          run-id: 52246888828
-          github-token: ${{ github.token }}
-      - name: Give Ghostex a permission, install over it and look again
-        run: |
-          PUBLISHED="$RUNNER_TEMP/ghostex-$OLDER-arm64.dmg"
-          curl -fsSL --retry 4 -o "$PUBLISHED" "https://github.com/maddada/Ghostex/releases/download/v$OLDER/ghostex-$OLDER-arm64.dmg"
-          tooling/release-gpui/macos-installer-permission-check.sh "$PUBLISHED" "$RUNNER_TEMP/trial/ghostex-$VERSION-arm64-installer.dmg" "$RUNNER_TEMP/permission-report"
-      - name: Keep the report and pictures
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: ghostex-${{ env.VERSION }}-mac-installer-permissions-${{ matrix.runner }}
-          path: ${{ runner.temp }}/permission-report
-          if-no-files-found: ignore
-          retention-days: 14
+          cd "$RUNNER_TEMP"
+          cat >t.swift <<'SWIFT'
+          import AppKit
+          import Vision
+          let shot = NSImage(contentsOfFile: "s.png")!.cgImage(forProposedRect: nil, context: nil, hints: nil)!
+          print("size", shot.width, shot.height, "revisions", VNRecognizeTextRequest.supportedRevisions)
+          func go(_ name: String, _ setup: (VNRecognizeTextRequest) throws -> Void) {
+            let r = VNRecognizeTextRequest()
+            r.usesLanguageCorrection = false
+            do {
+              try setup(r)
+              try VNImageRequestHandler(cgImage: shot).perform([r])
+              print("OK", name, (r.results ?? []).compactMap { $0.topCandidates(1).first?.string }.prefix(8))
+            } catch { print("FAILED", name, error, (error as NSError).domain, (error as NSError).code) }
+          }
+          func cpu(_ r: VNRecognizeTextRequest) throws {
+            for (stage, devices) in try r.supportedComputeStageDevices {
+              for d in devices { if case .cpu = d { r.setComputeDevice(d, for: stage) } }
+            }
+          }
+          go("accurate") { $0.recognitionLevel = .accurate }
+          go("fast") { $0.recognitionLevel = .fast }
+          go("accurate cpu") { $0.recognitionLevel = .accurate; try cpu($0) }
+          go("fast cpu") { $0.recognitionLevel = .fast; try cpu($0) }
+          for v in VNRecognizeTextRequest.supportedRevisions { go("accurate revision \(v)") { $0.recognitionLevel = .accurate; $0.revision = v } }
+          SWIFT
+          swiftc -o t t.swift 2>&1 | grep -E 'error' || true
+          screencapture -x s.png; ls -l s.png
+          ./t || true
+          cat >u.swift <<'SWIFT'
+          import AppKit
+          import Vision
+          let shot = NSImage(contentsOfFile: "s.png")!.cgImage(forProposedRect: nil, context: nil, hints: nil)!
+          do {
+            var r = RecognizeTextRequest(); r.recognitionLevel = .accurate
+            let found = try await r.perform(on: shot)
+            print("OK new request", found.compactMap { $0.topCandidates(1).first?.string }.prefix(8))
+          } catch { print("FAILED new request", error) }
+          SWIFT
+          swiftc -o u u.swift 2>&1 | grep -E 'error' || true
+          ./u || true
