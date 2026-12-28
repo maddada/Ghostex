@@ -295,6 +295,16 @@ done
         assert!(!notice.blocks_input());
         assert!(notice.blocks_queued_delivery());
         assert!(!crate::accounts::recovery::retryable(&notice));
+        assert_eq!(
+            notice
+                .actions
+                .first()
+                .map(|a| (a.id.as_str(), a.label.as_str())),
+            Some((
+                crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_REWIND_LAST_MESSAGE,
+                "Rewind last message",
+            ))
+        );
 
         // 2. Rewind the poisoned turn and verify the stale notice clears immediately.
         let rewound =

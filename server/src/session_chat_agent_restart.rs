@@ -179,6 +179,12 @@ pub(crate) async fn restart(
         Some(crate::hookless_activity::ACTION_RESTART_FOR_HOOK) => {
             return crate::hookless_activity::answer_fallback_notice(state, params).await
         }
+        Some(crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_REWIND_LAST_MESSAGE) => {
+            return crate::session_chat_rewind::rewind_last_message_for_input_rejected(
+                state, params,
+            )
+            .await
+        }
         _ => {}
     }
     if let Some(answer) = crate::agents::restart_failed_draft_switch(state, params).await {
