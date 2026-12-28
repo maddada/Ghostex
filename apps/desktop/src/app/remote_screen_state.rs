@@ -28,7 +28,7 @@ mod guide;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ghostex_gx_core::MachineId;
 use ghostex_gx_protocol::remote_screen::{
@@ -55,6 +55,8 @@ const RPC_TIMEOUT: Duration = Duration::from_secs(10);
 /// The ask-once notices' toast ids start with this, then the request's id.
 const ASK_ID_PREFIX: &str = "remote-screen-ask-";
 
+const ASK_BY_DEFAULT_EVERY: Duration = Duration::from_secs(10 * 60);
+
 thread_local! {
     /// Each computer's last status (`""` is this computer, else the saved machine id).
     static STATUS: RefCell<HashMap<String, RemoteScreenStatus>> = RefCell::new(HashMap::new());
@@ -63,8 +65,8 @@ thread_local! {
     static RECHECK_ASKS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
     /// The connected computers whose Turn on is on its way.
     static TURNING_ON: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
-    /// The connected computers asked to turn on by default since this app started, each once.
-    static ASKED_BY_DEFAULT: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+    /// When each connected computer was last asked to turn on by default.
+    static ASKED_BY_DEFAULT: RefCell<HashMap<String, Instant>> = RefCell::new(HashMap::new());
 }
 
 fn machine_key(machine: &MachineId) -> String {
@@ -263,8 +265,21 @@ impl GhostexGpuiApp {
                 machine_id.clone(),
             ))
             || !self.remote_screen_can_turn_on(&machine_id)
-            || !ASKED_BY_DEFAULT.with(|asked| asked.borrow_mut().insert(machine_id.clone()))
         {
+            return;
+        }
+        // One that couldn't save it is asked again when it next says how it is, but not all the time.
+        let asked_lately = ASKED_BY_DEFAULT.with(|asked| {
+            let mut asked = asked.borrow_mut();
+            let lately = asked
+                .get(&machine_id)
+                .is_some_and(|at| at.elapsed() < ASK_BY_DEFAULT_EVERY);
+            if !lately {
+                asked.insert(machine_id.clone(), Instant::now());
+            }
+            lately
+        });
+        if asked_lately {
             return;
         }
         self.remote_screen_send_turn_on(machine_id, true, cx);
