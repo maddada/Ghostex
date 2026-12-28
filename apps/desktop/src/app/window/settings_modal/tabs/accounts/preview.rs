@@ -86,7 +86,12 @@ impl AccountsTab {
             state
                 if state.starts_with("accounts-token") && state != "accounts-token-cover-list" =>
             {
-                self.pane = Some(Pane::Account("claude-1".into()));
+                // Its rows are on their own page; `accounts-token-row` is the account's line to it.
+                self.pane = Some(if state == "accounts-token-row" {
+                    Pane::Account("claude-1".into())
+                } else {
+                    Pane::Token("claude-1".into())
+                });
                 match state {
                     "accounts-token-ending" => self.preview_token_ending("claude-1"),
                     "accounts-token-paste" => {
@@ -173,7 +178,7 @@ impl AccountsTab {
             "accounts-cliproxy-guide" => self.open_cliproxy_guide(window, cx),
             "accounts-hub-account" => self.pane = Some(Pane::HubAccount("hub-preview:a1".into())),
             "accounts-hub-add" => self.pane = Some(Pane::AddHub),
-            // The Hubs tab with no hub yet: the CLIProxyAPI card folded, or open.
+            // The Hubs page with no hub yet: the CLIProxyAPI card folded, or open.
             "accounts-cliproxy-setup" => self.view = AccountsView::Hubs,
             "accounts-cliproxy-setup-open" => {
                 self.view = AccountsView::Hubs;
@@ -273,9 +278,9 @@ impl AccountsTab {
             }
             "accounts-guide" => self.open_guide("claude".into(), window, cx),
             "accounts-uninstall" => {
+                self.view = AccountsView::Tools;
                 self.helpers.confirm_uninstall = Some("claude".into());
             }
-            "accounts-menu" => self.helpers.menu = Some("claude".into()),
             "accounts-needs-sign-in" => self.pane = Some(Pane::Account("codex-1".into())),
             "accounts-disabled" => self.pane = Some(Pane::Account("claude-5".into())),
             "accounts-reconnect" => {

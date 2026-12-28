@@ -714,7 +714,7 @@ impl AccountsTab {
         blocks.push(
             div()
                 .px(px(DETAIL_INSET))
-                .child(muted(p, "Start a session On the hub from a project header's chat menu (or pin it under Claude / Codex rules). Claude hub sessions share ~/.claude/CLAUDE.md, skills/, projects/, and history.jsonl."))
+                .child(muted(p, "Start a session On the hub from a project header's chat menu (or pick it next to New chats start on). Claude hub sessions share ~/.claude/CLAUDE.md, skills/, projects/, and history.jsonl."))
                 .into_any_element(),
         );
         let rows = vec![

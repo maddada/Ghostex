@@ -1,5 +1,5 @@
-//! The page's ⋯ menus: a square ⋯ button and, while open, its popup of actions (the page menu in
-//! the Accounts header, each account's menu in its pane).
+//! The page's ⋯ menus: a square ⋯ button and, while open, its popup of actions (a usage-only
+//! account's and a hub's, each in its pane).
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{SizedButtonVariant, settings_square_button};
 use super::super::super::palette::SettingsPalette;

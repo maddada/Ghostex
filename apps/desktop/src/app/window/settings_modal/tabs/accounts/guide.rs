@@ -193,13 +193,13 @@ impl AccountsTab {
                     "Open the agent dropdown in a project’s sidebar header. Choose Claude or Codex, then an account to start a session immediately. Custom agents keep their own settings.",
                 ),
                 paragraph(
-                    "Quick launch uses the account chosen under New sessions start on in the provider’s rules. Choosing another account from the launcher applies only to that new session. Until you add an account for a provider, Ghostex uses its current CLI login without an account switcher.",
+                    "Quick launch uses the account chosen next to New chats start on. Choosing another account from the launcher applies only to that new chat. Until you add an account for an agent, Ghostex uses its current CLI login without an account switcher.",
                 ),
             ]),
             section(vec![
                 heading("Let work continue"),
                 paragraph(
-                    "In the provider’s rules, choose what happens when an account hits its limit: switch to another account, wait for it to reset, or do nothing. Switching uses only connected accounts with Auto-switch on, trying them in the order you pick. Shared history lets the conversation resume.",
+                    "Next to When one hits its limit, choose what happens: switch to another account, wait for it to reset, or do nothing. Switching uses only connected accounts set to Automatically, trying them in the order you pick under More rules. Shared history lets the conversation resume.",
                 ),
                 paragraph(
                     "With error retries enabled, a lost connection or server error retries once the network is back, after 5s, 15s, 1m, 2m and 5m, then like other temporary failures after 5, 10, 20, 40, then 60 minutes between attempts. Login and permission problems need your attention. The computer and Ghostex server must stay running.",
