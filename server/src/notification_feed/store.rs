@@ -102,6 +102,21 @@ pub(crate) const STORAGE_NOTIFICATION_PROJECT_ID: &str = "storage";
 pub(crate) const SHARE_LINKS_NOTIFICATION_SESSION_PREFIX: &str = "account:share-links:";
 /// The `projectId` share link rows are stored under.
 pub(crate) const SHARE_LINKS_NOTIFICATION_PROJECT_ID: &str = "sharing";
+/// Rows about an account that runs low (accounts/usage_warning.rs) or a pool of accounts at its limit
+/// (accounts/limit_wait.rs): clients head them "Limit".
+fn is_limit_row(session_id: &str) -> bool {
+    session_id
+        .strip_prefix(ACCOUNT_NOTIFICATION_SESSION_PREFIX)
+        .is_some_and(|account| {
+            account.starts_with(crate::accounts::usage_warning::BELL_ACCOUNT_PREFIX)
+                || account.starts_with("pool:")
+        })
+}
+
+/// A failed update and a computer that can't be reached (standing_still.rs), with the account prefix
+/// for the same reason; `openView` is `updates` and `computers`.
+pub(crate) const UPDATE_NOTIFICATION_SESSION_PREFIX: &str = "account:update:";
+pub(crate) const SILENT_COMPUTER_NOTIFICATION_SESSION_PREFIX: &str = "account:silent-computer:";
 /// This computer running low on disk or memory (server/src/computer_load/notice.rs): one row per
 /// episode under `COMPUTER_LOAD_NOTIFICATION_SESSION_ID`, which names no session, so the orphan
 /// sweep keeps it; it carries `computerLoad: true`, and a click starts a No project session with
@@ -158,7 +173,7 @@ pub(crate) fn insert_notification_feed_row(
     // A newer row of any other kind (finished, needs input, failed) therefore sits next to an unread
     // Not sent row: a session can hold two unread rows, Not sent and the newer one.
     db.execute(
-        "DELETE FROM notification_feed WHERE sessionId = ?1 AND readAt IS NULL AND (kind <> ?2 OR ?3 = ?2) AND COALESCE(attentionEventId, '') <> ?4 AND COALESCE(attentionEventId, '') NOT LIKE 'live-page-delivery:%' AND COALESCE(attentionEventId, '') <> ?7 AND NOT (?3 = ?5 AND COALESCE(attentionEventId, '') LIKE ?6)",
+        "DELETE FROM notification_feed WHERE sessionId = ?1 AND readAt IS NULL AND (kind <> ?2 OR ?3 = ?2) AND COALESCE(attentionEventId, '') <> ?4 AND COALESCE(attentionEventId, '') NOT LIKE 'live-page-delivery:%' AND COALESCE(attentionEventId, '') NOT LIKE ?7 AND NOT (?3 = ?5 AND COALESCE(attentionEventId, '') LIKE ?6)",
         params![
             row.session_id,
             NOTIFICATION_FEED_KIND_SEND_FAILED,
@@ -166,7 +181,7 @@ pub(crate) fn insert_notification_feed_row(
             COORDINATOR_REPORTS_NOTICE_MARK,
             NOTIFICATION_FEED_KIND_FINISHED,
             format!("{WORKER_ASK_NOTIFICATION_PREFIX}%"),
-            NEVER_MUTED_MARK
+            format!("{NEVER_MUTED_MARK}%")
         ],
     )
     .map_err(sql_error)?;
@@ -384,14 +399,14 @@ pub(crate) fn mark_project_notifications_read(
     project_id: &str,
 ) -> DomainResult<usize> {
     db.execute(
-        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE projectId = ?2 AND readAt IS NULL AND deferredAt IS NULL AND kind NOT IN (?3, ?4) AND COALESCE(attentionEventId, '') NOT LIKE ?5 AND COALESCE(attentionEventId, '') <> ?6",
+        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE projectId = ?2 AND readAt IS NULL AND deferredAt IS NULL AND kind NOT IN (?3, ?4) AND COALESCE(attentionEventId, '') NOT LIKE ?5 AND COALESCE(attentionEventId, '') NOT LIKE ?6",
         params![
             now_iso(),
             project_id,
             NOTIFICATION_FEED_KIND_NEEDS_INPUT,
             NOTIFICATION_FEED_KIND_SEND_FAILED,
             format!("{WORKER_ASK_NOTIFICATION_PREFIX}%"),
-            NEVER_MUTED_MARK
+            format!("{NEVER_MUTED_MARK}%")
         ],
     )
     .map_err(sql_error)
@@ -409,7 +424,7 @@ pub(crate) fn mark_session_notifications_read(
         // Attention ending on its own says nothing about a message that was not sent, nor about a
         // worker's question: that one is read once it is answered, snoozed or marked read
         // (`mark_worker_ask_notifications_read`).
-        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE sessionId = ?2 AND readAt IS NULL AND deferredAt IS NULL AND kind <> 'sendFailed' AND COALESCE(attentionEventId, '') NOT LIKE 'worker-ask:%' AND COALESCE(attentionEventId, '') <> 'never-muted'"
+        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE sessionId = ?2 AND readAt IS NULL AND deferredAt IS NULL AND kind <> 'sendFailed' AND COALESCE(attentionEventId, '') NOT LIKE 'worker-ask:%' AND COALESCE(attentionEventId, '') NOT LIKE 'never-muted%'"
     };
     db.execute(sql, params![now_iso(), session_id])
         .map_err(sql_error)
@@ -488,6 +503,23 @@ pub(crate) fn update_unread_notification_feed_body(
         )
         .map_err(sql_error)?;
     Ok(updated > 0)
+}
+
+/// A coalesced worker ask that now holds work counts from here on (blocks.rs).
+pub(crate) fn mark_worker_ask_holds(db: &Connection, id: &str) -> DomainResult<()> {
+    use super::blocks::WORKER_ASK_HOLDS_PREFIX;
+    db.execute(
+        "UPDATE notification_feed SET attentionEventId = ?1 || substr(attentionEventId, ?2) WHERE id = ?3 AND attentionEventId LIKE ?4 AND attentionEventId NOT LIKE ?5",
+        params![
+            WORKER_ASK_HOLDS_PREFIX,
+            WORKER_ASK_NOTIFICATION_PREFIX.len() as i64 + 1,
+            id,
+            format!("{WORKER_ASK_NOTIFICATION_PREFIX}%"),
+            format!("{WORKER_ASK_HOLDS_PREFIX}%")
+        ],
+    )
+    .map_err(sql_error)?;
+    Ok(())
 }
 
 /// Marks unread coordinator worker-ask rows read once no open asks remain on that coordinator.
@@ -855,6 +887,15 @@ fn item_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     if let Some(agent_name) = agent_name.filter(|value| !value.trim().is_empty()) {
         item["agentName"] = Value::String(agent_name);
     }
+    // Its kind on the wire stays `failed`, for the apps that drop a kind they don't know.
+    if item["sessionId"].as_str().is_some_and(is_limit_row) {
+        item["limit"] = Value::Bool(true);
+    }
+    item["blocks"] = Value::Bool(super::blocks::row_blocks(
+        item["kind"].as_str().unwrap_or_default(),
+        item["sessionId"].as_str().unwrap_or_default(),
+        attention_event_id.as_deref().unwrap_or_default(),
+    ));
     if attention_event_id
         .as_deref()
         .is_some_and(|id| id.starts_with(WORKER_ASK_NOTIFICATION_PREFIX))
@@ -878,6 +919,16 @@ fn item_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
         .is_some_and(|id| id.starts_with(SHARE_LINKS_NOTIFICATION_SESSION_PREFIX))
     {
         item["openView"] = Value::String("shareLinks".to_string());
+    } else if item["sessionId"]
+        .as_str()
+        .is_some_and(|id| id.starts_with(UPDATE_NOTIFICATION_SESSION_PREFIX))
+    {
+        item["openView"] = Value::String("updates".to_string());
+    } else if item["sessionId"]
+        .as_str()
+        .is_some_and(|id| id.starts_with(SILENT_COMPUTER_NOTIFICATION_SESSION_PREFIX))
+    {
+        item["openView"] = Value::String("computers".to_string());
     } else if let Some(account_id) = item["sessionId"]
         .as_str()
         .and_then(|id| id.strip_prefix(ACCOUNT_NOTIFICATION_SESSION_PREFIX))
@@ -947,13 +998,13 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
     let mut statement = db
         .prepare(
             "SELECT id, projectId, sessionId, readAt, deferredAt, seenAt, kind, \
-             COALESCE(attentionEventId, '') = ?1 FROM notification_feed \
+             COALESCE(attentionEventId, '') FROM notification_feed \
              ORDER BY (deferredAt IS NOT NULL) ASC, \
              CASE WHEN deferredAt IS NULL THEN createdAt END DESC, deferredAt ASC, id DESC",
         )
         .map_err(sql_error)?;
     let rows = statement
-        .query_map([NEVER_MUTED_MARK], |row| {
+        .query_map([], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -962,7 +1013,7 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
                 row.get::<_, Option<String>>(4)?,
                 row.get::<_, Option<String>>(5)?,
                 row.get::<_, String>(6)?,
-                row.get::<_, bool>(7)?,
+                row.get::<_, String>(7)?,
             ))
         })
         .map_err(sql_error)?
@@ -974,6 +1025,7 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
     let mut unread_count = 0usize;
     let mut unseen_count = 0usize;
     let mut next_unread: Option<(String, Option<String>)> = None;
+    let mut next_unread_rank = u8::MAX;
     let mut quiet_rows = std::collections::HashSet::new();
     let mut plain_notices = std::collections::HashSet::new();
     // CDXC:Mute 2026-12-28 WHY:
@@ -985,7 +1037,8 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
                 .collect()
         })?;
     let mut muted_rows = std::collections::HashMap::new();
-    for (id, project, session, read_at, deferred_at, seen_at, kind, never_muted) in rows {
+    for (id, project, session, read_at, deferred_at, seen_at, kind, event) in rows {
+        let never_muted = event.starts_with(NEVER_MUTED_MARK);
         let approval = match approvals.get(&session) {
             Some(approval) => *approval,
             None => {
@@ -1028,7 +1081,15 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
             if !is_seen {
                 unseen_count += 1;
             }
-            if next_unread.is_none() {
+            let rank = if deferred_at.is_some() {
+                2
+            } else if approval_row || super::blocks::row_blocks(&kind, &session, &event) {
+                0
+            } else {
+                1
+            };
+            if rank < next_unread_rank {
+                next_unread_rank = rank;
                 next_unread = Some((id, deferred_at));
             }
         }
@@ -1069,6 +1130,7 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
             item["read"] = Value::Bool(false);
             item["seen"] = Value::Bool(is_seen);
             item["awaitingApproval"] = Value::Bool(true);
+            item["blocks"] = Value::Bool(true);
             item["kind"] = Value::String(NOTIFICATION_FEED_KIND_NEEDS_INPUT.to_string());
             if let Some(title) = safety_card_title(db, &item)? {
                 item["body"] = Value::String(title);
@@ -1094,7 +1156,7 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
         }
     }
     /*
-    The jump order: newest undeferred unread first; deferred rows come last, oldest deferral first, so cycling with defer walks every pending row before returning to the first one.
+    The jump order: what blocks first (blocks.rs), then the other unread rows, each newest first; deferred rows come last, oldest deferral first, so cycling with defer walks every pending row before returning to the first one.
     */
     let mut state = json!({
         "items": items,

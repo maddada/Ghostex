@@ -225,6 +225,7 @@ fn apply_format_bar_window(app: gpui::Entity<GhostexGpuiApp>, cx: &mut gpui::App
         },
         move |window, cx| {
             window.set_background_corner_radius(px(BAR_RADIUS));
+            crate::app::helpers::glass_behind_menu(window);
             attach_bar_window(window, parent);
             let view = cx.new(|cx| DocsFormatBarView {
                 app: observed.downgrade(),

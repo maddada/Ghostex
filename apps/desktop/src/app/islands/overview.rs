@@ -96,7 +96,9 @@ impl IslandsStage {
     /// Which lane this is now, for a moment, at the top of the strip.
     fn arrived(&self, frame: &Frame, window: &Window) -> Option<AnyElement> {
         let (lane, shown) = frame.arrived?;
-        let name = lane_name(self.scene.lanes.get(lane)?);
+        // An empty one has its name in the middle.
+        let lane = self.scene.lanes.get(lane).filter(|lane| !lane.is_empty());
+        let name = lane_name(lane?);
         let view = self.scene.view();
         let y = view.y + self.scene.header + lerp(4.0, 12.0, shown);
         let ink = Hsla::from(chrome_ink());

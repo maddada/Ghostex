@@ -18,7 +18,10 @@ use gpui::{
 };
 use image::RgbaImage;
 
-use super::editor::model::{Area, BOX_HANDLES, Handle, P, drag_handle, handle_point};
+use super::editor::model::{
+    Area, CORNERS, Handle, P, corner_at, drag_handle, handle_point, side_at,
+};
+use super::editor::view::resize_cursor;
 use super::model::CaptureAction;
 use super::placement::Screen;
 use super::platform;
@@ -75,11 +78,7 @@ impl GhostexGpuiApp {
             self.finish_ghostex_capture(cx);
             return;
         }
-        let pointer = self
-            .ghostex_capture
-            .icon
-            .as_ref()
-            .and_then(|icon| platform::pointer(icon.scale));
+        let pointer = platform::pointer(self.ghostex_capture_scale());
         let frames: Vec<(usize, Screen)> = screens
             .iter()
             .enumerate()
@@ -141,6 +140,7 @@ impl GhostexGpuiApp {
                             app: owner.clone(),
                             index,
                             focus: cx.focus_handle(),
+                            hovered: None,
                             _observe: match owner.upgrade() {
                                 Some(app) => cx.observe(&app, |_, _, cx| cx.notify()),
                                 None => Subscription::new(|| {}),
@@ -217,10 +217,7 @@ impl GhostexGpuiApp {
         let p = P::new(f32::from(at.x), f32::from(at.y));
         let drag = match area.selection {
             Some((screen, selection)) if screen == index => {
-                if let Some(handle) = BOX_HANDLES.iter().copied().find(|handle| {
-                    let spot = handle_point(&selection, *handle);
-                    (spot.x - p.x).abs() <= HANDLE_SLOP && (spot.y - p.y).abs() <= HANDLE_SLOP
-                }) {
+                if let Some(handle) = area_handle_at(&selection, p) {
                     AreaDrag::Handle {
                         handle,
                         start: selection,
@@ -367,10 +364,40 @@ pub(crate) struct AreaOverlayView {
     app: WeakEntity<GhostexGpuiApp>,
     index: usize,
     focus: FocusHandle,
+    /// The box's corner or side under the pointer, for its resize cursor.
+    hovered: Option<Handle>,
     _observe: Subscription,
 }
 
 impl AreaOverlayView {
+    fn hover(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let p = P::new(f32::from(at.x), f32::from(at.y));
+        let hovered = self.app.upgrade().and_then(|app| {
+            let (screen, selection) = app.read(cx).ghostex_capture.area.as_ref()?.selection?;
+            (screen == self.index)
+                .then(|| area_handle_at(&selection, p))
+                .flatten()
+        });
+        if hovered != self.hovered {
+            self.hovered = hovered;
+            cx.notify();
+        }
+    }
+
+    /// The dragged handle's resize pointer, or the hovered one's.
+    fn cursor(&self, cx: &App) -> CursorStyle {
+        let drag = self.app.upgrade().and_then(|app| {
+            let area = app.read(cx).ghostex_capture.area.as_ref()?;
+            area.drag
+        });
+        let handle = match drag {
+            Some(AreaDrag::Handle { handle, .. }) => Some(handle),
+            Some(_) => None,
+            None => self.hovered,
+        };
+        handle.map_or(CursorStyle::Crosshair, resize_cursor)
+    }
+
     fn with_app(
         &self,
         cx: &mut Context<Self>,
@@ -380,6 +407,11 @@ impl AreaOverlayView {
             app.update(cx, f);
         }
     }
+}
+
+/// The corner of the box under `p`, or else its side.
+fn area_handle_at(selection: &Area, p: P) -> Option<Handle> {
+    corner_at(selection, p, HANDLE_SLOP).or_else(|| side_at(selection, p, HANDLE_SLOP))
 }
 
 fn shade(bounds: Bounds<Pixels>) -> impl IntoElement {
@@ -400,7 +432,7 @@ impl Render for AreaOverlayView {
             .track_focus(&self.focus)
             .size_full()
             .relative()
-            .cursor(CursorStyle::Crosshair)
+            .cursor(self.cursor(cx))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
                 let key = event.keystroke.key.clone();
                 cx.stop_propagation();
@@ -424,12 +456,15 @@ impl Render for AreaOverlayView {
                     this.with_app(cx, move |app, cx| {
                         app.ghostex_capture_area_moved(index, at, cx)
                     });
+                } else {
+                    this.hover(event.position, cx);
                 }
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                cx.listener(|this, event: &MouseUpEvent, _, cx| {
                     this.with_app(cx, |app, cx| app.ghostex_capture_area_up(cx));
+                    this.hover(event.position, cx);
                 }),
             );
         let Some(app) = self.app.upgrade() else {
@@ -508,12 +543,17 @@ impl Render for AreaOverlayView {
                             .text_color(rgb(0xe8e8e8))
                             .child(format!(
                                 "{} × {}",
-                                selection.width().round(),
-                                selection.height().round()
+                                crate::app::app_zoom::system_points(selection.width()).round(),
+                                crate::app::app_zoom::system_points(selection.height()).round()
                             )),
                     );
-                for handle in BOX_HANDLES {
+                for handle in CORNERS {
                     let spot = handle_point(&selection, handle);
+                    // Whole squares, also for a box that reaches the screen's edge.
+                    let spot = P::new(
+                        spot.x.min(f32::from(viewport.width) - 4.0).max(4.0),
+                        spot.y.min(f32::from(viewport.height) - 4.0).max(4.0),
+                    );
                     root = root.child(
                         div()
                             .absolute()

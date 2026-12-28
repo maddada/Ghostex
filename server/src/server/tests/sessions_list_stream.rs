@@ -1150,6 +1150,28 @@ async fn slim_and_filtered_http_snapshot_views_are_byte_identical_to_cloned_muta
     }
 }
 
+/// Asks for the list and waits for the answer to that very question, past any other frame
+/// (`cloudBoxesList`, a patch another test's overlay caused).
+async fn read_sessions_list(client: &mut WsClient, request_id: &str) -> Value {
+    client
+        .send(WsMessage::Text(
+            json!({ "type": "readSessionsList", "requestId": request_id })
+                .to_string()
+                .into(),
+        ))
+        .await
+        .expect("send readSessionsList");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while let Some(frame) =
+        next_json_frame(client, deadline.saturating_duration_since(Instant::now())).await
+    {
+        if frame["requestId"] == request_id {
+            return frame;
+        }
+    }
+    panic!("no answer to readSessionsList {request_id}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unrelated_wal_writes_and_chat_frames_do_not_trigger_rebuilds_or_loopback_http() {
     let _guard = super::presentation_overlay_test_lock().lock().await;
@@ -1184,14 +1206,20 @@ async fn unrelated_wal_writes_and_chat_frames_do_not_trigger_rebuilds_or_loopbac
         "initial sessionsListSummary must use 0 loopback HTTP requests"
     );
 
+    // Other tests change the overlays too. The answer to a read asked after `overlays_before` holds
+    // every change up to it, so nothing from before the quiet stretch is rebuilt during it.
+    let overlays_before = crate::presentation::PresentationSnapshotOverlays::read();
+    read_sessions_list(&mut client, "req-settled").await;
     let builds_before = full_snapshot_build_count_for_db(&db_path);
     let track = crate::presentation::presentation_db_write_track(&db_path);
     let pres_gen_before = track.presentation_write_gen();
     let global_cmd_gen_before = track.global_sidebar_commands_write_gen();
     let event_changes_before = state.event_hub.presentation_change_count();
-    let overlays_before = crate::presentation::PresentationSnapshotOverlays::read();
     let (pid, sid) = active_sessions[0].clone();
     let (_, sid2) = active_sessions[1].clone();
+    // Another database's revisions are not this list's either (the tests beside this one write theirs).
+    let other_temp = tempfile::tempdir().expect("tempdir");
+    let other = test_app_state(get_gxserver_paths(Some(other_temp.path().to_path_buf())));
 
     // Write unrelated tables + WAL checkpoint + sessionChatAppended broadcasts for 5.5s
     // (exceeding both MIN_PUSH_GAP_MS=2s and REBUILD_MS=5s on idle chats!).
@@ -1231,6 +1259,10 @@ async fn unrelated_wal_writes_and_chat_frames_do_not_trigger_rebuilds_or_loopbac
             .expect("write handover");
             let _ = db.execute_batch("PRAGMA wal_checkpoint(PASSIVE);");
         }
+        crate::presentation::increment_presentation_revision(
+            &open_gxserver_database(&other.paths).expect("other db"),
+        )
+        .expect("other revision");
         state.event_hub.broadcast(json!({
             "type": "sessionChatAppended",
             "protocolVersion": GXSERVER_PROTOCOL_VERSION,
@@ -1240,29 +1272,7 @@ async fn unrelated_wal_writes_and_chat_frames_do_not_trigger_rebuilds_or_loopbac
             "seq": seq,
         }));
         if seq == 5 {
-            client
-                .send(WsMessage::Text(
-                    json!({ "type": "readSessionsList", "requestId": "req-quiet" })
-                        .to_string()
-                        .into(),
-                ))
-                .await
-                .expect("send readSessionsList");
-            // Drain any intervening frames (e.g. `cloudBoxesList` or sibling-test overlay patch)
-            // until we receive the reply correlated to `req-quiet`.
-            let reply_deadline = Instant::now() + Duration::from_secs(5);
-            let mut reply = None;
-            while Instant::now() < reply_deadline {
-                let remaining = reply_deadline.saturating_duration_since(Instant::now());
-                let Some(frame) = next_json_frame(&mut client, remaining).await else {
-                    break;
-                };
-                if frame.get("requestId").and_then(Value::as_str) == Some("req-quiet") {
-                    reply = Some(frame);
-                    break;
-                }
-            }
-            let reply = reply.expect("must answer readSessionsList with requestId req-quiet");
+            let reply = read_sessions_list(&mut client, "req-quiet").await;
             if crate::presentation::PresentationSnapshotOverlays::read() == overlays_before {
                 assert_eq!(reply["type"], "sessionsListAlive");
             } else {

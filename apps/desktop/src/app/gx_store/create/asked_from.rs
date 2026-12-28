@@ -246,7 +246,8 @@ impl GhostexGpuiApp {
     fn users_stop(&self) -> Option<String> {
         #[cfg(not(ghostex_web))]
         if self.islands_on() {
-            return self.islands_navigation_stop().map(|stop| stop.key());
+            let stop = self.islands_navigation_stop().map(|stop| stop.key());
+            return stop.or_else(|| self.islands_empty_stop());
         }
         let model = self.gx_store.sidebar_list.model();
         sidebar_navigation_entry(model, self.gx_store.core.focus()).map(|stop| stop.key())

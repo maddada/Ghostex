@@ -283,6 +283,10 @@ pub(crate) struct GpuiNotificationFeedItem {
     pub(crate) created_at: String,
     pub(crate) created_at_epoch_secs: Option<i64>,
     pub(crate) read: bool,
+    /// An account runs low or is at its limit (gxserver's `limit`): the card is headed "Limit".
+    limit: bool,
+    /// It stops the user's work (gx-core `blocks_work`); see [`Self::waits`].
+    pub(crate) blocks: bool,
     /// Whether the bell panel has already shown this row (badge cleared), even while still unread.
     pub(crate) seen: bool,
     pub(crate) awaiting_approval: bool,
@@ -335,6 +339,8 @@ impl GpuiNotificationFeedItem {
                 .filter(|id| !id.is_empty())
                 .map(str::to_string),
             read: value.get("read")?.as_bool()?,
+            limit: value["limit"] == true,
+            blocks: ghostex_gx_core::blocks_work(value),
             seen: value
                 .get("seen")
                 .and_then(serde_json::Value::as_bool)
@@ -359,6 +365,22 @@ impl GpuiNotificationFeedItem {
         })
     }
 
+    /// The card's heading. A limit warning isn't a failure, though its kind on the wire is `failed`:
+    /// older apps drop a kind they don't know.
+    pub(crate) fn label(&self) -> &'static str {
+        if self.limit {
+            "Limit"
+        } else {
+            self.kind.label()
+        }
+    }
+
+    /// Whether the row is drawn as unread and counts in the bell's number. An unread row that
+    /// blocks nothing (a finished chat) looks read; the jump key still reaches it.
+    pub(crate) fn waits(&self) -> bool {
+        !self.read && self.blocks
+    }
+
     /// Unique across computers: a row id is unique only on the daemon that wrote it.
     pub(crate) fn key(&self) -> String {
         match self.machine.remote_id() {
@@ -376,7 +398,7 @@ pub(crate) struct GpuiNotificationFeedState {
     pub(crate) unread_count: usize,
     pub(crate) local_unread_count: usize,
     pub(crate) remote_unread_count: usize,
-    /// Unread rows not yet seen in the bell panel: drives the bell's badge count.
+    /// Unread rows that block something and weren't seen in the bell panel yet: drives the bell's badge count.
     pub(crate) unseen_count: usize,
     pub(crate) local_unseen_count: usize,
     pub(crate) remote_unseen_count: usize,
@@ -416,7 +438,7 @@ impl GpuiNotificationFeedState {
         let count_unseen = |local: bool| {
             self.items
                 .iter()
-                .filter(|item| item.machine.is_local() == local && !item.read && !item.seen)
+                .filter(|item| item.machine.is_local() == local && item.waits() && !item.seen)
                 .count()
         };
         self.local_unread_count = count_unread(true);
@@ -495,7 +517,12 @@ impl GpuiNotificationFeedState {
             .get("unseenCount")
             .and_then(serde_json::Value::as_u64)
             .map(|value| value as usize)
-            .unwrap_or_else(|| items.iter().filter(|item| !item.read && !item.seen).count());
+            .unwrap_or_else(|| {
+                items
+                    .iter()
+                    .filter(|item| item.waits() && !item.seen)
+                    .count()
+            });
         let local_unseen_count = message
             .get("localUnseenCount")
             .and_then(serde_json::Value::as_u64)
@@ -503,7 +530,7 @@ impl GpuiNotificationFeedState {
             .unwrap_or_else(|| {
                 items
                     .iter()
-                    .filter(|item| item.machine.is_local() && !item.read && !item.seen)
+                    .filter(|item| item.machine.is_local() && item.waits() && !item.seen)
                     .count()
             });
         let remote_unseen_count = message
@@ -513,7 +540,7 @@ impl GpuiNotificationFeedState {
             .unwrap_or_else(|| {
                 items
                     .iter()
-                    .filter(|item| !item.machine.is_local() && !item.read && !item.seen)
+                    .filter(|item| !item.machine.is_local() && item.waits() && !item.seen)
                     .count()
             });
         let next_unread_id = match message.get("nextUnreadId") {
@@ -929,7 +956,7 @@ impl GhostexGpuiApp {
             self.notification_feed_state
                 .items
                 .iter()
-                .filter(|item| !item.read && !item.seen)
+                .filter(|item| item.waits() && !item.seen)
         };
         let badge_color = if unseen().any(|item| item.awaiting_approval) {
             crate::app::native_sidebar::status::APPROVAL_COLOR

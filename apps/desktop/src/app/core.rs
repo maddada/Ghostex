@@ -417,10 +417,8 @@ pub struct GhostexGpuiApp {
     pub(crate) media_gen_takeover: Option<Entity<crate::app::native_media_gen::MediaGenPage>>,
     /// Where the rail's buttons were painted (app/sidebar_rail/).
     pub(crate) sidebar_rail: crate::app::sidebar_rail::SidebarRailState,
-    /// The picker's scroll position, so a long list is reachable in a short panel.
-    pub(crate) view_picker_scroll: ScrollHandle,
-    /// More views is open in `Open a view` (render/view_picker.rs).
-    pub(crate) view_picker_more_open: bool,
+    /// The cards of `Open a view` in the view panel (render/view_picker.rs).
+    pub(crate) view_picker_cards: std::rc::Rc<crate::app::render::view_picker::ViewPickerCards>,
     /// Where a tab being dragged along the view panel's strip would land, as an index into the
     /// drawn row.
     pub(crate) view_strip_drop_index: Option<usize>,

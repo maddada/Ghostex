@@ -857,6 +857,7 @@ impl GpuiVisualPageModalWindow {
                 close_on_page_escape(&surface, window, cx);
                 surface.update(cx, |surface, _| {
                     surface.show_when_placed();
+                    surface.keep_page_in_middle();
                     if !view_waits_for_load() {
                         surface.set_visible(true);
                     }

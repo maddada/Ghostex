@@ -1,5 +1,6 @@
 use super::drag::SidebarDropTarget;
 use super::drag_source::SidebarDragSource;
+use super::drop_lines::LineRow;
 use super::{
     appearance::SidebarAppearance,
     model::{NativeSidebarCollection, NativeSidebarSnapshot},
@@ -32,7 +33,6 @@ impl GhostexGpuiApp {
         let hover_id = id.clone();
         // Drawn on the collection's whole block: a row dropped after an open collection lands
         // after the projects inside it.
-        let drop_position = self.native_sidebar_project_drop_line("collection", &id);
         let drop_inside = self
             .native_sidebar
             .drop_command
@@ -100,7 +100,7 @@ impl GhostexGpuiApp {
         let menu_owner = owner.clone();
         v_flex().relative().when(self.native_sidebar.is_dragging("collection", &id), |row| row.opacity(0.28)).flex_shrink_0().ml(px(3.0 * scale)).mr(px(5.0 * scale)).mb(px(10.0 * scale)).pb(px(5.0 * scale)).pl(px((rail_width + 10.0) * scale))
             .child(div().absolute().left_0().top_0().bottom(px(5.0 * scale)).w(px(rail_width * scale)).bg(color.opacity(0.18)))
-            .when_some(drop_position, |column, position| column.child(super::drag::drop_line(position, scale)))
+            .when(cx.has_active_drag(), |column| column.child(self.native_sidebar.drop_lines.note(LineRow::Block("collection", id.clone()), scale, 0.0, 0.0)))
             .child(h_flex().id(format!("native-collection-{id}")).role(gpui::Role::TreeItem).aria_label(collection.title.clone()).aria_expanded(!collection.collapsed).relative().ml(px(-10.0 * scale)).mr(px(3.0 * scale)).h(px(30.0 * scale)).pl(px(8.0 * scale)).pr(px(8.0 * scale)).gap(px(5.0 * scale))
                 .on_prepaint(super::menus::record_menu_owner(&owner))
                 .bg(color.opacity(0.18))

@@ -343,9 +343,8 @@ pub(crate) struct NativeChatView {
     pub(super) disclosure_motion: std::cell::RefCell<super::disclosure_motion::DisclosureMotions>,
     /// True while a row of the subagent viewer's transcript renders, where a rewind would act on the wrong conversation.
     pub(super) in_subagent: bool,
-    /// True while a summary-mode turn's rows render: its work item cards are drawn under the whole
-    /// turn (work_cards/), not under the reply inside its fold.
-    pub(super) in_summary_turn: bool,
+    /// The Summary view's shut replies (reply_folds.rs).
+    pub(super) reply_folds: super::reply_folds::ReplyFoldView,
     pub(super) context_editor_window: super::context_editor::ContextEditorWindowState,
     pub(crate) maximized_window: Option<gpui::WindowHandle<gpui_component::Root>>,
     /// Whether this session's composer is maximized, which outlives the window while the pane is off screen.
@@ -527,6 +526,10 @@ pub(crate) struct NativeChatView {
     /// Top edge of any bar or card stacked above the chat box (`composer.rs`), so floating
     /// callouts anchored to the Boost pill sit above the stack and never overlap it.
     pub(super) composer_above_top: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
+    /// The error banners over the Inbox, and the cards between it and the chat box (low_pane.rs).
+    pub(super) error_run: super::low_pane::CardRun,
+    pub(super) card_run: super::low_pane::CardRun,
+    pub(super) stack_room: super::low_pane::StackRoom,
     /// The note and text boxes of the open question forms, by `<form id>:<question>`.
     pub(super) form_inputs: std::collections::HashMap<String, super::question_form::FormInput>,
     /// Transcript search (Cmd+F): the field, and the navigation it last scrolled to.
@@ -1060,7 +1063,7 @@ impl NativeChatView {
             transcript_focus_field_top: Default::default(),
             transcript_focus_field_stalled: Default::default(),
             in_subagent: false,
-            in_summary_turn: false,
+            reply_folds: Default::default(),
             maximized_window: None,
             maximized_wanted: false,
             maximized_opening: false,
@@ -1159,6 +1162,9 @@ impl NativeChatView {
             boost_filter_query: String::new(),
             boost_pill_bounds: Default::default(),
             composer_above_top: Default::default(),
+            error_run: Default::default(),
+            card_run: Default::default(),
+            stack_room: Default::default(),
             form_inputs: Default::default(),
             search_input: None,
             search_subscription: None,
@@ -2101,6 +2107,8 @@ impl NativeChatView {
             drop(drawn);
         } else {
             self.hold_read_quiet_lines(&drawn);
+            // Before the quiet lines, which mark rows for measuring: it reads where rows stand.
+            self.sync_reply_folds(&drawn, cx);
             self.remeasure_changed_quiet_rows(&drawn);
             drop_off_main_thread(drawn, cx);
         }
@@ -2908,7 +2916,6 @@ fn drain_card_disclosures(keys: &mut FoldKeys, card_prefix: &str) -> Vec<String>
 fn item_candidate_rows(item: &TranscriptItem) -> Vec<&Value> {
     match item {
         TranscriptItem::Message { message } => vec![message.as_ref()],
-        TranscriptItem::Summary { user, .. } => vec![user.as_ref()],
         TranscriptItem::Unknown(row) => vec![row],
         _ => Vec::new(),
     }

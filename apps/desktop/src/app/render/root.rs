@@ -250,6 +250,7 @@ impl Render for GhostexGpuiApp {
             self.native_docs_drop_unseen_notes_windows(cx);
         }
         self.main_window_display_id = window.display(cx).map(|display| display.id());
+        crate::app::app_zoom::set_display_scale(window);
         self.background_page_frame = Some((
             self.background_browser_page_bounds(window),
             window.scale_factor(),

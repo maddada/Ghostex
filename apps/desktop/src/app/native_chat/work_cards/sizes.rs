@@ -5,6 +5,8 @@ use super::*;
 /// A chip's glyph by what it says.
 /// The dock's cards stop growing here (unscaled) and scroll inside it.
 pub(super) const DOCK_MAX_HEIGHT: f32 = 360.0;
+/// The Inbox's bar, which stays in view in the lowest pane; open it has a hairline under it too.
+pub(in crate::app::native_chat) const DOCK_BAR_HEIGHT: f32 = 34.0;
 /// An opened row's (and an opened Work panel card's) space between its title with its work item
 /// line, its description and its answers: a question card's (question.rs `body` gap 12).
 pub(in crate::app::native_chat) const OPENED_ROW_GAP: f32 = 12.0;

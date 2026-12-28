@@ -84,6 +84,7 @@ mod diagnostics_remote_last_seen;
 mod diagnostics_runtime_facts;
 mod draft_arrivals;
 mod draft_send_move;
+mod drag_rest;
 mod effects;
 mod flow_keys;
 pub(crate) mod flow_lanes;
