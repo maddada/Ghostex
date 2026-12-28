@@ -33,3 +33,17 @@ jobs:
       - if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with: { name: w6-look, path: '${{ runner.temp }}/w6/out', retention-days: 3 }
+  update:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with: { submodules: false, persist-credentials: false }
+      - name: Fetch 14.3.0 and the run's app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: . tooling/w6-look/run.env; mkdir -p "$RUNNER_TEMP/w6/got" "$RUNNER_TEMP/w6/old"; gh release download v14.3.0 -R "$GITHUB_REPOSITORY" -p 'ghostex-14.3.0-arm64.dmg' -D "$RUNNER_TEMP/w6/old"; gh run download "$RUN" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/w6/got" -p 'release-macos-arm64' || echo 'no disk image in that run'
+      - run: /bin/bash tooling/w6-look/upd.sh
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with: { name: w6-update, path: '${{ runner.temp }}/w6/out', retention-days: 3 }

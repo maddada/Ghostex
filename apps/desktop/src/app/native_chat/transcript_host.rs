@@ -8,6 +8,7 @@ use gpui::{
 
 use super::appearance::ChatAppearance;
 use super::state::NativeChatView;
+use super::transcript_stage::StagePart;
 
 /// CDXC:SessionChat 2026-09-23 WHY:
 /// gpui renders a notified view whole, and a view's redraw dirties its ancestors, so the working strip's pulse, the compaction bar, the composer tween and every spinner in the chat chrome re-laid out the whole transcript per frame; that is what kept the indicators throttled to seven frames per second and made them step.
@@ -95,16 +96,6 @@ impl NativeChatView {
         )
     }
 
-    /// Bottom margin below `TranscriptHost` when overlaid: the composer's own height, so the last
-    /// row ends where the box's stack starts.
-    pub(super) fn transcript_overlay_margin_bottom(&self) -> f32 {
-        if self.composer_overlay_active {
-            self.composer_outer_height.get()
-        } else {
-            0.0
-        }
-    }
-
     /// The cached transcript view, created on the first draw, marked for drawing again when the
     /// chat was notified for this frame by something other than an indicator frame alone.
     pub(super) fn render_transcript_host(
@@ -112,7 +103,7 @@ impl NativeChatView {
         animation_only: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> StagePart {
         let chat = cx.weak_entity();
         let host = self
             .transcript_host
@@ -121,8 +112,10 @@ impl NativeChatView {
         if !animation_only && window.view_was_notified(cx.entity_id()) {
             window.render_view_this_frame(host.entity_id());
         }
-        gpui::AnyView::from(host)
-            .cached(gpui::StyleRefinement::default().flex_1().min_h_0().w_full())
-            .into_any_element()
+        Box::new(move || {
+            gpui::AnyView::from(host.clone())
+                .cached(gpui::StyleRefinement::default().flex_1().min_h_0().w_full())
+                .into_any_element()
+        })
     }
 }

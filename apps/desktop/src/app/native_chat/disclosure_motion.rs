@@ -232,6 +232,16 @@ impl DisclosureMotions {
         self.frame(key)
     }
 
+    /// What is drawn next is how the disclosures stand, not a change from how they were drawn
+    /// before: the chat was out of sight in between. A pause of following stays, for the next
+    /// frame ends it with nothing moving (disclosure_anchor.rs).
+    pub(super) fn forget_drawn(&mut self) {
+        self.live.clear();
+        self.observed.clear();
+        self.motions.clear();
+        self.awaiting = None;
+    }
+
     /// True while any disclosure still needs frames.
     ///
     /// CDXC:SessionChat 2026-11-19 WHY:

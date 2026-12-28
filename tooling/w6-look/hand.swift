@@ -25,6 +25,7 @@ case "place":
   AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
 case "move": post(.mouseMoved, CGPoint(x: n(3) - 6, y: n(4) - 4)); post(.mouseMoved, CGPoint(x: n(3), y: n(4)))
 case "click": let p = CGPoint(x: n(3), y: n(4)); post(.mouseMoved, p); post(.leftMouseDown, p); post(.leftMouseUp, p)
+case "press": let q = CGPoint(x: n(3), y: n(4)); post(.mouseMoved, q); usleep(60000); post(.leftMouseDown, q); usleep(UInt32(n(5)) * 1000); post(.leftMouseUp, q)
 case "key":
   var fl: CGEventFlags = []; for x in a.dropFirst(4) { fl.insert(x == "ctrl" ? .maskControl : x == "cmd" ? .maskCommand : .maskShift) }
   for down in [true, false] { let e = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(Int(a[3])!), keyDown: down); e?.flags = fl; e?.post(tap: .cghidEventTap); usleep(50000) }

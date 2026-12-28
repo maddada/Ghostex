@@ -35,6 +35,7 @@
 - **On a Mac, what you drag stays closer to the pointer.** It shows about a hundredth of a second sooner than before.
 - **Panes in Ghostex Flow make room at once.** Hold a pane at the top or the side of another one and the others move right away. Before, there was a short delay, longest at the right side.
 - **Coordinators compact at the size Settings shows.** They started at 175K although Compact chats above said 200K. Now they wait for that size, then compact at the next quiet moment. Reports from their threads still wait until it is done.
+- **No terminal windows flash up on Windows after a crash.** When Ghostex had closed unexpectedly, small black windows could appear for a moment the next time you opened it.
 
 ## 14.3.0 - 2026-12-27
 

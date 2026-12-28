@@ -1096,13 +1096,13 @@
     {
       "key": "chatQuietViewExpandLast",
       "title": "Expand the last turn in Quiet View",
-      "subtitle": "While the agent works, show the turn that is running open instead of as one line. It folds as soon as the agent stops.",
+      "subtitle": "While the agent works, show every step of the turn that is running instead of one line with its newest thought and the number of calls so far. It folds as soon as the agent stops.",
       "tab": "chatTranscript",
       "tabTitle": "Chat Transcript",
       "section": "chatTranscript",
       "sectionTitle": "Chat Transcript",
       "type": "boolean",
-      "default": true,
+      "default": false,
       "agentWritable": true
     },
     {

@@ -664,6 +664,11 @@ impl NativeChatView {
             && !key.modifiers.alt
             && !key.modifiers.platform
             && !key.modifiers.control;
+        if (primary || secondary) && this.shows_last_picture() {
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         // CDXC:SessionChat 2026-12-24 DECISION:
         // User (Q2568), on Esc with an approval card up while a sent message still waits: "Take the message back first". The next press answers the card. The repeats of a held Esc do nothing while a card is up: they would go on to the interrupt below, whose Escape in the agent's terminal denies the approval too.
         let card_up = this.snapshot["noticeVisible"] == true
