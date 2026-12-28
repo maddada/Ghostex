@@ -124,20 +124,15 @@ impl GhostexGpuiApp {
         // tabs: a new one comes where the picker was.
         let asked = self.gx_store_asked_from();
         let stage = self.islands_stage(cx);
+        stage.update(cx, |stage, cx| stage.as_wide_as(id, None, cx));
         let waits = match mode {
             TitlebarMode::Agents => {
                 self.island_waits_for_pick(id, false, Self::gx_store_start_flow_chat, cx)
             }
             TitlebarMode::Browser => {
                 let project = self.view_project_id().map(str::to_string);
-                // Among other tabs the page is one of them too.
-                let lanes = &stage.read(cx).scene.lanes;
-                let tile = lanes.place(id).and_then(|place| lanes.tile(place.tile));
-                let near = match tile.is_some_and(|tile| tile.tabs.len() > 1) {
-                    true => Near::Tab(id),
-                    false => Near::Island(None),
-                };
-                self.islands_new_page_near(project, near, cx);
+                // The picker's own tab goes below, and the pane stays.
+                self.islands_new_page_near(project, Near::Tab(id), cx);
                 false
             }
             TitlebarMode::Terminal => {

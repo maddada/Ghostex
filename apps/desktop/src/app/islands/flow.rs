@@ -203,6 +203,26 @@ impl GhostexGpuiApp {
         contents.ids().into_iter().filter_map(|id| contents.key(id))
     }
 
+    /// Whether `draft` is a pane of the project in view, on screen or not, a tab behind another there,
+    /// or in a popup. The pane that waits for it counts too, and so does every project while the
+    /// overview shows them all.
+    pub(crate) fn islands_show_draft(&self, draft: &SessionKey, cx: &App) -> bool {
+        let pane = self.island_waiting_for(draft);
+        let Some(pane) = pane.or_else(|| self.islands.contents.id_of(draft)) else {
+            return false;
+        };
+        if self.is_popped_out(pane) {
+            return true;
+        }
+        let Some(stage) = &self.islands.stage else {
+            return false;
+        };
+        let scene = &stage.read(cx).scene;
+        let in_view = scene.lanes.current().map(|lane| lane.id);
+        let of = scene.lanes.place(pane).map(|place| place.lane);
+        of.is_some() && (of == in_view || scene.in_overview())
+    }
+
     /// Goes to the strip of the project `group` is in the sidebar, as it was left. Returns whether
     /// there was anything to do: something of it is open, and another strip is in view.
     ///

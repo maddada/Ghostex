@@ -23,7 +23,7 @@ pub use input::*;
 use overview::LaneMap;
 
 use crate::geom::*;
-use crate::layout::{LaneLayout, lane_layout};
+use crate::layout::{LaneLayout, lane_layout, weight, weight_of};
 use crate::metrics::*;
 use crate::model::*;
 use crate::spring::{FADE, GEOM, GLIDE, MAKE_ROOM, Pace, Params, Spring, TRAVEL};
