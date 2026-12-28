@@ -70,6 +70,8 @@ struct FolderIndex {
     newest_by_login: HashMap<String, [Option<WindowReading>; 2]>,
     /// The readings per login handed to the accounts (`hand_over`).
     handed: HashMap<String, [Option<WindowReading>; 2]>,
+    /// The files that were there at the start have been handed over.
+    looked: bool,
 }
 
 /// A login's readings that moved since they were last handed to the accounts. An account on a
@@ -295,9 +297,10 @@ fn take_news(index: &mut FolderIndex) -> Vec<News> {
             login: login.clone(),
             windows: *windows,
             read_at: read_at.unwrap_or_else(SystemTime::now),
-            leftover: handed.is_none(),
+            leftover: !index.looked,
         });
     }
+    index.looked = true;
     for news in &all {
         index.handed.insert(news.login.clone(), news.windows);
     }
