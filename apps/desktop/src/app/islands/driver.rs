@@ -75,6 +75,9 @@ impl IslandsStage {
             .refresh_interval(cx)
             .map_or(1.0 / 120.0, |refresh| refresh.as_secs_f64());
         self.driver.advance(refresh);
+        if self.scene.dragging() {
+            self.note_tab_spots();
+        }
         self.driver.moving = self.scene.tick(self.driver.clock);
         if self.driver.moving {
             self.wake(window, cx);

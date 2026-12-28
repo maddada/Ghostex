@@ -360,7 +360,7 @@
  "Add a link": "Link hinzufügen",
  "Add a project": "Projekt hinzufügen",
  "Add a screenshot of your window if you like, then press Create.": "Fügen Sie auf Wunsch einen Screenshot Ihres Fensters hinzu und drücken Sie dann Erstellen.",
- "Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy or waiting session, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it.": "Fügt am Anfang der Spaces-Leiste einen Stern-Tab hinzu, der alle Projekte zusammenführt, an denen Sie gerade arbeiten, über alle Spaces hinweg (jedes Projekt mit einer beschäftigten oder wartenden Sitzung oder in den letzten 8 Stunden verwendet), damit Sie zwischen ihnen wechseln können, ohne den Space zu wechseln. Rechtsklick auf den Stern blendet ihn aus.",
+ "Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy session, one that started waiting for you in the last 24 hours, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it.": "Fügt am Anfang der Spaces-Leiste einen Stern-Tab hinzu, der alle Projekte zusammenführt, an denen Sie gerade arbeiten, über alle Spaces hinweg (jedes Projekt mit einer beschäftigten Sitzung, mit einer, die seit weniger als 24 Stunden auf Sie wartet, oder in den letzten 8 Stunden verwendet), damit Sie zwischen ihnen wechseln können, ohne den Space zu wechseln. Rechtsklick auf den Stern blendet ihn aus.",
  "Add a step": "Schritt hinzufügen",
  "Add a terminal or browser action that should be available in every project.": "Eine Terminal- oder Browser-Aktion hinzufügen, die in jedem Projekt verfügbar sein soll.",
  "Add a terminal or browser action.": "Eine Terminal- oder Browser-Aktion hinzufügen.",
@@ -10198,5 +10198,8 @@
  "Minimize window": "Fenster minimieren",
  "Restore window": "Fenster wiederherstellen",
  "With a pane in view, the X in the window's corner asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.": "Ist ein Bereich zu sehen, fragt das X in der Fensterecke, ob Sie das Fenster oder nur den Bereich meinen. Alt+F4 und die Taskleiste schließen das Fenster sofort.",
- "Your chats keep running, and the panes are back when you open Ghostex again.": "Ihre Chats laufen weiter, und die Bereiche sind wieder da, wenn Sie Ghostex das nächste Mal öffnen."
+ "Your chats keep running, and the panes are back when you open Ghostex again.": "Ihre Chats laufen weiter, und die Bereiche sind wieder da, wenn Sie Ghostex das nächste Mal öffnen.",
+ "Pop-ups": "Pop-ups",
+ "Pop-ups stay for": "Pop-ups bleiben für",
+ "How many seconds a pop-up message stays before it goes away, from 1 to 60. It stays longer while you point at it. Pop-ups with Undo keep their own time.": "Wie viele Sekunden eine Pop-up-Meldung bleibt, bevor sie verschwindet, von 1 bis 60. Sie bleibt länger, solange Sie darauf zeigen. Pop-ups mit Rückgängig behalten ihre eigene Zeit."
 }

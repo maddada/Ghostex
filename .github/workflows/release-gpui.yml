@@ -175,7 +175,9 @@ permissions:
 
 concurrency:
   # A build-only run must never queue behind, or cancel the pending slot of, a real release of the same version.
-  group: ghostex-gpui-release-${{ inputs.version }}${{ inputs.build_only && '-build-only' || '' }}
+  # It publishes nothing, so each has a group of its own: 15.0.0's Mac run would have waited an hour for the
+  # Windows and Linux one.
+  group: ghostex-gpui-release-${{ inputs.version }}${{ inputs.build_only && format('-build-only-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 
 jobs:

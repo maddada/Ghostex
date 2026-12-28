@@ -1103,10 +1103,6 @@ fn build_session(
         "tagPresentation".to_string(),
         tag_presentation(row.tag_presentation.as_ref()),
     );
-    details.insert(
-        "queuedPromptFailedCount".to_string(),
-        Value::from(row.queued_prompt_failed_count.unwrap_or(0)),
-    );
     insert_optional(&mut details, "timerLabel", timer_label);
     insert_optional(
         &mut details,

@@ -18,6 +18,8 @@ use super::{
     history_parser::{Entry, Parser, Source},
     model::Provider,
 };
+use crate::session_chat::read_transcript_file_version;
+use crate::transcript_incremental::{adaptive_buf_reader_capacity, TranscriptSeam};
 
 /// One transcript's records as read so far; a later read goes on from `offset`. Shared with the
 /// Usage window's scan (usage_summary.rs), which keeps its own copies over a longer window.
@@ -25,7 +27,9 @@ use super::{
 pub(super) struct CachedFile {
     pub modified: Option<SystemTime>,
     pub size: u64,
+    identity: String,
     offset: u64,
+    seam: TranscriptSeam,
     parser: Parser,
     pub entries: HashMap<String, Entry>,
     pub partial: bool,
@@ -76,20 +80,27 @@ impl HistoryRuntime {
             let mut files = std::mem::take(&mut scan.files);
             let mut merged = std::mem::take(&mut scan.merged);
             let runtime = Arc::clone(self);
-            std::thread::spawn(move || {
-                for provider in [Provider::Claude, Provider::Codex] {
-                    let result = collect(provider, &scope, &mut files, &mut merged);
-                    let mut snapshot = runtime.snapshot.write().unwrap_or_else(|e| e.into_inner());
-                    if !snapshot.is_object() {
-                        *snapshot = json!({});
+            if std::thread::Builder::new()
+                .name("gx-usage-history".to_string())
+                .spawn(move || {
+                    for provider in [Provider::Claude, Provider::Codex] {
+                        let result = collect(provider, &scope, &mut files, &mut merged);
+                        let mut snapshot =
+                            runtime.snapshot.write().unwrap_or_else(|e| e.into_inner());
+                        if !snapshot.is_object() {
+                            *snapshot = json!({});
+                        }
+                        snapshot[provider.id()] = result;
                     }
-                    snapshot[provider.id()] = result;
-                }
-                let mut scan = runtime.scan.lock().unwrap_or_else(|e| e.into_inner());
-                scan.files = files;
-                scan.merged = merged;
+                    let mut scan = runtime.scan.lock().unwrap_or_else(|e| e.into_inner());
+                    scan.files = files;
+                    scan.merged = merged;
+                    scan.running = false;
+                })
+                .is_err()
+            {
                 scan.running = false;
-            });
+            }
         }
         self.snapshot
             .read()
@@ -258,10 +269,6 @@ fn collect(
     for (path, metadata) in files {
         let cached = cache.entry((provider, path.clone())).or_default();
         if cached.size != metadata.len() || cached.modified != metadata.modified().ok() {
-            // Append-only logs retain their parser's cumulative baseline. Rewrites restart it.
-            if metadata.len() <= cached.size {
-                *cached = CachedFile::default();
-            }
             if update_file(provider.into(), &path, metadata.len(), cached).is_err() {
                 partial = true;
             } else {
@@ -316,9 +323,28 @@ pub(super) fn update_file(
     size: u64,
     cache: &mut CachedFile,
 ) -> io::Result<()> {
+    let version = read_transcript_file_version(path)?;
     let mut file = File::open(path)?;
+    // Append-only logs retain their parser's cumulative baseline across appends and same-size
+    // mtime bumps when the file identity and head+tail seam still hold; shrinks, swaps, and
+    // in-place rewrites restart cleanly from byte 0.
+    if cache.offset > 0
+        && (cache.identity != version.identity
+            || size < cache.offset
+            || !cache.seam.matches(&file, cache.offset))
+    {
+        *cache = CachedFile::default();
+    }
+    cache.identity = version.identity;
+    let remaining = size.saturating_sub(cache.offset);
+    if remaining == 0 {
+        return Ok(());
+    }
     file.seek(SeekFrom::Start(cache.offset))?;
-    let mut reader = BufReader::new(std::io::Read::take(file, size.saturating_sub(cache.offset)));
+    let mut reader = BufReader::with_capacity(
+        adaptive_buf_reader_capacity(remaining),
+        std::io::Read::take(&mut file, remaining),
+    );
     let mut line = Vec::new();
     let file_key = path.to_string_lossy();
     let mut consumed = 0u64;
@@ -355,6 +381,79 @@ pub(super) fn update_file(
             oversized = false;
         }
     }
+    cache.seam = TranscriptSeam::capture(&file, cache.offset)?;
     // An unterminated final record may still be getting written. Retry it on the next append.
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn claude_usage_line(id: &str, input_tokens: u64) -> String {
+        format!(
+            "{{\"type\":\"assistant\",\"timestamp\":\"2026-12-28T10:00:00.000Z\",\"message\":{{\"id\":\"{id}\",\"model\":\"claude-opus-4-6\",\"usage\":{{\"input_tokens\":{input_tokens},\"output_tokens\":10}}}}}}\n"
+        )
+    }
+
+    #[test]
+    fn update_file_keeps_offset_on_mtime_bump_and_resets_on_rewrite_swap_and_shrink() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("usage.jsonl");
+        let line1 = claude_usage_line("msg_1111", 100);
+        std::fs::write(&path, &line1).unwrap();
+
+        let mut cached = CachedFile::default();
+        update_file(Source::Claude, &path, line1.len() as u64, &mut cached).unwrap();
+        assert_eq!(cached.offset, line1.len() as u64);
+        assert_eq!(cached.entries.len(), 1);
+        let first_offset = cached.offset;
+
+        // Same-size mtime bump with identical bytes keeps offset without restarting.
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_798_405_000))
+            .unwrap();
+        update_file(Source::Claude, &path, line1.len() as u64, &mut cached).unwrap();
+        assert_eq!(cached.offset, first_offset);
+        assert_eq!(cached.entries.len(), 1);
+
+        // Append adds the second entry incrementally.
+        let line2 = claude_usage_line("msg_2222", 200);
+        {
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap();
+            f.write_all(line2.as_bytes()).unwrap();
+        }
+        let grown_len = (line1.len() + line2.len()) as u64;
+        update_file(Source::Claude, &path, grown_len, &mut cached).unwrap();
+        assert_eq!(cached.offset, grown_len);
+        assert_eq!(cached.entries.len(), 2);
+
+        // Rewind (shrink) resets and drops msg_2222.
+        std::fs::write(&path, &line1).unwrap();
+        update_file(Source::Claude, &path, line1.len() as u64, &mut cached).unwrap();
+        assert_eq!(cached.entries.len(), 1);
+        assert!(cached.entries.values().all(|e| e.tokens == 110));
+
+        // Same-size in-place rewrite caught by seam check.
+        let rewritten = claude_usage_line("msg_3333", 500);
+        assert_eq!(rewritten.len(), line1.len());
+        std::fs::write(&path, &rewritten).unwrap();
+        update_file(Source::Claude, &path, rewritten.len() as u64, &mut cached).unwrap();
+        assert_eq!(cached.entries.len(), 1);
+        assert!(cached.entries.values().all(|e| e.tokens == 510));
+
+        // Atomic rename (inode swap) with identical size resets cleanly.
+        let swapped = claude_usage_line("msg_4444", 700);
+        assert_eq!(swapped.len(), rewritten.len());
+        let tmp = dir.path().join("usage-swap.tmp");
+        std::fs::write(&tmp, &swapped).unwrap();
+        std::fs::rename(&tmp, &path).unwrap();
+        update_file(Source::Claude, &path, swapped.len() as u64, &mut cached).unwrap();
+        assert_eq!(cached.entries.len(), 1);
+        assert!(cached.entries.values().all(|e| e.tokens == 710));
+    }
 }

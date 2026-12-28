@@ -413,6 +413,15 @@ fn rows_end(file: &File, from: u64, len: u64) -> std::io::Result<u64> {
 ///
 /// CDXC:SessionLinks 2026-12-27 WHY:
 /// A rewind leaves no trace of its own: the next prompt hangs off an older row (session_chat_branch.rs). The rows it took back are left out of a full read only, and their links would stay suggested for good now that a start no longer reads everything again.
+///
+/// CDXC:SessionLinks 2026-12-28 WHY:
+/// Non-decoded trailing metadata rows (`system`/`turn_duration`, `progress`, non-hook `attachment`)
+/// carry their own `uuid` hanging off the preceding assistant row, while the next turn's `user`
+/// prompt hangs off that assistant row. Clearing `last_rows` on `turn_duration` made every normal
+/// Claude turn look like a rewind and triggered a 20,000-row full re-scan (W130, Refs #2587). Keep
+/// the decoded anchor alongside trailing non-decoded rows that hang off `last_rows` (up to 16);
+/// any decoded message (prompt, answer, or compaction) clears `last_rows` so true rewinds are
+/// always caught.
 fn follow_rows(
     file: &File,
     agent: SessionChatTranscriptAgent,
@@ -420,6 +429,7 @@ fn follow_rows(
     to: u64,
     before: Option<Vec<String>>,
 ) -> Option<Vec<String>> {
+    const MAX_LAST_ROWS: usize = 16;
     let looks_for_rewinds = before.is_some();
     let mut last_rows = before.unwrap_or_default();
     let Some(lineage_of) = session_chat_lineage_extractor(agent) else {
@@ -441,16 +451,25 @@ fn follow_rows(
             .parent_id
             .as_ref()
             .is_some_and(|parent| last_rows.contains(parent));
+        let decoded = decode(&line, "");
         let takes_back = row.leaf_marker.is_some()
-            || (!hangs_on_last && transcript_message_is_branch_prompt(decode(&line, "").as_ref()));
+            || (!hangs_on_last && transcript_message_is_branch_prompt(decoded.as_ref()));
         if takes_back && looks_for_rewinds {
             return None;
         }
-        if !(row.start_hook && hangs_on_last) {
+        let preserves_tip = (row.start_hook || (!row.answer && decoded.is_none())) && hangs_on_last;
+        if !preserves_tip {
             last_rows.clear();
         }
         // The prompt under a hook row that hangs elsewhere hangs elsewhere too.
-        if row.leaf_marker.is_none() && (!row.start_hook || hangs_on_last) {
+        if row.leaf_marker.is_none()
+            && (!row.start_hook || hangs_on_last)
+            && !last_rows.contains(&row.id)
+        {
+            if last_rows.len() >= MAX_LAST_ROWS {
+                // Keep index 0 (the decoded anchor) and drop the oldest trailing metadata id.
+                last_rows.remove(1);
+            }
             last_rows.push(row.id);
         }
     }
@@ -474,8 +493,7 @@ pub(crate) fn scan_transcript(
     let _reading = READING
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let file = File::open(path).ok()?;
-    let metadata = file.metadata().ok()?;
+    let metadata = std::fs::metadata(path).ok()?;
     let (len, modified) = (metadata.len(), metadata.modified().ok());
     let lasting = only_adds(agent);
     // A rewind takes rows back, and refuting one brings them back: both read it all again.
@@ -489,6 +507,7 @@ pub(crate) fn scan_transcript(
         .as_ref()
         .is_some_and(|scan| scan.len == len && scan.modified == modified);
     if !unchanged {
+        let file = File::open(path).ok()?;
         known = known.filter(|scan| {
             scan.read_to <= len && (!lasting || seam(&file, scan.read_to) == scan.place.seam)
         });
@@ -930,6 +949,124 @@ mod tests {
         }
         assert!(
             keys(&first).len() < keys(&scan_transcript(agent, &path, "P1", "S1").unwrap()).len()
+        );
+    }
+
+    #[test]
+    fn turn_duration_keeps_incremental_scan_while_real_rewind_still_rescans() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("turn-duration.jsonl");
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        let agent = crate::session_chat::SessionChatTranscriptAgent::Claude;
+        let own = vec!["maddada/ghostex".to_string()];
+        let keys = |links: &TranscriptLinks| {
+            let mut out: Vec<String> = links
+                .suggestions(&own, &[], false)
+                .iter()
+                .map(SessionLinkRef::key)
+                .collect();
+            out.sort();
+            out
+        };
+
+        // Turn 1 ends with a `system` `turn_duration` row hanging off `a1`.
+        let turn1 = format!(
+            "{}\n{}\n{}\n",
+            claude_row(
+                "user",
+                Value::String("check https://github.com/maddada/ghostex/issues/10".to_string()),
+                serde_json::json!({ "uuid": "u1", "parentUuid": null }),
+            ),
+            claude_row(
+                "assistant",
+                serde_json::json!([{ "type": "text", "text": "Done." }]),
+                serde_json::json!({ "uuid": "a1", "parentUuid": "u1" }),
+            ),
+            serde_json::json!({
+                "type": "system",
+                "subtype": "turn_duration",
+                "uuid": "td1",
+                "parentUuid": "a1",
+                "timestamp": "2026-10-27T10:00:05.000Z",
+                "durationMs": 500
+            }),
+        );
+        std::fs::write(&path, &turn1).unwrap();
+        let mut full_reads = 1usize;
+        let links1 = super::scan_transcript(&db, agent, &path, "P1", "S1", &mut full_reads)
+            .expect("initial scan");
+        assert_eq!(full_reads, 0);
+        assert_eq!(keys(&links1), vec!["issue:maddada/ghostex#10"]);
+
+        // Turn 2's user prompt hangs off `a1` (past `td1`): must NOT trigger a full re-scan,
+        // proven by passing `full_reads = 0`!
+        let turn2 = format!(
+            "{}\n{}\n{}\n",
+            claude_row(
+                "user",
+                Value::String("also https://github.com/maddada/ghostex/issues/20".to_string()),
+                serde_json::json!({ "uuid": "u2", "parentUuid": "a1" }),
+            ),
+            claude_row(
+                "assistant",
+                serde_json::json!([{ "type": "text", "text": "On it." }]),
+                serde_json::json!({ "uuid": "a2", "parentUuid": "u2" }),
+            ),
+            serde_json::json!({
+                "type": "system",
+                "subtype": "turn_duration",
+                "uuid": "td2",
+                "parentUuid": "a2",
+                "timestamp": "2026-10-27T10:01:05.000Z",
+                "durationMs": 600
+            }),
+        );
+        {
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap();
+            f.write_all(turn2.as_bytes()).unwrap();
+        }
+        let mut zero_budget = 0usize;
+        let links2 = super::scan_transcript(&db, agent, &path, "P1", "S1", &mut zero_budget)
+            .expect("turn_duration must not force a full rescan");
+        assert_eq!(
+            keys(&links2),
+            vec!["issue:maddada/ghostex#10", "issue:maddada/ghostex#20"]
+        );
+
+        // Real rewind: a new prompt hangs off `a1` AFTER decoded `u2`/`a2` were written.
+        // With `full_reads = 0` it must decline (`None`), and with `full_reads = 1` it rescans
+        // and drops retracted #20 while keeping #10 and adding #30.
+        let rewound = format!(
+            "{}\n",
+            claude_row(
+                "user",
+                Value::String("rewind to https://github.com/maddada/ghostex/issues/30".to_string()),
+                serde_json::json!({ "uuid": "u2-rewound", "parentUuid": "a1" }),
+            ),
+        );
+        {
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap();
+            f.write_all(rewound.as_bytes()).unwrap();
+        }
+        let mut zero_budget = 0usize;
+        assert!(
+            super::scan_transcript(&db, agent, &path, "P1", "S1", &mut zero_budget).is_none(),
+            "real rewind must trigger a full rescan"
+        );
+        let mut one_budget = 1usize;
+        let links3 = super::scan_transcript(&db, agent, &path, "P1", "S1", &mut one_budget)
+            .expect("full rescan after rewind");
+        assert_eq!(one_budget, 0);
+        assert_eq!(
+            keys(&links3),
+            vec!["issue:maddada/ghostex#10", "issue:maddada/ghostex#30"]
         );
     }
 }

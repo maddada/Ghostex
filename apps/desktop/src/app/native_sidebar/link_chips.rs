@@ -65,17 +65,15 @@ fn link_chip_width(text_system: &WindowTextSystem, link: &SessionLink, text_size
         }
 }
 
-/// How wide `session_links_overflow_pill` draws for `hidden`, unscaled: its padding and border,
-/// "+N", and the failing dot.
-fn overflow_pill_width(
+/// How wide `session_links_more` draws for `hidden`, unscaled: "+N" and the failing
+/// dot.
+fn more_links_width(
     text_system: &WindowTextSystem,
     hidden: usize,
     failing: bool,
     text_size: f32,
 ) -> f32 {
-    2.0 * 6.0
-        + 2.0
-        + ui_text_width(text_system, &format!("+{hidden}"), text_size)
+    ui_text_width(text_system, &format!("+{hidden}"), text_size)
         + if failing { 4.0 + 5.0 } else { 0.0 }
 }
 
@@ -190,13 +188,13 @@ fn session_links_badge_body(
     label: &str,
     more: usize,
     color: Hsla,
-    dashed: bool,
+    suggested: bool,
     watched: bool,
     scale: f32,
 ) -> gpui::Div {
     let label = crate::app::screenshot_mode::masked_string(label);
     let text = if more > 0 { format!("{label}+") } else { label };
-    if !dashed {
+    if !suggested {
         return div()
             .flex()
             .flex_shrink_0()
@@ -222,27 +220,21 @@ fn session_links_badge_body(
         .items_center()
         .gap(px(3.0 * scale))
         .h(px(16.0 * scale))
-        .px(px(5.0 * scale))
-        .rounded_full()
-        .border_1()
-        .border_dashed()
-        .border_color(color.opacity(0.45))
         .text_size(px(11.0 * scale))
         .text_color(color)
         .child(titlebar_svg_icon("titlebar/link.svg", 10.0 * scale, color))
         .child(text)
 }
 
-/// The "+N" pill: the links that did not fit, with a red dot when one of them has failing checks.
+/// The "+N" after a row's links: the links that did not fit, with a red dot when one of them has failing checks.
 ///
 /// CDXC:SessionLinks 2026-10-24 SEE-ALSO: the user's "dot-only" answer (server/src/server/session_links_sync.rs); this dot is how a failing PR behind "+N" still shows.
-pub(crate) fn session_links_overflow_pill(
+pub(crate) fn session_links_more(
     hidden: usize,
     failing: bool,
     scale: f32,
     text_size: f32,
     foreground: Hsla,
-    border: Hsla,
 ) -> gpui::Div {
     div()
         .flex()
@@ -250,10 +242,6 @@ pub(crate) fn session_links_overflow_pill(
         .items_center()
         .gap(px(4.0 * scale))
         .h(px(15.0 * scale))
-        .px(px(6.0 * scale))
-        .rounded_full()
-        .border_1()
-        .border_color(border)
         .text_size(px(text_size * scale))
         .text_color(foreground)
         .whitespace_nowrap()
@@ -406,7 +394,7 @@ impl GhostexGpuiApp {
 
     /// The badge a row's title shows with the Badge option: the pinned (or only, or most pressing)
     /// link's ID and "+N" for the others, coloured by the most pressing link, or a session's quiet
-    /// suggestions badge (muted and dashed). Hidden while the row is hovered, like the row's other
+    /// suggestions badge (muted, with the link icon). Hidden while the row is hovered, like the row's other
     /// badges.
     ///
     /// CDXC:SessionLinks 2026-10-27 DECISION:
@@ -520,7 +508,7 @@ impl GhostexGpuiApp {
             10.0,
             |hidden| {
                 let shown = (items.len() + never_shown).saturating_sub(hidden);
-                overflow_pill_width(&text_system, hidden, failing_beyond(shown), 11.0)
+                more_links_width(&text_system, hidden, failing_beyond(shown), 11.0)
             },
         );
         let hidden = items.len() + never_shown - shown;
@@ -574,31 +562,24 @@ impl GhostexGpuiApp {
                 link.checks.as_deref() == Some("failing")
                     && !items.iter().take(shown).any(|shown| shown.key == link.key)
             });
-            session_links_overflow_pill(
-                hidden,
-                failing,
-                scale,
-                11.0,
-                appearance.foreground,
-                appearance.muted.opacity(0.45),
-            )
-            .id(format!("native-session-links-more-{session_id}"))
-            .role(gpui::Role::Button)
-            .aria_label(ghostex_gx_protocol::plural(
-                hidden,
-                "more link",
-                "more links",
-            ))
-            .when(key.is_some(), |pill| {
-                let session_id = session_id.clone();
-                pill.cursor_pointer()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        cx.stop_propagation();
-                        app.open_session_links_card(session_id.clone(), cx);
-                    }))
-            })
-            .into_any_element()
+            session_links_more(hidden, failing, scale, 11.0, appearance.muted)
+                .id(format!("native-session-links-more-{session_id}"))
+                .role(gpui::Role::Button)
+                .aria_label(ghostex_gx_protocol::plural(
+                    hidden,
+                    "more link",
+                    "more links",
+                ))
+                .when(key.is_some(), |pill| {
+                    let session_id = session_id.clone();
+                    pill.cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            cx.stop_propagation();
+                            app.open_session_links_card(session_id.clone(), cx);
+                        }))
+                })
+                .into_any_element()
         });
         Some(
             h_flex()

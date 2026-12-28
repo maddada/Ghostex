@@ -360,6 +360,15 @@ impl IslandsStage {
     ) {
         match what {
             DragSource::Tab(tile, tab) => {
+                // A tab on its own stands where a title would, and does what that does.
+                let tiles = &self.scene.lanes;
+                let alone = tiles.tile(tile).is_some_and(|tile| tile.tabs.len() == 1);
+                if alone && event.click_count == 2 {
+                    if !self.click_closed {
+                        self.act(Action::ToggleFill, cx);
+                    }
+                    return;
+                }
                 self.act(Action::SelectTab(tile, tab), cx);
             }
             DragSource::Tile(_) if event.click_count == 2 => {
@@ -435,7 +444,10 @@ impl IslandsStage {
 
     fn drag_to(&mut self, at: Point, window: &mut Window, cx: &mut Context<Self>) {
         match self.held.as_ref().map(|hold| hold.what) {
-            Some(Held::Island | Held::Zoomed(_)) => self.scene.drag_move(at),
+            Some(Held::Island | Held::Zoomed(_)) => {
+                self.note_tab_spots();
+                self.scene.drag_move(at);
+            }
             Some(Held::Gap(_)) => self.scene.resize_move(at),
             None => return,
         }
@@ -465,7 +477,10 @@ impl IslandsStage {
                 self.scene.resize_end();
                 true
             }
-            (Some(Held::Island), Some(at)) => self.scene.drag_end(at),
+            (Some(Held::Island), Some(at)) => {
+                self.note_tab_spots();
+                self.scene.drag_end(at)
+            }
             (Some(Held::Zoomed(island)), Some(at)) => {
                 if !self.scene.drag_end(at) {
                     self.scene.press_island(island);

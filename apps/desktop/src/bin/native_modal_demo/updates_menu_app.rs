@@ -830,7 +830,9 @@ pub(crate) mod render {
 }
 
 pub(crate) mod window {
-    pub(crate) use crate::{menu_press, native_modal_kit, popup_dismissal, space_editor_modal};
+    pub(crate) use crate::{
+        menu_press, native_modal_kit, popup_dismissal, settings_modal, space_editor_modal,
+    };
 
     /// app/window/window_name.rs: a preview's window keeps the title it opened with.
     pub(crate) mod window_name {
