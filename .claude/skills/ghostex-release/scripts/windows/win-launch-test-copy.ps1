@@ -17,8 +17,15 @@
 param([Parameter(Mandatory)][string]$Root, [string]$From = "$env:LOCALAPPDATA\Ghostex\current", [switch]$Fresh)
 $ErrorActionPreference = 'Stop'
 if ($Fresh -or -not (Test-Path "$Root\current\Ghostex.exe")) {
-  robocopy $From "$Root\current" /MIR /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
-  if ($LASTEXITCODE -ge 8) { throw "copy failed ($LASTEXITCODE)" }
+  # Reading a large file from a shared folder sometimes fails once and works a moment later.
+  # Each pass only copies what is still missing.
+  foreach ($pass in 1..4) {
+    $said = robocopy $From "$Root\current" /MIR /NFL /NDL /NJH /NJS /NP /R:3 /W:2
+    $code = $LASTEXITCODE
+    if ($code -lt 8) { break }
+    Start-Sleep -Seconds 3
+  }
+  if ($code -ge 8) { throw "copy failed ($code): $(($said | Where-Object { $_.Trim() } | Select-Object -Last 3) -join ' ')" }
 }
 New-Item -ItemType File -Force "$Root\.portable" | Out-Null
 New-Item -ItemType Directory -Force "$Root\home\.codex", "$Root\unixhome", "$Root\home\owner-keys" | Out-Null
