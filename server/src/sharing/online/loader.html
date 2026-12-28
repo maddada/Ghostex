@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>Live page</title>
+<style>html{color-scheme:dark light}body{margin:0;font:15px/1.5 system-ui,sans-serif;background:Canvas;color:CanvasText}iframe{position:fixed;inset:0;width:100%;height:100%;border:0}main{max-width:26rem;margin:22vh auto 0;padding:0 20px;text-align:center}input,button{font:inherit;padding:8px 12px;border-radius:8px;border:1px solid GrayText;margin:4px}</style></head>
+<body><main id="m" role="status">Opening the page…</main><script>
+/* Opens a page Ghostex locked and put here (server/src/sharing/online/lock.rs). The key is in the link after the #, which never leaves this browser. The page itself runs in a frame without this site's origin, so its scripts can neither read the key nor what this site keeps; it asks this page to keep drafts and to send answers (visual_pages/online_page.js). */
+(async function () {
+  const box = document.getElementById('m');
+  const say = (text) => { box.textContent = text; };
+  const bytes = (text) => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+  const id = location.pathname.replace(/index\.html$/, '').split('/').filter(Boolean).pop();
+  let secret;
+  try { secret = bytes(location.hash.slice(1)); } catch (e) { /* said below */ }
+  if (!secret || secret.length !== 32) return say('This link is not complete. Copy the whole link, with everything after the #.');
+  if (!window.isSecureContext || !crypto.subtle || !window.DecompressionStream) return say('This browser is too old for this page. Try a newer one.');
+  const got = await fetch('page.bin').catch(() => null);
+  if (!got) return say('This page could not be loaded. Check your connection, then try again.');
+  if (!got.ok) return say('This page is not here. If you got the link just now, try again in a few minutes. Otherwise it is no longer shared.');
+  const file = new Uint8Array(await got.arrayBuffer());
+  const coded = file[4] === 1;
+  const text = new TextEncoder();
+  const keyFor = async (code) => {
+    if (!coded) return crypto.subtle.importKey('raw', secret, 'AES-GCM', false, ['decrypt']);
+    const base = await crypto.subtle.importKey('raw', text.encode(code), 'PBKDF2', false, ['deriveKey']);
+    return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: secret, iterations: 600000 }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  };
+  const open = async (code) => {
+    const packed = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: file.subarray(5, 17), additionalData: text.encode(id + (coded ? '1' : '0')) }, await keyFor(code), file.subarray(17));
+    return JSON.parse(await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
+  };
+  let page;
+  if (coded) {
+    box.innerHTML = '<p>This page needs a passcode.</p><form><input aria-label="Passcode" inputmode="numeric" autocomplete="off" autofocus><button>Open</button><p role="alert"></p></form>';
+    const form = box.querySelector('form'), input = form.querySelector('input'), alert = form.querySelector('[role=alert]');
+    page = await new Promise((done) => {
+      form.onsubmit = async (event) => {
+        event.preventDefault();
+        alert.textContent = 'Checking…';
+        try { done(await open(input.value.replace(/\s/g, ''))); } catch (e) { alert.textContent = 'That passcode is not right.'; input.select(); }
+      };
+    });
+  } else {
+    try { page = await open(); } catch (e) { return say('This link does not fit this page. Copy the whole link again.'); }
+  }
+  if (page.until && Date.now() >= page.until) return say('This page is no longer shared.');
+
+  const spot = 'ghostex-page:' + id;
+  const read = () => { try { return JSON.parse(localStorage.getItem(spot)) || {}; } catch (e) { return {}; } };
+  const write = (change) => { const kept = Object.assign({ kept: {}, waiting: [] }, read()); change(kept); try { localStorage.setItem(spot, JSON.stringify(kept)); return true; } catch (e) { return false; } };
+  const waiting = () => read().waiting || [];
+
+  document.title = page.title;
+  const frame = document.createElement('iframe');
+  frame.title = page.title;
+  frame.setAttribute('sandbox', 'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals');
+  frame.allow = 'clipboard-write; fullscreen';
+  const kept = JSON.stringify(read().kept || {}).replace(/</g, '\\u003c');
+  frame.srcdoc = page.html.replace('/*gx-kept*/null', () => kept);
+  box.replaceWith(frame);
+  const tell = (message) => frame.contentWindow.postMessage(message, '*');
+
+  // null: the computer can't be reached now, so it is worth another try.
+  const post = async (body) => {
+    try {
+      const answer = await fetch(page.answers.url, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json', 'X-Ghostex-Answer-Key': page.answers.key }, body });
+      return answer.status >= 500 || answer.status === 429 ? null : { status: answer.status, body: await answer.text() };
+    } catch (e) { return null; }
+  };
+  let sending = false;
+  const sendWaiting = async () => {
+    if (sending || !page.answers) return;
+    sending = true;
+    for (const one of waiting()) {
+      const answer = await post(JSON.stringify(one));
+      if (!answer) break;
+      write((all) => { all.waiting = all.waiting.filter((other) => other.submissionId !== one.submissionId); });
+      let why = '';
+      if (answer.status !== 200) { try { why = JSON.parse(answer.body).error; } catch (e) { /* the line below */ } why = why || 'They were not taken.'; }
+      tell({ gx: 'arrived', why });
+    }
+    sending = false;
+  };
+  const answer = async (raw) => {
+    const asked = JSON.parse(raw), one = asked.answers === undefined ? null : asked;
+    if (!page.answers) return { status: 400, body: JSON.stringify({ ok: false, error: 'This page takes no answers.' }) };
+    const mine = waiting().find((other) => other.submissionId === asked.checkDeliveryId);
+    const here = (them) => ({ status: 200, body: JSON.stringify({ ok: true, answers: them.answers, answeredAt: them.at, by: them.name, waitsHere: true }) });
+    if (mine) return here(mine);
+    const answered = await post(raw);
+    if (answered) return answered;
+    if (!one || !one.submissionId) return { status: 503, body: '{}' };
+    one.at = new Date().toISOString();
+    const saved = write((all) => { all.waiting = all.waiting.filter((other) => other.submissionId !== one.submissionId).concat(one); });
+    return saved ? here(one) : { status: 400, body: JSON.stringify({ ok: false, error: 'The computer this page came from is off, and this browser could not keep your answers. Try again later.' }) };
+  };
+  addEventListener('message', async (event) => {
+    const asked = event.data;
+    if (event.source !== frame.contentWindow || !asked) return;
+    if (asked.gx === 'keep' && typeof asked.key === 'string') {
+      write((all) => { if (typeof asked.value === 'string') all.kept[asked.key] = asked.value; else delete all.kept[asked.key]; });
+    } else if (asked.gx === 'answers' && typeof asked.body === 'string') {
+      let result;
+      try { result = await answer(asked.body); } catch (e) { result = { status: 400, body: '{}' }; }
+      tell({ gx: 'reply', n: asked.n, status: result.status, body: result.body });
+    }
+  });
+  frame.addEventListener('load', sendWaiting);
+  addEventListener('online', sendWaiting);
+  setInterval(() => { if (document.visibilityState === 'visible' && waiting().length) sendWaiting(); }, 30000);
+})();
+</script></body></html>

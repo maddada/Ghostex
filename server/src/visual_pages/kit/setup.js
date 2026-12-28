@@ -221,7 +221,9 @@ function setup(root){
   function say(long,short,full,error){row.say(long,short,full,error);}
   var dictStop=null;
   function lock(){place.keep(lockAll,{anywhere:true});}
-  function lockAll(){if(dictStop)dictStop();hideChangeDrawer();questions.forEach(function(q){q.lock();});var replied=hasReply();if(notes){notes.readOnly=true;notesCard.hidden=!notes.value.trim();}syncOptions();allPills();button.disabled=true;if(folk){folk.hide();folk.paint();}askChanges.remove();changeDrawer.remove();barText(label,seen?"Seen":"Answered");button.removeAttribute("data-gx-tip");button.removeAttribute("data-gx-tip-keys");if(seen)say(replied?"Sent to the agent and marked seen":"Marked seen",replied?"Sent":"Seen");else say(one&&one.left()!=null?"All "+questions.length+" sent":"The agent has your answers","");if(row)row.close();if(one)one.close();}
+  /* A page's copy online keeps the answers itself while the computer they go to is off (theme.rs `arrived`). */
+  function sayWhere(){say(ghostex.kept||(one&&one.left()!=null?"All "+questions.length+" sent":"The agent has your answers"),"");}
+  function lockAll(){if(dictStop)dictStop();hideChangeDrawer();questions.forEach(function(q){q.lock();});var replied=hasReply();if(notes){notes.readOnly=true;notesCard.hidden=!notes.value.trim();}syncOptions();allPills();button.disabled=true;if(folk){folk.hide();folk.paint();}askChanges.remove();changeDrawer.remove();barText(label,seen?"Seen":"Answered");button.removeAttribute("data-gx-tip");button.removeAttribute("data-gx-tip-keys");if(seen)say(replied?"Sent to the agent and marked seen":"Marked seen",replied?"Sent":"Seen");else sayWhere();if(row)row.close();if(one)one.close();}
   function reviewOnly(){
     hideChangeDrawer();
     questions.forEach(function(q){q.lock(true);});
@@ -449,6 +451,7 @@ function setup(root){
   if(!one)questions.forEach(function(q){place.add({node:q.el,line:null,look:"open"});});
   if(ghostex.answered){restore(ghostex.answers||{});lock();showDelivery();setupOutsideAnswers();return;}
   if(ghostex.withdrawn){reviewOnly();say("You withdrew this page. No answer is needed.","Withdrawn");setupOutsideAnswers();return;}
+  document.addEventListener("gx-answers-arrived",sayWhere);
   document.addEventListener("gx-answers-restored",function(){restore(ghostex.answers||{});lock();showDelivery();});
   /* An exported page has no Ghostex to send to: Send becomes Export answers, which shows the answers to copy or download, and the page stays open for more (exported.rs). */
   exported=!!ghostex.exported;

@@ -20,7 +20,7 @@ use std::{
     net::SocketAddr,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
     },
     time::{Duration, Instant},
 };
@@ -50,7 +50,7 @@ const SHARE_COOKIE_NAME: &str = "__gx_share_auth";
 /// How often a waiting visitor's page looks again.
 const BACK_SOON_RETRY_SECS: &str = "10";
 const UNLOCK_PATH: &str = "/__gx_share/unlock";
-const ANSWERS_PATH: &str = "/__gx_share/answers";
+pub(super) const ANSWERS_PATH: &str = "/__gx_share/answers";
 /// The body of a shared page's answers: the same 1 MiB as the user's own page, so long notes are
 /// limited by the exact check against what a send can type into the agent
 /// (`submit_outside_answers`), not by this read.
@@ -81,6 +81,17 @@ pub(crate) enum ShareProxyTarget {
     },
 }
 
+/// Lets a page's copy on GitHub Pages send its answers here (online/mod.rs): a visitor who opened the
+/// copy has this key from inside the locked page, passcode and all, and never saw this link's own gate.
+#[derive(Clone)]
+pub(super) struct AnswerKey {
+    pub(super) key: String,
+    /// The copy's site, the only one a browser may send from.
+    pub(super) origin: String,
+}
+
+const ANSWER_KEY_HEADER: &str = "x-ghostex-answer-key";
+
 struct PasscodeState {
     passcode: String,
     cookie_token: String,
@@ -94,6 +105,7 @@ struct ProxyState {
     expires_at_ms: Option<i64>,
     stopped: Arc<AtomicBool>,
     passcode: Option<Mutex<PasscodeState>>,
+    answer_key: Option<Arc<OnceLock<AnswerKey>>>,
     answer_timestamps: Mutex<VecDeque<Instant>>,
 }
 
@@ -120,6 +132,7 @@ pub(crate) async fn spawn_share_proxy(
     target: ShareProxyTarget,
     expires_at_ms: Option<i64>,
     passcode: Option<String>,
+    answer_key: Option<Arc<OnceLock<AnswerKey>>>,
 ) -> Result<RunningShareProxy, String> {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -151,6 +164,7 @@ pub(crate) async fn spawn_share_proxy(
         expires_at_ms,
         stopped: stopped.clone(),
         passcode: passcode_state,
+        answer_key,
         answer_timestamps: Mutex::new(VecDeque::new()),
     });
 
@@ -189,6 +203,68 @@ fn is_expired_or_stopped(state: &ProxyState) -> bool {
 }
 
 async fn handle_request(state: Arc<ProxyState>, req: Request) -> Response<Body> {
+    // Set once the page is locked, a moment after the link's own address is known.
+    let key = state.answer_key.as_ref().and_then(|key| key.get().cloned());
+    let Some(copy) = key.filter(|copy| {
+        req.uri().path() == ANSWERS_PATH
+            && (req.headers().get(header::ORIGIN))
+                .is_some_and(|origin| origin.as_bytes() == copy.origin.as_bytes())
+    }) else {
+        return handle_own_request(state, req).await;
+    };
+    let mut response = answers_from_copy(&state, &copy, req).await;
+    let headers = response.headers_mut();
+    if let Ok(origin) = HeaderValue::from_str(&copy.origin) {
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+    }
+    headers.insert(header::VARY, HeaderValue::from_static("Origin"));
+    response
+}
+
+/// A request from the page's copy on GitHub Pages, which may only send answers.
+async fn answers_from_copy(
+    state: &Arc<ProxyState>,
+    copy: &AnswerKey,
+    req: Request,
+) -> Response<Body> {
+    if req.method() == Method::OPTIONS {
+        let mut response = StatusCode::NO_CONTENT.into_response();
+        for (name, value) in [
+            (header::ACCESS_CONTROL_ALLOW_METHODS, "POST"),
+            (
+                header::ACCESS_CONTROL_ALLOW_HEADERS,
+                "content-type, x-ghostex-answer-key",
+            ),
+            (header::ACCESS_CONTROL_MAX_AGE, "600"),
+        ] {
+            (response.headers_mut()).insert(name, HeaderValue::from_static(value));
+        }
+        return response;
+    }
+    if is_expired_or_stopped(state) {
+        return json_response(
+            StatusCode::GONE,
+            json!({ "ok": false, "error": "This page is no longer shared." }),
+        );
+    }
+    let fits = (req.headers().get(ANSWER_KEY_HEADER))
+        .is_some_and(|sent| bool::from(sent.as_bytes().ct_eq(copy.key.as_bytes())));
+    match &state.target {
+        ShareProxyTarget::Page {
+            page_id,
+            answerable: true,
+            ..
+        } if fits && req.method() == Method::POST => {
+            handle_shared_answers(state, page_id, req).await
+        }
+        _ => json_response(
+            StatusCode::FORBIDDEN,
+            json!({ "ok": false, "error": "This page takes no answers." }),
+        ),
+    }
+}
+
+async fn handle_own_request(state: Arc<ProxyState>, req: Request) -> Response<Body> {
     if is_expired_or_stopped(&state) {
         return plain_or_json(
             req.headers(),

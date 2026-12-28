@@ -149,7 +149,7 @@ pub(crate) use retire::{
 pub(crate) use scroll::{handle as page_scroll, is_scroll_route};
 pub(crate) use section_numbers::{section_numbers, SectionNumber};
 pub(crate) use serve::{serve, PAGE_SCRIPT_QUERY, VISUAL_PAGE_ROUTE_PREFIX};
-pub(crate) use shared::{shared_page, SHARED_PAGE_CONTENT_SECURITY_POLICY};
+pub(crate) use shared::{online_page, shared_page, SHARED_PAGE_CONTENT_SECURITY_POLICY};
 pub(crate) use size_report::size_report;
 pub(crate) use source::{
     handle_read_http as handle_read_visual_page_source_http,
