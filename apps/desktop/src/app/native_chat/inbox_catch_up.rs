@@ -1272,7 +1272,7 @@ fn done_toast(
             .left_0()
             .bottom(relative(1.0))
             .w_full()
-            .child(standing_toast_corner(left, right, 8.0 * s, toast))
+            .child(middle_column(s).pb(px(8.0 * s)).child(toast))
             .into_any_element(),
         NoticePlace::List => standing_toast_corner(left, right, 8.0 * s, toast),
     })

@@ -258,7 +258,7 @@ impl InboxPage {
         };
         let frosted = floating_glass_active(window);
         let toast = standing_toast("inbox-run-undo", &done.what, title, undo, frosted);
-        let side = NOTICE_SIDE * chat_scale();
+        let (side, edge) = (NOTICE_SIDE * chat_scale(), BAR_EDGE * chat_scale());
         Some(match place {
             NoticePlace::BesideBar => h_flex()
                 .absolute()
@@ -274,7 +274,7 @@ impl InboxPage {
                 .left_0()
                 .bottom(relative(1.0))
                 .w_full()
-                .child(standing_toast_corner(side, side, side, toast))
+                .child(standing_toast_corner(edge, edge, side, toast))
                 .into_any_element(),
             _ => standing_toast_corner(side, side, BAR_FOOT * chat_scale(), toast),
         })
