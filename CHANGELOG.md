@@ -23,6 +23,7 @@
 - **Agents Hub says when an agent misses part of your rules.** Codex and Antigravity stop reading a long AGENTS.md partway. A card now names the agent and the first part it never sees, and can start a chat to shorten the file. On the phone too.
 - **On a Mac, what you drag stays closer to the pointer.** It shows about a hundredth of a second sooner than before.
 - **Panes in Ghostex Flow make room at once.** Hold a pane at the top or the side of another one and the others move right away. Before, there was a short delay, longest at the right side.
+- **No terminal windows flash up on Windows after a crash.** When Ghostex had closed unexpectedly, small black windows could appear for a moment the next time you opened it.
 
 ## 14.3.0 - 2026-12-27
 
