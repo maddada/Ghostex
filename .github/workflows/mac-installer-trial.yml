@@ -26,8 +26,6 @@ concurrency:
 
 jobs:
   trial:
-    # For this commit only: the permission check alone.
-    if: false
     runs-on: macos-15
     timeout-minutes: 90
     outputs:
@@ -106,8 +104,6 @@ jobs:
 
   # On Macs that never saw the installer, one for each macOS Ghostex runs on.
   look:
-    # For this commit only: the permission check alone.
-    if: false
     needs: trial
     strategy:
       fail-fast: false
