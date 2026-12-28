@@ -29,6 +29,14 @@ pub(crate) struct Drag {
     pub(crate) lift: Spring,
 }
 
+/// Where the bar of an island shows one of its tabs, from the island's left edge.
+#[derive(Clone, Copy, Debug)]
+pub struct TabSpot {
+    pub index: usize,
+    pub left: f32,
+    pub right: f32,
+}
+
 /// How low a gap can be dragged: a chat's title, its Inbox's bar and the text field of its box
 /// (apps/desktop/src/app/native_chat/low_pane.rs).
 const LEAST_HEIGHT: f32 = 176.0;
@@ -42,7 +50,7 @@ impl Drag {
     }
 
     /// The island it is, or is a tab of.
-    fn tile(&self) -> Option<TileId> {
+    pub(crate) fn tile(&self) -> Option<TileId> {
         self.source.map(|source| {
             let (DragSource::Tile(id) | DragSource::Tab(id, _)) = source;
             id
@@ -240,6 +248,46 @@ impl Scene {
         matches!(drop, Some((_, Drop::Tabs { .. })))
     }
 
+    /// Where the bars show their tabs. Only who draws them knows, so it says so before each move of a
+    /// drag and while the strip slides under it.
+    pub fn set_tab_spots(&mut self, spots: HashMap<TileId, Vec<TabSpot>>) {
+        self.tab_spots = spots;
+    }
+
+    /// The island whose bar marks where what is dragged would land among its tabs, and the tab it
+    /// would land before. Nothing is marked where letting go leaves the tabs as they are.
+    pub fn tab_mark(&self) -> Option<(TileId, usize)> {
+        let d = self.drag.as_ref().filter(|d| d.active)?;
+        let Some((_, Drop::Tabs { tile, index })) = d.drop else {
+            return None;
+        };
+        let index = index?;
+        let stays = matches!(d.source, Some(DragSource::Tab(own, at))
+            if own == tile && (at..=at + 1).contains(&index));
+        (!stays).then_some((tile, index))
+    }
+
+    /// CDXC:Islands 2026-12-28 DECISION:
+    /// A user could not put a pane's tabs in another order, and the user picked the fix: a tab lands where it is let go, in its own pane and in another one, with the usual mark of where. Until then its own pane refused it, and another one always put it last.
+    ///
+    /// The tab of `tile` that something let go of at `x` in its bar lands before. `None` beside the
+    /// tabs of an island it is not from.
+    fn spot_at(&self, tile: &Tile, x: f32, own: bool) -> Option<usize> {
+        /// The bar's edge before its first tab.
+        const NEAR: f32 = 12.0;
+        let spots = self.tab_spots.get(&tile.id)?;
+        let (first, last) = (spots.first()?, spots.last()?);
+        if x > last.right {
+            return own.then_some(tile.tabs.len());
+        }
+        if x < first.left - NEAR && !own {
+            return None;
+        }
+        let before = |spot: &&TabSpot| x <= (spot.left + spot.right) / 2.0;
+        let next = spots.iter().find(before).map(|spot| spot.index);
+        Some(next.unwrap_or(last.index + 1).min(tile.tabs.len()))
+    }
+
     /// Whether something is being dragged right now (and a mouse up should not count as a click).
     pub fn dragging(&self) -> bool {
         self.drag.as_ref().is_some_and(|d| d.active)
@@ -416,10 +464,21 @@ impl Scene {
             }
             let rel = (p.x - x) / w;
             let side = (110.0 / w).min(0.24);
-            // A bar takes tabs for as much of its width as before. The topmost one goes on above the
-            // island: in a maximized window that is the screen's edge.
+            // The topmost bar goes on above its island: in a maximized window that is the screen's edge.
             let in_bar = |r: Rect| p.y < r.y + self.header && (p.y >= r.y || r.y < 1.0);
             let tiles = &l.columns[index].tiles;
+            // The bar a tab is from only changes their order, all along it, so that never makes a pane
+            // by accident. On another island's tabs it lands where it is let go, up to the first one,
+            // which is in the island's corner.
+            let barred = |t: &&Tile| base.rect(t.id).is_some_and(in_bar);
+            if let Some(t) = tiles.iter().find(barred).filter(|_| !over) {
+                let own = own_tab == Some(t.id);
+                if let Some(index) = self.spot_at(t, p.x - x, own) {
+                    let index = Some(index);
+                    return at(Drop::Tabs { tile: t.id, index });
+                }
+            }
+            // Beside its tabs a bar takes them for as much of its width as before.
             let on_bar = tiles.iter().filter_map(|t| base.rect(t.id)).any(in_bar);
             let right = match by_card && !on_bar {
                 true => ((GHOST.w - CARD_LEFT) / w).min(0.4),
@@ -437,9 +496,12 @@ impl Scene {
                     continue;
                 }
                 let y = ((p.y - r.y) / r.h).clamp(0.0, 1.0);
-                if p.y - r.y < self.header || (0.32..0.68).contains(&y) {
+                let barred = p.y - r.y < self.header;
+                if barred || (0.32..0.68).contains(&y) {
+                    let marks = barred && !over && self.tab_spots.contains_key(&t.id);
+                    let index = marks.then_some(t.tabs.len());
                     return (own_tab != Some(t.id))
-                        .then_some(Drop::Tabs { tile: t.id })
+                        .then_some(Drop::Tabs { tile: t.id, index })
                         .and_then(at);
                 }
                 return at(Drop::Stack {
@@ -453,6 +515,15 @@ impl Scene {
 
     fn land(&mut self, source: DragSource, to: LaneId, drop: Drop, from_rect: Rect) {
         let (DragSource::Tile(was) | DragSource::Tab(was, _)) = source;
+        if let (DragSource::Tab(_, from), Drop::Tabs { tile, index }) = (source, drop)
+            && tile == was
+        {
+            if let (Some(t), Some(index)) = (self.lanes.tile_mut(tile), index) {
+                t.reorder(from, index);
+                self.focus_tile(tile);
+            }
+            return;
+        }
         let home = self.lanes.lane_of(was).map(|l| l.id);
         let away = home.is_some_and(|home| home != to);
         if away {
@@ -508,16 +579,17 @@ impl Scene {
                     },
                 );
             }
-            Drop::Tabs { tile: into } => {
+            Drop::Tabs { tile: into, index } => {
                 if let Some(t) = lane.tile_mut(into) {
-                    t.active = t.tabs.len() + tile.active;
-                    t.tabs.extend(tile.tabs);
+                    let at = index.unwrap_or(t.tabs.len()).min(t.tabs.len());
+                    t.active = at + tile.active;
+                    t.tabs.splice(at..at, tile.tabs);
                 }
             }
         }
         self.tidy();
         let focus_on = match drop {
-            Drop::Tabs { tile } => tile,
+            Drop::Tabs { tile, .. } => tile,
             _ => id,
         };
         self.focus_tile(focus_on);
@@ -556,6 +628,11 @@ impl Scene {
         else {
             return false;
         };
+        // Among the tabs of its own island it is on its way nowhere else.
+        let sorts = |d: &Drag| matches!(d.drop, Some((_, Drop::Tabs { tile, .. })) if d.tile() == Some(tile));
+        if self.drag.as_ref().is_some_and(sorts) {
+            return false;
+        }
         let view = self.view;
         let Some(lane) = self.lanes.current().map(|l| l.id) else {
             return false;

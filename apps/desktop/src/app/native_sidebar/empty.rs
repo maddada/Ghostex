@@ -84,11 +84,8 @@ impl GhostexGpuiApp {
             ))
             .child(div().min_w_0().truncate().child(label))
             .when(!row.showing, |el| {
-                el.child(crate::app::element::count_badge(
-                    row.empty_projects.to_string(),
-                    appearance.foreground,
-                    scale,
-                ))
+                // Plain, like a section heading's count (CDXC:Sessions 2026-12-28 in decorations.rs).
+                el.child(row.empty_projects.to_string())
             })
             .on_click(cx.listener(|app, _, _, cx| {
                 cx.stop_propagation();

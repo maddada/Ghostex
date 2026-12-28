@@ -20,9 +20,11 @@ use crate::ghostex_cli::settings::{self as catalog, CatalogEntry};
 const LOOK_SECTIONS: &[&str] = &["theming", "textFonts", "sizeZoom", "windowLayout"];
 
 fn is_look_setting(entry: &CatalogEntry) -> bool {
-    entry.tab == "theme"
-        || LOOK_SECTIONS.contains(&entry.section.as_str())
-        || ghostex_settings_catalog::terminal_look::is_look_key(&entry.key)
+    // How long pop-ups stay is on the Themes page and no part of a look.
+    entry.key != "popUpSeconds"
+        && (entry.tab == "theme"
+            || LOOK_SECTIONS.contains(&entry.section.as_str())
+            || ghostex_settings_catalog::terminal_look::is_look_key(&entry.key))
 }
 
 /// The groups `ghostex theme read` lists the look settings in. A key in none of them is a
