@@ -238,7 +238,7 @@ fn close_feedback_session(state: &AppState, project_id: &str, session_id: &str) 
         &repository,
         "/api/killSession",
         &params,
-        &super::agent::zmx_context(state),
+        &crate::agents::started_chat::zmx_context(state),
         &agent_settings,
     ) {
         Ok(_) => "stopped",

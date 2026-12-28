@@ -1459,6 +1459,16 @@ impl NativeChatView {
                 "command": export,
             }),
         ];
+        #[cfg(not(ghostex_web))]
+        more.push(json!({
+            "label": PageAction::SendToClaude.label(),
+            "iconPath": PageAction::SendToClaude.icon(),
+            "tooltip": PageAction::SendToClaude.hint(),
+            "command": {"type": PAGE_CARD_HOST_COMMAND, "event": {
+                "type": "sendVisualPageToClaude",
+                "url": page_url,
+            }},
+        }));
         // The web build picks no file here: its chat box takes the answers file.
         #[cfg(not(ghostex_web))]
         more.push(json!({

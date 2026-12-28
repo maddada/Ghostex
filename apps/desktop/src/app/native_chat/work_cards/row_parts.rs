@@ -191,6 +191,7 @@ fn page_action(entry: &Value, page: &Value) -> Option<Option<Value>> {
             json!({ "type": "openMarkdownLink", "href": exported_page_url(&url), "external": true })
         }
         PageAction::Export => host(json!({ "type": "exportVisualPage", "url": url })),
+        PageAction::SendToClaude => host(json!({ "type": "sendVisualPageToClaude", "url": url })),
         _ => return Some(None),
     };
     Some(Some(item))

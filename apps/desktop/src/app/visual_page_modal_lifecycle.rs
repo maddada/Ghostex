@@ -774,6 +774,10 @@ impl GhostexGpuiApp {
                 self.export_visual_page_to_file(url, cx);
                 return;
             }
+            VisualPageModalCommand::SendToClaude { url } => {
+                self.send_visual_page_to_claude(url, cx);
+                return;
+            }
             VisualPageModalCommand::ExportPdf { surface } => {
                 self.export_page_as_pdf(surface, cx);
                 return;
@@ -863,23 +867,25 @@ impl GhostexGpuiApp {
 impl GhostexGpuiApp {
     /// A page card's Export: the page's address as the session's computer wrote it, made one this
     /// computer can reach (a remote computer's goes through its tunnel, as Open does), then
-    /// exported (`export_visual_page_to_file`).
+    /// exported (`export_visual_page_to_file`), or sent to Claude (`send_visual_page_to_claude`).
     pub(crate) fn export_session_chat_visual_page(
         &mut self,
         session_id: TerminalSessionId,
         url: &str,
+        to_claude: bool,
         cx: &mut gpui::Context<Self>,
     ) {
         match self.resolve_session_visual_page_url(session_id, url) {
-            ResolvedVisualPageUrl::Ready { url, .. } => self.export_visual_page_to_file(url, cx),
-            ResolvedVisualPageUrl::MachineLoopback { url, .. } => {
-                self.export_visual_page_to_file(url, cx);
-            }
+            ResolvedVisualPageUrl::Ready { url, .. }
+            | ResolvedVisualPageUrl::MachineLoopback { url, .. } => match to_claude {
+                true => self.send_visual_page_to_claude(url, cx),
+                false => self.export_visual_page_to_file(url, cx),
+            },
             ResolvedVisualPageUrl::Disconnected { machine_name } => {
                 self.dispatch_gpui_app_modal_toast(
                     "warning",
                     "This page is on another computer",
-                    &format!("Connect {machine_name} to export it."),
+                    &format!("Connect {machine_name} and try again."),
                     cx,
                 );
             }

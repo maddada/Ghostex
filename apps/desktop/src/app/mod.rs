@@ -233,6 +233,7 @@ pub(crate) mod visual_page_modal_lifecycle;
 pub(crate) mod visual_page_pdf;
 pub(crate) mod visual_page_quit;
 pub(crate) mod visual_page_thumbnails;
+pub(crate) mod visual_page_to_claude;
 pub(crate) mod voice_agent;
 pub(crate) mod web_page_sleep;
 pub(crate) mod web_runtime_install;

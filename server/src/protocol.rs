@@ -1643,6 +1643,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         "/api/readVisualPageSource" | "/api/refreshVisualPage" => full_local(path),
         // CDXC:ServerApi 2026-11-13 WHY: `ghostex visual export` reads an HTML file on this computer (visual_pages/exported.rs), so like publishing it is for this computer's own clients only; the page card and window download through `GET /visual/<id>/export` instead.
         "/api/exportVisualPage" => full_local(path),
+        // CDXC:ServerApi 2026-12-28 WHY: it starts a chat on this computer that puts a page on the user's claude.ai, so only this computer's own clients reach it, and the handler takes only the user (visual_pages/claude_copy.rs).
+        crate::visual_pages::SEND_PAGE_TO_CLAUDE_ENDPOINT => full_local(path),
         // CDXC:Coordinators 2026-11-29 WHY: a coordinator on another computer reads its thread's page, or the page file the thread names, to publish it in its own chat (visual_pages/forward.rs); it is on the peer list (connected_computers/scope.rs).
         crate::visual_pages::READ_VISUAL_PAGE_ENDPOINT => remote_allowed(path),
         // CDXC:ServerApi 2026-11-17 WHY: `ghostex page retire` (visual_pages/retire.rs) is what an agent on this computer runs for a page it published here, like publishing, so only this computer's own clients accept it; it was handled in route_http/chat.rs but never registered here, so it answered "No gxserver endpoint" from 11.8.0 on.

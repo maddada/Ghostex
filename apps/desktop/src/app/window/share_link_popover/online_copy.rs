@@ -17,7 +17,15 @@ use crate::app::gx_store::gx_rpc;
 /// How often an open popover looks whether the copy is online yet.
 const LOOK_AGAIN: Duration = Duration::from_secs(4);
 
-const ONCE_ONLINE: &str = " Answers sent while this computer is off wait in the visitor's browser. Stopping takes the page offline within about ten minutes, but someone who had the link may still get at the old copy.";
+/// CDXC:Sharing 2026-12-29 DECISION:
+/// User, on the switch's seven lines: "bit too long text here please shorten it and split to 2 paragraphs if still long", then on naming the repository there: "bad example please improve the explanation say we'll create a public repo for you for these live pages and they'll be server from there (so this isn't intended for private content basically)".
+const STOPPING: &str =
+    "Stopping takes up to ten minutes, and people who had the link may still open the old copy.";
+
+/// Over the link of a page that has a copy online.
+pub(super) fn note() -> SharedString {
+    format!("Anyone with the link can view this Live page, also while this computer is off. Answers arrive in this chat when this computer is on and their page is open.\n\n{STOPPING}").into()
+}
 
 /// What the popover knows of the GitHub account a copy would go to.
 #[derive(Clone, Default)]
@@ -35,8 +43,7 @@ impl OnlineAccount {
         matches!(self, Self::Known(account) if account["available"] == true)
     }
 
-    /// Under the switch: above it, the longer text moved the switch from under the pointer.
-    fn text(&self, on: bool) -> String {
+    fn text(&self) -> String {
         match self {
             Self::Asking => "Checking your GitHub sign-in…".to_string(),
             Self::Unsupported => String::new(),
@@ -44,21 +51,11 @@ impl OnlineAccount {
                 .as_str()
                 .unwrap_or("Needs GitHub.")
                 .to_string(),
-            Self::Known(account) => {
-                let repository = account["repository"].as_str().unwrap_or_default();
-                let mut text = if account["first"] == true {
-                    format!(
-                        "It opens while this computer is off. Makes the public repository {repository} on GitHub. The page in it is locked: only your link opens it."
-                    )
-                } else {
-                    format!(
-                        "It opens while this computer is off. It goes in your public repository {repository}, locked: only your link opens it."
-                    )
-                };
-                if on {
-                    text.push_str(ONCE_ONLINE);
-                }
-                text
+            Self::Known(account) if account["first"] == true => {
+                "Opens while this computer is off. We'll create a public GitHub repository for your Live pages and serve them from there, so don't use this for private content.".to_string()
+            }
+            Self::Known(_) => {
+                "Opens while this computer is off. It is served from the public GitHub repository for your Live pages, so don't use this for private content.".to_string()
             }
         }
     }
@@ -108,7 +105,7 @@ impl ShareLinkPopoverWindow {
             modal_panel_row(
                 p,
                 "Keep a copy online",
-                Some(self.online_account.text(on)),
+                Some(self.online_account.text()),
                 modal_switch(p, on, off),
                 false,
             )
