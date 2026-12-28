@@ -266,6 +266,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 path,
                 params,
                 request_id,
+                ..
             } => {
                 let Some(answer) = rpc_answer(&path, &params, &state) else {
                     return;
@@ -281,6 +282,8 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 eprintln!("open in built-in editor {file_path}");
                 cx.quit();
             }
+            AgentsHubModalCommand::ReadOtherComputer { .. } => {}
+            AgentsHubModalCommand::NewChat { draft, .. } => eprintln!("new chat: {draft}"),
             AgentsHubModalCommand::OpenConnectors => eprintln!("open Settings › Connectors"),
             AgentsHubModalCommand::Toast { tone, title, body } => {
                 eprintln!("toast {tone}: {title} · {body}")
@@ -422,6 +425,7 @@ fn agents_md() -> HubView {
         subtitle: "my-app · project folder".into(),
         readers: vec!["claude".into(), "codex".into(), "pi".into()],
         instructions: true,
+        ..HubFileTarget::default()
     })
 }
 

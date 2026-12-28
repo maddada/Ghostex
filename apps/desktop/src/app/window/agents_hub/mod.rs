@@ -14,6 +14,7 @@ mod library_dialogs;
 mod library_file;
 mod library_home;
 mod library_more;
+mod library_rules_file;
 mod library_skill;
 mod library_ui;
 mod model;
