@@ -133,6 +133,25 @@ impl GhostexGpuiApp {
         empty.collect()
     }
 
+    /// Which projects the empty strips stand for, while the sidebar has them. Returns those strips.
+    pub(super) fn empty_projects_note(
+        &mut self,
+        stage: &Entity<IslandsStage>,
+        cx: &Context<Self>,
+    ) -> Vec<LaneId> {
+        let lanes = &stage.read(cx).scene.lanes;
+        let empty: Vec<LaneId> = lanes.all().filter(|l| l.is_empty()).map(|l| l.id).collect();
+        self.islands.lanes.of.retain(|lane, _| empty.contains(lane));
+        for lane in &empty {
+            let strip = self.islands.lanes.flow(*lane).unwrap_or_default();
+            let projects = self.gx_store_flow_projects_of(strip);
+            if !projects.is_empty() {
+                self.islands.lanes.of.insert(*lane, projects);
+            }
+        }
+        empty
+    }
+
     /// The projects of the empty strips changed in the sidebar. A strip with something open goes
     /// along with that (`Scene::follow_lanes`); an empty one goes along with its projects, to the
     /// Group they are in now, and is gone once they are.
@@ -145,19 +164,12 @@ impl GhostexGpuiApp {
         let Some(list) = self.gx_store_flow_list() else {
             return;
         };
-        let lanes = &stage.read(cx).scene.lanes;
-        let empty: Vec<LaneId> = lanes.all().filter(|l| l.is_empty()).map(|l| l.id).collect();
-        self.islands.lanes.of.retain(|lane, _| empty.contains(lane));
-        for lane in empty {
+        for lane in self.empty_projects_note(stage, cx) {
             let Some(strip) = self.islands.lanes.flow(lane).map(str::to_string) else {
                 continue;
             };
-            if [GHOSTEX_AI_STRIP, NO_PROJECT_STRIP].contains(&strip.as_str()) {
-                continue;
-            }
-            if list.lane(&strip).is_some() {
-                let projects = self.gx_store_flow_projects_of(&strip);
-                self.islands.lanes.of.insert(lane, projects);
+            let fixed = [GHOSTEX_AI_STRIP, NO_PROJECT_STRIP].contains(&strip.as_str());
+            if fixed || list.lane(&strip).is_some() {
                 continue;
             }
             // One that was not there since the start waits for its computer.

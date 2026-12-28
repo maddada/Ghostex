@@ -160,15 +160,20 @@ impl GhostexGpuiApp {
     fn islands_own_project(&self, lane: &Lane) -> Option<ProjectKey> {
         let list = self.gx_store_flow_list()?;
         let strip = self.islands.lanes.flow(lane.id)?;
-        if strip == NO_PROJECT_STRIP {
-            return self.gx_store_no_project();
+        if !lane.is_empty() {
+            return self.gx_store_flow_lane_project(list.lane(strip)?);
         }
         // With all of it closed it is still about the copy the user was in, on that computer.
-        let own = self.gx_store_flow_projects_of(strip);
+        let own = |project: &ProjectKey| {
+            self.gx_store_flow_lane_of_project(project).as_deref() == Some(strip)
+                || self.gx_store_flow_projects_of(strip).contains(project)
+        };
         let last = self.islands.last_chats.get(&lane.id);
-        let last = last.filter(|(_, last)| lane.is_empty() && own.contains(last));
-        last.map(|(_, last)| last.clone())
-            .or_else(|| self.gx_store_flow_lane_project(list.lane(strip)?))
+        let last = last.map(|(_, last)| last).filter(|last| own(last));
+        last.cloned().or_else(|| match strip {
+            NO_PROJECT_STRIP => self.gx_store_no_project(),
+            _ => self.gx_store_flow_lane_project(list.lane(strip)?),
+        })
     }
 
     /// The project of the chat or terminal the user is in or was in last in this strip, also once

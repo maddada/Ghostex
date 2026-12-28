@@ -308,6 +308,8 @@ impl Contents {
 
 /// A lane the user emptied, which stays. A Ghostex from before leaves one without islands out.
 const EMPTY: &str = "empty";
+/// The projects of such a strip, so that it goes when they were deleted while Ghostex was closed.
+const EMPTY_OF: &str = "emptyProjects";
 
 /// How a session open as a terminal is marked, and a page or view pane. A chat has no mark, as in
 /// the first build, which had nothing else.
@@ -497,6 +499,15 @@ pub(super) fn lanes_from(saved: &Value, contents: &mut Contents, book: &mut Lane
         if let Some(flow) = from.get("lane").and_then(Value::as_str) {
             book.is(id, flow);
         }
+        if lane.kept {
+            let of = list(from, EMPTY_OF).iter().filter_map(Value::as_str);
+            let of: Vec<_> = of
+                .filter_map(ProjectKey::parse_workspace_project_id)
+                .collect();
+            if !of.is_empty() {
+                book.of.insert(id, of);
+            }
+        }
         if !lane.is_empty() || lane.kept {
             lanes.push(lane);
         }
@@ -637,6 +648,10 @@ fn lane_to(lane: &Lane, now: &Strip) -> Value {
     });
     if lane.is_empty() {
         saved[EMPTY] = true.into();
+        if let Some(of) = now.book.of.get(&lane.id) {
+            let of = of.iter().map(ProjectKey::to_workspace_project_id);
+            saved[EMPTY_OF] = of.collect::<Vec<_>>().into();
+        }
     }
     saved
 }
