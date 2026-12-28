@@ -4,15 +4,13 @@
 //! The decision is on `ghostex_gx_chat_core::composer::queue::queue_row_pictures`.
 
 use super::chat_text_look::{PROSE_LINE_HEIGHT, PROSE_SIZE};
-use super::dock_ask_modal::PANEL_PAD_X;
+use super::floating_card::{CARD_PAD_X, CardFrame, CardHeights};
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, px, svg,
 };
 use serde_json::Value;
-use std::cell::Cell;
-use std::rc::Rc;
 
 /// The panel's key for a queued message (`board.dock_modal`), ahead of its prompt id.
 pub(super) const QUEUED_PANEL_PREFIX: &str = "queued:";
@@ -118,7 +116,7 @@ impl NativeChatView {
         &mut self,
         prompt_id: &str,
         p: &ChatAppearance,
-        measured: Rc<Cell<(f32, f32, f32)>>,
+        measured: CardHeights,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let Some(row) = self.queued_prompt_row(prompt_id) else {
@@ -164,7 +162,7 @@ impl NativeChatView {
         let head = div()
             .flex()
             .flex_shrink_0()
-            .px(px(PANEL_PAD_X * s))
+            .px(px(CARD_PAD_X * s))
             .pb(px(10.0 * s))
             .child(
                 div()
@@ -238,62 +236,12 @@ impl NativeChatView {
             column = column.child(tiles);
         }
 
-        let measure = |part: usize, measured: Rc<Cell<(f32, f32, f32)>>| {
-            gpui::canvas(
-                move |bounds, _, _| {
-                    let mut now = measured.get();
-                    let height = f32::from(bounds.size.height);
-                    if part == 0 {
-                        now.0 = height;
-                    } else {
-                        now.1 = height;
-                    }
-                    measured.set(now);
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .inset_0()
-        };
         // No foot: the row's own buttons edit, send and delete it.
-        measured.set((measured.get().0, measured.get().1, 0.0));
         Some(
-            div()
-                .id("queued-prompt-content")
-                .relative()
-                .size_full()
-                .flex()
-                .flex_col()
-                .min_h_0()
-                .text_color(p.primary)
-                .role(gpui::Role::Dialog)
-                .aria_label(title)
-                .child(
-                    div()
-                        .relative()
-                        .flex_shrink_0()
-                        .flex()
-                        .flex_col()
-                        .child(band)
-                        .child(head)
-                        .child(measure(0, measured.clone())),
-                )
-                .child(
-                    div()
-                        .id("queued-prompt-text")
-                        .on_mouse_down(gpui::MouseButton::Right, cx.listener(Self::panel_text_menu))
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .child(
-                            div()
-                                .relative()
-                                .px(px(PANEL_PAD_X * s))
-                                .pb(px(18.0 * s))
-                                .child(column)
-                                .child(measure(1, measured)),
-                        ),
-                )
+            CardFrame::new("queued-prompt-content", title, band, head)
+                .body(column)
+                .on_text_menu(cx.listener(Self::panel_text_menu))
+                .draw(Some(measured), p)
                 .into_any_element(),
         )
     }

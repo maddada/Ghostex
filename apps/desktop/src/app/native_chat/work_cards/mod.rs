@@ -49,6 +49,7 @@ mod words;
 pub(super) use dock::dock_limit;
 pub(super) use dock_lists::{CATCH_UP, DockLists, DockRows, KeptLists, StatusSection};
 pub(super) use header::*;
+pub(crate) use look::dock_row_mark;
 pub(super) use look::*;
 pub(super) use recent::*;
 pub(super) use row_parts::FOR_AGENTS;

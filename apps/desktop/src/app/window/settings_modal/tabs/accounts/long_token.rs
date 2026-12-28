@@ -1,5 +1,6 @@
-//! "Long-lasting token" in a Claude account's details: one token a year for the user's computers
-//! without a screen, with a switch per computer. gxserver makes, keeps and sends it.
+//! "One-year sign-in" in a Claude account's details: one token a year for the user's computers
+//! without a screen, with a switch per computer. gxserver makes, keeps and sends it. An account the
+//! wizard set up (`year_sign_in.rs`) has one line here that opens the wizard.
 //!
 //! CDXC:AgentProviders 2026-12-27 DECISION:
 //! User picked option B on the page "Claude setup token: what it can do for your accounts" (Q2916,
@@ -32,7 +33,9 @@ use std::time::Duration;
 use web_time::Instant;
 
 const DESCRIPTION: &str = "One approval a year. It can stand in when the sign-in here ends, and run this account on your computers without a screen. claude.ai connectors and Remote Control don't work with it.";
-const NIGHT_COVER_HINT: &str = "When no other account can take its chats, they carry on with the token until you sign in again.";
+const NIGHT_COVER_HINT: &str =
+    "When no other account can take its chats, they carry on with it until you sign in again.";
+const TITLE: &str = "One-year sign-in";
 const READ_AGAIN_AFTER: Duration = Duration::from_secs(30);
 /// While an approval or a computer's answer is awaited.
 const WATCH_EVERY: Duration = Duration::from_secs(2);
@@ -71,7 +74,7 @@ impl LongTokens {
 
 type Press = Box<dyn Fn(&mut AccountsTab, &mut Window, &mut Context<AccountsTab>)>;
 
-fn day(at: Option<&str>) -> Option<String> {
+pub(super) fn day(at: Option<&str>) -> Option<String> {
     let at = chrono::DateTime::parse_from_rfc3339(at?).ok()?;
     Some(
         at.with_timezone(&chrono::Local)
@@ -245,6 +248,7 @@ impl AccountsTab {
         }
         let id = account.id();
         let machine = self.client.read(cx).machine().map(str::to_string);
+        let machine_is_here = machine.is_none();
         if self.long_tokens.machine != machine {
             self.long_tokens = LongTokens {
                 machine,
@@ -259,7 +263,10 @@ impl AccountsTab {
         {
             self.long_tokens.paste = None;
         }
-        if account.on_token_since().is_none()
+        if account.raw["oneYear"].is_object() && machine_is_here {
+            return self.render_year_line(p, account, cx);
+        }
+        if account.raw["longToken"]["nightCover"].is_null()
             && let Some(held) = account.raw.get("longToken").filter(|held| held.is_object())
         {
             return self.render_held_token(p, held);
@@ -300,22 +307,58 @@ impl AccountsTab {
                 rows.push(self.render_token_computer(p, &id, computer, cx));
             }
         }
-        settings_section(
+        settings_section(p, TITLE, Some(DESCRIPTION.into()), None, rows)
+            .map(IntoElement::into_any_element)
+    }
+
+    /// The wizard set the account up: its day, and the wizard for everything else.
+    fn render_year_line(
+        &self,
+        p: &SettingsPalette,
+        account: &Account,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let year = &account.raw["oneYear"];
+        let title = day(year["endsAt"].as_str())
+            .map_or("Set up".to_string(), |ends| format!("Until {ends}"));
+        let detail = if year["inUse"] == true {
+            "This computer uses it now."
+        } else {
+            "It takes over when the normal sign-in here ends."
+        };
+        let row = settings_list_item(
             p,
-            "Long-lasting token",
-            Some(DESCRIPTION.into()),
+            Some(if year["endsSoon"] == true {
+                ListItemStatus::Warning
+            } else {
+                ListItemStatus::Success
+            }),
             None,
-            rows,
-        )
-        .map(IntoElement::into_any_element)
+            div().child(title),
+            Some(div().child(detail).into_any_element()),
+            Some(settings_sized_button(
+                p,
+                SharedString::from(format!("account-{}-year-manage", account.id())),
+                "Manage",
+                None,
+                Some("modals/settings/chevron-right.svg"),
+                SizedButtonVariant::Outline,
+                SizedButtonSize::Sm,
+                false,
+                None,
+                |page: &mut Self, _window, cx| page.open_year_overview(cx),
+                cx,
+            )),
+        );
+        settings_section(p, TITLE, None, None, vec![row]).map(IntoElement::into_any_element)
     }
 
     /// This computer runs the account on a token itself.
     fn render_held_token(&self, p: &SettingsPalette, held: &Value) -> Option<AnyElement> {
         let from = held["from"].as_str();
         let title = match from {
-            Some(from) => format!("Runs on a token from {from}"),
-            None => "Runs on a token".to_string(),
+            Some(from) => format!("Runs on the one from {from}"),
+            None => "Runs on a one-year sign-in".to_string(),
         };
         let detail = match (day(held["endsAt"].as_str()), from) {
             (Some(ends), Some(from)) => {
@@ -338,7 +381,7 @@ impl AccountsTab {
         );
         settings_section(
             p,
-            "Long-lasting token",
+            TITLE,
             Some("claude.ai connectors and Remote Control don't work with it.".into()),
             None,
             vec![row],
@@ -409,12 +452,12 @@ impl AccountsTab {
             ),
             LongTokenState::Ended => (
                 ListItemStatus::Warning,
-                "Token ended",
-                "Paste or make a new one to go on using it.".to_string(),
+                "It ended",
+                "Approve or paste a new one to go on using it.".to_string(),
             ),
             LongTokenState::Error => (
                 ListItemStatus::Warning,
-                "No token made",
+                "It didn't work",
                 token
                     .detail
                     .clone()
@@ -422,7 +465,7 @@ impl AccountsTab {
             ),
             _ => (
                 ListItemStatus::Neutral,
-                "No token yet",
+                "Not set up",
                 if elsewhere {
                     "Paste one you have, then choose what may use it. To make a new one, open Ghostex on that computer."
                         .to_string()

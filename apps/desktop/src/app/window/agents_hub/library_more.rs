@@ -1,12 +1,12 @@
-//! More's views: hooks, subagents and commands, agents' settings files, and Sharing between
-//! agents (the Agent Sync view, kept whole under its new name).
+//! The parts that are a page of their own: Needs attention, Hooks, and Sharing between agents (the
+//! Agent Sync view, kept whole under its new name).
 use super::library_ui::*;
 use super::model::*;
 use super::widgets::*;
 use super::window::GpuiAgentsHubModalWindow;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
+    px,
 };
 use gpui_component::v_flex;
 
@@ -26,13 +26,31 @@ fn file_name(path: &str) -> String {
 }
 
 impl GpuiAgentsHubModalWindow {
+    pub(crate) fn render_attention(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let hp = self.hp;
+        let library = self.library.clone().unwrap_or_default();
+        let mut rows = self.attention_rows(&library, cx);
+        if rows.is_empty() {
+            rows.push(plain_row(&hp, RowParts::new("Nothing needs attention")));
+        }
+        page_column()
+            .child(detail_head(
+                &hp,
+                Some(lead_icon(&hp, ICON_ALERT)),
+                "Needs attention",
+                "What keeps an agent from reading your rules or skills.",
+                Vec::new(),
+            ))
+            .child(div().pt(px(10.0)).child(card(&hp, rows)))
+            .into_any_element()
+    }
+
     pub(crate) fn render_hooks(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let hp = self.hp;
-        let back = self.render_back(cx);
         let Some(library) = self.library.clone() else {
-            return page_column().child(back).into_any_element();
+            return page_column().into_any_element();
         };
-        let mut column = page_column().child(back).child(detail_head(
+        let mut column = page_column().child(detail_head(
             &hp,
             Some(lead_icon(&hp, ICON_BOLT)),
             "Hooks",
@@ -137,149 +155,13 @@ impl GpuiAgentsHubModalWindow {
         column.into_any_element()
     }
 
-    pub(crate) fn render_commands(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let hp = self.hp;
-        let back = self.render_back(cx);
-        let Some(library) = self.library.clone() else {
-            return page_column().child(back).into_any_element();
-        };
-        let mut column = page_column().child(back).child(detail_head(
-            &hp,
-            Some(lead_icon(&hp, ICON_ROBOT)),
-            "Subagents and commands",
-            "Subagents are helpers an agent hands work to. Commands are prompts you start with /name.",
-            Vec::new(),
-        ));
-        for (kind, title, empty) in [
-            ("subagent", "Subagents", "No subagents yet."),
-            ("command", "Commands", "No commands yet."),
-        ] {
-            let items: Vec<&HubCommand> = library
-                .commands
-                .iter()
-                .filter(|command| command.kind == kind)
-                .collect();
-            let rows: Vec<AnyElement> = if items.is_empty() {
-                vec![plain_row(&hp, RowParts::new(empty))]
-            } else {
-                items
-                    .iter()
-                    .map(|command| {
-                        let agent = library
-                            .agent(&command.agent_id)
-                            .cloned()
-                            .unwrap_or_default();
-                        let label = if kind == "command" {
-                            format!("/{}", command.name)
-                        } else {
-                            command.name.clone()
-                        };
-                        let place = if command.scope == "project" {
-                            "this project"
-                        } else {
-                            "every project"
-                        };
-                        let target =
-                            file_target(&command.path, &label, format!("{} · {place}", agent.name));
-                        self.nav_row(
-                            SharedString::from(format!("agents-hub-command-{}", command.path)),
-                            RowParts::new(label)
-                                .lead(lead_logo(&hp, &agent.icon, &agent.name))
-                                .sub(format!("{} · {place}", agent.name)),
-                            move |this, window, cx| {
-                                this.open_view(HubView::File(target.clone()), window, cx)
-                            },
-                            cx,
-                        )
-                    })
-                    .collect()
-            };
-            column = column
-                .child(section(&hp, title, Some(items.len()), None, None))
-                .child(card(&hp, rows));
-        }
-        column.into_any_element()
-    }
-
-    pub(crate) fn render_settings_files(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let hp = self.hp;
-        let back = self.render_back(cx);
-        let Some(library) = self.library.clone() else {
-            return page_column().child(back).into_any_element();
-        };
-        let row = |file: &HubSettingsFile, cx: &mut Context<Self>| {
-            let agent = library.agent(&file.agent_id).cloned().unwrap_or_default();
-            let target = file_target(&file.path, &file.name, agent.name.clone());
-            self.nav_row(
-                SharedString::from(format!("agents-hub-settings-{}", file.path)),
-                RowParts::new(file.name.clone())
-                    .lead(lead_logo(&hp, &agent.icon, &agent.name))
-                    .sub(format!("{} · {}", agent.name, file.path)),
-                move |this, window, cx| this.open_view(HubView::File(target.clone()), window, cx),
-                cx,
-            )
-        };
-        let mine: Vec<AnyElement> = library
-            .settings_files
-            .iter()
-            .filter(|file| !file.internal)
-            .map(|file| row(file, cx))
-            .collect();
-        let internal: Vec<&HubSettingsFile> = library
-            .settings_files
-            .iter()
-            .filter(|file| file.internal)
-            .collect();
-        let mut column = page_column()
-            .child(back)
-            .child(detail_head(
-                &hp,
-                Some(lead_icon(&hp, ICON_SETTINGS)),
-                "Agent settings files",
-                "Each agent's own settings: its model, permissions, hooks and the servers it reaches.",
-                Vec::new(),
-            ))
-            .child(div().pt(px(10.0)).child(card(&hp, mine)));
-        if !internal.is_empty() {
-            let open = self.internal_files_open;
-            let hover = super::super::native_modal_kit::hsla(hp.raised_hover);
-            let toggle = div()
-                .id("agents-hub-settings-internal")
-                .w_full()
-                .cursor_pointer()
-                .hover(move |style| style.bg(hover))
-                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _window, cx| {
-                    this.internal_files_open = !this.internal_files_open;
-                    cx.notify();
-                }))
-                .child(plain_row(
-                    &hp,
-                    RowParts::new(format!("Files agents keep for themselves · {}", internal.len()))
-                        .lead(icon(
-                            if open { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_RIGHT },
-                            16.0,
-                            hp.muted,
-                        ))
-                        .sub("Agents write these on their own. Change them only when you know what they hold."),
-                ))
-                .into_any_element();
-            let mut rows = vec![toggle];
-            if open {
-                rows.extend(internal.into_iter().map(|file| row(file, cx)));
-            }
-            column = column.child(div().pt(px(14.0)).child(card(&hp, rows)));
-        }
-        column.into_any_element()
-    }
-
-    /// Sharing between agents: the Agent Sync view under a back link.
+    /// Sharing between agents: the Agent Sync view under its name.
     pub(crate) fn render_sharing(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let hp = self.hp;
-        let back = self.render_back(cx);
         v_flex()
             .size_full()
             .min_h_0()
@@ -290,7 +172,6 @@ impl GpuiAgentsHubModalWindow {
                     .px(px(8.0))
                     .pt(px(6.0))
                     .gap(px(8.0))
-                    .child(back)
                     .child(detail_head(
                         &hp,
                         Some(icon(ICON_LINK, 20.0, hp.muted)),

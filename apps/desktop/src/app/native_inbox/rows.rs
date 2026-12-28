@@ -20,7 +20,7 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 use serde_json::Value;
 
-use super::menus::{MenuItems, item_menu};
+use super::menus::{MenuItems, MenuPlace, item_menu};
 use super::page::{InboxPage, ListedRow, session_of};
 use super::parts::{
     COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, icon_button, small_button,
@@ -214,7 +214,7 @@ impl InboxPage {
         let open_key = key.clone();
         let menu: MenuItems = Rc::new({
             let (listed, session, key) = (listed.clone(), session, key.clone());
-            move || item_menu(&session, listed.get(), &key, false, false, false)
+            move || item_menu(&session, listed.get(), &key, MenuPlace::Row, false, false)
         });
         let more = menu.clone();
         let menu_name = format!("inbox-row-menu-{key}");

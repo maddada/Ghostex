@@ -196,8 +196,11 @@ fn busy_refusal(
     if crate::session_chat_options::cached_session_chat_terminal_notice(
         state, project_id, session_id,
     )
-    .is_some_and(|notice| notice.blocks_queued_delivery() && !is_delivery_verdict(&notice))
-    {
+    .is_some_and(|notice| {
+        notice.blocks_queued_delivery()
+            && !is_delivery_verdict(&notice)
+            && notice.kind != crate::session_chat_notice::SESSION_CHAT_NOTICE_INPUT_REJECTED
+    }) {
         return Some("A question or notice is open in its chat. Answer or close it first.".into());
     }
     None
