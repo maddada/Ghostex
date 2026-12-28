@@ -17,7 +17,15 @@ use crate::app::gx_store::gx_rpc;
 /// How often an open popover looks whether the copy is online yet.
 const LOOK_AGAIN: Duration = Duration::from_secs(4);
 
-const ONCE_ONLINE: &str = " Answers sent while this computer is off wait in the visitor's browser. Stopping takes the page offline within about ten minutes, but someone who had the link may still get at the old copy.";
+/// CDXC:Sharing 2026-12-29 DECISION:
+/// User, on the switch's seven lines: "bit too long text here please shorten it and split to 2 paragraphs if still long". So two short ones: where it goes, and what Stop can't take back.
+const STOPPING: &str =
+    "Stopping takes up to ten minutes, and people who had the link may still open the old copy.";
+
+/// Over the link of a page that has a copy online.
+pub(super) fn note() -> SharedString {
+    format!("Anyone with the link can view this Live page, also while this computer is off. Answers arrive in this chat when this computer is on and their page is open.\n\n{STOPPING}").into()
+}
 
 /// What the popover knows of the GitHub account a copy would go to.
 #[derive(Clone, Default)]
@@ -48,15 +56,16 @@ impl OnlineAccount {
                 let repository = account["repository"].as_str().unwrap_or_default();
                 let mut text = if account["first"] == true {
                     format!(
-                        "It opens while this computer is off. Makes the public repository {repository} on GitHub. The page in it is locked: only your link opens it."
+                        "Opens while this computer is off. Makes the public repository {repository}. Only your link opens the page."
                     )
                 } else {
                     format!(
-                        "It opens while this computer is off. It goes in your public repository {repository}, locked: only your link opens it."
+                        "Opens while this computer is off, from your public repository {repository}. Only your link opens it."
                     )
                 };
                 if on {
-                    text.push_str(ONCE_ONLINE);
+                    text.push_str("\n\n");
+                    text.push_str(STOPPING);
                 }
                 text
             }
