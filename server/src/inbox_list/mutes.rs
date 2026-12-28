@@ -85,6 +85,9 @@ pub(crate) fn refresh_mutes(db: &Connection, paths: &GxserverPaths) -> Result<Ve
     let changed: BTreeSet<&String> = (before.own.symmetric_difference(&next.own))
         .chain(before.by_space.symmetric_difference(&next.by_space))
         .collect();
+    drop(now);
+    // Again, for one made between the reading above and the new answer.
+    let _ = repository.with_project_metadata(take_in_worktrees);
     Ok(changed.into_iter().cloned().collect())
 }
 

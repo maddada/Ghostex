@@ -56,6 +56,7 @@ pub(crate) const NOTIFICATION_FEED_KIND_SEND_FAILED: &str = "sendFailed";
 pub(crate) const COORDINATOR_REPORTS_NOTICE_MARK: &str = "coordinator-reports";
 /// The `attentionEventId` (never sent to clients) of a row filed under a chat that a mute of its
 /// project doesn't hide: an account that is signed out, a guest who joined (inbox_list/mutes.rs).
+/// It isn't about the chat's turn, so the chat's next row or the end of its attention leaves it.
 pub(crate) const NEVER_MUTED_MARK: &str = "never-muted";
 /// The `attentionEventId` prefix (never sent raw to clients) marking a coordinator-owned
 /// `needsInput` row fired directly from a worker question filed into the coordinator's Inbox
@@ -157,14 +158,15 @@ pub(crate) fn insert_notification_feed_row(
     // A newer row of any other kind (finished, needs input, failed) therefore sits next to an unread
     // Not sent row: a session can hold two unread rows, Not sent and the newer one.
     db.execute(
-        "DELETE FROM notification_feed WHERE sessionId = ?1 AND readAt IS NULL AND (kind <> ?2 OR ?3 = ?2) AND COALESCE(attentionEventId, '') <> ?4 AND COALESCE(attentionEventId, '') NOT LIKE 'live-page-delivery:%' AND NOT (?3 = ?5 AND COALESCE(attentionEventId, '') LIKE ?6)",
+        "DELETE FROM notification_feed WHERE sessionId = ?1 AND readAt IS NULL AND (kind <> ?2 OR ?3 = ?2) AND COALESCE(attentionEventId, '') <> ?4 AND COALESCE(attentionEventId, '') NOT LIKE 'live-page-delivery:%' AND COALESCE(attentionEventId, '') <> ?7 AND NOT (?3 = ?5 AND COALESCE(attentionEventId, '') LIKE ?6)",
         params![
             row.session_id,
             NOTIFICATION_FEED_KIND_SEND_FAILED,
             row.kind,
             COORDINATOR_REPORTS_NOTICE_MARK,
             NOTIFICATION_FEED_KIND_FINISHED,
-            format!("{WORKER_ASK_NOTIFICATION_PREFIX}%")
+            format!("{WORKER_ASK_NOTIFICATION_PREFIX}%"),
+            NEVER_MUTED_MARK
         ],
     )
     .map_err(sql_error)?;
@@ -407,7 +409,7 @@ pub(crate) fn mark_session_notifications_read(
         // Attention ending on its own says nothing about a message that was not sent, nor about a
         // worker's question: that one is read once it is answered, snoozed or marked read
         // (`mark_worker_ask_notifications_read`).
-        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE sessionId = ?2 AND readAt IS NULL AND deferredAt IS NULL AND kind <> 'sendFailed' AND COALESCE(attentionEventId, '') NOT LIKE 'worker-ask:%'"
+        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE sessionId = ?2 AND readAt IS NULL AND deferredAt IS NULL AND kind <> 'sendFailed' AND COALESCE(attentionEventId, '') NOT LIKE 'worker-ask:%' AND COALESCE(attentionEventId, '') <> 'never-muted'"
     };
     db.execute(sql, params![now_iso(), session_id])
         .map_err(sql_error)
@@ -973,6 +975,7 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
     let mut unseen_count = 0usize;
     let mut next_unread: Option<(String, Option<String>)> = None;
     let mut quiet_rows = std::collections::HashSet::new();
+    let mut plain_notices = std::collections::HashSet::new();
     // CDXC:Mute 2026-12-28 WHY:
     // A muted project's rows count nowhere, but they are still sent, read and with `muted`, and the apps leave them out of the bell. A row that went away and came back would be new to a phone, which would then notify of an old request on every unmute; and apps that predate mute show it as read.
     let muted_projects: std::collections::HashSet<String> = DomainRepository::new(db, "")
@@ -991,11 +994,16 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
                 approval
             }
         };
+        let muted = muted_projects.contains(&project);
+        // A muted chat's approval must not come through on the notice that sits on top of it.
         let approval_row = approval
+            && !(never_muted && muted)
             && newest_by_session
                 .get(&session)
                 .is_some_and(|newest| newest == &id);
-        if !never_muted && muted_projects.contains(&project) {
+        if never_muted && muted {
+            plain_notices.insert(id.clone());
+        } else if muted {
             muted_rows.insert(id, approval_row);
             continue;
         }
@@ -1044,13 +1052,15 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
             item["seen"] = Value::Bool(true);
             continue;
         }
-        let active = item["sessionId"].as_str().is_some_and(|session| {
-            approvals.get(session) == Some(&true)
-                && newest_by_session
-                    .get(session)
-                    .and_then(|id| item["id"].as_str().map(|row| id == row))
-                    == Some(true)
-        });
+        let plain = (item["id"].as_str()).is_some_and(|id| plain_notices.contains(id));
+        let active = !plain
+            && item["sessionId"].as_str().is_some_and(|session| {
+                approvals.get(session) == Some(&true)
+                    && newest_by_session
+                        .get(session)
+                        .and_then(|id| item["id"].as_str().map(|row| id == row))
+                        == Some(true)
+            });
         if active {
             let is_seen = item["id"]
                 .as_str()
