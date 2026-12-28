@@ -394,6 +394,7 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
         "editor-daemon" => editors::editor_daemon_command(args),
         "extensions" => extensions::extensions_command(args),
         "acp-host" => {
+            crate::acp::small_program::become_small(args);
             let code = crate::acp::host::run(args);
             if code == 0 {
                 Ok(())

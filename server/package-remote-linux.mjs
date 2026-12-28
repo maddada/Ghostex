@@ -225,7 +225,7 @@ async function buildPackage({ config, outputDir, workRoot }) {
   await rm(stageDir, { force: true, recursive: true });
   await mkdir(binsDir, { recursive: true });
 
-  const { agentToolsBin, gxserverBin } = await buildGxserver(config);
+  const { agentToolsBin, chatHostBin, gxserverBin } = await buildGxserver(config);
   /*
    * CDXC:PromptSearch 2026-08-20:
    * zehn used to be built here with its own pinned Zig 0.16 toolchain. It is now
@@ -245,6 +245,9 @@ async function buildPackage({ config, outputDir, workRoot }) {
   await linkCli(binsDir);
   // What every chat runs for Ghostex's own tools (server/agent-tools).
   await copyExecutable(agentToolsBin, path.join(binsDir, 'ghostex-mcp'), 'ghostex-mcp');
+  // What carries each Native chat (server/src/acp/small_program.rs has the reason for its name).
+  await mkdir(path.join(binsDir, 'chat-host'));
+  await copyExecutable(chatHostBin, path.join(binsDir, 'chat-host', 'ghostex'), 'chat-host/ghostex');
   await copyStrippedExecutable(zmxBin, path.join(binsDir, 'zmx'), 'zmx');
   const tailcatBin = await buildTailcat({ arch: config.arch, localStart: config.localStart, workRoot });
   await copyExecutable(tailcatBin, path.join(binsDir, 'tailcat'), 'tailcat');
@@ -352,6 +355,8 @@ async function buildGxserver(config) {
       'gxserver',
       '--bin',
       'ghostex-mcp',
+      '--bin',
+      'ghostex-chat-host',
       ...localStartCargoArgs(config),
     ],
     {
@@ -362,6 +367,7 @@ async function buildGxserver(config) {
   const releaseDir = path.join(cargoTargetRoot(gxserverRoot), config.rustTarget, 'release');
   return {
     agentToolsBin: path.join(releaseDir, 'ghostex-mcp'),
+    chatHostBin: path.join(releaseDir, 'ghostex-chat-host'),
     gxserverBin: path.join(releaseDir, 'gxserver'),
   };
 }
@@ -506,6 +512,7 @@ async function validateLinuxPackage(packageDir, config) {
     'bin/gxserver',
     'bin/ghostex',
     'bin/ghostex-mcp',
+    'bin/chat-host/ghostex',
     'bin/zmx',
     'bin/tailcat',
     'bin/ghostex-tray',
@@ -518,6 +525,7 @@ async function validateLinuxPackage(packageDir, config) {
     'bin/gxserver',
     'bin/ghostex',
     'bin/ghostex-mcp',
+    'bin/chat-host/ghostex',
     'bin/zmx',
     'bin/tailcat',
     'bin/ghostex-tray',

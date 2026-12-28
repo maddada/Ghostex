@@ -68,6 +68,7 @@ mod omp_elicitation;
 mod options_changed;
 pub(crate) mod pending_switch;
 mod screen_input;
+pub mod small_program;
 pub(crate) mod spec;
 
 /// The reason the Codex Native driver puts on a managed-network approval card ("Network access

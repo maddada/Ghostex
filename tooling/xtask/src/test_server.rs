@@ -1336,6 +1336,8 @@ fn build_binaries() -> Res {
             "ghostex",
             "--bin",
             "ghostex-mcp",
+            "--bin",
+            "ghostex-chat-host",
         ])
         .current_dir(root().join("server"))
         .stdin(Stdio::null())
@@ -1382,10 +1384,26 @@ fn prepare_folder(server: &Server, debug: &Path, linked: bool) -> Res {
 /// What `ghostex connectors mcp` and `ghostex tools mcp` turn into (server/agent-tools).
 const AGENT_TOOLS: &str = "ghostex-mcp";
 
+/// What `ghostex acp-host` turns into on Linux (server/src/acp/small_program.rs). An older build
+/// has none.
+#[cfg(target_os = "linux")]
+fn prepare_chat_host(bin: &Path, debug: &Path) -> Res {
+    let folder = bin.join("chat-host");
+    let _ = fs::remove_dir_all(&folder);
+    let program = debug.join("ghostex-chat-host");
+    if program.is_file() {
+        fs::create_dir_all(&folder)?;
+        fs::copy(program, folder.join("ghostex"))?;
+    }
+    Ok(())
+}
+
 /// Linux and Windows: copies (or, `linked`, links) of the programs beside a `zmx` link. On Linux
 /// `ghostex` is a link to gxserver, as in a package.
 #[cfg(not(target_os = "macos"))]
 fn prepare_loose_programs(bin: &Path, debug: &Path, linked: bool) -> Res {
+    #[cfg(target_os = "linux")]
+    prepare_chat_host(bin, debug)?;
     for binary in ["gxserver", "ghostex", AGENT_TOOLS] {
         // An older build has none.
         if binary == AGENT_TOOLS && !debug.join(AGENT_TOOLS).is_file() {

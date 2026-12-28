@@ -303,7 +303,9 @@ pub fn package_bin_dir(executable: &Path) -> Option<PathBuf> {
         .filter(|bundle| bundle.extension() == Some("app".as_ref()));
     match bundle {
         Some(bundle) => Some(bundle.parent()?.join("bin")),
-        None => Some(folder.to_path_buf()),
+        // A Native chat's own small program sits one folder below (acp/small_program.rs).
+        None => crate::acp::small_program::out_of_folder(executable)
+            .or_else(|| Some(folder.to_path_buf())),
     }
 }
 

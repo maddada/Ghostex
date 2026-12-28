@@ -25,6 +25,7 @@ const remoteGxserverLinuxRequiredPackageResources = [
   'bin/zmx',
   'bin/ghostex',
   'bin/ghostex-mcp',
+  'bin/chat-host/ghostex',
   'bin/tailcat',
   'build-identity.json',
 ];

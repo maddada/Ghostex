@@ -233,6 +233,7 @@ for required in /AppRun /.ghostex-appimage /ghostex.desktop /ghostex.png /.DirIc
 	"/usr/share/metainfo/$APPSTREAM_ID.metainfo.xml" \
 	/opt/ghostex/Ghostex /opt/ghostex/ghostex-gpui-runtime /opt/ghostex/gxserver/bin/gxserver \
 	/opt/ghostex/gxserver/bin/ghostex /opt/ghostex/gxserver/bin/ghostex-mcp \
+	/opt/ghostex/gxserver/bin/chat-host/ghostex \
 	/opt/ghostex/resources/on-demand-resources.json \
 	/opt/ghostex/gxserver/skills/ghostex/SKILL.md /opt/ghostex/libxkbcommon-x11.so.0; do
 	grep -qxF "$required" <<<"$MEMBERS" || {

@@ -23,7 +23,7 @@ Ghostex/
 │   ├── editor/        # GhostexEditor daemon (Lexical prompt editor)
 │   ├── history-cli/   # `ghostex-history` CLI crate
 │   └── screen-helper/  tray-helper/
-├── server/            # gxserver crate (binaries: gxserver, ghostex); agent-tools/ is ghostex-mcp, what every chat runs for Ghostex's own tools
+├── server/            # gxserver crate (binaries: gxserver, ghostex); agent-tools/ is ghostex-mcp, what every chat runs for Ghostex's own tools; src/bin/ghostex-chat-host.rs is what carries each Native chat on Linux
 ├── packages/
 │   ├── shared/        # cross-app contracts + logic
 │   ├── core-ui/       # the remaining React UI (editor input, tooltips, assets)
