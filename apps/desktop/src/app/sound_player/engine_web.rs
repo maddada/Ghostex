@@ -14,15 +14,17 @@ pub(super) struct Engine {
 
 impl Engine {
     pub(super) fn start(data: SoundData, at: Duration) -> Result<Self, SoundFailure> {
-        // The page has no files of its own; whoever shows a sound here hands over its bytes.
-        let SoundData::Bytes(bytes) = data else {
-            return Err(SoundFailure::Gone);
+        let address = match data {
+            // The page has no files of its own.
+            SoundData::File(_) => return Err(SoundFailure::Gone),
+            SoundData::Address(address) => address,
+            SoundData::Bytes(bytes) => {
+                let part = js_sys::Uint8Array::from(&bytes[..]);
+                let blob = Blob::new_with_u8_array_sequence(&js_sys::Array::of1(&part))
+                    .map_err(|_| SoundFailure::Unreadable)?;
+                Url::create_object_url_with_blob(&blob).map_err(|_| SoundFailure::Unreadable)?
+            }
         };
-        let part = js_sys::Uint8Array::from(&bytes[..]);
-        let blob = Blob::new_with_u8_array_sequence(&js_sys::Array::of1(&part))
-            .map_err(|_| SoundFailure::Unreadable)?;
-        let address =
-            Url::create_object_url_with_blob(&blob).map_err(|_| SoundFailure::Unreadable)?;
         let audio =
             HtmlAudioElement::new_with_src(&address).map_err(|_| SoundFailure::NoSpeakers)?;
         audio.set_current_time(at.as_secs_f64());

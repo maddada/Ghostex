@@ -1,13 +1,11 @@
 //! Brings a sound a chat names to this page's player: gxserver hands out a link to the one file
-//! (server/src/file_links/), and its bytes are read when Play is pressed.
+//! (server/src/file_links/), which its audio element reads when Play is pressed.
 //! SEE-ALSO: the app's own, apps/desktop/src/app/session_chat/sounds.rs.
 
 use std::time::Duration;
 
 use gpui::{App, Task};
 use serde_json::json;
-use wasm_bindgen::JsCast as _;
-use wasm_bindgen_futures::JsFuture;
 
 use crate::app::sound_player::{SoundData, SoundFailure};
 
@@ -57,28 +55,6 @@ async fn read(project_id: &str, session_id: &str, path: &str) -> Result<SoundDat
         .as_str()
         .filter(|link| link.starts_with('/'))
         .ok_or(SoundFailure::Gone)?;
-    let window = web_sys::window().ok_or(SoundFailure::Unreachable)?;
-    let response: web_sys::Response =
-        JsFuture::from(window.fetch_with_str(&format!("{base}{link}?raw=1")))
-            .await
-            .map_err(|_| SoundFailure::Unreachable)?
-            .dyn_into()
-            .map_err(|_| SoundFailure::Unreachable)?;
-    if !response.ok() {
-        return Err(SoundFailure::Gone);
-    }
-    let size = response.headers().get("content-length").ok().flatten();
-    let size = size.and_then(|size| size.parse::<u64>().ok());
-    if size.is_some_and(|size| size > ghostex_gx_protocol::sound_file::MAX_SOUND_BYTES) {
-        return Err(SoundFailure::TooLarge);
-    }
-    let bytes = response
-        .array_buffer()
-        .map_err(|_| SoundFailure::Unreachable)?;
-    let bytes = JsFuture::from(bytes)
-        .await
-        .map_err(|_| SoundFailure::Unreachable)?;
-    Ok(SoundData::Bytes(
-        js_sys::Uint8Array::new(&bytes).to_vec().into(),
-    ))
+    // The page's code may not read a file link, its audio element may (server/src/file_links/serve.rs).
+    Ok(SoundData::Address(format!("{base}{link}?raw=1")))
 }

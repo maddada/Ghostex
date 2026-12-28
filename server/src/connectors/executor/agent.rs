@@ -450,7 +450,12 @@ mod tests {
             content[0],
             json!({ "type": "text", "text": "Transcript ready." })
         );
-        assert_eq!(content[1], json!({ "type": "text", "text": "[audio]" }));
+        // The first one holds a real sound's head, so it is kept and named by its file.
+        let kept = content[1]["text"].as_str().unwrap_or_default();
+        assert!(
+            kept.starts_with("[audio](") && kept.ends_with(".wav)"),
+            "{kept}"
+        );
         assert_eq!(content[2], json!({ "type": "text", "text": "[audio]" }));
         assert_eq!(content[3]["type"], "image");
         assert_eq!(content[3]["data"], "iVBORw0KGgo=");

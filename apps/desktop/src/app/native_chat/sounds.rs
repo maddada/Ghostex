@@ -94,7 +94,8 @@ impl NativeChatView {
             "{}{path}",
             chat_sound_prefix(machine_id, project_id, session_id)
         );
-        let name = sound["name"].as_str().unwrap_or(path).to_string();
+        let name = sound["name"].as_str();
+        let name = name.unwrap_or(ghostex_i18n::tr("Sound")).to_string();
         let length = sound["lengthMs"].as_u64().map(Duration::from_millis);
         let coming = sound["state"] == "coming";
         #[cfg(not(ghostex_web))]
