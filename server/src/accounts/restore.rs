@@ -146,7 +146,7 @@ pub(super) fn last_plan(selector: &str) -> Option<Plan> {
 /// Restores slot `selector` when the accounts snapshot reads it Needs sign-in, before a session
 /// starts, wakes, resumes or switches onto it. True when its login was put back.
 pub(crate) fn before_start(home: &Path, selector: &str) -> bool {
-    if rescue(home, selector) {
+    if rescue(home, selector, Duration::from_secs(10)) == Rescue::Saved {
         super::runtime::invalidate_snapshot();
         return true;
     }
@@ -396,7 +396,7 @@ pub(super) fn note_replaced(lineages: impl IntoIterator<Item = String>) {
 
 /// A sign-in in a profile whose slot got something else, made there since. Its access key says
 /// nothing: that one ends after hours without use, and Claude then renews it.
-fn is_new_sign_in(profile: &str) -> bool {
+pub(super) fn is_new_sign_in(profile: &str) -> bool {
     let value: Value = serde_json::from_str(profile).unwrap_or_default();
     let is_over = value["claudeAiOauth"]["refreshTokenExpiresAt"]
         .as_i64()
@@ -422,9 +422,11 @@ pub(super) fn is_only_in_profile(home: &Path, selector: &str, email: &str) -> Re
 }
 
 /// The credentials in slot `selector`'s session profile, whoever's they are.
-pub(super) fn profile_credentials(home: &Path, selector: &str) -> Option<String> {
-    let slot = ClaudeSlot::read(home, selector).ok()?;
-    profile_text(Path::new(&slot.session_dir()), None).ok()?
+pub(super) fn profile_credentials(home: &Path, selector: &str) -> Result<Option<String>, ()> {
+    match ClaudeSlot::read(home, selector) {
+        Ok(slot) => profile_text(Path::new(&slot.session_dir()), None),
+        Err(_) => Ok(None),
+    }
 }
 
 /// Saves a sign-in that only the slot's session profile has into the slot, as [`restore`] does:
@@ -444,34 +446,49 @@ pub(super) fn bring_home(home: &Path, selector: &str, email: &str) -> Result<boo
     saved.then_some(true).ok_or(())
 }
 
+/// What [`rescue`] did.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Rescue {
+    NotNeeded,
+    Saved,
+    /// There is such a sign-in, and it couldn't be saved now.
+    Waits,
+}
+
 /// A chat is about to start on a slot that got a token, or nothing, while the user signed in to
-/// the account in a chat there: cswap would delete that sign-in now. True when it is saved.
-pub(super) fn rescue(home: &Path, selector: &str) -> bool {
+/// the account in a chat there: cswap would delete that sign-in now, so it is saved first. Waits up
+/// to `wait` for a login that is being changed, and only when there is something to save.
+pub(super) fn rescue(home: &Path, selector: &str, wait: Duration) -> Rescue {
     let Ok(slot) = ClaudeSlot::read(home, selector) else {
-        return false;
+        return Rescue::NotNeeded;
     };
-    if !crate::agent_data_access::sign_ins_allowed()
-        || !profile_is_stale(Path::new(&slot.session_dir()))
-    {
-        return false;
+    let needed = || {
+        let renews = saved_login(home, selector, slot.email())
+            .is_ok_and(|saved| saved.is_none_or(|saved| lineage(&saved).is_some()));
+        profile_is_stale(Path::new(&slot.session_dir()))
+            && !renews
+            && is_only_in_profile(home, selector, slot.email()) != Ok(false)
+            && claudes_on_profile(home, selector) == 0
+    };
+    if !crate::agent_data_access::sign_ins_allowed() || !needed() {
+        return Rescue::NotNeeded;
     }
-    // Another account's login may be changing now, which takes a moment. Who changes this one looks
-    // for such a sign-in itself.
     let started = Instant::now();
     let _changing = loop {
         if let Some(changing) = super::long_token::try_changing() {
             break changing;
         }
-        if started.elapsed() > Duration::from_secs(30) {
-            return false;
+        if started.elapsed() >= wait {
+            return Rescue::Waits;
         }
         std::thread::sleep(Duration::from_millis(50));
     };
-    let renews = match saved_login(home, selector, slot.email()) {
-        Ok(saved) => saved.is_none_or(|saved| lineage(&saved).is_some()),
-        Err(()) => true,
-    };
-    !renews && bring_home(home, selector, slot.email()) == Ok(true)
+    match bring_home(home, selector, slot.email()) {
+        Ok(true) => Rescue::Saved,
+        // Who had the lock saved it.
+        _ if !needed() => Rescue::NotNeeded,
+        _ => Rescue::Waits,
+    }
 }
 
 /// The copy cswap keeps of the slot's login before the present one.
@@ -484,13 +501,11 @@ pub(super) fn previous_login(home: &Path, selector: &str, email: &str) -> Option
 }
 
 /// The computer's own `~/.claude` login.
-pub(super) fn default_login(home: &Path) -> Option<String> {
+pub(super) fn default_login(home: &Path) -> Result<Option<String>, ()> {
     profile_text(
         &ghostex_paths::agent_homes::claude_default_home(&home),
         Some("Claude Code-credentials"),
     )
-    .ok()
-    .flatten()
 }
 
 /// cswap's mark on a profile whose slot got another login while a Claude ran there, in both places

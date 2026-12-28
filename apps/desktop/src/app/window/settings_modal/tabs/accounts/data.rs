@@ -319,7 +319,7 @@ impl Account {
     }
 
     /// The wizard gave the account a one-year sign-in, and nobody signs in here any more
-    /// (gxserver's `oneYear`): "Signed in until 28 Dec 2027".
+    /// (gxserver's `oneYear`): "Sign-in ends 28 Dec 2027".
     fn signed_in_for_a_year(&self) -> Option<String> {
         let year = &self.raw["oneYear"];
         if !self.goes_without_sign_in() {
@@ -332,7 +332,7 @@ impl Account {
             return Some("One-year sign-in".to_string());
         };
         let day = ends.with_timezone(&chrono::Local).format("%-d %b %Y");
-        Some(format!("Signed in until {day}"))
+        Some(format!("Sign-in ends {day}"))
     }
 
     fn goes_without_sign_in(&self) -> bool {

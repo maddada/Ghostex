@@ -17,7 +17,13 @@ pub(crate) fn rebind_exhausted(
     let runtime = &session["runtimeSettings"];
     if runtime["accountProvider"] == "claude" {
         if let (Ok(home), Some(slot)) = (launch::home(), runtime["accountSlot"].as_str()) {
-            super::restore::rescue(&home, slot);
+            // Short: this can run under the lock every send needs. Refused, the sign-in stays.
+            let wait = std::time::Duration::from_secs(3);
+            if super::restore::rescue(&home, slot, wait) == super::restore::Rescue::Waits {
+                return Err(DomainStateError::bad_request(
+                    "You signed in to this account just now, and Ghostex is still saving that. Try again in a moment.",
+                ));
+            }
         }
     }
     let Some((account, command)) = rebind_target(repository, project, &session)? else {

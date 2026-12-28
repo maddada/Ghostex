@@ -23,7 +23,10 @@ pub(super) fn answer(state: &AppState, server_id: &str) -> Value {
     let mut accounts = serde_json::Map::new();
     let refused = signed_out_tokens();
     // Sent by a Ghostex from before the wizard: used here, and no copy is kept.
-    for sent in held::all().iter().filter(|sent| sent.from == server_id) {
+    for sent in held::all()
+        .iter()
+        .filter(|sent| sent.from == server_id && !sent.left)
+    {
         let does = if refused.contains(&sent.account_id) {
             "refused"
         } else {

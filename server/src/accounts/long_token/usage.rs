@@ -657,7 +657,7 @@ pub(super) fn take(
     };
     let held = super::held::find(id).filter(|held| held.token_sha256 == fingerprint);
     // The wizard keeps a sent token with this computer's own ones (night_cover.rs).
-    let here = tokens::here(id).filter(|_| super::night_cover::on(id));
+    let here = tokens::here(id).filter(|_| super::night_cover::on(id).is_some());
     let from_there = held.as_ref().is_some_and(|held| held.from == server_id)
         || here
             .as_ref()

@@ -715,6 +715,7 @@ fn film_window(
     cx: &mut gpui::AsyncApp,
 ) {
     cx.spawn(async move |cx| {
+        let mut saving = Vec::new();
         loop {
             let drawn = cx.update_window(window.into(), |_, window, cx| {
                 window.draw(cx).clear(cx);
@@ -725,11 +726,13 @@ fn film_window(
             };
             if let Ok(image) = image {
                 let file = folder.join(format!("{:07}.png", began.elapsed().as_millis()));
-                cx.background_executor()
-                    .spawn(async move {
+                // Its own thread: headless, the background executor is this thread too.
+                saving.retain(|thread: &std::thread::JoinHandle<()>| !thread.is_finished());
+                if saving.len() < 6 {
+                    saving.push(std::thread::spawn(move || {
                         let _ = image.save(file);
-                    })
-                    .detach();
+                    }));
+                }
             }
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(80))

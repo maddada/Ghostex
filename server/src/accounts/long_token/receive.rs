@@ -214,7 +214,24 @@ pub(super) fn bring_home(home: &Path, row: &SwapRow) -> Result<bool, DomainState
     if row.slot.is_empty() {
         return Ok(false);
     }
-    restore::bring_home(home, &row.slot, &row.email).map_err(|()| unread())
+    if restore::bring_home(home, &row.slot, &row.email).map_err(|()| unread())? {
+        return Ok(true);
+    }
+    if saved(home, row)? == Login::SignIn || is_only_in_chat(home, row)? {
+        return Ok(false);
+    }
+    // `cswap switch` saves what `~/.claude` holds into the slot it leaves. A one-year token there
+    // names no account, so it can land on a newer sign-in, which is then only in the slot's
+    // previous copy.
+    let previous = restore::previous_login(home, &row.slot, &row.email)
+        .filter(|login| kind(Some(login.clone())) == Login::SignIn)
+        .filter(|login| restore::is_new_sign_in(login))
+        .and_then(|login| serde_json::from_str(&login).ok());
+    let Some(login) = previous else {
+        return Ok(false);
+    };
+    night_cover::import(home, row, login, true)?;
+    Ok(saved(home, row)? == Login::SignIn)
 }
 
 /// Whether the account's newest sign-in is only in a chat's Claude so far.
@@ -332,7 +349,7 @@ fn save(
         let has_own = match &holds {
             None => on_default_login,
             Some(Login::SignIn | Login::SignedOut | Login::Nothing) => true,
-            Some(Login::Token(_)) => night_cover::owns_slot(&id),
+            Some(Login::Token(_)) => night_cover::owns_slot(&id) || night_cover::still_has(&id),
         };
         if has_own {
             night_cover::wake();
@@ -420,6 +437,7 @@ fn save(
             ends_at: Some(text(params, "endsAt"))
                 .filter(|at| !at.is_empty())
                 .map(str::to_string),
+            left: false,
         }),
     )?;
     if !known {
@@ -547,7 +565,7 @@ fn held_slot(
     server_id: &str,
     account_id: &str,
 ) -> Option<(Held, Option<SwapRow>)> {
-    let held = held::find(account_id).filter(|held| held.from == server_id)?;
+    let held = held::find_any(account_id).filter(|held| held.from == server_id)?;
     let row = swap_row(&state.paths.home_dir, &held.identity);
     Some((held, row))
 }
@@ -601,15 +619,20 @@ pub(super) fn forget_previous(home: &Path, row: &SwapRow, sha256: &str) {
 }
 
 /// Whether the token `sha256` is still in the slot's session profile, where a Claude that started
-/// on it has it from.
+/// on it has it from. One that can't be read now counts as the token, until it can.
 pub(super) fn on_profile(home: &Path, row: &SwapRow, sha256: &str) -> bool {
-    restore::profile_credentials(home, &row.slot).is_some_and(|login| is_token(&login, sha256))
+    restore::profile_credentials(home, &row.slot).map_or(true, |login| {
+        login.is_some_and(|login| is_token(&login, sha256))
+    })
 }
 
 /// Whether the computer's own `~/.claude` login is the token `sha256`: `cswap switch` copies a
-/// slot's login there, and Ghostex never changes that one.
+/// slot's login there, and Ghostex never changes that one. As [`on_profile`] where it can't be read.
 pub(super) fn on_default(home: &Path, sha256: &str) -> bool {
-    restore::default_login(home).is_some_and(|login| is_token(&login, sha256))
+    claude_resets::forget_keychain_reads();
+    restore::default_login(home).map_or(true, |login| {
+        login.is_some_and(|login| is_token(&login, sha256))
+    })
 }
 
 fn drop_token(
@@ -624,32 +647,39 @@ fn drop_token(
     };
     let swap = swap_allowed(home)?;
     let db = crate::storage::open_gxserver_database(&state.paths).map_err(store::error)?;
-    let on_default = on_default(home, &held.token_sha256);
     let Some(row) = row else {
-        if on_default {
+        // `cswap remove` worked and the rest didn't.
+        let saved = store::read(&db)?
+            .accounts
+            .into_iter()
+            .find(|saved| saved.id == id);
+        if let (Some(saved), Some(row)) = (saved, SwapRow::new(&held.identity)) {
+            if !saved.selector.is_empty() && !held.left {
+                let slot = saved.selector;
+                sign_out(state, &db, &held, &SwapRow { slot, ..row })?;
+            }
+        }
+        if on_default(home, &held.token_sha256) {
             return Ok("inUse");
         }
         held::keep(&db, id, None)?;
         return Ok("dropped");
     };
     bring_home(home, &row)?;
-    match login(home, &row)? {
-        Login::Token(fingerprint) if fingerprint == held.token_sha256 => {}
-        // Signed in in a chat that still runs: Claude Swap's copy is the token until it is idle.
-        Login::SignIn if saved(home, &row)? == Login::Token(held.token_sha256.clone()) => {
-            return Ok("inUse");
-        }
-        _ if on_default => return Ok("inUse"),
-        // The user signed in here since, or put a token of their own there.
-        Login::Token(_) | Login::SignIn | Login::SignedOut => {
-            forget_previous(home, &row, &held.token_sha256);
+    let holds = login(home, &row)?;
+    if holds != Login::Token(held.token_sha256.clone()) {
+        // The user signed in here since, or put a token of their own there. A chat may still run
+        // on the sent one, or the new sign-in is only with a Claude that runs.
+        return Ok(if !night_cover::clear(home, &row, &held.token_sha256)? {
+            "inUse"
+        } else {
             held::keep(&db, id, None)?;
-            return Ok("signedInThere");
-        }
-        Login::Nothing => {
-            held::keep(&db, id, None)?;
-            return Ok("notHeld");
-        }
+            if holds == Login::Nothing {
+                "notHeld"
+            } else {
+                "signedInThere"
+            }
+        });
     }
     // It asks once whether to remove the account.
     let said = run_swap(home, &swap, &["remove", &row.slot], b"y\n");
@@ -663,7 +693,7 @@ fn drop_token(
         ));
     }
     sign_out(state, &db, &held, &row)?;
-    if on_default {
+    if on_default(home, &held.token_sha256) {
         return Ok("inUse");
     }
     held::keep(&db, id, None)?;

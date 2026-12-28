@@ -79,7 +79,10 @@ fn begin(state: &AppState, db: &Connection, id: &str) -> Result<(), DomainStateE
         return Ok(());
     }
     on_default_login().remove(id);
-    if usable_token(state, id).is_none() || !crate::agent_data_access::sign_ins_allowed() {
+    if usable_token(state, id).is_none()
+        || waits(id)
+        || !crate::agent_data_access::sign_ins_allowed()
+    {
         return Ok(());
     }
     let repo = DomainRepository::new(db, &state.metadata.server_id);
@@ -110,13 +113,20 @@ pub(super) fn can_replace(
     account: &SavedAccount,
 ) -> Result<bool, DomainStateError> {
     let home = &state.paths.home_dir;
-    if !is_due(&account.id) || runs_on_default_login(home, account) {
+    if !is_due(&account.id) || waits(&account.id) || runs_on_default_login(home, account) {
         return Ok(false);
     }
     match receive::swap_row(home, &account.identity) {
         Some(row) => Ok(receive::login(home, &row)? == Login::SignIn),
         None => Ok(false),
     }
+}
+
+/// Whether the last try is too short ago.
+fn waits(id: &str) -> bool {
+    let saved = saved();
+    let wait = saved.as_ref().and_then(|saved| saved.waits.get(id));
+    wait.is_some_and(|wait| wait.until > Utc::now())
 }
 
 /// Whether the change is still wanted: the user can go back while it runs.
@@ -259,6 +269,7 @@ fn stay(state: &AppState, db: &Connection, id: &str) -> Result<(), DomainStateEr
         let _changing = receive::changing();
         put_back(state, db, id)
     };
+    let restarts = cover(id).is_some_and(|cover| cover.chats.iter().any(|chat| chat.stopped));
     // They must not sleep for good, whatever went wrong.
     start_chats(state, db, id, Start::OnSignIn)?;
     change(db, |saved| {
@@ -268,14 +279,11 @@ fn stay(state: &AppState, db: &Connection, id: &str) -> Result<(), DomainStateEr
             .is_some_and(|cover| cover.phase == Phase::Changing)
         {
             saved.covers.remove(id);
-            let waits = saved.waits.entry(id.to_string()).or_default();
+            let wait = saved.waits.entry(id.to_string()).or_default();
             let last = LOOK_AGAIN_AFTER_MINUTES.len() - 1;
-            let minutes = LOOK_AGAIN_AFTER_MINUTES[last.min(*waits as usize)];
-            *waits += 1;
-            saved.not_before.insert(
-                id.to_string(),
-                Utc::now() + chrono::Duration::minutes(minutes),
-            );
+            let minutes = LOOK_AGAIN_AFTER_MINUTES[last.min(wait.tries as usize)];
+            wait.until = Utc::now() + chrono::Duration::minutes(minutes);
+            wait.tries += u32::from(restarts);
         }
     })?;
     // `find_lost` tries it again.
@@ -306,7 +314,7 @@ fn put_back(state: &AppState, db: &Connection, id: &str) -> Result<bool, DomainS
 }
 
 /// The locked away sign-in isn't needed once Claude Swap's own copy is one again. It stays while
-/// `~/.claude` holds a one-year token: `cswap switch` can put that over the account's sign-in.
+/// `~/.claude` holds the account's token: `cswap switch` can put that over the sign-in.
 fn forget_locked_away(
     home: &std::path::Path,
     db: &Connection,
@@ -314,8 +322,8 @@ fn forget_locked_away(
     row: &SwapRow,
 ) -> Result<bool, DomainStateError> {
     let is_back = receive::saved(home, row)? == Login::SignIn;
-    let own = receive::kind(restore::default_login(home));
-    if is_back && !matches!(own, Login::Token(_)) {
+    let sha = cover(id).map(|cover| cover.token_sha256);
+    if is_back && sha.is_none_or(|sha| sha.is_empty() || !receive::on_default(home, &sha)) {
         kept::forget(db, id);
     }
     Ok(is_back)
