@@ -91,8 +91,11 @@ pub fn edited(state: &mut ChatState, text: &str, version: Option<&Value>, contex
         cancel_pending_push(state);
         return;
     }
-    // The first character goes at once: gxserver starts a sleeping chat on it.
-    let begins = state.composer.text.trim().is_empty() && !text.trim().is_empty();
+    // The first character goes at once: gxserver starts a sleeping chat on it. Not while a send is
+    // on its way, whose own save would swallow it (`push_after_pause`).
+    let begins = state.composer.text.trim().is_empty()
+        && !text.trim().is_empty()
+        && state.composer.submitting.is_none();
     state.composer.draft_sync.pending_push = Some((text.to_string(), version.clone()));
     state.core.timers.arm(
         DRAFT_PUSH_TIMER,

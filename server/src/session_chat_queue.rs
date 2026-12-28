@@ -907,6 +907,20 @@ pub fn handle_session_chat_queue_endpoint(
                 }),
             );
             let draft = result?;
+            if draft.content == content
+                && before
+                    .as_ref()
+                    .map(|draft| draft.content.as_str())
+                    .unwrap_or_default()
+                    != content
+            {
+                crate::session_draft_start::text_changed(
+                    &project_id,
+                    &session_id,
+                    &content,
+                    &client_id,
+                );
+            }
             (
                 json!({
                     "draft": serde_json::to_value(&draft).unwrap_or(Value::Null),

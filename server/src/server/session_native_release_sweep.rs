@@ -99,12 +99,13 @@ async fn run_sweep(state: &Arc<AppState>) {
 }
 
 /// What the sweep saw of a chat when it picked it: whether it read running, and when its activity
-/// last changed and its last turn started.
+/// last changed, its last turn started and its unsent text last changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct PickedState {
     lifecycle: String,
     activity_changed_at: Option<String>,
     last_active_at: Option<String>,
+    last_draft_edit_ms: Option<i64>,
 }
 
 fn picked_state(session: &Value) -> PickedState {
@@ -118,6 +119,9 @@ fn picked_state(session: &Value) -> PickedState {
         lifecycle: crate::presentation::effective_lifecycle_state(session),
         activity_changed_at: text("/runtimeSettings/agentActivity/lastChangedAt"),
         last_active_at: text("/lastActiveAt"),
+        last_draft_edit_ms: text("/projectId")
+            .zip(text("/sessionId"))
+            .and_then(|(project, id)| crate::session_draft_start::last_edit_ms(&project, &id)),
     }
 }
 

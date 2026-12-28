@@ -24,11 +24,15 @@ use crate::storage::open_gxserver_database;
 const TRY_AGAIN_AFTER_MS: i64 = 60_000;
 /// Edits older than this no longer hold a chat (the longest idle time is far below it).
 const FORGET_AFTER_MS: i64 = 60 * 60_000;
+/// How long a start keeps messages to the chat waiting. A send gives up after 5 seconds.
+const HOLD_SENDS: std::time::Duration = std::time::Duration::from_secs(4);
 
 #[derive(Clone, Copy, Default)]
 struct Typing {
     last_edit_ms: i64,
     last_try_ms: i64,
+    /// New text was saved and [`draft_saved`] hasn't looked at it yet.
+    starts: bool,
 }
 
 type Key = (String, String);
@@ -46,30 +50,51 @@ pub(crate) fn last_edit_ms(project_id: &str, session_id: &str) -> Option<i64> {
         .map(|typing| typing.last_edit_ms)
 }
 
+/// A save changed the chat's unsent text (session_chat_queue.rs). Text Ghostex itself put there
+/// doesn't count, and neither does a box saved again unchanged, which every client does when the
+/// user leaves it.
+pub(crate) fn text_changed(project_id: &str, session_id: &str, content: &str, client_id: &str) {
+    if content.trim().is_empty() || client_id.starts_with("gxserver-") {
+        return;
+    }
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut typing = typing();
+    typing.retain(|_, seen| now - seen.last_edit_ms < FORGET_AFTER_MS);
+    let seen = typing
+        .entry((project_id.to_string(), session_id.to_string()))
+        .or_default();
+    seen.last_edit_ms = now;
+    seen.starts = true;
+}
+
 /// The user's own client saved the text of the box (`body` is `setSessionChatDraft`'s). Starts the
-/// chat's agent when it sleeps; nothing for text Ghostex itself put there, or a box just emptied.
+/// chat's agent when it sleeps and [`text_changed`] just saw new text.
+///
+/// CDXC:SessionSleep 2026-12-28 WHY:
+/// The chat's send lock is held from the check until the daemon runs. A move to another computer or project and a change of agent hold it too while they put the chat to sleep, so a letter typed meanwhile can't start the old agent beside the new one, and a message sent now waits for this start instead of finding half of it. It is let go after [`HOLD_SENDS`], before a send gives up on it.
 pub(crate) fn draft_saved(state: &AppState, body: &Value) {
     let text = |name: &str| {
         body.pointer(&format!("/params/{name}"))
             .and_then(Value::as_str)
             .unwrap_or_default()
     };
-    if text("content").trim().is_empty() || text("clientId").starts_with("gxserver-") {
-        return;
-    }
     let key = (text("projectId").to_string(), text("sessionId").to_string());
     let now = chrono::Utc::now().timestamp_millis();
     {
         let mut typing = typing();
-        typing.retain(|_, seen| now - seen.last_edit_ms < FORGET_AFTER_MS);
-        let seen = typing.entry(key.clone()).or_default();
-        seen.last_edit_ms = now;
-        if now - seen.last_try_ms < TRY_AGAIN_AFTER_MS {
+        let Some(seen) = typing.get_mut(&key) else {
+            return;
+        };
+        if !std::mem::take(&mut seen.starts) || now - seen.last_try_ms < TRY_AGAIN_AFTER_MS {
             return;
         }
     }
     let state = state.clone();
     tokio::spawn(async move {
+        let lock = crate::acp::channel::session_switch_lock(&key.0, &key.1);
+        let Ok(sends_wait) = lock.try_lock_owned() else {
+            return;
+        };
         let reader = (state.clone(), key.clone());
         let sleeps =
             tokio::task::spawn_blocking(move || sleeping_native_chat(&reader.0, &reader.1))
@@ -83,13 +108,24 @@ pub(crate) fn draft_saved(state: &AppState, body: &Value) {
         }
         // A start that fails here is not reported: the message, once sent, starts the chat again
         // and shows what is wrong.
-        let _ = crate::session_chat_send_wake::wake_session(&state, &key.0, &key.1).await;
+        let wake = tokio::spawn(async move {
+            crate::session_chat_send_wake::wake_sleeping_session(&state, &key.0, &key.1).await;
+        });
+        let _ = tokio::time::timeout(HOLD_SENDS, wake).await;
+        drop(sends_wait);
     });
 }
 
 /// BLOCKING. A Native chat of this computer whose agent was stopped and has a conversation to
-/// resume, while memory is not short.
+/// resume, while memory is not short and nothing else changes the chat.
 fn sleeping_native_chat(state: &AppState, key: &Key) -> bool {
+    // Its account's sign-in is being checked, and a Claude started now would hold that up (as in
+    // session_chat_send/send_http.rs).
+    if crate::acp::channel::is_switching(&key.0, &key.1)
+        || crate::accounts::long_token::night_cover::checks_chat(&key.0, &key.1)
+    {
+        return false;
+    }
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return false;
     };
