@@ -37,7 +37,7 @@ impl GhostexGpuiApp {
         }
     }
 
-    fn unmap_tab_of_start(&mut self, key: &SessionKey) -> Option<TerminalSessionId> {
+    pub(crate) fn unmap_tab_of_start(&mut self, key: &SessionKey) -> Option<TerminalSessionId> {
         match workspace_key(key) {
             GpuiWorkspaceTerminalSessionKey::Local(key) => {
                 self.local_workspace_session_mappings.remove(&key)
@@ -46,6 +46,12 @@ impl GhostexGpuiApp {
                 self.remote_attach_sessions.remove(&key)
             }
         }
+    }
+
+    /// Its tab, while its project is the one on screen.
+    pub(crate) fn shown_tab_of_failed_start(&self, key: &SessionKey) -> Option<TerminalSessionId> {
+        self.tab_of_failed_start(key)
+            .filter(|_| self.shows_project_of(key))
     }
 
     fn shows_project(&self, project: &ProjectKey) -> bool {
@@ -80,6 +86,7 @@ impl GhostexGpuiApp {
         &mut self,
         key: &SessionKey,
         front: bool,
+        cx: &mut Context<Self>,
     ) -> Option<TerminalSessionId> {
         let pane = self.agents_workspace.focused_pane;
         let shown = self.agents_workspace.active_session_in_pane(pane);
@@ -88,6 +95,7 @@ impl GhostexGpuiApp {
             self.agents_workspace.select_tab(pane, shown);
         }
         self.map_tab_of_start(key, tab);
+        self.failed_start_has_a_new_tab(key, cx);
         Some(tab)
     }
 
@@ -108,7 +116,7 @@ impl GhostexGpuiApp {
         self.hand_over_staged_tabs();
         let known = self.tab_of_failed_start(key);
         let known = known.filter(|tab| self.agents_workspace.pane_id_for_session(*tab).is_some());
-        let Some(tab) = known.or_else(|| self.make_tab_for_failed_start(key, front)) else {
+        let Some(tab) = known.or_else(|| self.make_tab_for_failed_start(key, front, cx)) else {
             return;
         };
         let title = self
@@ -144,6 +152,9 @@ impl GhostexGpuiApp {
             .and_then(|failed| failed.staged_tab());
         if let Some(tab) = staged {
             let project = key.project_key().to_workspace_project_id();
+            if self.shows_project_of(key) {
+                return self.native_chat_views.get(&tab).cloned();
+            }
             let parked = self.parked_agents_chat_runtimes_by_project.get(&project)?;
             return parked.native_views.get(&tab).cloned();
         }
@@ -158,7 +169,7 @@ impl GhostexGpuiApp {
 
     /// A box with something in it stays under the card. An empty one is not shown, for nothing
     /// typed there would be sent.
-    fn failed_start_keeps_its_box(&mut self, key: &SessionKey, cx: &mut Context<Self>) {
+    pub(crate) fn failed_start_keeps_its_box(&mut self, key: &SessionKey, cx: &mut Context<Self>) {
         let card = self.failed_start(key).map(|failed| failed.card().clone());
         let chat = self.box_of_failed_start(key);
         if let (Some(chat), Some(card)) = (chat, card)
@@ -307,14 +318,33 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The session exists now, and goes on in the tab. Whether the user is looking at it.
+    /// The session exists now, and goes on in the tab. Whether the user is looking at it. `tab` is
+    /// its number in its project, and `typed` what is in its message box.
     pub(crate) fn failed_start_tab_was_made(
         &mut self,
         pending: &SessionKey,
         real: &SessionKey,
+        tab: Option<TerminalSessionId>,
+        typed: &str,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(tab) = self.unmap_tab_of_start(pending) else {
+        let shown = self.shows_project_of(pending);
+        let mapped = self.unmap_tab_of_start(pending).filter(|_| shown);
+        // Its project went off the screen meanwhile, with its tabs.
+        let parked = tab.filter(|_| !shown && pending.project_key() == real.project_key());
+        if let Some(tab) = parked {
+            let project = pending.project_key().to_workspace_project_id();
+            let chats = self.parked_agents_chat_runtimes_by_project.get(&project);
+            let chat = chats.and_then(|parked| parked.native_views.get(&tab).cloned());
+            match chat {
+                Some(chat) => chat.update(cx, |chat, _| chat.start_failure = None),
+                None => self.box_opens_with(real, typed),
+            }
+            self.give_parked_tab(pending, tab, real, cx);
+            return false;
+        }
+        let Some(tab) = mapped else {
+            self.box_opens_with(real, typed);
             return false;
         };
         // The list may have brought a tab for it already.
@@ -325,11 +355,12 @@ impl GhostexGpuiApp {
             self.agents_workspace.close_tab(pane, other);
         }
         self.map_tab_of_start(real, tab);
-        if let Some(chat) = self.native_chat_views.get(&tab) {
-            chat.update(cx, |chat, cx| {
+        match self.native_chat_views.get(&tab) {
+            Some(chat) => chat.update(cx, |chat, cx| {
                 chat.start_failure = None;
                 cx.notify();
-            });
+            }),
+            None => self.box_opens_with(real, typed),
         }
         // Binds the message box to the session, which sends what was to be sent.
         if self.agents_chat_mode_sessions.contains(&tab) {

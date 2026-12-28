@@ -18,6 +18,7 @@ use ghostex_gx_core::{
 };
 use gpui::{Context, Entity, FocusHandle, Subscription};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::super::host::now_ms;
 use super::claim::{CreateHost, PendingCreate};
@@ -38,6 +39,9 @@ pub(crate) struct FailedStart {
     pane: StartFailurePane,
     /// The tab that was put up for it, of a project that is not shown (`hand_over_staged_tabs`).
     staged: Option<TerminalSessionId>,
+    /// The number of its tab in its project, from Try again on: that project may be off the screen
+    /// when the start is through.
+    tab: Option<TerminalSessionId>,
     /// Its message box stays under the card, in Classic.
     boxed: bool,
     /// What is typed in the message box that was there before the chat was, in Classic.
@@ -94,6 +98,14 @@ impl FailedStart {
         handed.filter(|text| !text.trim().is_empty())
     }
 
+    /// All that the chat was to open with, and what is typed in its message box, which only Classic
+    /// shows.
+    fn all_text(&self) -> Option<String> {
+        let typed = Some(self.typed.trim_end()).filter(|typed| !typed.trim().is_empty());
+        let texts: Vec<&str> = self.handed().into_iter().chain(typed).collect();
+        (!texts.is_empty()).then(|| texts.join("\n\n"))
+    }
+
     /// Something of the user's that only this holds.
     fn unsent(&self) -> bool {
         self.attached || !self.typed.trim().is_empty() || self.handed().is_some()
@@ -116,7 +128,8 @@ fn saved_in() -> std::path::PathBuf {
     state.join("failed-starts.json")
 }
 
-fn read_saved() -> Vec<Saved> {
+/// As they are in the file: one that this version can't read stays there for the one that wrote it.
+fn read_saved() -> Vec<Value> {
     let Ok(bytes) = std::fs::read(saved_in()) else {
         return Vec::new();
     };
@@ -142,14 +155,14 @@ impl GhostexGpuiApp {
         self.gx_store.create.failed_starts.iter()
     }
 
-    /// It did not start. `pending` is the row that stood for it.
+    /// It did not start. `pending` is the row that stood for it. The row of its card, if it has one.
     pub(crate) fn gx_store_start_failed(
         &mut self,
         pending: Option<SessionKey>,
         start: Start,
         problem: StartProblem,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Option<SessionKey> {
         let asked = start.asked.clone();
         let asked = asked.unwrap_or_else(|| self.gx_store_asked_from());
         let asked = self.gx_store_asked_for_row(pending.as_ref(), asked);
@@ -159,7 +172,7 @@ impl GhostexGpuiApp {
             .position(|create| Some(&create.key) == pending.as_ref());
         if at.is_some_and(|at| creates.remove(at).cancelled_by_user) {
             self.gx_store_cancel_pending_session(pending.as_ref(), cx);
-            return;
+            return None;
         }
         let words = self.start_words(&start, &problem);
         let known = pending.as_ref().and_then(|pending| {
@@ -174,7 +187,7 @@ impl GhostexGpuiApp {
             card.update(cx, |card, cx| card.say(Some(words), cx));
             self.stand_failed_row(&key, cx);
             self.save_failed_starts();
-            return;
+            return Some(key);
         }
         // It opens in front as long as the user waits for it (asked_from.rs). Without a row the
         // project says which tab waits.
@@ -188,23 +201,53 @@ impl GhostexGpuiApp {
         let Some(key) = key else {
             // There is no such project any more, and so no place for a card.
             self.gx_store_create_toast("warning", &words.title, Some(&words.sentence), cx);
-            return;
+            return None;
         };
         self.gx_store
             .create
             .pending_creates
             .retain(|create| create.key != key);
-        let staged = self.take_agent_launch_placeholder(&start);
+        let staged = self.take_agent_launch_placeholder(&key);
         self.put_up_failed_start(key.clone(), start, words, staged, cx);
         self.stand_failed_row(&key, cx);
         if self.islands_on() {
+            // Classic may have put its box up before the window went over to Flow.
+            self.hand_over_staged_tabs();
             self.islands_show_failed_start(&key, awaited, cx);
         } else {
             self.show_failed_start_tab(&key, awaited, cx);
         }
         self.watch_box_of_failed_start(&key, cx);
+        self.failed_start_shows_its_text(&key, cx);
         self.save_failed_starts();
         cx.notify();
+        Some(key)
+    }
+
+    /// The card says what waits with it that no message box shows.
+    fn failed_start_shows_its_text(&mut self, key: &SessionKey, cx: &mut Context<Self>) {
+        let in_flow = self.islands_on();
+        let Some(failed) = self.failed_start(key) else {
+            return;
+        };
+        let waits = match in_flow || !failed.boxed {
+            true => failed.all_text(),
+            false => failed.handed().map(str::to_string),
+        };
+        let card = failed.card().clone();
+        card.update(cx, |card, cx| card.show_waiting_text(waits, cx));
+    }
+
+    /// The window went over to Classic or to Flow, where only Classic has the message boxes.
+    pub(crate) fn failed_starts_change_layout(&mut self, cx: &mut Context<Self>) {
+        let failed = self.gx_store.create.failed_starts.iter();
+        let keys: Vec<SessionKey> = failed.map(|failed| failed.key.clone()).collect();
+        for key in keys {
+            if !self.islands_on() {
+                self.failed_start_keeps_its_box(&key, cx);
+            }
+            self.failed_start_shows_its_text(&key, cx);
+        }
     }
 
     fn put_up_failed_start(
@@ -234,16 +277,15 @@ impl GhostexGpuiApp {
             trying: false,
             pane,
             staged,
+            tab: None,
             boxed: false,
             typed: String::new(),
             attached: false,
             _box: None,
         };
-        let waits = failed.handed().map(str::to_string);
-        failed
-            .card()
-            .update(cx, |card, cx| card.show_waiting_text(waits, cx));
+        let key = failed.key.clone();
         self.gx_store.create.failed_starts.push(failed);
+        self.failed_start_shows_its_text(&key, cx);
     }
 
     fn row_of_failed_start(failed: &FailedStart) -> PresentationSession {
@@ -329,13 +371,24 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// The same by the id of its row, for the answer to a question that came up on the way.
+    pub(super) fn gx_store_try_row_again(&mut self, row: &str, cx: &mut Context<Self>) {
+        let mut failed = self.gx_store.create.failed_starts.iter();
+        let key = failed.find(|failed| failed.key.session_id == row);
+        if let Some(key) = key.map(|failed| failed.key.clone()) {
+            self.try_start_again(&key, cx);
+        }
+    }
+
     pub(crate) fn try_start_again(&mut self, key: &SessionKey, cx: &mut Context<Self>) {
+        let tab = self.shown_tab_of_failed_start(key);
         let Some(failed) = self.failed_start_mut(key) else {
             return;
         };
         if std::mem::replace(&mut failed.trying, true) {
             return;
         }
+        failed.tab = tab.or(failed.tab);
         let (start, card) = (failed.start.clone(), failed.card().clone());
         card.update(cx, |card, cx| card.say(None, cx));
         self.stand_failed_row(key, cx);
@@ -416,6 +469,7 @@ impl GhostexGpuiApp {
         let failed = &mut self.gx_store.create.failed_starts;
         let at = failed.iter().position(|failed| failed.key == *pending)?;
         let failed = failed.remove(at);
+        let (tab, typed) = (failed.staged.or(failed.tab), failed.typed.clone());
         // The row is one that waits for its session again, and not one that stays.
         let row = Self::row_of_failed_start(&FailedStart {
             trying: true,
@@ -423,9 +477,11 @@ impl GhostexGpuiApp {
         });
         self.put_pending_row(pending, row, super::claim::pending_row_expires(), cx);
         let in_front = if self.islands_on() {
+            // Its box is Classic's, which goes with its tab.
+            self.box_opens_with(real, &typed);
             self.islands_failed_start_was_made(pending, real, cx)
         } else {
-            self.failed_start_tab_was_made(pending, real, cx)
+            self.failed_start_tab_was_made(pending, real, tab, &typed, cx)
         };
         self.save_failed_starts();
         Some(if in_front {
@@ -433,6 +489,13 @@ impl GhostexGpuiApp {
         } else {
             Landed::Behind
         })
+    }
+
+    /// What was typed for `made` goes into its message box once that is there.
+    pub(crate) fn box_opens_with(&mut self, made: &SessionKey, typed: &str) {
+        if !typed.trim().is_empty() {
+            self.hold_for_chat_composer_of(crate::app::islands::workspace_key(made), typed);
+        }
     }
 
     /// A click on its row, or whatever else opens it. `false` when `key` is none.
@@ -454,6 +517,15 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// Its first tab is gone, and the message box with it: the card shows what was typed there.
+    pub(crate) fn failed_start_has_a_new_tab(&mut self, key: &SessionKey, cx: &mut Context<Self>) {
+        if let Some(failed) = self.failed_start_mut(key) {
+            failed.boxed = false;
+            failed._box = None;
+        }
+        self.failed_start_shows_its_text(key, cx);
+    }
+
     pub(crate) fn failed_start_has_its_box(&mut self, key: &SessionKey) {
         if let Some(failed) = self.failed_start_mut(key) {
             failed.boxed = true;
@@ -463,12 +535,6 @@ impl GhostexGpuiApp {
     fn failed_start_mut(&mut self, key: &SessionKey) -> Option<&mut FailedStart> {
         let mut failed = self.gx_store.create.failed_starts.iter_mut();
         failed.find(|failed| failed.key == *key)
-    }
-
-    /// The text of the user's that waits with it.
-    pub(super) fn typed_in_failed_start(&self, key: &SessionKey) -> Option<String> {
-        let typed = &self.failed_start(key)?.typed;
-        Some(typed.clone()).filter(|typed| !typed.trim().is_empty())
     }
 
     /// Whether something is in the message box that was put up for `start`.
@@ -481,7 +547,7 @@ impl GhostexGpuiApp {
         if let Some(failed) = pending.and_then(|pending| self.failed_start(pending)) {
             return failed.unsent();
         }
-        let chat = self.box_of_launch(&start.project);
+        let chat = self.box_of_launch(pending, &start.project);
         chat.is_some_and(|chat| !chat.read(cx).is_untouched_draft())
     }
 
@@ -531,15 +597,19 @@ impl GhostexGpuiApp {
         let create = &mut self.gx_store.create;
         create.failed_starts_due = None;
         let mut saved = read_saved();
-        saved.retain(|saved| !create.failed_starts_saved.contains(&saved.session_id));
-        saved.extend(create.failed_starts.iter().map(|failed| Saved {
+        saved.retain(|saved| {
+            let id = saved["session_id"].as_str();
+            id.is_none_or(|id| !create.failed_starts_saved.contains(id))
+        });
+        let ours = create.failed_starts.iter().map(|failed| Saved {
             session_id: failed.key.session_id.clone(),
             start: failed.start.clone(),
             title: failed.words.title.clone(),
             sentence: failed.words.sentence.clone(),
             details: failed.words.details.clone(),
             typed: failed.typed.clone(),
-        }));
+        });
+        saved.extend(ours.filter_map(|failed| serde_json::to_value(failed).ok()));
         let path = saved_in();
         let written = if saved.is_empty() {
             match std::fs::remove_file(&path) {
@@ -557,7 +627,7 @@ impl GhostexGpuiApp {
     }
 
     /// The ones that stood there when Ghostex was quit. Text that was in a message box is what the
-    /// chat's box opens with once it starts.
+    /// chat's box opens with once it starts, after what it was to open with anyway.
     pub(crate) fn restore_failed_starts(&mut self, cx: &mut Context<Self>) {
         // The first window takes them all.
         static RESTORED: AtomicBool = AtomicBool::new(false);
@@ -565,13 +635,25 @@ impl GhostexGpuiApp {
             return;
         }
         for saved in read_saved() {
+            let saved: Saved = match serde_json::from_value(saved) {
+                Ok(saved) => saved,
+                Err(error) => {
+                    log::warn!("a chat that did not start could not be read: {error}");
+                    continue;
+                }
+            };
             let mut start = saved.start;
             if let StartWhat::Agent {
                 first_input_draft, ..
             } = &mut start.what
                 && !saved.typed.trim().is_empty()
             {
-                *first_input_draft = Some(saved.typed);
+                *first_input_draft = Some(match first_input_draft.take() {
+                    Some(handed) if !handed.trim().is_empty() => {
+                        format!("{handed}\n\n{}", saved.typed)
+                    }
+                    _ => saved.typed,
+                });
             }
             let project = &start.project;
             let key = SessionKey {

@@ -361,6 +361,7 @@ pub use crate::sidebar_view::{ChiefRowView, HomeHeaderView};
 pub use crate::sidebar_view::{FolderProblemCause, FolderProblemPath, FolderProblemView};
 pub use crate::start_failure::{
     agent_short_name, start_failure_words, StartFailure, StartFailureWords, Starting,
+    PROJECT_FOLDER_MISSING,
 };
 pub use crate::workspace_groups::{
     owns_group_command, plan_group_command, CustomTagsPush, CustomTagsPushEffect, GroupCommandPlan,

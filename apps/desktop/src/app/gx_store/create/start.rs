@@ -138,7 +138,7 @@ impl StartProblem {
 
     /// The project's folder is missing, which its header says.
     pub(super) fn folder_is_gone(&self) -> bool {
-        self.code.as_deref() == Some("projectPathUnavailable")
+        self.code.as_deref() == Some(ghostex_gx_core::PROJECT_FOLDER_MISSING)
     }
 
     /// `why` is a sentence for the user.
@@ -146,6 +146,14 @@ impl StartProblem {
         Self {
             code: Some("refused".to_string()),
             message: why.into(),
+            ..Self::default()
+        }
+    }
+
+    /// Its folder was seen to be missing before anyone was asked.
+    pub(super) fn no_folder() -> Self {
+        Self {
+            code: Some(ghostex_gx_core::PROJECT_FOLDER_MISSING.to_string()),
             ..Self::default()
         }
     }
@@ -206,7 +214,7 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> Option<SessionKey> {
         let terminal = start.is_terminal();
-        self.gx_store_stage_pending_session(
+        let row = self.gx_store_stage_pending_session(
             &start.project,
             if terminal {
                 SessionKind::Terminal
@@ -220,7 +228,12 @@ impl GhostexGpuiApp {
             start.agent_name.as_deref(),
             focus,
             cx,
-        )
+        )?;
+        #[cfg(not(ghostex_web))]
+        if !terminal {
+            self.tie_agent_launch_placeholder(&row);
+        }
+        Some(row)
     }
 
     /// What Classic makes itself, with its attach plan, did not start: as below, by gxserver's
@@ -318,26 +331,31 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The agent has its own notice for that, with a button that installs it. Only text that is
-    /// typed in the box of the new chat keeps its place, with the card.
-    pub(super) fn gx_store_agent_is_not_installed(
+    /// What stopped it has a notice of its own: an agent that isn't installed, with a button that
+    /// installs it, a project whose folder is missing, or hooks to be asked about. The start goes,
+    /// unless something of the user's is in it: that keeps its place, with the card. Its row then.
+    pub(super) fn gx_store_start_has_its_notice(
         &mut self,
         pending: Option<SessionKey>,
         start: Start,
         problem: StartProblem,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Option<SessionKey> {
         #[cfg(not(ghostex_web))]
         if self.typed_for_start(pending.as_ref(), &start, cx) {
-            self.gx_store_start_failed(pending, start, problem, cx);
-            return;
+            return self.gx_store_start_failed(pending, start, problem, cx);
         }
         #[cfg(ghostex_web)]
         let _ = problem;
         self.gx_store_cancel_pending_session(pending.as_ref(), cx);
         let group = start.project.to_sidebar_group_id();
-        self.cancel_agent_launch_placeholder_for_group(Some(&group), cx);
+        self.cancel_agent_launch_placeholder_for_group(pending.as_ref(), Some(&group), cx);
+        None
     }
+
+    /// The page has no cards.
+    #[cfg(ghostex_web)]
+    pub(super) fn gx_store_try_row_again(&mut self, _row: &str, _cx: &mut Context<Self>) {}
 
     /// The page says it in a toast.
     #[cfg(ghostex_web)]
@@ -347,9 +365,10 @@ impl GhostexGpuiApp {
         start: Start,
         problem: StartProblem,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Option<SessionKey> {
         self.gx_store_cancel_pending_session(pending.as_ref(), cx);
         let words = self.start_words(&start, &problem);
         self.gx_store_create_toast("warning", &words.title, Some(&words.sentence), cx);
+        None
     }
 }

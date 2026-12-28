@@ -42,6 +42,9 @@ pub fn agent_short_name(name: &str) -> &str {
     }
 }
 
+/// gxserver's code for a project whose folder is not there.
+pub const PROJECT_FOLDER_MISSING: &str = "projectPathUnavailable";
+
 /// Longer than this is no sentence for a card.
 const LONGEST_SENTENCE: usize = 280;
 
@@ -69,7 +72,9 @@ pub fn start_failure_words(failure: &StartFailure) -> StartFailureWords {
         && message.ends_with(['.', '!', '?'])
         && !message.contains('\n')
         && message.chars().count() <= LONGEST_SENTENCE;
-    let sentence = if failure.unanswered || timed_out {
+    let sentence = if failure.code == Some(PROJECT_FOLDER_MISSING) {
+        "The project's folder is missing. Locate it, then try again.".to_string()
+    } else if failure.unanswered || timed_out {
         let who = failure.computer.unwrap_or("Ghostex");
         format!("{who} didn't answer. Try again in a moment.")
     } else if refusal {

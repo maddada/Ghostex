@@ -237,6 +237,7 @@ impl GhostexGpuiApp {
         self.persist_shell_layout_state();
         // What waited for the islands to stand still shows, and the strips start or stop.
         self.gx_store_flow_after_slide(cx);
+        self.failed_starts_change_layout(cx);
         self.gx_store_unified_sidebar_changed(&Default::default(), cx);
         cx.notify();
     }

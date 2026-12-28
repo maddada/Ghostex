@@ -450,43 +450,23 @@ impl GhostexGpuiApp {
             self.gx_store_update_sidebar_list(cx);
         }
         let group_id = pending.project_key().to_sidebar_group_id();
-        self.cancel_agent_launch_placeholder_for_group(Some(&group_id), cx);
+        self.cancel_agent_launch_placeholder_for_group(Some(pending), Some(&group_id), cx);
     }
 
-    /// Marks the newest in-flight pending sidebar row for `project` cancelled when the user closes
-    /// its unbound launch placeholder tab (`Cmd+W`) before the create RPC returns.
-    pub(crate) fn gx_store_mark_newest_pending_closed_for_project(
+    /// Marks the in-flight pending sidebar row `row` cancelled when the user closes its unbound
+    /// launch placeholder tab (`Cmd+W`) before the create RPC returns.
+    pub(crate) fn gx_store_mark_pending_closed(
         &mut self,
-        project: &ProjectKey,
+        row: &SessionKey,
         cx: &mut gpui::Context<Self>,
     ) {
-        let pending = self
-            .gx_store
-            .create
-            .pending_creates
-            .iter_mut()
-            .rev()
-            .find(|entry| {
-                // One that is tried again has its own tab, which says so itself (failed_start.rs).
-                !entry.cancelled_by_user
-                    && entry.key.project_key() == *project
-                    && entry.expires_at_ms != ghostex_gx_core::PENDING_SESSION_KEPT
-            })
-            .map(|entry| {
-                entry.cancelled_by_user = true;
-                entry.key.clone()
-            });
-        let Some(pending) = pending else {
+        let mut creates = self.gx_store.create.pending_creates.iter_mut();
+        let Some(entry) = creates.find(|entry| !entry.cancelled_by_user && entry.key == *row)
+        else {
             return;
         };
-        let output = self.gx_store.core.handle(
-            Event::Intent(Intent::RemovePendingSession { session: pending }),
-            now_ms(),
-        );
-        if !output.changes.is_empty() {
-            self.gx_store.sidebar_list.note_changes(&output.changes);
-            self.gx_store_update_sidebar_list(cx);
-        }
+        entry.cancelled_by_user = true;
+        self.gx_store_remove_pending_row(row, cx);
     }
 
     /// A terminal that was made and could not be started leaves nothing behind.

@@ -23,6 +23,11 @@ pub(crate) struct AgentLaunchPlaceholder {
     shell_session_id: TerminalSessionId,
     staged_at: Instant,
     closed_by_user: bool,
+    /// The row that stands for its chat in the sidebar until the chat is made. Two chats can be on
+    /// their way in one project, and each has its own text in its own tab.
+    row: Option<SessionKey>,
+    /// Its row comes in the same click (`tie_agent_launch_placeholder`). Ghostex AI's has none.
+    gets_row: bool,
     /// The session it is for, made while another project was on screen. The tab becomes that
     /// session's once its own project is back (`map_made_agent_launch_placeholders`).
     made: Option<SessionKey>,
@@ -42,7 +47,10 @@ impl GhostexGpuiApp {
             return false;
         };
         let project = created.project_key().to_workspace_project_id();
-        let waiting = self.agent_launch_placeholder_for(&project);
+        let mut launches = self.agent_launch_placeholders.iter();
+        let waiting = launches
+            .position(|launch| launch.row.as_ref() == Some(created) && launch.made.is_none())
+            .or_else(|| self.agent_launch_placeholder_for(None, &project));
         waiting.is_some_and(|index| {
             let placeholder = &self.agent_launch_placeholders[index];
             placeholder.shell_session_id == front
@@ -329,6 +337,8 @@ impl GhostexGpuiApp {
                 shell_session_id,
                 staged_at: Instant::now(),
                 closed_by_user: false,
+                row: None,
+                gets_row: !force_chat,
                 made: None,
             });
         self.focus_staged_chat_after_picker(cx);
@@ -344,8 +354,25 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// The tab the next chat made in `workspace_project_id` belongs to: the one that waits longest.
-    fn agent_launch_placeholder_for(&self, workspace_project_id: &str) -> Option<usize> {
+    /// The row of the agent that was just clicked is there: the tab of that click is its tab.
+    pub(crate) fn tie_agent_launch_placeholder(&mut self, row: &SessionKey) {
+        let project = row.project_key().to_workspace_project_id();
+        let mut launches = self.agent_launch_placeholders.iter_mut().rev();
+        if let Some(launch) =
+            launches.find(|launch| launch.gets_row && launch.project_id == project)
+        {
+            launch.gets_row = false;
+            launch.row = Some(row.clone());
+        }
+    }
+
+    /// The tab of the chat whose row is `row`. One without a row has the tab without one that waits
+    /// longest in its project.
+    fn agent_launch_placeholder_for(
+        &self,
+        row: Option<&SessionKey>,
+        workspace_project_id: &str,
+    ) -> Option<usize> {
         self.agent_launch_placeholders
             .iter()
             .position(|placeholder| {
@@ -360,6 +387,7 @@ impl GhostexGpuiApp {
                 };
                 !placeholder.closed_by_user
                     && placeholder.made.is_none()
+                    && placeholder.row.as_ref() == row
                     && placeholder.project_id == workspace_project_id
                     && (is_chat
                         || placeholder.staged_at.elapsed() < AGENT_LAUNCH_PLACEHOLDER_TIMEOUT)
@@ -375,6 +403,7 @@ impl GhostexGpuiApp {
     pub(crate) fn claim_agent_launch_placeholder(
         &mut self,
         created: &SessionKey,
+        row: Option<&SessionKey>,
         cx: &mut gpui::Context<Self>,
     ) {
         let key = crate::app::islands::workspace_key(created);
@@ -382,7 +411,7 @@ impl GhostexGpuiApp {
             return;
         }
         let project = created.project_key().to_workspace_project_id();
-        let Some(index) = self.agent_launch_placeholder_for(&project) else {
+        let Some(index) = self.agent_launch_placeholder_for(row, &project) else {
             return;
         };
         if self.agent_launch_placeholder_shown(&self.agent_launch_placeholders[index]) {
@@ -437,6 +466,10 @@ impl GhostexGpuiApp {
             };
             let shell = placeholder.shell_session_id;
             let key = crate::app::islands::workspace_key(made);
+            // The tab of a card has its row's key until then.
+            if let Some(row) = &placeholder.row {
+                self.unmap_tab_of_start(row);
+            }
             if self.agents_workspace.pane_id_for_session(shell).is_none()
                 || self.workspace_session_has_a_tab(&key)
             {
@@ -449,6 +482,30 @@ impl GhostexGpuiApp {
             }
             self.map_workspace_session(key, shell);
         }
+    }
+
+    /// A chat or terminal that did not start has started now, while another project is on screen: its
+    /// tab there is `made`'s, and a message that waits in it goes out.
+    pub(crate) fn give_parked_tab(
+        &mut self,
+        row: &SessionKey,
+        shell: TerminalSessionId,
+        made: &SessionKey,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let project_id = made.project_key().to_workspace_project_id();
+        let key = crate::app::islands::workspace_key(made);
+        self.agent_launch_placeholders
+            .push_back(AgentLaunchPlaceholder {
+                project_id: project_id.clone(),
+                shell_session_id: shell,
+                staged_at: Instant::now(),
+                closed_by_user: false,
+                row: Some(row.clone()),
+                gets_row: false,
+                made: Some(made.clone()),
+            });
+        self.bind_parked_native_chat(&project_id, shell, key, cx);
     }
 
     fn map_workspace_session(
@@ -473,23 +530,18 @@ impl GhostexGpuiApp {
         shell_session_id: TerminalSessionId,
         cx: &mut gpui::Context<Self>,
     ) {
-        let mut closed_project_id: Option<String> = None;
-        for placeholder in &mut self.agent_launch_placeholders {
-            if !placeholder.closed_by_user
-                && placeholder.shell_session_id == shell_session_id
-                && self.agents_workspace_project_id.as_deref()
-                    == Some(placeholder.project_id.as_str())
-            {
-                placeholder.closed_by_user = true;
-                closed_project_id = Some(placeholder.project_id.clone());
-                break;
-            }
-        }
-        if let Some(workspace_project_id) = closed_project_id
-            && let Some(project) =
-                ghostex_gx_core::ProjectKey::parse_workspace_project_id(&workspace_project_id)
-        {
-            self.gx_store_mark_newest_pending_closed_for_project(&project, cx);
+        let shown = self.agents_workspace_project_id.as_deref();
+        let mut launches = self.agent_launch_placeholders.iter_mut();
+        let Some(launch) = launches.find(|launch| {
+            !launch.closed_by_user
+                && launch.shell_session_id == shell_session_id
+                && shown == Some(launch.project_id.as_str())
+        }) else {
+            return;
+        };
+        launch.closed_by_user = true;
+        if let Some(row) = launch.row.clone() {
+            self.gx_store_mark_pending_closed(&row, cx);
         }
     }
 
@@ -501,6 +553,7 @@ impl GhostexGpuiApp {
         remote_machine_id: Option<&str>,
         project_id: &str,
         session_id: &str,
+        row: Option<&SessionKey>,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         let workspace_project_id = match remote_machine_id {
@@ -512,6 +565,7 @@ impl GhostexGpuiApp {
             .iter()
             .position(|placeholder| {
                 placeholder.closed_by_user
+                    && placeholder.row.as_ref() == row
                     && placeholder.project_id == workspace_project_id
                     && placeholder.staged_at.elapsed() < AGENT_LAUNCH_PLACEHOLDER_TIMEOUT
             })
@@ -565,21 +619,15 @@ impl GhostexGpuiApp {
     }
 
     /// Tears down an unbound placeholder tab when its background launch failed, was refused, or
-    /// stopped on the Hooks Required modal before creating a session.
+    /// stopped on the Hooks Required modal before creating a session. Without a row it is the newest
+    /// one that has none.
     pub(crate) fn cancel_agent_launch_placeholder_for_workspace_project(
         &mut self,
+        row: Option<&SessionKey>,
         workspace_project_id: &str,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(index) = self
-            .agent_launch_placeholders
-            .iter()
-            .rposition(|placeholder| {
-                !placeholder.closed_by_user
-                    && placeholder.made.is_none()
-                    && placeholder.project_id == workspace_project_id
-            })
-        else {
+        let Some(index) = self.open_agent_launch(row, workspace_project_id) else {
             return;
         };
         let Some(placeholder) = self.agent_launch_placeholders.remove(index) else {
@@ -610,44 +658,35 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
-    fn newest_open_agent_launch(&self, project: &ghostex_gx_core::ProjectKey) -> Option<usize> {
-        let project = project.to_workspace_project_id();
+    fn open_agent_launch(&self, row: Option<&SessionKey>, project: &str) -> Option<usize> {
         self.agent_launch_placeholders.iter().rposition(|launch| {
             !launch.closed_by_user
+                && launch.made.is_none()
+                && launch.row.as_ref() == row
                 && launch.project_id == project
-                && !self.launch_has_session(launch)
         })
     }
 
-    fn launch_has_session(&self, launch: &AgentLaunchPlaceholder) -> bool {
-        let tab = launch.shell_session_id;
-        self.agent_launch_placeholder_shown(launch)
-            && self.workspace_terminal_key_for_shell_session(tab).is_some()
-    }
-
-    /// The tab that was put up for an agent that did not start becomes that of its card
-    /// (start_failure_panes.rs).
+    /// The tab that was put up for the agent of `row`, which did not start, becomes that of its card
+    /// (start_failure_panes.rs). In Flow there is one when the window went over meanwhile.
     pub(crate) fn take_agent_launch_placeholder(
         &mut self,
-        start: &crate::app::gx_store::Start,
+        row: &SessionKey,
     ) -> Option<TerminalSessionId> {
-        if start.is_terminal() || self.islands_on() {
-            return None;
-        }
-        let at = self.newest_open_agent_launch(start.project())?;
+        let project = row.project_key().to_workspace_project_id();
+        let at = self.open_agent_launch(Some(row), &project)?;
         let launch = self.agent_launch_placeholders.remove(at)?;
         Some(launch.shell_session_id)
     }
 
-    /// The message box that was put up for the newest agent on its way in `project`.
+    /// The message box that was put up for the agent of `row` on its way in `project`.
     pub(crate) fn box_of_launch(
         &self,
+        row: Option<&SessionKey>,
         project: &ghostex_gx_core::ProjectKey,
     ) -> Option<gpui::Entity<crate::app::native_chat::state::NativeChatView>> {
-        if self.islands_on() {
-            return None;
-        }
-        let launch = &self.agent_launch_placeholders[self.newest_open_agent_launch(project)?];
+        let at = self.open_agent_launch(row, &project.to_workspace_project_id())?;
+        let launch = &self.agent_launch_placeholders[at];
         let views = if self.agent_launch_placeholder_shown(launch) {
             &self.native_chat_views
         } else {
@@ -660,6 +699,7 @@ impl GhostexGpuiApp {
     /// Cancels an unbound placeholder staged for a sidebar `group_id`.
     pub(crate) fn cancel_agent_launch_placeholder_for_group(
         &mut self,
+        row: Option<&SessionKey>,
         group_id: Option<&str>,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -678,7 +718,7 @@ impl GhostexGpuiApp {
                 gpui_remote_scoped_project_id(&machine_id, &project.project_id)
             }
         };
-        self.cancel_agent_launch_placeholder_for_workspace_project(&workspace_project_id, cx);
+        self.cancel_agent_launch_placeholder_for_workspace_project(row, &workspace_project_id, cx);
     }
 
     fn expire_agent_launch_placeholder(
