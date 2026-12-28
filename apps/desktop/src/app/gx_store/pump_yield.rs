@@ -1,8 +1,7 @@
 //! Cooperative main-thread turn gate for `gx_store` wake loops (`host.rs`, `remote_clients.rs`).
 
-use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
-use std::rc::Rc;
+use std::cell::RefCell;
+use std::collections::{HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use futures::FutureExt as _;
@@ -34,6 +33,11 @@ struct TurnGate {
     last_finished: Option<Instant>,
     reset_scheduled: bool,
     waiters: VecDeque<oneshot::Sender<()>>,
+    /// The active reset waiter woken when any armed window draws its next frame.
+    frame_trigger: Option<oneshot::Sender<()>>,
+    /// Window IDs (`WindowId::as_u64`) that already hold an unfired `on_next_frame` callback, so a
+    /// window that is not drawing (minimized, occluded, screen locked) never accumulates callbacks.
+    armed_windows: HashSet<u64>,
 }
 
 impl TurnGate {
@@ -91,6 +95,33 @@ impl TurnGate {
         false
     }
 
+    fn arm_reset_trigger(&mut self, tx: oneshot::Sender<()>) {
+        self.frame_trigger = Some(tx);
+    }
+
+    fn clear_reset_trigger(&mut self) {
+        self.frame_trigger = None;
+    }
+
+    fn needs_frame_arm(&self, window_id: u64) -> bool {
+        !self.armed_windows.contains(&window_id)
+    }
+
+    fn mark_window_armed(&mut self, window_id: u64) {
+        self.armed_windows.insert(window_id);
+    }
+
+    fn prune_closed_windows(&mut self, open_windows: &HashSet<u64>) {
+        self.armed_windows.retain(|id| open_windows.contains(id));
+    }
+
+    fn on_window_frame(&mut self, window_id: u64) {
+        self.armed_windows.remove(&window_id);
+        if let Some(tx) = self.frame_trigger.take() {
+            let _ = tx.send(());
+        }
+    }
+
     fn wake_one(&mut self) {
         while let Some(tx) = self.waiters.pop_front() {
             if tx.send(()).is_ok() {
@@ -139,25 +170,32 @@ pub(super) fn finish_turn(elapsed: Duration, cx: &mut AsyncApp) {
 
 fn schedule_turn_reset(cx: &mut AsyncApp) {
     let (tx, rx) = oneshot::channel::<()>();
-    let trigger = Rc::new(Cell::new(Some(tx)));
+    TURN_GATE.with(|cell| cell.borrow_mut().arm_reset_trigger(tx));
     let mut armed_frame = false;
+    let mut open_windows = HashSet::new();
     let _ = cx.update(|app| {
         for handle in app.windows() {
-            let trigger = Rc::clone(&trigger);
+            let window_id = handle.window_id().as_u64();
+            open_windows.insert(window_id);
+            let needs_arm = TURN_GATE.with(|cell| cell.borrow().needs_frame_arm(window_id));
+            if !needs_arm {
+                armed_frame = true;
+                continue;
+            }
             if handle
                 .update(app, |_, window, _| {
                     window.on_next_frame(move |_, _| {
-                        if let Some(tx) = trigger.take() {
-                            let _ = tx.send(());
-                        }
+                        TURN_GATE.with(|cell| cell.borrow_mut().on_window_frame(window_id));
                     });
                 })
                 .is_ok()
             {
+                TURN_GATE.with(|cell| cell.borrow_mut().mark_window_armed(window_id));
                 armed_frame = true;
             }
         }
     });
+    TURN_GATE.with(|cell| cell.borrow_mut().prune_closed_windows(&open_windows));
     let fallback = match armed_frame {
         true => DRAW_WAIT_CAP,
         false => NO_WINDOW_YIELD,
@@ -169,7 +207,7 @@ fn schedule_turn_reset(cx: &mut AsyncApp) {
         futures::select_biased! {
             _ = rx => {}
             _ = timer => {
-                let _ = trigger.take();
+                TURN_GATE.with(|cell| cell.borrow_mut().clear_reset_trigger());
             }
         }
         let schedule_next = TURN_GATE.with(|cell| cell.borrow_mut().complete_reset());
@@ -243,5 +281,36 @@ mod tests {
             gate.acquire(t2 + DRAW_WAIT_CAP, false),
             Acquire::RunNow
         ));
+    }
+
+    #[test]
+    fn non_drawing_window_is_armed_once_and_wakes_current_reset_when_it_draws() {
+        let mut gate = TurnGate::default();
+        let (tx1, mut rx1) = oneshot::channel();
+        gate.arm_reset_trigger(tx1);
+        assert!(gate.needs_frame_arm(1));
+        assert!(gate.needs_frame_arm(2));
+        gate.mark_window_armed(1);
+        gate.mark_window_armed(2);
+
+        // Window 1 stays minimized across a fallback timeout; it must not be re-armed.
+        gate.clear_reset_trigger();
+        let (tx2, mut rx2) = oneshot::channel();
+        gate.arm_reset_trigger(tx2);
+        assert!(!gate.needs_frame_arm(1));
+        assert!(!gate.needs_frame_arm(2));
+
+        // Closing window 2 prunes it from armed_windows without touching window 1.
+        let open = HashSet::from([1]);
+        gate.prune_closed_windows(&open);
+        assert!(!gate.needs_frame_arm(1));
+        assert!(gate.needs_frame_arm(2));
+
+        // When window 1 finally draws, its single callback wakes the current turn's trigger and
+        // unarms window 1 so future turns can re-arm it.
+        gate.on_window_frame(1);
+        assert!(gate.needs_frame_arm(1));
+        assert_eq!(rx1.try_recv(), Err(oneshot::Canceled));
+        assert_eq!(rx2.try_recv(), Ok(Some(())));
     }
 }
