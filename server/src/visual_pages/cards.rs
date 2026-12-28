@@ -669,13 +669,13 @@ fn hold(
     Ok(Some(batch))
 }
 
-/// How long a card waits for Unsend before it goes to the agent: Settings > Chat > Unsend, zero while
-/// that is off.
+/// How long a card waits for Unsend before it goes to the agent: Settings > Chat > Unsend, five
+/// seconds while that is off.
 pub(super) fn unsend_ms(paths: &crate::paths::GxserverPaths) -> i64 {
     let settings = crate::session_chat_catch_up::read_settings_arc(paths);
     let nothing_set = Map::new();
     let settings = settings.as_object().unwrap_or(&nothing_set);
-    ghostex_gx_chat_core::composer::unsend::wait_from_settings(settings) as i64
+    ghostex_gx_chat_core::composer::unsend::answer_wait_from_settings(settings) as i64
 }
 
 /// Takes `keys` back while they are held: a new card is open again, a changed one is what the agent

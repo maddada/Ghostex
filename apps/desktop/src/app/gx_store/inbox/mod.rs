@@ -36,8 +36,8 @@ use super::gx_rpc;
 use crate::GhostexGpuiApp;
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
 
-/// How long an answer can be taken back: as long as Unsend is set to (Settings > Chat), zero while
-/// it is off, as in a chat's own Inbox (gx-chat-core `inbox_catch_up/held.rs`). What tells no agent
+/// How long an answer can be taken back: as long as Unsend is set to (Settings > Chat), five seconds
+/// while it is off, as in a chat's own Inbox (gx-chat-core `inbox_catch_up/held.rs`). What tells no agent
 /// (Seen, Snooze, Dismiss) has at least the five seconds it always had.
 fn undo_for(answers: &[InboxAnswer]) -> Duration {
     const QUIET: Duration = Duration::from_millis(5_000);
