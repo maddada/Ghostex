@@ -340,17 +340,12 @@ pub struct CatalogModel {
     pub recommended: bool,
     #[serde(default)]
     pub live: bool,
+    /// Nobody told Ghostex what it costs: the price here is a guess.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub price_is_a_guess: bool,
 }
 
 impl CatalogModel {
-    /// The tier of a model that was typed in and is in no list.
-    pub const NOT_IN_CATALOG: &'static str = "Custom model";
-
-    /// Nobody told Ghostex what it costs: its price here is a guess.
-    pub fn price_is_a_guess(&self) -> bool {
-        !self.included_in_plan && self.quality_tier == Self::NOT_IN_CATALOG
-    }
-
     /// The model's own name: "Nano Banana 3" of the label "Nano Banana 3 (OpenRouter)".
     pub fn name(&self) -> &str {
         let label = self.label.trim();

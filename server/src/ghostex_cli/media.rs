@@ -210,7 +210,7 @@ pub fn media_command(args: &[String]) -> CliResult<()> {
                 {
                     CliError::Rpc {
                         message: format!(
-                            "{message}\nTo go ahead, run it again with `--model <provider:model> --yes`."
+                            "{message}\nTo go ahead, run it again with `--model <provider:model> --yes`. `ghostex media defaults` lists the models the user picked."
                         ),
                         response,
                     }

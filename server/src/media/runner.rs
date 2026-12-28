@@ -571,42 +571,27 @@ pub(crate) async fn run_generate(
             .unwrap_or_else(|| catalog::lookup_or_synthesize(model, kind))
     };
     let first_info = info_of(&primary);
-    // Set when another model than the first one makes it.
-    let mut fallback_from: Option<String> = None;
-
-    // Validate provider readiness for the chosen primary (or fall back immediately if secondary is ready).
-    if !ready_providers.contains(&primary.provider) {
-        if let Some(sec) = secondary
-            .clone()
-            .filter(|s| ready_providers.contains(&s.provider))
-        {
-            fallback_from = Some(format!("{} (not ready)", primary.to_spec()));
-            primary = sec;
-            secondary = None;
-            // The user said yes to the first model's price, not to this one's.
-            price_already_confirmed = false;
-        } else {
-            return Err(bad(format!(
-                "{} isn't ready on the computer that keeps your keys. Set it up in Settings > Media Gen, or pick another model.",
-                primary.provider.label()
-            )));
-        }
+    // Then the second one steps in right away, if there is one.
+    let first_not_ready = !ready_providers.contains(&primary.provider);
+    if first_not_ready
+        && !secondary
+            .as_ref()
+            .is_some_and(|s| ready_providers.contains(&s.provider))
+    {
+        return Err(bad(format!(
+            "{} isn't ready on the computer that keeps your keys. Set it up in Settings > Media Gen, or pick another model.",
+            primary.provider.label()
+        )));
     }
 
     // 3. The user's two limits: what one may cost, and what a day may cost.
     let limits = Limits::of(&config, today_spend);
-    let primary_info = info_of(&primary);
-    let est_cost = cost_of(&primary_info);
-    let needs_ok = if fallback_from.is_some() {
-        limits.second_needs_ok(&primary_info, est_cost)
-    } else {
-        limits.needs_ok(&primary_info, est_cost)
-    };
-    if needs_ok && !price_already_confirmed {
+    let est_cost = cost_of(&first_info);
+    if !first_not_ready && !price_already_confirmed && limits.needs_ok(&first_info, est_cost) {
         let cheaper_alt: Option<(CatalogModel, f64)> = secondary
             .as_ref()
             .filter(|s| ready_providers.contains(&s.provider))
-            .map(&info_of)
+            .map(info_of)
             .or_else(|| {
                 ready_models_for_kind
                     .iter()
@@ -625,7 +610,7 @@ pub(crate) async fn run_generate(
                 pid,
                 sid,
                 kind,
-                &primary_info,
+                &first_info,
                 est_cost,
                 &limits,
                 &prompt,
@@ -638,7 +623,6 @@ pub(crate) async fn run_generate(
                 SpendDecision::SwitchTo(alt_ref) => {
                     primary = alt_ref;
                     secondary = None;
-                    fallback_from = None;
                 }
                 SpendDecision::Cancel => {
                     return Err(bad(format!(
@@ -648,18 +632,12 @@ pub(crate) async fn run_generate(
                 }
             }
         } else {
-            return Err(second_model::needs_yes(
-                if primary_info.price_is_a_guess() {
-                    format!("Ghostex doesn't know what {} costs.", primary_info.maker())
-                } else {
-                    format!(
-                        "{} costs about {}. {}",
-                        primary_info.maker(),
-                        dollars(est_cost),
-                        limits.reason(est_cost)
-                    )
-                },
-            ));
+            return Err(second_model::needs_yes(format!(
+                "{} costs about {}. {}",
+                first_info.maker(),
+                dollars(est_cost),
+                limits.reason(est_cost)
+            )));
         }
     }
 
@@ -674,10 +652,10 @@ pub(crate) async fn run_generate(
             let cost = cost_of(&info);
             (second, info, cost)
         });
-    if second_to_offer
+    let second_needs_ok = second_to_offer
         .as_ref()
-        .is_some_and(|(_, info, cost)| limits.second_needs_ok(info, *cost))
-    {
+        .is_some_and(|(_, info, cost)| limits.second_needs_ok(info, *cost));
+    if second_needs_ok {
         secondary = None;
     }
 
@@ -707,7 +685,6 @@ pub(crate) async fn run_generate(
         "prompt": prompt,
         "primary": primary.to_spec(),
         "secondary": secondary.as_ref().map(ModelRef::to_spec),
-        "fallbackFrom": fallback_from,
         "reportFailure": second_to_offer.is_some(),
         "size": input.size,
         "aspect": input.aspect,
@@ -722,7 +699,25 @@ pub(crate) async fn run_generate(
     });
 
     // 5. Execute on Main Computer (remote or local).
-    let mut exec_result = execute_on_main_computer(state, &exec_params).await?;
+    let not_ready = "it isn't ready";
+    let mut exec_result = match &second_to_offer {
+        Some(_) if first_not_ready && second_needs_ok => json!({ "modelFailed": not_ready }),
+        Some((second, _, _)) if first_not_ready => {
+            let mut params = exec_params.clone();
+            params["primary"] = json!(second.to_spec());
+            params["secondary"] = Value::Null;
+            params["fallbackFrom"] = json!(format!("{} ({not_ready})", primary.to_spec()));
+            params["reportFailure"] = json!(false);
+            // The limits are checked again there, right before it is made.
+            params["withinLimits"] = json!(true);
+            let mut answer = execute_on_main_computer(state, &params).await?;
+            if answer["modelFailed"].is_string() {
+                answer["modelFailed"] = json!(not_ready);
+            }
+            answer
+        }
+        _ => execute_on_main_computer(state, &exec_params).await?,
+    };
     let mut picked_second = false;
     if let Some(failure) = exec_result["modelFailed"].as_str().map(str::to_string) {
         // Only a model that said no gets here. A computer that can't be reached is an error, so
@@ -730,9 +725,14 @@ pub(crate) async fn run_generate(
         let Some((second, info, cost)) = second_to_offer else {
             return Err(bad(failure));
         };
-        let failed = primary_info.maker();
-        let spent_now = exec_result["todaySpendUsd"].as_f64().unwrap_or(today_spend);
-        let limits = Limits::of(&config, spent_now);
+        let failed = first_info.maker();
+        let limits = Limits {
+            running: exec_result["runningUsd"].as_f64().unwrap_or(0.0),
+            ..Limits::of(
+                &config,
+                exec_result["todaySpendUsd"].as_f64().unwrap_or(today_spend),
+            )
+        };
         let Some((ref pid, ref sid)) = session_ctx else {
             return Err(second_model::needs_yes(format!(
                 "{failed} couldn't make it: {failure}\n{} Pick that model to use it.",
@@ -751,6 +751,7 @@ pub(crate) async fn run_generate(
         picked_second = true;
         exec_params["fallbackFrom"] = json!(format!("{} ({failure})", primary.to_spec()));
         exec_params["primary"] = json!(second.to_spec());
+        exec_params["secondary"] = Value::Null;
         exec_params["reportFailure"] = json!(false);
         exec_result = execute_on_main_computer(state, &exec_params).await?;
     }
@@ -909,6 +910,7 @@ pub(crate) async fn execute_resolved_on_main(
         .and_then(Value::as_str)
         .map(str::to_string);
     let report_failure = params.get("reportFailure").and_then(Value::as_bool) == Some(true);
+    let only_within_limits = params.get("withinLimits").and_then(Value::as_bool) == Some(true);
 
     let size = params
         .get("size")
@@ -969,7 +971,27 @@ pub(crate) async fn execute_resolved_on_main(
             (info, cost)
         };
         let (first_info, first_cost) = priced(&primary);
-        let mut paid_try = PaidTry::start(&first_info, first_cost);
+        let within_limits = |model: &CatalogModel, cost: f64| {
+            PaidTry::start_second(model, cost, &store::load_config(&paths), || {
+                store::today_spend_usd(&paths)
+            })
+        };
+        let ask_first = |limits: Limits, why: &str| {
+            json!({
+                "modelFailed": why,
+                "todaySpendUsd": limits.spent_today,
+                "runningUsd": limits.running,
+            })
+        };
+        // A second model that is made first, because the first one isn't ready.
+        let mut paid_try = if only_within_limits {
+            match within_limits(&first_info, first_cost) {
+                Ok(started) => started,
+                Err(limits) => return Ok(ask_first(limits, "")),
+            }
+        } else {
+            PaidTry::start(&first_info, first_cost)
+        };
         let failed_try = |error: String, fallback_from: Option<String>| MediaGeneration {
             id: id.clone(),
             kind,
@@ -1041,24 +1063,16 @@ pub(crate) async fn execute_resolved_on_main(
                         )));
                     }
                     let (sec_info, sec_cost) = priced(sec);
-                    match PaidTry::start_second(
-                        &sec_info,
-                        sec_cost,
-                        &store::load_config(&paths),
-                        || store::today_spend_usd(&paths),
-                    ) {
+                    match within_limits(&sec_info, sec_cost) {
                         Ok(started) => paid_try = started,
-                        Err(spent) => {
+                        Err(limits) => {
                             note_failure(primary_err.clone(), None);
                             if report_failure {
-                                return Ok(json!({
-                                    "modelFailed": primary_err,
-                                    "todaySpendUsd": spent,
-                                }));
+                                return Ok(ask_first(limits, &primary_err));
                             }
                             // An older Ghostex asked, which can't show the question.
                             return Err(bad(format!(
-                                "{} couldn't make it: {primary_err} ({} wasn't used: it is above the user's limits.)",
+                                "{} couldn't make it: {primary_err} ({} wasn't used: the user has to say yes to it first.)",
                                 first_info.maker(),
                                 sec_info.maker()
                             )));
@@ -1104,11 +1118,16 @@ pub(crate) async fn execute_resolved_on_main(
         )
         .map_err(|error| {
             // It is paid for all the same.
-            if !info.included_in_plan {
-                let cost = output.actual_cost_usd.unwrap_or(est_cost_usd);
-                store::note_spend(&paths, &id, used_model.provider, cost);
+            if info.included_in_plan {
+                return bad(error);
             }
-            bad(error)
+            let cost = output.actual_cost_usd.unwrap_or(est_cost_usd);
+            store::note_spend(&paths, &id, used_model.provider, cost);
+            bad(format!(
+                "The {} was made for {}, but it couldn't be kept: {error}",
+                kind.noun(),
+                dollars(cost)
+            ))
         })?;
 
         let item = MediaGeneration {

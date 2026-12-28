@@ -11,10 +11,13 @@ use crate::server::AppState;
 use super::types::{dollars, CatalogModel, MediaConfig, MediaKind, ModelRef};
 
 /// What one picture or video may cost before the user is asked.
+#[derive(Debug)]
 pub(crate) struct Limits {
     pub(super) ask_above: f64,
     pub(super) a_day: f64,
     pub(super) spent_today: f64,
+    /// What the paid ones that are being made right now may cost.
+    pub(super) running: f64,
 }
 
 impl Limits {
@@ -23,11 +26,12 @@ impl Limits {
             ask_above: config.confirm_above_usd,
             a_day: config.daily_cap_usd,
             spent_today,
+            running: 0.0,
         }
     }
 
     pub(super) fn over_today(&self, cost: f64) -> bool {
-        self.spent_today + cost > self.a_day + 1e-6
+        self.spent_today + self.running + cost > self.a_day + 1e-6
     }
 
     /// Whether the user is asked first.
@@ -40,12 +44,12 @@ impl Limits {
     /// [`Self::needs_ok`] for the model that steps in: a yes to the first one's price is no yes to
     /// this one, and one whose price is a guess can't be held to a limit, so the user is asked.
     pub(super) fn second_needs_ok(&self, model: &CatalogModel, cost: f64) -> bool {
-        model.price_is_a_guess() || self.needs_ok(model, cost)
+        model.price_is_a_guess || self.needs_ok(model, cost)
     }
 
     /// "Nano Banana 3 on OpenRouter can, for about $0.04. You asked to be asked above $0.01."
     pub(super) fn offer(&self, second: &CatalogModel, cost: f64) -> String {
-        if second.price_is_a_guess() {
+        if second.price_is_a_guess {
             format!(
                 "{} can, but Ghostex doesn't know what it costs.",
                 second.maker()
@@ -63,8 +67,13 @@ impl Limits {
     /// Why the user is asked, as one sentence.
     pub(super) fn reason(&self, cost: f64) -> String {
         if self.over_today(cost) {
+            let running = if self.running > 1e-6 {
+                format!(" and {} more is being made", dollars(self.running))
+            } else {
+                String::new()
+            };
             format!(
-                "You have spent {} today, and your limit is {} a day.",
+                "You have spent {} today{running}, and your limit is {} a day.",
                 dollars(self.spent_today),
                 dollars(self.a_day)
             )
@@ -88,7 +97,7 @@ impl PaidTry {
         })
     }
 
-    /// The second model's try, or what was spent today when the user has to be asked first.
+    /// The second model's try, or where the limits stand when the user has to be asked first.
     /// `spent_today` is read here, with the tries that are still running: pictures made at the
     /// same time can't pass the day's limit together.
     pub(super) fn start_second(
@@ -96,11 +105,14 @@ impl PaidTry {
         cost: f64,
         config: &MediaConfig,
         spent_today: impl FnOnce() -> f64,
-    ) -> Result<Option<Self>, f64> {
+    ) -> Result<Option<Self>, Limits> {
         let mut running = RUNNING_USD.lock().unwrap_or_else(PoisonError::into_inner);
-        let spent = spent_today() + running.max(0.0);
-        if Limits::of(config, spent).second_needs_ok(model, cost) {
-            return Err(spent);
+        let limits = Limits {
+            running: running.max(0.0),
+            ..Limits::of(config, spent_today())
+        };
+        if limits.second_needs_ok(model, cost) {
+            return Err(limits);
         }
         if model.included_in_plan {
             return Ok(None);
@@ -223,6 +235,7 @@ mod tests {
             ask_above: 0.25,
             a_day: 5.0,
             spent_today,
+            running: 0.0,
         };
         assert!(!limits(1.2).needs_ok(&paid, 0.04));
         assert!(!limits(1.2).needs_ok(&paid, 0.25));
@@ -243,7 +256,7 @@ mod tests {
         let start = || PaidTry::start_second(&paid, 0.04, &config, || 4.9);
         let first = start().expect("4.94 is inside $5");
         let second = start().expect("4.98 is inside $5");
-        assert!(start().is_err_and(|spent| (spent - 4.98).abs() < 1e-6));
+        assert!(start().is_err_and(|limits| (limits.running - 0.08).abs() < 1e-6));
         drop(first);
         let third = start().expect("one is done");
         drop((second, third));

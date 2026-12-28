@@ -691,7 +691,7 @@ pub(crate) async fn ask_second_model(
         preview_layout: false,
         options: vec![
             SessionChatQuestionOption {
-                label: if second.price_is_a_guess() {
+                label: if second.price_is_a_guess {
                     "Use It".to_string()
                 } else {
                     format!("Use It for about {}", dollars(cost))
