@@ -548,7 +548,7 @@ impl GhostexGpuiApp {
     /// menu), while its card draws Open screen as its own main row.
     fn native_machine_menu_items(&self, machine_id: &str, screen: bool) -> Vec<serde_json::Value> {
         #[cfg(not(ghostex_web))]
-        if crate::app::gx_store::linked::server(machine_id).is_some() {
+        if crate::app::gx_store::linked::link_only(machine_id).is_some() {
             return vec![
                 json!({"label":"Manage Devices","icon":"settings","command":{"type":"machineAction","action":"configure","machineId":machine_id}}),
             ];

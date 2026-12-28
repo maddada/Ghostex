@@ -416,6 +416,7 @@ async fn computer_of(
     }
     if let Some(machine_id) =
         crate::app::remote_conn::connected_computers::gpui_remote_machine_for_server_id(server_id)
+            .or_else(|| crate::app::gx_store::linked::saved_over_link(server_id))
     {
         let remote = cx.update(|cx| crate::app::pending_actions::remote_target(&machine_id, cx));
         return Some((machine_id, remote));

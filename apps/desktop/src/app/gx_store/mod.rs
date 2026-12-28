@@ -218,6 +218,7 @@ pub(crate) use attention::{AlertSoundKind, attention_sound_choice, play_alert_so
 pub(crate) use capture_targets::CaptureTargetProject;
 pub(crate) use client_storage_init::initialize_client_storage_at_start;
 pub(crate) use cloud_boxes::{cloud_box_request_target, cloud_box_send_target};
+use computer_icons::saved_machine_shown;
 pub(crate) use computer_icons::{
     COMPUTER_ICON_SETTINGS_SOURCE, ComputerMark, computer_icon_facts, computer_picked_short_name,
     saved_machine_of_server,

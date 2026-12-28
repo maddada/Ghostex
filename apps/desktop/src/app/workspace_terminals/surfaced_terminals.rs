@@ -438,7 +438,7 @@ impl GhostexGpuiApp {
         // A connected Cloud Box needs no overlay; its pane is re-armed as it connects.
         if gpui_is_cloud_box_machine(&key.remote_machine_id)
             && self
-                .gpui_remote_gxserver_request_target(&key.remote_machine_id)
+                .gpui_remote_gxserver_own_target(&key.remote_machine_id)
                 .is_some()
         {
             return None;
@@ -481,7 +481,7 @@ impl GhostexGpuiApp {
         if remote_project.remote_machine_id != remote_machine_id {
             return;
         }
-        let Some(target) = self.gpui_remote_gxserver_request_target(remote_machine_id) else {
+        let Some(target) = self.gpui_remote_gxserver_own_target(remote_machine_id) else {
             return;
         };
         let settings_snapshot = shared_settings::shared_sidebar_settings_snapshot();

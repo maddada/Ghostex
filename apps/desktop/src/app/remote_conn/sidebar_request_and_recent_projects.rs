@@ -13,7 +13,18 @@ use crate::app::model::runtime_state::*;
 use crate::app::model::sidebar_bridge_messages::*;
 
 impl GhostexGpuiApp {
+    /// The way to a computer: its own connection, else its link, which carries its chats only.
     pub(crate) fn gpui_remote_gxserver_request_target(
+        &self,
+        remote_machine_id: &str,
+    ) -> Option<GpuiRemoteGxserverRequestTarget> {
+        self.gpui_remote_gxserver_own_target(remote_machine_id)
+            .or_else(|| crate::app::gx_store::linked::target(remote_machine_id))
+    }
+
+    /// [`Self::gpui_remote_gxserver_request_target`] without a saved computer's link: for
+    /// approvals, Devices, updates and settings, which a link never carries.
+    pub(crate) fn gpui_remote_gxserver_own_target(
         &self,
         remote_machine_id: &str,
     ) -> Option<GpuiRemoteGxserverRequestTarget> {
@@ -22,7 +33,10 @@ impl GhostexGpuiApp {
             .map(GpuiRemoteGxserverConnection::request_target)
             // A Cloud Box's hidden machine (gx_store/cloud_boxes.rs).
             .or_else(|| crate::app::gx_store::cloud_box_request_target(remote_machine_id))
-            .or_else(|| crate::app::gx_store::linked::target(remote_machine_id))
+            .or_else(|| {
+                crate::app::gx_store::linked::link_only(remote_machine_id)?;
+                crate::app::gx_store::linked::target(remote_machine_id)
+            })
     }
 
     pub(crate) fn handle_gpui_app_modal_recent_project_path_action(

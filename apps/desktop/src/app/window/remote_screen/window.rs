@@ -708,7 +708,7 @@ impl GhostexGpuiApp {
             ),
             (None, Some(machine_id)) => {
                 let target = self
-                    .gpui_remote_gxserver_request_target(machine_id)
+                    .gpui_remote_gxserver_own_target(machine_id)
                     .ok_or_else(|| "Connect to that computer first.".to_string())?;
                 let name = crate::app::remote_conn::app_update::remote_machine_name(machine_id);
                 (

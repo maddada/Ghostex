@@ -431,6 +431,7 @@ impl GhostexGpuiApp {
             return;
         }
         self.gx_store.remote.tabs_read_at = Some(Instant::now());
+        self.leave_links_of_connected_computers();
         // One settings read per reconcile: the order is what the tabs are drawn in and the map is
         // what every membership test below asks. The revision says whether the file has been read
         // at all, which is what the machine-tab correction below is gated on.
@@ -440,6 +441,8 @@ impl GhostexGpuiApp {
                 .remote
                 .links
                 .iter()
+                // A saved computer has its own tab, also while it is reached over its link.
+                .filter(|(id, _)| super::linked::link_only(id).is_some())
                 .map(|(id, row)| (id.clone(), row.name.clone())),
         );
         let enabled: BTreeMap<&str, &str> = ordered
@@ -532,9 +535,7 @@ impl GhostexGpuiApp {
         // only for one the store holds nothing for: a machine whose client is running holds
         // something newer than any stored copy.
         for machine_id in enabled.keys() {
-            if connected.contains_key(*machine_id)
-                || self.gx_store.remote.links.contains_key(*machine_id)
-            {
+            if connected.contains_key(*machine_id) || super::linked::server(machine_id).is_some() {
                 continue;
             }
             self.gx_store_seed_last_seen_machine(machine_id, cx);

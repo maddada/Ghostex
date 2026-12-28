@@ -7,7 +7,11 @@ use crate::app::remote_conn::connected_computers::gpui_remote_machine_for_server
 use crate::{GhostexGpuiApp, app::model::*};
 use ghostex_gx_core::{ConnectionUpdate, Event, MachineId, protocol::PresentationSnapshot};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::RwLock,
+    time::Duration,
+};
 
 const PREFIX: &str = "remote-link-";
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -23,7 +27,49 @@ fn link_backoff_for_failures(consecutive_failures: u32) -> Duration {
     Duration::from_secs(secs)
 }
 
-pub(crate) fn server(id: &str) -> Option<&str> {
+/// The saved computers reached over their link now, with their server ids: the saved connection is
+/// down and the link answers.
+///
+/// CDXC:RemoteMachines 2026-12-28 DECISION:
+/// User: "i see all sessions twice in sidebar for arch machine from mac16 pls fix / 1 of them disconnected". A computer that is saved in Settings > Devices and also linked is one computer: it keeps its saved id, so its drafts, open chats and place stay with it, and while its own connection is down its rows and chats go over the link. Its tab keeps the state of its own connection, so the sidebar still says why that one failed. A link used to be left out only while the saved connection was up, so a refused sign-in showed the computer a second time.
+static OVER_LINK: RwLock<BTreeMap<String, &'static str>> = RwLock::new(BTreeMap::new());
+
+fn over_link(id: &str) -> Option<&'static str> {
+    OVER_LINK
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(id)
+        .copied()
+}
+
+/// Whether this changed anything.
+fn set_over_link(id: &str, sid: Option<&str>) -> bool {
+    let mut over = OVER_LINK
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    match sid {
+        Some(sid) if over.get(id) == Some(&sid) => false,
+        Some(sid) => {
+            // `server` hands its answer out beyond the lock. Each computer's id is kept once.
+            static IDS: RwLock<BTreeSet<&'static str>> = RwLock::new(BTreeSet::new());
+            let mut ids = IDS.write().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let sid = match ids.get(sid) {
+                Some(kept) => *kept,
+                None => {
+                    let kept: &'static str = Box::leak(sid.to_owned().into_boxed_str());
+                    ids.insert(kept);
+                    kept
+                }
+            };
+            over.insert(id.to_owned(), sid);
+            true
+        }
+        None => over.remove(id).is_some(),
+    }
+}
+
+/// The server id of a computer that is only linked, not saved.
+pub(crate) fn link_only(id: &str) -> Option<&str> {
     id.strip_prefix(PREFIX).filter(|s| {
         (2..=64).contains(&s.len())
             && s.starts_with('S')
@@ -31,10 +77,36 @@ pub(crate) fn server(id: &str) -> Option<&str> {
     })
 }
 
+/// The server id of a computer reached over its link: one that is only linked, or a saved one
+/// whose own connection is down.
+pub(crate) fn server(id: &str) -> Option<&str> {
+    link_only(id).or_else(|| over_link(id))
+}
+
+/// The saved computer with this server id that is reached over its link now.
+pub(crate) fn saved_over_link(sid: &str) -> Option<String> {
+    OVER_LINK
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+        .find_map(|(id, over)| (*over == sid).then(|| id.clone()))
+}
+
+/// The id the sidebar shows this linked computer under: the saved computer's when it is saved,
+/// and `None` while the saved connection is up.
+fn shown_as(sid: &str) -> Option<String> {
+    if gpui_remote_machine_for_server_id(sid).is_some() {
+        return None;
+    }
+    let id = super::saved_machine_shown(sid).unwrap_or_else(|| format!("{PREFIX}{sid}"));
+    Some(id)
+}
+
 pub(crate) fn target(id: &str) -> Option<GpuiRemoteGxserverRequestTarget> {
-    server(id)?;
+    let sid = server(id)?;
     Some(GpuiRemoteGxserverRequestTarget {
-        machine_id: id.into(),
+        // The link's own id, which names the computer also after a saved connection is back.
+        machine_id: format!("{PREFIX}{sid}"),
         local_port: 0,
         token: String::new(),
         capabilities: Default::default(),
@@ -52,6 +124,7 @@ enum LinkRead {
 
 #[derive(Clone, Default)]
 pub(super) struct Link {
+    sid: String,
     pub name: String,
     pub allowed: bool,
     platform: Option<&'static str>,
@@ -90,21 +163,22 @@ impl Link {
     }
 }
 
-fn links(answer: &Value, saved: &Value) -> BTreeMap<String, Link> {
+fn links(
+    answer: &Value,
+    saved: &Value,
+    shown_as: &dyn Fn(&str) -> Option<String>,
+) -> BTreeMap<String, Link> {
     let mut rows: BTreeMap<_, _> = answer["computers"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|v| {
             let sid = v["serverId"].as_str()?;
-            let id = format!("{PREFIX}{sid}");
-            server(&id)?;
-            if gpui_remote_machine_for_server_id(sid).is_some() {
-                return None;
-            }
+            link_only(&format!("{PREFIX}{sid}"))?;
             Some((
-                id,
+                shown_as(sid)?,
                 Link {
+                    sid: sid.to_owned(),
                     name: v["name"]
                         .as_str()
                         .filter(|s| !s.trim().is_empty())
@@ -147,11 +221,14 @@ fn links(answer: &Value, saved: &Value) -> BTreeMap<String, Link> {
         let Some(sid) = v["serverId"].as_str() else {
             continue;
         };
-        let id = format!("{PREFIX}{sid}");
-        if server(&id).is_none() || gpui_remote_machine_for_server_id(sid).is_some() {
+        if link_only(&format!("{PREFIX}{sid}")).is_none() {
             continue;
         }
+        let Some(id) = shown_as(sid) else {
+            continue;
+        };
         let row = rows.entry(id).or_insert_with(|| Link {
+            sid: sid.to_owned(),
             name: v["name"]
                 .as_str()
                 .filter(|s| !s.trim().is_empty())
@@ -173,16 +250,16 @@ fn discovered(
     answer: Option<&Value>,
     saved: Option<&Value>,
     previous: &BTreeMap<String, Link>,
+    shown_as: &dyn Fn(&str) -> Option<String>,
 ) -> BTreeMap<String, Link> {
     let mut rows = links(
         answer.unwrap_or(&Value::Null),
         saved.unwrap_or(&Value::Null),
+        shown_as,
     );
     for (id, old) in previous {
-        if server(id)
-            .and_then(gpui_remote_machine_for_server_id)
-            .is_some()
-        {
+        // Its saved connection is back, or it was saved meanwhile and shows there.
+        if shown_as(&old.sid).as_ref() != Some(id) {
             continue;
         }
         if answer.is_none() || (!old.registered && saved.is_none()) {
@@ -203,7 +280,16 @@ impl GhostexGpuiApp {
         let Some(sid) = server(id) else {
             return false;
         };
-        if gpui_remote_machine_for_server_id(sid).is_some() {
+        if link_only(id).is_none() {
+            let id = id.to_owned();
+            self.dispatch_gpui_app_modal_toast(
+                "info",
+                "Reconnecting for this",
+                "Chats go over your other link to this computer. Terminals, files and its screen need its own connection, which is being tried again now.",
+                cx,
+            );
+            self.remote_reconnect_from_sidebar(&id, cx);
+        } else if shown_as(sid).as_deref() != Some(id) {
             self.dispatch_gpui_app_modal_toast(
                 "info",
                 "Computer already connected",
@@ -228,6 +314,8 @@ impl GhostexGpuiApp {
             .remote
             .links
             .iter()
+            // A saved computer is listed as that one.
+            .filter(|(id, _)| link_only(id).is_some())
             .map(|(id, row)| (id.as_str(), row.name.as_str(), row.allowed))
     }
 
@@ -236,6 +324,7 @@ impl GhostexGpuiApp {
             .remote
             .links
             .iter()
+            .filter(|(id, _)| link_only(id).is_some())
             .filter_map(|(id, link)| link.platform.map(|platform| (id.clone(), platform)))
     }
 
@@ -252,6 +341,7 @@ impl GhostexGpuiApp {
                             answer.as_ref().ok(),
                             saved.as_ref().ok(),
                             &app.gx_store.remote.links,
+                            &shown_as,
                         );
                         app.refresh_links(rows, cx);
                     })
@@ -265,7 +355,41 @@ impl GhostexGpuiApp {
         .detach();
     }
 
+    /// A saved computer whose own connection is up again is no longer reached over its link. Its
+    /// rows stay: the connection's stream carries on with them.
+    pub(super) fn leave_links_of_connected_computers(&mut self) {
+        for id in self.remote_gxserver_connections.keys() {
+            set_over_link(id, None);
+            self.gx_store.remote.links.remove(id);
+        }
+    }
+
+    /// The link of a saved computer stopped answering: it is as away as its own connection says.
+    fn saved_computer_left_link(&mut self, id: &str) {
+        if !set_over_link(id, None) || self.remote_gxserver_connections.contains_key(id) {
+            return;
+        }
+        let output = self.gx_store.core.handle(
+            Event::Connection {
+                machine: MachineId::Remote(id.to_owned()),
+                update: ConnectionUpdate::Lost { error: None },
+            },
+            now_ms(),
+        );
+        self.gx_store.sidebar_list.note_changes(&output.changes);
+    }
+
+    fn link_shows_connected(&self, id: &str) -> bool {
+        over_link(id).is_some()
+            || (link_only(id).is_some()
+                && self
+                    .remote_machine_connect_states
+                    .get(id)
+                    .is_some_and(|state| state == "connected"))
+    }
+
     fn refresh_links(&mut self, mut next: BTreeMap<String, Link>, cx: &mut gpui::Context<Self>) {
+        next.retain(|id, _| !self.remote_gxserver_connections.contains_key(id));
         let mut changed = false;
         let selected_machine = self.gx_store.sidebar_ui.selected_machine_id().to_string();
         let focused_machine = self
@@ -303,7 +427,11 @@ impl GhostexGpuiApp {
                     }
                 }
                 if row.allowed {
-                    if !row.registered && old.registered {
+                    if link_only(id).is_none() {
+                        if !row.registered {
+                            self.saved_computer_left_link(id);
+                        }
+                    } else if !row.registered && old.registered {
                         self.remote_machine_connect_states
                             .insert(id.clone(), "disconnected".into());
                         let output = self.gx_store.core.handle(
@@ -317,6 +445,10 @@ impl GhostexGpuiApp {
                     }
                     continue;
                 }
+            }
+            if link_only(id).is_none() {
+                self.saved_computer_left_link(id);
+                continue;
             }
             self.remote_machine_connect_states.remove(id);
             if old.revision.is_some() {
@@ -335,7 +467,7 @@ impl GhostexGpuiApp {
         self.gx_store.remote.links = next;
         if changed {
             self.gx_store_sync_remote_clients(true, cx);
-            self.publish_session_chat_computers();
+            self.refresh_session_chat_runtime_endpoints(false, cx);
             self.gx_store_sidebar_state_changed(cx);
             self.gx_store_after_pump(true, cx);
             cx.notify();
@@ -366,7 +498,13 @@ impl GhostexGpuiApp {
     }
 
     fn spawn_link_poll(&mut self, id: String, probe: bool, cx: &mut gpui::Context<Self>) {
-        let Some(remote) = target(&id) else {
+        let Some(remote) = self
+            .gx_store
+            .remote
+            .links
+            .get(&id)
+            .and_then(|row| target(&format!("{PREFIX}{}", row.sid)))
+        else {
             self.gx_store.remote.reading_links.remove(&id);
             return;
         };
@@ -389,11 +527,7 @@ impl GhostexGpuiApp {
             .links
             .get(&id)
             .and_then(|row| row.revision)
-            .filter(|_| {
-                self.remote_machine_connect_states
-                    .get(&id)
-                    .is_some_and(|state| state == "connected")
-            });
+            .filter(|_| self.link_shows_connected(&id));
         if let Some(revision) = shown {
             params["unlessRevision"] = json!(revision);
         }
@@ -441,9 +575,6 @@ impl GhostexGpuiApp {
     /// Resets offline polling backoff for `id` and probes it immediately when the user focuses or
     /// selects that linked computer.
     pub(crate) fn reset_link_backoff(&mut self, id: &str, cx: &mut gpui::Context<Self>) {
-        if server(id).is_none() {
-            return;
-        }
         let should_poll = if let Some(row) = self.gx_store.remote.links.get_mut(id) {
             if row.allowed
                 && row.registered
@@ -494,9 +625,14 @@ impl GhostexGpuiApp {
         recovered_in_flight: bool,
         cx: &mut gpui::Context<Self>,
     ) {
+        // Its own connection came up while this was read, and knows better.
+        if self.remote_gxserver_connections.contains_key(id) {
+            return;
+        }
         if read.is_some() {
             self.note_remote_contact(id, cx);
         }
+        let was_online = self.link_shows_connected(id);
         let Some(row) = self
             .gx_store
             .remote
@@ -520,11 +656,16 @@ impl GhostexGpuiApp {
             None => None,
         };
         let online = snapshot.is_some();
-        let state = if online { "connected" } else { "disconnected" };
-        let was = self
-            .remote_machine_connect_states
-            .insert(id.into(), state.into());
-        let transition = was.as_deref() != Some(state);
+        let transition = if link_only(id).is_some() {
+            let state = if online { "connected" } else { "disconnected" };
+            let was = self
+                .remote_machine_connect_states
+                .insert(id.into(), state.into());
+            was.as_deref() != Some(state)
+        } else {
+            set_over_link(id, online.then_some(row.sid.as_str()));
+            was_online != online
+        };
         let machine = MachineId::Remote(id.into());
         let mut events = Vec::new();
         if let Some(snapshot) = snapshot {
@@ -538,7 +679,7 @@ impl GhostexGpuiApp {
             row.revision = Some(snapshot.revision);
             events.push(Event::SnapshotRead {
                 machine: machine.clone(),
-                server_id: server(id).unwrap_or_default().to_owned(),
+                server_id: row.sid.clone(),
                 snapshot,
             });
         } else if recovered_in_flight {
@@ -569,7 +710,7 @@ impl GhostexGpuiApp {
         self.gx_store.run_effects(output.effects);
         if transition {
             self.gx_store_sync_remote_clients(true, cx);
-            self.publish_session_chat_computers();
+            self.refresh_session_chat_runtime_endpoints(false, cx);
             if online {
                 self.gx_store_read_remote_sidebar_hud(id, cx);
             }
@@ -583,15 +724,68 @@ impl GhostexGpuiApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn not_saved(sid: &str) -> Option<String> {
+        Some(format!("{PREFIX}{sid}"))
+    }
+    fn saved_down(sid: &str) -> Option<String> {
+        if sid == "S1" {
+            return Some("remote-saved".to_owned());
+        }
+        not_saved(sid)
+    }
+
+    #[test]
+    fn a_saved_computer_with_a_link_is_one_computer() {
+        let live = json!({"computers":[
+            {"serverId":"S1","agentAccess":true,"name":"Arch"},
+            {"serverId":"S2","agentAccess":true}
+        ]});
+        let outgoing = json!({"links":[{"serverId":"S1","outgoing":true,"agentAccess":true}]});
+        // Its own connection is down: the link shows under the saved id, once.
+        let rows = links(&live, &outgoing, &saved_down);
+        assert_eq!(
+            rows.keys().collect::<Vec<_>>(),
+            ["remote-link-S2", "remote-saved"]
+        );
+        // Its own connection is up again: no link, also when the lists can't be read.
+        let saved_up = |sid: &str| (sid != "S1").then(|| not_saved(sid)).flatten();
+        assert!(!links(&live, &outgoing, &saved_up).contains_key("remote-saved"));
+        assert!(!discovered(None, None, &rows, &saved_up).contains_key("remote-saved"));
+        // A link shown on its own before the computer was saved moves there.
+        let before = links(&live, &Value::Null, &not_saved);
+        assert!(!discovered(None, None, &before, &saved_down).contains_key("remote-link-S1"));
+    }
+
+    #[test]
+    fn a_saved_computer_is_reached_over_its_link_only_while_that_answers() {
+        let id = "remote-over-link-test";
+        assert!(server(id).is_none() && target(id).is_none());
+        assert!(set_over_link(id, Some("S7")));
+        assert!(!set_over_link(id, Some("S7")));
+        assert_eq!(server(id), Some("S7"));
+        assert_eq!(saved_over_link("S7").as_deref(), Some(id));
+        assert!(link_only(id).is_none());
+        let way = target(id).unwrap();
+        assert_eq!(way.machine_id, "remote-link-S7");
+        assert!(way.token.is_empty() && way.local_port == 0);
+        assert!(set_over_link(id, None));
+        assert!(server(id).is_none() && target(id).is_none());
+    }
+
     #[test]
     fn failed_discovery_keeps_offline_rows_until_a_confirmed_removal() {
         let live = json!({"computers":[{"serverId":"S1","agentAccess":true}]});
-        let rows = links(&live, &Value::Null);
-        let unknown = discovered(None, None, &rows);
+        let rows = links(&live, &Value::Null, &not_saved);
+        let unknown = discovered(None, None, &rows, &not_saved);
         assert!(!unknown["remote-link-S1"].registered);
-        assert_eq!(discovered(None, None, &unknown).len(), 1);
-        assert_eq!(discovered(None, Some(&Value::Null), &unknown).len(), 1);
-        assert!(discovered(Some(&Value::Null), Some(&Value::Null), &unknown).is_empty());
+        assert_eq!(discovered(None, None, &unknown, &not_saved).len(), 1);
+        assert_eq!(
+            discovered(None, Some(&Value::Null), &unknown, &not_saved).len(),
+            1
+        );
+        assert!(
+            discovered(Some(&Value::Null), Some(&Value::Null), &unknown, &not_saved).is_empty()
+        );
     }
 
     #[test]
@@ -603,11 +797,12 @@ mod tests {
                 {"serverId":"S2","outgoing":true,"agentAccess":true},
                 {"serverId":"S3","incoming":true,"outgoing":false}
             ]}),
+            &not_saved,
         );
         assert_eq!(rows.len(), 2);
         assert!(!rows["remote-link-S1"].allowed);
         assert!(!rows["remote-link-S2"].registered);
-        assert!(links(&Value::Null, &Value::Null).is_empty());
+        assert!(links(&Value::Null, &Value::Null, &not_saved).is_empty());
     }
     #[test]
     fn links_require_explicit_access_and_a_valid_identity() {
@@ -619,6 +814,7 @@ mod tests {
                 {"serverId":"S4"},{"serverId":"S5/relay","agentAccess":true}
             ]}),
             &Value::Null,
+            &not_saved,
         );
         assert_eq!(rows.len(), 4);
         assert!(rows["remote-link-S1"].allowed);

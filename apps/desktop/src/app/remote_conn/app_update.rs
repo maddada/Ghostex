@@ -405,7 +405,7 @@ impl GhostexGpuiApp {
         follow: bool,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(target) = self.gpui_remote_gxserver_request_target(&machine_id) else {
+        let Some(target) = self.gpui_remote_gxserver_own_target(&machine_id) else {
             with_updates(|updates| {
                 let entry = updates.entry(machine_id.clone()).or_default();
                 entry.error = Some("Connect to this machine first.".to_string());
@@ -468,7 +468,7 @@ impl GhostexGpuiApp {
                 background.timer(FOLLOW_POLL).await;
                 let target = this
                     .update(cx, |this, _| {
-                        this.gpui_remote_gxserver_request_target(&machine_id)
+                        this.gpui_remote_gxserver_own_target(&machine_id)
                     })
                     .ok()
                     .flatten();

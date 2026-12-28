@@ -474,13 +474,7 @@ fn step(world: &mut World, command: Option<HostCommand>) {
                 let retained = world.store.entry(&identity);
                 // Computer links grant sends and queue edits, but no cross-device draft sync.
                 #[cfg(not(ghostex_web))]
-                if crate::app::gx_store::linked::server(transport::machine(&identity)).is_some() {
-                    let methods = &mut retained.core.state_mut().composer.transport;
-                    methods.set_draft = false;
-                    methods.remove_queued_prompt = false;
-                    methods.reorder_queue = false;
-                    methods.send_queued_prompt = false;
-                }
+                fit_to_way(retained);
                 retained.listeners = listeners;
                 retained.touched_at = Instant::now();
             }
@@ -843,6 +837,19 @@ fn focus_moved(world: &World, key: &str) -> Option<Event> {
 /// How often the timer pass compares the chats' settings with Settings.
 const SETTINGS_RECHECK: Duration = Duration::from_secs(2);
 
+/// What the chat may ask of its computer: a saved computer's chat can go over to its link and back
+/// while it is open (gx_store/linked.rs).
+#[cfg(not(ghostex_web))]
+fn fit_to_way(retained: &mut super::store::Retained) {
+    let own =
+        crate::app::gx_store::linked::server(transport::machine(&retained.identity)).is_none();
+    let methods = &mut retained.core.state_mut().composer.transport;
+    methods.set_draft = own;
+    methods.remove_queued_prompt = own;
+    methods.reorder_queue = own;
+    methods.send_queued_prompt = own;
+}
+
 /// Settings changed while chats were open: each started chat is told.
 ///
 /// `subscribeNativeChatSettings` pushed the change from the app runtime's store; that store is
@@ -868,6 +875,10 @@ fn settings_pass(world: &mut World) {
     let keys: Vec<String> = world.views.keys().cloned().collect();
     for key in keys {
         sync_view_pool_flags(world, &key);
+        #[cfg(not(ghostex_web))]
+        if let Some(retained) = world.store.get_mut(&key) {
+            fit_to_way(retained);
+        }
         // Peer grants allow reads but no websocket. Use the core's single-flight
         // refresh only while this conversation is on screen and the link is up.
         #[cfg(not(ghostex_web))]

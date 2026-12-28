@@ -187,6 +187,31 @@ pub(crate) fn saved_machine_of_server(server_id: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// The saved computer that is on in the sidebar and whose gxserver last said it is `server_id`:
+/// by what its saved entry keeps, else by the id it first registered with (one saved before
+/// entries kept it).
+pub(super) fn saved_machine_shown(server_id: &str) -> Option<String> {
+    let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+    let machines = settings
+        .object()
+        .get("remoteMachines")
+        .and_then(Value::as_array)?;
+    let text =
+        |machine: &Value, key: &str| machine.get(key).and_then(Value::as_str).map(str::to_string);
+    machines
+        .iter()
+        .filter(|machine| machine.get("disabled").and_then(Value::as_bool) != Some(true))
+        .find(|machine| {
+            text(machine, "computerServerId")
+                .or_else(|| {
+                    crate::app::owner_security::re_added::first_server_id(&text(machine, "id")?)
+                })
+                .as_deref()
+                == Some(server_id)
+        })
+        .and_then(crate::app::helpers::gpui_remote_machine_id_from_value)
+}
+
 fn saved_computer_icon(
     settings: &serde_json::Map<String, Value>,
     machine_id: &str,
@@ -416,7 +441,7 @@ impl GhostexGpuiApp {
             let remote = if machine_id == LOCAL_MACHINE_ID {
                 None
             } else {
-                match self.gpui_remote_gxserver_request_target(&machine_id) {
+                match self.gpui_remote_gxserver_own_target(&machine_id) {
                     Some(target) => Some(target),
                     None => continue,
                 }
@@ -541,7 +566,7 @@ impl GhostexGpuiApp {
         pick: Value,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(remote) = self.gpui_remote_gxserver_request_target(&machine_id) else {
+        let Some(remote) = self.gpui_remote_gxserver_own_target(&machine_id) else {
             return;
         };
         cx.spawn(async move |this, cx| {
@@ -634,7 +659,7 @@ impl GhostexGpuiApp {
         let remote = if machine_id == LOCAL_MACHINE_ID {
             None
         } else {
-            match self.gpui_remote_gxserver_request_target(&machine_id) {
+            match self.gpui_remote_gxserver_own_target(&machine_id) {
                 Some(target) => Some(target),
                 None => {
                     self.dispatch_gpui_workspace_action_toast(
@@ -720,7 +745,7 @@ impl GhostexGpuiApp {
         let remote = if machine_id == LOCAL_MACHINE_ID {
             None
         } else {
-            match self.gpui_remote_gxserver_request_target(&machine_id) {
+            match self.gpui_remote_gxserver_own_target(&machine_id) {
                 Some(target) => Some(target),
                 None => {
                     self.dispatch_gpui_workspace_action_toast(
@@ -771,7 +796,7 @@ impl GhostexGpuiApp {
         let remote = if machine_id == LOCAL_MACHINE_ID {
             None
         } else {
-            match self.gpui_remote_gxserver_request_target(&machine_id) {
+            match self.gpui_remote_gxserver_own_target(&machine_id) {
                 Some(target) => Some(target),
                 None => {
                     self.dispatch_gpui_workspace_action_toast(

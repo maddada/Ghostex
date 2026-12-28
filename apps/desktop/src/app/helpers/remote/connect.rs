@@ -983,7 +983,7 @@ pub(crate) fn gpui_remote_sanitized_process_failure(
         return "SSH took more than a minute to ask for the password, so Ghostex no longer answered it. The saved password is fine; connect again.".to_string();
     }
     if stderr.contains("saved ssh password") || stderr.contains("ssh password helper") {
-        return "Ghostex could not read the saved SSH password from secure system storage. Open Settings › Devices and save the password again.".to_string();
+        return "Ghostex couldn't read the saved SSH password on this computer. Quit Ghostex and open it again. If that doesn't help, save the password again in Settings › Devices.".to_string();
     }
     if stderr.is_empty() {
         if result.exit_code == 124 {

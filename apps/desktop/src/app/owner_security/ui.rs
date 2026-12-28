@@ -162,7 +162,7 @@ impl GhostexGpuiApp {
                 }
                 if let Some(target) = machine_id
                     .as_deref()
-                    .and_then(|machine| self.gpui_remote_gxserver_request_target(machine))
+                    .and_then(|machine| self.gpui_remote_gxserver_own_target(machine))
                 {
                     super::note_owner_key_approved(&Transport::Remote(target.clone()));
                     #[cfg(not(ghostex_web))]
@@ -404,7 +404,7 @@ impl GhostexGpuiApp {
         }
         let transport = match machine_id.as_deref() {
             None => Transport::Local,
-            Some(machine) => match self.gpui_remote_gxserver_request_target(machine) {
+            Some(machine) => match self.gpui_remote_gxserver_own_target(machine) {
                 Some(target) => Transport::Remote(target),
                 None => return,
             },
@@ -506,7 +506,7 @@ impl GhostexGpuiApp {
         let targets: Vec<_> = siblings
             .iter()
             .filter_map(|sibling| {
-                self.gpui_remote_gxserver_request_target(sibling)
+                self.gpui_remote_gxserver_own_target(sibling)
                     .map(|target| (sibling.clone(), target))
             })
             .collect();
@@ -656,7 +656,7 @@ impl GhostexGpuiApp {
         request: ApprovalRequest,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(target) = self.gpui_remote_gxserver_request_target(&machine_id) else {
+        let Some(target) = self.gpui_remote_gxserver_own_target(&machine_id) else {
             self.dispatch_gpui_workspace_action_toast(
                 "warning",
                 "Computer not connected",
@@ -712,7 +712,7 @@ impl GhostexGpuiApp {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get_or_insert_with(Default::default)
             .insert(id.clone());
-        let Some(target) = self.gpui_remote_gxserver_request_target(&machine_id) else {
+        let Some(target) = self.gpui_remote_gxserver_own_target(&machine_id) else {
             return;
         };
         if !first {
@@ -755,7 +755,7 @@ impl GhostexGpuiApp {
     ) {
         let target = match machine_id.as_deref() {
             None => None,
-            Some(machine) => match self.gpui_remote_gxserver_request_target(machine) {
+            Some(machine) => match self.gpui_remote_gxserver_own_target(machine) {
                 Some(target) => Some(target),
                 None => return,
             },
@@ -868,11 +868,12 @@ impl GhostexGpuiApp {
         let require_presence = request.action.is_executor_setup()
             || match machine_id.as_deref() {
                 None => super::plain::asks_presence_first(&Transport::Local),
-                Some(machine) => self
-                    .gpui_remote_gxserver_request_target(machine)
-                    .is_none_or(|target| {
-                        super::plain::asks_presence_first(&Transport::Remote(target))
-                    }),
+                Some(machine) => {
+                    self.gpui_remote_gxserver_own_target(machine)
+                        .is_none_or(|target| {
+                            super::plain::asks_presence_first(&Transport::Remote(target))
+                        })
+                }
             };
         self.upsert_gpui_app_toast(
             GpuiAppToast {
@@ -947,7 +948,7 @@ impl GhostexGpuiApp {
         }
         let transport = match machine_id {
             None => Transport::Local,
-            Some(machine) => match self.gpui_remote_gxserver_request_target(machine) {
+            Some(machine) => match self.gpui_remote_gxserver_own_target(machine) {
                 Some(target) => Transport::Remote(target),
                 None => {
                     self.dispatch_gpui_workspace_action_toast(

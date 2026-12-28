@@ -206,9 +206,7 @@ impl GhostexGpuiApp {
         self.remote_machine_connect_states
             .get(machine_id)
             .is_some_and(|state| state == "connected")
-            && self
-                .gpui_remote_gxserver_request_target(machine_id)
-                .is_some()
+            && self.gpui_remote_gxserver_own_target(machine_id).is_some()
     }
 
     /// What the page and the top bar group by: this computer, then each remote computer with
@@ -419,7 +417,7 @@ impl GhostexGpuiApp {
                 .map(|id| remote_item_id(machine_id, id))
                 .collect()
         });
-        let Some(target) = self.gpui_remote_gxserver_request_target(machine_id) else {
+        let Some(target) = self.gpui_remote_gxserver_own_target(machine_id) else {
             return;
         };
         let busy = with_remote(|remote| {
