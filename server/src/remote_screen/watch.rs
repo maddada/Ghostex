@@ -232,6 +232,8 @@ pub(super) fn mic_active(session_id: u64) -> bool {
 /// switches they draw).
 pub(crate) fn note_settings_changed(state: &AppState) {
     let paths = &state.paths;
+    // Notes the first choice for good.
+    super::gate::remote_screen_never_chosen(paths);
     let (enabled, moved, turned_on, by_default, cancelled) = {
         // Read under the lock, so a slower caller cannot put older switches back.
         let mut last = LAST_SWITCHES.lock().unwrap_or_else(|e| e.into_inner());
