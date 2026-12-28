@@ -95,6 +95,12 @@ impl GhostexGpuiApp {
         if !self.agents_workspace.can_close_tab(pane_id, session_id) {
             return false;
         }
+        if self
+            .close_failed_start_tabs(vec![session_id], cx)
+            .is_empty()
+        {
+            return true;
+        }
         // Closing a coordinator or a busy agent asks first; Close runs this again
         // (gx_store/sidebar_close_confirm.rs). On 2026-11-02 a stray tab close here closed the
         // Main Coordinator without a word.
@@ -207,6 +213,7 @@ impl GhostexGpuiApp {
         let session_ids = self
             .agents_workspace
             .tab_session_ids_for_close_scope(pane_id, session_id, scope);
+        let session_ids = self.close_failed_start_tabs(session_ids, cx);
         if session_ids.is_empty() {
             return false;
         }

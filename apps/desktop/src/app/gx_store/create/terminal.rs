@@ -13,19 +13,23 @@
 
 use std::time::Duration;
 
-use ghostex_gx_core::protocol::SessionKind;
 use ghostex_gx_core::{
-    ActiveGroup, CreateTarget, DEFAULT_TERMINAL_SESSION_TITLE, MachineId, ProjectKey, SessionKey,
-    created_session, terminal_create_params, terminal_create_target,
+    ActiveGroup, CreateTarget, MachineId, ProjectKey, SessionKey, created_session,
+    terminal_create_params, terminal_create_target,
 };
 use serde_json::{Value, json};
 
 use super::super::gx_rpc;
+use super::start::{Landed, Start, StartProblem};
 use crate::GhostexGpuiApp;
 use crate::app::remote_conn::sidebar_rpc::GpuiRemoteSidebarRpcMode;
 
 /// `requestRemoteGxserver`'s default timeout.
 pub(super) const REMOTE_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// For who waits for the start of a chat or terminal: the user reads it at the project's header.
+pub(super) const FOLDER_IS_GONE: &str = "The project's folder is missing.";
+pub(super) const NOT_NAMED: &str = "Ghostex server answered without the new session.";
 
 impl GhostexGpuiApp {
     /// The group a create names when the message names none: the runtime's `activeGroupId`, which
@@ -64,13 +68,32 @@ impl GhostexGpuiApp {
         self.gx_store.create.counters.terminal_creates += 1;
         match terminal_create_target(group_id.as_deref(), active_project.as_deref()) {
             CreateTarget::Remote { project, subgroup } => {
-                self.gx_store_create_remote_terminal(project, subgroup, cx);
-                gpui::Task::ready(Ok(()))
+                self.gx_store_make_terminal(project, subgroup, None, cx)
             }
             CreateTarget::Local {
-                project_id,
+                project_id: Some(project_id),
                 subgroup,
-            } => self.gx_store_create_local_terminal(project_id, subgroup, cx),
+            } => self.gx_store_make_terminal(ProjectKey::local(project_id), subgroup, None, cx),
+            CreateTarget::Local {
+                project_id: None,
+                subgroup,
+            } => self.gx_store_create_local_terminal(None, subgroup, None, cx),
+        }
+    }
+
+    /// `pending` is the row of one that did not start and is tried again (failed_start.rs).
+    pub(super) fn gx_store_make_terminal(
+        &mut self,
+        project: ProjectKey,
+        subgroup: Option<String>,
+        pending: Option<SessionKey>,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Task<Result<(), String>> {
+        if project.machine.is_local() {
+            self.gx_store_create_local_terminal(Some(project.project_id), subgroup, pending, cx)
+        } else {
+            self.gx_store_create_remote_terminal(project, subgroup, pending, cx);
+            gpui::Task::ready(Ok(()))
         }
     }
 
@@ -78,87 +101,76 @@ impl GhostexGpuiApp {
         &mut self,
         project_id: Option<String>,
         subgroup: Option<String>,
+        pending: Option<SessionKey>,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Task<Result<(), String>> {
         if let Some(project_id) = project_id.as_deref()
             && !self.gx_store_ensure_local_project_path_available(project_id, cx)
         {
-            return gpui::Task::ready(Ok(()));
+            self.gx_store_cancel_pending_session(pending.as_ref(), cx);
+            return gpui::Task::ready(Err(FOLDER_IS_GONE.to_string()));
         }
+        // Without a project gxserver makes it in its home, where nothing stands for it before.
+        let project = ProjectKey::local(project_id.as_deref().unwrap_or_default());
         let asked = self.gx_store_asked_from();
-        let pending = project_id.as_deref().and_then(|project_id| {
-            self.gx_store_stage_pending_session(
-                &ProjectKey::local(project_id),
-                SessionKind::Terminal,
-                DEFAULT_TERMINAL_SESSION_TITLE,
-                false,
-                None,
-                None,
-                None,
-                true,
-                cx,
-            )
-        });
+        let start = Start::terminal(project, subgroup.clone());
+        let pending = pending.or_else(|| self.gx_store_stage_start(&start, true, cx));
         let params = terminal_create_params(project_id.as_deref(), None);
         cx.spawn(async move |this, cx| {
             let result = gx_rpc(None, "/api/createSession", params).await;
-            let failure = result.as_ref().err().and_then(|error| {
-                (error.code.as_deref() != Some("projectPathUnavailable") || project_id.is_none())
-                    .then(|| error.message.clone())
-            });
-            let _ = this.update(cx, |this, cx| match result {
-                Ok(response) => {
-                    let Some((created_project, session_id)) =
-                        created_session(&response, project_id.as_deref())
-                    else {
-                        this.gx_store_cancel_pending_session(pending.as_ref(), cx);
+            let made = result
+                .as_ref()
+                .map_err(StartProblem::from)
+                .and_then(|answer| {
+                    created_session(answer, project_id.as_deref())
+                        .ok_or_else(|| StartProblem::says(NOT_NAMED))
+                });
+            let failure = made.as_ref().err().map(|problem| problem.message.clone());
+            let _ = this.update(cx, |this, cx| {
+                let (created_project, session_id) = match made {
+                    Ok(made) => made,
+                    Err(problem) => {
+                        if let Some(project_id) = project_id.as_deref()
+                            && problem.folder_is_gone()
+                        {
+                            this.gx_store_cancel_pending_session(pending.as_ref(), cx);
+                            this.gx_store_answer_project_path_unavailable(project_id, cx);
+                        } else {
+                            this.gx_store_start_failed(pending, start, problem, cx);
+                        }
                         return;
-                    };
-                    let asked = this.gx_store_asked_for_row(pending.as_ref(), asked);
-                    if let Some(created_project) = created_project.as_deref() {
-                        let real = SessionKey::local(created_project, session_id.as_str());
-                        if this.gx_store_finish_pending_create(pending.as_ref(), &real, cx) {
-                            return;
-                        }
-                    } else {
-                        this.gx_store_cancel_pending_session(pending.as_ref(), cx);
                     }
-                    if let (Some(subgroup), Some(created_project)) = (&subgroup, &created_project)
-                        && Some(created_project) == project_id.as_ref()
-                    {
-                        this.gx_store_place_created_session_in_subgroup(
-                            &ProjectKey::local(created_project.as_str()),
-                            &session_id,
-                            subgroup,
-                            cx,
-                        );
-                    }
-                    if let Some(created_project) = created_project {
-                        // A plain shell has no agent view to follow.
-                        let session = SessionKey::local(&created_project, &session_id);
-                        if this.gx_store_open_created_session(
-                            &asked,
-                            &session,
-                            false,
-                            Some("terminal"),
-                            cx,
-                        ) {
-                            this.show_created_terminal_tab_while_attaching(
-                                &created_project,
-                                &session_id,
-                                cx,
-                            );
-                        }
-                    }
-                }
-                Err(error) => {
+                };
+                let Some(created_project) = created_project else {
                     this.gx_store_cancel_pending_session(pending.as_ref(), cx);
-                    // Any other failure was an unhandled rejection: no toast.
-                    if let Some(project_id) = project_id.as_deref()
-                        && error.code.as_deref() == Some("projectPathUnavailable")
-                    {
-                        this.gx_store_answer_project_path_unavailable(project_id, cx);
-                    }
+                    return;
+                };
+                let real = SessionKey::local(created_project.as_str(), session_id.as_str());
+                let asked = this.gx_store_asked_for_row(pending.as_ref(), asked);
+                let landed = this.gx_store_finish_pending_create(pending.as_ref(), &real, cx);
+                if landed == Landed::Closed {
+                    return;
+                }
+                if let Some(subgroup) = &subgroup
+                    && Some(&created_project) == project_id.as_ref()
+                {
+                    this.gx_store_place_created_session_in_subgroup(
+                        &ProjectKey::local(created_project.as_str()),
+                        &session_id,
+                        subgroup,
+                        cx,
+                    );
+                }
+                if landed == Landed::Behind {
+                    return;
+                }
+                // A plain shell has no agent view to follow.
+                if this.gx_store_open_created_session(&asked, &real, false, Some("terminal"), cx) {
+                    this.show_created_terminal_tab_while_attaching(
+                        &created_project,
+                        &session_id,
+                        cx,
+                    );
                 }
             });
             failure.map_or(Ok(()), Err)
@@ -169,23 +181,15 @@ impl GhostexGpuiApp {
         &mut self,
         project: ProjectKey,
         subgroup: Option<String>,
+        pending: Option<SessionKey>,
         cx: &mut gpui::Context<Self>,
     ) {
         let Some(machine_id) = project.machine.remote_id().map(str::to_string) else {
             return;
         };
         let asked = self.gx_store_asked_from();
-        let pending = self.gx_store_stage_pending_session(
-            &project,
-            SessionKind::Terminal,
-            DEFAULT_TERMINAL_SESSION_TITLE,
-            false,
-            None,
-            None,
-            None,
-            true,
-            cx,
-        );
+        let start = Start::terminal(project.clone(), subgroup.clone());
+        let pending = pending.or_else(|| self.gx_store_stage_start(&start, true, cx));
         let params = terminal_create_params(Some(&project.project_id), None);
         let task = self.start_gpui_remote_sidebar_rpc(
             &machine_id,
@@ -197,45 +201,46 @@ impl GhostexGpuiApp {
         );
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            let _ = this.update(cx, |this, cx| match result {
-                Ok(response) => {
-                    let Some((created_project, session_id)) =
-                        created_session(&response, Some(&project.project_id))
-                    else {
-                        this.gx_store_cancel_pending_session(pending.as_ref(), cx);
-                        return;
-                    };
-                    let created_project = created_project.unwrap_or(project.project_id.clone());
-                    let session = SessionKey::remote(
-                        machine_id.as_str(),
-                        created_project.clone(),
-                        session_id.clone(),
-                    );
-                    let asked = this.gx_store_asked_for_row(pending.as_ref(), asked);
-                    if this.gx_store_finish_pending_create(pending.as_ref(), &session, cx) {
+            let made = result
+                .as_ref()
+                .map_err(|error| StartProblem::from_other_computer(error))
+                .and_then(|answer| {
+                    created_session(answer, Some(&project.project_id))
+                        .ok_or_else(|| StartProblem::says(NOT_NAMED))
+                });
+            let _ = this.update(cx, |this, cx| {
+                let (created_project, session_id) = match made {
+                    Ok(made) => made,
+                    Err(problem) => {
+                        this.gx_store_start_failed(pending, start, problem, cx);
                         return;
                     }
-                    if let Some(subgroup) = &subgroup {
-                        this.gx_store_place_created_session_in_subgroup(
-                            &project,
-                            &session_id,
-                            subgroup,
-                            cx,
-                        );
-                    }
-                    // `setRemotePresentationSessionFocus` plus `openRemoteSessionTerminal`: the
-                    // open's own tab selection moves the remote focus marks (sidebar_remote_focus.rs).
-                    this.gx_store_open_created_session(&asked, &session, false, None, cx);
+                };
+                let created_project = created_project.unwrap_or(project.project_id.clone());
+                let session = SessionKey::remote(
+                    machine_id.as_str(),
+                    created_project.clone(),
+                    session_id.clone(),
+                );
+                let asked = this.gx_store_asked_for_row(pending.as_ref(), asked);
+                let landed = this.gx_store_finish_pending_create(pending.as_ref(), &session, cx);
+                if landed == Landed::Closed {
+                    return;
                 }
-                Err(_) => {
-                    this.gx_store_cancel_pending_session(pending.as_ref(), cx);
-                    this.gx_store_create_toast(
-                        "warning",
-                        "Terminal didn't start",
-                        Some("The terminal didn't start on that computer. Try again."),
+                if let Some(subgroup) = &subgroup {
+                    this.gx_store_place_created_session_in_subgroup(
+                        &project,
+                        &session_id,
+                        subgroup,
                         cx,
                     );
                 }
+                if landed == Landed::Behind {
+                    return;
+                }
+                // `setRemotePresentationSessionFocus` plus `openRemoteSessionTerminal`: the
+                // open's own tab selection moves the remote focus marks (sidebar_remote_focus.rs).
+                this.gx_store_open_created_session(&asked, &session, false, None, cx);
             });
         })
         .detach();
@@ -303,7 +308,7 @@ impl GhostexGpuiApp {
             );
             return;
         }
-        if !self.gx_store_creates_the_windows_way() {
+        if !self.gx_store_creates_the_windows_way(None) {
             self.gx_store_create_terminal(group_id, cx).detach();
             return;
         }
@@ -328,12 +333,17 @@ impl GhostexGpuiApp {
     ///
     /// CDXC:Islands 2026-12-27 WHY:
     /// Windows made every new chat and terminal that way in Flow too, so it opened in a tab of the Classic window nobody sees: New session seemed to do nothing, and a new user looked at "Starting a chat…" for good. Flow attaches what is in its strip itself, on Windows as elsewhere.
-    pub(super) fn gx_store_creates_the_windows_way(&self) -> bool {
+    /// `again` is the row of a start that is tried again. That goes on in the tab of its card, which keeps its text until the chat is there; the Windows way opens a tab of its own and had to drop the card first.
+    pub(super) fn gx_store_creates_the_windows_way(&self, again: Option<&SessionKey>) -> bool {
         #[cfg(not(ghostex_web))]
-        let in_strip = self.islands_on();
+        let has_its_place =
+            self.islands_on() || again.is_some_and(|row| self.failed_start(row).is_some());
         #[cfg(ghostex_web)]
-        let in_strip = false;
-        cfg!(target_os = "windows") && !in_strip
+        let has_its_place = {
+            let _ = again;
+            false
+        };
+        cfg!(target_os = "windows") && !has_its_place
     }
 
     /// `ensureLocalProjectPathAvailable(projectId)`: a folder the daemon reports as gone opens the
