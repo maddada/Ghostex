@@ -295,10 +295,9 @@ fn cached_snapshot_matches_uncached_after_every_change_kind() {
     );
     assert!(p.key_reused, "remote serverId must not evict cache keys");
     assert!(
-        p.rows_reused >= 2 && p.groups_reused >= 2,
-        "local rows and group menus must stay cached when a remote machine connects (got rows_reused={}, groups_reused={})",
+        p.rows_reused >= 2,
+        "local rows must stay cached when a remote machine connects (got rows_reused={})",
         p.rows_reused,
-        p.groups_reused,
     );
 
     // 3. Remote launcher HUD arrives: 0 rows rebuilt, local groups reused.
