@@ -4,8 +4,14 @@
 //! Colours are the app's dark-theme values.
 #[path = "../../app/app_zoom.rs"]
 pub(crate) mod app_zoom;
+pub(crate) mod element {
+    pub(crate) use super::count_badge::*;
+    pub(crate) use super::on_screen::*;
+}
 #[path = "../../app/element/count_badge.rs"]
-pub(crate) mod element;
+mod count_badge;
+#[path = "../../app/element/on_screen.rs"]
+mod on_screen;
 #[allow(dead_code)]
 #[path = "../../app/native_storage/format.rs"]
 pub(crate) mod storage_format;

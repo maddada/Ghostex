@@ -119,6 +119,7 @@ impl GpuiVisualPageModalWindow {
                 let counts = question_counts(&status);
                 let session = page_session(&status);
                 let starred = status["starred"].as_bool();
+                let sender = super::sender::PageSender::of(&status);
                 if status["refreshable"] != true && questions_left.is_none() {
                     return;
                 }
@@ -128,6 +129,10 @@ impl GpuiVisualPageModalWindow {
                     if session.is_some() && this.page_session != session {
                         this.page_session = session;
                         menu_changed = true;
+                    }
+                    if sender.is_some() && this.sender != sender {
+                        this.sender = sender;
+                        cx.notify();
                     }
                     if starred.is_some() && this.page_starred != starred {
                         this.page_starred = starred;

@@ -657,6 +657,8 @@ pub(super) fn render_import_summary_html(
     coming_pages: &[Value],
     suggestions: &[Value],
     reminders: &[Value],
+    scheduled_reminders: &[Value],
+    skipped_scheduled_reminders: &[Value],
     statuses: &[Value],
     skipped_sleeping: &[Value],
     left_resolved_or_closed: usize,
@@ -688,6 +690,9 @@ pub(super) fn render_import_summary_html(
     }
     if !reminders.is_empty() {
         chips.push(plural(reminders.len(), "reminder"));
+    }
+    if !scheduled_reminders.is_empty() {
+        chips.push(plural(scheduled_reminders.len(), "scheduled reminder"));
     }
     chips.push("0 rules copied".to_string());
 
@@ -894,6 +899,44 @@ pub(super) fn render_import_summary_html(
                 esc_html(to),
                 esc_html(from),
                 esc_html(detail),
+            ));
+        }
+        sections.push_str("    </ul>\n  </section>\n");
+    }
+
+    if !scheduled_reminders.is_empty() {
+        sections.push_str(&format!(
+            "  <section class=\"imp-sec\">\n    <h2>Scheduled reminders moved ({})</h2>\n    <ul class=\"imp-list\">\n",
+            scheduled_reminders.len()
+        ));
+        for rm in scheduled_reminders {
+            let tag = rm["tag"].as_str().unwrap_or("");
+            let message = rm["message"].as_str().unwrap_or("");
+            let due_at = rm["dueAt"].as_str().unwrap_or("");
+            sections.push_str(&format!(
+                "      <li><b>{}</b> <span class=\"imp-meta\">{} · due {}</span></li>\n",
+                esc_html(message),
+                esc_html(tag),
+                esc_html(due_at),
+            ));
+        }
+        sections.push_str("    </ul>\n  </section>\n");
+    }
+
+    if !skipped_scheduled_reminders.is_empty() {
+        sections.push_str(&format!(
+            "  <section class=\"imp-sec\">\n    <h2>Scheduled reminders left on old coordinator ({})</h2>\n    <ul class=\"imp-list\">\n",
+            skipped_scheduled_reminders.len()
+        ));
+        for rm in skipped_scheduled_reminders {
+            let tag = rm["tag"].as_str().unwrap_or("");
+            let message = rm["message"].as_str().unwrap_or("");
+            let due_at = rm["dueAt"].as_str().unwrap_or("");
+            sections.push_str(&format!(
+                "      <li><b>{}</b> <span class=\"imp-meta\">{} · due {} · stayed on old coordinator</span></li>\n",
+                esc_html(message),
+                esc_html(tag),
+                esc_html(due_at),
             ));
         }
         sections.push_str("    </ul>\n  </section>\n");

@@ -11115,8 +11115,8 @@
       "sectionTitle": "Internal state (not user settings)",
       "type": "json",
       "default": [
-        "allPanes",
         "flow",
+        "allPanes",
         "search",
         "heyGhostex",
         "allAutomations",
@@ -11142,8 +11142,8 @@
       "sectionTitle": "Internal state (not user settings)",
       "type": "json",
       "default": [
-        "allPanes",
         "flow",
+        "allPanes",
         "search",
         "settings"
       ],
