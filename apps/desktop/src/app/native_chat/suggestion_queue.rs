@@ -55,7 +55,7 @@ impl NativeChatView {
                 self.row_icon_button(
                     format!("dock-status-comment:{}", text(row, "key")),
                     COMMENT_ICON,
-                    &ghostex_i18n::tr(&text(comment, "label")),
+                    ghostex_i18n::tr(&text(comment, "label")),
                     &text(row, "title"),
                     p,
                 )

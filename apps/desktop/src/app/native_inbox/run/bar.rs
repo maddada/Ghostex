@@ -685,7 +685,8 @@ impl InboxPage {
             return;
         };
         let words = reply.input.read(cx).value().trim().to_string();
-        if words.is_empty() {
+        // Without words Comment + queue only queues, as in the chat's own box.
+        if words.is_empty() && reply.write != InboxWrite::Comment {
             return;
         }
         if self.run_view.secret.is_some() {

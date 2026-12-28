@@ -421,7 +421,8 @@ pub fn reply_command(state: &ChatState, context: &ChatContext, sent: &Value) -> 
         .flatten()
         .filter_map(Value::as_str)
         .collect();
-    if id.is_empty() || (words.is_empty() && picks.is_empty()) {
+    let comment = sent["comment"] == true;
+    if id.is_empty() || (words.is_empty() && picks.is_empty() && !comment) {
         return None;
     }
     if let Some((_, prompt)) = open_prompt(state).filter(|(own, _)| own == id) {
@@ -446,7 +447,7 @@ pub fn reply_command(state: &ChatState, context: &ChatContext, sent: &Value) -> 
         command["picks"] = json!(picks);
         return Some(command);
     }
-    let reply = if sent["comment"] == true {
+    let reply = if comment {
         &row["suggestion"]["comment"]
     } else if row["reply"].is_object() {
         &row["reply"]
