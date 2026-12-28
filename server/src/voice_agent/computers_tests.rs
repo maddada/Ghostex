@@ -132,12 +132,14 @@ fn refs_and_the_computers_name_tell_two_computers_sessions_apart() {
 #[test]
 fn a_project_on_another_computer_is_picked_by_its_ref_or_the_computers_name() {
     let here = ProjectInfo {
+        muted: false,
         project_id: "P1".to_string(),
         name: "Ghostex".to_string(),
         path: "/Users/me/dev/Ghostex".to_string(),
         computer: None,
     };
     let there = ProjectInfo {
+        muted: false,
         project_id: "P7".to_string(),
         name: "Ghostex".to_string(),
         path: "/Users/me/dev/Ghostex".to_string(),

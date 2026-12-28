@@ -729,5 +729,11 @@ pub(super) fn notifications_sections(
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Vec<PageBlock> {
-    sounds_section(page, g, window, cx).into_iter().collect()
+    [
+        sounds_section(page, g, window, cx),
+        super::muted::muted_section(page, g, cx),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
