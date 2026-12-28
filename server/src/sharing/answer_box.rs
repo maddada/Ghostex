@@ -580,8 +580,8 @@ mod tests {
         };
         let id = "5b4e8e80-f83f-473a-b134-099512804a47".parse().unwrap();
         for (browser, sealed) in [
-            ("Chrome 159", "BByiWq3DuOojNot4-v02toRxZEBUpgiFJNx7J-d-uak5e6dal38RBTYRCgFYngjV6fGNEsVpxqN7PbrdfneuowVC7TFFDK_SHLNTaM4rfoSuSWGX0Kzccvs4QYy1NaMbKEcFAteWsy-gQDXHMcarNHqGvEGERxoPXnIU43ygriKvuZUoKJJTv5xqalnajRFaXMuNpGdvwmLdy7hcIkbKYQX-x6DciF_0F-VaZi685n80tRxzCBOzMsGh"),
-            ("Firefox 151", "BDJ63WdS1HkUCsVZliOHi-jLWvAQ5Zg0V8kEF12h90bt3dkKU1XhO5wUhOK9X5G4T68oUNEqFGpNImUvZhoDjs8Ifz7jrq6GUKvyz4KyxMnAYLV1gkNr3WV7r1wq0pnTICdSyV7gaZVsi4Q5IuPF8sGO2j3d6BHGiyWYBAi30mVPxrc-JMEytNWnNXrVVPiRZRfkUmq8cFl1GF6FrHH4PyOyRhgFGnA4tprAu2_xCJiXZXWOKsCvaO2D"),
+            ("Chrome 159", "BOoOa9wcWbkcDAFGAV8gJvkwEJ0lWbK8Z6-5LsDckCoKPnB9_QkCHPDwDfCiL5xMPsq5iBneks9TC5itz4g6EudYmdKtUACbOhQHaj1YU0e9gZoaeXu-KSdpKr7lzN7mNfh3_eakDGJPIA0pDge738ltamfbZbd36GGCEhuovCqVVDeQxjVMIOIuYyxWA5GVPMvmK36qaFGvnsHv6DrStdrYa3wZ47OcVj4wBZ57K7HYJg1A1w"),
+            ("Firefox 151", "BDGKXrhtLIJzAtgMhAiYGPYcSrzQ2BykEVnp52wlSoiEz3NMmcotVJpejS-WSYezDOGywO17r7OR65S_uIWV9ELxftMdFxDxL58EqXCvSXZ6zik81Lxg_-sfyvVo6PJsIRqpJpztmbiGAXo92bpi2FapLonEIyuuoPg1xA2QiJgT-H8-PFiyI2WMx-FFNJVvSLG9o4iooO0nxA8Qm3qydsrm20PjCF3HIQEsBeyIb0kecEMvaA"),
         ] {
             let sealed = URL_SAFE_NO_PAD.decode(sealed).unwrap();
             let body = open_sealed(&one, id, &sealed).expect(browser);
