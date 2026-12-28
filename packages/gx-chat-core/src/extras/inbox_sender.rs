@@ -167,6 +167,10 @@ pub(super) fn name_sender(
     let session = text(thread, "sessionId");
     let own = session == state.identity.session_id || thread.is_null();
     row["sentAt"] = json!(origin.at);
+    // Ghostex itself asks for what only the user may allow, unless a thread waits for it.
+    if thread.is_null() && row["kind"] == super::owner_asks::KIND {
+        return true;
+    }
     if own {
         row["sender"] = json!({ "own": true, "title": "This chat" });
         return true;
