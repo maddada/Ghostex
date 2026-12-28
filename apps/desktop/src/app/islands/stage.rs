@@ -22,6 +22,7 @@ use super::bar_buttons::DrawnBar;
 use super::body::Body;
 use super::driver::Driver;
 use super::element::StageElement;
+use super::empty_project::EmptyProjects;
 use super::from_sidebar::Carried;
 use super::new_pane_menu::PinnedView;
 use super::page_bar::{Address, PageAsked, PageFace};
@@ -139,6 +140,7 @@ pub(crate) struct IslandsStage {
     faces: HashMap<ContentId, Face>,
     /// With nothing open: a chat is being started.
     pub(super) chat_comes: bool,
+    pub(super) empty: EmptyProjects,
     /// The page whose address is being typed.
     pub(super) address: Option<Address>,
     /// The page the last swipe began over.
@@ -209,6 +211,7 @@ impl IslandsStage {
             pinned_views: Vec::new(),
             first_pane: MenuOwner::default(),
             chat_comes: true,
+            empty: EmptyProjects::default(),
             address: None,
             asked: None,
             coasted: false,

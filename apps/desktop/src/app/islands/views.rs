@@ -100,6 +100,7 @@ impl GhostexGpuiApp {
     ) {
         // In Flow every chat, website and terminal is a pane of its own, not a view with tabs: a new
         // one comes where the picker was.
+        let asked = self.gx_store_asked_from();
         match mode {
             TitlebarMode::Agents => self.gx_store_start_flow_chat(cx),
             TitlebarMode::Browser => {
@@ -117,6 +118,7 @@ impl GhostexGpuiApp {
         let stage = self.islands_stage(cx);
         stage.update(cx, |stage, cx| stage.remove_contents(&[id], cx));
         self.islands_reconcile(cx);
+        self.gx_store_pane_made_room(&asked);
     }
 
     pub(super) fn island_view_picked(

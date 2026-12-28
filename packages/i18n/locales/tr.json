@@ -10078,5 +10078,10 @@
  "Turn it on again in Settings > Extensions > Views.": "Ayarlar > Eklentiler > Görünümler'den yeniden açabilirsin.",
  "Views of extensions": "Eklentilerin görünümleri",
  "Issues": "Issue'lar",
- "Your Linear, GitHub and Jira tickets and pull requests, with Start chat on each. Shows once one of them is connected.": "Linear, GitHub ve Jira kayıtların ve pull request'lerin, her birinde “Start chat” ile. Biri bağlandığında görünür."
+ "Your Linear, GitHub and Jira tickets and pull requests, with Start chat on each. Shows once one of them is connected.": "Linear, GitHub ve Jira kayıtların ve pull request'lerin, her birinde “Start chat” ile. Biri bağlandığında görünür.",
+ "Nothing is open here.": "Burada açık bir şey yok.",
+ "Remove from Flow": "Flow'dan kaldır",
+ "The project and its sessions stay in the sidebar.": "Proje ve oturumları kenar çubuğunda kalır.",
+ "Last used just now": "Az önce kullanıldı",
+ "Last used {age} ago": "Son kullanım: {age} önce"
 }

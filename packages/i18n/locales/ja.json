@@ -10081,5 +10081,10 @@
  "Turn it on again in Settings > Extensions > Views.": "「設定 > 拡張機能 > ビュー」でもう一度オンにできます。",
  "Views of extensions": "拡張機能のビュー",
  "Issues": "Issues",
- "Your Linear, GitHub and Jira tickets and pull requests, with Start chat on each. Shows once one of them is connected.": "Linear、GitHub、Jira のチケットとプルリクエスト。それぞれに「Start chat」があります。いずれかを接続すると表示されます。"
+ "Your Linear, GitHub and Jira tickets and pull requests, with Start chat on each. Shows once one of them is connected.": "Linear、GitHub、Jira のチケットとプルリクエスト。それぞれに「Start chat」があります。いずれかを接続すると表示されます。",
+ "Nothing is open here.": "ここでは何も開いていません。",
+ "Remove from Flow": "Flow から外す",
+ "The project and its sessions stay in the sidebar.": "プロジェクトとそのセッションはサイドバーに残ります。",
+ "Last used just now": "たった今使用",
+ "Last used {age} ago": "{age} 前に使用"
 }

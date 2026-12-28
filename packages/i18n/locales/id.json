@@ -10076,5 +10076,10 @@
  "Turn it on again in Settings > Extensions > Views.": "Aktifkan lagi di Pengaturan > Ekstensi > Tampilan.",
  "Views of extensions": "Tampilan dari ekstensi",
  "Issues": "Issue",
- "Your Linear, GitHub and Jira tickets and pull requests, with Start chat on each. Shows once one of them is connected.": "Tiket dan pull request Linear, GitHub, dan Jira Anda, masing-masing dengan “Start chat”. Muncul setelah salah satunya terhubung."
+ "Your Linear, GitHub and Jira tickets and pull requests, with Start chat on each. Shows once one of them is connected.": "Tiket dan pull request Linear, GitHub, dan Jira Anda, masing-masing dengan “Start chat”. Muncul setelah salah satunya terhubung.",
+ "Nothing is open here.": "Tidak ada yang terbuka di sini.",
+ "Remove from Flow": "Hapus dari Flow",
+ "The project and its sessions stay in the sidebar.": "Proyek dan sesinya tetap ada di bilah sisi.",
+ "Last used just now": "Baru saja digunakan",
+ "Last used {age} ago": "Terakhir digunakan {age} lalu"
 }

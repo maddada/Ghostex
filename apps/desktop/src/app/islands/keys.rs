@@ -398,6 +398,13 @@ impl GhostexGpuiApp {
             stage.update(cx, |stage, cx| stage.new_pane_menu_by_key(window, cx));
             return true;
         }
+        if free
+            && !overview
+            && !keys.modified()
+            && stage.update(cx, |stage, cx| stage.empty_project_key(key, cx))
+        {
+            return true;
+        }
         let action = if with_option_too {
             with_command_and_option(key, keys.shift)
         } else if with_shift_only {

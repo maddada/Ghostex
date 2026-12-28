@@ -10080,5 +10080,10 @@
  "Turn it on again in Settings > Extensions > Views.": "Включить снова: Настройки > Расширения > Виды.",
  "Views of extensions": "Виды расширений",
  "Issues": "Задачи",
- "Your Linear, GitHub and Jira tickets and pull requests, with Start chat on each. Shows once one of them is connected.": "Ваши задачи и пулл-реквесты из Linear, GitHub и Jira, у каждой есть «Start chat». Появляется, когда подключён хотя бы один сервис."
+ "Your Linear, GitHub and Jira tickets and pull requests, with Start chat on each. Shows once one of them is connected.": "Ваши задачи и пулл-реквесты из Linear, GitHub и Jira, у каждой есть «Start chat». Появляется, когда подключён хотя бы один сервис.",
+ "Nothing is open here.": "Здесь ничего не открыто.",
+ "Remove from Flow": "Убрать из Flow",
+ "The project and its sessions stay in the sidebar.": "Проект и его сессии останутся на боковой панели.",
+ "Last used just now": "Использовалась только что",
+ "Last used {age} ago": "Использовалась {age} назад"
 }

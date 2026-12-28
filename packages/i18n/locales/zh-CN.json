@@ -10083,5 +10083,10 @@
  "Turn it on again in Settings > Extensions > Views.": "可在“设置 > 扩展 > 视图”中重新开启。",
  "Views of extensions": "扩展的视图",
  "Issues": "Issues",
- "Your Linear, GitHub and Jira tickets and pull requests, with Start chat on each. Shows once one of them is connected.": "你的 Linear、GitHub 和 Jira 工单与拉取请求，每项都有“Start chat”。连接其中一个后显示。"
+ "Your Linear, GitHub and Jira tickets and pull requests, with Start chat on each. Shows once one of them is connected.": "你的 Linear、GitHub 和 Jira 工单与拉取请求，每项都有“Start chat”。连接其中一个后显示。",
+ "Nothing is open here.": "这里没有打开任何内容。",
+ "Remove from Flow": "从 Flow 中移除",
+ "The project and its sessions stay in the sidebar.": "项目及其会话仍保留在侧边栏中。",
+ "Last used just now": "刚刚使用过",
+ "Last used {age} ago": "{age} 前使用过"
 }

@@ -10077,5 +10077,10 @@
  "Turn it on again in Settings > Extensions > Views.": "Réactivez-la dans Paramètres > Extensions > Vues.",
  "Views of extensions": "Vues des extensions",
  "Issues": "Tickets",
- "Your Linear, GitHub and Jira tickets and pull requests, with Start chat on each. Shows once one of them is connected.": "Vos tickets et pull requests Linear, GitHub et Jira, avec « Start chat » sur chacun. S'affiche dès que l'un d'eux est connecté."
+ "Your Linear, GitHub and Jira tickets and pull requests, with Start chat on each. Shows once one of them is connected.": "Vos tickets et pull requests Linear, GitHub et Jira, avec « Start chat » sur chacun. S'affiche dès que l'un d'eux est connecté.",
+ "Nothing is open here.": "Rien n’est ouvert ici.",
+ "Remove from Flow": "Retirer de Flow",
+ "The project and its sessions stay in the sidebar.": "Le projet et ses sessions restent dans la barre latérale.",
+ "Last used just now": "Utilisée à l’instant",
+ "Last used {age} ago": "Utilisée il y a {age}"
 }

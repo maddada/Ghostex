@@ -12,8 +12,8 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Bounds, ClickEvent, Context, InteractiveElement as _, IntoElement as _,
-    MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Role, SharedString,
+    AnyElement, Bounds, ClickEvent, Context, Div, InteractiveElement as _, IntoElement as _,
+    MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::ElementExt as _;
@@ -55,6 +55,33 @@ fn trigger(tile: Option<TileId>) -> String {
     format!("island-new-pane:{}", tile.map_or(0, |tile| tile.0))
 }
 
+/// A button that stands on the ground, where there is no pane.
+pub(super) fn ground_button(
+    id: &'static str,
+    icon: &'static str,
+    name: SharedString,
+    scale: f32,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        // The ground it lies on moves the window, and Windows gives the press to that.
+        .when(cfg!(target_os = "windows"), |button| button.occlude())
+        .role(Role::Button)
+        .aria_label(name.clone())
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(8.0 * scale))
+        .h(px(30.0 * scale))
+        .px(px(10.0 * scale))
+        .rounded(px(RADIUS * scale))
+        .text_size(px(13.0 * scale))
+        .text_color(titlebar_active_text_color())
+        .hover(|this| this.bg(titlebar_button_hover_color()))
+        .child(titlebar_svg_icon(icon, 15.0 * scale, titlebar_icon_color()))
+        .child(name)
+}
+
 impl IslandsStage {
     /// The menu of `tile`'s button is open.
     pub(super) fn picks_new_pane(&self, tile: Option<TileId>) -> bool {
@@ -94,31 +121,10 @@ impl IslandsStage {
         let slot = HeaderSlot::NewPane;
         let name = SharedString::from(ghostex_i18n::tr(slot.label()).to_string());
         let tip = titlebar_tooltip_label(slot.label(), HOTKEY);
-        let scale = self.scale;
-        div()
-            .id("first-pane")
-            // The ground it lies on moves the window, and Windows gives the press to that.
-            .when(cfg!(target_os = "windows"), |button| button.occlude())
-            .role(Role::Button)
-            .aria_label(name.clone())
-            .flex()
-            .items_center()
-            .gap(px(8.0 * scale))
-            .h(px(30.0 * scale))
-            .px(px(10.0 * scale))
-            .rounded(px(RADIUS * scale))
-            .text_size(px(13.0 * scale))
-            .text_color(titlebar_active_text_color())
-            .hover(|this| this.bg(titlebar_button_hover_color()))
+        ground_button("first-pane", slot.icon(), name, self.scale)
             .when(self.picks_new_pane(None), |this| {
                 this.bg(titlebar_button_hover_color())
             })
-            .child(titlebar_svg_icon(
-                slot.icon(),
-                15.0 * scale,
-                titlebar_icon_color(),
-            ))
-            .child(name)
             .tooltip(move |window, cx| titlebar_tooltip(tip.clone(), window, cx))
             .on_click(Self::opens_new_pane(None, cx))
             .on_mouse_down(MouseButton::Right, {
