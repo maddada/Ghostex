@@ -1,4 +1,4 @@
-//! The Size & Zoom page's Size group: one Scale for the sidebar, the chat, Files and the terminal
+//! The size rows of General's Text and size (general_page.rs): one Scale for the sidebar, the chat, Files and the terminal
 //! text, and under More size options Scale areas separately, which
 //! swaps Scale for a slider per area (the terminal's is Settings > Terminal's Terminal font size, a
 //! link row here since CDXC:Settings 2026-12-27) (CDXC:Settings 2026-11-05 DECISION in the settings catalog's
@@ -7,8 +7,7 @@
 use super::super::super::catalog::{module, settings_catalog};
 use super::super::super::fields::{
     ButtonVariant, PageAction, RowSpec, SliderBinding, SliderSaver, reset_key, setting_row,
-    settings_button, settings_section, slider_number_field, slider_number_field_with,
-    toggle_field_with,
+    settings_button, slider_number_field, slider_number_field_with, toggle_field_with,
 };
 use super::super::super::model::SettingsTabId;
 use super::super::super::store::SettingsStore;
@@ -23,7 +22,7 @@ use ghostex_settings_catalog::interface_scale::{
     interface_scale_percent, scale_areas_separately, separate_areas_patch,
     terminal_font_size_patch,
 };
-use gpui::{AnyElement, App, Context, Entity, IntoElement, Window};
+use gpui::{AnyElement, App, Context, Entity, Window};
 use serde_json::{Map, json};
 use std::rc::Rc;
 
@@ -34,13 +33,17 @@ const FILES_ZOOM_KEY: &str = crate::ui_fonts::FILES_ZOOM_SETTING;
 const TERMINAL_FONT_SIZE_STEP: f64 = 0.5;
 
 impl ThemeTab {
-    pub(super) fn interface_scale_section(
+    pub(super) fn interface_scale_rows(
         &mut self,
         t: &ThemeCx,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        // A search hit on any of the rows shows the section as it stands, so a search for
+    ) -> Vec<AnyElement> {
+        // None of them is a Power User Flag.
+        if t.flags_pass {
+            return Vec::new();
+        }
+        // A search hit on any of the rows shows them all as they stand, so a search for
         // "chat zoom" with the areas together lands on Scale and the switch, not on a slider that
         // would do nothing.
         if t.searching
@@ -56,7 +59,7 @@ impl ThemeTab {
                 )
                 .any(|key| t.visible(key))
         {
-            return None;
+            return Vec::new();
         }
         let p = t.p;
         let number = |name: &str| settings_catalog().number(module::SETTINGS, name);
@@ -104,8 +107,7 @@ impl ThemeTab {
             ));
         }
         if !shown {
-            return settings_section(&p, "Size", None, None, rows)
-                .map(IntoElement::into_any_element);
+            return rows;
         }
         rows.push(toggle_field_with(
             &p,
@@ -141,7 +143,7 @@ impl ThemeTab {
                 (
                     CHAT_ZOOM_KEY,
                     "Chat zoom (%)",
-                    "The size of every chat, including messages and the prompt composer. Zoom In and Zoom Out in a chat change it too. The preview above draws at this size.",
+                    "The size of every chat, including messages and the prompt composer. Zoom In and Zoom Out in a chat change it too.",
                     number("MIN_SESSION_CHAT_ZOOM_PERCENT"),
                     number("MAX_SESSION_CHAT_ZOOM_PERCENT"),
                     chat_zoom_step,
@@ -179,7 +181,7 @@ impl ThemeTab {
         }
         #[cfg(all(target_os = "linux", not(ghostex_web)))]
         rows.push(display_scale_field(self, t, window, cx));
-        settings_section(&p, "Size", None, None, rows).map(IntoElement::into_any_element)
+        rows
     }
 
     /// Settings > Terminal's Terminal font size: the size terminals draw at now, whether Scale or
@@ -207,7 +209,7 @@ impl ThemeTab {
             .modified(separately && t.values.is_modified(key));
         if !separately {
             spec = spec.hint(
-                "Follows Scale in Size & Zoom until you change it. The sidebar, chat and Files keep their size.",
+                "Follows Scale in General until you change it. The sidebar, chat and Files keep their size.",
             );
         }
         let reset: PageAction<Self> = Rc::new(|page: &mut Self, _window, cx| {
@@ -299,7 +301,7 @@ fn terminal_font_size_link(t: &ThemeCx, cx: &mut Context<ThemeTab>) -> AnyElemen
     )
 }
 
-/// Settings > Size & Zoom > Display scale (Linux only): what Ghostex found at launch, and Automatic
+/// Settings > General > More size options > Display scale (Linux only): what Ghostex found at launch, and Automatic
 /// or a fixed scale, which `linux_x11_scale::pin_gpui_x11_scale_factor` reads at the next launch
 /// (CDXC:PlatformSupport 2026-11-08 DECISION in the settings catalog's `interface_scale.rs`).
 #[cfg(all(target_os = "linux", not(ghostex_web)))]

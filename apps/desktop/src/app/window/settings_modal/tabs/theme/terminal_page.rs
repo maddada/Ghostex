@@ -35,13 +35,14 @@ fn section_of(key: &str) -> &'static str {
     }
 }
 
-/// The view the Terminal page asks for its rows.
-pub(crate) fn terminal_rows_view(
+/// The view Terminal and General ask for the rows drawn here.
+pub(crate) fn look_rows_view(
     store: &Entity<SettingsStore>,
+    page: SettingsTabId,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<ThemeTab> {
-    cx.new(|cx| ThemeTab::new(store.clone(), SettingsTabId::Terminal, window, cx))
+    cx.new(|cx| ThemeTab::new(store.clone(), page, window, cx))
 }
 
 impl ThemeTab {
@@ -71,7 +72,7 @@ impl ThemeTab {
                 searching && twin != key && search.setting_visible(section, twin)
             }),
             flags_pass,
-            on_terminal_page: true,
+            plain_rows: true,
             shown_above_fold: Vec::new(),
             glass_blocked: false,
             native_picker: true,

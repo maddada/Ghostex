@@ -7,7 +7,6 @@ mod autopilot;
 mod background_model;
 mod beads;
 mod broadcast_mode;
-mod browser_profiles;
 mod browser_use;
 mod cloud_boxes;
 mod collab;
@@ -67,7 +66,6 @@ pub fn pages(platform: Platform) -> Vec<Page> {
         browser_use::page(),
         computer_use::page(),
         grok_bot::page(),
-        browser_profiles::page(),
         cloud_boxes::page(),
         extensions::page(platform),
         open_targets::page(),

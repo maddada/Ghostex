@@ -165,8 +165,8 @@ pub fn category_setting_keys(prefix: &str) -> Vec<&'static str> {
             .collect()
     };
     match prefix {
-        // The rail's Interface pages, one catalog section each (CDXC:Settings 2026-11-18 in the
-        // settings catalog's general/theme.rs).
+        // Themes, and the font, size and window rows on General (CDXC:Settings 2026-12-28 in the
+        // settings catalog's layout.rs).
         "appearance" => ["theming", "textFonts", "sizeZoom", "windowLayout"]
             .into_iter()
             .flat_map(section)

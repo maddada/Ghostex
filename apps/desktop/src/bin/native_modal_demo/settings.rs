@@ -643,15 +643,27 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             json!({ "initialTab": "theme", "initialSection": "themeColours" })
         }
         // `page-<id>`: that rail page (`page-connectors`, `page-tools`), for pages with no state of their own.
-        // The state arrives lowercased (`env`), so `page-textfonts` finds `textFonts`.
+        // The state arrives lowercased (`env`), so `page-chatbox` finds `chatBox`.
         state if state.starts_with("page-") => {
             let wanted = &state["page-".len()..];
             let id = crate::settings_modal::model::SettingsTabId::RAIL_ORDER
                 .iter()
                 .map(|tab| tab.id())
+                // A page's old id opens as an old link does (`page-textfonts`).
+                .chain(
+                    ghostex_settings_catalog::OLD_SETTINGS_PAGES
+                        .iter()
+                        .map(|(old, _)| *old),
+                )
                 .find(|id| id.eq_ignore_ascii_case(wanted))
                 .unwrap_or(wanted);
-            json!({ "initialTab": id })
+            // `GHOSTEX_NATIVE_MODAL_DEMO_QUERY` opens the page with that Settings search.
+            let query = super::env("GHOSTEX_NATIVE_MODAL_DEMO_QUERY");
+            if query.is_empty() {
+                json!({ "initialTab": id })
+            } else {
+                json!({ "initialTab": id, "initialSearchQuery": query })
+            }
         }
         "tags" => {
             json!({ "initialSection": "sidebarTags", "initialSidebarTagsAction": "createTag" })

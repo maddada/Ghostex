@@ -14,7 +14,7 @@ pub(crate) const FILES_LINE_NUMBER_SIZE: f32 = 12.0;
 /// `.manage-file-name`: 15.55px at weight 300.
 pub(crate) const FILES_NAME_SIZE: f32 = 15.55;
 
-/// Settings > Interface > Default files zoom (%).
+/// Settings > General > More size options > Files zoom (%).
 pub(crate) const FILES_ZOOM_SETTING: &str = "filesZoomPercent";
 /// The range Settings offers for it, the same as Default chat zoom's.
 const FILES_ZOOM_RANGE: (f32, f32) = (70.0, 200.0);
