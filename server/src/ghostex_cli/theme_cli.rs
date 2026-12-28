@@ -30,7 +30,7 @@ Usage:
   gx theme history [--json]
 
 list     The themes of Settings > Themes, in its order: Default (Ghostex's own look),
-         the art themes (Orchid Dusk, Moonwater, Polar Night, Glasshouse, Red
+         the art themes (Orchid Dusk, Moss Garden, Moonwater, Polar Night, Glasshouse, Red
          Earth, Deep Current, Night Garden, Nocturne Canyon), the light art themes (Morning
          Tide, Sage Hill, Lilac Hour, Rice Paper), then the agent-made looks. Each
          line shows the backgrounds it has and the one it starts with. The applied
