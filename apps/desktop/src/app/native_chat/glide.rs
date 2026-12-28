@@ -257,6 +257,12 @@ impl Glide {
 }
 
 impl Run {
+    /// How far along it is when the sidebar has gone `done` of its whole way.
+    fn along(&self, done: f32) -> f32 {
+        let way = (1.0 - self.slide.done).max(0.01);
+        ((done - self.slide.done) / way).clamp(0.0, 1.0)
+    }
+
     /// How far a row is drawn from where it is laid out, in this frame.
     fn row_offset(
         &mut self,
@@ -452,12 +458,13 @@ impl NativeChatView {
                 fresh: false,
                 ..last
             },
-            // Classic tells the chat its new width a frame after the sidebar turned. Until then
-            // everything stays where it is shown.
+            // The chat can get its new width a frame or two after the sidebar turned. Until then the
+            // rows stay on their old way, as far along it as the sidebar is.
             (Some(last), None) if last.waited < WAITS_FOR_WIDTH => {
                 return Some(Run {
                     fresh: false,
                     waited: last.waited + 1,
+                    done: last.along(1.0 - slide.done),
                     ..last
                 });
             }
@@ -482,8 +489,7 @@ impl NativeChatView {
             run.part_ways.clear();
             run.fresh = true;
         }
-        let way = (1.0 - run.slide.done).max(0.01);
-        run.done = ((slide.done - run.slide.done) / way).clamp(0.0, 1.0);
+        run.done = run.along(slide.done);
         Some(run)
     }
 
