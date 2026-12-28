@@ -235,7 +235,7 @@ pub async fn run(args: Vec<String>) -> Result<()> {
 /// CDXC:VoiceMode 2026-10-20 SEE-ALSO: `voiceAgent` means `/api/voice` (conversation and dictation) and `/api/readVoiceAgent` exist (docs/2026-10-20/voice-mode/voice-agent-client-contract.md).
 /// CDXC:Notifications 2026-10-31 SEE-ALSO: `notificationStream` means `/api/events?stream=notifications` carries only notification feed changes and the daemon's start and stop (`notification_event_matches` in server/src/server/ws.rs); an older daemon would send that socket its whole hub, so the phone opens it only behind this flag and otherwise polls the feed.
 /// CDXC:Notifications 2026-11-01 SEE-ALSO: `pushNotifications` means `/api/registerPushToken` exists and this daemon pushes finished, needs-input and failed notices and agent starts to the registered phones (server/src/push/); the phone shows its push switches only behind this flag, since an older daemon has no such route.
-const ENDPOINT_CAPABILITIES: [&str; 35] = [
+const ENDPOINT_CAPABILITIES: [&str; 36] = [
     "sendRequestLedger",
     "voiceAgent",
     ghostex_gx_protocol::GXSERVER_ENDPOINT_CAPABILITY_NOTIFICATION_STREAM,
@@ -309,6 +309,8 @@ const ENDPOINT_CAPABILITIES: [&str; 35] = [
     // Built-in public tunnel share links for Live pages and local ports (`/api/sharing`),
     // capability-gated so older servers hide the Share action on the phone (CDXC:Sharing 2026-11-24).
     "shareLinks",
+    // `/api/sendPageToClaude`: a Live page's Send to Claude (visual_pages/claude_copy.rs).
+    "sendPageToClaude",
     // `runProjectDocsAction` answers `browserLink`: a link that opens a chat's file in a browser
     // (CDXC:SessionChat 2026-12-05 in project_docs/browser_link.rs); the phone shows Open in Browser
     // in a file's hold menu only here.
@@ -1482,6 +1484,7 @@ mod tests {
                 Value::from("pushChannels"),
                 Value::from("nativeModeSwitch"),
                 Value::from("shareLinks"),
+                Value::from("sendPageToClaude"),
                 Value::from("browserLinks"),
                 Value::from("remoteScreen"),
                 Value::from("remoteScreenSwitch"),

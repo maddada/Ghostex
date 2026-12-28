@@ -75,6 +75,7 @@ const LONG_BY_DESIGN: &[&str] = &[
     "/api/feedbackComment",
     "/api/draftFeedback",
     "/api/startFeedbackAgent",
+    "/api/sendPageToClaude",
     "/api/transcribeDictation",
     "/api/setVoiceAgentKey",
     "/api/setMediaGenKey",

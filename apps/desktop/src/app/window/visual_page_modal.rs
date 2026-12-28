@@ -195,6 +195,8 @@ pub(crate) enum VisualPageModalCommand {
     /// Saves the page's exported file, built by this computer's gxserver from the page at `url`
     /// (app/visual_page_modal_lifecycle.rs `export_visual_page_to_file`), and keeps the window open.
     ExportPage { url: String },
+    /// Hands the page at `url` to a new chat with Claude (app/visual_page_to_claude.rs).
+    SendToClaude { url: String },
     /// Prints the page `surface` shows to a PDF (app/visual_page_pdf.rs), and keeps the window open.
     ExportPdf { surface: Option<Entity<CefSurface>> },
     /// A link the page opened (a new window or `target=_blank`), for the app to route by the
