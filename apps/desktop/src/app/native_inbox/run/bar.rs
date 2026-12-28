@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use super::ReplyBox;
 use super::parts::{Look, RunButton, key_cap, key_of};
 use crate::app::helpers::floating_glass_active;
-use crate::app::native_chat::card_deck::CARD_WIDTH;
+use crate::app::native_chat::card_deck::{CARD_WIDTH, CardDeck as _};
 use crate::app::native_chat::seats::{SEATS_GAP, SeatSizes, seat_sizes};
 use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_inbox::menus::snooze_menu;
