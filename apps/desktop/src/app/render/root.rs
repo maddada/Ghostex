@@ -490,8 +490,9 @@ impl Render for GhostexGpuiApp {
                     cx.stop_propagation();
                     return;
                 }
-                // A focused sidebar control takes Enter and Space as its click (native_sidebar/focus_order.rs); nothing here may also type them into a terminal or the chat.
-                if this.native_sidebar_input_owns_focus(window, cx)
+                // A focused sidebar control takes Enter and Space as its click (native_sidebar/focus_order.rs), and so does the mark of a part that loads on first use; nothing here may also type them into a terminal or the chat.
+                if crate::app::window::native_modal_kit::part_mark_has_keyboard(window)
+                    || this.native_sidebar_input_owns_focus(window, cx)
                     || this.native_sidebar_stop_focused(window)
                     || this.terminal_search_input_owns_keyboard_focus(window, cx)
                     || this.browser_find_input_owns_keyboard_focus(window, cx)
