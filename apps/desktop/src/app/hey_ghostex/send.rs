@@ -30,6 +30,8 @@ const WAIT_WITHOUT_UNSEND: Duration = Duration::from_secs(5);
 pub(super) const HEAR_OUT: Duration = Duration::from_millis(1500);
 /// A small model looks for a chat's name in the words. After this long the user picks.
 const PICK_TIMEOUT: Duration = Duration::from_secs(12);
+/// The final words are this many more than it was asked with: it reads them again.
+const MORE_WORDS: usize = 2;
 /// The most chats that model reads.
 const MOST_ASKED: usize = 80;
 /// Long enough to read a name.
@@ -225,7 +227,7 @@ impl GhostexGpuiApp {
             Some(_) => said.to_string(),
             None => words::sentence(said),
         };
-        let nothing = said.is_empty() || talk.by_pause && !words::says_something(&said);
+        let nothing = said.is_empty() || !talk.words_were_typed && !words::says_something(&said);
         if nothing && talk.pictures.is_empty() {
             return self.hey_ghostex_note(
                 "I didn't catch that",
@@ -244,7 +246,11 @@ impl GhostexGpuiApp {
         let named = guess::guess(&said, &talk.targets, &talk.used, None)
             .filter(|guess| guess.sure)
             .and_then(|guess| talk.targets.get(guess.index).cloned());
-        let asked = talk.pick.is_some();
+        // When the user pressed Send, the last words may not have been written yet: they count too.
+        let asked = talk
+            .pick
+            .as_ref()
+            .is_some_and(|pick| words::count(&said) < words::count(&pick.words) + MORE_WORDS);
         let words = match &named {
             Some(target) => words::without_address(&said, target, talk.pictures.is_empty()),
             None => &said,
@@ -267,7 +273,12 @@ impl GhostexGpuiApp {
                     });
                 }
             }
-            (_, false) => self.pick_hey_ghostex_target(&said, cx),
+            (_, false) => {
+                if let Some(talk) = self.hey_ghostex.talk.as_mut() {
+                    talk.due = Some(Instant::now() + super::flow::FIND_CHAT);
+                }
+                self.pick_hey_ghostex_target(&said, cx)
+            }
         }
         let Some(began) = self.hey_ghostex.talk.as_ref().map(|talk| talk.began) else {
             return;

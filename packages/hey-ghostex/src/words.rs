@@ -451,6 +451,15 @@ pub fn over_and_send(text: &str) -> bool {
     after_over(&words(text)) > 0
 }
 
+/// Whether both say the same: in noise speech to text adds and drops full stops and capitals.
+pub fn same(one: &str, other: &str) -> bool {
+    let letters = |text: &str| -> String {
+        let text = text.chars().filter(|char| char.is_alphanumeric());
+        text.flat_map(char::to_lowercase).collect()
+    };
+    letters(one) == letters(other)
+}
+
 /// How many words `text` has: a drawing remembers this many words had been said when it was drawn.
 pub fn count(text: &str) -> usize {
     words(text).len()

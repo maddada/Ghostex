@@ -85,15 +85,23 @@ impl ByItself {
 
     fn count(&mut self, sound: &Sound, since: Instant, seen_for: Duration, now: Instant) -> bool {
         let begins = since + (self.after - seen_for);
-        // In a room that is never silent the last words may still come: they start it again.
-        let keeps_up = sound.heard_out(now) || sound.written + BEHIND >= now;
-        if now < begins || !keeps_up || self.seen.is_some_and(|seen| seen < since) {
+        if now < begins || self.seen.is_some_and(|seen| seen < since) {
             self.again();
         }
-        if now < begins || !keeps_up {
+        if now < begins {
             return false;
         }
-        let seen = self.seen.unwrap_or(now);
+        let seen = match self.seen {
+            Some(seen) => seen,
+            // In a room that is never silent the last words may still come: they start it again.
+            None if sound.heard_out(now)
+                || sound.written + BEHIND >= now
+                || sound.written >= begins =>
+            {
+                now
+            }
+            None => return false,
+        };
         let at = (since + self.after).max(seen + seen_for);
         (self.seen, self.at) = (Some(seen), Some(at));
         now >= at && sound.silent_to(at, now)
@@ -185,10 +193,12 @@ mod tests {
     #[test]
     fn a_loud_room_is_a_pause_once_it_was_listened_through() {
         assert!(near(over_at(30.0, |now| (1.0, now, now - 2.0)), 11.0));
-        // Far behind, the three last seconds begin once it caught up at 20, and it has to get through
-        // them, a second late here, and one more.
+        // Far behind, it waits until everything is written.
         let late = |now: f32| (1.0, now, if now < 20.0 { 2.0 } else { now - 1.0 });
-        assert!(near(over_at(40.0, late), 25.0));
+        assert!(near(over_at(40.0, late), 20.0));
+        // On a slow computer it falls behind again and again.
+        let slow = |now: f32| (1.0, now, (now / 5.0).floor() * 5.0 - 3.0);
+        assert!(over_at(40.0, slow).is_some_and(|at| at <= 21.0));
         assert_eq!(over_at(60.0, |now| (1.0, now, 2.0)), None);
     }
 

@@ -21,7 +21,7 @@ use super::listening::{Event, Listening};
 use super::said::{Before, Said};
 use super::saved::Saved;
 use super::send::Request;
-use super::state::{OVER_PAUSE, Outgoing, Picked, Stage, Talk};
+use super::state::{Outgoing, Picked, Stage, Talk};
 use super::{send, typing};
 use crate::GhostexGpuiApp;
 use crate::app::ghostex_capture::{grab, platform};
@@ -62,6 +62,8 @@ const WARM_UP_AFTER: Duration = Duration::from_secs(5);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(25);
 /// Hex checks a name in about 0.3 s, and takes seconds when its model has to load first.
 const HEX_IS_SLOW: Duration = Duration::from_millis(500);
+/// "Over" was written, and since then nothing of what was heard after it.
+const HEX_IS_GONE: Duration = Duration::from_secs(10);
 const TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(120);
 const NOTE_FOR: Duration = Duration::from_secs(6);
 /// Once the user is done, the small model has this long to say which chat. Then the user is asked.
@@ -489,8 +491,12 @@ impl GhostexGpuiApp {
                 _ => words::sentence(said),
             };
             let news = said != talk.words;
+            // The same words with another full stop were not spoken again.
+            let spoken_now = news && !words::same(&said, &talk.words);
             if news {
                 talk.words = said;
+            }
+            if spoken_now {
                 talk.written = now;
                 if let Some(by_itself) = &mut talk.by_itself {
                     by_itself.again();
@@ -561,8 +567,8 @@ impl GhostexGpuiApp {
                     // A voice that goes on is heard before its words are written.
                     Ending::Over(before)
                         if quiet >= talk.over_pause()
-                            && (now - talk.loud >= STILL_TALKING
-                                || now - talk.written >= 2 * OVER_PAUSE) =>
+                            && (talk.sound().silent_to(talk.spoken, now)
+                                || now - talk.written >= HEX_IS_GONE) =>
                     {
                         if before.is_empty() && talk.drawings.is_empty() {
                             self.end_hey_ghostex_talk(cx);

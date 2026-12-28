@@ -259,12 +259,13 @@ fn forget_ended(id: &str, heard: &Arc<Mutex<Heard>>) {
     }
 }
 
-/// Up to where in recording `id` its words so far go: what was said later is still to come.
-pub(crate) fn heard_until(id: &str) -> Option<Duration> {
+/// The words so far of recording `id`, and up to where in it they go: what was said later is still
+/// to come. Read together, or a word could be missing from words that seem to go past it.
+pub(crate) fn heard_until(id: &str) -> Option<(String, Duration)> {
     let all = sessions();
     let session = all.get(id).filter(|session| session.written_along)?;
-    let until = lock(&session.heard).until;
-    Some(until)
+    let heard = lock(&session.heard);
+    Some((heard.text(), heard.until))
 }
 
 /// The recording was dismissed or deleted: Hex stops hearing it.
@@ -457,7 +458,7 @@ fn write_along(
             continue;
         }
         let last = heard.guess.as_ref().filter(|(of, _)| *of == number);
-        if last.is_none_or(|(_, last)| !same_words(last, &text)) {
+        if last.is_none_or(|(_, last)| !ghostex_hey_ghostex::words::same(last, &text)) {
             settled = part.len();
         }
         without_noise(&mut part, settled, &mut pauses);
@@ -477,15 +478,6 @@ pub(super) fn without_noise(part: &mut Vec<u8>, settled: usize, pauses: &mut Vec
     part.drain(from..to);
     pauses.retain(|at| *at < from);
     pauses.push(from);
-}
-
-/// Whether both say the same: in noise Hex adds and drops full stops and capitals.
-fn same_words(one: &str, other: &str) -> bool {
-    let letters = |text: &str| -> String {
-        let text = text.chars().filter(|char| char.is_alphanumeric());
-        text.flat_map(char::to_lowercase).collect()
-    };
-    letters(one) == letters(other)
 }
 
 fn count(text: &str) -> usize {

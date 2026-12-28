@@ -218,6 +218,7 @@ impl GhostexGpuiApp {
         let to = self.hey_ghostex.talk.as_mut().and_then(|talk| {
             // These words are no request to keep.
             talk.words.clear();
+            talk.pick = None;
             let to = words::asks_back(said).filter(|to| !to.is_empty())?;
             words::called(to, &talk.targets).cloned()
         });
