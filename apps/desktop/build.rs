@@ -19,11 +19,12 @@ struct LibGhosttyVtBuild {
     themes_dir: PathBuf,
 }
 
-/// CDXC:Release 2026-10-22 WHY:
-/// The Linux CEF component ships with its debug info stripped (apps/desktop/scripts/build-linux-app.sh), which changes its archive digest. Component tags are immutable and every shipped Linux app verifies the unstripped archive's digest, so the stripped archive gets its own identity: the CEF version plus this suffix, on Linux only (macOS and Windows keep the unsuffixed tag, so their installed runtimes stay valid). The suffix can be dropped with the next CEF update, whose tag has never held an unstripped Linux archive.
-/// SEE-ALSO: apps/desktop/scripts/build-linux-app.sh (LINUX_CEF_COMPONENT_SUFFIX).
-const LINUX_CEF_COMPONENT_SUFFIX: &str = "-stripped";
-
+/// The CEF component's version, `GHOSTEX_CEF_COMPONENT_VERSION`: the CEF build plus the suffix of
+/// cef-distribution.json, which names the build the release scripts package.
+///
+/// CDXC:CefRuntime 2026-12-27 WHY:
+/// Component tags are immutable, and a Ghostex keeps a browser whose version matches its own. The build with the video decoders has the same CEF version as the official one shipped before it, so without a name of its own an updated Ghostex would keep the browser it had, and a Ghostex gone back to would find a browser it never sealed.
+/// SEE-ALSO: scripts/fetch-cef.mjs, scripts/cef-distribution.sh (`ghostex_cef_component_version`), scripts/build-windows-app.ps1.
 fn emit_cef_component_version() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let target = env::var("TARGET").expect("TARGET").replace('-', "_");
@@ -54,9 +55,20 @@ fn emit_cef_component_version() {
             }
         })
         .collect();
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
-        component_version.push_str(LINUX_CEF_COMPONENT_SUFFIX);
-    }
+    let pin_path = manifest_dir.join("cef-distribution.json");
+    let pin: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&pin_path).expect("read cef-distribution.json"))
+            .expect("cef-distribution.json is JSON");
+    assert_eq!(
+        pin["cefVersion"], raw_version,
+        "cef-distribution.json pins another CEF build than the cef-rs bindings"
+    );
+    component_version.push_str(
+        pin["componentSuffix"]
+            .as_str()
+            .expect("cef-distribution.json has a componentSuffix"),
+    );
+    println!("cargo:rerun-if-changed={}", pin_path.display());
     println!("cargo:rerun-if-changed={}", bindings.display());
     println!("cargo:rustc-env=GHOSTEX_CEF_COMPONENT_VERSION={component_version}");
     // The exact string libcef reports (cef_version_full), checked against a libcef.so found

@@ -91,11 +91,11 @@ pub struct PendingWait {
 
 /// How much longer than the wait gxserver keeps its copy, for a slow link.
 pub const PENDING_WAIT_COPY_GRACE_MS: i64 = 4_000;
-/// How long what tells no agent (Archive) can at least be taken back, with Unsend off too.
+/// How long what tells no agent (Archive) can at least be taken back, also with Unsend set to less.
 pub const PENDING_WAIT_QUIET_MS: u64 = 5_000;
 
-/// How long an action of this kind waits behind its Undo, `setting_ms` being Settings > Chat >
-/// Unsend (0 when it is off).
+/// How long an action of this kind waits behind its Undo, `setting_ms` being how long an
+/// answer can be taken back (gx-chat-core `answer_wait_from_settings`).
 pub fn pending_action_wait_ms(kind: PendingActionKind, setting_ms: u64) -> u64 {
     match kind {
         PendingActionKind::PageSend | PendingActionKind::PageChange => setting_ms,

@@ -54,14 +54,11 @@ if [[ "$CARGO_OUTPUT_ROOT" != /* ]]; then
 fi
 
 # Same CEF cache location contract as build-macos-app.sh / the Windows
-# script: cef-dll-sys's build script downloads the CEF binary distribution
-# into CEF_PATH. Honor an explicit location so WSL builds can keep the CEF
+# script. Honor an explicit CEF_PATH so WSL builds can keep the CEF
 # archive on the Linux filesystem, where unpacking can preserve timestamps.
-export CEF_PATH="${CEF_PATH:-$GPUI_DIR/build/cef-cache}"
 # shellcheck source=cef-distribution.sh
 source "$SCRIPT_DIR/cef-distribution.sh"
-ghostex_prepare_versioned_cef_path "$CEF_PATH" >/dev/null
-CEF_RUST_TARGET="$(uname -m)-unknown-linux-gnu"
+ghostex_prepare_cef "${CEF_PATH:-$GPUI_DIR/build/cef-cache}" "$(uname -m)-unknown-linux-gnu"
 
 # 1) Sidebar bundle (same steps as the macOS script).
 (
@@ -83,32 +80,17 @@ else
 		"$SCRIPT_DIR/build-linux-rust.sh"
 fi
 
-# 3) Locate the extracted CEF distribution. Unlike the macOS bundle layout,
-# download-cef extracts the Linux minimal distribution FLAT (verified on
-# device 2026-07-05): binaries, .pak/.dat/.bin resources, and locales/ all
-# sit directly in $CEF_PATH/<cef-version>/cef_linux_<arch>/ with no Release/
-# or Resources/ subdirectories, alongside SDK-only build support
-# (CMakeLists.txt, cmake/, include/, libcef_dll/, archive.json).
-CEF_PAYLOAD="$(ghostex_cef_distribution_dir "$CEF_PATH" "$CEF_RUST_TARGET")"
-if [[ ! -f "$CEF_PAYLOAD/libcef.so" ]]; then
-	echo "cef-rs did not produce libcef.so under $CEF_PAYLOAD" >&2
-	exit 1
-fi
-if [[ ! -f "$CEF_PAYLOAD/icudtl.dat" ]]; then
-	echo "CEF payload directory $CEF_PAYLOAD is missing icudtl.dat" >&2
-	exit 1
-fi
-
-CEF_COMPONENT_VERSION="$(sed -n 's/^#define CEF_VERSION "\([^"]*\)"$/\1/p' "$CEF_PAYLOAD/include/cef_version.h" | head -n 1 | sed 's/[^A-Za-z0-9._-]/-/g')"
-if [[ -z "$CEF_COMPONENT_VERSION" ]]; then
-	echo "Could not resolve the CEF component version from $CEF_PAYLOAD/include/cef_version.h" >&2
-	exit 1
-fi
-# The stripped Linux archive (strip_cef_component_elf_files) has its own
-# component identity; apps/desktop/build.rs appends the same suffix to the
-# version the app accepts. SEE-ALSO: LINUX_CEF_COMPONENT_SUFFIX in build.rs.
-LINUX_CEF_COMPONENT_SUFFIX="-stripped"
-CEF_COMPONENT_VERSION="$CEF_COMPONENT_VERSION$LINUX_CEF_COMPONENT_SUFFIX"
+# 3) The CEF distribution is flat: binaries, .pak/.dat/.bin resources and locales/ all sit
+# directly in it, alongside SDK-only build support (CMakeLists.txt, cmake/, include/, libcef_dll/,
+# archive.json).
+CEF_PAYLOAD="$CEF_DISTRIBUTION_DIR"
+for required in libcef.so icudtl.dat; do
+	if [[ ! -f "$CEF_PAYLOAD/$required" ]]; then
+		echo "CEF payload directory $CEF_PAYLOAD is missing $required" >&2
+		exit 1
+	fi
+done
+CEF_COMPONENT_VERSION="$(ghostex_cef_component_version)"
 CEF_COMPONENT_ARCH="x64"
 if [[ "$(uname -m)" == "aarch64" ]]; then
 	CEF_COMPONENT_ARCH="arm64"
@@ -238,7 +220,7 @@ if [[ "$ON_DEMAND_COMPONENTS" == "1" ]]; then
 	# The app refuses a sealed CEF component whose version differs from the one
 	# build.rs compiled in, which no release job would notice before users.
 	grep -a -q -F -- "$CEF_COMPONENT_VERSION" "$APP_DIR/ghostex-gpui-runtime" || {
-		echo "The app does not expect CEF component $CEF_COMPONENT_VERSION; apps/desktop/build.rs and this script disagree on LINUX_CEF_COMPONENT_SUFFIX" >&2
+		echo "The app does not expect CEF component $CEF_COMPONENT_VERSION; apps/desktop/build.rs and apps/desktop/cef-distribution.json disagree" >&2
 		exit 1
 	}
 else

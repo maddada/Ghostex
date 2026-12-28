@@ -160,8 +160,8 @@ hub or sign out just to set this up.
   above chat and choose Model on executor.sh. If Local is pinned, only the
   owner can stop local use. Never replace a failed local request with login.
 
-Keep the command running. Approve in the Ghostex app on an owner computer,
-using the device lock (the phone can't approve this yet). Deny declines.
+Keep the command running. Approve in the Ghostex app on an owner computer or a
+paired phone, using the device lock. Deny declines.
 Requests expire after ten minutes. To withdraw, use
 `ghostex connectors executor setup --server-id <id> --cancel <request-id>`.
 

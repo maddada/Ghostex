@@ -38,12 +38,13 @@ static CGImageRef GhostexShadePixel(double red, double green, double blue) CF_RE
 // view's round corners and its region mask (a tooltip's window is wider than its bubble).
 //
 // CDXC:Theming 2026-12-28 WHY:
-// Over an art theme a menu's window shows the theme's blurred artwork on this layer instead of the
-// system's blur (helpers/window_glass.rs, `glass_behind_menu`, has the user's decision). The layer
-// is opaque then, so the menu looks the same on the screen and in any picture. The artwork lies
-// where the window the menu belongs to paints it (the first window up the chain of parents), and
-// follows both windows. A window without a parent floats over other apps (Capture's button, Hey
-// Ghostex's pill), where the artwork would line up with nothing: it keeps the held back blur.
+// Over an art theme a frosted window (a menu, a dialog, a card) shows the theme's blurred artwork on
+// this layer instead of the system's blur (helpers/frozen_glass.rs, `glass_behind_window`, has the
+// user's decision). The layer is opaque then, so the window looks the same on the screen and in any
+// picture. The artwork lies where the window it belongs to paints it (the first window up the chain
+// of parents), and follows both windows. A window without a parent floats over other apps (Capture's
+// button, Hey Ghostex's pill), where the artwork would line up with nothing: it keeps the held back
+// blur.
 static CGImageRef GhostexMenuArtwork = NULL;
 static CGImageRef GhostexMenuArtworkBase = NULL;
 static uint64_t GhostexMenuArtworkKey = 0;

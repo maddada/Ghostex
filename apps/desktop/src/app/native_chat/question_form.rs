@@ -70,6 +70,19 @@ fn error_color(p: &ChatAppearance) -> Hsla {
     rgb(if p.light { 0xb91c1c } else { 0xfb7185 }).into()
 }
 
+/// What a form's card holds (`form_parts`), wherever it is drawn.
+pub(super) struct FormParts {
+    pub(super) title: String,
+    /// How many questions, or that they could not be shown.
+    pub(super) detail: String,
+    /// The pill of where it stands.
+    pub(super) state: AnyElement,
+    pub(super) body: AnyElement,
+    /// What the foot says beside the buttons.
+    pub(super) status: Option<AnyElement>,
+    pub(super) buttons: Vec<AnyElement>,
+}
+
 /// The form's own notes box's hint; the phone (QuestionForm.tsx) says the same.
 const NOTES_PLACEHOLDER: &str = "Anything else? (optional)";
 
@@ -451,17 +464,16 @@ impl NativeChatView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let form = &self.snapshot["questionForms"][id];
-        // The popup (resource_modal.rs) always draws its form: the skips below are about the
-        // transcript, and in the popup they left only its title over an empty body (Q2783, a
-        // one-click question a work item ask also tagged).
-        let in_modal = self.form_in_modal.get();
+        // The floating card (resource_modal.rs) draws its form from `form_parts`: the skips below
+        // are about the transcript, and in the popup they left only its title over an empty body
+        // (Q2783, a one-click question a work item ask also tagged).
         // Asked by a work item too: drawn once, as its ask card (gx-chat-core work_cards/cache.rs
         // `card_tags`).
-        if form["coveredByCard"] == true && !in_modal {
+        if form["coveredByCard"] == true {
             return gpui::div().into_any_element();
         }
         // Answered, with the reader's answers card right under it: that card names it (Q2995).
-        if form["state"] == "answered" && !in_modal && self.answers_right_below(id) {
+        if form["state"] == "answered" && self.answers_right_below(id) {
             return gpui::div().into_any_element();
         }
         if !form.is_object() {
@@ -473,27 +485,146 @@ impl NativeChatView {
                 cx,
             );
         }
-        let s = p.scale;
-        let phase = text(form, "state");
-        let enabled = phase == "open";
+        let (title, detail, state) = self.form_head(form, p);
+        // In the chat a form waiting on the reader is a card that opens it floating above the chat
+        // (gx-chat-core `asCard`, the SessionChat 2026-12-10 DECISION in questions/forms.rs).
+        let shown = text(form, "error").is_empty();
+        if form["asCard"] == true && shown {
+            return self.form_card(id, title, detail, state, p, cx);
+        }
+        let Some(parts) = self.form_parts(id, p, cx) else {
+            return gpui::div().into_any_element();
+        };
+        if form["state"] == "answered" && shown {
+            let open = form["collapsed"] != true;
+            return self.answered_form(id, title, parts.body, open, p, cx);
+        }
+        let head = question_ask_head(
+            CHECKLIST_GLYPH,
+            QuestionBadge::None,
+            title,
+            detail,
+            vec![state],
+            p,
+        )
+        .into_any_element();
+        let body = if shown {
+            parts.body
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.0 * p.scale))
+                .child(parts.body)
+                .child(self.text_view_real(
+                    format!("question-form-source:{id}"),
+                    fence.to_string(),
+                    real_fence,
+                    p,
+                    cx,
+                ))
+                .into_any_element()
+        };
+        let footer = parts.status.into_iter().chain(parts.buttons).collect();
+        let card = self.ask_card(head, Some(body), footer, None, p);
+        self.with_form_send_key(id, div().w_full().child(card), cx)
+            .into_any_element()
+    }
+
+    /// Ctrl/Cmd+Enter anywhere in `card` sends the form `id`.
+    ///
+    /// CDXC:SessionChat 2026-10-11 DECISION: User: Ctrl+Enter (Cmd+Enter on macOS) presses the form's send button from anywhere in it, a note box included; the page kit (server/src/visual_pages/kit.rs) does the same. Cmd/Ctrl+Shift+Enter does nothing.
+    pub(super) fn with_form_send_key<E: gpui::InteractiveElement>(
+        &self,
+        id: &str,
+        card: E,
+        cx: &Context<Self>,
+    ) -> E {
+        let send_form = id.to_string();
+        card.on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+            // With Alt it is the Pick key (Ctrl+Alt+Shift+Enter on Windows and Linux), not
+            // Send (question_steps.rs).
+            if event.keystroke.key == "enter"
+                && super::keyboard::primary_held(&event.keystroke.modifiers)
+                && !event.keystroke.modifiers.alt
+                && !event.keystroke.modifiers.shift
+            {
+                if !this.form_images_pending(&send_form) {
+                    this.invoke(json!({"type":"formSend","form":send_form}), cx);
+                }
+                cx.stop_propagation();
+            }
+        }))
+    }
+
+    /// A form's title, how many questions it has, and the pill of where it stands.
+    fn form_head(&self, form: &Value, p: &ChatAppearance) -> (String, String, AnyElement) {
         let mut title = text(form, "title");
         if title.is_empty() {
             title = "Ghostex form".to_string();
         }
-        let error = text(form, "error");
-        if !error.is_empty() {
+        if !text(form, "error").is_empty() {
             let not_shown = SINGLE_LINE_CARD
                 .pill(None, Some("Not shown".to_string()), error_color(p), p)
                 .into_any_element();
-            let head = question_ask_head(
-                CHECKLIST_GLYPH,
-                QuestionBadge::None,
+            return (
                 title,
                 "These questions could not be shown".to_string(),
-                vec![not_shown],
-                p,
-            )
+                not_shown,
+            );
+        }
+        // The form's state is a pill on the right, as "Answered" is once it folds.
+        let detail = match form["questions"].as_array().map_or(0, Vec::len) {
+            1 => "1 question".to_string(),
+            count => format!("{count} questions"),
+        };
+        // Put off For later (gx-chat-core questions/later.rs): it says so in grey instead of the
+        // pink Waiting, and stays answerable.
+        let later = form["later"] == true;
+        let phase = text(form, "state");
+        let waiting_for = format!("Waiting for {}", text(form, "heldFor"));
+        let (glyph, state) = match phase.as_str() {
+            "sending" => (None, "Sending…"),
+            // A Ghostex Collab guest's answers the chat's owner has not approved yet.
+            "held" => (Some("titlebar/clock.svg"), waiting_for.as_str()),
+            "queued" => (Some("titlebar/clock.svg"), "Queued"),
+            "canceled" => (Some("titlebar/x.svg"), "Canceled"),
+            // The agent withdrew it (shown on the floating card): it takes no answer.
+            "withdrawn" => (Some("titlebar/x.svg"), "Withdrawn"),
+            "answered" => (Some("titlebar/check.svg"), "Answered"),
+            _ if later => (Some("titlebar/clock.svg"), "For later"),
+            _ => (Some("titlebar/clock.svg"), "Waiting"),
+        };
+        let color = match phase.as_str() {
+            "answered" => p.success(),
+            "canceled" | "withdrawn" => p.muted,
+            _ if later => p.muted,
+            _ => ask_color(p),
+        };
+        let state = SINGLE_LINE_CARD
+            .pill(glyph, Some(state.to_string()), color, p)
             .into_any_element();
+        (title, detail, state)
+    }
+
+    /// The form `id` in parts, for its card in the chat and for the floating card
+    /// (resource_modal.rs). `None` when the document does not carry it.
+    pub(super) fn form_parts(
+        &self,
+        id: &str,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> Option<FormParts> {
+        let form = &self.snapshot["questionForms"][id];
+        if !form.is_object() {
+            return None;
+        }
+        let s = p.scale;
+        let (title, detail, state) = self.form_head(form, p);
+        let phase = text(form, "state");
+        let enabled = phase == "open";
+        let error = text(form, "error");
+        if !error.is_empty() {
             let body = div()
                 .flex()
                 .flex_col()
@@ -503,57 +634,20 @@ impl NativeChatView {
                 .when(form["resent"].as_bool() == Some(true), |body| {
                     body.child(div().text_color(p.card_muted).child(RESENT_NOTE))
                 })
-                .child(self.text_view_real(
-                    format!("question-form-source:{id}"),
-                    fence.to_string(),
-                    real_fence,
-                    p,
-                    cx,
-                ))
                 .into_any_element();
-            return self.ask_card(head, Some(body), Vec::new(), None, p);
+            return Some(FormParts {
+                title,
+                detail,
+                state,
+                body,
+                status: None,
+                buttons: Vec::new(),
+            });
         }
         let questions = form["questions"].as_array().cloned().unwrap_or_default();
-        // The form's state is a pill on the right, as "Answered" is once it folds.
-        let detail = if questions.len() == 1 {
-            "1 question".to_string()
-        } else {
-            format!("{} questions", questions.len())
-        };
-        // Put off For later (gx-chat-core questions/later.rs): it says so in grey instead of the
-        // pink Waiting, and stays answerable.
         let later = form["later"] == true;
         let held_for = text(form, "heldFor");
-        let waiting_for = format!("Waiting for {held_for}");
-        let (glyph, state) = match phase.as_str() {
-            "sending" => (None, "Sending…"),
-            // A Ghostex Collab guest's answers the chat's owner has not approved yet.
-            "held" => (Some("titlebar/clock.svg"), waiting_for.as_str()),
-            "queued" => (Some("titlebar/clock.svg"), "Queued"),
-            "canceled" => (Some("titlebar/x.svg"), "Canceled"),
-            // The agent withdrew it (shown in the Resources modal): it takes no answer.
-            "withdrawn" => (Some("titlebar/x.svg"), "Withdrawn"),
-            _ if later => (Some("titlebar/clock.svg"), "For later"),
-            _ => (Some("titlebar/clock.svg"), "Waiting"),
-        };
         let canceled = phase == "canceled" || phase == "withdrawn";
-        let state = SINGLE_LINE_CARD
-            .pill(
-                glyph,
-                Some(state.to_string()),
-                if later || canceled {
-                    p.muted
-                } else {
-                    ask_color(p)
-                },
-                p,
-            )
-            .into_any_element();
-        // In the chat a form waiting on the reader is a card that opens it floating above the chat
-        // (gx-chat-core `asCard`, the SessionChat 2026-12-10 DECISION in questions/forms.rs).
-        if form["asCard"] == true && !in_modal {
-            return self.form_card(id, title, detail, state, p, cx);
-        }
         let body = div()
             .flex()
             .flex_col()
@@ -567,17 +661,15 @@ impl NativeChatView {
             })
             .into_any_element();
         if phase == "answered" {
-            return self.answered_form(id, title, body, form["collapsed"] != true, p, cx);
+            return Some(FormParts {
+                title,
+                detail,
+                state,
+                body,
+                status: None,
+                buttons: Vec::new(),
+            });
         }
-        let head = question_ask_head(
-            CHECKLIST_GLYPH,
-            QuestionBadge::None,
-            title,
-            detail,
-            vec![state],
-            p,
-        )
-        .into_any_element();
         let send_error = text(form, "sendError");
         let can_send = form["canSend"] == true;
         let status = match phase.as_str() {
@@ -627,11 +719,10 @@ impl NativeChatView {
             })
             .into_any_element();
         // A canceled form has no buttons: it opens to be read and takes no answer.
-        let footer = if canceled {
-            vec![status_slot]
+        let buttons = if canceled {
+            Vec::new()
         } else {
             vec![
-                status_slot,
                 self.later_button(id, enabled, later, p, cx),
                 self.snooze_button(id, enabled, p, cx),
                 {
@@ -658,26 +749,14 @@ impl NativeChatView {
                 },
             ]
         };
-        // CDXC:SessionChat 2026-10-11 DECISION: User: Ctrl+Enter (Cmd+Enter on macOS) presses the form's send button from anywhere in it, a note box included; the page kit (server/src/visual_pages/kit.rs) does the same. Cmd/Ctrl+Shift+Enter does nothing.
-        let send_form = id.to_string();
-        div()
-            .w_full()
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                // With Alt it is the Pick key (Ctrl+Alt+Shift+Enter on Windows and Linux), not
-                // Send (question_steps.rs).
-                if event.keystroke.key == "enter"
-                    && super::keyboard::primary_held(&event.keystroke.modifiers)
-                    && !event.keystroke.modifiers.alt
-                    && !event.keystroke.modifiers.shift
-                {
-                    if !this.form_images_pending(&send_form) {
-                        this.invoke(json!({"type":"formSend","form":send_form}), cx);
-                    }
-                    cx.stop_propagation();
-                }
-            }))
-            .child(self.ask_card(head, Some(body), footer, None, p))
-            .into_any_element()
+        Some(FormParts {
+            title,
+            detail,
+            state,
+            body,
+            status: Some(status_slot),
+            buttons,
+        })
     }
 
     /// An answered form: one line (its question tile, title and a green "Answered" pill, the shared
@@ -994,8 +1073,8 @@ impl NativeChatView {
     ///
     /// CDXC:SessionChat 2026-11-25 DECISION: User: "allow me to select text in the title and in
     /// the description in question forms". Drawn by the chat's Markdown view instead of word by
-    /// word (link_words.rs), in the transcript and in the form's popup (resource_modal.rs) alike;
-    /// the popup's view gets its own id so its selection never shares the transcript's.
+    /// word (link_words.rs), in the transcript and on the form's floating card (resource_modal.rs) alike;
+    /// the card's view gets its own id so its selection never shares the transcript's.
     fn form_words(
         &self,
         id: String,

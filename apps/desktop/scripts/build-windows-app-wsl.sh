@@ -204,8 +204,7 @@ ZIG_CACHE="${GHOSTEX_WINDOWS_ZIG_CACHE_DIR:-$GPUI_DIR/build/zig-global-cache-win
 mkdir -p "$CEF_CACHE" "$CARGO_OUTPUT_ROOT" "$WSL_GXSERVER_CARGO_OUTPUT_ROOT" "$WSL_ZMX_CURRENT_PREFIX" "$WSL_ZMX_CACHE_DIR" "$ZIG_CACHE"
 # shellcheck source=cef-distribution.sh
 source "$SCRIPT_DIR/cef-distribution.sh"
-ghostex_prepare_versioned_cef_path "$CEF_CACHE" >/dev/null
-CEF_DISTRIBUTION_DIR="$(ghostex_cef_distribution_dir "$CEF_CACHE" "$RUST_TARGET")"
+ghostex_prepare_cef "$CEF_CACHE" "$RUST_TARGET"
 
 # Windows Bun keeps the large Vite module graph on native NTFS. Running Linux
 # Node against this /mnt/c checkout serializes more than ten thousand small-file
@@ -231,7 +230,7 @@ WINDOWS_CARGO_DIR_WIN="$(wslpath -a -w "$(dirname "$WINDOWS_CARGO")")"
 # WSL path dereferences that symlink, so preserve the proxy basename explicitly.
 WINDOWS_CARGO_WIN="$WINDOWS_CARGO_DIR_WIN\\$(basename "$WINDOWS_CARGO")"
 WINDOWS_ZIG_WIN="$(wslpath -a -w "$WINDOWS_ZIG")"
-CEF_CACHE_WIN="$(wslpath -a -w "$CEF_CACHE")"
+CEF_CACHE_WIN="$(wslpath -a -w "$CEF_PATH")"
 CARGO_OUTPUT_ROOT_WIN="$(wslpath -a -w "$CARGO_OUTPUT_ROOT")"
 ZIG_CACHE_WIN="$(wslpath -a -w "$ZIG_CACHE")"
 WSL_GXSERVER_CARGO_OUTPUT_ROOT_WIN="$(wslpath -a -w "$WSL_GXSERVER_CARGO_OUTPUT_ROOT")"
@@ -434,20 +433,7 @@ CEF_RESOURCES="$CEF_RELEASE"
 if [[ ! -f "$CEF_RESOURCES/icudtl.dat" ]]; then
 	CEF_RESOURCES="$(dirname "$CEF_RELEASE")/Resources"
 fi
-CEF_DISTRIBUTION_ROOT="$CEF_RELEASE"
-if [[ ! -f "$CEF_DISTRIBUTION_ROOT/include/cef_version.h" ]]; then
-	CEF_DISTRIBUTION_ROOT="$(dirname "$CEF_RELEASE")"
-fi
-CEF_VERSION_HEADER="$CEF_DISTRIBUTION_ROOT/include/cef_version.h"
-if [[ ! -f "$CEF_VERSION_HEADER" ]]; then
-	echo "Could not locate cef_version.h for $CEF_RELEASE" >&2
-	exit 1
-fi
-CEF_COMPONENT_VERSION="$(sed -n 's/^#define CEF_VERSION "\([^"]*\)"$/\1/p' "$CEF_VERSION_HEADER" | head -n 1 | sed 's/[^A-Za-z0-9._-]/-/g')"
-if [[ -z "$CEF_COMPONENT_VERSION" ]]; then
-	echo "Could not resolve the CEF component version from $CEF_VERSION_HEADER" >&2
-	exit 1
-fi
+CEF_COMPONENT_VERSION="$(ghostex_cef_component_version)"
 if [[ ! -f "$CEF_RESOURCES/icudtl.dat" ]]; then
 	echo "CEF resources with icudtl.dat were not found beside $CEF_RELEASE" >&2
 	exit 1

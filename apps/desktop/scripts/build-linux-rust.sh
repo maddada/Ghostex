@@ -29,10 +29,9 @@ GPUI_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 # Must match build-linux-app.sh: cef-dll-sys reruns its build script (and
 # downloads CEF into OUT_DIR) whenever CEF_PATH differs between builds.
-export CEF_PATH="${CEF_PATH:-$GPUI_DIR/build/cef-cache}"
 # shellcheck source=cef-distribution.sh
 source "$SCRIPT_DIR/cef-distribution.sh"
-ghostex_prepare_versioned_cef_path "$CEF_PATH" >/dev/null
+ghostex_prepare_cef "${CEF_PATH:-$GPUI_DIR/build/cef-cache}" "$(uname -m)-unknown-linux-gnu"
 
 cargo_args=(build --release --bin ghostex-gpui --bin ghostex-gpui-cef-helper)
 if [[ "${GHOSTEX_LOCAL_START:-0}" == "1" ]]; then
