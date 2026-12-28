@@ -119,6 +119,7 @@ impl GpuiAddProjectModalWindow {
             border: skin.bar_border,
             focus_border: skin.bar_focus_border,
             text_size: 13.0,
+            radius: crate::app::window::native_modal_kit::MODAL_RADIUS_CONTROL,
         };
         let body = vec![
             v_flex()

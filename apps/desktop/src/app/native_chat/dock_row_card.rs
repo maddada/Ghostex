@@ -5,7 +5,7 @@
 
 use super::chat_text_look::{PROSE_LINE_HEIGHT, PROSE_SIZE};
 use super::dock_ask_modal::title_markdown;
-use super::floating_card::{CARD_PAD_X, CARD_WIDTH};
+use super::floating_card::{CARD_PAD_X, CARD_TITLE_LINE, CARD_TITLE_SIZE, CARD_WIDTH};
 use super::work_cards::{OPENED_ROW_GAP, answers_divider, pill_fit, pill_widths};
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use gpui::prelude::FluentBuilder as _;
@@ -110,7 +110,7 @@ impl NativeChatView {
         let (title_size, title_line) = if look.in_catch_up {
             (CATCH_UP_TITLE_SIZE, CATCH_UP_TITLE_LINE)
         } else {
-            (PROSE_SIZE + 2.0, PROSE_LINE_HEIGHT + 3.0)
+            (CARD_TITLE_SIZE, CARD_TITLE_LINE)
         };
         // CDXC:Coordinators 2026-12-21 DECISION: Keep the status chip off the title
         // line so a long status cannot force individual words to wrap. (The floating panel's sits
@@ -159,7 +159,7 @@ impl NativeChatView {
                         p,
                         super::rich_markdown::TextLook {
                             color: if look.in_catch_up { p.foreground } else { body },
-                            semibold: false,
+                            semibold: !look.in_catch_up,
                             size: title_size,
                             line_height: title_line,
                             arrow: true,

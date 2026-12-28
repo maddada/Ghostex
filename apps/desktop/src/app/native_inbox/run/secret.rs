@@ -235,7 +235,8 @@ impl InboxPage {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let (busy, ready) = self.run_secret_state(cx)?;
-        let field = self.run_secret_field(row, p, window, cx)?;
+        let field =
+            self.run_secret_field(row, p, crate::app::window::MODAL_RADIUS_CONTROL, window, cx)?;
         let form = v_flex()
             .w_full()
             .max_w(at(CARD_WIDTH))
@@ -324,6 +325,7 @@ impl InboxPage {
         &self,
         row: &Value,
         p: &ModalPalette,
+        corners: f32,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -360,7 +362,7 @@ impl InboxPage {
                     .w_full()
                     .px(at(10.0))
                     .py(at(4.0))
-                    .rounded(at(6.0))
+                    .rounded(at(corners))
                     .border_1()
                     .border_color(hsla(if focused { p.muted } else { p.hairline }))
                     .bg(hsla(p.raised))
