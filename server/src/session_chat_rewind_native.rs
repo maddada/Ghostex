@@ -51,6 +51,14 @@ pub(super) async fn rewind(
         &target.project_id,
         &target.session_id,
     );
+    // Force an immediate screen-state refresh so clearing `last_error` on rewind drops any stale
+    // error card right away instead of waiting for the 5-second detector cache TTL.
+    crate::session_chat_options::schedule_session_chat_option_redetect(
+        state,
+        &target.project_id,
+        &target.session_id,
+        Some(agent),
+    );
     log_session_chat_rewind(
         LogLevel::Info,
         "sessionChatRewound",

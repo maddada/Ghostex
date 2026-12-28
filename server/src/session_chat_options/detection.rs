@@ -415,6 +415,7 @@ pub(crate) fn acp_terminal_notice(
             } else if let Some(rejected) = crate::session_chat_notice::classify_input_rejected_error(
                 code,
                 message,
+                family,
                 agent_label,
             ) {
                 (
@@ -2085,5 +2086,52 @@ mod neon_hub_tests {
         assert!(!notice.blocks_input());
         assert!(notice.blocks_queued_delivery());
         assert!(!crate::accounts::recovery::retryable(&notice));
+    }
+
+    #[test]
+    fn native_passing_errors_stay_retryable_even_when_text_mentions_audio_or_input() {
+        let cases = [
+            json!({
+                "family": "claude",
+                "lastError": {
+                    "code": "server_error",
+                    "message": "API Error: 503 Service Unavailable: audio input is not available right now, please retry",
+                }
+            }),
+            json!({
+                "family": "codex",
+                "lastError": {
+                    "code": "serverOverloaded",
+                    "message": "502 Bad Gateway: upstream returned invalid frame while streaming input_audio",
+                }
+            }),
+            json!({
+                "family": "codex",
+                "lastError": {
+                    "code": "other",
+                    "message": "HTTP 429 Too Many Requests: audio input is not available on your current quota tier",
+                }
+            }),
+            json!({
+                "family": "codex",
+                "lastError": {
+                    "code": "contextWindowExceeded",
+                    "message": "{\"error\":{\"message\":\"Your input exceeds the context window of this model.\",\"type\":\"invalid_request_error\",\"param\":\"input\",\"code\":\"context_length_exceeded\"}}",
+                }
+            }),
+        ];
+        for state in cases {
+            let notice = acp_terminal_notice(Some(&state), None).expect("notice should be emitted");
+            assert_ne!(
+                notice.kind,
+                crate::session_chat_notice::SESSION_CHAT_NOTICE_INPUT_REJECTED,
+                "passing error must never classify as inputRejected: {state}"
+            );
+            assert!(
+                crate::accounts::recovery::retryable(&notice),
+                "passing error must stay retryable: {state} -> kind={}",
+                notice.kind
+            );
+        }
     }
 }

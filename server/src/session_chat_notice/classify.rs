@@ -26,6 +26,7 @@ fn signature_matches(screen: &NoticeScreen, signature: &NoticeSignature) -> bool
 }
 
 fn notice_from_rule(
+    agent: SessionChatOptionAgent,
     screen: &NoticeScreen,
     rule: &NoticeRule,
     signature: &NoticeSignature,
@@ -71,8 +72,8 @@ fn notice_from_rule(
             })
             .collect(),
     );
-    if rule.kind == SESSION_CHAT_NOTICE_INPUT_REJECTED {
-        refine_terminal_400_notice(screen, needle, notice)
+    if agent == SessionChatOptionAgent::Codex && rule.kind == SESSION_CHAT_NOTICE_STREAM_ERROR {
+        maybe_upgrade_codex_stream_to_input_rejected(screen, rule, notice)
     } else {
         notice
     }
@@ -1217,7 +1218,7 @@ pub fn classify_session_chat_terminal_notice(
             !signature_needle(signature)
                 .is_some_and(|needle| screen.has_codex_composer_after(needle))
         }) {
-            let mut notice = notice_from_rule(&screen, rule, signature);
+            let mut notice = notice_from_rule(agent, &screen, rule, signature);
             // Sign in on a terminal sign-in menu stays only while the whole menu is the screen's
             // last thing, its first row selected (terminal_sign_in.rs).
             if !terminal_sign_in_menu_showing(agent, screen_text) {
