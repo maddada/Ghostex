@@ -1,26 +1,26 @@
 name: First-use parts, Mac look
-# TEST ONLY, never merge. Runs the repair's own code on the real Mac Browser archive of the run named in tooling/w6-look/run.env. No secret, nothing published.
+# TEST ONLY, never merge. Opens the finished Mac app of the run named in tooling/w6-look/run.env on this throwaway Mac and takes pictures of its loadable parts. No secret, nothing published.
 on:
   push:
     branches: ['test/first-use-parts-mac']
 permissions:
   contents: read
-  actions: read # fetches the other run's archive
+  actions: read # fetches the other run's app and parts
 concurrency:
   group: first-use-parts-mac-look
   cancel-in-progress: true
 jobs:
-  readonly:
+  chat:
     runs-on: macos-15
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
         with: { submodules: false, persist-credentials: false }
-      - name: Fetch the archive
+      - name: Fetch the run's app
         env:
           GH_TOKEN: ${{ github.token }}
-        run: . tooling/w6-look/run.env; mkdir -p "$RUNNER_TEMP/w6/got"; gh run download "$RUN" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/w6/got" -p 'release-macos-cef-component-arm64'
-      - run: /bin/bash tooling/w6-look/ro/ro.sh
+        run: . tooling/w6-look/run.env; mkdir -p "$RUNNER_TEMP/w6/got"; gh run download "$RUN" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/w6/got" -p 'release-macos-arm64'
+      - run: /bin/bash tooling/w6-look/chat.sh
       - if: ${{ always() }}
         uses: actions/upload-artifact@v7
-        with: { name: w6-ro, path: '${{ runner.temp }}/w6/out', retention-days: 3 }
+        with: { name: w6-chat, path: '${{ runner.temp }}/w6/out', retention-days: 3 }
