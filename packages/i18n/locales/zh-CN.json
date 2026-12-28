@@ -10091,5 +10091,15 @@
  "Updates every computer that is connected right now, not only the one in the title.": "更新当前已连接的每台电脑，而不只是标题中的那台。",
  "A coordinator uses the setup of the computer it runs on. This takes over another computer's, and shows what changes first.": "协调器使用其所在电脑的设置。此操作会采用另一台电脑的设置，并先显示将有哪些更改。",
  "The hotkey, microphone and spacing are each computer's own. Go back to this computer to change them.": "快捷键、麦克风和空格设置属于各台电脑自己。返回这台电脑即可更改。",
- "Updates everything the shown machine lists that has an update (Update all computers, at the top, updates every connected computer): the agents you use, Claude Swap and Codex Swap, Fast Computer Use, SpaceO, the tools Ghostex installed, extensions, remote machines, the VS Code view and the Chromium runtime. Ghostex itself updates last and restarts once; your agents keep running, and each agent whose CLI changed restarts into the same chat once it finishes its turn.": "更新所显示机器上列出的所有有更新的内容（顶部的“更新所有电脑”会更新每台已连接的电脑）：你使用的智能体、Claude Swap 和 Codex Swap、Fast Computer Use、SpaceO、Ghostex 安装的工具、扩展、远程机器、VS Code 视图和 Chromium 运行时。Ghostex 本身最后更新并只重启一次；你的智能体保持运行，每个 CLI 有变化的智能体会在完成当前轮次后重启，并回到同一个聊天。"
+ "Updates everything the shown machine lists that has an update (Update all computers, at the top, updates every connected computer): the agents you use, Claude Swap and Codex Swap, Fast Computer Use, SpaceO, the tools Ghostex installed, extensions, remote machines, the VS Code view and the Chromium runtime. Ghostex itself updates last and restarts once; your agents keep running, and each agent whose CLI changed restarts into the same chat once it finishes its turn.": "更新所显示机器上列出的所有有更新的内容（顶部的“更新所有电脑”会更新每台已连接的电脑）：你使用的智能体、Claude Swap 和 Codex Swap、Fast Computer Use、SpaceO、Ghostex 安装的工具、扩展、远程机器、VS Code 视图和 Chromium 运行时。Ghostex 本身最后更新并只重启一次；你的智能体保持运行，每个 CLI 有变化的智能体会在完成当前轮次后重启，并回到同一个聊天。",
+ "Sign in on {computer}": "在 {computer} 上登录",
+ "No login on {computer}": "{computer} 上没有登录信息",
+ "Ghostex is asking the Antigravity CLI on {computer}.": "Ghostex 正在询问{computer} 上的 Antigravity CLI。",
+ "Ghostex is reading the plan usage of Grok Build on {computer}.": "Ghostex 正在读取{computer} 上 Grok Build 的套餐用量。",
+ "The Antigravity CLI on {computer} is signed out, so Ghostex can't read its usage.": "{computer} 上的 Antigravity CLI 已退出登录，因此 Ghostex 无法读取其用量。",
+ "Grok Build on {computer} is signed out or its sign-in expired, so Ghostex can't read its usage.": "{computer} 上的 Grok Build 已退出登录或登录已过期，因此 Ghostex 无法读取其用量。",
+ "How every agent on {computer} asks before acting. Pairing, Easy Connect, Collab and private secret cards always ask.": "{computer} 上的所有智能体在行动前如何询问。配对、Easy Connect、Collab 和私密机密卡片始终会询问。",
+ "Sign in on {computer} to use this account there.": "在 {computer} 上登录以在那里使用此账户。",
+ "The Copilot CLI isn't installed on {computer}, so Ghostex signs in only to read Copilot's usage.": "{computer} 上未安装 Copilot CLI，因此 Ghostex 登录仅用于读取 Copilot 的用量。",
+ "Can't reach {computer} right now": "目前无法连接到 {computer}"
 }
