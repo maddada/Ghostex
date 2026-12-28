@@ -50,7 +50,8 @@ fn param<'a>(params: &'a Map<String, Value>, key: &str) -> Result<&'a str, Domai
 }
 
 /// `projectId`/`sessionId` name the coordinator (the chat that asks), `threadProjectId`/
-/// `threadSessionId` the thread. Answers `{projectId, sessionId, resumed}` for the thread.
+/// `threadSessionId` the thread. Answers `{projectId, sessionId, resumed}` for the thread. With `read` (added 2026-12-28) no agent is
+/// started.
 fn open_thread(
     state: &AppState,
     repository: &DomainRepository<'_>,
@@ -62,6 +63,9 @@ fn open_thread(
         param(params, "projectId")?.to_string(),
         param(params, "sessionId")?.to_string(),
     );
+    // The jump from an Inbox item to its sender (gx-chat-core extras/inbox_sender.rs): a closed one
+    // comes back asleep, to be read; the next message sent to it starts its agent.
+    let read = params.get("read") == Some(&Value::Bool(true));
     let project_id = param(params, "threadProjectId")?;
     let session_id = param(params, "threadSessionId")?;
     let server_id = params
@@ -115,6 +119,7 @@ fn open_thread(
                 subworker.project_id,
                 subworker.session_id,
                 subworker.state == "closed",
+                read,
             );
         }
         // A client that sends no server id (the phone, an older build) still finds a thread on
@@ -135,6 +140,7 @@ fn open_thread(
             remote.project_id,
             remote.session_id,
             closed,
+            read,
         );
     };
     let session = repository
@@ -145,6 +151,9 @@ fn open_thread(
         let mut wake = Map::new();
         wake.insert("projectId".into(), json!(thread_project_id));
         wake.insert("sessionId".into(), json!(thread_session_id));
+        if read {
+            wake.insert("asleep".into(), json!(true));
+        }
         let woken = dispatch_zmx_lifecycle_http_blocking(
             state,
             "/api/wakeSession".to_string(),
@@ -175,7 +184,7 @@ fn open_thread(
     Ok(json!({
         "projectId": thread_project_id,
         "sessionId": thread_session_id,
-        "resumed": closed,
+        "resumed": closed && !read,
     }))
 }
 
@@ -189,6 +198,7 @@ fn open_remote_thread(
     project_id: String,
     session_id: String,
     closed: bool,
+    read: bool,
 ) -> std::result::Result<Value, DomainStateError> {
     if closed {
         let computer = crate::connected_computers::find(&server_id)
@@ -201,7 +211,7 @@ fn open_remote_thread(
         let woken = super::coordinator_remote_runtime::remote_rpc(
             &computer,
             "/api/wakeSession",
-            json!({ "projectId": project_id, "sessionId": session_id }),
+            json!({ "projectId": project_id, "sessionId": session_id, "asleep": read }),
         );
         if woken.is_none() {
             return Err(DomainStateError::corrupt_state(format!(
@@ -214,6 +224,6 @@ fn open_remote_thread(
         "serverId": server_id,
         "projectId": project_id,
         "sessionId": session_id,
-        "resumed": closed,
+        "resumed": closed && !read,
     }))
 }

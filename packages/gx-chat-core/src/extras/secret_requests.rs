@@ -244,6 +244,16 @@ pub(crate) fn dock_rows(state: &ChatState) -> Vec<(i64, Value)> {
                 "requestId": id,
                 "title": text(row, "label"),
                 "thread": text(row, "fromThreadTitle").trim(),
+                "asker": if text(row, "fromSessionId").is_empty() {
+                    Value::Null
+                } else {
+                    json!({
+                        "projectId": text(row, "fromProjectId"),
+                        "sessionId": text(row, "fromSessionId"),
+                        "title": text(row, "fromThreadTitle"),
+                    })
+                },
+                "askedAt": at,
                 "detail": [],
                 "buttons": [],
                 "busy": false,

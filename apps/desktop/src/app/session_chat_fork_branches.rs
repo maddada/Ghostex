@@ -104,12 +104,18 @@ impl GhostexGpuiApp {
             }
             None => gpui_combined_presentation_session_id(&project_id, &branch_session_id),
         };
-        // Opened for something that was asked in it (gx-chat-core extras/recent_menu.rs).
-        if let Some(at) = message["at"].as_i64()
-            && let Some(session) =
-                ghostex_gx_core::SessionKey::parse_sidebar_session_id(&sidebar_session_id)
+        // Opened for an Inbox item it sent (gx-chat-core extras/inbox_sender.rs): where that was, and
+        // the way back to the item. It opens as a click on its sidebar row does.
+        let read = message["read"] == true;
+        if let Some(session) =
+            ghostex_gx_core::SessionKey::parse_sidebar_session_id(&sidebar_session_id)
         {
-            self.show_moment_once_open(session, at, cx);
+            let asked_in = self.workspace_terminal_session_key(session_id);
+            let back = crate::app::native_chat::item_sender::WayBack::of(message, asked_in);
+            self.show_moment_once_open(session, message["at"].as_i64(), back, cx);
+        }
+        if read {
+            self.note_row_click(&sidebar_session_id, message["beside"] == true);
         }
         if message["inPlace"] == true
             && !self.islands_go_on_in_place(session_id, &sidebar_session_id, cx)
@@ -117,7 +123,7 @@ impl GhostexGpuiApp {
             return;
         }
         if field("lifecycleState").as_deref() != Some("stopped") {
-            self.focus_session_chat_fork_branch(&sidebar_session_id, terminal, cx);
+            self.focus_session_chat_fork_branch(&sidebar_session_id, terminal, read, cx);
             return;
         }
         let remote = remote_machine_id
@@ -153,7 +159,7 @@ impl GhostexGpuiApp {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if woken {
-                    this.focus_session_chat_fork_branch(&sidebar_session_id, terminal, cx);
+                    this.focus_session_chat_fork_branch(&sidebar_session_id, terminal, read, cx);
                 } else {
                     this.report_session_chat_fork_branch_failure(cx);
                 }
@@ -191,25 +197,39 @@ impl GhostexGpuiApp {
     ///
     /// CDXC:RemoteMachines 2026-11-16 WHY:
     /// A session another computer has only just made (a new chat moved into a worktree there, a woken branch) can be named here before that computer's row for it reaches this app. Opened then, the remote open found no agent for the row and built a terminal tab instead of Chat View (`plan_remote_focus` reads the agent from the machine's live rows), and the store could not place the focus on a row it did not hold, so the workspace could fall back to the old project and go blank (Brewed Bytes on Discord, 2026-11-15). The open waits for the row, as briefly as it takes to arrive.
+    /// A chat opened to be read, once its row is listed.
+    pub(crate) fn open_listed_chat_to_read(
+        &mut self,
+        sidebar_session_id: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.focus_session_chat_fork_branch(&sidebar_session_id, false, true, cx);
+    }
+
     fn focus_session_chat_fork_branch(
         &mut self,
         sidebar_session_id: &str,
         terminal: bool,
+        read: bool,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.remote_session_row_not_listed_yet(sidebar_session_id) {
-            self.focus_remote_session_once_listed(sidebar_session_id.to_string(), terminal, cx);
+        if self.session_row_not_listed_yet(sidebar_session_id, read) {
+            self.focus_session_once_listed(sidebar_session_id.to_string(), terminal, read, cx);
             return;
         }
-        self.focus_listed_session_chat_fork_branch(sidebar_session_id, terminal, cx);
+        self.focus_listed_session_chat_fork_branch(sidebar_session_id, terminal, read, cx);
     }
 
-    /// Whether `sidebar_session_id` is a session on a connected remote computer whose live rows
-    /// don't hold it yet.
-    fn remote_session_row_not_listed_yet(&self, sidebar_session_id: &str) -> bool {
-        let Some(session) =
+    /// Whether `sidebar_session_id` is a session whose computer's live rows don't hold it yet: one on
+    /// a connected remote computer, or a closed one gxserver just brought back to be read (`read`).
+    fn session_row_not_listed_yet(&self, sidebar_session_id: &str, read: bool) -> bool {
+        let session =
             ghostex_gx_core::SessionKey::parse_remote_scoped_session_id(sidebar_session_id)
-        else {
+                .or_else(|| {
+                    ghostex_gx_core::SessionKey::parse_sidebar_session_id(sidebar_session_id)
+                        .filter(|_| read)
+                });
+        let Some(session) = session else {
             return false;
         };
         let presentation = self.gx_store.core.presentation();
@@ -217,11 +237,12 @@ impl GhostexGpuiApp {
             && presentation.session(&session).is_none()
     }
 
-    /// Opens the remote session once its row has arrived, or after `REMOTE_ROW_WAIT` as before.
-    fn focus_remote_session_once_listed(
+    /// Opens the session once its row has arrived, or after `REMOTE_ROW_WAIT` as before.
+    fn focus_session_once_listed(
         &mut self,
         sidebar_session_id: String,
         terminal: bool,
+        read: bool,
         cx: &mut gpui::Context<Self>,
     ) {
         cx.spawn(async move |this, cx| {
@@ -231,7 +252,7 @@ impl GhostexGpuiApp {
                     .timer(Duration::from_millis(100))
                     .await;
                 let Ok(waiting) = this.update(cx, |this, _| {
-                    this.remote_session_row_not_listed_yet(&sidebar_session_id)
+                    this.session_row_not_listed_yet(&sidebar_session_id, read)
                 }) else {
                     return;
                 };
@@ -240,6 +261,7 @@ impl GhostexGpuiApp {
                         this.focus_listed_session_chat_fork_branch(
                             &sidebar_session_id,
                             terminal,
+                            read,
                             cx,
                         )
                     });
@@ -254,10 +276,13 @@ impl GhostexGpuiApp {
         &mut self,
         sidebar_session_id: &str,
         terminal: bool,
+        read: bool,
         cx: &mut gpui::Context<Self>,
     ) {
         let focused = if terminal {
             self.dispatch_gpui_command_palette_session_focus_in_terminal(sidebar_session_id, cx)
+        } else if read {
+            self.focus_session_to_read(sidebar_session_id, cx)
         } else {
             self.dispatch_gpui_command_palette_session_focus(sidebar_session_id, cx)
         };

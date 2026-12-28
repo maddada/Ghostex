@@ -149,6 +149,17 @@ pub(crate) fn handle_read_http(
             answered,
         )
     });
+    // Who sent the page, for the page window's bar (added 2026-12-28).
+    let sender = project_id
+        .as_deref()
+        .zip(session_id.as_deref())
+        .and_then(|(project, session)| {
+            let session = crate::switch_requests::lookup_session(state, project, session)?;
+            Some(json!({
+                "title": crate::coordinators::session_title_of(&session),
+                "agent": session.get("agentId").and_then(Value::as_str).unwrap_or_default(),
+            }))
+        });
     let mut answer = json!({
         "pageId": id,
         "refreshable": source.is_some(),
@@ -170,6 +181,7 @@ pub(crate) fn handle_read_http(
         "questionsSent": record.as_deref().filter(|_| !answered).map_or(0, super::cards::sent_count),
         "projectId": project_id,
         "sessionId": session_id,
+        "sender": sender,
         "starred": starred,
         "createdAtMs": created_at_ms,
         "seenOnly": seen_only,

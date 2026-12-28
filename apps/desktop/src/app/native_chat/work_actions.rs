@@ -32,8 +32,6 @@ pub(super) const CHOOSE_ANSWER: &str = "Choices";
 pub(super) const DETAILS_ICON: &str = "titlebar/text-lines.svg";
 /// The icon of a Needs you row's Open button when opening a Live page.
 pub(super) const PAGE_OPEN_ICON: &str = "titlebar/external-link.svg";
-/// A Needs you row's Jump to context: matches Show in chat.
-pub(super) const CONTEXT_ICON: &str = "titlebar/message-share.svg";
 /// Whether a row's `dismissLabel` marks something that asks nothing as seen (Seen on a page, All
 /// seen on a group of pages), as against Dismiss: it takes the check icon in menus.
 pub(super) fn is_clear_label(label: &str) -> bool {
@@ -697,37 +695,6 @@ impl NativeChatView {
             p,
             cx,
         ))
-    }
-
-    /// Jump to context as an icon button just before Reply: opens the chat that asked the row's
-    /// question when that is another chat (gx-chat-core `work_cards::context_of`, today a thread's
-    /// to-do). `None` for every other row, which has Show in chat in its menu.
-    pub(super) fn dock_context_icon(
-        &self,
-        key: &str,
-        row: &Value,
-        p: &ChatAppearance,
-        cx: &Context<Self>,
-    ) -> Option<AnyElement> {
-        let context = row["context"].clone();
-        if !context.is_object() {
-            return None;
-        }
-        Some(
-            self.tone_square_icon_button(
-                gpui::SharedString::from(format!("work-row-context:{key}")),
-                "Jump to context",
-                CONTEXT_ICON,
-                false,
-                p,
-            )
-            .on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
-                this.close_board_card_menu(cx);
-                this.open_work_target(context.clone(), window, cx);
-            }))
-            .into_any_element(),
-        )
     }
 
     /// Reply as an icon button (`reply_answer`'s answer): the reply box at the press; once sent from

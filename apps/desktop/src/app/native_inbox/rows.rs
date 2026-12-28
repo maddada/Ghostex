@@ -371,6 +371,16 @@ impl InboxPage {
                                         .child(rest_word(row, age.unwrap_or_default())),
                                 )
                             })
+                            .when(!at_rest && !busy, |line| {
+                                line.children(self.sender(
+                                    SharedString::from(format!("inbox-sender-{key}")),
+                                    &session_of(project, row),
+                                    row,
+                                    &key,
+                                    p,
+                                    cx,
+                                ))
+                            })
                             .when(!at_rest || busy, |line| {
                                 line.children(self.row_buttons(project, row, &key, p, cx))
                             })

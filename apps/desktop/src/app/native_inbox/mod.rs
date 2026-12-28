@@ -22,6 +22,7 @@ mod parts;
 mod render;
 mod rows;
 mod run;
+mod sender;
 
 pub(crate) use menus::on_this_client;
 pub(crate) use page::InFlow;

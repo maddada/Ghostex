@@ -391,62 +391,6 @@ impl NativeChatView {
         )
     }
 
-    /// "From", the sender's logo and name: a click opens its chat where this was asked.
-    fn recent_from_line(
-        &self,
-        row: &Value,
-        p: &ChatAppearance,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let sender = &row["sender"];
-        if !sender.is_object() {
-            return None;
-        }
-        let s = p.scale;
-        let agent = text(sender, "agent");
-        let logo = crate::app::helpers::workspace_tab_agent_icon_path(&agent).map(|path| {
-            svg()
-                .path(path)
-                .flex_shrink_0()
-                .size(px(13.0 * s))
-                .text_color(gpui::rgb(super::option_pills::agent_accent(&agent, p)))
-        });
-        let open = row["openThread"].clone();
-        let name = text(sender, "title");
-        Some(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.0 * s))
-                .min_w_0()
-                .text_size(px(PROSE_SIZE * 0.93 * s))
-                .line_height(px(PROSE_LINE_HEIGHT * s))
-                .text_color(p.muted)
-                .child(div().flex_shrink_0().child("From"))
-                .children(logo)
-                .child(
-                    div()
-                        .id("recent-answer-from")
-                        .min_w_0()
-                        .truncate()
-                        .child(name.clone())
-                        .when(open.is_object(), |el| {
-                            el.role(gpui::Role::Button)
-                                .aria_label(format!("Open chat {name}"))
-                                .text_color(p.card_muted)
-                                .chat_cursor_pointer()
-                                .hover(|style| style.text_color(p.foreground).underline())
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.close_dock_ask_modal(cx);
-                                    this.invoke(open.clone(), cx);
-                                }))
-                        }),
-                )
-                .into_any_element(),
-        )
-    }
-
     /// An answered ask's read-only view: its title with its green mark, what it asked (details, a
     /// command), who sent it, its choices with the reader's pick marked, the words they typed, Show
     /// in chat and Reply.
@@ -559,7 +503,7 @@ impl NativeChatView {
                         cx,
                     )),
             )
-            .children(self.recent_from_line(row, p, cx))
+            .children(self.sender_line(row, p, cx))
             .on_mouse_down(gpui::MouseButton::Right, cx.listener(Self::panel_text_menu));
 
         let mut column = div()

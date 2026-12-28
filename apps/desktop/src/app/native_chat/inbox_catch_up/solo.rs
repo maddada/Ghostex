@@ -76,6 +76,7 @@ impl NativeChatView {
                 .flex_col()
                 .gap(px(8.0 * s))
                 .child(answers::approval_head(&ask["approval"], p).unwrap_or(parts.head))
+                .children(self.sender_line(&row, p, cx))
                 .children(parts.has_body.then_some(parts.column))
                 .children(self.catch_up_approval(&ask["approval"], p, cx))
                 // This chat's own approval: when the agent goes on without it, and Leave it.

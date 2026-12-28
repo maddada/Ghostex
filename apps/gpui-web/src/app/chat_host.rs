@@ -199,14 +199,21 @@ impl GhostexGpuiApp {
                         project_id,
                         session_id,
                     };
-                    // Opened for something that was asked in it.
-                    let at = message["at"].as_i64().or(message["params"]["at"].as_i64());
-                    if let Some(at) = at {
-                        self.show_moment_once_open(opened.clone(), at, cx);
-                    }
+                    // Opened for an Inbox item it sent: where that was, and the way back.
+                    let visit = if message["params"].is_object() {
+                        &message["params"]
+                    } else {
+                        message
+                    };
+                    let back = crate::app::native_chat::item_sender::WayBack::of(
+                        visit,
+                        Some(session.clone()),
+                    );
+                    self.show_moment_once_open(opened.clone(), visit["at"].as_i64(), back, cx);
                     self.web_open_session_in_work_area(opened, terminal, cx);
                 }
             }
+            Some("backToInboxItem") => self.back_to_inbox_item(message, cx),
             // Sign in again on the card of a coordinator's thread on another computer: this page
             // reaches only its own computer's Accounts, so it says where the sign-in is.
             Some("openAccountsSettings") => {

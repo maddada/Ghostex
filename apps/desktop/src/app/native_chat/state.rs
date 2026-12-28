@@ -583,6 +583,10 @@ pub(crate) struct NativeChatView {
     /// highlight on the question it landed on (open_questions.rs).
     pub(super) open_question_jump_revision: Option<u64>,
     pub(super) question_flash: Option<super::open_questions::QuestionFlash>,
+    /// The row a jump from the Inbox landed on, and when (`landed_row_mark`).
+    pub(super) landed_row: Option<(usize, web_time::Instant)>,
+    /// The Inbox item this chat was opened from (item_sender.rs).
+    pub(super) way_back: Option<super::item_sender::WayBack>,
     /// The form question (and answer) the question keys have in focus (question_steps.rs).
     pub(super) question_step: Option<super::question_steps::FormStep>,
     /// The form popup's scroll area, and whether a question key has moved the focus since the
@@ -1182,6 +1186,8 @@ impl NativeChatView {
             sent_history_card_menu_dismissed: None,
             open_question_jump_revision: None,
             question_flash: None,
+            landed_row: None,
+            way_back: None,
             question_step: None,
             modal_form_scroll: Default::default(),
             step_scroll_pending: Default::default(),

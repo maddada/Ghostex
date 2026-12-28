@@ -656,6 +656,15 @@ impl GhostexGpuiApp {
                     self.open_visual_page_outside(url, key, cx);
                     return;
                 }
+                VisualPageModalCommand::OpenSender {
+                    project_id,
+                    session_id,
+                    at,
+                    beside,
+                } => {
+                    self.open_page_sender(remote_project, (project_id, session_id), at, beside, cx);
+                    return;
+                }
                 _ => {}
             }
         }
@@ -705,6 +714,17 @@ impl GhostexGpuiApp {
             }
             VisualPageModalCommand::OpenInBrowser { url } => {
                 self.open_visual_page_outside(url, key, cx);
+                return;
+            }
+            // The page stays at hand as its pill while its sender's chat is read.
+            VisualPageModalCommand::OpenSender {
+                project_id,
+                session_id,
+                at,
+                beside,
+            } => {
+                self.hide_visual_page_modal(cx);
+                self.open_page_sender(remote_project, (project_id, session_id), at, beside, cx);
                 return;
             }
             // The exported page is saved where the reader picks; the page stays open.

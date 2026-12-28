@@ -40,6 +40,7 @@ pub mod inbox_hold;
 mod inbox_menu;
 pub mod inbox_pings;
 pub mod inbox_review;
+mod inbox_sender;
 pub mod inbox_snooze_all;
 pub mod inbox_statuses;
 pub mod inbox_undo;

@@ -462,7 +462,12 @@ impl NativeChatView {
             None => (0.0, None),
         };
         let seen = if buttons.is_some() { Value::Null } else { seen };
-        let title_room = whole - buttons_room;
+        let (sender_room, sender) = if at_rest {
+            (0.0, None)
+        } else {
+            self.status_row_sender(&key, row, whole - buttons_room, p, cx)
+        };
+        let title_room = whole - buttons_room - sender_room;
         // The whole title when it is cut, and always the thread that sent it.
         let title_tip = if !thread.is_empty() {
             Some(format!("{title} \u{b7} {thread}"))
@@ -595,6 +600,7 @@ impl NativeChatView {
                 line.child(div().flex_shrink_0().text_color(p.muted).child(word))
             })
             .child(label)
+            .children(sender)
             // They take the time's place, as the Seen check does.
             .when(buttons.is_none(), |line| line.child(end))
             .children(buttons)
@@ -606,6 +612,24 @@ impl NativeChatView {
                 }
             }))
             .into_any_element()
+    }
+
+    /// Who sent a finished item, a suggestion or a review, and the room it takes of `room`: by name
+    /// while the title keeps half of it, else the logo alone.
+    fn status_row_sender(
+        &self,
+        key: &str,
+        row: &Value,
+        room: f32,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> (f32, Option<AnyElement>) {
+        if !super::item_sender::has_sender(row) {
+            return (0.0, None);
+        }
+        let width = |named| super::item_sender::sender_width(row, named, p, cx) + DOCK_GAP;
+        let named = width(true) <= room / 2.0;
+        (width(named), self.row_sender(key, row, named, p, cx))
     }
 
     /// Opens a Review row the way its button or a press on it does, and tells the core it was
@@ -666,6 +690,12 @@ impl NativeChatView {
         // In a narrow chat the pill gives its room to the title; the item's card says the rest.
         let pill_shown = !at_rest && !pill.is_empty() && whole - pill_room >= LEAST_TITLE;
         let title_room = if pill_shown { whole - pill_room } else { whole };
+        let (sender_room, sender) = if at_rest {
+            (0.0, None)
+        } else {
+            self.status_row_sender(&key, row, title_room, p, cx)
+        };
+        let title_room = title_room - sender_room;
         let title_cut = dock_text_cut(&title, 14.0, medium, title_room, p, cx);
         let label = div()
             .id(gpui::SharedString::from(format!("dock-review-title:{key}")))
@@ -756,6 +786,7 @@ impl NativeChatView {
             .child(mark)
             .child(label)
             .children(why)
+            .children(sender)
             .when(!at_rest, |line| line.child(act).child(stamp))
             .when(at_rest, |line| {
                 line.child(

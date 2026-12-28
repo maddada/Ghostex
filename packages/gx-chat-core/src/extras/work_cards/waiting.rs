@@ -712,6 +712,8 @@ pub(super) fn thread_wait_dock_row(wait: &ThreadWait, turns: &[Turn], now_ms: i6
         "mention": mention_of(item),
         "reference": mention_of(item),
         "needs": true,
+        "asker": thread,
+        "askedAt": at,
     });
     if text(item, "kind") == "item" && !reference.is_empty() {
         row["itemRef"] = json!(reference);

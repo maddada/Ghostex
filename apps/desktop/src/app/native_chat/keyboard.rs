@@ -961,6 +961,7 @@ impl NativeChatView {
             "inboxSnooze",
             "inboxReply",
             "inboxOpenLink",
+            "inboxOpenChat",
             "inboxMarkRead",
         ] {
             if matches_configured_inbox_hotkey(action_id, &event.keystroke) {
@@ -1024,6 +1025,11 @@ impl NativeChatView {
             } else if row["open"].is_object() {
                 self.open_work_target(row["open"].clone(), window, cx);
             }
+            return true;
+        }
+        if action_id == "inboxOpenChat" {
+            let row = row.clone();
+            self.open_sender_chat(&row, false, window, cx);
             return true;
         }
         if action_id == "inboxMarkRead" {

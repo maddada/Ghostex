@@ -1144,6 +1144,10 @@ impl GhostexGpuiApp {
             self.select_session_chat_fork_branch(session_id, &message, cx);
             return;
         }
+        if action == "backToInboxItem" {
+            self.back_to_inbox_item(&message, cx);
+            return;
+        }
         // Sign in again on the card of a coordinator's thread on another computer than this one.
         if action == "openAccountsSettings" {
             let Some(session) = self.workspace_terminal_session_key(session_id) else {

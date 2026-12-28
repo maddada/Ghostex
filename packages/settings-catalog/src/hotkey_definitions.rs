@@ -147,6 +147,16 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         action: J::Obj(&[("id", J::Str("inboxOpenLink")), ("kind", J::Str("chatAction"))]),
     },
     HotkeyDefinition {
+        id: "inboxOpenChat",
+        title: "Inbox: Open the Chat",
+        description: "While the Session Inbox has keyboard focus, open the chat that sent the highlighted item, where it was sent.",
+        default_key: "c",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("inboxOpenChat")), ("kind", J::Str("chatAction"))]),
+    },
+    HotkeyDefinition {
         id: "inboxMarkRead",
         title: "Inbox: Mark Seen",
         description: "While the Session Inbox has keyboard focus, mark the highlighted item seen.",

@@ -356,6 +356,7 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
             context,
             string_param(action, "messageId"),
             action.param("timestamp").and_then(Value::as_i64),
+            action.param("mark") == Some(&Value::Bool(true)),
         ),
         ActionKind::SendKey => {
             crate::composer::send::send_key(

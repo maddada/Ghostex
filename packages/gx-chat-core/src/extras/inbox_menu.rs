@@ -31,6 +31,9 @@ pub(super) const FOR_AGENTS: &str = "forAgents";
 /// Dismisses a suggestion with the user's reason (`suggestion_reports::dismiss_why`).
 pub(super) const DISMISS_WHY: &str = "dismissWhy";
 
+/// Opens the chat that sent the row (`inbox_sender.rs`), the same words wherever it is offered.
+pub(crate) const OPEN_THREAD: &str = "Open the chat";
+
 fn entry(action: &str, label: &str) -> Value {
     json!({ "action": action, "label": label })
 }
@@ -59,6 +62,9 @@ fn rows_of(row: &Value) -> Vec<Value> {
     }
     if has("reply") {
         tell.push(entry("reply", "Reply\u{2026}"));
+    }
+    if has("openThread") {
+        tell.push(entry("openThread", OPEN_THREAD));
     }
     if has("askForChanges") && !review {
         tell.push(entry("askForChanges", "Ask for changes\u{2026}"));
@@ -124,6 +130,9 @@ fn recent_rows_of(row: &Value, answer: Vec<Value>, page: Vec<Value>) -> Vec<Valu
         }
         tell.push(reply);
     }
+    if has("openThread") {
+        tell.push(entry("openThread", OPEN_THREAD));
+    }
     if row["changeAnswer"].is_array() {
         tell.push(entry("changeAnswer", "Change my answer"));
     }
@@ -135,9 +144,6 @@ fn recent_rows_of(row: &Value, answer: Vec<Value>, page: Vec<Value>) -> Vec<Valu
         back.push(entry("askLater", "Ask again later"));
     }
     let mut elsewhere = Vec::new();
-    if has("openThread") {
-        elsewhere.push(entry("openThread", "Open chat"));
-    }
     if has("showInChat") {
         elsewhere.push(entry("showInChat", "Show in chat"));
     }

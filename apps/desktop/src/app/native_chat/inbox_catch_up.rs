@@ -319,6 +319,7 @@ impl NativeChatView {
             "catchUpDetails",
             "catchUpUndo",
             "inboxSnooze",
+            "inboxOpenChat",
             "catchUpAnswer1",
             "catchUpAnswer2",
             "catchUpAnswer3",
@@ -364,6 +365,11 @@ impl NativeChatView {
                     }
                     None => return true,
                 }
+            }
+            ("status" | "ask", Some("inboxOpenChat")) => {
+                let row = row.cloned().unwrap_or_default();
+                self.open_sender_chat(&row, false, window, cx);
+                return true;
             }
             ("status" | "ask", Some("catchUpReply")) => {
                 // A Live page under Finished has no row here: its reply is the card's own.
@@ -707,12 +713,10 @@ impl NativeChatView {
                 &row,
                 &from,
                 &age,
-                match notice {
-                    Some(notice) => (div().w_full().flex().flex_col().gap(px(12.0 * s)))
-                        .child(notice)
-                        .child(head),
-                    None => head,
-                },
+                (div().w_full().flex().flex_col().gap(px(8.0 * s)))
+                    .children(notice.map(|notice| div().pb(px(4.0 * s)).child(notice)))
+                    .child(head)
+                    .children(self.sender_line(&row, p, cx)),
                 parts.has_body.then_some(parts.column),
                 approval.into_iter().chain(why).collect(),
                 p,

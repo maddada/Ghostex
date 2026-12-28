@@ -126,8 +126,8 @@ pub(super) fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_h
     // The title and the text share the panel's full width.
     let body_col = unscaled_width - 2.0 * PANEL_PAD_X;
     let title_lines = wrapped_lines(&text(row, "title"), 7.8, body_col).max(1.0);
-    // An answered one names its sender under the title.
-    let from = if row["readOnly"].is_object() && row["sender"].is_object() {
+    // It names its sender under the title.
+    let from = if row["sender"].is_object() {
         PROSE_LINE_HEIGHT + 4.0
     } else {
         0.0
@@ -532,7 +532,11 @@ impl Render for DockAskPanel {
 impl NativeChatView {
     /// The row the panel shows, as the dock has it now, or `None` when it has left the dock.
     pub(super) fn dock_ask_row(&self) -> Option<Value> {
-        let key = self.board.dock_modal.as_deref()?;
+        self.dock_row_of(self.board.dock_modal.as_deref()?)
+    }
+
+    /// The Inbox's row `key`, whichever of its lists it stands in.
+    pub(super) fn dock_row_of(&self, key: &str) -> Option<Value> {
         // Snoozed and Recent drawer rows open it too (with legacy "done" fallback), and the
         // Statuses section's to-do style statuses (inbox_statuses.rs).
         let dock = &self.snapshot["workDock"];
@@ -974,14 +978,13 @@ impl NativeChatView {
                 });
             }
         }
-        // An answered one has Reply, Show in chat and its sender's chat on the card.
+        // An answered one has Reply and Show in chat on the card.
         if row["readOnly"].is_object() {
             if let Some(entries) = row["menu"].as_array_mut() {
                 entries.retain(|entry| {
                     entry["heading"] != true
                         && entry["action"] != "replyTo"
                         && entry["action"] != "showInChat"
-                        && entry["action"] != "openThread"
                 });
             }
         }
@@ -1245,6 +1248,14 @@ impl NativeChatView {
             buttons,
         } = self.dock_row_card_parts(&row, super::dock_row_card::RowCardLook::PANEL, p, cx);
         let band = self.panel_band(mark, age.to_string(), Some(more.into_any_element()), p, cx);
+        let sender = self.sender_line(&row, p, cx).map(|line| {
+            div()
+                .px(px(PANEL_PAD_X * s))
+                .pb(px(10.0 * s))
+                .text_size(px(PROSE_SIZE * 0.93 * s))
+                .line_height(px(PROSE_LINE_HEIGHT * s))
+                .child(line)
+        });
         let has_foot = !buttons.is_empty() || !lead.is_empty();
         // Seen, a divider and Reply, or a couple of answers: never wrapped.
         let few_buttons = buttons.len() <= 4;
@@ -1331,6 +1342,7 @@ impl NativeChatView {
                         .flex_col()
                         .child(band)
                         .child(head)
+                        .children(sender)
                         .child(measure(0, measured.clone())),
                 )
                 .when(has_body, |panel| {
