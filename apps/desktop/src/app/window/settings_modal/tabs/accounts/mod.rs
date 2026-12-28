@@ -42,6 +42,7 @@ pub(crate) mod token_paste;
 mod usage_flow;
 mod views;
 pub(crate) mod widgets;
+mod year_sign_in;
 
 use super::super::fields::{FieldStates, SettingsPage, SizedButtonSize, SizedButtonVariant};
 use super::super::fields::{settings_list_item, settings_section, settings_sized_button};
@@ -169,6 +170,8 @@ pub(crate) struct AccountsTab {
     pub(crate) computer_reads: HashMap<String, (computers::ComputerRead, std::time::Instant)>,
     /// The Claude accounts' long-lasting tokens (`long_token.rs`).
     long_tokens: long_token::LongTokens,
+    /// Sign in once a year (`year_sign_in.rs`).
+    pub(crate) year: year_sign_in::YearSignIn,
 }
 
 /// Where the page's machine pick stands.
@@ -201,6 +204,8 @@ pub(crate) enum Pane {
     SetUpHub,
     /// Set up a hub's first step: create a new hub or connect one you run (`hub_wizard.rs`).
     HubWizard,
+    /// Sign in once a year, and how it stands (`year_sign_in.rs`).
+    YearSignIn,
     /// A saved CLIProxyAPI hub (its id).
     Hub(String),
     /// One account a hub pools (its row id), read only.
@@ -307,6 +312,7 @@ impl AccountsTab {
             install_then_sign_in: HashSet::new(),
             computer_reads: HashMap::new(),
             long_tokens: Default::default(),
+            year: Default::default(),
         };
         // Opened on a machine (a remote session's Reconnect, or a pick made on another page): the
         // page starts there, so the pane and sign-in the opener asked for are kept.
@@ -797,7 +803,7 @@ impl AccountsTab {
             Pane::Rules(provider) | Pane::Add(provider) => providers.contains(provider),
             Pane::AddWizard | Pane::AddUsage(_) => true,
             Pane::AddHub => data.hubs().is_some(),
-            Pane::SetUpHub | Pane::HubWizard => true,
+            Pane::SetUpHub | Pane::HubWizard | Pane::YearSignIn => true,
             Pane::Hub(id) => data.hub(id).is_some(),
             Pane::HubAccount(id) => data.hub_account(id).is_some(),
         };

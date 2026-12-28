@@ -180,6 +180,35 @@ impl AccountsTab {
                 self.cliproxy_card_collapsed = false;
             }
             // Set up a hub's wizard: step 1 with each answer picked, then each step 2.
+            state if state.starts_with("accounts-year") => {
+                use super::year_sign_in::{Now, Offer, Step};
+                let year = &mut self.year;
+                year.offer = Offer::Offered;
+                let pane = match state {
+                    "accounts-year-offer" => None,
+                    "accounts-year-on" => {
+                        year.offer = Offer::On;
+                        None
+                    }
+                    "accounts-year-ends" => {
+                        year.offer = Offer::Ends;
+                        None
+                    }
+                    "accounts-year-choose" => Some((Step::Choose, Now::Browser, 0)),
+                    "accounts-year-approve" => Some((Step::Approve, Now::Browser, 0)),
+                    "accounts-year-checking" => Some((Step::Approve, Now::Checking, 1)),
+                    "accounts-year-wrong" => Some((Step::Approve, Now::WrongKnown, 0)),
+                    "accounts-year-wrong-unknown" => Some((Step::Approve, Now::WrongUnknown, 2)),
+                    "accounts-year-refused" => Some((Step::Approve, Now::Refused, 3)),
+                    "accounts-year-back" => Some((Step::GoBack, Now::Browser, 0)),
+                    "accounts-year-lost" => Some((Step::Lost, Now::Browser, 0)),
+                    _ => Some((Step::Done, Now::Browser, 4)),
+                };
+                if let Some((step, now, approved)) = pane {
+                    (year.step, year.now, year.approved) = (step, now, approved);
+                    self.pane = Some(Pane::YearSignIn);
+                }
+            }
             "accounts-hub-wizard" => self.pane = Some(Pane::HubWizard),
             "accounts-hub-wizard-have" => {
                 self.pane = Some(Pane::HubWizard);

@@ -388,6 +388,37 @@ fn accounts_rpc(state: &str, params: &Value) -> Answer {
             });
         }
     }
+    // Sign in once a year: normal sign-ins with their days, or a year's.
+    if state.starts_with("accounts-year")
+        && let Some(accounts) = data["accounts"].as_array_mut()
+    {
+        let year = matches!(state, "accounts-year-on" | "accounts-year-ends");
+        let days = match state {
+            "accounts-year-on" => [365, 365, 365, 365],
+            "accounts-year-ends" => [29, 29, 29, 29],
+            _ => [17, 9, 24, 0],
+        };
+        let claude = accounts
+            .iter_mut()
+            .filter(|a| a["provider"] == "claude" && a["status"] != "disabled");
+        for (account, days) in claude.zip(days) {
+            if days == 0 && !year {
+                continue;
+            }
+            if year && account["status"] != "ready" {
+                let at = chrono::Utc::now() + chrono::Duration::minutes(95);
+                account["status"] = json!("ready");
+                account["usageError"] = Value::Null;
+                account["usage"] = json!([
+                    { "id": "fiveHour", "label": "5h", "usedPercent": 23.0, "limitWindowSeconds": 18_000, "resetsAt": at.to_rfc3339() },
+                    { "id": "sevenDay", "label": "7d", "usedPercent": 31.0, "limitWindowSeconds": 604_800, "resetsAt": (at + chrono::Duration::days(3)).to_rfc3339() },
+                ]);
+            }
+            let at = chrono::Utc::now() + chrono::Duration::hours(days * 24 + 2);
+            account["signInEndsAt"] = json!(at.to_rfc3339());
+            account["signInEndsSoon"] = json!(false);
+        }
+    }
     if state == "accounts-empty" || state == "theme-no-codex" {
         data["accounts"] = json!([]);
     }

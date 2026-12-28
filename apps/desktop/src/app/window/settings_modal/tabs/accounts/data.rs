@@ -349,7 +349,10 @@ impl Account {
         let ends = chrono::DateTime::parse_from_rfc3339(self.raw["signInEndsAt"].as_str()?).ok()?;
         if !self.sign_in_ends_soon() {
             let day = ends.with_timezone(&chrono::Local);
-            return Some(format!("Sign-in ends {}", day.format("%-d %b")));
+            // A one-year sign-in ends on a day that would read as this week without its year.
+            let far = day.signed_duration_since(chrono::Local::now()).num_days() > 180;
+            let shown = day.format(if far { "%-d %b %Y" } else { "%-d %b" });
+            return Some(format!("Sign-in ends {shown}"));
         }
         Some(
             match (ends.with_timezone(&chrono::Utc) - chrono::Utc::now()).num_days() {

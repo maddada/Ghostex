@@ -326,6 +326,7 @@ impl AccountsTab {
                 self.render_hub_setup_pane(p, window, cx)
             }
             Pane::HubWizard => self.render_hub_wizard_pane(p, cx),
+            Pane::YearSignIn => self.render_year_pane(p, data, window, cx),
             Pane::Hub(id) => match data.hub(id) {
                 Some(hub) => self.render_hub_pane(p, &hub, window, cx),
                 None => div().into_any_element(),
@@ -427,10 +428,13 @@ impl AccountsTab {
                 continue;
             }
             any_saved = true;
-            let rows: Vec<AnyElement> = accounts
+            let mut rows: Vec<AnyElement> = accounts
                 .iter()
                 .map(|account| self.render_overview_row(p, account, hide, cx))
                 .collect();
+            if provider == "claude" {
+                rows.extend(self.render_year_row(p, &accounts, cx));
+            }
             let rules = settings_sized_button(
                 p,
                 SharedString::from(format!("accounts-{provider}-rules-open")),
