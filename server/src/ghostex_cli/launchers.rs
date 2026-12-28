@@ -1762,7 +1762,7 @@ mod tests {
 ///
 /// CDXC:Connectors 2026-12-28 WHY:
 /// Chats start `ghostex connectors mcp` and `ghostex tools mcp`, never `ghostex-mcp` itself. A chat's host and its agent's settings keep that command for as long as the chat is open, also across an update or Go back to a version that has no such file: an open Codex chat whose agent started again after Go back would have lost Ghostex's tools. Every version knows these two commands. Windows can't replace a running process, so its copies stay the whole program.
-pub(super) fn become_agent_tools(args: &[&std::ffi::OsStr]) {
+pub fn become_agent_tools(args: &[&std::ffi::OsStr]) {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
