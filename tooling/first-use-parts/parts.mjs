@@ -28,7 +28,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, posix, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { componentsGithubRepo } from '../release-gpui/components-repo.mjs';
@@ -149,7 +149,13 @@ function bundleInputs(entry) {
     for (const [, name] of readFileSync(join(root, path), 'utf8').matchAll(
       /(?:from|import)\s*\(?\s*['"]([^'"\n]+)['"]/g
     )) {
-      const local = name.startsWith('@/') ? name.slice(2) : name.startsWith('.') ? join(dirname(path), name) : null;
+      // With / on Windows too: its `join` writes \, and a file that is also imported as "@/…" counted
+      // twice there, so Windows named another version than Linux and macOS.
+      const local = name.startsWith('@/')
+        ? name.slice(2)
+        : name.startsWith('.')
+          ? posix.join(posix.dirname(path), name)
+          : null;
       if (local === null) {
         packages.add(
           name
