@@ -21,9 +21,9 @@ use super::pills_strip::STRIP_PAD_X;
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use super::{
     approval_text, cards, composer, coordinator_board, disclosure_motion, fonts, inbox_blocked,
-    inbox_pings, inbox_statuses, inter_agent_message, link_words, new_session_welcome, option_menu,
-    pills_strip, recent_panel, rich_markdown, row_click, run_command, state, sticky_section,
-    work_actions, work_cards, working_card,
+    inbox_hold, inbox_pings, inbox_statuses, inter_agent_message, link_words, new_session_welcome,
+    option_menu, pills_strip, recent_panel, rich_markdown, row_click, run_command, state,
+    sticky_section, work_actions, work_cards, working_card,
 };
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::prelude::FluentBuilder as _;
@@ -37,6 +37,7 @@ mod card_stack;
 mod command;
 mod computer_row;
 mod dock;
+mod dock_lists;
 mod header;
 mod look;
 mod recent;
@@ -46,6 +47,7 @@ mod sizes;
 mod words;
 
 pub(super) use dock::dock_limit;
+pub(super) use dock_lists::{CATCH_UP, DockLists, DockRows, KeptLists, StatusSection};
 pub(super) use header::*;
 pub(super) use look::*;
 pub(super) use recent::*;

@@ -570,14 +570,15 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let value = self.inbox_catch_up().clone();
+        let snapshot = self.snapshot.clone();
+        let value = &snapshot["workDock"]["catchUp"];
         if !value.is_object() {
             self.drop_catch_up_page(cx);
             return None;
         }
         let s = p.scale;
-        let phase = text(&value, "phase");
-        let page_url = Self::catch_up_page_url(&value);
+        let phase = text(value, "phase");
+        let page_url = Self::catch_up_page_url(value);
         if page_url.is_empty() {
             self.hide_catch_up_page(cx);
         }
@@ -591,7 +592,7 @@ impl NativeChatView {
         self.look_mut().low = low;
         if value["solo"] == true {
             return Some(self.notice_overlay(
-                &value,
+                value,
                 gpui::size(px(window_width), px(window_height)),
                 p,
                 cx,
@@ -630,7 +631,7 @@ impl NativeChatView {
                     .flex_shrink_0()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.foreground)
-                    .child(text(&value, "title")),
+                    .child(text(value, "title")),
             )
             .child(
                 div()
@@ -638,7 +639,7 @@ impl NativeChatView {
                     .min_w_0()
                     .truncate()
                     .text_color(p.card_muted)
-                    .child(text(&value, "counts")),
+                    .child(text(value, "counts")),
             )
             .children(
                 notice_in_header
@@ -734,8 +735,8 @@ impl NativeChatView {
             self.catch_up_deck_card(content, p, cx)
         } else {
             match phase.as_str() {
-                "status" => self.catch_up_status_card(&value, &page_url, show_list, p, cx),
-                "ask" => self.catch_up_page_ask(&value, &page_url, show_list, p, cx),
+                "status" => self.catch_up_status_card(value, &page_url, show_list, p, cx),
+                "ask" => self.catch_up_page_ask(value, &page_url, show_list, p, cx),
                 "pause" => {
                     let pause = self.catch_up_pause(&value["pause"], p);
                     self.catch_up_deck_card(pause, p, cx)
@@ -766,8 +767,8 @@ impl NativeChatView {
         // Many answers scroll in their own room, so the text above keeps most of the card.
         let most = px(300.0 * s).min(px(height) * low_room::ANSWERS_SHARE);
         let around = gpui::size(px(room), px(height));
-        let answers = self.catch_up_answers(answers::of(&value), around, most, p, cx);
-        let bar = self.catch_up_bar(&value, room, beside, p, cx);
+        let answers = self.catch_up_answers(answers::of(value), around, most, p, cx);
+        let bar = self.catch_up_bar(value, room, beside, p, cx);
         let card = div()
             .flex_1()
             .min_w_0()
@@ -796,7 +797,7 @@ impl NativeChatView {
                 .flex_shrink_0()
                 .h_full()
                 .ml(slid)
-                .child(self.catch_up_list(&value, in_list, !low, p, cx))
+                .child(self.catch_up_list(value, in_list, !low, p, cx))
         });
         let panel = self
             .catch_up_backed(

@@ -18,7 +18,7 @@ use gpui::{
 type Build = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
 
 /// How far past what is on screen rows are built, so Tab always finds the next one.
-const PAST: Pixels = px(72.0);
+pub(super) const PAST: Pixels = px(72.0);
 
 /// The scroll whose rows follow the keyboard, kept by the view that draws the list.
 #[derive(Clone, Default)]
