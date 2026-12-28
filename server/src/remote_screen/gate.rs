@@ -77,9 +77,14 @@ pub(crate) fn remote_screen_never_chosen(paths: &GxserverPaths) -> bool {
     let Ok(settings) = crate::shared_settings_file::read_shared_settings_checked(paths) else {
         return false;
     };
-    let chosen = settings
-        .as_ref()
-        .is_some_and(|settings| settings.get(REMOTE_SCREEN_SETTING).is_some());
+    // How often it was switched off is counted beside the settings, so that says it too.
+    let Ok(offs) = super::approvals::generation_checked(paths) else {
+        return false;
+    };
+    let chosen = offs > 0
+        || settings
+            .as_ref()
+            .is_some_and(|settings| settings.get(REMOTE_SCREEN_SETTING).is_some());
     if chosen {
         // Not written now: the next look tries again.
         let _ = std::fs::write(&mark, "");
@@ -436,6 +441,12 @@ mod tests {
         assert!(!remote_screen_never_chosen(&paths));
         std::fs::remove_file(chosen_mark(&paths)).unwrap();
         assert!(remote_screen_never_chosen(&paths));
+        // It was switched off once, which is counted in a file of its own.
+        let offs = settings_path.with_file_name("native-sidebar-settings.json.offs");
+        std::fs::write(&offs, r#"{"remoteScreenEnabled":1}"#).unwrap();
+        assert!(!remote_screen_never_chosen(&paths));
+        std::fs::remove_file(&offs).unwrap();
+        std::fs::remove_file(chosen_mark(&paths)).unwrap();
         std::fs::write(&settings_path, r#"{"remoteScreenEnabled":false}"#).unwrap();
         std::fs::set_permissions(&settings_path, std::fs::Permissions::from_mode(0o000)).unwrap();
         let unreadable = remote_screen_never_chosen(&paths);
