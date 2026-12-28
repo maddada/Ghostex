@@ -91,6 +91,11 @@ pub struct SidebarSpace {
     /// without the field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// Every project in it is muted (server/src/inbox_list/projects.rs); absent = not muted (and on
+    /// an older daemon, which drops the field). gxserver keeps a stored `true` when a client writes
+    /// the Space without the field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub muted: bool,
     /// The logo the user uploaded for this Space (`is_space_logo`), drawn in its tile in place of
     /// `icon`; absent = the icon (and on an older daemon or phone, which drop the field). gxserver
     /// keeps a stored logo when a client writes the Space without the field.

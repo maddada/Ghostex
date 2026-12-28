@@ -334,27 +334,32 @@ impl InboxPage {
     ) -> bool {
         view.broadcast = crate::app::screenshot_mode::screenshot_mode_on();
         let links = self.live_page_links(view.shown.clone(), cx);
-        let made = CefSurface::try_new(
-            "ghostex-gpui-inbox-page".to_string(),
-            parent,
-            view.load.clone(),
-            VISUAL_PAGE_CEF_PROFILE_ID.to_string(),
-            crate::app::helpers::pane_prepaint_background_color(),
-            false,
-            gpui::transparent_black(),
-            None,
-            false,
-            Some(links),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            cx,
-        );
+        // The keys stay with the run, or with the page before it that is being typed in: this one
+        // may be made ahead of its turn (CDXC:FocusRouting 2026-12-28 on
+        // `create_without_activating_window`).
+        let made = crate::cef::create_without_activating_window(|| {
+            CefSurface::try_new(
+                "ghostex-gpui-inbox-page".to_string(),
+                parent,
+                view.load.clone(),
+                VISUAL_PAGE_CEF_PROFILE_ID.to_string(),
+                crate::app::helpers::pane_prepaint_background_color(),
+                false,
+                gpui::transparent_black(),
+                None,
+                false,
+                Some(links),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                cx,
+            )
+        });
         match made {
             Ok(surface) => {
                 self.take_page_browser(view, surface, cx);

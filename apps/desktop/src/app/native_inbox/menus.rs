@@ -483,7 +483,7 @@ pub(super) fn project_menu(list: &InboxList, project: &InboxProject) -> Vec<Valu
     let mut rows: Vec<Value> = snooze.into_iter().chain(sweeps).collect();
     let mute = json!({
         "label": "Mute project",
-        "icon": "volume-off",
+        "icon": "bell-off",
         "command": {
             "type": "inboxMenu",
             "op": "mute",
@@ -783,11 +783,14 @@ impl GhostexGpuiApp {
                 };
                 self.gx_store_snooze_inbox(section, command, cx);
             }
-            "mute" => self.gx_store_choose_inbox_project(
-                machine,
-                json!({ "op": "mute", "projectId": project_id, "muted": true }),
-                cx,
-            ),
+            "mute" => {
+                let project_id = project_id.to_string();
+                let project = ghostex_gx_core::ProjectKey {
+                    machine,
+                    project_id,
+                };
+                self.gx_store_mute_project(project, true, cx)
+            }
             "project" => self.gx_store_choose_inbox_project(
                 machine,
                 json!({ "op": "projects", "leftOut": { project_id: command["leftOut"] } }),

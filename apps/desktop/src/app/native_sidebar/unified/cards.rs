@@ -91,7 +91,9 @@ pub(super) fn status_slot(
             }
         }
         (Some(UnifiedStatus::Approval), _) => Some(UnifiedStatus::Approval),
-        (_, Some(count)) if count > 0 && !card.row.is_worker() => Some(UnifiedStatus::Question),
+        (_, Some(count)) if count > 0 && !card.row.is_worker() && !card.row.muted => {
+            Some(UnifiedStatus::Question)
+        }
         (other, _) => other,
     }?;
     let scale = appearance.scale;

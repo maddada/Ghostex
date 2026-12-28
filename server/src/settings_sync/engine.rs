@@ -460,6 +460,7 @@ impl Engine<'_> {
             path.display()
         );
         write_local_spaces(self.state, self.db, &repaired.spaces, &repaired.collections)?;
+        crate::server::inbox_http::publish_mutes(self.state);
         let moved = self.describe_moves(spaces_moves(
             &read.spaces,
             &read.collections,
@@ -622,6 +623,8 @@ impl Engine<'_> {
                 self.store.spaces_backed_up = true;
             }
             write_local_spaces(self.state, self.db, &applied.spaces, &applied.collections)?;
+            // Another computer muted a Space, or moved a project into or out of a muted one.
+            crate::server::inbox_http::publish_mutes(self.state);
             // CDXC:SettingsSync 2026-11-08 WHY:
             // #488: a sync that moved 14 projects at once left no trace but the backup file. One sync step moving several projects now leaves a line in Settings > Sync saying which went where, and when.
             let moves = spaces_moves(

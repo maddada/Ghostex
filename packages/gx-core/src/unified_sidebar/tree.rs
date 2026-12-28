@@ -126,7 +126,7 @@ impl UnifiedCrew {
 /// A session that needs the user: approval, stuck, a question, waiting on them, or failed.
 /// A resolved thread (`done`) is finished and never lifts or marks its coordinator.
 pub(super) fn needs_you(row: &SessionRow) -> bool {
-    if row.thread_state.as_deref() == Some("done") {
+    if row.thread_state.as_deref() == Some("done") || row.muted {
         return false;
     }
     row.awaiting_approval
@@ -459,12 +459,15 @@ fn crew_team_status<'a>(
     crew_is_red: bool,
 ) -> FoldedStatus {
     let mut status = FoldedStatus::default();
+    if row.muted {
+        return status;
+    }
     let mut linked = false;
     let mut workers_need_you = false;
     let mut workers_working = false;
     for thread in below.filter(|thread| thread.thread_state.as_deref() != Some("done")) {
         if thread.is_worker() {
-            workers_need_you |= thread.needs_user_only;
+            workers_need_you |= thread.worker_needs_you();
             workers_working |= thread.worker_is_working();
         } else {
             status.add(thread);
@@ -489,6 +492,7 @@ fn approvals_below(row: &UnifiedRow) -> u16 {
         .map(|child| {
             let own = u16::from(
                 child.session.row.thread_state.as_deref() != Some("done")
+                    && !child.session.row.muted
                     && child.session.row.awaiting_approval,
             );
             own + approvals_below(child)

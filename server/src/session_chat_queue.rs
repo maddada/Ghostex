@@ -1822,7 +1822,9 @@ pub(crate) fn read_snapshot(
         )?;
         let mut queue = stored.prompts.clone();
         for prompt in &mut queue {
-            let wait = if prompt.paused && prompt.state != SESSION_CHAT_QUEUE_STATE_FAILED {
+            // A new chat's message that waits for its worktree is held too, but goes on by itself.
+            let paused_by_user = prompt.paused && !prompt.startup_send;
+            let wait = if paused_by_user && prompt.state != SESSION_CHAT_QUEUE_STATE_FAILED {
                 Some(QueueWait {
                     words: Some((
                         PAUSED_WAIT_REASON.to_string(),

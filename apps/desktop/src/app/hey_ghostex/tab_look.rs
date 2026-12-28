@@ -15,6 +15,7 @@ use image::RgbaImage;
 use super::card::app_icon;
 use super::floating::watch;
 use super::picture::INK;
+use super::tab::SYSTEM_BLURS;
 use crate::GhostexGpuiApp;
 use crate::app::ghostex_capture::glass::{SolidPalette, one_side_rounded};
 use crate::app::ghostex_capture::own_window;
@@ -105,9 +106,9 @@ impl Colors {
         let night: Hsla = rgb(0x111118).into();
         Self {
             light: false,
-            // On Linux nothing is blurred behind it at rest: a white page makes it as dark as it is open.
+            // Without the system's blur nothing is blurred behind it at rest: a white page makes it as dark as it is open.
             fill: night.opacity(match glass {
-                true if cfg!(target_os = "linux") => 0.88,
+                true if !SYSTEM_BLURS => 0.88,
                 true => 0.76,
                 false => 1.0,
             }),
@@ -151,7 +152,7 @@ impl TabView {
     }
 
     /// The system blurs behind the pill and nowhere else in its window (as the capture button's
-    /// `sync_glass`). Linux has the picture (`Tab::glass`).
+    /// `sync_glass`). Elsewhere it is a picture (`Tab::glass`).
     ///
     /// CDXC:HeyGhostex 2026-12-27 WHY: macOS shows a new blur region a frame or two before the pill drawn with it, a pale patch beside a pill that opens. So there the blur never gets bigger than the pill was two frames before.
     fn blur(&mut self, pill: Bounds<Pixels>, on_left: bool, window: &Window) {
@@ -168,10 +169,15 @@ impl TabView {
             }
             _ => pill,
         };
-        let glass = window_glass_active() && !cfg!(target_os = "linux");
+        let glass = window_glass_active() && SYSTEM_BLURS;
         // Windows cuts the window to it, so there it also says what takes clicks.
         if glass || cfg!(target_os = "windows") {
-            let region = one_side_rounded(pill, px(RADIUS), on_left);
+            let region = if SYSTEM_BLURS {
+                one_side_rounded(pill, px(RADIUS), on_left)
+            } else {
+                // The cut has hard edges: the pill draws its own round corners.
+                vec![(pill, px(0.0))]
+            };
             if region != self.blurred {
                 // Before the blur, so it never covers the whole window.
                 window.set_background_blur_region(region.clone());

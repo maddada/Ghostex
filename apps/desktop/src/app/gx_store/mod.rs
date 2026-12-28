@@ -146,6 +146,7 @@ mod sidebar_clock;
 mod sidebar_close_confirm;
 pub(crate) use sidebar_close_confirm::close_confirm_mode;
 mod manual_order_seed;
+mod mute;
 mod sidebar_close_project;
 mod sidebar_command_run;
 mod sidebar_drag;
