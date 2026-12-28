@@ -11668,7 +11668,7 @@
     {
       "key": "flowAskBeforeWindowClose",
       "title": "Ask before closing the window",
-      "subtitle": "When panes are open and you press the X in the window's corner, Ghostex asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.",
+      "subtitle": "With a pane in view, the X in the window's corner asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.",
       "tab": "flow",
       "tabTitle": "Flow",
       "section": "flow",

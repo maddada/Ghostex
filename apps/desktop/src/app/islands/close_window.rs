@@ -40,11 +40,12 @@ impl GhostexGpuiApp {
             return false;
         }
         let Some((panes, close)) = self.islands_stage_if_drawn().and_then(|stage| {
-            let lane = stage.read(cx).scene.lanes.current()?;
-            let pane = lane.focused()?;
+            let lanes = &stage.read(cx).scene.lanes;
+            let pane = lanes.current()?.focused()?;
             // What the pane's own X does.
             let close = Action::CloseTab(pane.id, pane.tab().id);
-            Some((lane.tiles().count(), close))
+            // Those of every project go with the window.
+            Some((lanes.all().flat_map(|lane| lane.tiles()).count(), close))
         }) else {
             return false;
         };

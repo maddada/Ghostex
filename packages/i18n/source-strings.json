@@ -9442,7 +9442,7 @@
  "When no other account can take its chats, they carry on with the token until you sign in again.",
  "When one runs out, work does not stop",
  "When one sync moves three or more projects between Spaces at once, or takes a project out of its Space or group. Ghostex keeps a copy of your Spaces from before sync first changed them in the backups folder of its state folder.",
- "When panes are open and you press the X in the window's corner, Ghostex asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.",
+ "With a pane in view, the X in the window's corner asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.",
  "When scrollbars show in the chat, Settings, the sidebar, Quick Access, the Beads view and terminals. System follows your computer: always when Windows' Always show scrollbars, macOS's Show scroll bars: Always or GNOME's overlay scrolling being off asks for it, and otherwise like While scrolling. Always keeps them on screen; While scrolling shows them while a list moves or the pointer is on them.",
  "When switching to a Space",
  "When the folder a chat works in moves off the branch the chat last ran on, show a card above the chat box saying so, with Switch back to check that branch out again. The branch chip in the chat box shows the folder's branch either way.",

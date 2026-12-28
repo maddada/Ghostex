@@ -335,14 +335,30 @@ fn add_stepped_card(
         card.bottom() - d,
     );
     let (step_x, step_y) = notch_step(card, notch, inset);
-    let outer = px(radius - inset);
-    path.move_to(point(step_x + outer, top));
-    path.line_to(point(right - outer, top));
-    path.arc_to(outer, true, point(right, top + outer));
+    let below = covers_top(notch, card);
+    let outer = match below {
+        true => px(radius - inset).min((right - left) * 0.5),
+        false => px(radius - inset),
+    };
+    if below {
+        path.move_to(point(left + outer, step_y));
+        path.line_to(point(right - outer, step_y));
+        path.arc_to(outer, true, point(right, step_y + outer));
+    } else {
+        path.move_to(point(step_x + outer, top));
+        path.line_to(point(right - outer, top));
+        path.arc_to(outer, true, point(right, top + outer));
+    }
     path.line_to(point(right, bottom - outer));
     path.arc_to(outer, true, point(right - outer, bottom));
     path.line_to(point(left + outer, bottom));
     path.arc_to(outer, true, point(left, bottom - outer));
+    if below {
+        path.line_to(point(left, step_y + outer));
+        path.arc_to(outer, true, point(left + outer, step_y));
+        path.path.close();
+        return;
+    }
     match path.shoulder(outer) {
         Some(shoulder) => {
             path.line_to(point(left, step_y + shoulder));
@@ -354,6 +370,13 @@ fn add_stepped_card(
     path.line_to(point(step_x, top + outer));
     path.arc_to(outer, true, point(step_x + outer, top));
     path.path.close();
+}
+
+/// Whether the buttons take the whole top of a card, which then starts below them: a pane at the
+/// strip's end that only peeks out under them has no room left for a step.
+fn covers_top(notch: WorkAreaCardNotch, card: Bounds<Pixels>) -> bool {
+    // The card's bounds may be rounded to whole pixels.
+    px(notch.width + 1.0) >= card.size.width
 }
 
 /// Where the step's corner is on the edge of a surface whose outer bounds are `surface`, `inset` in
@@ -414,6 +437,17 @@ fn add_island_notch_tab(
     let right = left + px(notch.width);
     let bottom = top + px(notch.height);
     let (outer, inner) = (px(radius), px(notch.radius()));
+    if covers_top(notch, island) {
+        let outer = outer.min((right - left) * 0.5);
+        path.move_to(point(left, top));
+        path.line_to(point(right, top));
+        path.line_to(point(right, bottom + outer));
+        path.arc_to(outer, false, point(right - outer, bottom));
+        path.line_to(point(left + outer, bottom));
+        path.arc_to(outer, false, point(left, bottom + outer));
+        path.path.close();
+        return;
+    }
     path.move_to(point(left, top));
     path.line_to(point(right + outer, top));
     path.arc_to(outer, false, point(right, top + outer));

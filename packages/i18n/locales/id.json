@@ -10187,6 +10187,6 @@
  "Maximize window": "Maksimalkan jendela",
  "Minimize window": "Minimalkan jendela",
  "Restore window": "Pulihkan jendela",
- "When panes are open and you press the X in the window's corner, Ghostex asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.": "Jika ada panel terbuka dan Anda menekan X di sudut jendela, Ghostex bertanya apakah yang dimaksud jendela atau hanya panelnya. Alt+F4 dan bilah tugas langsung menutup jendela.",
+ "With a pane in view, the X in the window's corner asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.": "Saat sebuah panel terlihat, X di sudut jendela menanyakan apakah yang dimaksud jendela atau hanya panelnya. Alt+F4 dan bilah tugas langsung menutup jendela.",
  "Your chats keep running, and the panes are back when you open Ghostex again.": "Chat Anda tetap berjalan, dan panel muncul lagi saat Anda membuka Ghostex kembali."
 }

@@ -491,8 +491,14 @@ impl IslandsStage {
         };
         let height = bottom - place.y;
         let under = width > 1.0 && height > 1.0;
-        let past = place.w > width + 2.0 * radius && place.h > height + 2.0 * radius;
-        (under && past).then_some((corner, WorkAreaCardNotch { width, height }))
+        let past = place.w > width + 2.0 * radius;
+        // One with no room beside the buttons Ghostex draws starts below them.
+        let width = match corner {
+            StepCorner::Right if !past => place.w,
+            _ => width,
+        };
+        let room = (past || corner == StepCorner::Right) && place.h > height + 2.0 * radius;
+        (under && room).then_some((corner, WorkAreaCardNotch { width, height }))
     }
 
     /// Where the window's own buttons start in the stage.

@@ -10189,6 +10189,6 @@
  "Maximize window": "Maximizar ventana",
  "Minimize window": "Minimizar ventana",
  "Restore window": "Restaurar ventana",
- "When panes are open and you press the X in the window's corner, Ghostex asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.": "Si hay paneles abiertos y pulsas la X de la esquina de la ventana, Ghostex pregunta si quieres cerrar la ventana o solo el panel. Alt+F4 y la barra de tareas cierran la ventana al instante.",
+ "With a pane in view, the X in the window's corner asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.": "Con un panel a la vista, la X de la esquina de la ventana pregunta si quieres cerrar la ventana o solo el panel. Alt+F4 y la barra de tareas cierran la ventana al instante.",
  "Your chats keep running, and the panes are back when you open Ghostex again.": "Tus chats siguen funcionando y los paneles vuelven cuando abras Ghostex de nuevo."
 }

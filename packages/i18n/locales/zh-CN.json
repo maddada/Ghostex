@@ -10194,6 +10194,6 @@
  "Maximize window": "最大化窗口",
  "Minimize window": "最小化窗口",
  "Restore window": "还原窗口",
- "When panes are open and you press the X in the window's corner, Ghostex asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.": "打开了窗格时按窗口角上的 X，Ghostex 会问你要关闭窗口还是只关闭窗格。Alt+F4 和任务栏会立即关闭窗口。",
+ "With a pane in view, the X in the window's corner asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.": "有窗格显示时，窗口角上的 X 会询问你要关闭窗口还是只关闭窗格。Alt+F4 和任务栏会立即关闭窗口。",
  "Your chats keep running, and the panes are back when you open Ghostex again.": "你的聊天会继续运行，下次打开 Ghostex 时窗格也会恢复。"
 }

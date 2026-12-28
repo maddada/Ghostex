@@ -10192,6 +10192,6 @@
  "Maximize window": "ウィンドウを最大化",
  "Minimize window": "ウィンドウを最小化",
  "Restore window": "ウィンドウを元に戻す",
- "When panes are open and you press the X in the window's corner, Ghostex asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.": "ペインが開いているときにウィンドウの角の X を押すと、ウィンドウとペインのどちらを閉じるのか Ghostex が確認します。Alt+F4 とタスクバーはウィンドウをすぐに閉じます。",
+ "With a pane in view, the X in the window's corner asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.": "ペインが表示されているときは、ウィンドウの角の X を押すと、ウィンドウとペインのどちらを閉じるのか確認します。Alt+F4 とタスクバーはウィンドウをすぐに閉じます。",
  "Your chats keep running, and the panes are back when you open Ghostex again.": "チャットは動き続け、次に Ghostex を開くとペインも元に戻ります。"
 }

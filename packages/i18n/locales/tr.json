@@ -10189,6 +10189,6 @@
  "Maximize window": "Pencereyi büyüt",
  "Minimize window": "Pencereyi küçült",
  "Restore window": "Pencereyi geri yükle",
- "When panes are open and you press the X in the window's corner, Ghostex asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.": "Paneller açıkken pencerenin köşesindeki X'e basarsanız Ghostex pencereyi mi yoksa yalnızca paneli mi kapatmak istediğinizi sorar. Alt+F4 ve görev çubuğu pencereyi hemen kapatır.",
+ "With a pane in view, the X in the window's corner asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.": "Bir panel görünürken pencerenin köşesindeki X, pencereyi mi yoksa yalnızca paneli mi kapatmak istediğinizi sorar. Alt+F4 ve görev çubuğu pencereyi hemen kapatır.",
  "Your chats keep running, and the panes are back when you open Ghostex again.": "Sohbetleriniz çalışmaya devam eder ve Ghostex'i yeniden açtığınızda paneller geri gelir."
 }
