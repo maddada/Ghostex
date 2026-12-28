@@ -2,7 +2,7 @@
 //! or a row of New pane's menu in Ghostex Flow (islands/new_pane_menu.rs).
 //!
 //! CDXC:Workarea 2026-12-28 DECISION:
-//! User, of the menu of New pane and of `Open a view`: "have x button i need to click twice to disable a view / and at the bottom we need to show item called "Views" like we do in rail we show "Extensions" there". The x moves the view's own switch, the one in Settings > Extensions > Views, so the view goes from every project on this computer, in Ghostex Flow and in Classic, and nothing is deleted. A pane that has it open keeps it until it is closed. Chat has no switch.
+//! User, of the menu of New pane and of `Open a view`: "have x button i need to click twice to disable a view / and at the bottom we need to show item called "Views" like we do in rail we show "Extensions" there". The x moves the view's own switch, the one in Settings > Extensions > Views, so the view goes from every project on this computer, in Ghostex Flow and in Classic, and nothing is deleted. A pane that has it open keeps it until it is closed, also after a restart (`in_own_pane` in view_visibility.rs). Of an extension with a server of its own only the page stays: turning it off ends the server, and Undo loads the page again. Chat has no switch.
 
 use gpui::Context;
 use serde_json::Value;

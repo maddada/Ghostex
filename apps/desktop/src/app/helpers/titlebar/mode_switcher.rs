@@ -22,6 +22,7 @@ pub(crate) fn titlebar_mode_switcher_items(
     availability.titlebar_mode_switcher_items()
 }
 
+#[derive(Clone)]
 pub(crate) struct GpuiExtensionViewPresentation {
     pub(crate) title: String,
     pub(crate) server_is_static: bool,
@@ -142,19 +143,44 @@ pub(crate) fn gpui_extension_view_presentation(
     id: ExtensionId,
 ) -> Option<GpuiExtensionViewPresentation> {
     if let Some(view) = gpui_custom_view(id) {
-        if !view.enabled {
-            return None;
-        }
         return Some(GpuiExtensionViewPresentation {
             title: view.title,
             server_is_static: false,
         });
     }
-    let payload_dir = shared_settings::ghostex_storage_paths()
+    // The pinned views of Ghostex Flow ask at every redraw of the strip, so the manifest is read
+    // again only once it is another file.
+    type Stamp = (
+        u64,
+        Option<std::time::SystemTime>,
+        Option<std::time::SystemTime>,
+    );
+    type Read = (Stamp, Option<GpuiExtensionViewPresentation>);
+    thread_local! {
+        static READ: std::cell::RefCell<std::collections::HashMap<ExtensionId, Read>> =
+            std::cell::RefCell::default();
+    }
+    let manifest = shared_settings::ghostex_storage_paths()
         .extensions_dir()
         .join("installed")
-        .join(id.as_str());
-    let manifest_text = std::fs::read_to_string(payload_dir.join("ghostex-extension.json")).ok()?;
+        .join(id.as_str())
+        .join("ghostex-extension.json");
+    let file = std::fs::metadata(&manifest).ok()?;
+    let stamp: Stamp = (file.len(), file.modified().ok(), file.created().ok());
+    let known = READ.with_borrow(|read| read.get(&id).filter(|(of, _)| *of == stamp).cloned());
+    if let Some((_, presentation)) = known {
+        return presentation;
+    }
+    let presentation = read_extension_view_presentation(id, &manifest);
+    READ.with_borrow_mut(|read| read.insert(id, (stamp, presentation.clone())));
+    presentation
+}
+
+fn read_extension_view_presentation(
+    id: ExtensionId,
+    manifest: &std::path::Path,
+) -> Option<GpuiExtensionViewPresentation> {
+    let manifest_text = std::fs::read_to_string(manifest).ok()?;
     let manifest = serde_json::from_str::<serde_json::Value>(&manifest_text)
         .ok()?
         .as_object()?

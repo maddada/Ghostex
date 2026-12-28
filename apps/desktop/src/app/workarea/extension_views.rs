@@ -102,6 +102,19 @@ impl GhostexGpuiApp {
             })
     }
 
+    /// The address of the page a pane of Ghostex Flow still shows of an extension that is off now.
+    /// Turning it off stopped its server, so the page can't be loaded again.
+    pub(crate) fn page_of_extension_turned_off(
+        &self,
+        id: ExtensionId,
+    ) -> Option<&ProjectWorkareaRealRuntimeUrl> {
+        let slot = ProjectWorkareaCefSurfaceSlotKey::Extension(id);
+        let page = self.project_workarea_runtime_cef_surfaces.get(&slot)?;
+        let installed = self.extensions_snapshot.installed.get(id.as_str())?;
+        let off = self.in_own_pane(TitlebarMode::Extension(id)) && !installed.enabled;
+        off.then_some(&page.runtime_url)
+    }
+
     pub(crate) fn extension_view_runtime_url(
         &self,
         id: ExtensionId,
@@ -111,13 +124,16 @@ impl GhostexGpuiApp {
             return self.canvas_page_url();
         }
         if let Some(custom_view) = gpui_custom_view(id) {
-            if !custom_view.enabled {
+            if !custom_view.enabled && !self.in_own_pane(TitlebarMode::Extension(id)) {
                 return None;
             }
             if custom_view.definition.get("source").is_some() {
                 return self.custom_project_view_url(id);
             }
             return ProjectWorkareaRealRuntimeUrl::from_authorized_runtime_url(custom_view.url);
+        }
+        if let Some(url) = self.page_of_extension_turned_off(id) {
+            return Some(url.clone());
         }
         let extension = self.installed_extension_view(id)?;
         let presentation = gpui_extension_view_presentation(id)?;
@@ -174,6 +190,18 @@ impl GhostexGpuiApp {
             title,
             message,
             actions: Vec::new(),
+        }
+    }
+
+    /// A pane of Ghostex Flow shows this extension, and its server was not asked for yet. One that
+    /// could not start is left alone, for this is asked again and again.
+    pub(crate) fn start_extension_of_pane(
+        &mut self,
+        id: ExtensionId,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if gpui_custom_view(id).is_none() && extension_view_runtime_state(id).is_none() {
+            self.ensure_extension_view_runtime_for_current_context(id, cx);
         }
     }
 
