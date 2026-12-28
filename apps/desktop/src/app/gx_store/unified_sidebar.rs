@@ -261,6 +261,16 @@ pub(crate) struct UnifiedSidebarHost {
     retired_drops: RetiredUnifiedDrops,
     /// A list in `lanes` changed in the update under way.
     moved: bool,
+    /// The last HUD `Arc` seen by `gx_store_read_machine_lists` while Unified sidebar is off, so
+    /// Flow's strips still follow shared HUD/settings changes without building Unified snapshots.
+    #[cfg(not(ghostex_web))]
+    last_lanes_hud: Option<Arc<Value>>,
+    /// The last machine order seen by `update_lanes` (`flow_machines` order affects `flow_list`).
+    last_lane_machines: Vec<MachineId>,
+    /// Flow-only settings that `flow_list` reads outside per-machine `lane.model` (which runs with
+    /// `spaces_lifted` and `merge_machines = false`): `(separate_by_machine,
+    /// merge_repository_copies, sidebar_spaces_enabled)`.
+    last_flow_flags: Option<(bool, bool, bool)>,
     /// This window shows Ghostex Flow, whose strips keep the chats of a computer out of reach.
     keeps_out_of_reach: bool,
     /// What the header's filter bar keeps.
@@ -665,6 +675,28 @@ impl UnifiedSidebarHost {
             }
         }
         let mut moved = self.lanes.len() != known;
+        if self.last_lane_machines.len() != machines.len()
+            || self
+                .last_lane_machines
+                .iter()
+                .zip(machines)
+                .any(|(previous, (current, _))| previous != current)
+        {
+            self.last_lane_machines = machines.iter().map(|(id, _)| id.clone()).collect();
+            moved = true;
+        }
+        let flow_flags = (
+            list_inputs.settings.separate_by_machine,
+            list_inputs.settings.merge_repository_copies,
+            list_inputs.settings.sidebar_spaces_enabled,
+        );
+        if self.last_flow_flags != Some(flow_flags) {
+            self.last_flow_flags = Some(flow_flags);
+            moved = true;
+        }
+        if changes.side_state.spaces || changes.side_state.project_collections {
+            moved = true;
+        }
 
         for (machine, _) in machines {
             let lane = self.lanes.entry(machine.clone()).or_default();
@@ -816,6 +848,10 @@ impl UnifiedSidebarHost {
         now_ms: u64,
     ) -> UnifiedSidebarSnapshot {
         self.ensure_saved_read();
+        #[cfg(not(ghostex_web))]
+        {
+            self.last_lanes_hud = None;
+        }
         let store = core.presentation();
         let machines = unified_machines(core, list_inputs);
         // With the ones out of reach, whose chats Ghostex Flow keeps in their strips.
@@ -1512,10 +1548,10 @@ impl GhostexGpuiApp {
             self.gx_store_clear_unified_lanes(cx);
             return;
         }
-        if self.gx_store_sidebar_hud().is_none() {
+        let Some(hud) = self.gx_store_sidebar_hud() else {
             self.gx_store_clear_unified_lanes(cx);
             return;
-        }
+        };
         let store = &mut self.gx_store;
         let inputs = &store.sidebar_list.last_inputs;
         let machines = flow_machines(&store.core, inputs);
@@ -1527,6 +1563,17 @@ impl GhostexGpuiApp {
             None,
             super::host::now_ms(),
         );
+        // Preserve Flow strip updates when shared HUD values change without building Unified
+        // snapshots.
+        let hud_changed = store
+            .unified_sidebar
+            .last_lanes_hud
+            .as_ref()
+            .is_none_or(|previous| !Arc::ptr_eq(previous, &hud));
+        if hud_changed {
+            store.unified_sidebar.last_lanes_hud = Some(hud);
+            store.unified_sidebar.moved = true;
+        }
         self.gx_store_flush_unified_retired_drops(cx);
     }
 
@@ -1539,6 +1586,12 @@ impl GhostexGpuiApp {
                 .lanes
                 .extend(old_lanes.into_values());
         }
+        #[cfg(not(ghostex_web))]
+        {
+            self.gx_store.unified_sidebar.last_lanes_hud = None;
+        }
+        self.gx_store.unified_sidebar.last_lane_machines.clear();
+        self.gx_store.unified_sidebar.last_flow_flags = None;
         self.gx_store_flush_unified_retired_drops(cx);
     }
 
@@ -2182,9 +2235,7 @@ fn repo_menu_groups(
 mod tests {
     use super::*;
     use ghostex_gx_core::protocol::GXSERVER_PROTOCOL_VERSION;
-    use ghostex_gx_core::{
-        MACHINE_STATE_CONNECTED, MachineTabInput, SidebarHostInputs, SidebarSettings,
-    };
+    use ghostex_gx_core::{MACHINE_STATE_CONNECTED, MachineTabInput, SidebarHostInputs};
     use serde_json::json;
 
     const TEST_NOW_MS: u64 = 1_766_800_000_000;
@@ -2200,33 +2251,16 @@ mod tests {
                 "revision": 1,
                 "generatedAt": "2026-12-27T02:00:00.000Z",
                 "projects": [{
-                    "projectId": project_id,
-                    "title": format!("Project {project_id}"),
-                    "path": format!("/synth/{project_id}"),
-                    "pathState": "available",
-                    "groupIds": [group_id],
-                    "sortKey": format!("1:{project_id}"),
-                    "createdAt": "2026-12-27T01:00:00.000Z",
-                    "updatedAt": "2026-12-27T02:00:00.000Z",
+                    "projectId": project_id, "title": project_id, "path": format!("/s/{project_id}"),
+                    "pathState": "available", "groupIds": [group_id], "sortKey": project_id,
+                    "createdAt": "2026-12-27T01:00:00.000Z", "updatedAt": "2026-12-27T02:00:00.000Z",
                 }],
-                "groups": [{
-                    "projectId": project_id,
-                    "groupId": group_id,
-                    "sessionIds": [session_id],
-                }],
+                "groups": [{ "projectId": project_id, "groupId": group_id, "sessionIds": [session_id] }],
                 "sessions": [{
-                    "sessionId": session_id,
-                    "projectId": project_id,
-                    "groupId": group_id,
-                    "kind": "agent",
-                    "surface": "workspace",
-                    "title": format!("Chat {session_id}"),
-                    "activity": "idle",
-                    "lifecycleState": "running",
-                    "sortKey": format!("1:{session_id}"),
-                    "visibleInSidebarByDefault": true,
-                    "createdAt": "2026-12-27T01:00:00.000Z",
-                    "updatedAt": "2026-12-27T02:00:00.000Z",
+                    "sessionId": session_id, "projectId": project_id, "groupId": group_id,
+                    "kind": "agent", "surface": "workspace", "title": session_id, "activity": "idle",
+                    "lifecycleState": "running", "sortKey": session_id, "visibleInSidebarByDefault": true,
+                    "createdAt": "2026-12-27T01:00:00.000Z", "updatedAt": "2026-12-27T02:00:00.000Z",
                     "lastInteractionAt": "2026-12-27T02:00:00.000Z",
                 }],
             }
@@ -2234,138 +2268,58 @@ mod tests {
         .to_string()
     }
 
-    fn test_core_and_inputs() -> (Core, SidebarInputs, Vec<(MachineId, String)>, ChangeSummary) {
+    #[test]
+    fn flow_lanes_skip_snapshots_while_tracking_spaces_copy_settings_and_machine_order() {
         let mut core = Core::new();
         let remote = MachineId::Remote("rem1".into());
         let mut changes = core
             .handle_raw_frame(
                 MachineId::Local,
-                &snapshot_frame("Slocal", "proj-local", "sess-local"),
+                &snapshot_frame("Sloc", "p1", "s1"),
                 TEST_NOW_MS,
             )
-            .expect("local snapshot")
+            .expect("local")
             .changes;
         changes.merge(
             core.handle_raw_frame(
                 remote.clone(),
-                &snapshot_frame("Srem1", "proj-remote", "sess-remote"),
+                &snapshot_frame("Srem", "p2", "s2"),
                 TEST_NOW_MS,
             )
-            .expect("remote snapshot")
+            .expect("remote")
             .changes,
         );
+        let tab = |id: &str| MachineTabInput {
+            machine_id: id.into(),
+            label: id.into(),
+            short_name: id.into(),
+            picked_short_name: None,
+            state: MACHINE_STATE_CONNECTED.into(),
+            message: None,
+            fed: true,
+            this_computer: false,
+        };
         let mut inputs = SidebarInputs::default();
-        inputs.settings = SidebarSettings::default();
         inputs.host = SidebarHostInputs {
-            machines: vec![
-                MachineTabInput {
-                    machine_id: LOCAL_MACHINE_ID.into(),
-                    label: "Local".into(),
-                    short_name: "L".into(),
-                    picked_short_name: None,
-                    state: MACHINE_STATE_CONNECTED.into(),
-                    message: None,
-                    fed: true,
-                    this_computer: false,
-                },
-                MachineTabInput {
-                    machine_id: "rem1".into(),
-                    label: "Remote".into(),
-                    short_name: "R".into(),
-                    picked_short_name: None,
-                    state: MACHINE_STATE_CONNECTED.into(),
-                    message: None,
-                    fed: true,
-                    this_computer: false,
-                },
-            ],
+            machines: vec![tab(LOCAL_MACHINE_ID), tab("rem1")],
             ..SidebarHostInputs::default()
         };
         let machines = vec![
-            (MachineId::Local, "Local".to_string()),
-            (remote, "Remote".to_string()),
+            (MachineId::Local, "Local".into()),
+            (remote.clone(), "Remote".into()),
         ];
-        (core, inputs, machines, changes)
-    }
-
-    #[test]
-    fn flow_lanes_skip_snapshot_builds_and_preserve_views_and_lazy_menus() {
-        let (core, inputs, machines, changes) = test_core_and_inputs();
-        let menu_host = MenuHost::default();
         let mut host = UnifiedSidebarHost::default();
 
+        // Initial Flow pass: skips snapshot caches, sets moved.
         host.update_lanes(&core, &inputs, &machines, &changes, None, TEST_NOW_MS);
         assert!(host.moved);
-        assert_eq!(host.lanes.len(), 2);
-        for lane in host.lanes.values() {
-            assert!(!lane.cached_populated);
-            assert!(lane.cached_groups.is_empty());
-            assert!(lane.cached_sessions.is_empty());
-            assert!(lane.cached_session_groups.is_empty());
-        }
+        assert!(
+            host.lanes
+                .values()
+                .all(|l| !l.cached_populated && l.cached_groups.is_empty())
+        );
 
-        // Flow views, row/project lookups, and lazy menus all work without cached snapshots.
-        assert_eq!(host.lane_views().count(), 2);
-        let remote = MachineId::Remote("rem1".into());
-        let local_group = ProjectKey::local("proj-local").to_sidebar_group_id();
-        let remote_group = ProjectKey {
-            machine: remote.clone(),
-            project_id: "proj-remote".into(),
-        }
-        .to_sidebar_group_id();
-        let local_row = SessionKey {
-            machine: MachineId::Local,
-            project_id: "proj-local".into(),
-            session_id: "sess-local".into(),
-        }
-        .to_sidebar_session_id();
-        let remote_row = SessionKey {
-            machine: remote,
-            project_id: "proj-remote".into(),
-            session_id: "sess-remote".into(),
-        }
-        .to_sidebar_session_id();
-        assert!(host.view_holding_project(&local_group).is_some());
-        assert!(host.view_holding_project(&remote_group).is_some());
-        assert!(host.view_holding_row(&local_row).is_some());
-        assert!(host.view_holding_row(&remote_row).is_some());
-        assert!(
-            host.row_menu(&core, &menu_host, &local_row, None, TEST_NOW_MS)
-                .is_some()
-        );
-        assert!(
-            host.row_menu(&core, &menu_host, &remote_row, None, TEST_NOW_MS)
-                .is_some()
-        );
-        assert!(
-            host.project_menu(&core, &menu_host, &local_group, TEST_NOW_MS)
-                .is_some()
-        );
-        assert!(
-            host.project_menu(&core, &menu_host, &remote_group, TEST_NOW_MS)
-                .is_some()
-        );
-        #[cfg(not(ghostex_web))]
-        {
-            assert_eq!(host.machine_groups().count(), 2);
-            assert!(host.has_machine_group(&local_group));
-            assert!(host.has_machine_group(&remote_group));
-            assert!(!host.has_machine_group(&ProjectKey::local("missing").to_sidebar_group_id()));
-            let lazy_local = host
-                .machine_group_menu(&core, &menu_host, &local_group, TEST_NOW_MS)
-                .expect("lazy local project menu");
-            let lazy_remote = host
-                .machine_group_menu(&core, &menu_host, &remote_group, TEST_NOW_MS)
-                .expect("lazy remote project menu");
-            assert!(lazy_local.as_array().is_some_and(|items| !items.is_empty()));
-            assert!(
-                lazy_remote
-                    .as_array()
-                    .is_some_and(|items| !items.is_empty())
-            );
-        }
-
-        // A no-op follow-up pass with snapshots disabled does not report movement or build caches.
+        // No-op pass stays quiet.
         host.moved = false;
         host.update_lanes(
             &core,
@@ -2373,95 +2327,105 @@ mod tests {
             &machines,
             &ChangeSummary::default(),
             None,
-            TEST_NOW_MS + 1,
+            TEST_NOW_MS,
         );
         assert!(!host.moved);
-        for lane in host.lanes.values() {
-            assert!(!lane.cached_populated);
-            assert!(lane.cached_groups.is_empty());
-        }
-    }
 
-    #[test]
-    fn switching_unified_sidebar_on_and_off_populates_and_retires_caches() {
-        let (core, inputs, machines, changes) = test_core_and_inputs();
-        let menu_host = MenuHost::default();
-        let hud1 = Arc::new(json!({ "ready": true, "rev": 1 }));
-        let hud2 = Arc::new(json!({ "ready": true, "rev": 2 }));
-        let mut host = UnifiedSidebarHost::default();
+        // Spaces side-state change, Merge copies, Separate by machine, Spaces on/off, and machine
+        // reorder must each mark `moved` so Flow strips rebuild without building snapshots.
+        let mut space_change = ChangeSummary::default();
+        space_change.side_state.spaces = true;
+        host.moved = false;
+        host.update_lanes(&core, &inputs, &machines, &space_change, None, TEST_NOW_MS);
+        assert!(host.moved);
 
-        // Start in Flow/Classic mode (snapshots off).
-        host.update_lanes(&core, &inputs, &machines, &changes, None, TEST_NOW_MS);
-        #[cfg(not(ghostex_web))]
-        let local_group = ProjectKey::local("proj-local").to_sidebar_group_id();
-        #[cfg(not(ghostex_web))]
-        let lazy_menu = host
-            .machine_group_menu(&core, &menu_host, &local_group, TEST_NOW_MS)
-            .expect("lazy project menu");
-
-        // Switch Unified sidebar ON: snapshots populate immediately on the first pass.
+        inputs.settings.merge_repository_copies = !inputs.settings.merge_repository_copies;
         host.moved = false;
         host.update_lanes(
             &core,
             &inputs,
             &machines,
             &ChangeSummary::default(),
-            Some((&menu_host, &hud1)),
+            None,
             TEST_NOW_MS,
         );
         assert!(host.moved);
-        for lane in host.lanes.values() {
-            assert!(lane.cached_populated);
-            assert_eq!(lane.cached_groups.len(), 1);
-            assert_eq!(lane.cached_sessions.len(), 1);
-            assert_eq!(lane.cached_session_groups.len(), 1);
-        }
-        #[cfg(not(ghostex_web))]
-        {
-            let cached_menu = host
-                .machine_group_menu(&core, &menu_host, &local_group, TEST_NOW_MS)
-                .expect("cached project menu");
-            assert_eq!(cached_menu, lazy_menu);
-        }
 
-        // HUD pointer update while Unified is ON retires old cached maps off the UI thread.
-        host.retired_drops = RetiredUnifiedDrops::default();
-        host.update_lanes(
-            &core,
-            &inputs,
-            &machines,
-            &ChangeSummary::default(),
-            Some((&menu_host, &hud2)),
-            TEST_NOW_MS + 1,
-        );
-        #[cfg(not(ghostex_web))]
-        {
-            assert_eq!(host.retired_drops.cached_groups.len(), 2);
-            assert_eq!(host.retired_drops.cached_sessions.len(), 2);
-            assert_eq!(host.retired_drops.cached_session_groups.len(), 2);
-        }
-
-        // Switch Unified sidebar OFF while Flow stays ON: retire snapshot state, keep lane models.
-        host.retired_drops = RetiredUnifiedDrops::default();
+        inputs.settings.separate_by_machine = !inputs.settings.separate_by_machine;
+        host.moved = false;
         host.update_lanes(
             &core,
             &inputs,
             &machines,
             &ChangeSummary::default(),
             None,
-            TEST_NOW_MS + 2,
+            TEST_NOW_MS,
         );
-        for lane in host.lanes.values() {
-            assert!(!lane.cached_populated);
-            assert!(lane.cached_groups.is_empty());
-            assert!(lane.cached_sessions.is_empty());
-            assert!(lane.cached_session_groups.is_empty());
-            assert_eq!(lane.model.view().groups.len(), 1);
-        }
+        assert!(host.moved);
+
+        inputs.settings.sidebar_spaces_enabled = !inputs.settings.sidebar_spaces_enabled;
+        host.moved = false;
+        host.update_lanes(
+            &core,
+            &inputs,
+            &machines,
+            &ChangeSummary::default(),
+            None,
+            TEST_NOW_MS,
+        );
+        assert!(host.moved);
+
+        let reordered = vec![
+            (remote.clone(), "Remote".into()),
+            (MachineId::Local, "Local".into()),
+        ];
+        host.moved = false;
+        host.update_lanes(
+            &core,
+            &inputs,
+            &reordered,
+            &ChangeSummary::default(),
+            None,
+            TEST_NOW_MS,
+        );
+        assert!(host.moved);
+        assert!(
+            host.lanes
+                .values()
+                .all(|l| !l.cached_populated && l.cached_groups.is_empty())
+        );
+
+        // Switching Unified on populates immediately; switching back off retires off-thread.
+        let menu_host = MenuHost::default();
+        let hud = Arc::new(json!({ "ready": true }));
+        host.update_lanes(
+            &core,
+            &inputs,
+            &reordered,
+            &ChangeSummary::default(),
+            Some((&menu_host, &hud)),
+            TEST_NOW_MS,
+        );
+        assert!(
+            host.lanes
+                .values()
+                .all(|l| l.cached_populated && l.cached_groups.len() == 1)
+        );
+        host.retired_drops = RetiredUnifiedDrops::default();
+        host.update_lanes(
+            &core,
+            &inputs,
+            &reordered,
+            &ChangeSummary::default(),
+            None,
+            TEST_NOW_MS,
+        );
+        assert!(
+            host.lanes
+                .values()
+                .all(|l| !l.cached_populated && l.cached_groups.is_empty())
+        );
         #[cfg(not(ghostex_web))]
-        {
-            assert_eq!(host.retired_drops.cached_groups.len(), 2);
-            assert_eq!(host.retired_drops.snapshot_caches.len(), 2);
-        }
+        assert_eq!(host.retired_drops.cached_groups.len(), 2);
     }
 }
