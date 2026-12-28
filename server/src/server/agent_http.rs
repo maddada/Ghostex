@@ -29,6 +29,9 @@ pub(crate) async fn handle_agent_http(
     let blocking_endpoint_path = endpoint_path.clone();
     let blocking_request_id = request_id.clone();
     match tokio::task::spawn_blocking(move || {
+        // Runs on Tokio's blocking pool, never on an async worker: join `fair_busy`'s FIFO writer
+        // queue instead of starving behind 1 ms queued writers with 25 ms sleeps.
+        let _off = super::http_dispatch::mark_off_worker();
         dispatch_agent_http_blocking(
             &blocking_state,
             blocking_endpoint_path,
@@ -50,15 +53,89 @@ pub(crate) async fn handle_agent_http(
     }
 }
 
+const HOOK_SQLITE_BUSY_RETRY_DELAYS: [Duration; 2] =
+    [Duration::from_millis(25), Duration::from_millis(50)];
+
+fn is_sqlite_busy_message(message: &str) -> bool {
+    message.contains("database is locked") || message.contains("database table is locked")
+}
+
+/// Serializes `/api/ingestAgentHookEvent` DB writes for the same `(projectId, sessionId)` so
+/// lock waits or retries never reorder two events for the same chat, while distinct chats run
+/// concurrently through `fair_busy`.
+fn session_hook_mutex(project_id: &str, session_id: &str) -> Arc<std::sync::Mutex<()>> {
+    use std::sync::{Mutex, OnceLock, Weak};
+    static LOCKS: OnceLock<Mutex<HashMap<(String, String), Weak<Mutex<()>>>>> = OnceLock::new();
+    let mut map = LOCKS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let key = (project_id.to_string(), session_id.to_string());
+    if let Some(existing) = map.get(&key).and_then(Weak::upgrade) {
+        return existing;
+    }
+    if map.len() > 256 {
+        map.retain(|_, lock| lock.strong_count() > 0);
+    }
+    let lock = Arc::new(Mutex::new(()));
+    map.insert(key, Arc::downgrade(&lock));
+    lock
+}
+
+fn open_gxserver_database_for_agent_http(
+    paths: &GxserverPaths,
+    retry_on_busy: bool,
+) -> anyhow::Result<crate::storage::GxserverDatabase> {
+    let mut attempt = 0;
+    loop {
+        match open_gxserver_database(paths) {
+            Ok(db) => return Ok(db),
+            Err(error)
+                if retry_on_busy
+                    && attempt < HOOK_SQLITE_BUSY_RETRY_DELAYS.len()
+                    && is_sqlite_busy_message(&error.to_string()) =>
+            {
+                crate::storage::release_fair_busy_turn();
+                std::thread::sleep(HOOK_SQLITE_BUSY_RETRY_DELAYS[attempt]);
+                attempt += 1;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn retry_domain_write_on_busy<T>(
+    retry_on_busy: bool,
+    mut write: impl FnMut() -> std::result::Result<T, DomainStateError>,
+) -> std::result::Result<T, DomainStateError> {
+    let mut attempt = 0;
+    loop {
+        match write() {
+            Ok(value) => return Ok(value),
+            Err(error)
+                if retry_on_busy
+                    && attempt < HOOK_SQLITE_BUSY_RETRY_DELAYS.len()
+                    && is_sqlite_busy_message(&error.message) =>
+            {
+                crate::storage::release_fair_busy_turn();
+                std::thread::sleep(HOOK_SQLITE_BUSY_RETRY_DELAYS[attempt]);
+                attempt += 1;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 pub(crate) fn dispatch_agent_http_blocking(
     state: &AppState,
     endpoint_path: String,
     request_id: String,
     mut params: Map<String, Value>,
 ) -> RoutedResponse {
+    let is_hook_event = endpoint_path == "/api/ingestAgentHookEvent";
     // Eagerly invalidate any cached ACP `channel_state` snapshot as soon as an activity or hook
     // transition arrives so concurrent or follow-up readers observe the new status with 0 ms delay.
-    if endpoint_path == "/api/ingestAgentHookEvent" || endpoint_path == "/api/updateAgentActivity" {
+    if is_hook_event || endpoint_path == "/api/updateAgentActivity" {
         if let (Some(project_id), Some(session_id)) = (
             params.get("projectId").and_then(Value::as_str),
             params.get("sessionId").and_then(Value::as_str),
@@ -66,7 +143,43 @@ pub(crate) fn dispatch_agent_http_blocking(
             crate::acp::channel::invalidate_channel_state(project_id, session_id);
         }
     }
-    let db = match open_gxserver_database(&state.paths) {
+    // Capture arrival time before any lock wait (including `session_hook_mutex`) so a
+    // timestamp-less event waiting behind another request keeps its true arrival timestamp and
+    // never stamps itself newer than a later event.
+    if is_hook_event
+        && params
+            .get("statusUpdatedAt")
+            .and_then(Value::as_str)
+            .and_then(crate::session_status::parse_iso_ms)
+            .is_none()
+    {
+        params.insert("statusUpdatedAt".to_string(), json!(now_iso()));
+    }
+    // Every `/api/ingestAgentHookEvent` caller (HTTP `spawn_blocking`, hookless observers, card
+    // check, self-heal, force-stop) runs off Tokio's async workers, so it may safely queue in
+    // `fair_busy`. Other endpoints only mark off-worker at their off-worker entry points (such as
+    // `handle_agent_http` above) so legacy async-worker `/api/updateAgentActivity` helpers keep
+    // their bounded non-queued wait.
+    let _off = is_hook_event.then(super::http_dispatch::mark_off_worker);
+    let hook_mutex = is_hook_event
+        .then(|| {
+            let project_id = params.get("projectId").and_then(Value::as_str)?;
+            let session_id = params.get("sessionId").and_then(Value::as_str)?;
+            Some(session_hook_mutex(project_id, session_id))
+        })
+        .flatten();
+    let _session_hook_guard = hook_mutex
+        .as_ref()
+        .map(|lock| lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+    if is_hook_event && _session_hook_guard.is_some() {
+        if let (Some(project_id), Some(session_id)) = (
+            params.get("projectId").and_then(Value::as_str),
+            params.get("sessionId").and_then(Value::as_str),
+        ) {
+            crate::acp::channel::invalidate_channel_state(project_id, session_id);
+        }
+    }
+    let db = match open_gxserver_database_for_agent_http(&state.paths, is_hook_event) {
         Ok(db) => db,
         Err(error) => {
             return domain_error_response(
@@ -147,15 +260,33 @@ pub(crate) fn dispatch_agent_http_blocking(
             state.config.listeners.local.host, state.config.listeners.local.port
         ),
     };
-    match dispatch_agent_endpoint_with_presence(
-        &repository,
-        &db,
-        &state.paths.home_dir,
-        &endpoint_path,
-        &params,
-        Some(&context),
-        Some(&state.client_presence),
-    ) {
+    let dispatch_result = {
+        let mut attempt = 0;
+        loop {
+            match dispatch_agent_endpoint_with_presence(
+                &repository,
+                &db,
+                &state.paths.home_dir,
+                &endpoint_path,
+                &params,
+                Some(&context),
+                Some(&state.client_presence),
+            ) {
+                Ok(output) => break Ok(output),
+                Err(AgentEndpointError::Domain(ref error))
+                    if is_hook_event
+                        && attempt < HOOK_SQLITE_BUSY_RETRY_DELAYS.len()
+                        && is_sqlite_busy_message(&error.message) =>
+                {
+                    crate::storage::release_fair_busy_turn();
+                    std::thread::sleep(HOOK_SQLITE_BUSY_RETRY_DELAYS[attempt]);
+                    attempt += 1;
+                }
+                Err(error) => break Err(error),
+            }
+        }
+    };
+    match dispatch_result {
         Ok(output) => {
             let presentation_session = output.presentation_session.clone();
             if endpoint_path == "/api/updateAgentActivity" {
@@ -253,6 +384,9 @@ pub(crate) fn dispatch_agent_http_blocking(
                 &params,
                 &result,
             );
+            // Release per-chat hook ordering lock once DB commit and hook observers have run,
+            // strictly before any `presentation_event_sequence` acquisition below.
+            drop(_session_hook_guard);
             let session_chat_state_changed = (endpoint_path == "/api/ingestAgentHookEvent"
                 && (result
                     .get("sessionChatPromptChanged")
@@ -457,15 +591,16 @@ pub(crate) fn dispatch_agent_http_blocking(
                                 .is_session_in_use(project_id, session_id),
                         );
                     if prompt_submit || user_turn_start {
-                        if let Err(error) =
+                        let unpark_at = now_iso();
+                        if let Err(error) = retry_domain_write_on_busy(is_hook_event, || {
                             crate::session_parking::unpark_session_after_user_message(
                                 &repository,
                                 &state.paths.app_config_dir,
                                 project_id,
                                 session_id,
-                                &now_iso(),
+                                &unpark_at,
                             )
-                        {
+                        }) {
                             return domain_error_response(endpoint_path, request_id, error);
                         }
                     }
@@ -507,13 +642,15 @@ pub(crate) fn dispatch_agent_http_blocking(
                 }
             }
             if let Some((project_id, session_id)) = presentation_session.as_ref() {
-                if let Err(error) = schedule_presentation_session_delta(
-                    state,
-                    &db,
-                    &repository,
-                    project_id,
-                    session_id,
-                ) {
+                if let Err(error) = retry_domain_write_on_busy(is_hook_event, || {
+                    schedule_presentation_session_delta(
+                        state,
+                        &db,
+                        &repository,
+                        project_id,
+                        session_id,
+                    )
+                }) {
                     return domain_error_response(endpoint_path, request_id, error);
                 }
                 if let Ok(Some(session)) = repository.get_session(project_id, session_id) {

@@ -1292,7 +1292,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // that computer's relay: like machineExtensions, remote_screen/switch.rs checks the caller
         // (CDXC:RemoteScreen 2026-12-14 there).
         crate::remote_screen::REMOTE_SCREEN_SWITCH_ENDPOINT => remote_allowed(path),
-        // Settings > macOS Permissions with this Mac picked on another computer, and the phone's
+        // Settings > System > Permissions with this Mac picked on another computer, and the phone's
         // read-only list; mac_permissions.rs checks who may do more than read.
         ghostex_gx_protocol::mac_permissions::MAC_PERMISSIONS_ENDPOINT => remote_allowed(path),
         // CDXC:AgentProviders 2026-12-03 WHY: Settings > Agents' Memory group with this computer
@@ -1690,6 +1690,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // CDXC:RemotePairing 2026-11-10 WHY: a paired computer registers Easy Connect keys of its own the same way, signed with its pairing device key, since a computer never holds a device token (remote_access/pair_device.rs `register_computer_keys_signed`).
         "/api/pairDevice"
         | "/api/pairingStatus"
+        | "/api/cancelPairing"
         | "/api/renewDeviceToken"
         | crate::remote_access::COMPUTER_EASY_CONNECT_KEYS_ENDPOINT
         // CDXC:ServerLinks 2026-11-19 WHY: a computer linked as a server asks for its agents'

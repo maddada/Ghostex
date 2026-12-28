@@ -16,6 +16,7 @@ pub mod autopilot_words;
 pub mod background_rows;
 pub mod card_reply;
 pub mod chat_look;
+pub mod code_languages;
 pub mod command_exits;
 pub mod compaction;
 pub mod deferred_work;

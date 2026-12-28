@@ -5,7 +5,10 @@ use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use rusqlite::{params, Connection, OptionalExtension};
 
-use super::catalog::{find, Achievement, Count, Past, ACHIEVEMENTS, FULL_SET_ID};
+use super::catalog::{
+    find, Achievement, Count, Past, ACHIEVEMENTS, FULL_SET_ID, GETTING_STARTED_FIRST_STEP_IDS,
+    GETTING_STARTED_STEP_IDS,
+};
 use crate::paths::GxserverPaths;
 
 /// The `achievement_state` key set once the past was taken in.
@@ -14,6 +17,8 @@ const PAST_TAKEN: &str = "pastTaken";
 pub(super) const CARD_FOLDED: &str = "card.folded";
 pub(super) const CARD_REMOVED: &str = "card.removed";
 pub(super) const CARD_SHOWN: &str = "card.shown";
+const CARD_FIRST_STEPS_DONE: &str = "card.firstStepsDone";
+const CARD_ALL_STEPS_DONE: &str = "card.allStepsDone";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Standing {
@@ -51,6 +56,54 @@ pub(crate) fn earned_ids(db: &Connection) -> Vec<&'static str> {
                 .is_some_and(|standing| standing.earned_at.is_some())
         })
         .collect()
+}
+
+/// How many of the 9 Getting started + Going further steps are earned (0..=9).
+pub(crate) fn getting_started_steps_done(db: &Connection) -> usize {
+    let standings = read(db).unwrap_or_default();
+    getting_started_progress_from(&standings).0
+}
+
+/// `(steps_done, part)` for `getting_started.action` telemetry.
+pub(super) fn getting_started_progress(db: &Connection) -> (usize, &'static str) {
+    let standings = read(db).unwrap_or_default();
+    getting_started_progress_from(&standings)
+}
+
+fn getting_started_progress_from(standings: &HashMap<String, Standing>) -> (usize, &'static str) {
+    let is_earned = |id: &str| {
+        standings
+            .get(id)
+            .is_some_and(|standing| standing.earned_at.is_some())
+    };
+    let steps_done = GETTING_STARTED_STEP_IDS
+        .iter()
+        .copied()
+        .filter(|id| is_earned(id))
+        .count();
+    let part = if GETTING_STARTED_FIRST_STEP_IDS
+        .iter()
+        .copied()
+        .all(is_earned)
+    {
+        "going_further"
+    } else {
+        "getting_started"
+    };
+    (steps_done, part)
+}
+
+fn main_earned_count(db: &Connection) -> usize {
+    let standings = read(db).unwrap_or_default();
+    ACHIEVEMENTS
+        .iter()
+        .filter(|entry| entry.is_main())
+        .filter(|entry| {
+            standings
+                .get(entry.id)
+                .is_some_and(|standing| standing.earned_at.is_some())
+        })
+        .count()
 }
 
 /// Counts one more `id`.
@@ -186,8 +239,62 @@ fn settle(
     if earned {
         lock(&EARNED).insert(entry.id);
         if !from_past {
-            crate::telemetry::achievement_earned(entry.id, earned_ids(db).len());
+            crate::telemetry::achievement_earned(
+                entry.id,
+                entry.telemetry_tier(),
+                entry.group.telemetry_name(),
+                entry.is_getting_started_step(),
+                earned_ids(db).len(),
+                main_earned_count(db),
+            );
+            if entry.is_getting_started_step() {
+                settle_getting_started_milestones(db)?;
+            }
         }
+    }
+    Ok(())
+}
+
+/// Emit `getting_started.action` completion milestones once per install when the 6 first steps
+/// or all 9 Getting started steps are completed (never when all steps came from the past).
+fn settle_getting_started_milestones(db: &Connection) -> rusqlite::Result<()> {
+    let standings = read(db)?;
+    let is_earned = |id: &str| {
+        standings
+            .get(id)
+            .is_some_and(|standing| standing.earned_at.is_some())
+    };
+    let any_new = |ids: &[&str]| {
+        ids.iter().any(|id| {
+            standings
+                .get(*id)
+                .is_some_and(|standing| standing.earned_at.is_some() && !standing.from_past)
+        })
+    };
+    let (steps_done, part) = getting_started_progress_from(&standings);
+    let total_earned = earned_ids(db).len();
+    if GETTING_STARTED_FIRST_STEP_IDS
+        .iter()
+        .copied()
+        .all(is_earned)
+        && any_new(GETTING_STARTED_FIRST_STEP_IDS)
+        && state(db, CARD_FIRST_STEPS_DONE)?.is_none()
+    {
+        set_state(db, CARD_FIRST_STEPS_DONE, "1")?;
+        crate::telemetry::getting_started(
+            "first_steps_completed",
+            None,
+            total_earned,
+            steps_done,
+            part,
+        );
+    }
+    if GETTING_STARTED_STEP_IDS.iter().copied().all(is_earned)
+        && any_new(GETTING_STARTED_STEP_IDS)
+        && state(db, CARD_ALL_STEPS_DONE)?.is_none()
+    {
+        set_state(db, CARD_ALL_STEPS_DONE, "1")?;
+        crate::telemetry::getting_started("completed", None, total_earned, steps_done, part);
     }
     Ok(())
 }
@@ -206,6 +313,24 @@ fn take_past(db: &Connection, paths: &GxserverPaths) -> rusqlite::Result<()> {
             (Some(kind), _) => past.of(kind),
         };
         settle(db, entry, done, standing(db, entry.id)?, true)?;
+    }
+    // If all 6 or all 9 steps were already done in the past, mark those milestones silently
+    // so they are never falsely reported as newly completed later.
+    let standings = read(db)?;
+    let is_earned = |id: &str| {
+        standings
+            .get(id)
+            .is_some_and(|standing| standing.earned_at.is_some())
+    };
+    if GETTING_STARTED_FIRST_STEP_IDS
+        .iter()
+        .copied()
+        .all(is_earned)
+    {
+        set_state(db, CARD_FIRST_STEPS_DONE, "1")?;
+    }
+    if GETTING_STARTED_STEP_IDS.iter().copied().all(is_earned) {
+        set_state(db, CARD_ALL_STEPS_DONE, "1")?;
     }
     set_state(db, PAST_TAKEN, &crate::coordinators::now_iso())
 }
@@ -226,4 +351,95 @@ pub(super) fn set_state(db: &Connection, key: &str, value: &str) -> rusqlite::Re
         [key, value],
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::achievements::catalog::{
+        ACHIEVEMENTS, ACHIEVEMENT_ACTIONS, ACHIEVEMENT_GROUPS, ACHIEVEMENT_IDS, ACHIEVEMENT_TIERS,
+        GETTING_STARTED_ACTIONS, GETTING_STARTED_FIRST_STEP_IDS, GETTING_STARTED_PARTS,
+        GETTING_STARTED_STEP_IDS,
+    };
+
+    #[test]
+    fn catalog_tables_stay_in_sync_and_sorted() {
+        let mut ids: Vec<&str> = ACHIEVEMENTS.iter().map(|entry| entry.id).collect();
+        ids.sort();
+        assert_eq!(ids, ACHIEVEMENT_IDS);
+
+        let mut past_ids: Vec<&str> = ACHIEVEMENTS
+            .iter()
+            .filter(|entry| entry.past.is_some())
+            .map(|entry| entry.id)
+            .collect();
+        past_ids.sort();
+        assert_eq!(past_ids, GETTING_STARTED_STEP_IDS);
+        assert_eq!(GETTING_STARTED_FIRST_STEP_IDS.len(), 6);
+        assert_eq!(GETTING_STARTED_STEP_IDS.len(), 9);
+
+        for entry in ACHIEVEMENTS {
+            assert!(ACHIEVEMENT_TIERS.contains(&entry.telemetry_tier()));
+            assert!(ACHIEVEMENT_GROUPS.contains(&entry.group.telemetry_name()));
+        }
+        for table in [
+            ACHIEVEMENT_IDS,
+            ACHIEVEMENT_TIERS,
+            ACHIEVEMENT_GROUPS,
+            ACHIEVEMENT_ACTIONS,
+            GETTING_STARTED_FIRST_STEP_IDS,
+            GETTING_STARTED_STEP_IDS,
+            GETTING_STARTED_PARTS,
+            GETTING_STARTED_ACTIONS,
+        ] {
+            let mut sorted = table.to_vec();
+            sorted.sort();
+            sorted.dedup();
+            assert_eq!(sorted, table);
+        }
+    }
+
+    #[test]
+    fn getting_started_milestones_record_once_and_reject_client_spoofing() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = crate::paths::get_gxserver_paths(Some(home.path().to_path_buf()));
+        crate::storage::initialize_gxserver_storage(&paths).unwrap();
+        let db = crate::storage::open_gxserver_database(&paths).unwrap();
+
+        // Client endpoint must reject server-only milestone actions.
+        let mut bad = serde_json::Map::new();
+        bad.insert("card".into(), serde_json::json!("completed"));
+        assert!(crate::achievements::handle_achievements_http(&paths, &bad).is_err());
+        let mut bad_first = serde_json::Map::new();
+        bad_first.insert("card".into(), serde_json::json!("first_steps_completed"));
+        assert!(crate::achievements::handle_achievements_http(&paths, &bad_first).is_err());
+
+        // Earn all 6 first steps -> marks CARD_FIRST_STEPS_DONE once.
+        take_past(&db, &paths).unwrap();
+        assert!(state(&db, CARD_FIRST_STEPS_DONE).unwrap().is_none());
+        assert!(state(&db, CARD_ALL_STEPS_DONE).unwrap().is_none());
+        for id in GETTING_STARTED_FIRST_STEP_IDS {
+            let entry = find(id).unwrap();
+            let before = standing(&db, id).unwrap();
+            settle(&db, entry, entry.needed, before, false).unwrap();
+        }
+        assert_eq!(
+            state(&db, CARD_FIRST_STEPS_DONE).unwrap().as_deref(),
+            Some("1")
+        );
+        assert!(state(&db, CARD_ALL_STEPS_DONE).unwrap().is_none());
+        assert_eq!(getting_started_progress(&db), (6, "going_further"));
+
+        // Earn the remaining 3 steps -> marks CARD_ALL_STEPS_DONE once.
+        for id in ["full-crew", "head-in-the-clouds", "mixed-crew"] {
+            let entry = find(id).unwrap();
+            let before = standing(&db, id).unwrap();
+            settle(&db, entry, entry.needed, before, false).unwrap();
+        }
+        assert_eq!(
+            state(&db, CARD_ALL_STEPS_DONE).unwrap().as_deref(),
+            Some("1")
+        );
+        assert_eq!(getting_started_progress(&db), (9, "going_further"));
+    }
 }

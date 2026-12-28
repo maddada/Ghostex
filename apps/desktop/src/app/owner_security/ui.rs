@@ -126,6 +126,9 @@ impl GhostexGpuiApp {
         if change != "requested" {
             self.owner_security_end_phone_ask(&request.id, cx);
             held_for_phone().remove(&id);
+            if change == "expired" && machine_id.is_none() {
+                self.connect_device_request_ended(&request.id, cx);
+            }
         } else if let Some(wait) = phone_answers_for(&request, now_ms()) {
             self.owner_security_hold_for_phone(machine_id, request, wait, cx);
             return;

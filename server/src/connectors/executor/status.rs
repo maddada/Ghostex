@@ -2,12 +2,13 @@
 //! Executor 2), its sign-in from `executor whoami` and the apps it reaches, read in the background
 //! and kept for a minute; the Install job; and the change listener that tells clients.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
 use crate::managed_tools::jobs;
+use crate::managed_tools::probe_cache::{backoff_pause, INITIAL_RETRY_PAUSE, MAX_RETRY_PAUSE};
 use crate::paths::GxserverPaths;
 use crate::workspaces::DEFAULT_WORKSPACE_ID;
 
@@ -17,6 +18,10 @@ use super::cli::{self, App, Found, Whoami};
 const FRESH_FOR: Duration = Duration::from_secs(60);
 /// How long the first read of this gxserver waits for the CLI before answering anyway.
 const FIRST_READ_WAIT: Duration = Duration::from_secs(8);
+/// Automatic background retries after a transient CLI failure (2s, 4s, 8s, 16s, 32s, then 60s
+/// up to ~11 minutes). After this cap, background timers stop and the next use still retries once
+/// the pause passes.
+const MAX_AUTO_RETRIES: u32 = 15;
 /// The install job's key among Ghostex's tool installs.
 pub(super) const INSTALL_JOB: &str = "executor-cli";
 
@@ -30,6 +35,8 @@ pub(super) struct Snapshot {
     /// The user picked This computer: a Local Executor, reached without a host or sign-in
     /// (local.rs).
     pub(super) local: bool,
+    /// `executor.json` on disk was unreadable; not a transient CLI probe failure.
+    choice_unreadable: bool,
 }
 
 impl Snapshot {
@@ -70,11 +77,26 @@ impl Snapshot {
             .iter()
             .find(|app| app.slug == slug)
     }
+
+    /// When a failed or timed-out CLI check in this snapshot should next retry (`None` when the
+    /// CLI answered cleanly or is not installed).
+    fn retry_at(&self, now: Instant, next_attempt: u32) -> Option<Instant> {
+        if let Some(at) = self.found.as_ref().and_then(|found| found.retry_at) {
+            return Some(at);
+        }
+        let transient_error = (!self.choice_unreadable && matches!(self.whoami, Some(Err(_))))
+            || matches!(self.apps, Some(Err(_)));
+        transient_error
+            .then(|| now + backoff_pause(next_attempt, INITIAL_RETRY_PAUSE, MAX_RETRY_PAUSE))
+    }
 }
 
 struct Cache {
     snapshot: Option<Snapshot>,
     read_at: Option<Instant>,
+    retry_at: Option<Instant>,
+    retry_attempts: u32,
+    retry_scheduled_generation: Option<u64>,
     reading: bool,
     generation: u64,
 }
@@ -82,9 +104,13 @@ struct Cache {
 static CACHE: Mutex<Cache> = Mutex::new(Cache {
     snapshot: None,
     read_at: None,
+    retry_at: None,
+    retry_attempts: 0,
+    retry_scheduled_generation: None,
     reading: false,
     generation: 0,
 });
+static RETRY_WAKE: Condvar = Condvar::new();
 
 fn cache() -> std::sync::MutexGuard<'static, Cache> {
     CACHE.lock().unwrap_or_else(PoisonError::into_inner)
@@ -138,7 +164,62 @@ fn read() -> Snapshot {
         whoami,
         apps,
         local,
+        choice_unreadable: choice == Choice::Unreadable,
     }
+}
+
+/// Schedules one background retry after a transient CLI failure so connectors come back by
+/// themselves without a restart or manual refresh.
+fn schedule_retry_at(generation: u64, at: Instant) {
+    let spawned = std::thread::Builder::new()
+        .name("executor-status-retry".into())
+        .spawn(move || {
+            let mut cache = cache();
+            loop {
+                if cache.generation != generation {
+                    if cache.retry_scheduled_generation == Some(generation) {
+                        cache.retry_scheduled_generation = None;
+                    }
+                    return;
+                }
+                let Some(wait) = at.checked_duration_since(Instant::now()) else {
+                    break;
+                };
+                if wait.is_zero() {
+                    break;
+                }
+                let (guard, _) = RETRY_WAKE
+                    .wait_timeout(cache, wait)
+                    .unwrap_or_else(PoisonError::into_inner);
+                cache = guard;
+            }
+            if cache.retry_scheduled_generation == Some(generation) {
+                cache.retry_scheduled_generation = None;
+            }
+            let should_refresh = cache.generation == generation
+                && !cache.reading
+                && cache.retry_at.is_some_and(|due| Instant::now() >= due);
+            drop(cache);
+            if should_refresh {
+                let _ = refresh_in_background(true);
+            }
+        });
+    if spawned.is_err() {
+        let mut cache = cache();
+        if cache.retry_scheduled_generation == Some(generation) {
+            cache.retry_scheduled_generation = None;
+        }
+    }
+}
+
+/// Cancels any sleeping background retry thread on shutdown.
+pub(crate) fn stop_retries() {
+    let mut cache = cache();
+    cache.generation = cache.generation.wrapping_add(1);
+    cache.retry_at = None;
+    cache.retry_attempts = 0;
+    cache.retry_scheduled_generation = None;
+    RETRY_WAKE.notify_all();
 }
 
 /// Reads the CLI on a background thread; `notify` tells clients when it finishes.
@@ -154,20 +235,42 @@ fn refresh_in_background(notify: bool) -> std::sync::mpsc::Receiver<()> {
     };
     std::thread::spawn(move || {
         let snapshot = read();
-        let changed = {
+        let (changed, schedule_retry) = {
             let mut cache = cache();
             if cache.generation != generation {
                 return;
             }
+            let now = Instant::now();
+            let next_attempt = cache.retry_attempts.saturating_add(1);
+            let retry_at = snapshot.retry_at(now, next_attempt);
             let changed = cache.snapshot.as_ref().map(describe) != Some(describe(&snapshot));
             cache.snapshot = Some(snapshot);
-            cache.read_at = Some(Instant::now());
+            cache.read_at = Some(now);
             cache.reading = false;
-            changed
+            let schedule_retry = if let Some(at) = retry_at {
+                cache.retry_attempts = next_attempt;
+                cache.retry_at = Some(at);
+                if next_attempt <= MAX_AUTO_RETRIES
+                    && cache.retry_scheduled_generation != Some(generation)
+                {
+                    cache.retry_scheduled_generation = Some(generation);
+                    Some((generation, at))
+                } else {
+                    None
+                }
+            } else {
+                cache.retry_attempts = 0;
+                cache.retry_at = None;
+                None
+            };
+            (changed, schedule_retry)
         };
         let _ = done.send(());
         if notify && changed {
             notify_changed();
+        }
+        if let Some((generation, at)) = schedule_retry {
+            schedule_retry_at(generation, at);
         }
     });
     finished
@@ -175,28 +278,35 @@ fn refresh_in_background(notify: bool) -> std::sync::mpsc::Receiver<()> {
 
 /// Reads the CLI again now (after a sign-in, sign-out or install) and tells clients.
 pub(super) fn refresh_now() {
+    cli::forget_failed_versions();
     // Discard in-flight results for the old target before exposing the new choice.
     {
         let mut cache = cache();
         cache.generation = cache.generation.wrapping_add(1);
         cache.snapshot = None;
         cache.read_at = None;
+        cache.retry_at = None;
+        cache.retry_attempts = 0;
+        cache.retry_scheduled_generation = None;
         cache.reading = false;
+        RETRY_WAKE.notify_all();
     }
     let finished = refresh_in_background(false);
     let _ = finished.recv_timeout(Duration::from_secs(60));
     notify_changed();
 }
 
-/// The last read, refreshed in the background once it is a minute old. This gxserver's first
-/// read waits for the CLI up to a few seconds.
+/// The last read, refreshed in the background once it is a minute old (or after a failed probe's
+/// retry pause). This gxserver's first read waits for the CLI up to a few seconds.
 pub(super) fn snapshot() -> Snapshot {
     let (snapshot, stale) = {
         let cache = cache();
-        (
-            cache.snapshot.clone(),
-            cache.read_at.is_none_or(|at| at.elapsed() >= FRESH_FOR),
-        )
+        let stale = match (cache.read_at, cache.retry_at) {
+            (_, Some(retry_at)) => Instant::now() >= retry_at,
+            (Some(read_at), None) => read_at.elapsed() >= FRESH_FOR,
+            (None, None) => true,
+        };
+        (cache.snapshot.clone(), stale)
     };
     match snapshot {
         Some(snapshot) => {

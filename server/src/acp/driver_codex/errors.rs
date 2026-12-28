@@ -17,8 +17,14 @@ pub(super) fn startup_failure_message(
     stderr_head: &str,
 ) -> String {
     let lead = match exited {
-        Some(status) => format!("Codex app-server stopped before it started ({status})"),
-        None => format!("Codex app-server initialize failed: {init_error}"),
+        Some(status) => format!(
+            "Codex app-server{}({status})",
+            crate::acp::startup_error::STOPPED
+        ),
+        None => format!(
+            "Codex app-server{}{init_error}",
+            crate::acp::startup_error::INITIALIZE_FAILED
+        ),
     };
     let said = stderr_head.trim();
     if said.is_empty() {
