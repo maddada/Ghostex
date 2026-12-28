@@ -63,6 +63,7 @@ const ANTIGRAVITY_QUESTION_MOVED: &str = "Antigravity's screen changed while you
 /// Types the answer to Antigravity's ask_question into its panel, or says why it was not typed.
 ///
 /// CDXC:SessionChat 2026-11-29 WHY: The answer is digits typed into the question panel, and Antigravity's permission panel reads the same digits ("1" is "Yes, run command"). A command line holding `Question 1/1:` and `esc Skip` passed the first check, which looked for both anywhere on the screen, so the question's first option approved the command (the security review of #866). An answer is refused while a permission panel is on screen, and the question panel must be the live one at the bottom. The keys are waited for, not left on the queue: the queue's own check can stop them, and the card must then say "answer it in the terminal" instead of taking an answer that was never typed.
+#[crate::one_copy]
 pub(crate) async fn answer_antigravity_question(
     target: &SessionChatSendTarget,
     questions: &[SessionChatQuestion],

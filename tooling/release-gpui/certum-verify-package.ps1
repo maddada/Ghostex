@@ -36,7 +36,7 @@ try {
 }
 finally { $Zip.Dispose() }
 $Checked += [pscustomobject]@{ Name = (Split-Path -Leaf $Installer); File = (Resolve-Path -LiteralPath $Installer).Path }
-foreach ($Required in @("Ghostex.exe", "ghostex-gpui-runtime.exe", "ghostex-gpui-cef-helper.exe", "GhostexEditor.exe", "gxserver.exe", "wmx.exe", "Squirrel.exe")) {
+foreach ($Required in @("Ghostex.exe", "ghostex-gpui-runtime.exe", "ghostex-gpui-cef-helper.exe", "gxserver.exe", "wmx.exe", "Squirrel.exe")) {
     if (-not ($Checked | Where-Object { $_.Name -like "*/$Required" })) { throw "The full update package has no $Required to check" }
 }
 $Unsigned = @()

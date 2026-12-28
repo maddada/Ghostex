@@ -596,10 +596,11 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
     // and move toggling each of those individually here instead". Enable Experimental Features
     // (`showBetaFeatures`) is gone; everything it turned on is its own switch in the Experimental
     // tab, off by default. All Automations (projectless automations, a coming-soon overlay while
-    // off) and Terminal shaders (macOS; a row of Settings > Terminal since 2026-12-27,
-    // general/terminal.rs) were new entries; Read aloud, Connectors and OS
-    // Integration lost their gate. Someone who had the old switch on keeps what it showed:
-    // `migrate_experimental_features_switch` in lib.rs.
+    // off) is a new entry; Read aloud, Connectors and OS Integration lost their gate. Someone who
+    // had the old switch on keeps what it showed: `migrate_experimental_features_switch` in lib.rs.
+    // Terminal shaders was an entry here until 2026-12-26 (CDXC:Terminal 2026-12-26 in
+    // apps/desktop/src/terminal_ghostty_surface/config_file.rs); a saved `terminalShadersEnabled`
+    // is ignored.
     // CDXC:KeepAwake 2026-12-08 DECISION: Keep Awake (Q829) left Experimental so every Mac user
     // sees Power in Settings > Power & Sleep and Keep Awake in the sidebar menu; `keepAwakeEnabled`
     // is retired and ignored, and its rows are macOS-only in `availability.rs`.

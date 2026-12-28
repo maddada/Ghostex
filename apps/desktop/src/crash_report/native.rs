@@ -1,6 +1,6 @@
 //! Crashes the panic hook never sees: a bad memory access or an abort in native code (AppKit,
-//! CEF, Ghostty). On macOS the terminal library Ghostex embeds runs Sentry's Breakpad handler,
-//! which catches these, writes a `.ghosttycrash` file (a Sentry envelope holding the event and a
+//! CEF, Ghostty). On macOS the app runs Sentry's Breakpad handler (catcher.rs), which catches
+//! these, writes a `.ghosttycrash` file (a Sentry envelope holding the event and a
 //! minidump) to `$XDG_STATE_HOME/ghostty/crash`, and ends the process without a macOS crash
 //! report. At the next open this reads the files written since it last looked, keeps the ones
 //! from this app, and turns each into a [`CrashRecord`]: the exception, and the crashing thread's
@@ -10,9 +10,9 @@
 //! the offsets up there.
 //!
 //! CDXC:CrashReports 2026-11-17 WHY:
-//! Ghostty's handler takes the crash before any signal handler of ours could (Mach exception
-//! ports come first on macOS, and its SIGABRT handler exits), so reading its file is the one way
-//! to see these crashes; a second handler would only fight it. It writes the file at the next
+//! That handler takes the crash before any signal handler could (Mach exception ports come first
+//! on macOS, and its SIGABRT handler exits), so reading its file is the one way to see these
+//! crashes; a second handler would only fight it. It writes the file at the next
 //! launch (its event keeps the crash's own time), and a panic also ends in an abort it writes a
 //! file for, so a file within [`SAME_CRASH_WINDOW_MS`] after a saved, sent or dismissed panic or
 //! exception is that crash, not a new one.
@@ -38,14 +38,31 @@ pub(crate) fn too_old_to_offer(at_ms: u64, now_ms: u64) -> bool {
     now_ms.saturating_sub(at_ms) > MAX_OFFER_AGE_MS
 }
 
-fn ghostty_crash_dir() -> Option<PathBuf> {
-    let state = std::env::var_os("XDG_STATE_HOME")
+/// The folder `variable` names, or `usual` in the home folder.
+fn xdg_dir(variable: &str, usual: &str) -> Option<PathBuf> {
+    std::env::var_os(variable)
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
-        .or_else(|| {
-            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state"))
-        })?;
-    Some(state.join("ghostty").join("crash"))
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(usual)))
+}
+
+fn ghostty_crash_dir() -> Option<PathBuf> {
+    Some(xdg_dir("XDG_STATE_HOME", ".local/state")?.join("ghostty/crash"))
+}
+
+/// Starts catching native crashes for the next open to read.
+#[cfg(target_os = "macos")]
+pub(super) fn start_catcher() {
+    if let (Some(cache), Some(crashes)) = (xdg_dir("XDG_CACHE_HOME", ".cache"), ghostty_crash_dir())
+    {
+        super::catcher::start(&cache.join("ghostty/sentry"), crashes);
+    }
+}
+
+/// Whether an envelope is a crash file's: the catcher also makes ones about the run itself.
+#[cfg(target_os = "macos")]
+pub(super) fn holds_event(envelope: &[u8]) -> bool {
+    Envelope::parse(envelope).is_some()
 }
 
 /// Crash files written after `after_ms` (their modification time), oldest first, with that time.

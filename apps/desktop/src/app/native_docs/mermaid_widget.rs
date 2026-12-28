@@ -17,9 +17,9 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, img, point, px, svg,
 };
 
-use super::blocks::{mermaid_svg, rasterize_svg_scaled, svg_natural_size};
+use super::blocks::{rasterize_svg_scaled, svg_natural_size};
 use crate::app::window::native_modal_kit::{
-    ModalPalette, ModalSegmentedItem, modal_segmented_control,
+    ModalPalette, ModalSegmentedItem, PartMark, modal_segmented_control, part_mark,
 };
 
 const MIN_ZOOM: f32 = 0.5;
@@ -36,6 +36,8 @@ const TOOLBAR_HEIGHT: f32 = 6.0 + 26.0 + 6.0 + 1.0;
 /// `margin: 0.65rem 0`.
 const CARD_MARGIN: f32 = 10.4;
 const SOURCE_LINE: f32 = 19.2;
+const STATUS_GAP: f32 = 6.0;
+const MARK_SIZE: f32 = 18.0;
 const COPIED_FOR: Duration = Duration::from_millis(1200);
 const MAX_RASTER_SIDE: f32 = 8192.0;
 const MAX_RASTER_PIXELS: f32 = 32_000_000.0;
@@ -68,6 +70,7 @@ pub(crate) struct MermaidColors {
     pub(crate) text: Hsla,
     pub(crate) muted: Hsla,
     pub(crate) hover: Hsla,
+    pub(crate) danger: Hsla,
     pub(crate) mono: &'static str,
 }
 
@@ -103,7 +106,7 @@ impl DocsMermaidWidget {
         cx.spawn(async move |this, cx| {
             let result = background
                 .spawn(async move {
-                    let svg = mermaid_svg(&text, light)?;
+                    let svg = crate::app::drawings::diagram(&text, light).await?;
                     let (width, height) = svg_natural_size(&svg)
                         .ok_or_else(|| "The diagram image could not be displayed.".to_string())?;
                     Ok::<_, String>((svg, width, height))
@@ -380,7 +383,7 @@ impl DocsMermaidWidget {
             .p(px(VIEWPORT_PADDING))
             .flex()
             .flex_col()
-            .gap(px(6.0))
+            .gap(px(STATUS_GAP))
             .children(lines.into_iter().map(|(text, strong)| {
                 div()
                     .text_color(if strong { colors.text } else { colors.muted })
@@ -395,11 +398,12 @@ impl Render for DocsMermaidWidget {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = self.colors;
         let card_width = self.width.get();
-        // A change the editor's gap must follow (drawn, zoomed, Source) redraws the window, so
-        // the editor asks the provider again.
+        // The editor makes its gap for the card from this drawing and gives the card that size in
+        // the next one, so a change (drawn, zoomed, Source) draws the window once more.
+        // It is asked for afterwards: a window ignores a refresh while it draws.
         let layout = self.current_layout();
         if self.layout.replace(layout) != layout {
-            window.refresh();
+            window.defer(cx, |window, _| window.refresh());
         }
         let toolbar = self.toolbar(cx);
         let viewport_height = self.viewport_height(card_width);
@@ -442,10 +446,20 @@ impl Render for DocsMermaidWidget {
                         .h(px(height))
                         .mx_auto()
                         .into_any_element(),
-                    (Diagram::Ready { .. }, _, _) => {
-                        self.status(vec![("Composing diagram…".to_string(), false)])
-                    }
-                    _ => self.status(vec![("Rendering diagram…".to_string(), false)]),
+                    _ => div()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(part_mark(
+                            "docs-mermaid-part",
+                            &crate::app::drawings::waiting_mark().unwrap_or_else(PartMark::drawing),
+                            MARK_SIZE,
+                            colors.muted,
+                            colors.danger,
+                            |_, _| crate::app::drawings::again(),
+                        ))
+                        .into_any_element(),
                 };
                 div()
                     .id("docs-mermaid-viewport")
@@ -558,7 +572,7 @@ impl MermaidLayout {
         } else if self.failed {
             3.0 * 19.5 + 12.0
         } else {
-            19.5
+            MARK_SIZE
         };
         let viewport = (content + VIEWPORT_PADDING * 2.0).clamp(VIEWPORT_MIN, VIEWPORT_MAX);
         px(CARD_MARGIN * 2.0 + 2.0 + TOOLBAR_HEIGHT + viewport)

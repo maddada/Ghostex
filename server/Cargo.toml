@@ -53,6 +53,7 @@ windows-sys = { workspace = true }
 
 [workspace.dependencies]
 anyhow = "1"
+async-recursion = "1"
 aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
 axum = { version = "0.8", features = ["ws"] }
 base64 = "0.23"
@@ -71,6 +72,8 @@ ghostex-hey-ghostex = { path = "../packages/hey-ghostex" }
 ghostex-gx-protocol = { path = "../packages/gx-protocol" }
 # The languages Ghostex offers and the short ids its language files use (server/src/languages.rs).
 ghostex-i18n = { path = "../packages/i18n" }
+# The parts of Ghostex that download the first time they are needed (server/src/first_use.rs).
+ghostex-first-use = { path = "../packages/first-use" }
 ghostex-gx-cloud = { path = "../packages/gx-cloud" }
 ghostex-docs = { path = "../packages/project-docs" }
 ghostex-find = { path = "../packages/find" }
@@ -183,8 +186,6 @@ zbus = { version = "5", default-features = false, features = ["blocking-api", "a
 
 rustix = { version = "1", features = ["fs"] }
 
-# Converts a Live page's MP4s to WebM on a Mac without ffmpeg: AVFoundation decodes, libvpx and libopus (built from source with cmake and make) encode (server/src/visual_pages/videos/native.rs).
-ghostex-video-convert = { path = "../packages/video-convert" }
 # Reads the one Skydive shortcut key the phone's Voice buttons press (server/src/remote_screen/mic/voice_shortcuts.rs); both are already linked through security-framework.
 core-foundation = "0.10"
 core-foundation-sys = "0.8"

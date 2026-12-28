@@ -110,6 +110,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         move |window, cx| {
             let content = cx.new(|cx| {
                 let background = cx.background_executor().clone();
+                let picture_background = background.clone();
                 let mut view = GpuiGhostexWayModalWindow::new(
                     palette,
                     host,
@@ -131,6 +132,14 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                                     .join(ghostex_settings_catalog::artwork_file_name(art)),
                             )
                             .ok()
+                        })
+                    },
+                    move |name| {
+                        picture_background.spawn(async move {
+                            let asset = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                                .join("../../server/assets/ghostex-way")
+                                .join(format!("{name}.webp"));
+                            std::fs::read(asset).ok()
                         })
                     },
                     window,

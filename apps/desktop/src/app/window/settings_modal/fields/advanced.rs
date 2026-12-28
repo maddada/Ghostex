@@ -34,11 +34,8 @@ pub(crate) fn power_user_flags_fold_header<V: SettingsPage>(
     let label = ghostex_i18n::tr(ghostex_settings_catalog::power_user_flags::fold_title(
         tab.id(),
     ));
-    let note = ghostex_settings_catalog::power_user_flags::fold_note(
-        tab.id(),
-        ghostex_settings_catalog::Platform::current(),
-    )
-    .map(ghostex_i18n::tr);
+    let note =
+        ghostex_settings_catalog::power_user_flags::fold_note(tab.id()).map(ghostex_i18n::tr);
     v_flex()
         .w_full()
         .pt(px(6.0))

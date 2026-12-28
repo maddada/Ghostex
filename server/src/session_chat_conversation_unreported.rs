@@ -240,6 +240,7 @@ fn invalid(message: impl Into<String>) -> DomainStateError {
 /// The card's Install and restart and Restart buttons: installs the extension when asked, then
 /// sleeps and wakes the session so the agent starts with it. Refused when the chat found its
 /// conversation in the meantime, so a stale card cannot restart a working chat.
+#[crate::one_copy]
 pub(crate) async fn answer(
     state: &AppState,
     params: &Map<String, Value>,

@@ -193,11 +193,34 @@ fn manage_docs_byte_range(header: &str, total: u64) -> Option<(u64, u64)> {
     (start <= end && start < total).then_some((start, end))
 }
 
+/// App-bundled Inter font files served only to Ghostex's own Files embed page so `manage.html`
+/// does not ship a duplicate copy of Inter.
+const MANAGE_DOCS_APP_ASSETS_PREFIX: &str = ".ghostex-app-assets/";
+
+fn manage_docs_app_font_asset(url: &str) -> Option<&'static [u8]> {
+    let rest = url.strip_prefix(MANAGE_DOCS_RESOURCE_BASE_URL)?;
+    let rest = get_url_without_query_or_fragment(rest);
+    let asset = rest.strip_prefix(MANAGE_DOCS_APP_ASSETS_PREFIX)?;
+    match asset {
+        "inter-light.ttf" => Some(crate::ui_fonts::INTER_LIGHT_TTF),
+        "inter-regular.ttf" => Some(crate::ui_fonts::INTER_REGULAR_TTF),
+        "inter-medium.ttf" => Some(crate::ui_fonts::INTER_MEDIUM_TTF),
+        "inter-semibold.ttf" => Some(crate::ui_fonts::INTER_SEMIBOLD_TTF),
+        "inter-bold.ttf" => Some(crate::ui_fonts::INTER_BOLD_TTF),
+        "inter-italic.ttf" => Some(crate::ui_fonts::INTER_ITALIC_TTF),
+        _ => None,
+    }
+}
+
 pub(crate) enum ManageDocsResourceBytes {
     /// Local files stream from disk so a large Docs asset is never buffered whole.
     Stream(StreamReader),
     Buffer {
         data: Vec<u8>,
+        offset: usize,
+    },
+    Static {
+        data: &'static [u8],
         offset: usize,
     },
 }
@@ -269,6 +292,17 @@ impl ManageDocsResourceBody {
                 }
                 count
             }
+            ManageDocsResourceBytes::Static { data, offset } => {
+                let available = data.len().saturating_sub(*offset);
+                let count = available.min(bytes_to_read);
+                if count > 0 {
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(data.as_ptr().add(*offset), data_out, count);
+                    }
+                    *offset += count;
+                }
+                count
+            }
         }
     }
 }
@@ -278,6 +312,7 @@ wrap_resource_handler! {
         source: ManageDocsResourceSource,
         relative_path: String,
         range_header: Option<String>,
+        mime_type_override: Option<&'static str>,
         // Whether the requesting document may read the answer (`Access-Control-Allow-Origin`).
         cors: bool,
         body: Arc<Mutex<Option<ManageDocsResourceBody>>>,
@@ -296,15 +331,18 @@ wrap_resource_handler! {
             if let Some(handle_request) = handle_request {
                 *handle_request = 1;
             }
+            let Ok(mut body) = self.body.lock() else {
+                return 0;
+            };
+            if body.is_some() {
+                return 1;
+            }
             let Some(opened) = open_manage_docs_resource(
                 &self.source,
                 &self.relative_path,
                 self.range_header.as_deref(),
             ) else {
                 // Outside the Docs roots or unreadable: cancel the request.
-                return 0;
-            };
-            let Ok(mut body) = self.body.lock() else {
                 return 0;
             };
             *body = Some(opened);
@@ -332,9 +370,11 @@ wrap_resource_handler! {
                 response.set_status(200);
                 response.set_status_text(Some(&CefString::from("OK")));
             }
-            response.set_mime_type(Some(&CefString::from(
-                get_mime_type(&self.relative_path).as_str(),
-            )));
+            let mime_type = self
+                .mime_type_override
+                .map(str::to_string)
+                .unwrap_or_else(|| get_mime_type(&self.relative_path));
+            response.set_mime_type(Some(&CefString::from(mime_type.as_str())));
             let mut headers = string_multimap_alloc();
             if let Some(headers) = headers.as_mut() {
                 /*
@@ -474,10 +514,31 @@ wrap_resource_request_handler! {
         ) -> Option<ResourceHandler> {
             let request = request?;
             let request_url = CefString::from(&request.url()).to_string();
+            let request_source = manage_embed_request_source(browser, frame);
+            if matches!(request_source, ManageEmbedRequestSource::App)
+                && let Some(font_bytes) = manage_docs_app_font_asset(&request_url)
+            {
+                let total = font_bytes.len() as u64;
+                return Some(GhostexManageDocsResourceHandler::new(
+                    self.source.clone(),
+                    String::new(),
+                    None,
+                    Some("font/ttf"),
+                    true,
+                    Arc::new(Mutex::new(Some(ManageDocsResourceBody::new(
+                        ManageDocsResourceBytes::Static {
+                            data: font_bytes,
+                            offset: 0,
+                        },
+                        Some(total),
+                        None,
+                    )))),
+                ));
+            }
             let relative_path = manage_docs_resource_relative_path(&request_url)?;
             let range_header = CefString::from(&request.header_by_name(Some(&CefString::from("Range"))))
                 .to_string();
-            let cors = match manage_embed_request_source(browser, frame) {
+            let cors = match request_source {
                 ManageEmbedRequestSource::App => true,
                 ManageEmbedRequestSource::HtmlPage { resource_path } => {
                     request.resource_type() == cef::ResourceType::FONT_RESOURCE
@@ -488,6 +549,7 @@ wrap_resource_request_handler! {
                 self.source.clone(),
                 relative_path,
                 (!range_header.trim().is_empty()).then_some(range_header),
+                None,
                 cors,
                 Arc::new(Mutex::new(None)),
             ))

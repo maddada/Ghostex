@@ -214,9 +214,18 @@ pub(crate) fn install(paths: &GxserverPaths) {
         // The Markdown parser catches its own panics and gives that text back plain
         // (.dependencies/markdown-rs/GHOSTEX-PATCH.md): logged, but not a gxserver panic.
         let parser_panic = markdown::panicking_inside_parse();
+        // CDXC:Diagnostics 2026-12-28 WHY:
+        // Tokio panics in a task that touches a timer after the runtime began to stop. It ends only that task, which was ending with gxserver anyway, but logged as a gxserverPanic of the old gxserver it made `cargo xtask rebuild` call a good install unhealthy.
+        let ended_with_runtime = message.contains("context was found, but it is being shutdown");
         let _ = logger.log(GxserverLogInput {
-            level: LogLevel::Error,
-            event: if parser_panic {
+            level: if ended_with_runtime {
+                LogLevel::Info
+            } else {
+                LogLevel::Error
+            },
+            event: if ended_with_runtime {
+                "taskEndedWithRuntime"
+            } else if parser_panic {
                 "chatMarkdownParserPanic"
             } else {
                 "gxserverPanic"
@@ -232,7 +241,7 @@ pub(crate) fn install(paths: &GxserverPaths) {
                 "thread": std::thread::current().name().unwrap_or("unnamed"),
             })),
         });
-        if parser_panic {
+        if parser_panic || ended_with_runtime {
             return;
         }
         previous(info);
