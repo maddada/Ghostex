@@ -161,9 +161,9 @@ fn transcript_draws_running_call(state: &ChatState) -> bool {
 
 /// Agent work Default: whether the transcript shows the newest running call's row with the folds
 /// as the renderer reported them (`searchFolds`), read through the same walk Find uses
-/// ([`visible_segments`]): a sentence's calls open by default only in Detailed or while the
-/// running summary turn opens them (`toolsOpen`), and the Summary view's "Active work" fold
-/// around them. The defaults come from the core's own view level, as the renderers derive theirs.
+/// ([`visible_segments`]): a sentence's calls open by default only in Detailed or where the core
+/// says so (`toolsOpen`). The defaults come from the core's own view level, as the renderers
+/// derive theirs.
 fn default_shows_running_call(state: &ChatState) -> bool {
     use crate::document::TranscriptItem;
     use crate::extras::transcript_search::visible_segments;
@@ -222,8 +222,8 @@ fn default_shows_running_call(state: &ChatState) -> bool {
 
 /// Agent work Reduced: whether the row running a call shows its calls with the folds as the
 /// renderer reported them (`searchFolds`, `transcript_search::SearchFolds`): the row's quiet line,
-/// open by default only in Detailed (the desktop's `tool_run.rs`, the phone's `ToolRows.tsx`), and
-/// in the Summary view the turn's "Active work" fold around it. A row drawn in full shows them.
+/// open by default only in Detailed (the desktop's `tool_run.rs`, the phone's `ToolRows.tsx`). A
+/// row drawn in full shows them.
 fn reduced_shows_running_call(state: &ChatState) -> bool {
     use crate::document::TranscriptItem;
     use crate::transcript::view_level::{view_level, DETAILED};
@@ -249,8 +249,7 @@ fn reduced_shows_running_call(state: &ChatState) -> bool {
         folds.open(&key, awaiting || detailed)
     };
     // The row of the call the card names ([`running_call_label`], the newest one still out)
-    // decides: the last running row in the list's order, where a summary turn's `work` holds its
-    // rows in the order they came and `cards` the copies drawn outside its fold.
+    // decides: the last running row in the list's order.
     view.items
         .iter()
         .filter_map(|item| match item {

@@ -52,8 +52,8 @@ pub fn approval_wait(state: &ChatState) -> Option<ApprovalWait> {
     })
 }
 
-/// Where the waiting call is drawn: the item, the row inside a summary turn's work, and the call's
-/// place in that row: its index in `tools`, and the `files` rows its writes became.
+/// Where the waiting call is drawn: the item, the row inside it, and the call's place in that row:
+/// its index in `tools`, and the `files` rows its writes became.
 struct Target {
     item: usize,
     work: Spot,
