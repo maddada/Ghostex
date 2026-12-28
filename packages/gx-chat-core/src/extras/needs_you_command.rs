@@ -140,8 +140,8 @@ fn is_allowlisted_ghostex_args(args: &[String]) -> bool {
         (
             "connectors",
             Some(
-                "sign-in" | "signin" | "login" | "connect" | "refresh" | "status" | "list" | "ls"
-                | "gh" | "gws" | "executor",
+                "sign-in" | "signin" | "login" | "reconnect" | "connect" | "refresh" | "status"
+                | "list" | "ls" | "gh" | "gws" | "executor",
             ),
         ) => true,
         ("cloud", Some("connect" | "providers" | "status" | "list" | "ls")) => true,
@@ -159,6 +159,18 @@ fn is_allowlisted_ghostex_args(args: &[String]) -> bool {
         ("move-project-folder", _) => args.iter().any(|arg| arg == "--resume"),
         ("gbots", Some("status" | "list" | "day-watch")) => true,
         _ => false,
+    }
+}
+
+/// What the button of a runnable command says: "Sign in" when that is what the command does, else
+/// nothing, and each app uses its own "Run it" words.
+pub fn run_label(raw: &str) -> &'static str {
+    let words = parse_runnable_command(raw).unwrap_or_default();
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        ["connectors", "reconnect" | "sign-in" | "signin" | "login", ..]
+        | ["connectors", "gh" | "gws", "sign-in" | "signin" | "login", ..] => "Sign in",
+        _ => "",
     }
 }
 

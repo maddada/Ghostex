@@ -57,7 +57,7 @@ pub(crate) use review::{
     settle_pull_requests as settle_review_pull_requests,
     watched_pull_requests as watched_review_pull_requests,
 };
-pub(crate) use runner::handle_board_command_op;
+pub(crate) use runner::{command_runs, handle_board_command_op};
 pub(crate) use store::NewItem;
 pub(crate) use store::{
     had_open_since as had_open_todo_since, has_any, is_snooze_active, open_count,

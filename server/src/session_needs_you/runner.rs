@@ -139,6 +139,18 @@ pub(crate) fn runs_for_session(project_id: &str, session_id: &str) -> Map<String
     map
 }
 
+/// Whether the command of the chat's to-do `tag` runs now, started with its button.
+pub(crate) fn command_runs(project_id: &str, session_id: &str, tag: &str) -> bool {
+    let key = (
+        project_id.to_string(),
+        session_id.to_string(),
+        format!("needs-you:{tag}"),
+    );
+    runs()
+        .lock()
+        .is_ok_and(|runs| runs.get(&key).is_some_and(ActiveRun::is_active))
+}
+
 /// Compact identity string for `needs_you_identity` so SSH/long-poll clients wake on status changes.
 pub(crate) fn identity_for_session(project_id: &str, session_id: &str) -> String {
     let Ok(guard) = runs().lock() else {

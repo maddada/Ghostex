@@ -246,6 +246,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 } else {
                     Value::Null
                 },
+                "runLabel": super::needs_you_command::run_label(text(ask, "command")),
                 "stopCommand": if can_run {
                     super::needs_you_command::stop_action(&key, text(item, "ref"), ask_tag)
                 } else {
