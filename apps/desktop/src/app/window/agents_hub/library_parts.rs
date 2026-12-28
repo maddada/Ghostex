@@ -147,11 +147,21 @@ fn command_entry(library: &HubAnswer, command: &HubCommand) -> ListEntry {
     }
 }
 
+/// A file under this computer's home, written from `~`: a list's row is too short for all of it.
+fn home_as_tilde(path: &str) -> String {
+    std::env::home_dir()
+        .and_then(|home| {
+            let rest = std::path::Path::new(path).strip_prefix(home).ok()?;
+            Some(format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display()))
+        })
+        .unwrap_or_else(|| path.to_string())
+}
+
 fn settings_entry(library: &HubAnswer, file: &HubSettingsFile) -> ListEntry {
     let agent = library.agent(&file.agent_id).cloned().unwrap_or_default();
     ListEntry {
         title: file.name.clone(),
-        sub: format!("{} · {}", agent.name, file.path),
+        sub: format!("{} · {}", agent.name, home_as_tilde(&file.path)),
         note: None,
         opens: named(&file.path, file.name.clone(), agent.name.clone()),
         lead: Lead::Logo(agent.icon, agent.name),

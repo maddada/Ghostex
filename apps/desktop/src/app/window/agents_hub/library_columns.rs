@@ -58,15 +58,17 @@ impl GpuiAgentsHubModalWindow {
         self.side_by_side(self.current_part())
     }
 
-    /// Whether the keyboard is on the strip or the list, which stay when a row opens something.
-    pub(crate) fn columns_have_keyboard(&self, window: &Window) -> bool {
-        let columns = &self.columns;
-        columns
-            .strip_rows
-            .borrow()
-            .iter()
-            .chain(columns.list_rows.borrow().iter())
-            .any(|row| row.is_focused(window))
+    fn list_has_keyboard(&self, window: &Window) -> bool {
+        let rows = self.columns.list_rows.borrow();
+        rows.iter().any(|row| row.is_focused(window))
+    }
+
+    /// Whether the keyboard is on something that stays when the page changes: the strip, or the list
+    /// while it is beside the page.
+    pub(crate) fn columns_keep_keyboard(&self, window: &Window) -> bool {
+        let strip = self.columns.strip_rows.borrow();
+        strip.iter().any(|row| row.is_focused(window))
+            || (self.columns_on() && self.list_has_keyboard(window))
     }
 
     fn lead(&self, lead: &Lead) -> AnyElement {
@@ -513,9 +515,17 @@ impl GpuiAgentsHubModalWindow {
                 let width = f32::from(bounds.size.width);
                 if (width - known).abs() > 0.5 {
                     let entity = entity.clone();
-                    window.defer(cx, move |_, cx| {
+                    window.defer(cx, move |window, cx| {
                         let _ = entity.update(cx, |this, cx| {
                             this.columns.width = width;
+                            // The list leaves a narrow window while something is open; Escape
+                            // would go with it.
+                            if !this.columns_on()
+                                && !this.current_view().has_list()
+                                && this.list_has_keyboard(window)
+                            {
+                                this.focus_handle.focus(window, cx);
+                            }
                             cx.notify();
                         });
                     });

@@ -116,11 +116,11 @@ impl GpuiAgentsHubModalWindow {
             self.drop_views(keep, window, cx);
             self.left_at.truncate(keep);
         }
+        self.views.push(part.clone());
         if part == HubView::Sharing {
             self.request_sync_report_if_needed(cx);
             self.ensure_sync_filter();
         }
-        self.views.push(part.clone());
         let entry = entry.or_else(|| {
             let library = self.library.as_ref()?;
             self.side_by_side(&part)
@@ -170,7 +170,7 @@ impl GpuiAgentsHubModalWindow {
     /// A new view starts at its top. What had the keyboard may leave the screen with the last one, and
     /// Escape would go with it; the strip and the list stay.
     fn arrive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.columns_have_keyboard(window) {
+        if !self.columns_keep_keyboard(window) {
             self.focus_handle.focus(window, cx);
         }
         self.copied_at = None;
