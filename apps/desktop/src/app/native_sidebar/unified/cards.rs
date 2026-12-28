@@ -493,7 +493,11 @@ impl GhostexGpuiApp {
                     card.row.is_coordinator,
                 )
             })
-            .and_then(|work| work.pull_request.as_ref());
+            .and_then(|work| work.pull_request.as_ref())
+            .filter(|pull_request| {
+                self.native_session_links_display()
+                    .shows_card_pull_request(&pull_request.state)
+            });
         let pull_request_badge = || {
             pull_request.map(|pull_request| {
                 let color: Hsla = match pull_request.state.as_str() {

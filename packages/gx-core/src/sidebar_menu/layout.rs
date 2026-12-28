@@ -400,6 +400,7 @@ fn spot_rows(spot: SessionMenuSpot) -> SpotRows {
                 "claudeAi",
             ],
             more: &[
+                "links",
                 "moveToGroup",
                 "moveToOtherProject",
                 "sleepBelow",

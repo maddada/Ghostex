@@ -604,6 +604,12 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "trustProjectFoldersAutomatically"
         | "agentApprovePlanExit"
         | "agentCheckDeletesWithSupervisor" => AUTO_APPROVE_PERMISSIONS,
+        "sidebarSessionLinks" => &[
+            "github links",
+            "pr number",
+            "pull request number",
+            "hide links",
+        ],
         "analyticsEnabled" => &[
             "privacy",
             "telemetry",

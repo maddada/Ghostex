@@ -669,6 +669,8 @@ pub enum SessionLinksDisplay {
     #[default]
     Badge,
     OpenOnly,
+    /// The badge only while a link is open; a row whose links are all merged or closed shows none.
+    OpenBadge,
     Off,
 }
 
@@ -684,8 +686,19 @@ impl SessionLinksDisplay {
             Some("always") => Self::Always,
             Some("selected") => Self::Selected,
             Some("open") => Self::OpenOnly,
+            Some("openBadge") => Self::OpenBadge,
             Some("off") => Self::Off,
             _ => Self::Badge,
+        }
+    }
+
+    /// Whether a Unified card names its pull request, in the same setting's words: never with Off,
+    /// and only while it is open with the two options for open work.
+    pub fn shows_card_pull_request(self, state: &str) -> bool {
+        match self {
+            Self::Off => false,
+            Self::OpenOnly | Self::OpenBadge => !matches!(state, "merged" | "closed"),
+            Self::Always | Self::Selected | Self::Badge => true,
         }
     }
 
@@ -860,6 +873,19 @@ impl SessionLinks {
                     .map(|(index, _)| index)
                     .collect(),
                 None,
+            ),
+            SessionLinksDisplay::OpenBadge => (
+                Vec::new(),
+                self.badge_label()
+                    .filter(|_| self.items.iter().any(|link| !link.finished))
+                    .map(|(label, more)| SessionLinksBadge {
+                        count: self.items.len(),
+                        tone: self.most_pressing_tone(),
+                        suggested: false,
+                        label,
+                        more,
+                        watched: self.watches_open_link(),
+                    }),
             ),
             SessionLinksDisplay::Off => unreachable!(),
         };

@@ -106,6 +106,8 @@ pub(crate) struct NativeSidebarState {
     pub(crate) links_card_session: Option<String>,
     /// The pointer is on the floating links card.
     pub(crate) links_card_hovered: bool,
+    /// The card was opened from the row's menu: it waits longer for the pointer to reach it.
+    pub(crate) links_card_from_menu: bool,
     /// Where the web build drew the card last, for telling whether the pointer is on it.
     #[cfg_attr(not(ghostex_web), allow(dead_code))]
     pub(crate) links_card_bounds: std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>,
