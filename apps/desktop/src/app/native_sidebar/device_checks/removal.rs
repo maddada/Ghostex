@@ -172,12 +172,16 @@ fn place_in_group(shown: &Shown, server: Option<&str>) -> (Option<String>, Optio
 /// Says that `names` can still open this computer and that one of them may be the removed one.
 #[cfg(not(ghostex_web))]
 fn may_still_get_in(names: &[String]) -> Option<String> {
-    (!names.is_empty()).then(|| {
-        format!(
-            "{} can still open this computer. Ghostex can’t tell whether that is the same one, so it has its own Remove.",
-            super::mesh_card::names(names)
-        )
-    })
+    let all = super::mesh_card::names(names);
+    match names {
+        [] => None,
+        [_] => Some(format!(
+            "{all} can still open this computer. Ghostex can’t tell whether that is the same one, so it has its own Remove."
+        )),
+        _ => Some(format!(
+            "{all} can still open this computer. Ghostex can’t tell whether one of them is the same one, so each has its own Remove."
+        )),
+    }
 }
 
 impl GhostexGpuiApp {
