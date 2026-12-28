@@ -103,6 +103,8 @@ pub struct PanelsState {
     pub threads_open_request: Option<u64>,
     /// Whether that click opens the thread on its terminal (a relayed card's Open terminal).
     pub threads_open_terminal: bool,
+    /// The moment (epoch ms) the opened thread's chat scrolls to.
+    pub threads_open_at: Option<i64>,
     /// The side chat call in flight (`extras::side_chats`): Bring back or Delete, and the side
     /// chat it names.
     pub side_chat_request: Option<(u64, crate::extras::side_chats::SideChatCall)>,
@@ -279,6 +281,7 @@ impl Default for PanelsState {
             threads_all_request: None,
             threads_open_request: None,
             threads_open_terminal: false,
+            threads_open_at: None,
             side_chat_request: None,
             attaching_secret: false,
             secret_attachment_name: String::new(),
@@ -430,6 +433,14 @@ pub enum PendingBoardChange {
         previous_answer: Option<String>,
         previous_version: Option<String>,
         reply_text: Option<String>,
+    },
+    /// Reply or Change my answer from Recent (`extras::recent_menu`).
+    RecentReply {
+        key: String,
+        words: String,
+        change: bool,
+        /// The thread the menu said it goes to, or empty for this chat.
+        thread: String,
     },
     ReopenTodo {
         key: String,

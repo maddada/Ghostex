@@ -9,6 +9,8 @@
 //! The user queued a suggestion for you to do.\n\n"Clean up old logs" (Bug, S14)\n\n<detail>
 //! The user approved S12 "Mic fix is ready" (W34). Go ahead: …
 //! W34 Q56: Option B
+//! The user replied about "Remove the helper?" (Q56, from thread "Clean up", their answer was "Yes"): why
+//! The user changed their answer to "Remove the helper?" (Q56, it was "Yes"): No
 //! ```
 //!
 //! [`read`] gives them as a [`PageChange`], so each surface that shows a page's change request as
@@ -56,6 +58,8 @@ const DO_IT: &str = "The user said Do it to ";
 const QUEUED_ONE: &str = "The user queued a suggestion for you to do.";
 const QUEUED: &str = "The user queued ";
 const QUEUED_SEVERAL: &str = " suggestions for you to do. ";
+const ABOUT: &str = "The user replied about \"";
+const CHANGED: &str = "The user changed their answer to \"";
 const PICKED: &str = "The user picked \"Switch to ";
 
 fn reply(
@@ -85,7 +89,8 @@ fn reply(
 pub fn read(text: &str) -> Option<PageChange> {
     let text = js_trim(text);
     if text.starts_with("The user ") {
-        return read_status(text)
+        return read_recent(text)
+            .or_else(|| read_status(text))
             .or_else(|| read_suggestion(text))
             .or_else(|| read_queued(text))
             .or_else(|| read_approval(text))
@@ -141,6 +146,47 @@ fn read_status(text: &str) -> Option<PageChange> {
         }
         Some(change)
     })
+}
+
+/// Said from the Inbox's Recent (server/src/session_needs_you/recent_reply.rs, which leaves no
+/// double quote inside the quoted words).
+fn read_recent(text: &str) -> Option<PageChange> {
+    let (rest, changed) = match text.strip_prefix(CHANGED) {
+        Some(rest) => (rest, true),
+        None => (text.strip_prefix(ABOUT)?, false),
+    };
+    let (title, rest) = rest.split_once('"')?;
+    let (about, words) = match rest.strip_prefix(" (") {
+        Some(rest) => {
+            let mut quoted = false;
+            let end = rest.find(|c| {
+                quoted ^= c == '"';
+                c == ')' && !quoted
+            })?;
+            (&rest[..end], rest[end + 1..].strip_prefix(": ")?)
+        }
+        None => ("", rest.strip_prefix(": ")?),
+    };
+    let named = about.split(", ").next().unwrap_or_default();
+    let page = named
+        .strip_prefix("/visual/")
+        .filter(|page| is_page_id(page));
+    let whole = |letter| numbered(named, letter).is_some_and(|(_, rest)| rest.is_empty());
+    let icon = if page.is_some() {
+        "page"
+    } else if whole('S') {
+        "status"
+    } else {
+        "question"
+    };
+    let reference = if whole('S') || whole('Q') || whole('W') {
+        named
+    } else {
+        ""
+    };
+    let mut change = reply(icon, reference.to_string(), title, words, changed);
+    change.page_id = page.unwrap_or_default().to_string();
+    Some(change)
 }
 
 /// The suggestion's title, and what follows it and its kind's word.
