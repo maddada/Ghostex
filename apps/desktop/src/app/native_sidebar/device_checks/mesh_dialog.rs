@@ -122,6 +122,7 @@ pub(super) fn who_cuts_it_off(shown: &Shown, id: &str) -> Option<String> {
     let (mesh, me) = (shown.mesh.as_ref()?, shown.me()?);
     let away: Vec<String> = mesh
         .members()
+        .iter()
         .filter(|m| m.id != id && m.id != me.id && shown.about(&m.id)["online"] != true)
         .map(|m| m.member.end.name.clone())
         .collect();

@@ -20,6 +20,8 @@ use crate::app::owner_security::{computer_keys::ComputerKeys, re_added::another_
 use crate::app::window::settings_modal::tabs::remote::your_devices::LetIn;
 use crate::app::window::settings_modal::{fields::settings_dialog_sheet, palette::SettingsPalette};
 #[cfg(not(ghostex_web))]
+use ghostex_pair_route::mesh::Listed;
+#[cfg(not(ghostex_web))]
 use std::time::Duration;
 
 pub(super) struct Remove {
@@ -27,9 +29,12 @@ pub(super) struct Remove {
     machine: Option<Value>,
     /// Its place in the user's group of computers, until it is taken out.
     member: Option<String>,
-    /// What of it stays, and why.
+    /// Why it stays in the group.
     #[cfg(not(ghostex_web))]
-    stays: Option<String>,
+    stays: Option<&'static str>,
+    /// What else of it stays, and why.
+    #[cfg(not(ghostex_web))]
+    kept: Option<String>,
     /// The gxserver behind it, as far as it is known.
     server: Option<String>,
     /// The pairing the user pressed Remove on.
@@ -149,19 +154,37 @@ const UNREADABLE: &str = "Your group of computers can’t be read here, so it ma
 #[cfg(not(ghostex_web))]
 const NOT_FROM_HERE: &str = "Its agents and the ones here can’t reach each other any more. Your other computers still trust it, because they can’t be changed from here. Take it out on one of them, too.";
 #[cfg(not(ghostex_web))]
-const NEVER_REACHED: &str =
-    "Ghostex never reached it from here, so this only removes the saved entry.";
+const SAME_ID: &str = "Two of your computers say they are this one, so both stay in your group. Remove the one you don’t know in the list.";
+#[cfg(not(ghostex_web))]
+const WHICH_ONE: &str = "Ghostex can’t tell which of your computers this is, so this only removes the saved entry. If it has another row in the list, remove that too.";
 #[cfg(not(ghostex_web))]
 const SAYS_ANOTHER: &str = "It says it is another computer than the one you saved, so this only removes the saved entry. Look at the list for what else it can do.";
 
-/// The place of the computer behind `server` in the group, or why it stays there.
+/// The place in the group of the member that was `pressed`, else of the computer behind `server`, or
+/// why it stays there. Two members can say they are one server: only the pressed one is certain.
 #[cfg(not(ghostex_web))]
-fn place_in_group(shown: &Shown, server: &str) -> (Option<String>, Option<&'static str>) {
+fn place_in_group(
+    shown: &Shown,
+    server: Option<&str>,
+    pressed: Option<&str>,
+) -> (Option<String>, Option<&'static str>) {
     if shown.unreadable || (shown.status["broken"] == true && shown.mesh.is_none()) {
         return (None, Some(UNREADABLE));
     }
-    let mut members = shown.mesh.iter().flat_map(|mesh| mesh.members());
-    match members.find(|one| one.member.end.server_id == server) {
+    let members = shown.mesh.as_ref().map_or(&[][..], |mesh| mesh.members());
+    let place = match pressed {
+        Some(id) => members.iter().find(|one| one.id == id),
+        None => {
+            let its = |one: &&Listed| Some(one.member.end.server_id.as_str()) == server;
+            let place = members.iter().find(its);
+            if place.is_some_and(|one| one.doubled) {
+                return (None, Some(SAME_ID));
+            }
+            place
+        }
+    };
+    let me = shown.me().map(|me| me.id.as_str());
+    match place.filter(|one| Some(one.id.as_str()) != me) {
         Some(_) if !shown.may_change() => (None, Some(NOT_FROM_HERE)),
         place => (place.map(|one| one.id.clone()), None),
     }
@@ -170,7 +193,7 @@ fn place_in_group(shown: &Shown, server: &str) -> (Option<String>, Option<&'stat
 /// The server of the computer saved as `id`, or why it isn't certain.
 #[cfg(not(ghostex_web))]
 pub(super) fn sure_server(c: &Checks, id: &str) -> Result<String, &'static str> {
-    let first = first_server_id(id).ok_or(NEVER_REACHED)?;
+    let first = first_server_id(id).ok_or(WHICH_ONE)?;
     let says = server_id(c, id).or_else(|| direct_row(c, id)?["serverId"].as_str());
     match says {
         Some(says) if says != first => Err(SAYS_ANOTHER),
@@ -251,34 +274,54 @@ impl GhostexGpuiApp {
             machine = Some(list.swap_remove(idx));
         }
         #[cfg(not(ghostex_web))]
-        let (server, member, stays, name) = {
+        let (server, member, stays, kept, name) = {
             let c = &self.native_sidebar.checks;
             let shown = c.mesh.shown.as_ref();
-            let end = what
+            let pressed = what
                 .member
                 .as_deref()
-                .and_then(|id| shown?.mesh.as_ref()?.member(id))
-                .map(|listed| listed.member.end.clone());
+                .and_then(|id| shown?.mesh.as_ref()?.member(id));
             let id = machine
                 .as_ref()
                 .and_then(|machine| machine["id"].as_str())
                 .map(str::to_owned);
-            let mut stays = None;
-            let server = match (&end, &id, &what.pairing) {
-                // The whole computer: the group says which one it is.
-                (Some(end), id, _) => {
-                    let its = |id: &String| sure_server(c, id).as_ref() == Ok(&end.server_id);
-                    if !id.as_ref().is_some_and(its) {
+            // Another saved entry with its id. Which of them it is isn't certain then.
+            let twin = |server: &str, id: &str| {
+                let other = another_saved_with(server, id)?;
+                let named = saved().into_iter().find(|one| one["id"] == *other);
+                Some(
+                    named
+                        .as_ref()
+                        .map_or("Another computer", device_name)
+                        .to_owned(),
+                )
+            };
+            let mut kept = None;
+            let mut server = match (pressed, &id, &what.pairing) {
+                // Another one says it is this one, so only its place in the group is certain.
+                (Some(pressed), _, _) if pressed.doubled => {
+                    machine = None;
+                    kept = Some("Another computer says it is this one, so this only takes it out of your group. Look at the list for what else it can do.".to_owned());
+                    None
+                }
+                (Some(pressed), id, _) => {
+                    let server = &pressed.member.end.server_id;
+                    let its = |id: &String| sure_server(c, id).as_ref() == Ok(server);
+                    let other = id.as_ref().and_then(|id| twin(server, id));
+                    if other.is_some() || !id.as_ref().is_some_and(its) {
                         machine = None;
                     }
-                    Some(end.server_id.clone())
+                    kept = other.map(|other| {
+                        format!(
+                            "{other} is saved here with the same Ghostex id, so the saved entries stay. Remove each one you don’t want."
+                        )
+                    });
+                    Some(server.clone())
                 }
                 (None, Some(id), _) => match sure_server(c, id) {
-                    Ok(server) => match another_saved_with(&server, id) {
+                    Ok(server) => match twin(&server, id) {
                         Some(other) => {
-                            let named = saved().into_iter().find(|one| one["id"] == *other);
-                            let other = named.as_ref().map_or("Another computer", device_name);
-                            stays = Some(format!(
+                            kept = Some(format!(
                                 "{other} is saved here with the same Ghostex id, so this only removes this entry. Everything {other} can do stays."
                             ));
                             None
@@ -286,7 +329,7 @@ impl GhostexGpuiApp {
                         None => Some(server),
                     },
                     Err(why) => {
-                        stays = Some(why.to_owned());
+                        kept = Some(why.to_owned());
                         None
                     }
                 },
@@ -295,13 +338,18 @@ impl GhostexGpuiApp {
                     .map(str::to_owned),
                 (None, None, None) => None,
             };
-            let mut member = what.member;
-            if let (Some(shown), Some(server)) = (shown, server.as_deref()) {
-                let (place, why) = place_in_group(shown, server);
-                member = place;
-                stays = why.map(str::to_owned);
+            let pressed_id = pressed.map(|one| one.id.as_str());
+            let (member, stays) = match shown {
+                Some(shown) if server.is_some() || pressed.is_some() => {
+                    place_in_group(shown, server.as_deref(), pressed_id)
+                }
+                _ => (None, None),
+            };
+            if stays == Some(SAME_ID) {
+                server = None;
             }
-            (server, member, stays, end.map(|end| end.name))
+            let name = pressed.map(|one| one.member.end.name.clone());
+            (server, member, stays, kept, name)
         };
         #[cfg(ghostex_web)]
         let (server, member, name): (Option<String>, _, Option<String>) = (None, what.member, None);
@@ -318,6 +366,8 @@ impl GhostexGpuiApp {
             member,
             #[cfg(not(ghostex_web))]
             stays,
+            #[cfg(not(ghostex_web))]
+            kept,
             server,
             pairing: what.pairing.map(|one| one.device),
             name,
@@ -332,7 +382,8 @@ impl GhostexGpuiApp {
     }
 
     /// The computers that can open this one still, and may be the one being removed for all Ghostex
-    /// knows. None once that one has proved its own key, unless a copy of it has the same.
+    /// knows: those whose key no computer proved to have, also when this one proved another key,
+    /// and copies of this one.
     #[cfg(not(ghostex_web))]
     fn may_be_it(&self, remove: &Remove, cx: &Context<Self>) -> Vec<String> {
         if remove.pairing.is_some() {
@@ -340,13 +391,12 @@ impl GhostexGpuiApp {
         }
         let keys = ComputerKeys::now();
         let machine = remove.saved_as();
-        let proved = machine.is_some_and(|machine| keys.has_proved(machine));
         let may = |one: &LetIn| {
             let (key, pinned) = (one.key.as_deref(), one.server.as_deref());
             let copy = key.is_some_and(|key| {
                 keys.copied(key) && machine.is_some_and(|machine| keys.proved(machine, key))
             });
-            copy || (!proved && keys.server_of(key, pinned).is_none() && !remove.ends(&keys, one))
+            copy || (keys.nobodys(key, pinned) && !remove.ends(&keys, one))
         };
         let view = self.native_sidebar.checks.controls.view.as_ref();
         view.and_then(|view| view.read(cx).computers_let_in())
@@ -364,14 +414,23 @@ impl GhostexGpuiApp {
         let c = &self.native_sidebar.checks;
         let shown = c.mesh.shown.as_ref();
         if let Some(member) = remove.member.as_deref() {
+            // A computer says its own id, so the name shows which place in the group goes.
+            let place = shown.and_then(|shown| shown.mesh.as_ref()?.member(member));
+            if let Some(place) = place.filter(|one| one.member.end.name != remove.name) {
+                lines.push(format!(
+                    "In your group of computers it’s called {}. It’s taken out there.",
+                    place.member.end.name
+                ));
+            }
             let who = shown.and_then(|shown| super::mesh_dialog::who_cuts_it_off(shown, member));
             lines.push(format!(
                 "Its agents and yours can’t reach each other any more. {}",
                 who.unwrap_or_default()
             ));
-        } else if let Some(why) = &remove.stays {
-            lines.push(why.clone());
+        } else if let Some(why) = remove.stays {
+            lines.push(why.to_owned());
         }
+        lines.extend(remove.kept.clone());
         let view = c.controls.view.as_ref();
         let let_in = view.and_then(|view| view.read(cx).computers_let_in());
         let keys = ComputerKeys::now();
@@ -392,7 +451,7 @@ impl GhostexGpuiApp {
         lines.extend(may_still_get_in(&self.may_be_it(remove, cx)));
         let others = shown
             .and_then(|shown| shown.mesh.as_ref())
-            .is_some_and(|mesh| mesh.members().count() > 2);
+            .is_some_and(|mesh| mesh.members().len() > 2);
         if others && remove.member.is_some() {
             lines.push(
                 "If you connected it to another of your computers by itself, remove it there too."
@@ -605,10 +664,11 @@ impl GhostexGpuiApp {
             };
             remove.working = true;
             remove.error = None;
-            // Nothing in the group is certain to be one without a server.
-            match remove.server.clone() {
-                Some(server) => self.look_up_the_group(server, cx),
-                None => self.end_pairings(cx),
+            // Nothing in the group is certain to be one that is known by neither.
+            if remove.server.is_some() || remove.member.is_some() {
+                self.look_up_the_group(cx)
+            } else {
+                self.end_pairings(cx)
             }
             cx.notify();
         }
@@ -620,7 +680,7 @@ impl GhostexGpuiApp {
     /// the page may not have read it yet, or it changed since. What the question didn't say is said
     /// first.
     #[cfg(not(ghostex_web))]
-    fn look_up_the_group(&mut self, server: String, cx: &mut Context<Self>) {
+    fn look_up_the_group(&mut self, cx: &mut Context<Self>) {
         let step = self.limit_step(Duration::from_secs(60), cx);
         let executor = cx.background_executor().clone();
         cx.spawn(async move |app, cx| {
@@ -638,9 +698,12 @@ impl GhostexGpuiApp {
                         return app.removal_stopped(why, cx);
                     }
                 };
-                let (member, stays) = place_in_group(&shown, &server);
-                let stays = stays.map(str::to_owned);
                 let checks = &mut app.native_sidebar.checks;
+                let Some(remove) = checks.removal.as_ref() else {
+                    return;
+                };
+                let (member, stays) =
+                    place_in_group(&shown, remove.server.as_deref(), remove.member.as_deref());
                 let busy = checks.mesh.busy;
                 if !busy {
                     checks.mesh.shown = Some(shown);
@@ -651,6 +714,9 @@ impl GhostexGpuiApp {
                 let unsaid = (member.is_some() && member != remove.member)
                     || (stays.is_some() && stays != remove.stays);
                 (remove.member, remove.stays) = (member.clone(), stays);
+                if stays == Some(SAME_ID) {
+                    remove.server = None;
+                }
                 match member {
                     _ if unsaid => app.removal_stopped(
                         "Your computers just changed. Read this again, then go on.".into(),
@@ -762,7 +828,8 @@ impl GhostexGpuiApp {
             return;
         };
         let title = format!("Removed {}.", remove.name);
-        let mut more: Vec<String> = remove.stays.iter().cloned().collect();
+        let stays = remove.stays.map(str::to_owned);
+        let mut more: Vec<String> = stays.into_iter().chain(remove.kept.clone()).collect();
         more.extend(may_still_get_in(&self.may_be_it(remove, cx)));
         let more = more.join(" ");
         let id = remove

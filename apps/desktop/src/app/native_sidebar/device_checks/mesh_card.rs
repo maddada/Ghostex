@@ -411,19 +411,21 @@ impl GhostexGpuiApp {
     /// disconnected.
     pub(super) fn main_to_change(shown: &Shown) -> Option<String> {
         let mesh = shown.mesh.as_ref().filter(|_| shown.may_change())?;
-        (mesh.members().count() > 1).then(|| mesh.hub().to_owned())
+        (mesh.members().len() > 1).then(|| mesh.hub().to_owned())
     }
 
-    /// The saved computer `machine`, or the one you're on, as the user's group of computers has it.
+    /// The saved computer `machine`, or the one you're on, as the user's group of computers has it,
+    /// where that is certain: its window changes what agents may do there.
     pub(super) fn member_of(&self, c: &Checks, machine: &str) -> Option<Listed> {
         let shown = c.mesh.shown.as_ref()?;
         if local_id(machine) {
             return shown.me().cloned();
         }
-        let server = self.server_of(c, machine)?;
-        let mut members = shown.mesh.as_ref()?.members();
+        let server = super::removal::sure_server(c, machine).ok()?;
+        let members = shown.mesh.as_ref()?.members();
         members
-            .find(|one| one.member.end.server_id == server)
+            .iter()
+            .find(|one| one.member.end.server_id == server && !one.doubled)
             .cloned()
     }
 
@@ -450,7 +452,7 @@ impl GhostexGpuiApp {
         let several = shown
             .mesh
             .as_ref()
-            .is_some_and(|mesh| mesh.members().count() > 1);
+            .is_some_and(|mesh| mesh.members().len() > 1);
         let fallback = several.then(|| EasyFallback {
             on: shown.easy_on(),
             locked: !may_change,
@@ -587,7 +589,7 @@ impl GhostexGpuiApp {
             menu.push(allow_again(&server));
         }
         // Where the group can't be changed, this computer can still forget one it saved.
-        if shown.may_change() || (!me && machine.is_some()) {
+        if shown.may_change() || (!me && machine.is_some() && !member.doubled) {
             if !menu.is_empty() {
                 menu.push(MenuRow::Line);
             }
@@ -678,11 +680,17 @@ impl GhostexGpuiApp {
     }
 
     /// A computer that can open this one and that nothing here shows to be one of the others in the
-    /// list, so it stands by itself with its own Remove. `one_way`: it certainly is none of them.
-    fn let_in_row(&self, one: LetIn, one_way: bool, index: usize, cx: &mut Context<Self>) -> Row {
+    /// list, so it stands by itself with its own Remove.
+    fn let_in_row(
+        &self,
+        one: LetIn,
+        connect_back: bool,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> Row {
         let line = if one.legacy {
             "Has to be paired again before it can open this computer"
-        } else if one_way {
+        } else if one.server.is_some() {
             "Can open this computer, but not the other way yet"
         } else {
             "Can open this computer"
@@ -698,7 +706,7 @@ impl GhostexGpuiApp {
             dot: None,
             main: false,
             opens: None,
-            button: one_way.then(|| {
+            button: connect_back.then(|| {
                 button("Connect back", 9700 + index, Look::Secondary, None)
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.open_app_modal_from_bridge(
@@ -788,7 +796,8 @@ impl GhostexGpuiApp {
             list = list.child(warning(c.mesh.notice.clone(), "", None));
         }
         let mut drawn: Vec<Row> = vec![];
-        // The other computers with a row: the saved entry that certainly is it, and its server.
+        // The other computers with a row whose Remove ends their pairing too: the saved entry that
+        // certainly is it, and its server.
         let mut listed: Vec<(Option<&str>, Option<&str>)> = vec![];
         let sure = |machine: &str, server: &str| {
             super::removal::sure_server(c, machine).is_ok_and(|sure| sure == server)
@@ -807,7 +816,8 @@ impl GhostexGpuiApp {
                 let certain = its.iter().find(|machine| sure(machine, server)).copied();
                 let machine = certain.or(its.first().copied());
                 used.extend(machine);
-                if Some(member.id.as_str()) != me {
+                let removes = !member.doubled && (shown.may_change() || machine.is_some());
+                if Some(member.id.as_str()) != me && removes {
                     listed.push((certain, Some(server)));
                 }
                 drawn.push(self.member_row(
@@ -974,7 +984,7 @@ impl GhostexGpuiApp {
         } else {
             ComputerKeys::now()
         };
-        // One above that never proved its key may be any of these.
+        // One above that never proved its key may be any of these: nothing to connect back then.
         let all_proved = listed
             .iter()
             .all(|(machine, _)| machine.is_some_and(|machine| keys.has_proved(machine)));
@@ -984,9 +994,9 @@ impl GhostexGpuiApp {
                 continue;
             }
             let known = keys.server_of(key, pinned).map(str::to_owned);
-            let one_way = !one.legacy && (known.is_some() || all_proved);
+            let connect_back = !one.legacy && (known.is_some() || all_proved);
             one.server = known;
-            let row = self.let_in_row(one, one_way, drawn.len(), cx);
+            let row = self.let_in_row(one, connect_back, drawn.len(), cx);
             drawn.push(row);
         }
         // Each kind in the order it came: this computer first, then by name.

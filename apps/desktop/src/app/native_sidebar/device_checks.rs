@@ -299,7 +299,6 @@ impl GhostexGpuiApp {
         checks.screen_help = None;
         checks.generation += 1;
         let generation = checks.generation;
-        #[cfg(not(ghostex_web))]
         cx.notify();
         cx.spawn(async move |this, cx| {
             let reports = futures::stream::iter(sources)

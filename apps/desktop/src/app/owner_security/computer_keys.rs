@@ -43,6 +43,12 @@ impl ComputerKeys {
         self.with(key).any(|one| one.machine == machine)
     }
 
+    /// No computer proved to have `key`, and nothing else tells whose pairing it is.
+    pub(crate) fn nobodys(&self, key: Option<&str>, pinned: Option<&str>) -> bool {
+        let proved = key.is_some_and(|key| self.with(key).next().is_some());
+        !proved && self.server_of(key, pinned).is_none()
+    }
+
     fn with<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a Proof> {
         let has = move |one: &&Proof| one.keys.iter().any(|known| known == key);
         self.0.iter().filter(has)
@@ -157,6 +163,8 @@ mod tests {
         assert!(!keys.is(Some("y-key"), None, Some("x"), Some("S8")));
         assert!(!keys.is(None, Some("S8"), Some("x"), Some("S8")));
         assert_eq!(keys.server_of(Some("x-key"), None), None);
+        // One that proves another key than it was let in with is named, not taken for proved.
+        assert!(keys.nobodys(Some("z-key"), None) && !keys.nobodys(Some("x-key"), None));
         // Copies of one disk, one of them removed.
         let keys = known(&[("x", "S1", &["same"], false), ("y", "S2", &["same"], true)]);
         assert!(!keys.is(Some("same"), None, Some("y"), Some("S2")));
