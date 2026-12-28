@@ -1,12 +1,14 @@
 //! Where a page on another computer's own localhost can be reached from this computer's browser.
 
-/// `url` at the computer's saved address, when the page answers there. Asks the network, so never
+/// `url` at the computer's saved address, when that is a private-network one and the page answers
+/// there. Asks the network, so never
 /// on the main thread. It opens no port or forward: a server that listens only to its own computer
 /// does not answer.
 #[cfg(not(ghostex_web))]
 pub(crate) fn answering_address(url: &str, machine_id: &str) -> Option<String> {
-    let there = url_at_host(url, &computer_host(machine_id)?)?;
-    page_answers(&there).then_some(there)
+    let host = computer_host(machine_id)?;
+    let there = url_at_host(url, &host)?;
+    (is_on_private_network(&host) && page_answers(&there)).then_some(there)
 }
 
 #[cfg(ghostex_web)]
@@ -20,6 +22,7 @@ mod native {
 
     use gpui::http_client::Url;
 
+    use crate::app::helpers::remote::browser_route::ip_is_private;
     use crate::app::helpers::remote::config::gpui_remote_machine_config_from_settings;
     use crate::app::helpers::remote::ssh_connection_share::gpui_remote_ssh_host_name;
     use crate::app::helpers::remote::types::GpuiRemoteMachineTransport;
@@ -37,6 +40,20 @@ mod native {
             return None;
         }
         gpui_remote_ssh_host_name(&config)
+    }
+
+    /// CDXC:Browser 2026-12-28 WHY:
+    /// Outside SSH the page and its address, with any token in it, go over the network as they are. On the internet everyone on the way could read them, so there the notice comes first.
+    pub(super) fn is_on_private_network(host: &str) -> bool {
+        use std::net::ToSocketAddrs as _;
+
+        let host = host.trim_matches(['[', ']']).to_string();
+        let (found, addresses) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = found.send((host.as_str(), 0).to_socket_addrs().map(Vec::from_iter));
+        });
+        matches!(addresses.recv_timeout(PATIENCE), Ok(Ok(all))
+            if !all.is_empty() && all.iter().all(|address| ip_is_private(address.ip())))
     }
 
     fn is_loopback(host: &str) -> bool {

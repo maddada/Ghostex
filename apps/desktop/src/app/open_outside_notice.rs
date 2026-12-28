@@ -2,13 +2,16 @@
 //! the button that says it might not work there.
 //!
 //! CDXC:Browser 2026-12-28 DECISION:
-//! User, of the button that refused such a page with a message far away from it: "pls make it still open but it should require clicking twice, first click it shows notice below this saying that the page might not work cuz it's from the remote machine 2nd click on the button it opens fine". So the second click always opens it. A page that answers at that computer's own address opens there with the first click, without the notice. Supersedes the refusal "This page runs on <computer>, which only Ghostex's Browser reaches".
+//! User, of the button that refused such a page with a message far away from it: "pls make it still open but it should require clicking twice, first click it shows notice below this saying that the page might not work cuz it's from the remote machine 2nd click on the button it opens fine". So the second click always opens it. Supersedes the refusal "This page runs on <computer>, which only Ghostex's Browser reaches".
 //!
 //! CDXC:Browser 2026-12-28 DECISION:
 //! User, of the notice's words "It might not work in your browser": "It might not work in the external browser". The menus say "Open in External Browser" too.
 //!
 //! CDXC:Browser 2026-12-28 WHY:
 //! The notice never takes the keyboard. Taking it would close an address that is being typed in Flow, and the button would move away from under the pointer before the second click.
+//!
+//! CDXC:Browser 2026-12-28 WHY:
+//! Not from the user's words: a page that answers at that computer's own private-network address opens there with the first click, without the notice, because it works there.
 //! SEE-ALSO: helpers/remote/outside_address.rs (where such a page answers).
 
 use std::time::Duration;
@@ -171,7 +174,11 @@ impl GhostexGpuiApp {
     fn show_outside_notice(&mut self, number: u64, cx: &mut Context<Self>) {
         self.defer_in_main_window(cx, move |this, window, cx| {
             let ask = this.outside_ask.as_ref().filter(|ask| ask.number == number);
-            if !ask.is_some_and(|ask| this.outside_page_is_open(&ask.page)) {
+            let Some(ask) = ask else {
+                return;
+            };
+            if !this.outside_page_is_open(&ask.page) {
+                this.end_outside_ask(cx);
                 return;
             }
             let leaves = cx.spawn(async move |this, cx| {

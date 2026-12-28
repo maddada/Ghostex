@@ -69,6 +69,8 @@ pub(super) struct PageFace {
     pub(super) site: SharedString,
     /// The default browser can open it: no blank page, and no file of this computer.
     pub(super) web: bool,
+    /// It has no address yet.
+    empty: bool,
     back: bool,
     forward: bool,
     loading: bool,
@@ -135,6 +137,7 @@ impl PageFace {
             site: crate::app::screenshot_mode::masked_string(short(&address)).into(),
             address: address.into(),
             web: is_web(&tab.url),
+            empty: tab.has_no_page(),
             covered,
             back: tab.runtime_can_go_back,
             forward: tab.runtime_can_go_forward,
@@ -445,7 +448,7 @@ impl IslandsStage {
         cx: &App,
     ) -> Option<String> {
         let address = self.address.as_ref();
-        let address = address.filter(|address| address.page == page && !face.web)?;
+        let address = address.filter(|address| address.page == page && face.empty)?;
         normalize_address(address.input.read(cx).value().as_ref()).filter(|url| is_web(url))
     }
 

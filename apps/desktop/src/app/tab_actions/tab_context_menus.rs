@@ -36,7 +36,7 @@ impl GhostexGpuiApp {
     ) -> Option<String> {
         let tab = self.browser_tabs.active_tab_for_pane(pane_id)?;
         let web = |url: &str| url.starts_with("http://") || url.starts_with("https://");
-        if web(&tab.url) {
+        if !tab.has_no_page() {
             return None;
         }
         let input = self.browser_address_inputs.get(&pane_id)?;
