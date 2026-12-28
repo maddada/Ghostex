@@ -113,10 +113,23 @@ impl MediaGenPage {
         if let Some(picked) = &self.selected_model {
             return known(picked);
         }
+        self.usual_sound_models().into_iter().next()
+    }
+
+    /// The saved model and its fallback, without one that can't make this kind of sound.
+    pub(super) fn usual_sound_models(&self) -> Vec<&ModelOption> {
+        let makes_it = |model: &&ModelOption| {
+            model
+                .sound
+                .as_ref()
+                .is_some_and(|facts| facts.can_make(self.sound.sound))
+        };
         [&self.default_audio_primary, &self.default_audio_secondary]
             .into_iter()
             .flatten()
-            .find_map(|spec| known(spec))
+            .filter_map(|spec| self.models.iter().find(|model| &model.spec == spec))
+            .filter(makes_it)
+            .collect()
     }
 
     /// What a sound of `model` costs with what is asked for now.

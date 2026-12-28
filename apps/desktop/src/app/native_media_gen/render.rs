@@ -247,6 +247,7 @@ impl MediaGenPage {
                 is_picked,
                 move |this, _, cx| {
                     this.selected_model = Some(spec_for_click.clone());
+                    this.banner = None;
                     cx.notify();
                 },
                 cx,
@@ -308,15 +309,28 @@ impl MediaGenPage {
                 cx,
             ));
 
-        let active_secondary = match kind {
-            GenKind::Image => self.default_image_secondary.as_deref(),
-            GenKind::Edit => self.default_edit_secondary.as_deref(),
-            GenKind::Video => self.default_video_secondary.as_deref(),
-            GenKind::Audio => self.default_audio_secondary.as_deref(),
+        let mut usual_sounds = self.usual_sound_models().into_iter();
+        let (first, active_secondary) = match kind {
+            GenKind::Image => (
+                active_default.as_deref(),
+                self.default_image_secondary.as_deref(),
+            ),
+            GenKind::Edit => (
+                active_default.as_deref(),
+                self.default_edit_secondary.as_deref(),
+            ),
+            GenKind::Video => (
+                active_default.as_deref(),
+                self.default_video_secondary.as_deref(),
+            ),
+            GenKind::Audio => (
+                usual_sounds.next().map(|model| model.spec.as_str()),
+                usual_sounds.next().map(|model| model.spec.as_str()),
+            ),
         };
         let hint_text = if kind == GenKind::Video {
             "Pick a video model. The prices are for this length and size:".to_string()
-        } else if let Some(ref def) = active_default {
+        } else if let Some(def) = first {
             let name = |spec: &str| {
                 self.models_for_active_kind()
                     .into_iter()
