@@ -115,6 +115,9 @@ struct CachedGroupMenus {
     hidden_group: bool,
     /// Whether this group's computer supports muting (`SidebarMenus::project_can_be_muted`).
     mutes: bool,
+    /// `SidebarMenus::own_computer_is_away`, which a project on several computers can change without
+    /// its core moving.
+    own_computer_is_away: bool,
     /// Per-group `(sleeps_nothing, closes_nothing)` from `SidebarMenus::group_takes_nothing`, so
     /// an idle/working flip in one project only rebuilds that project's menu.
     takes_nothing: (bool, bool),
@@ -767,6 +770,7 @@ fn group_menus(
     let core = &group.core;
     let hidden_group = input.hidden_items.hides_group(&core.group_id);
     let mutes = menus.project_can_be_muted(&core.group_id);
+    let own_computer_is_away = menus.own_computer_is_away(group);
     let takes_nothing = menus.group_takes_nothing(&core.group_id);
     let space_project_key = group.space_project.as_ref().map(|project| {
         project
@@ -787,6 +791,7 @@ fn group_menus(
                 && cached.space_project_key.as_deref() == space_project_key
                 && cached.hidden_group == hidden_group
                 && cached.mutes == mutes
+                && cached.own_computer_is_away == own_computer_is_away
                 && cached.takes_nothing == takes_nothing
                 && cached.remote_launcher.as_ref() == remote_launcher
             {
@@ -826,6 +831,7 @@ fn group_menus(
             space_project_key: space_project_key.map(str::to_string),
             hidden_group,
             mutes,
+            own_computer_is_away,
             takes_nothing,
             remote_launcher: remote_launcher.cloned(),
             menu: menu.clone(),
@@ -1234,7 +1240,7 @@ fn build_session(
     // The project of a thread drawn under a coordinator of another project (gx-core
     // `sidebar_view/thread_fold.rs`), drawn by native_sidebar/threads.rs.
     insert_optional(&mut details, "threadProject", row.thread_project.clone());
-    // A chat put with a project of another computer (gx-core `sidebar_view/placed_chats.rs`).
+    // A chat whose computer its group doesn't speak for (gx-core `sidebar_view/machines.rs`).
     if let Some(is_out_of_reach) = row.is_out_of_reach {
         details.insert("stale".to_string(), json!(is_out_of_reach));
     }

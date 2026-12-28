@@ -322,7 +322,9 @@ pub struct GroupCore {
     /// The machine this group belongs to; absent for this computer's groups.
     pub remote_machine: Option<RemoteMachineView>,
     /// The machine's stream is down while its rows are still held, so the group draws faded and
-    /// its terminal rows are not interactive. Never set for this computer's groups.
+    /// its terminal rows are not interactive. Never set for this computer's groups. A project of
+    /// several machines is only while none of them is live; a row says it of its own machine
+    /// (`SessionRow::is_out_of_reach`).
     pub is_stale: bool,
     /// The machines that have this project, for a project the one-list sidebar merged from more
     /// than one machine or took from another machine (`merged.rs`); empty for a project only this
@@ -1279,8 +1281,9 @@ pub struct SessionRow {
     /// The project a coordinator's thread runs in, when the list draws it under a coordinator of
     /// another project (`thread_fold.rs`): the row's project line.
     pub thread_project: Option<String>,
-    /// Whether the session's computer is out of reach, on a row the user put in the group of a
-    /// project on another one (`placed_chats.rs`); elsewhere the group's `is_stale` says it.
+    /// Whether the session's computer is out of reach, on a row whose group may say otherwise: a
+    /// project on several computers (`merged.rs`), a row the user put in another project's group
+    /// (`placed_chats.rs`). `None` when the group's `is_stale` says it.
     pub is_out_of_reach: Option<bool>,
     /// The worktree the session runs in, when its parent project's group lists it
     /// (`worktree_fold.rs`); `None` everywhere else, a worktree's own group included.
