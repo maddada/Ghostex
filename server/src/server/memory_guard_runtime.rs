@@ -170,11 +170,7 @@ fn measure(state: &AppState, fresh: bool) -> Vec<Candidate> {
             let agent = guard::agent_name(
                 crate::session_chat_follower::session_chat_agent_for_session(&session).as_deref(),
             );
-            Some(Candidate {
-                key,
-                agent,
-                usage,
-            })
+            Some(Candidate { key, agent, usage })
         })
         .collect::<Vec<_>>();
     candidates.sort_by(|a, b| b.usage.total.cmp(&a.usage.total));
