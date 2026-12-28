@@ -327,7 +327,7 @@ impl InboxPage {
             border: p.hairline,
             focus_border: p.muted,
             text_size: ROW_TEXT * chat_scale(),
-            radius: corners * chat_scale(),
+            radius: corners,
         };
         let least = 44.0 * chat_scale();
         let field = modal_text_area_skinned(p, &reply.input, skin, least, false, None, window, cx);
