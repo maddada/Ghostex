@@ -110,10 +110,10 @@ pub(crate) fn set_window_frame(native: NativeWindow, frame: Bounds<Pixels>, scal
         unsafe {
             GhostexGpuiCaptureSetWindowFrame(
                 native as *mut std::ffi::c_void,
-                f32::from(frame.origin.x) as f64,
-                f32::from(frame.origin.y) as f64,
-                f32::from(frame.size.width) as f64,
-                f32::from(frame.size.height) as f64,
+                crate::app::app_zoom::system_points(f32::from(frame.origin.x)),
+                crate::app::app_zoom::system_points(f32::from(frame.origin.y)),
+                crate::app::app_zoom::system_points(f32::from(frame.size.width)),
+                crate::app::app_zoom::system_points(f32::from(frame.size.height)),
             )
         };
     }
@@ -130,10 +130,10 @@ pub(crate) fn cover_screen(native: NativeWindow, screen: Bounds<Pixels>) {
     unsafe {
         GhostexGpuiCaptureCoverScreen(
             native as *mut std::ffi::c_void,
-            f32::from(screen.origin.x) as f64,
-            f32::from(screen.origin.y) as f64,
-            f32::from(screen.size.width) as f64,
-            f32::from(screen.size.height) as f64,
+            crate::app::app_zoom::system_points(f32::from(screen.origin.x)),
+            crate::app::app_zoom::system_points(f32::from(screen.origin.y)),
+            crate::app::app_zoom::system_points(f32::from(screen.size.width)),
+            crate::app::app_zoom::system_points(f32::from(screen.size.height)),
         )
     };
     #[cfg(not(target_os = "macos"))]
@@ -170,7 +170,7 @@ pub(crate) fn set_window_regions(native: NativeWindow, regions: &[Region], scale
                     bounds.size.height,
                 ]
             })
-            .map(|value| f64::from(f32::from(value)))
+            .map(|value| crate::app::app_zoom::system_points(f32::from(value)))
             .collect();
         // The round corners, the shadow and the scale are the others'.
         let _ = scale;
@@ -231,8 +231,8 @@ pub(crate) fn make_resizable(native: NativeWindow, min: gpui::Size<Pixels>) {
     unsafe {
         GhostexGpuiCaptureMakeResizable(
             native as *mut std::ffi::c_void,
-            f32::from(min.width) as f64,
-            f32::from(min.height) as f64,
+            crate::app::app_zoom::system_points(f32::from(min.width)),
+            crate::app::app_zoom::system_points(f32::from(min.height)),
         )
     };
     #[cfg(not(target_os = "macos"))]
@@ -257,8 +257,14 @@ pub(crate) fn window_frame(native: NativeWindow) -> Option<Bounds<Pixels>> {
         }
         .then(|| {
             Bounds::new(
-                point(px(x as f32), px(y as f32)),
-                gpui::size(px(width as f32), px(height as f32)),
+                point(
+                    px(crate::app::app_zoom::from_system_points(x)),
+                    px(crate::app::app_zoom::from_system_points(y)),
+                ),
+                gpui::size(
+                    px(crate::app::app_zoom::from_system_points(width)),
+                    px(crate::app::app_zoom::from_system_points(height)),
+                ),
             )
         })
     }
@@ -433,8 +439,12 @@ pub(crate) fn pointer(scale: f32) -> Option<Point<Pixels>> {
     {
         let _ = scale;
         let (mut x, mut y) = (0f64, 0f64);
-        unsafe { GhostexGpuiPointerScreenLocation(&mut x, &mut y) }
-            .then(|| point(px(x as f32), px(y as f32)))
+        unsafe { GhostexGpuiPointerScreenLocation(&mut x, &mut y) }.then(|| {
+            point(
+                px(crate::app::app_zoom::from_system_points(x)),
+                px(crate::app::app_zoom::from_system_points(y)),
+            )
+        })
     }
     #[cfg(target_os = "windows")]
     {
@@ -453,8 +463,15 @@ pub(crate) fn pen_pointer(scale: f32) -> Option<(Point<Pixels>, bool)> {
     {
         let _ = scale;
         let (mut x, mut y, mut pressed) = (0f64, 0f64, false);
-        unsafe { GhostexGpuiPenPointer(&mut x, &mut y, &mut pressed) }
-            .then(|| (point(px(x as f32), px(y as f32)), pressed))
+        unsafe { GhostexGpuiPenPointer(&mut x, &mut y, &mut pressed) }.then(|| {
+            (
+                point(
+                    px(crate::app::app_zoom::from_system_points(x)),
+                    px(crate::app::app_zoom::from_system_points(y)),
+                ),
+                pressed,
+            )
+        })
     }
     #[cfg(target_os = "windows")]
     {

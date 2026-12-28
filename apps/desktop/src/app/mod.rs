@@ -50,6 +50,7 @@ pub(crate) mod agent_update_password_modal_lifecycle;
 pub(crate) mod agents_hub_modal_lifecycle;
 pub(crate) mod app_modal_hydrate;
 pub(crate) mod app_new;
+pub(crate) mod app_zoom;
 pub(crate) mod background_jobs;
 pub(crate) mod browser_agent_pages;
 pub(crate) mod browser_blank_page;

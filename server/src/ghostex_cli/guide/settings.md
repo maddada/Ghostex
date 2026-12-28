@@ -395,7 +395,7 @@ How to use this file:
 
 #### Size & Zoom
 
-- **Scale (%)** `interfaceScalePercent` (number 70 to 200 step 5 default 100): Scale the sidebar, every chat, files open in the Files view and the terminal text together, from 70% to 200%. The top bar of Flow's panes and the notifications list follow it. Other menus, dialogs and Classic's header keep their size. Cmd+= and Cmd+- (Ctrl on Windows and Linux) change it from anywhere, and Cmd+0 sets 100%. Default: 100%.
+- **Scale (%)** `interfaceScalePercent` (number 70 to 200 step 5 default 100): Scale the sidebar, every chat, files open in the Files view and the terminal text together, from 70% to 200%. Menus, dialogs, panels and headers follow it. Web pages keep their own zoom. Cmd+= and Cmd+- (Ctrl on Windows and Linux) change it from anywhere, and Cmd+0 sets 100%. Default: 100%.
 - **Scale areas separately** `interfaceScaleAreasSeparately` (boolean, default false): Give the sidebar, chat, Files and terminal text their own sizes instead of one Scale. Cmd+= and Cmd+- then change only the area you are in. The terminal's own size is on the Terminal page. Default: off, or on when you had already changed one of those sizes.
 - **Sidebar zoom (%)** `agentManagerZoomPercent` (number 50 to 200 default 100): Scale the sidebar, from 50% to 200%, when Scale areas separately is on.
 - **Chat zoom (%)** `sessionChatZoomPercent` (number 70 to 200 step 5 default 100): Scale every desktop chat, including messages and the prompt composer, from 70% to 200% in 5% steps, when Scale areas separately is on. The top bar of Flow's panes and the notifications list follow it. Cmd+= and Cmd+- in a chat change it too, and Cmd+0 sets 100%. Default: 100%.

@@ -538,10 +538,10 @@ fn show_drawer_window(
         GhostexGpuiDocsDrawerShow(
             native_view,
             parent,
-            f64::from(frame.origin.x.as_f32()),
-            f64::from(frame.origin.y.as_f32()),
-            f64::from(frame.size.width.as_f32()),
-            f64::from(frame.size.height.as_f32()),
+            crate::app::app_zoom::system_points(frame.origin.x.as_f32()),
+            crate::app::app_zoom::system_points(frame.origin.y.as_f32()),
+            crate::app::app_zoom::system_points(frame.size.width.as_f32()),
+            crate::app::app_zoom::system_points(frame.size.height.as_f32()),
             slide_seconds,
         );
     }

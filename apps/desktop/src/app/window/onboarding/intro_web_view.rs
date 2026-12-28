@@ -30,10 +30,10 @@ impl IntroWebView {
         }
         self.frame.set(Some(bounds));
         self.backend.set_frame(
-            f64::from(bounds.origin.x.as_f32()),
-            f64::from(bounds.origin.y.as_f32()),
-            f64::from(bounds.size.width.as_f32()),
-            f64::from(bounds.size.height.as_f32()),
+            crate::app::app_zoom::system_points(bounds.origin.x.as_f32()),
+            crate::app::app_zoom::system_points(bounds.origin.y.as_f32()),
+            crate::app::app_zoom::system_points(bounds.size.width.as_f32()),
+            crate::app::app_zoom::system_points(bounds.size.height.as_f32()),
         );
     }
 

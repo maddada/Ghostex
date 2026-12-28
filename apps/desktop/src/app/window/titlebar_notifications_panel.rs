@@ -40,7 +40,7 @@ const NOTIFICATION_COMPUTER_ICON_SIZE: f32 = 12.0;
 /// (native_inbox/parts.rs).
 ///
 /// CDXC:Notifications 2026-12-28 DECISION:
-/// User: "flow title and buttons on the top right of flow pane and notifications dropdown aren't affected in the main window of ghostex by me doing cmd + = and cmd + - please fix". So the whole dropdown follows the zoom keys and Settings' Scale, also while it is open (`fit_open_notifications_dropdown`). It supersedes "menus keep their size" (CDXC:Settings 2026-11-05 in the settings catalog's interface_scale.rs) for this dropdown.
+/// User: "flow title and buttons on the top right of flow pane and notifications dropdown aren't affected in the main window of ghostex by me doing cmd + = and cmd + - please fix". So the whole dropdown follows the zoom keys and Settings' Scale, also while it is open (`fit_open_notifications_dropdown`): with the whole app (CDXC:Settings 2026-12-28 in the settings catalog's interface_scale.rs), or with the chat when the areas scale separately.
 fn at_zoom(length: f32) -> Pixels {
     px(length * chat_scale())
 }

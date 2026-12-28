@@ -852,10 +852,10 @@ pub(crate) fn refresh_native_work_area_frame_clip(
     unsafe {
         GhostexGpuiCEFRefreshNativeViewWorkAreaCardCorners(
             native_view,
-            f64::from(inner.left().as_f32()),
-            f64::from(inner.top().as_f32()),
-            f64::from(inner.size.width.as_f32()),
-            f64::from(inner.size.height.as_f32()),
+            crate::app::app_zoom::system_points(inner.left().as_f32()),
+            crate::app::app_zoom::system_points(inner.top().as_f32()),
+            crate::app::app_zoom::system_points(inner.size.width.as_f32()),
+            crate::app::app_zoom::system_points(inner.size.height.as_f32()),
             f64::from(WORK_AREA_FRAME_INNER_RADIUS),
         )
     }

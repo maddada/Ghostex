@@ -2,6 +2,8 @@
 //! (app/titlebar/updates_menu_rows.rs) and the Start menu's rows use
 //! (app/titlebar/actions_menu_rows.rs), so the demo draws those rows from the app's own files.
 //! Colours are the app's dark-theme values.
+#[path = "../../app/app_zoom.rs"]
+pub(crate) mod app_zoom;
 #[path = "../../app/element/count_badge.rs"]
 pub(crate) mod element;
 #[allow(dead_code)]
