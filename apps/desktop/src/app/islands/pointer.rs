@@ -268,6 +268,9 @@ impl IslandsStage {
         self.scene.finish_pinch();
         self.scene.stop_coasting();
         self.middle_pressed = None;
+        if event.click_count == 1 {
+            self.click_closed = false;
+        }
         let at = on_stage(event.position, self.origin);
         let hit = self.scene.hit(at);
         let left = event.button == MouseButton::Left;
@@ -350,7 +353,9 @@ impl IslandsStage {
                 self.act(Action::SelectTab(tile, tab), cx);
             }
             DragSource::Tile(_) if event.click_count == 2 => {
-                self.act(Action::ToggleFill, cx);
+                if !self.click_closed {
+                    self.act(Action::ToggleFill, cx);
+                }
                 return;
             }
             DragSource::Tile(_) => {}
