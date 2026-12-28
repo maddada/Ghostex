@@ -63,7 +63,10 @@ pub(crate) async fn handle_session_chat_queue_http(
         {
             return crate::session_chat_send::passed_on_response(endpoint_path, request_id, passed);
         }
-        if let Some(passed) = crate::server::draft_move_messages::pass_on(state, &params).await {
+        let on_purpose = params.get("startupSend").and_then(Value::as_bool) != Some(true);
+        if let Some(passed) =
+            crate::server::draft_move_messages::pass_on(state, &params, on_purpose).await
+        {
             return crate::session_chat_send::passed_on_response(endpoint_path, request_id, passed);
         }
         if let Some((project_id, session_id)) = params

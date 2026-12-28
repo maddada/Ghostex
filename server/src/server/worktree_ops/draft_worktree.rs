@@ -34,6 +34,8 @@ pub(crate) const DRAFT_WORKTREE_MEMORY_KEY: &str = "newChatWorktree";
 const DRAFT_MOVED_CLOSE_REASON: &str = "movedToWorktree";
 /// How long a finished move waits for its client's `finish` before closing the draft itself.
 const DRAFT_CLOSE_GRACE: Duration = Duration::from_secs(60);
+/// How often it tries to, a grace apart, while what the draft holds can't be moved.
+const DRAFT_CLOSE_TRIES: usize = 10;
 /// How long a failed move stays readable.
 const MOVE_RESULT_TTL: Duration = Duration::from_secs(600);
 /// How long a finished one does: a tab of the draft opened again leads to the chat it became.
@@ -157,6 +159,20 @@ struct DraftMove {
     takes_messages: bool,
     /// The first message's row, held in the draft's queue until the move is over.
     first_row: Option<String>,
+    /// The held rows that were queued to wait for the turn to end.
+    queued_rows: Vec<String>,
+}
+
+impl DraftMove {
+    fn new(status: &DraftMoveStatus) -> Self {
+        Self {
+            status: status.clone(),
+            updated: Instant::now(),
+            takes_messages: false,
+            first_row: None,
+            queued_rows: Vec::new(),
+        }
+    }
 }
 
 /// Every move this gxserver ran recently, by the draft's `projectId:sessionId`.
@@ -187,18 +203,9 @@ fn read_move(project_id: &str, session_id: &str) -> Option<DraftMoveStatus> {
 fn write_move(project_id: &str, session_id: &str, status: DraftMoveStatus) {
     if let Ok(mut moves) = moves().lock() {
         let key = move_key(project_id, session_id);
-        let before = moves.get(&key);
-        let takes_messages = before.is_some_and(|entry| entry.takes_messages);
-        let first_row = before.and_then(|entry| entry.first_row.clone());
-        moves.insert(
-            key,
-            DraftMove {
-                status,
-                updated: Instant::now(),
-                takes_messages,
-                first_row,
-            },
-        );
+        let entry = moves.entry(key).or_insert_with(|| DraftMove::new(&status));
+        entry.status = status;
+        entry.updated = Instant::now();
     }
 }
 
@@ -209,6 +216,34 @@ pub(super) fn first_row(project_id: &str, session_id: &str) -> Option<String> {
         .get(&move_key(project_id, session_id))?
         .first_row
         .clone()
+}
+
+pub(super) fn note_queued_row(project_id: &str, session_id: &str, row: &Value) {
+    let (Ok(mut moves), Some(row)) = (moves().lock(), row.as_str()) else {
+        return;
+    };
+    if let Some(entry) = moves.get_mut(&move_key(project_id, session_id)) {
+        entry.queued_rows.push(row.to_string());
+    }
+}
+
+pub(super) fn queued_rows(project_id: &str, session_id: &str) -> Vec<String> {
+    let moves = moves().lock().ok();
+    moves
+        .and_then(|moves| {
+            let entry = moves.get(&move_key(project_id, session_id))?;
+            Some(entry.queued_rows.clone())
+        })
+        .unwrap_or_default()
+}
+
+/// Whether the draft of a finished move stayed a chat: someone prompted it in its own terminal, so
+/// it is neither a draft nor closed.
+pub(super) fn is_its_own_chat(state: &AppState, project_id: &str, session_id: &str) -> bool {
+    read_draft(state, project_id, session_id).is_ok_and(|(_, session)| {
+        !crate::agents::session_is_draft(&session)
+            && session.get("lifecycleState").and_then(Value::as_str) != Some("stopped")
+    })
 }
 
 /// Puts the first message in the queue of the draft that was just claimed; the claim goes when the
@@ -266,10 +301,8 @@ fn begin_move(project_id: &str, session_id: &str, label: String, takes_messages:
     moves.insert(
         key,
         DraftMove {
-            status: DraftMoveStatus::Creating { label },
-            updated: Instant::now(),
             takes_messages,
-            first_row: None,
+            ..DraftMove::new(&DraftMoveStatus::Creating { label })
         },
     );
     true
@@ -494,8 +527,12 @@ pub(crate) async fn draft_worktree(
         let moved = params.get("moved").and_then(Value::as_bool) == Some(true);
         // What the chat box still holds, so the last letters need no save of their own first.
         let typed = params.get("typed").and_then(Value::as_object);
-        let closed = finish_draft_move(state, &project_id, &session_id, moved, typed);
-        return Ok(json!({ "closed": closed }));
+        let end = finish_draft_move(state, &project_id, &session_id, moved, typed);
+        // `ownChat`: the chat box lets go of the move, and the chat goes on by itself.
+        return Ok(json!({
+            "closed": end == DraftEnd::Closed,
+            "ownChat": end == DraftEnd::ItsOwnChat,
+        }));
     }
     let starts_cloud_box = params
         .get("start")
@@ -862,12 +899,17 @@ fn start_draft_move(
         end_worktree_move(&state, (&project_id, &session_id), moved_to, status).await;
         if done {
             // No client may be watching (a CLI call, a closed window): close the draft anyway.
-            tokio::time::sleep(DRAFT_CLOSE_GRACE).await;
-            let state = state.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                finish_draft_move(&state, &project_id, &session_id, false, None)
-            })
-            .await;
+            for _ in 0..DRAFT_CLOSE_TRIES {
+                tokio::time::sleep(DRAFT_CLOSE_GRACE).await;
+                let (state, draft) = (state.clone(), (project_id.clone(), session_id.clone()));
+                let end = tokio::task::spawn_blocking(move || {
+                    finish_draft_move(&state, &draft.0, &draft.1, false, None)
+                })
+                .await;
+                if !matches!(end, Ok(DraftEnd::TryAgain)) {
+                    break;
+                }
+            }
         }
     });
     Ok(())
@@ -1446,49 +1488,71 @@ pub(crate) async fn rollback_draft_move(
     .await;
 }
 
-/// Closes the draft a finished move left behind; `false` when there is none to close.
-/// `typed`: what its chat box still holds, as `draft_move_messages::carry_typed_text` reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DraftEnd {
+    Closed,
+    /// There is none to close.
+    LeftAlone,
+    /// Someone prompted it in its own terminal, so it is theirs.
+    ItsOwnChat,
+    /// It still holds something of the user's that could not move: closed, nobody would find it.
+    TryAgain,
+}
+
+/// Closes the draft a finished move left behind, once everything the user wrote in it is in the new
+/// chat. `typed`: what its chat box still holds, as `draft_move_messages::carry_typed_text` reads it.
 fn finish_draft_move(
     state: &AppState,
     project_id: &str,
     session_id: &str,
     moved: bool,
     typed: Option<&Map<String, Value>>,
-) -> bool {
+) -> DraftEnd {
     if !moved
         && !matches!(
             read_move(project_id, session_id),
             Some(DraftMoveStatus::Done { .. })
         )
     {
-        return false;
+        return DraftEnd::LeftAlone;
+    }
+    let from = (project_id, session_id);
+    let to = match worktree_move(project_id, session_id) {
+        Some(DraftMoveStatus::Done {
+            project_id,
+            session_id,
+            ..
+        }) => Some((project_id, session_id)),
+        _ => None,
+    };
+    let not_moved = |what: &str, to: &(String, String), error: DomainStateError| {
+        log_worktree_session_failure(state, what, &to.0, &to.1, &error.message);
+        DraftEnd::TryAgain
+    };
+    // Nothing left as a rule: the move took them along.
+    if let Some(to) = &to {
+        let rest = super::draft_move_messages::take_along(state, from, (&to.0, &to.1), || ());
+        if let Err(error) = rest {
+            return not_moved("draftWorktree.messagesNotMoved", to, error);
+        }
     }
     let Ok((_, session)) = read_draft(state, project_id, session_id) else {
-        return false;
+        return DraftEnd::LeftAlone;
     };
-    // A draft someone prompted after all (typed in its terminal) is theirs: leave it.
-    if !crate::agents::session_is_draft(&session) {
-        return false;
-    }
-    if let Some(DraftMoveStatus::Done {
-        project_id: to_project,
-        session_id: to_session,
-        ..
-    }) = worktree_move(project_id, session_id)
-    {
-        let from = (project_id, session_id);
-        let to = (to_project.as_str(), to_session.as_str());
-        if let Err(error) = super::draft_move_messages::carry_typed_text(state, from, to, typed) {
-            log_worktree_session_failure(
-                state,
-                "draftWorktree.typedTextNotMoved",
-                to.0,
-                to.1,
-                &error.message,
-            );
-            // The draft keeps it: closed, nobody would find it again.
-            return false;
+    let still_a_draft = crate::agents::session_is_draft(&session);
+    // From a chat of its own only what its chat box held as the move ended, never what was typed
+    // in it later.
+    if let Some(to) = to.as_ref().filter(|_| still_a_draft || typed.is_some()) {
+        let text = super::draft_move_messages::carry_typed_text(state, from, (&to.0, &to.1), typed);
+        if let Err(error) = text {
+            return not_moved("draftWorktree.typedTextNotMoved", to, error);
         }
+    }
+    if !still_a_draft {
+        return match is_its_own_chat(state, project_id, session_id) {
+            true => DraftEnd::ItsOwnChat,
+            false => DraftEnd::LeftAlone,
+        };
     }
     let mut params = lifecycle_params(project_id, session_id);
     params.insert("action".into(), json!("close"));
@@ -1505,7 +1569,10 @@ fn finish_draft_move(
         let _ =
             schedule_presentation_session_delta(state, &db, &repository, project_id, session_id);
     }
-    response.response.status().is_success()
+    match response.response.status().is_success() {
+        true => DraftEnd::Closed,
+        false => DraftEnd::LeftAlone,
+    }
 }
 
 pub(crate) async fn handle_draft_worktree_http(

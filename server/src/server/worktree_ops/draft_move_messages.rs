@@ -12,7 +12,11 @@
 //!   them to the draft's own agent. A finished move takes the rows along, with their ids. A failed
 //!   one, or one that a gxserver restart ended, leaves them, and the chat box takes them back, also
 //!   a chat box that was opened later.
-//! - A message that arrives after the move goes into the new chat's queue.
+//! - One that was queued on purpose (Tab) waits for the turn to end there, as it would have here
+//!   (CDXC:SessionChat 2026-11-13 in session_chat_queue_runtime/scheduler.rs); the move remembers
+//!   which ones were.
+//! - A message that arrives after the move goes into the new chat's queue, unless the draft became
+//!   a chat of its own meanwhile (someone prompted it in its terminal).
 //! - The send ledger (session_chat_send_requests.rs) stands in front of both, by the draft's own
 //!   reference, so a repeated call never makes a second row.
 //! - The text in the chat box is a saved draft, and moves when the draft closes.
@@ -22,10 +26,12 @@
 use rusqlite::{params, Connection};
 
 use super::draft_worktree::{
-    first_row, open_repository, worktree_move, DraftMoveRequest, DraftMoveStatus,
+    first_row, is_its_own_chat, note_queued_row, open_repository, queued_rows, worktree_move,
+    DraftMoveRequest, DraftMoveStatus,
 };
 use super::*;
 use crate::session_chat_queue::sql_error;
+use crate::session_chat_send::sender_mark;
 
 /// Held from reading how a move stands to the rows written for it, so a message never lands in the
 /// draft's queue after that queue has moved.
@@ -37,10 +43,11 @@ fn order() -> std::sync::MutexGuard<'static, ()> {
 }
 
 /// Takes a message for a draft whose worktree is being made, or was made. `None` for every other
-/// session: the message goes its usual way.
+/// session: the message goes its usual way. `on_purpose`: queued to wait for the turn to end.
 pub(crate) async fn pass_on(
     state: &AppState,
     params: &Map<String, Value>,
+    on_purpose: bool,
 ) -> Option<std::result::Result<Value, DomainStateError>> {
     let project_id = params.get("projectId").and_then(Value::as_str)?.to_string();
     let session_id = params.get("sessionId").and_then(Value::as_str)?.to_string();
@@ -57,19 +64,57 @@ pub(crate) async fn pass_on(
     let (state, params) = (state.clone(), params.clone());
     crate::server::blocking_section(move || {
         let _order = order();
-        let (to, held) = match worktree_move(&project_id, &session_id) {
+        let draft = (project_id.as_str(), session_id.as_str());
+        match worktree_move(draft.0, draft.1) {
             Some(DraftMoveStatus::Done {
                 project_id,
                 session_id,
                 ..
-            }) => ((project_id, session_id), false),
-            Some(DraftMoveStatus::Creating { .. }) => ((project_id, session_id), true),
-            _ if with_move => ((project_id, session_id), true),
-            _ => return None,
-        };
-        Some(queue_behind_first(&state, (&to.0, &to.1), &params, held))
+            }) => {
+                if !with_move && is_its_own_chat(&state, draft.0, draft.1) {
+                    return None;
+                }
+                let to = (project_id.as_str(), session_id.as_str());
+                Some(queue_after_move(&state, draft, to, &params, on_purpose))
+            }
+            Some(DraftMoveStatus::Creating { .. }) => {
+                let held = queue_behind_first(&state, draft, &params, true, false);
+                if let (true, Ok(held)) = (on_purpose, &held) {
+                    note_queued_row(draft.0, draft.1, &held["queuedPromptId"]);
+                }
+                Some(held)
+            }
+            _ if with_move => Some(queue_behind_first(&state, draft, &params, true, false)),
+            _ => None,
+        }
     })
     .await
+}
+
+/// A message for a draft that is the chat `to` by now, behind everything the draft still held.
+fn queue_after_move(
+    state: &AppState,
+    draft: (&str, &str),
+    to: (&str, &str),
+    params: &Map<String, Value>,
+    on_purpose: bool,
+) -> std::result::Result<Value, DomainStateError> {
+    let db = open_repository(state)?;
+    move_held_rows(&db, draft, to, &queued_rows(draft.0, draft.1))?;
+    // The route recorded the user's own words for the draft, before it handed them over.
+    let text = params
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let from_user = params.get(sender_mark::USER_SEND_MARK) == Some(&Value::Bool(true));
+    if from_user {
+        sender_mark::note_user_send(&state.paths, to.0, to.1, text);
+    }
+    let queued = queue_behind_first(state, to, params, false, on_purpose);
+    if from_user && queued.is_err() {
+        sender_mark::take_user_send(&state.paths, to.0, to.1, text);
+    }
+    queued
 }
 
 /// The first message as a row of the draft's own queue; answers its id.
@@ -85,7 +130,7 @@ pub(super) fn hold_first(
         ("imagePaths".into(), json!(request.image_paths)),
         ("draftVersion".into(), json!(request.draft_version)),
     ]);
-    let held = queue_behind_first(state, draft, &params, true)?;
+    let held = queue_behind_first(state, draft, &params, true, false)?;
     // The words have left the chat box, so the draft's row takes its name from here.
     let db = open_repository(state)?;
     crate::agents::note_first_message_words(
@@ -100,13 +145,15 @@ pub(super) fn hold_first(
         .to_string())
 }
 
-/// A row that waits for the agent like a new chat's first message, `held` until the move is over.
-/// The answer names it, as a send held for a starting agent does (session_chat_send_wake.rs).
+/// A row that waits for the agent like a new chat's first message, `held` until the move is over,
+/// or one that also waits for the turn to end (`on_purpose`). The answer names it, as a send held
+/// for a starting agent does (session_chat_send_wake.rs).
 fn queue_behind_first(
     state: &AppState,
     to: (&str, &str),
     params: &Map<String, Value>,
     held: bool,
+    on_purpose: bool,
 ) -> std::result::Result<Value, DomainStateError> {
     let text = params
         .get("text")
@@ -125,7 +172,7 @@ fn queue_behind_first(
             to.0,
             to.1,
             text,
-            true,
+            !on_purpose,
             &images,
             None,
             None,
@@ -168,7 +215,8 @@ fn hold_row(
     Ok(())
 }
 
-/// Ends the move of `from` with `write`, its waiting messages behind the first one of `to`.
+/// Ends the move of `from` with `write`, its waiting messages behind what `to` has. Rows that could
+/// not move stay in the draft, and closing it tries again first (`finish_draft_move`).
 pub(super) fn take_along(
     state: &AppState,
     from: (&str, &str),
@@ -176,7 +224,8 @@ pub(super) fn take_along(
     write: impl FnOnce(),
 ) -> std::result::Result<(), DomainStateError> {
     let _order = order();
-    let moved = open_repository(state).and_then(|db| move_held_rows(&db, from, to));
+    let moved = open_repository(state)
+        .and_then(|db| move_held_rows(&db, from, to, &queued_rows(from.0, from.1)));
     write();
     if moved? > 0 {
         crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(state, to.0, to.1);
@@ -185,10 +234,12 @@ pub(super) fn take_along(
     Ok(())
 }
 
+/// `queued`: the rows that wait for the turn to end.
 fn move_held_rows(
     db: &Connection,
     from: (&str, &str),
     to: (&str, &str),
+    queued: &[String],
 ) -> std::result::Result<usize, DomainStateError> {
     crate::session_chat_queue::with_write_tx(db, |db| {
         let behind: i64 = db
@@ -202,17 +253,32 @@ fn move_held_rows(
         // Someone who closed the draft while the worktree was made still finds the chat with their
         // messages: closing marked them Not sent, which ends here.
         let closed = crate::session_chat_send_wake::CLOSED_SESSION_RETIRE_REASON;
-        let rows = db
-            .execute(
+        let held: Vec<(String, String)> = db
+            .prepare(
+                "SELECT promptId, text FROM session_chat_queued_prompts
+                 WHERE projectId = ?1 AND sessionId = ?2 AND startupSend = 1 AND paused = 1
+                   AND (state = 'queued' OR (state = 'failed' AND errorMessage = ?3))",
+            )
+            .and_then(|mut rows| {
+                rows.query_map(params![from.0, from.1, closed], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })?
+                .collect()
+            })
+            .map_err(sql_error)?;
+        for (prompt_id, text) in &held {
+            db.execute(
                 "UPDATE session_chat_queued_prompts
-                 SET projectId = ?3, sessionId = ?4, paused = 0, position = position + ?5,
-                     state = 'queued', errorMessage = NULL
-                 WHERE projectId = ?1 AND sessionId = ?2 AND startupSend = 1
-                   AND (state = 'queued' OR (state = 'failed' AND errorMessage = ?6))",
-                params![from.0, from.1, to.0, to.1, behind, closed],
+                 SET projectId = ?2, sessionId = ?3, paused = 0, position = position + ?4,
+                     state = 'queued', errorMessage = NULL, startupSend = ?5
+                 WHERE promptId = ?1",
+                params![prompt_id, to.0, to.1, behind, !queued.contains(prompt_id)],
             )
             .map_err(sql_error)?;
-        if rows > 0 {
+            // Its pills, Boosts and quotes only count while the chat knows the user wrote it.
+            sender_mark::move_user_send(db, from, to, text).map_err(sql_error)?;
+        }
+        if !held.is_empty() {
             crate::session_chat_queue::bump_queue_version(db, from.0, from.1)?;
             let version = crate::session_chat_queue::bump_queue_version(db, to.0, to.1)?;
             db.execute(
@@ -222,7 +288,7 @@ fn move_held_rows(
             )
             .map_err(sql_error)?;
         }
-        Ok(rows)
+        Ok(held.len())
     })
 }
 
@@ -239,6 +305,10 @@ pub(super) fn carry_typed_text(
     let first_is_a_row = first_row(from.0, from.1).is_some();
     if move_typed_text(&db, from, to, typed, first_is_a_row)? {
         crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(state, to.0, to.1);
+        // A draft that stays open empties its box.
+        crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
+            state, from.0, from.1,
+        );
     }
     Ok(())
 }
@@ -352,8 +422,8 @@ mod tests {
         assert_eq!(held, ["second", "third"]);
         let first = send(&db, NEW_CHAT, "first", false);
 
-        assert_eq!(move_held_rows(&db, DRAFT, NEW_CHAT).expect("moved"), 2);
-        assert_eq!(move_held_rows(&db, DRAFT, NEW_CHAT).expect("again"), 0);
+        assert_eq!(move_held_rows(&db, DRAFT, NEW_CHAT, &[]).expect("moved"), 2);
+        assert_eq!(move_held_rows(&db, DRAFT, NEW_CHAT, &[]).expect("again"), 0);
 
         assert!(queue(&db, DRAFT).is_empty());
         assert_eq!(
@@ -370,7 +440,9 @@ mod tests {
     fn a_draft_closed_meanwhile_still_hands_its_messages_over() {
         let (_temp, db) = database();
         let first = send(&db, DRAFT, "first", true);
-        let other = send(&db, DRAFT, "failed before", false);
+        let other = send(&db, DRAFT, "failed before", true);
+        // One for the draft's own agent, after someone prompted it in its terminal.
+        let own = send(&db, DRAFT, "its own", false);
         let fail = |id: &str, reason: &str| {
             db.execute(
                 "UPDATE session_chat_queued_prompts SET state = 'failed', errorMessage = ?2
@@ -385,11 +457,40 @@ mod tests {
         );
         fail(&other, "The agent did not take it.");
 
-        assert_eq!(move_held_rows(&db, DRAFT, NEW_CHAT).expect("moved"), 1);
+        assert_eq!(move_held_rows(&db, DRAFT, NEW_CHAT, &[]).expect("moved"), 1);
         assert_eq!(
             queue(&db, NEW_CHAT),
             vec![(first, "first".to_string(), false)]
         );
+        let left: Vec<String> = queue(&db, DRAFT).into_iter().map(|row| row.0).collect();
+        assert!(left.contains(&own) && left.contains(&other));
+    }
+
+    #[test]
+    fn the_users_own_words_stay_theirs_and_a_queued_one_still_waits_for_the_turn() {
+        let (temp, db) = database();
+        let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
+        let is_theirs =
+            |of: (&str, &str), text: &str| sender_mark::is_user_send(&paths, of.0, of.1, text);
+        send(&db, DRAFT, "from the user", true);
+        let queued = send(&db, DRAFT, "for the next turn", true);
+        send(&db, DRAFT, "from an agent", true);
+        for text in ["from the user", "for the next turn", "not a held row"] {
+            sender_mark::note_user_send(&paths, DRAFT.0, DRAFT.1, text);
+        }
+
+        move_held_rows(&db, DRAFT, NEW_CHAT, &[queued]).expect("moved");
+
+        assert!(is_theirs(NEW_CHAT, "from the user") && is_theirs(NEW_CHAT, "for the next turn"));
+        assert!(!is_theirs(NEW_CHAT, "from an agent") && !is_theirs(NEW_CHAT, "not a held row"));
+        assert!(is_theirs(DRAFT, "not a held row") && !is_theirs(DRAFT, "from the user"));
+        let startup: Vec<bool> = crate::session_chat_queue::read_snapshot(&db, "P2", "chat")
+            .expect("queue")
+            .queue
+            .into_iter()
+            .map(|row| row.startup_send)
+            .collect();
+        assert_eq!(startup, [true, false, true]);
     }
 
     #[test]

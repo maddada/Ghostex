@@ -491,6 +491,9 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
             state.core.request_render();
         } else if tray.finish_request.map(|(id, _)| id) == id {
             state.menus.draft_worktree.finish_request = None;
+            if matches!(outcome.as_ref(), RpcOutcome::Ok { result } if result["ownChat"] == true) {
+                crate::menus::draft_worktree_along::let_go(state);
+            }
         } else if tray.start_request == id {
             state.menus.draft_worktree.start_request = None;
             effects.extend(match outcome.as_ref() {
@@ -1967,6 +1970,32 @@ mod tests {
             effect,
             Effect::SendRpc { params, .. } if params["finish"] == true
         )));
+    }
+
+    #[test]
+    fn a_draft_that_became_a_chat_of_its_own_keeps_what_is_sent_to_it_later() {
+        let mut state = moving_state();
+        state.menus.draft_worktree.poll_request = Some(99);
+        let done = json!({
+            "status": "done", "projectId": "P2", "sessionId": "S2", "takesMessages": true,
+        });
+        let effects = told(&mut state, 99, done);
+        let (request_id, _) = sent_rpc(&effects).expect("finish call");
+        assert!(moving(&state) && !state.pending.sends.is_empty());
+
+        let finished = Event::RpcSettled {
+            request_id,
+            outcome: Box::new(RpcOutcome::Ok {
+                result: json!({ "closed": false, "ownChat": true }),
+            }),
+        };
+        settle(&mut state, &finished, &ChatContext::default());
+
+        assert!(!moving(&state) && state.pending.sends.is_empty() && tray(&state).is_none());
+        let mut call = json!({ "text": "for this one" });
+        crate::menus::draft_worktree_along::mark(&state, &mut call);
+        assert_eq!(call.get("withMove"), None);
+        assert!(intercept_send(&mut state, &ChatContext::default(), "x", &[]).is_none());
     }
 
     #[test]

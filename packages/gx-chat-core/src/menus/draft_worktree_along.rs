@@ -196,6 +196,30 @@ fn hand_over_text(
     })
 }
 
+/// The move is done, and gxserver left this chat open: someone prompted it in its own terminal
+/// meanwhile, so it is a chat of its own (`ownChat`). What was sent into the move is in the new chat;
+/// what is sent from now on is for this one.
+pub(super) fn let_go(state: &mut ChatState) {
+    let gone: Vec<String> = state
+        .pending
+        .sends
+        .iter()
+        .map(|send| send.id.clone())
+        .collect();
+    for id in gone {
+        crate::session::sends::drop_send(state, &id);
+    }
+    let tray = &mut state.menus.draft_worktree;
+    tray.status = None;
+    tray.drawn = None;
+    tray.takes_messages = false;
+    tray.first_row = None;
+    // The tray doesn't come back, and the finished move isn't followed again.
+    tray.sent = true;
+    tray.picked_up = true;
+    state.core.request_render();
+}
+
 /// The move failed: the words of everything that was sent, in order. gxserver's rows and the bubbles
 /// go.
 pub(super) fn take_back(state: &mut ChatState) -> (Vec<String>, Vec<Effect>) {
