@@ -261,7 +261,7 @@ Always-on meta-agent (formerly Main Hub / Chief of Staff) one row at the top of 
 
 How each project is set up, and what they all share.
 
-- **Open / enable**: **Settings > Projects** lists your projects, the one you're working in first, with their worktrees under them. Main Hub and No project are in it only while they have a value of their own. Each row says what the project does its own way ("2 changes") or **Same as every project**. A click opens the project's page. With one project its page opens right away.
+- **Open / enable**: **Settings > Projects** lists your projects, the one you're working in first, with their worktrees under them. Ghostex AI's home folder and **No project** (the chats listed under **Chats**) are in it only while they have a value of their own. Each row says what the project does its own way ("2 changes") or **Same as every project**. A click opens the project's page. With one project its page opens right away.
 - **Key capabilities**:
   - **On a project's page**: **Run in new worktrees**, **Extra docs folder**, **Linear key** (and with Beads on, **Ticket key** and **Beads folder**), its cloud box, and what each custom view opens. A row shows the value in use and whose it is: **Only here**, **Shared** or **Its own file** (a setup file of the project such as `.cursor/worktrees.json`, once trusted).
   - **Change** opens the row: **Save for <project>** keeps it for that project, **Save for every project** shares it. **Put back** returns to the shared value; the page's **⋯** puts all changes back.
@@ -272,7 +272,7 @@ How each project is set up, and what they all share.
 
 ## Chats (chats without a project)
 
-The sidebar's list of chats, terminals and coordinators that belong to no project, Ghostex Help chats included (called **No project** up to 15.0).
+The sidebar's list of chats, terminals and coordinators that belong to no project, Ghostex Help chats included (called **No project** before 15.0).
 
 - **Open / enable**: In the sidebar while it holds a session; it can be folded, not hidden. Start one with **No project** above a new chat's box. Change its default folder (blank = `~`) in **Settings > Projects > For every project > Chats without a project start in** (`noProjectChatsFolder`).
 - **Key capabilities**: Runs with home secret-folder protections and no Git/worktrees. Move any chat into a real project with **More > Move to Project** (or the project pill above the chat box) keeping full history and offering **Undo** (old refs keep routing).
