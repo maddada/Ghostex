@@ -491,7 +491,7 @@ impl InboxPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (of, count, look) = (list.clone(), rows.len(), *p);
-        let column = v_flex()
+        let mut column = v_flex()
             .w_full()
             .py(at(8.0))
             .when(line_under, |column| {
