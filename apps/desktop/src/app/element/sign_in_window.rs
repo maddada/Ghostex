@@ -71,9 +71,15 @@ fn close_page(browser: &::cef::Browser) {
 
 fn open_window(popup: DrawnSignInPopup, cx: &mut App) -> anyhow::Result<AnyWindowHandle> {
     let (width, height, _) = popup.view.size();
-    let bounds = Bounds::centered(None, size(px(width as f32), px(height as f32)), cx);
+    // The page asked from the window in use.
+    let (bounds, display_id) = crate::app::window::opener_screen::centered_over(
+        cx.active_window(),
+        size(px(width as f32), px(height as f32)),
+        cx,
+    );
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
+        display_id,
         window_min_size: Some(size(px(320.0), px(320.0))),
         app_id: crate::gpui_platform_window_app_id(),
         icon: crate::gpui_platform_window_icon(),
@@ -156,29 +162,23 @@ impl SignInWindow {
 
     /// Layout placed the page: it takes the window's size.
     fn place(&self, bounds: Bounds<Pixels>, window: &Window, cx: &App) {
-        let dips = |value: Pixels| (value.as_f32().round() as i32).max(1);
-        let origin = window.bounds().origin + bounds.origin;
-        let (resized, rescaled) = self.view.set_geometry(
-            dips(bounds.size.width),
-            dips(bounds.size.height),
-            window.scale_factor(),
-            (
-                origin.x.as_f32().round() as i32,
-                origin.y.as_f32().round() as i32,
-            ),
+        let on_screen = Bounds::new(window.bounds().origin + bounds.origin, bounds.size);
+        let (page, scale) = crate::app::app_zoom::page_place(on_screen, window.scale_factor());
+        // One it does not take yet is asked again on the next paint.
+        self.view.place(
+            &self.browser,
+            cef::shell::PagePlace {
+                size: (
+                    (page.size.width.round() as i32).max(1),
+                    (page.size.height.round() as i32).max(1),
+                ),
+                scale,
+                screen: (page.origin.x.round() as i32, page.origin.y.round() as i32),
+                // Without the real monitor a site's human check fails (`screen_info` in
+                // render_handler.rs).
+                display: host_display(window, cx),
+            },
         );
-        // Without the real monitor a site's human check fails (`screen_info` in render_handler.rs).
-        let moved = host_display(window, cx).is_some_and(|display| self.view.set_display(display));
-        let Some(host) = self.browser.host() else {
-            return;
-        };
-        if rescaled || moved {
-            host.notify_screen_info_changed();
-        }
-        if resized || rescaled {
-            host.was_resized();
-            self.view.frame_rate().note_load_activity(&self.browser);
-        }
     }
 }
 

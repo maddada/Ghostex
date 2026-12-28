@@ -17,7 +17,7 @@ struct GhosttyConfigSource {
 }
 
 /// CDXC:Terminal 2026-10-14 WHY:
-/// Ghostex used to load the Ghostty app's config (plus everything it pulls in with `config-file`) for its own terminals, so an existing user's look lives in that whole file, not only in the old Ghostex block. Users who had run Ghostex (the block is there, or Ghostex's settings file exists) get all of it copied once, includes inlined and relative shader/image paths made absolute, so nothing changes for them. Anyone else starts from Ghostex's defaults and can use Import from Ghostty, which brings fonts but never the theme. The marker file keeps this from ever running twice, even if the user deletes the copied file.
+/// Ghostex used to load the Ghostty app's config (plus everything it pulls in with `config-file`) for its own terminals, so an existing user's look lives in that whole file, not only in the old Ghostex block. Users who had run Ghostex (the block is there, or Ghostex's settings file exists) get all of it copied once, includes inlined and relative image paths made absolute, so nothing changes for them. Anyone else starts from Ghostex's defaults and can use Import from Ghostty, which brings fonts but never the theme. The marker file keeps this from ever running twice, even if the user deletes the copied file.
 pub fn migrate_terminal_config_from_ghostty_once() {
     let paths = ghostex_storage_paths();
     let marker = paths.terminal_ghostty_config_migration_marker_file();
@@ -173,7 +173,7 @@ fn resolve_ghostty_config_path(containing_file: &Path, value: &str) -> Option<Pa
 /// Ghostty resolves these paths against the file that names them, which is no longer the same
 /// folder once the line moves into Ghostex's config.
 fn line_with_absolute_path(containing_file: &Path, line: &str, key: &str) -> String {
-    if !matches!(key, "custom-shader" | "background-image") {
+    if key != "background-image" {
         return line.to_string();
     }
     let value = ghostty_config_value(line);

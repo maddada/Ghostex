@@ -18,6 +18,7 @@
 //! On the desktop a page is a native view: GPUI can't clip or fade it, and laying it out again for every size on the way would make its text jump. So it is laid out once at its final size just outside the window (a hidden view is one Chromium may stop drawing), the card grows over a picture of it, and the page takes the picture's place when the card stands still. The web build's page is a frame the browser clips, so there the page itself is in the card from the start.
 
 use super::low_room::{FadeInto, ReadOn};
+use super::size::PanelSize;
 use super::*;
 #[cfg(not(ghostex_web))]
 use crate::app::element::{CefSurface, decode_page_picture};
@@ -118,7 +119,7 @@ fn progress(start: Option<Instant>, length: Duration) -> f32 {
     1.0 - (1.0 - t).powi(4)
 }
 
-fn mix(from: f32, to: f32, t: f32) -> f32 {
+pub(super) fn mix(from: f32, to: f32, t: f32) -> f32 {
     from + (to - from) * t
 }
 
@@ -197,6 +198,8 @@ pub(crate) struct CatchUpLook {
     picked: Option<String>,
     /// Since when the page comes in over its title, in a card that stood at full size at once.
     shows_since: Option<Instant>,
+    /// The panel's own size, centered or filling the window (size.rs). Only a chat's has one.
+    pub(super) size: PanelSize,
     /// The window is too low for the room a card usually has around it (low_room.rs).
     pub(crate) low: bool,
     /// Where the card's text and its answers are scrolled to.
@@ -232,6 +235,7 @@ impl CatchUpLook {
 
     fn moving(&self) -> bool {
         self.moving_whole()
+            || self.size.moving()
             || matches!(self.growth, Growth::Growing(_))
             || self.came_at.is_some_and(|at| at.elapsed() < ARRIVE)
             || self.leaving.is_some_and(|(_, at)| at.elapsed() < LEAVE)
@@ -743,6 +747,7 @@ pub(crate) trait CardDeck: Sized + 'static {
     /// The room beside the list that the card stands in, measured for the next frame.
     fn catch_up_room(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         self.look_mut().room_share = self.look().list_share();
+        self.look_mut().size.room_laid_out();
         let room = self.look().room.clone();
         let aside = self.look().aside;
         let chat = cx.weak_entity();
@@ -998,7 +1003,10 @@ pub(crate) trait CardDeck: Sized + 'static {
         };
         // A native page would run ahead of a room that is still on its way in.
         let can_stand = !look.at_once || (page_in >= 1.0 && look.room_stands());
-        let at_rest = look.growth == Growth::Grown && !look.moving_whole() && can_stand;
+        let at_rest = look.growth == Growth::Grown
+            && !look.moving_whole()
+            && !look.size.moving()
+            && can_stand;
         (t, page_in, at_rest)
     }
 
@@ -1028,15 +1036,18 @@ pub(crate) trait CardDeck: Sized + 'static {
         } else {
             0.0
         });
-        // The room was measured a frame ago: this is how far the list has moved since.
+        // The room was measured a frame ago: this is how far the panel and the list have moved
+        // since, and then where the panel comes to rest.
+        room = self.look().size.since_room().from(room);
         let moved = slide * (share - self.look().room_share);
         room.origin.x += moved;
         room.size.width -= moved;
-        let place = |width: Pixels| {
+        let rest = self.look().size.still_to_go().from(room);
+        let place = |room: gpui::Size<Pixels>| {
             let left = px(if whole || !has_list { 10.0 } else { 4.0 } * s);
             let full = Bounds::new(
                 point(left, px(0.0)),
-                size(width - left - px(10.0 * s), room.size.height),
+                size(room.width - left - px(10.0 * s), room.height),
             );
             let small = size(
                 px(CARD_WIDTH * s).min(full.size.width),
@@ -1054,9 +1065,9 @@ pub(crate) trait CardDeck: Sized + 'static {
                 full,
             }
         };
-        let settled_width = room.size.width + slide * share - if whole { px(0.0) } else { slide };
-        let settled = place(settled_width).full;
-        let card_place = place(room.size.width);
+        let settled_width = rest.size.width + slide * share - if whole { px(0.0) } else { slide };
+        let settled = place(size(settled_width, rest.size.height)).full;
+        let card_place = place(room.size);
         let mut now = card_place.at(t);
         if arrive < 1.0 {
             let inset = px(PEEK * s * (1.0 - arrive));
@@ -1073,7 +1084,7 @@ pub(crate) trait CardDeck: Sized + 'static {
         // CDXC:Coordinators 2026-12-24 WHY: The page stands on whole points and is a whole number
         // of them tall: Chromium drew it up to two points short of a box with a fraction, and the
         // browser's first background colour showed there as a dark line after a switch to light.
-        let top = room.origin.y + settled.origin.y + px(1.0);
+        let top = rest.origin.y + settled.origin.y + px(1.0);
         let head = (top + head).round() - top;
         let slot = size(
             (settled.size.width - px(2.0 + 2.0 * PAGE_SIDE * s))
@@ -1084,7 +1095,7 @@ pub(crate) trait CardDeck: Sized + 'static {
                 .floor(),
         );
         // Where the page ends up, in the window: its background is cut from the picture there.
-        let settled_left = room.origin.x - slide * share + if whole { px(0.0) } else { slide };
+        let settled_left = rest.origin.x - slide * share + if whole { px(0.0) } else { slide };
         self.look_mut().slot = slot;
         let still_size = self.look().still_size;
         let page_at = point(
@@ -1290,12 +1301,6 @@ pub(crate) trait CardDeck: Sized + 'static {
             return;
         }
         let moves = !cx.reduce_motion();
-        // The page as it is scrolled now moves with the card.
-        // Until its page is there the browser still has the one before it.
-        let has_page = !self.look().at_once || self.look().page_ready;
-        let picture = (moves && has_page)
-            .then(|| self.picture_catch_up_page(cx))
-            .flatten();
         let go = move |this: &mut Self, cx: &mut Context<Self>| {
             let look = this.look_mut();
             look.whole = !look.whole;
@@ -1303,6 +1308,23 @@ pub(crate) trait CardDeck: Sized + 'static {
             look.whole_since = moves.then(Instant::now);
             this.redraw_deck(cx);
         };
+        self.with_page_picture(moves, go, cx);
+    }
+
+    /// Runs `go`, which moves the card on screen, once a page in it was pictured as it is scrolled
+    /// now: its card moves with the picture. At once where nothing `moves` or the card is no page.
+    fn with_page_picture(
+        &mut self,
+        moves: bool,
+        go: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let look = self.look();
+        // Until its page is there the browser still has the one before it.
+        let has_page = look.page && (!look.at_once || look.page_ready);
+        let picture = (moves && has_page)
+            .then(|| self.picture_catch_up_page(cx))
+            .flatten();
         let Some(picture) = picture else {
             return go(self, cx);
         };

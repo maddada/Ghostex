@@ -169,6 +169,37 @@ pub fn answer(
     })
 }
 
+/// Shows the card `key` as answered, as `answered` (the state its answer was tried on) has it, while
+/// that answer waits behind its Undo. Answers whether there is anything to show.
+pub(crate) fn show_answered(state: &mut ChatState, answered: &ChatState, key: &str) -> bool {
+    let from = &answered.extras.panels;
+    let panels = &mut state.extras.panels;
+    let Some(label) = from.board_answers.get(key) else {
+        return false;
+    };
+    if panels.board_answers.contains_key(key) {
+        return false;
+    }
+    panels.board_answers.insert(key.to_string(), label.clone());
+    match from.board_answer_versions.get(key) {
+        Some(version) => {
+            panels
+                .board_answer_versions
+                .insert(key.to_string(), version.clone());
+        }
+        None => {
+            panels.board_answer_versions.remove(key);
+        }
+    }
+    true
+}
+
+/// Shows the card `key` as open again.
+pub(crate) fn show_open(state: &mut ChatState, key: &str) {
+    state.extras.panels.board_answers.remove(key);
+    state.extras.panels.board_answer_versions.remove(key);
+}
+
 /// Draws the message of every answer on its way that has no bubble yet
 /// ([`begin_card_reply`](crate::session::sends::begin_card_reply)): at the press, while its record
 /// is still being made.
@@ -418,7 +449,7 @@ fn holds_answer(refusal: &str, label: &str) -> bool {
 
 /// A Reply that did not go: the card unlocks, and the Reply box opens again with the words and
 /// why (desktop `workReplyFailed`), so nothing typed is lost.
-pub(super) fn reply_failed(key: &str, label: &str, message: &str) -> crate::effect::Effect {
+pub(in crate::extras) fn reply_failed(key: &str, label: &str, message: &str) -> crate::effect::Effect {
     crate::effect::Effect::HostAction {
         action: "workReplyFailed".to_string(),
         params: Box::new(json!({ "key": key, "text": label, "message": message })),

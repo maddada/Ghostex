@@ -234,6 +234,21 @@ impl SessionChatTerminalNoticeAction {
         }
     }
 
+    /// CDXC:SessionChat 2026-12-28 DECISION:
+    /// User (Q3355, "Add the two small extras too"): put a one-click Rewind button directly on the
+    /// `inputRejected` error card. Rides the `restartAgent` answer lane so desktop, web, and every
+    /// installed phone (including 11.2.1+) render and send it without a new app build; kept
+    /// click-only in `gx-chat-core` so Cmd+Enter never rewinds by accident.
+    /// SEE-ALSO: packages/gx-chat-core/src/questions/terminal_prompts.rs (`terminal_notice_action_shortcut_eligible`), server/src/session_chat_rewind.rs (`rewind_last_message_for_input_rejected`).
+    pub fn rewind_last_message() -> Self {
+        Self {
+            id: super::SESSION_CHAT_NOTICE_ACTION_REWIND_LAST_MESSAGE.to_string(),
+            label: "Rewind last message".to_string(),
+            kind: SessionChatTerminalNoticeActionKind::RestartAgent,
+            send: None,
+        }
+    }
+
     /// A button that opens `url` in the browser.
     pub fn open_link(id: &str, label: &str, url: &str) -> Self {
         Self {
@@ -365,6 +380,9 @@ pub struct SessionChatTerminalNotice {
     /// The card's own actions already close it (a "Not now" that gxserver answers), so clients
     /// leave out their own Dismiss (`ownsDismiss`); older clients ignore it and keep both.
     pub owns_dismiss: bool,
+    /// The card of an agent that did not start: a chat with no replies yet may go on with another
+    /// one (`offersOtherAgent`; the chat core adds the button, questions/other_agent.rs).
+    pub offers_other_agent: bool,
     /// The failed queue row this card stands for (session_chat_send_failure.rs).
     pub send_failure_prompt_id: Option<String>,
     /// The agent's own sign-in this card offers or waits on (`signIn`: `agent`, `state`
@@ -417,6 +435,7 @@ impl SessionChatTerminalNotice {
             checkboxes: None,
             checkboxes_detail: None,
             owns_dismiss: false,
+            offers_other_agent: false,
             send_failure_prompt_id: None,
             sign_in: None,
             blocks_input: session_chat_notice_kind_blocks_input(kind),
@@ -503,6 +522,11 @@ impl SessionChatTerminalNotice {
             (chrono::Utc::now() + chrono::Duration::seconds(seconds as i64))
                 .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
         });
+        self
+    }
+
+    pub fn with_other_agent(mut self) -> Self {
+        self.offers_other_agent = true;
         self
     }
 
@@ -612,6 +636,7 @@ impl SessionChatTerminalNotice {
                     && self.checkboxes == other.checkboxes
                     && self.checkboxes_detail == other.checkboxes_detail
                     && self.owns_dismiss == other.owns_dismiss
+                    && self.offers_other_agent == other.offers_other_agent
                     && self.sign_in == other.sign_in
                     && self.same_permission_request(other)
             })
@@ -734,6 +759,7 @@ impl SessionChatTerminalNotice {
                 SESSION_CHAT_NOTICE_USAGE_LIMIT
                     | SESSION_CHAT_NOTICE_LOGIN_EXPIRED
                     | SESSION_CHAT_NOTICE_AGENT_ERROR
+                    | SESSION_CHAT_NOTICE_INPUT_REJECTED
             )
     }
 
@@ -855,6 +881,9 @@ impl SessionChatTerminalNotice {
         }
         if self.owns_dismiss {
             map.insert("ownsDismiss".to_string(), json!(true));
+        }
+        if self.offers_other_agent {
+            map.insert("offersOtherAgent".to_string(), json!(true));
         }
         if let Some(prompt_id) = self.send_failure_prompt_id.as_deref() {
             map.insert("sendFailure".to_string(), json!({ "promptId": prompt_id }));

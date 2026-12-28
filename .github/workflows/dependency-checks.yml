@@ -10,8 +10,11 @@ on:
     paths:
       - '**/Cargo.toml'
       - '**/Cargo.lock'
+      - '**/bun.lock'
       - '**/rust-toolchain.toml'
       - 'deny.toml'
+      - 'tooling/check-package-age.mjs'
+      - 'tooling/package-age-exceptions.json'
       - '.dependencies/zed'
       - '.dependencies/gpui-component'
       - '.dependencies/cef-rs'
@@ -42,6 +45,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  package-age:
+    name: New packages are at least 10 days old
+    # The daily run has nothing new to compare; it reports an exception past its end date.
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+      - name: Check the publish dates
+        run: |
+          tooling/release-gpui/retry.sh 3 5 -- git fetch --no-tags --depth=1 origin main
+          node tooling/check-package-age.mjs --base FETCH_HEAD
+
   cargo-deny:
     name: cargo-deny (${{ matrix.root }})
     runs-on: ubuntu-24.04
@@ -54,6 +71,7 @@ jobs:
           - apps/editor/desktop
           - apps/gpui-web
           - apps/history-cli
+          - apps/mac-installer
           - apps/screen-helper
           - apps/tray-helper
           - packages/agent-sync
@@ -69,6 +87,8 @@ jobs:
           - server/push-relay
           - server/share-relay
           - tooling/code-grammars
+          - tooling/code-grammars-common
+          - tooling/diagrams-maths
           - tooling/xtask
     env:
       CARGO_DENY_VERSION: '0.22.0'

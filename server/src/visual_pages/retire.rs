@@ -545,6 +545,11 @@ pub(super) fn retire(state: &AppState, given: &[String]) -> Value {
         // from `waiting` to `withdrawn` on the first pass instead of leaving stale `waiting` rows.
         note_retired(dir, &id);
         remember_retired(&id);
+        super::user_actions::forget_active_change_request(dir, &id, None);
+        let retired_title = record
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("Live page");
         // The page that replaces this one (`carry_to_replacement`), unless the reader asked for
         // changes: that new version is one they wait for.
         let newest = record
@@ -578,6 +583,11 @@ pub(super) fn retire(state: &AppState, given: &[String]) -> Value {
                 &db,
                 &(project_id.clone(), session_id.clone()),
                 std::slice::from_ref(&id),
+            );
+            crate::coordinators::drop_page_update(
+                &db,
+                &(project_id.clone(), session_id.clone()),
+                retired_title,
             );
             if let Err(error) =
                 crate::session_chat_open_questions::set_removed(state, project_id, session_id, &id)

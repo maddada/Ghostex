@@ -46,6 +46,8 @@ use super::{CollectionsState, SpacesState};
 #[derive(Default)]
 pub(super) struct MergeCache {
     machines: BTreeMap<MachineId, GuestMachine>,
+    /// Replaced guest caches waiting to be dropped off the UI main thread.
+    retired_guests: Vec<GuestMachine>,
     /// Every other machine's row in this list, kept until the store says that session moved.
     rows: BTreeMap<SessionKey, RowRef>,
     /// Those rows marked with their worktree, for a worktree folded into its parent's entry
@@ -54,6 +56,16 @@ pub(super) struct MergeCache {
     /// The rows of other machines' coordinators' threads, borrowed from the computer each thread
     /// runs on (`nest_guest_threads`), kept like `rows`.
     thread_rows: BTreeMap<SessionKey, RowRef>,
+}
+
+impl MergeCache {
+    pub(super) fn is_empty(&self) -> bool {
+        self.machines.is_empty()
+            && self.retired_guests.is_empty()
+            && self.rows.is_empty()
+            && self.worktree_rows.is_empty()
+            && self.thread_rows.is_empty()
+    }
 }
 
 /// One other machine's projects as this list reads them.
@@ -118,12 +130,13 @@ pub(super) fn merge_machines(
     plans: &mut Vec<GroupPlan>,
     next_row_id: &mut u64,
     work: &mut SidebarUpdateWork,
-) -> (MergeCache, MergeOutcome) {
+) -> (MergeCache, Option<MergeCache>, MergeOutcome) {
     let store = input.core.presentation();
     let changes = input.changes;
     let mut previous = previous.unwrap_or_default();
     let mut cache = MergeCache {
         machines: BTreeMap::new(),
+        retired_guests: Vec::new(),
         rows: if input.rows_all_dirty {
             BTreeMap::new()
         } else {
@@ -189,13 +202,16 @@ pub(super) fn merge_machines(
         }
     }
     for guest in &guests {
-        let machine = refresh_guest(
+        let (machine, replaced) = refresh_guest(
             previous.machines.remove(&guest.machine),
             store,
             input.inputs,
             changes,
             &guest.machine,
         );
+        if let Some(replaced) = replaced {
+            previous.retired_guests.push(replaced);
+        }
         cache.machines.insert(guest.machine.clone(), machine);
     }
 
@@ -741,7 +757,9 @@ pub(super) fn merge_machines(
         .unwrap_or_default();
     super::merged_order::sort_plans(plans, &mut order_ids, stored_order);
     outcome.rows = super::merged_order::merged_rows(plans, &order_ids);
-    (cache, outcome)
+    previous.worktree_rows = previous_marked;
+    let retired = (!previous.is_empty()).then_some(previous);
+    (cache, retired, outcome)
 }
 
 /// Draws each thread another machine's coordinator runs on a third computer (this one included)
@@ -949,7 +967,7 @@ fn refresh_guest(
     inputs: &SidebarInputs,
     changes: &ChangeSummary,
     machine: &MachineId,
-) -> GuestMachine {
+) -> (GuestMachine, Option<GuestMachine>) {
     let parked = inputs.host.parked_project_ids(machine);
     let ours = |project: &ProjectKey| project.machine == *machine;
     let reloaded = previous
@@ -973,12 +991,15 @@ fn refresh_guest(
             .collect()
     };
     let Some(entry) = store.machine(machine) else {
-        return GuestMachine {
-            meta: Arc::new(ProjectMeta::default()),
-            parked: parked.clone(),
-            membership: BTreeMap::new(),
-            contexts: BTreeMap::new(),
-        };
+        return (
+            GuestMachine {
+                meta: Arc::new(ProjectMeta::default()),
+                parked: parked.clone(),
+                membership: BTreeMap::new(),
+                contexts: BTreeMap::new(),
+            },
+            previous,
+        );
     };
     let meta = match &previous {
         Some(previous) if !meta_dirty => previous.meta.clone(),
@@ -1001,13 +1022,6 @@ fn refresh_guest(
     // subset of projects changed (and neither `machines_reloaded` nor `parked` changed), retain
     // untouched `Arc<ProjectContextInput>` and `Arc<ProjectMembers>` entries whose overlay and
     // worktree count stayed identical.
-    let prev_wt_counts = previous
-        .as_ref()
-        .filter(|_| !reloaded && meta_dirty)
-        .map(|prev| worktree_counts_by_parent(&prev.meta));
-    let cur_wt_counts = prev_wt_counts
-        .as_ref()
-        .map(|_| worktree_counts_by_parent(&meta));
     let dirty_projects: BTreeSet<&str> = changes
         .session_order_changed
         .iter()
@@ -1041,20 +1055,14 @@ fn refresh_guest(
         let context_reusable = !reloaded
             && !dirty_context_projects.contains(project_id.as_str())
             && (!meta_dirty
-                || (previous.as_ref().is_some_and(|prev| {
-                    prev.meta.overlay(project_id) == meta.overlay(project_id)
-                }) && {
+                || previous.as_ref().is_some_and(|prev| {
                     let owner_id = ProjectKey {
                         machine: machine.clone(),
                         project_id: project_id.clone(),
                     }
                     .to_workspace_project_id();
-                    prev_wt_counts
-                        .as_ref()
-                        .and_then(|counts| counts.get(owner_id.as_str()).copied())
-                        == cur_wt_counts
-                            .as_ref()
-                            .and_then(|counts| counts.get(owner_id.as_str()).copied())
+                    prev.meta.same_project_overlay(&meta, project_id)
+                        && prev.meta.worktree_count(&owner_id) == meta.worktree_count(&owner_id)
                 }));
         let context = previous
             .as_ref()
@@ -1073,26 +1081,15 @@ fn refresh_guest(
             contexts.insert(project_id.clone(), context);
         }
     }
-    GuestMachine {
-        meta,
-        parked: parked.clone(),
-        membership,
-        contexts,
-    }
-}
-
-fn worktree_counts_by_parent(meta: &ProjectMeta) -> HashMap<&str, usize> {
-    let mut counts = HashMap::new();
-    for candidate in &meta.project_order {
-        if let Some(parent) = meta
-            .overlay(candidate)
-            .and_then(|overlay| overlay.worktree.as_ref())
-            .map(|worktree| worktree.parent_project_id.as_str())
-        {
-            *counts.entry(parent).or_insert(0) += 1;
-        }
-    }
-    counts
+    (
+        GuestMachine {
+            meta,
+            parked: parked.clone(),
+            membership,
+            contexts,
+        },
+        previous,
+    )
 }
 
 /// The project a plan stands for, when it may share an entry with another copy: a project group
@@ -1274,10 +1271,12 @@ fn guest_row(
         .loaded(&key.machine)
         .and_then(|loaded| loaded.project(&key.project_id))
         .is_some_and(|project| project.autopilot_supervisor_project);
+    let muted = super::model::project_is_muted(store, &key.machine, &key.project_id);
     if let Some(row) = rows.get(&key).filter(|row| {
         row.row.machine_name.as_deref() == Some(machine.name.as_str())
             && row.row.machine_short_name.as_deref() == Some(machine.short_name.as_str())
             && row.row.is_autopilot_supervisor == is_autopilot
+            && row.row.muted == muted
     }) {
         return Some(row.clone());
     }
@@ -1293,6 +1292,7 @@ fn guest_row(
         context,
     );
     row.mark_autopilot_supervisor(is_autopilot);
+    row.muted = muted;
     row.machine_name = Some(machine.name.clone());
     row.machine_short_name = Some(machine.short_name.clone());
     *next_row_id += 1;

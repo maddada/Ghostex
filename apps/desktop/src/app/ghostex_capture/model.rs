@@ -109,4 +109,6 @@ pub(crate) struct GhostexCaptureState {
     pub(crate) area: Option<AreaSession>,
     pub(crate) editor: Option<EditorWindow>,
     pub(crate) prompt: PromptState,
+    /// What was sent from the box and can still be taken back, oldest first (`undo_send.rs`).
+    pub(crate) undoable: Vec<super::undo_send::SentPrompt>,
 }

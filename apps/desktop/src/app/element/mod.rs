@@ -12,6 +12,7 @@ pub(crate) mod page_cover;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(crate) mod page_frame;
 pub(crate) mod page_tooltip;
+pub(crate) mod rows_on_screen;
 pub(crate) mod sign_in_window;
 // A focused windowless page gets its keys before Ghostex's shortcuts (page_frame.rs's pages).
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -24,5 +25,6 @@ pub(crate) use clip_above::*;
 pub(crate) use count_badge::*;
 pub(crate) use on_screen::{FollowsFocus, on_screen};
 pub(crate) use page_cover::page_cover;
+pub(crate) use rows_on_screen::{RowHeights, RowKind, RowKinds, rows_on_screen};
 pub(crate) use window_corner_pane::*;
 pub(crate) use work_area_frame::*;

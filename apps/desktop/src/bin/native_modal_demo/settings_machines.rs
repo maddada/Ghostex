@@ -41,6 +41,20 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
     if !owns(state) {
         return;
     }
+    if which(state) {
+        if !state.ends_with("-one") {
+            let name = std::env::var("GHOSTEX_DEMO_OTHER_NAME").unwrap_or("Studio Mac".into());
+            settings.insert(
+                "remoteMachines".into(),
+                json!([
+                    { "id": "remote-1", "name": name, "sshHost": "studio", "sshUser": "sam" },
+                    { "id": "remote-2", "name": "Office PC", "sshHost": "office", "sshUser": "sam" },
+                    { "id": "remote-3", "name": "Home server", "sshHost": "home", "sshUser": "sam" }
+                ]),
+            );
+        }
+        return;
+    }
     settings.insert(
         "remoteMachines".into(),
         json!([
@@ -51,7 +65,33 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
     );
 }
 
+/// `machines-which-<page>` (this computer), with `-there` (Studio Mac picked), `-away` (Office PC
+/// picked, which is off), `-open` (the list open) or `-one` (one computer only) after it.
+fn which(state: &str) -> bool {
+    state.starts_with("machines-which-")
+}
+
+pub(super) fn which_open_select(state: &str) -> bool {
+    which(state) && state.ends_with("-open")
+}
+
 pub(super) fn open_message(state: &str) -> Option<Value> {
+    if let Some(rest) = state.strip_prefix("machines-which-") {
+        let (page, how) = rest.split_once('-').unwrap_or((rest, ""));
+        // The state arrives in lower case; the pages' ids keep their capitals.
+        let page = crate::settings_modal::model::SettingsTabId::RAIL_ORDER
+            .into_iter()
+            .map(|tab| tab.id())
+            .find(|id| id.eq_ignore_ascii_case(page))
+            .unwrap_or(page);
+        let mut open = json!({ "initialTab": page });
+        match how {
+            "there" => open["initialMachineId"] = json!("remote-1"),
+            "away" => open["initialMachineId"] = json!("remote-2"),
+            _ => {}
+        }
+        return Some(open);
+    }
     Some(match state {
         "machines-agents" | "machines-old" | "machines-windows" => {
             json!({ "initialTab": "agents", "initialMachineId": "remote-1" })
@@ -93,12 +133,15 @@ pub(super) fn answers(message: &Value) -> Vec<Value> {
     }
     vec![json!({
         "type": "remoteMachineConnectStates",
-        "states": { "remote-1": "connected", "remote-2": "sshFailed" },
+        "states": { "remote-1": "connected", "remote-2": "sshFailed", "remote-3": "connected" },
     })]
 }
 
 /// Kubuntu VM's scripted gxserver; the `machines-windows*` states answer as a Windows machine.
 pub(super) fn remote_rpc(state: &str, path: &str, params: &Value) -> Result<Value, String> {
+    if which(state) && path == "/api/agentAccounts" {
+        return Ok(super::settings_f1::studio_accounts());
+    }
     if state == "machines-computers" && path == "/api/agentAccounts" {
         return Ok(super::settings_f1::computers_remote_accounts(params));
     }
@@ -155,7 +198,7 @@ fn linux_rpc(state: &str, path: &str, params: &Value) -> Result<Value, String> {
             { "id": "gh", "supported": true, "label": "GitHub CLI", "installed": true, "version": "2.60.0", "managed": true, "actions": ["update", "reinstall", "uninstall"], "updateAvailable": true, "latestVersion": "2.62.0" },
             { "id": "glab", "supported": true, "label": "GitLab CLI", "installed": true, "source": "system", "actions": [], "notAnswering": "`glab --version` didn't answer within 5 seconds, so Ghostex stopped it." },
             { "id": "geminiApi", "supported": true, "label": "Gemini API CLI", "description": "Gemini from the shell for any agent, on your own API key.", "installed": false, "actions": ["install"], "installPlan": "Downloads Gemini API CLI from Google's GitHub releases, checks it against the published checksum and puts it in Ghostex's tools folder.", "configure": { "command": "gemini-api configure", "runInTerminal": "geminiApiConfigure" } },
-            { "id": "trycua", "label": "Fast Computer Use", "supported": true, "installed": true, "version": "0.6.2", "source": "system", "actions": ["update", "reinstall", "uninstall"], "updateAvailable": false, "permissionNote": "Installed, but it can't control that Mac yet. Only someone at that Mac can allow Accessibility and Screen Recording: in Ghostex's Settings > macOS Permissions there." },
+            { "id": "trycua", "label": "Fast Computer Use", "supported": true, "installed": true, "version": "0.6.2", "source": "system", "actions": ["update", "reinstall", "uninstall"], "updateAvailable": false, "permissionNote": "Installed, but it can't control that Mac yet. Only someone at that Mac can allow Accessibility and Screen Recording: in Ghostex's Settings > System > Permissions there." },
             { "id": "spaceo", "label": "SpaceO", "supported": true, "installed": false, "actions": ["install"], "installPlan": "Runs SpaceO's official installer from GitHub in the background.", "job": { "id": "spaceo-install", "operation": "install", "status": "failed", "output": "curl: (6) Could not resolve host: raw.githubusercontent.com", "error": "The installer exited with status 6.", "runInTerminal": "toolInstall:spaceo" } }
         ] })),
         ("/api/machineIntegrations", _) => Ok(json!({

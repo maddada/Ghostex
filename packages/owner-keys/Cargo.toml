@@ -1,5 +1,5 @@
 # CDXC:Security 2026-11-08 WHY:
-# The desktop's owner key and approver key (GitHub #495) live in the OS key store and the approver key only signs after the system's own presence prompt. The platform code is a crate of its own so it can be type-checked for macOS, Windows and Linux from any machine (`cargo check --target …`), which the whole desktop crate (CEF, GhosttyKit) cannot.
+# The desktop's owner key and approver key (GitHub #495) live in the OS key store and the approver key only signs after the system's own presence prompt. The platform code is a crate of its own so it can be type-checked for macOS, Windows and Linux from any machine (`cargo check --target …`), which the whole desktop crate (CEF) cannot.
 [package]
 name = "ghostex-owner-keys"
 version = "0.1.0"

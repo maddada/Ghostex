@@ -192,6 +192,7 @@ fn update_space(
             space_id: space.space_id.clone(),
             workspace_id: space.workspace_id.clone(),
             hidden: space.hidden,
+            muted: space.muted,
             logo: result.logo.clone().unwrap_or_else(|| space.logo.clone()),
             icon_source: result
                 .icon_source
@@ -221,6 +222,21 @@ pub fn plan_space_hidden(
     }
     let mut next = document.clone();
     next.state.spaces.get_mut(space_id)?.hidden = hidden;
+    Some(next)
+}
+
+/// Mute space and Unmute space: the document with the Space's `muted` set, or `None` when the Space
+/// is gone or already so.
+pub fn plan_space_muted(
+    document: &SpacesDocument,
+    space_id: &str,
+    muted: bool,
+) -> Option<SpacesDocument> {
+    if document.state.spaces.get(space_id)?.muted == muted {
+        return None;
+    }
+    let mut next = document.clone();
+    next.state.spaces.get_mut(space_id)?.muted = muted;
     Some(next)
 }
 
@@ -258,6 +274,7 @@ fn create_space(
                     name: &space.name,
                     workspace_id: space.workspace_id.as_deref(),
                     hidden: space.hidden,
+                    muted: space.muted,
                     logo: space.logo.as_deref(),
                     icon_source: space.icon_source.as_deref(),
                 },
@@ -275,6 +292,7 @@ fn create_space(
             name,
             workspace_id: result.workspace_id.as_deref(),
             hidden: false,
+            muted: false,
             logo: result.logo.as_ref().and_then(|logo| logo.as_deref()),
             icon_source: result
                 .icon_source

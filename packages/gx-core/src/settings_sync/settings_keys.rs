@@ -93,6 +93,7 @@ const AGENT_DEFAULT_KEYS: &[&str] = &[
 /// the phone follow the switch", superseding the 2026-11-20 "never synced to other computers".
 /// The phone reads and writes both as `always/setting/<key>` (apps/desktop/src/app/screenshot_mode.rs).
 /// Turn on Broadcast mode automatically (`broadcastAutoOn`, 2026-12-19) follows the switch it belongs to.
+/// CDXC:SessionChat 2026-12-28 WHY: the answer to the sidebar's question about Unsend (`chatUnsendAsked`) follows the switch it is about, so nobody is asked on each of their computers.
 /// Agents hide private things in pictures (`agentsHideInPictures`, 2026-12-27) stands on the same page and syncs with it.
 pub const ALWAYS_SYNCED_KEYS: &[&str] = &[
     "screenshotMode",
@@ -107,6 +108,7 @@ pub const ALWAYS_SYNCED_KEYS: &[&str] = &[
     "chatQueueWhileWorking",
     "chatUnsend",
     "chatUnsendSeconds",
+    "chatUnsendAsked",
     "chatAutoList",
     "workItemTopics",
     "agentSignIns",
@@ -145,7 +147,7 @@ pub const SIDEBAR_ORGANIZATION_KEYS: &[&str] = &[
 const COORDINATOR_KEYS: &[&str] = &["coordinatorBoardView"];
 
 /// This computer's system, as the Keybindings keys name it.
-fn os_name() -> &'static str {
+pub fn os_name() -> &'static str {
     match Platform::current() {
         Platform::MacOs => "macos",
         Platform::Windows => "windows",
@@ -163,8 +165,8 @@ pub fn category_setting_keys(prefix: &str) -> Vec<&'static str> {
             .collect()
     };
     match prefix {
-        // The rail's Interface pages, one catalog section each (CDXC:Settings 2026-11-18 in the
-        // settings catalog's general/theme.rs).
+        // Themes, and the font, size and window rows on General (CDXC:Settings 2026-12-28 in the
+        // settings catalog's layout.rs).
         "appearance" => ["theming", "textFonts", "sizeZoom", "windowLayout"]
             .into_iter()
             .flat_map(section)
@@ -183,6 +185,7 @@ pub fn category_setting_keys(prefix: &str) -> Vec<&'static str> {
             .chain(swipe_keys::SETTING_KEYS)
             .collect(),
         "coordinator" => COORDINATOR_KEYS.to_vec(),
+        super::EVERYTHING_ELSE_CATEGORY => super::everything_else::everything_else_keys().to_vec(),
         "spaces" => SIDEBAR_ORGANIZATION_KEYS.to_vec(),
         super::ALWAYS_CATEGORY => ALWAYS_SYNCED_KEYS.to_vec(),
         // Settings > Sync's own switches, shared while a primary computer is set (primary.rs).
@@ -325,7 +328,7 @@ pub fn describe_setting_key(conflict: &SyncConflict) -> Option<String> {
 
 /// The setting's title in Settings, else the Help catalog's title for a value without a row of its
 /// own (the custom colours' depths and some agent defaults), else its key.
-fn setting_title(setting: &str) -> String {
+pub fn setting_title(setting: &str) -> String {
     general_sections(Platform::current())
         .into_iter()
         .flat_map(|section| section.settings)

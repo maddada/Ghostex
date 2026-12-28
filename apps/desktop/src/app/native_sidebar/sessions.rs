@@ -1,6 +1,7 @@
 use super::drag::SidebarDrag;
 use super::drag::SidebarDropTarget;
 use super::drag_source::SidebarDragSource;
+use super::drop_lines::LineRow;
 use super::session_list::{SESSION_HEIGHT, SESSION_INSET_X, SESSION_SPACING, session_card_height};
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -105,7 +106,6 @@ impl GhostexGpuiApp {
             .get("isMultiSelected")
             .and_then(Value::as_bool)
             == Some(true);
-        let drop_position = self.native_sidebar_session_drop_line(&session_id);
         let scale = appearance.scale;
         let card_height = session_card_height(session, self.native_session_extra_lines(session));
         // Main Hub's per-computer fold (gx-core `MachineFold`, CDXC:Chief 2026-11-24): this
@@ -293,6 +293,11 @@ impl GhostexGpuiApp {
             Some(line) => format!("{tooltip}\n{line}"),
             None => tooltip,
         };
+        let unsent_line = super::decorations::unsent_messages_line(session);
+        let tooltip = match &unsent_line {
+            Some(line) => format!("{tooltip}\n{line}"),
+            None => tooltip,
+        };
         // CDXC:Tooltips 2026-10-29 DECISION: User: "please let me disable the tooltip for sessions in the sidebar with a toggle (advanced setting)". `showSidebarSessionTooltips` (on unless saved off) gates only this title tooltip; this one row renderer draws every sidebar session row (project lists, a coordinator's thread rows, the peek), and the Running Agents panel has no session tooltip. Chip, badge, hover-button and project-row tooltips stay.
         let session_tooltips =
             hud["settings"]["showSidebarSessionTooltips"].as_bool() != Some(false);
@@ -435,9 +440,6 @@ impl GhostexGpuiApp {
                 .h(px(17.0 * scale))
                 .px(px(5.0 * scale))
                 .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
-                .border_1()
-                .border_color(chrome_ink().opacity(if expanded { 0.20 } else { 0.12 }))
-                .when(expanded, |chip| chip.bg(chrome_ink().opacity(0.08)))
                 .hover(|chip| chip.bg(chrome_ink().opacity(0.12)))
                 .text_size(px(11.0 * scale))
                 .text_color(if expanded {
@@ -557,6 +559,7 @@ impl GhostexGpuiApp {
             time.as_str(),
         ]
         .into_iter()
+        .chain(unsent_line.as_deref())
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(", ");
@@ -579,7 +582,7 @@ impl GhostexGpuiApp {
                 .when(visible || highlighted, |row| row.text_color(chrome_color(0xd8d8d8, 0x292929)))
                 .when(selected, |row| row.child(super::decorations::multi_selected_outline(scale)))
                 // CDXC:Sidebar 2026-09-24 DECISION: User: the drop line between session cards is a straight line, not a top or bottom border that bends into the card's rounded corners; it is the same line project and collection rows use, drawn in the gap beside the card.
-                .when_some(drop_position, |row, position| row.child(super::drag::drop_line(position, scale)))
+                .when(cx.has_active_drag(), |row| row.child(self.native_sidebar.drop_lines.note(LineRow::Session(session_id.clone()), scale, 0.0, 0.0)))
                 .when(!highlighted, |row| row.hover(|row| row.bg(appearance.session_hover)))
                 .when(highlighted, |row| row.child(super::decorations::session_outline(appearance)))
                 .when_some(question_fill, |row, fill| row.bg(fill).hover(move |row| row.bg(fill)))
@@ -592,7 +595,6 @@ impl GhostexGpuiApp {
                 .child(self.render_native_session_identity(session, icon, hovered, appearance, cx))
                 .children(super::threads::thread_apart_mark(session, appearance))
                 .child(div().id(format!("native-session-title-{session_id}")).flex_1().min_w_0().h_full().flex().items_center().child(title_with_rename_shake(div().min_w_0().truncate().when_some(title_color, |title, color| title.text_color(color)).when(bold_title, |title| title.font_weight(gpui::FontWeight::SEMIBOLD)).child(display_label), &session_id, session.rename_failed_at.as_deref(), scale)).when(session_tooltips && self.native_sidebar.pointer_inside && self.native_sidebar.menu.is_none() && !cx.has_active_drag(), |row| row.managed_discrete_tooltip_with_placement(tooltip_span.placement(), appearance.tooltip_delay, move |window, cx| super::tooltips::sidebar_tooltip(tooltip.clone(), tooltip_span, scale, window, cx))))
-                .children(super::decorations::queue_badge(session, scale))
                 // CDXC:Sidebar 2026-10-29 DECISION: User: "please swap the order of these 2 things (the threads one for orchestrator with the link tag)". The links badge comes before a coordinator's workers badge; the phone's SessionRow.tsx follows.
                 // The computer's icon leads the badges, so the badges after it never move when it
                 // shows on hover (CDXC:RemoteMachines 2026-11-25 above). When hover buttons replace
@@ -653,9 +655,15 @@ impl GhostexGpuiApp {
                     if mode == "focus" { app.close_sidebar_extension_view(window, cx); }
                     app.dispatch_native_sidebar_ui(json!({"type": "selectSession", "sessionId": session_id, "mode": mode}), cx);
                     if mode == "focus" {
-                        let is_pending = ghostex_gx_core::SessionKey::parse_sidebar_session_id(&session_id)
-                            .is_some_and(|key| ghostex_gx_core::is_pending_session_id(&key.session_id));
-                        if !is_pending {
+                        let pending = ghostex_gx_core::SessionKey::parse_sidebar_session_id(&session_id)
+                            .filter(|key| ghostex_gx_core::is_pending_session_id(&key.session_id));
+                        if let Some(row) = &pending { app.gx_store_waiting_row_clicked(row); }
+                        // Its card, when it could not be started (gx_store/create/failed_start.rs).
+                        #[cfg(not(ghostex_web))]
+                        if pending.as_ref().is_some_and(|key| app.open_failed_start(key, cx)) {
+                            app.reveal_floating_sessions(cx);
+                        }
+                        if pending.is_none() {
                             let _ = app.react_to_native_sidebar_session_click(&session_id, cx);
                             app.reveal_floating_sessions(cx);
                         }

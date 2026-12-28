@@ -630,16 +630,11 @@ fn integration_row_with_info(
                 .gap(px(24.0))
                 .items_center()
                 .children(status.map(|status| {
-                    let color = match status {
-                        ListItemStatus::Success => modal_rgba(0x34d399, 0.8),
-                        ListItemStatus::Warning => modal_rgba(0xfbbf24, 0.85),
-                        ListItemStatus::Neutral => modal_rgba(0xffffff, 0.2),
-                    };
                     div()
                         .flex_shrink_0()
                         .size(px(6.0))
                         .rounded_full()
-                        .bg(hsla(color))
+                        .bg(hsla(status.dot_color(p)))
                 }))
                 .children(icon.map(|icon| {
                     div()
@@ -1256,7 +1251,11 @@ impl IntegrationsTab {
             .child(settings_button(
                 p,
                 "integrations-skills-uninstall-all",
-                "Uninstall all",
+                machine_picker::label_naming(
+                    "Uninstall all",
+                    "from",
+                    machine_picker::changed_computer(self.store.read(cx)).as_deref(),
+                ),
                 Some(ICON_TRASH),
                 ButtonVariant::Ghost,
                 checking || !any_installed,
@@ -1582,22 +1581,6 @@ impl IntegrationsTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !search.tab.is_searching
-            && let Some(picker) = machine_picker::render_machine_picker(
-                self,
-                p,
-                &self.store.clone(),
-                if tab == SettingsTabId::BrowserUse {
-                    "browser tools"
-                } else {
-                    "computer use tools"
-                },
-                window,
-                cx,
-            )
-        {
-            blocks.push(PageBlock::section("machinePicker", picker));
-        }
         if self.shown_machine.is_none() {
             return false;
         }
@@ -1710,16 +1693,6 @@ impl IntegrationsTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(picker) = machine_picker::render_machine_picker(
-            self,
-            p,
-            &self.store.clone(),
-            "integrations",
-            window,
-            cx,
-        ) {
-            blocks.push(PageBlock::section("machinePicker", picker));
-        }
         // A remote machine's integrations answer says its platform; this computer's is the build's.
         // The notice waits for that answer, which says when the machine can already make symbolic
         // links (Developer Mode on), so it never flashes before hiding; when this computer's request

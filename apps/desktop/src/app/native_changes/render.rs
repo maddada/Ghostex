@@ -17,6 +17,7 @@ use super::style::{
 };
 use super::test_files::hidden_tests_label;
 use super::view::{ChangesRequest, ChangesView, Confirm, ScopePage};
+use crate::app::helpers::menu_letters::menu_escape_reader;
 use crate::app::window::native_modal_kit::{
     MODAL_MONO_FONT, MODAL_UI_FONT, hsla, modal_icon, modal_spinner, modal_text_area, rgba_of,
 };
@@ -50,10 +51,6 @@ impl Render for ChangesView {
             .min_w_0()
             .min_h_0()
             .relative()
-            .when_some(
-                crate::app::helpers::art_reading_wash().filter(|_| s.p.glass),
-                |this, wash| this.bg(wash),
-            )
             .font_family(MODAL_UI_FONT)
             .text_color(hsla(s.text))
             .on_key_down(cx.listener(Self::on_key))
@@ -66,18 +63,7 @@ impl Render for ChangesView {
             )
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    if this.file_menu.take().is_some()
-                        || std::mem::take(&mut this.jump_open)
-                        || std::mem::take(&mut this.scope_open)
-                        || this.commit_menu_open
-                        || this.agent_select.open
-                    {
-                        this.commit_menu_open = false;
-                        this.agent_select.close();
-                        cx.notify();
-                    }
-                }),
+                cx.listener(|this, _, _, cx| this.close_menus(cx)),
             )
             // The view's own origin, so menus asked for at a pointer position land under it.
             .child(
@@ -99,11 +85,38 @@ impl Render for ChangesView {
             .children(self.render_file_menu(&s, cx))
             .children(self.render_jump_menu(&s, cx))
             .children(self.render_scope_menu(&s, window, cx))
+            // They open with the mouse and leave the keyboard where it is, often in the chat.
+            .when(self.menu_open(), |this| {
+                let view = cx.weak_entity();
+                this.child(menu_escape_reader("changes-menu-escape", move |_, cx| {
+                    let _ = view.update(cx, |this, cx| this.close_menus(cx));
+                }))
+            })
             .into_any_element()
     }
 }
 
 impl ChangesView {
+    fn menu_open(&self) -> bool {
+        self.file_menu.is_some()
+            || self.jump_open
+            || self.scope_open
+            || self.commit_menu_open
+            || self.agent_select.open
+    }
+
+    fn close_menus(&mut self, cx: &mut Context<Self>) {
+        if !self.menu_open() {
+            return;
+        }
+        self.file_menu = None;
+        self.jump_open = false;
+        self.scope_open = false;
+        self.commit_menu_open = false;
+        self.agent_select.close();
+        cx.notify();
+    }
+
     fn render_toolbar(&mut self, s: &ChangesStyle, cx: &mut Context<Self>) -> AnyElement {
         let data = self.data.as_ref();
         let refs = data.map(|data| {
@@ -842,52 +855,18 @@ impl ChangesView {
             .child(div().flex_1())
             .child(stat(s, data.additions(), data.deletions()));
         let top = self.jump_anchor.bottom() - self.view_origin.y + px(4.0);
-        let rows: Vec<_> = data
-            .files
-            .iter()
-            .map(|file| {
-                let path = file.path.clone();
-                let scroll_path = path.clone();
-                h_flex()
-                    .id(SharedString::from(format!("changes-jump-{path}")))
-                    .flex_none()
-                    .w_full()
-                    .h(px(FILE_HEADER_HEIGHT - 6.0))
-                    .px(px(8.0))
-                    .gap(px(8.0))
-                    .rounded(px(5.0))
-                    .text_size(px(CODE_SIZE))
-                    .whitespace_nowrap()
-                    .cursor_pointer()
-                    .when(current.as_deref() == Some(path.as_str()), |this| {
-                        this.bg(hsla(s.selected))
-                    })
-                    .hover(|this| this.bg(hsla(s.hover)))
-                    .when(self.viewed.contains_key(&path), |this| this.opacity(0.55))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.jump_open = false;
-                        this.jump_to_file(&scroll_path, cx);
-                    }))
-                    .child(status_badge(s, file.status))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_color(hsla(s.text))
-                            .child(file.file_name().to_string()),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_shrink(1.0)
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .text_color(hsla(s.muted))
-                            .child(file.folder().trim_end_matches('/').to_string()),
-                    )
-                    .child(div().flex_1())
-                    .child(stat(s, file.additions, file.deletions))
+        let count = data.files.len();
+        let view = cx.entity();
+        let style = *s;
+        // Made only while they are in view: a big change has hundreds of files.
+        let rows = (0..count).map(|index| {
+            let (view, current) = (view.clone(), current.clone());
+            crate::app::element::on_screen(px(FILE_HEADER_HEIGHT - 6.0), move |_, cx| {
+                view.read(cx)
+                    .jump_menu_row(&style, index, current.as_deref(), &view)
+                    .unwrap_or_else(|| div().into_any_element())
             })
-            .collect();
+        });
         Some(
             v_flex()
                 .id("changes-jump-menu")
@@ -910,6 +889,58 @@ impl ChangesView {
                 .children(rows)
                 .into_any_element(),
         )
+    }
+
+    fn jump_menu_row(
+        &self,
+        s: &ChangesStyle,
+        index: usize,
+        current: Option<&str>,
+        view: &gpui::Entity<Self>,
+    ) -> Option<AnyElement> {
+        let file = self.data.as_ref()?.files.get(index)?;
+        let path = file.path.clone();
+        let view = view.downgrade();
+        let row = h_flex()
+            .id(SharedString::from(format!("changes-jump-{path}")))
+            .w_full()
+            .h_full()
+            .px(px(8.0))
+            .gap(px(8.0))
+            .rounded(px(5.0))
+            .text_size(px(CODE_SIZE))
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .when(current == Some(path.as_str()), |this| {
+                this.bg(hsla(s.selected))
+            })
+            .hover(|this| this.bg(hsla(s.hover)))
+            .when(self.viewed.contains_key(&path), |this| this.opacity(0.55))
+            .on_click(move |_, _, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.jump_open = false;
+                    this.jump_to_file(&path, cx);
+                });
+            })
+            .child(status_badge(s, file.status))
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(hsla(s.text))
+                    .child(file.file_name().to_string()),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_shrink(1.0)
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .text_color(hsla(s.muted))
+                    .child(file.folder().trim_end_matches('/').to_string()),
+            )
+            .child(div().flex_1())
+            .child(stat(s, file.additions, file.deletions));
+        Some(row.into_any_element())
     }
 
     fn render_stream(&mut self, s: &ChangesStyle, cx: &mut Context<Self>) -> AnyElement {
@@ -1162,12 +1193,7 @@ impl ChangesView {
                 true
             }
             "escape" => {
-                let had = self.selection.take().is_some()
-                    || self.file_menu.take().is_some()
-                    || std::mem::take(&mut self.jump_open)
-                    || std::mem::take(&mut self.scope_open)
-                    || self.confirm.take().is_some()
-                    || std::mem::take(&mut self.commit_menu_open);
+                let had = self.selection.take().is_some() || self.confirm.take().is_some();
                 cx.notify();
                 had
             }

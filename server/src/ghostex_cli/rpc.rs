@@ -435,7 +435,7 @@ pub fn wait_for_approval(
     .ok()
     .and_then(|envelope| envelope.get("result").cloned());
     match status.as_ref().and_then(where_to_approve) {
-        _ if executor_setup => eprintln!("Waiting for the owner to approve in the Ghostex app on an owner computer. {summary} Ctrl+C only stops waiting."),
+        _ if executor_setup => eprintln!("Waiting for the owner to approve in the Ghostex app on an owner computer or a paired phone. {summary} Ctrl+C only stops waiting."),
         Some(place) => eprintln!(
             "Waiting for your approval: {summary}. Approve it {place}, where it shows as a card while Ghostex is open. (Ctrl+C to stop waiting.)"
         ),

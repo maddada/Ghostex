@@ -280,6 +280,7 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
     row("projectGroup", "Project Group", "folder"),
     row("spaces", "Spaces", "stack"),
     row("moveToWorkspace", "Move to Workspace", "switch-horizontal"),
+    toggle("mute", "Mute", "bell-off", "Unmute", "bell"),
     toggle("hide", "Hide", "eye-off", "Unhide", "eye"),
     row("history", "History", "history"),
     row("openFolder", "Open Folder", "folder-open"),
@@ -400,6 +401,7 @@ fn spot_rows(spot: SessionMenuSpot) -> SpotRows {
                 "claudeAi",
             ],
             more: &[
+                "links",
                 "moveToGroup",
                 "moveToOtherProject",
                 "sleepBelow",
@@ -602,6 +604,7 @@ pub fn project_menu_layout(spot: ProjectMenuSpot) -> Vec<LayoutNode> {
                 "organise",
                 nodes(&["projectGroup", "spaces", "moveToWorkspace"]),
             ),
+            Row("mute"),
             Row("hide"),
             More(nodes(&[
                 "history",
@@ -627,6 +630,7 @@ pub fn project_menu_layout(spot: ProjectMenuSpot) -> Vec<LayoutNode> {
             Row("projectFolders"),
             Submenu("organise", nodes(&["projectGroup"])),
             Row("files"),
+            Row("mute"),
             More(nodes(&[
                 "projectDetails",
                 "moveProjectUp",
@@ -886,7 +890,7 @@ mod project_layout_tests {
         }))
     }
 
-    /// Q4313 A: tiles, Copy ›, Organise ›, Hide, More ›, then the two Close rows.
+    /// Q4313 A: tiles, Copy ›, Organise ›, Mute, Hide, More ›, then the two Close rows.
     #[test]
     fn the_sidebar_project_menu_is_layout_a() {
         let every: Vec<&str> = ENTRIES.iter().map(|entry| entry.id).collect();
@@ -897,6 +901,7 @@ mod project_layout_tests {
                 "Copy › (Copy Path, Copy Remote URL)",
                 "Folders",
                 "Organise › (Project Group, Spaces, Move to Workspace)",
+                "Mute",
                 "Hide",
                 "More › (History, Open Folder, Open in, , , Clone on…, -, Sleep Inactive, Full Reload, Autopilot)",
                 "-",
@@ -946,6 +951,7 @@ mod project_layout_tests {
                 "Folders",
                 "Project Group",
                 "Files",
+                "Mute",
                 "More › (Details, Move Project Up, Move Project Down, Refresh Sessions, -, Sleep Inactive, Full Reload)",
                 "-",
                 "Close Inactive",

@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use ghostex_gx_core::flow_lanes::{FlowLane, flow_lane_projects, flow_worktree_parent};
+use ghostex_gx_core::flow_lanes::{FlowChat, FlowLane, flow_lane_projects, flow_worktree_parent};
 use ghostex_gx_core::{LOCAL_MACHINE_ID, MachineId, ProjectKey, SessionKey, is_pending_session_id};
 use serde_json::json;
 
@@ -21,8 +21,22 @@ impl GhostexGpuiApp {
     pub(crate) fn gx_store_flow_lane_of(&self, session: &SessionKey) -> Option<String> {
         match self.gx_store_flow_place(session) {
             Some(place) => Some(place.lane.clone()),
-            None => self.gx_store_flow_lane_of_project(&session.project_key()),
+            // No list has a side chat: it is where its main chat is.
+            None => match self.gx_store_main_chat_of(session) {
+                Some(main) => self.gx_store_flow_lane_of(&main),
+                None => self.gx_store_flow_lane_of_project(&session.project_key()),
+            },
         }
+    }
+
+    /// The main chat `session` is a side chat of.
+    pub(crate) fn gx_store_main_chat_of(&self, session: &SessionKey) -> Option<SessionKey> {
+        let row = self.gx_store.core.presentation().session(session)?;
+        let main = row.side_chat_parent_session_id.clone()?;
+        (main != session.session_id).then(|| SessionKey {
+            session_id: main,
+            ..session.clone()
+        })
     }
 
     pub(crate) fn gx_store_flow_lane_of_project(&self, project: &ProjectKey) -> Option<String> {
@@ -41,6 +55,60 @@ impl GhostexGpuiApp {
         let mut lanes = list.lanes().filter(|lane| !lane.own);
         let lane = lanes.find(|lane| flow_lane_projects(presentation, lane).contains(project))?;
         Some(lane.id.clone())
+    }
+
+    /// The chats of a strip that were used last, the last one first, and when. Not the ones that are
+    /// put away, nothing was written in, or are only the threads of another there.
+    pub(crate) fn gx_store_flow_last_used(
+        &self,
+        strip: &str,
+        most: usize,
+    ) -> Vec<(SessionKey, i64)> {
+        let Some(list) = self.gx_store_flow_list() else {
+            return Vec::new();
+        };
+        let presentation = self.gx_store.core.presentation();
+        let chats: Vec<&FlowChat> = match strip {
+            GHOSTEX_AI_STRIP => list.ghostex_ai.iter().collect(),
+            NO_PROJECT_STRIP => list.recent.iter().chain(&list.more).collect(),
+            strip => {
+                let lane = list.lane(strip).into_iter();
+                lane.flat_map(|lane| lane.coordinator.iter().chain(&lane.chats))
+                    .collect()
+            }
+        };
+        let used = |chat: &&FlowChat| {
+            let shown = chat.row.as_deref()?;
+            let key = shown.key.clone()?;
+            let row = presentation.session(&key)?;
+            // The time its row in the sidebar has: an imported chat is older than its row.
+            let used = shown.timing.last_interaction_ms;
+            let there = !chat.resting
+                && !is_pending_session_id(&key.session_id)
+                && !presentation_draft_is_untouched(row.as_ref());
+            there.then_some((key, used.unwrap_or(chat.last_used_ms)))
+        };
+        let mut chats: Vec<_> = chats.iter().filter_map(used).collect();
+        chats.sort_by_key(|(_, used)| std::cmp::Reverse(*used));
+        chats.truncate(most);
+        chats
+    }
+
+    /// Nothing was written in it yet. `None` when it is not there (any more).
+    pub(crate) fn gx_store_chat_is_unused(&self, session: &SessionKey) -> Option<bool> {
+        let row = self.gx_store.core.presentation().session(session)?;
+        Some(presentation_draft_is_untouched(row.as_ref()))
+    }
+
+    /// The project chats without one are in, on this computer.
+    pub(crate) fn gx_store_no_project(&self) -> Option<ProjectKey> {
+        let local = self
+            .gx_store
+            .core
+            .presentation()
+            .loaded(&MachineId::Local)?;
+        let row = no_project_row(local.projects())?;
+        Some(ProjectKey::local(row.project_id.clone()))
     }
 
     /// Whether `session` works for the strip it is in: it is in that strip's project (or a worktree
@@ -88,14 +156,13 @@ impl GhostexGpuiApp {
     /// on that computer, else where Classic starts one. When the picked Space has not got that, it is the
     /// project used last in this one, or no project at Home.
     pub(crate) fn gx_store_start_flow_chat(&mut self, cx: &mut gpui::Context<Self>) {
-        let here = self.islands_project_in_view(cx);
-        let here = here.filter(|project| !self.gx_store_is_system_project(project));
-        let Some(project) = here.or_else(|| self.gx_store_flow_project_to_start_in()) else {
+        let Some(project) = self.gx_store_flow_chat_project(cx) else {
             return;
         };
         let presentation = self.gx_store.core.presentation();
         let empty = self.islands_open_sessions().find(|session| {
             session.project_key() == project
+                && !self.gx_store_did_not_start(session)
                 && presentation
                     .session(session)
                     .is_some_and(|row| presentation_draft_is_untouched(row.as_ref()))
@@ -108,6 +175,16 @@ impl GhostexGpuiApp {
         }
         self.gx_store.flow_lanes.asked = Some(Instant::now());
         self.start_new_agent_session_in_group(project.to_sidebar_group_id(), cx);
+    }
+
+    /// Where that is now.
+    pub(crate) fn gx_store_flow_chat_project(
+        &self,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<ProjectKey> {
+        let here = self.islands_project_in_view(cx);
+        let here = here.filter(|project| !self.gx_store_is_system_project(project));
+        here.or_else(|| self.gx_store_flow_project_to_start_in())
     }
 
     /// New coordinator asked for a chat and this empty one is it. One that is not drawn yet takes
@@ -166,11 +243,7 @@ impl GhostexGpuiApp {
             self.gx_store_flow_lane_project(lane)
         };
         // Any other project would take the window out of Home.
-        let no_project = || {
-            let local = self.gx_store.core.presentation().loaded(&MachineId::Local);
-            let row = no_project_row(local?.projects()).filter(|_| scope.has_home())?;
-            Some(ProjectKey::local(row.project_id.clone()))
-        };
+        let no_project = || self.gx_store_no_project().filter(|_| scope.has_home());
         let shown = classics.clone().filter(shows);
         shown.or_else(last).or_else(no_project).or(classics)
     }
@@ -183,16 +256,34 @@ impl GhostexGpuiApp {
             && self.gx_store_new_session_default_group_id().is_some()
     }
 
+    /// Whether a chat was just asked for that has no row yet.
+    pub(crate) fn gx_store_flow_chat_asked(&self) -> bool {
+        self.gx_store.flow_lanes.asked.is_some()
+    }
+
     /// Whether a chat was asked for and is not there yet.
     pub(crate) fn gx_store_flow_chat_comes(&self) -> bool {
         let asked = self.gx_store.flow_lanes.asked;
         let presentation = self.gx_store.core.presentation();
-        // The row that stands for it goes when it could not be made.
         let being_made = |session: &SessionKey| {
-            is_pending_session_id(&session.session_id) && presentation.session(session).is_some()
+            is_pending_session_id(&session.session_id)
+                && presentation.session(session).is_some()
+                && !self.gx_store_did_not_start(session)
         };
         asked.is_some_and(|asked| asked.elapsed() <= MAKING)
             || self.islands_open_sessions().any(being_made)
+    }
+
+    /// Whether the row stands for one that could not be made (create/failed_start.rs).
+    #[cfg(not(ghostex_web))]
+    fn gx_store_did_not_start(&self, session: &SessionKey) -> bool {
+        self.failed_start(session)
+            .is_some_and(|failed| !failed.trying)
+    }
+
+    #[cfg(ghostex_web)]
+    fn gx_store_did_not_start(&self, _: &SessionKey) -> bool {
+        false
     }
 
     /// This window made a chat: the row that stands for it until gxserver answers, or the session.

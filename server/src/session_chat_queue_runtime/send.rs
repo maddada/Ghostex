@@ -618,6 +618,7 @@ fn session_send_lock(project_id: &str, session_id: &str) -> Arc<tokio::sync::Mut
 /// arrived, and each reads the screen and the transcript as the previous one left them.
 /// SEE-ALSO: session_chat_watchdog/delivery_match.rs (a message Ghostex typed is never "a
 /// different message").
+#[crate::one_copy]
 pub(crate) async fn send_session_chat_message_with_draft(
     state: &AppState,
     project_id: &str,
@@ -847,6 +848,7 @@ fn takes_held_notes_inside(state: &AppState, project_id: &str, session_id: &str)
 /// The messages `agents send --with-next` held for this session, each typed as a message of its
 /// own right after the one just sent, under the same send lock (session_chat_send/with_next.rs).
 /// One that does not go is held again for the next.
+#[crate::one_copy]
 async fn send_held_with_next(
     state: &AppState,
     project_id: &str,
@@ -1118,6 +1120,7 @@ async fn send_session_chat_message_locked(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[crate::one_copy]
 async fn send_session_chat_message_to_agent(
     state: &AppState,
     project_id: &str,

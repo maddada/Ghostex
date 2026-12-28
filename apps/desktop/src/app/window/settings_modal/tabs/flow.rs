@@ -15,7 +15,8 @@ use super::super::search::{should_show_section, should_show_setting};
 use super::super::store::SettingsStore;
 use super::swipe_keys::{Refused, SwipeKeysPage};
 use ghostex_settings_catalog::{
-    FLOW_BACK_FORWARD, FLOW_PAGE, Platform, built_in_extensions, swipe_keys,
+    FLOW_ASK_BEFORE_WINDOW_CLOSE, FLOW_BACK_FORWARD, FLOW_PAGE, Platform, built_in_extensions,
+    swipe_keys,
 };
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, IntoElement, Render, Window,
@@ -82,6 +83,10 @@ impl FlowTab {
         let spec = RowSpec::new(row.title.clone())
             .description(row.subtitle.clone())
             .keyed(&values, key);
+        let spec = match key == FLOW_ASK_BEFORE_WINDOW_CLOSE {
+            true => spec.dependent(),
+            false => spec,
+        };
         Some(toggle_field_with(
             &p,
             key,
@@ -137,6 +142,13 @@ impl Render for FlowTab {
         let mut rows: Vec<AnyElement> = Vec::new();
         if should_show_setting(&switches, SWITCH, None) {
             rows.extend(self.switch_row(SWITCH, cx));
+        }
+        // It does nothing in Classic, so it is there only while Flow is on.
+        if self.store.read(cx).bool(SWITCH)
+            && !hidden.contains(&FLOW_ASK_BEFORE_WINDOW_CLOSE)
+            && should_show_setting(&switches, FLOW_ASK_BEFORE_WINDOW_CLOSE, None)
+        {
+            rows.extend(self.switch_row(FLOW_ASK_BEFORE_WINDOW_CLOSE, cx));
         }
         let buttons = (!hidden.contains(&FLOW_BACK_FORWARD)
             && should_show_setting(&switches, FLOW_BACK_FORWARD, None))

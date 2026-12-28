@@ -852,6 +852,16 @@ fn rpc_settled(
     }
 }
 
+/// Puts the one read of a chat with no window on its state (`crate::headless`): the seed read of a
+/// chat that is asked for nothing else.
+pub(crate) fn read_once(
+    state: &mut ChatState,
+    read: &ghostex_gx_protocol::ReadSessionChatResult,
+    context: &ChatContext,
+) {
+    seed_read_settled(state, read, context);
+}
+
 /// The seed read's answer. The seed transcript is outranked by the first snapshot or replacement
 /// frame; its read-only agent metadata still needs to be applied.
 fn seed_read_settled(

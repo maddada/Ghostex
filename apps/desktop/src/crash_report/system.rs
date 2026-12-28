@@ -52,7 +52,16 @@ pub(crate) fn read_system_facts() -> SystemFacts {
 }
 
 fn output(program: &str, args: &[&str]) -> Option<String> {
-    let output = Command::new(program).args(args).output().ok()?;
+    let mut command = Command::new(program);
+    // Each `reg` query would open a terminal window of its own. Set here and not through
+    // `gpui_background_command`, which the modal demo that includes this file doesn't have.
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = command.args(args).output().ok()?;
     if !output.status.success() {
         return None;
     }

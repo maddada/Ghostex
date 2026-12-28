@@ -367,13 +367,15 @@ fn published_again(
         .collect();
     open.into_iter()
         .filter(|(_, id, page)| {
-            page.created_ms.is_some_and(|created| {
-                copies.iter().any(|&(newer, title, at)| {
-                    at > created
-                        && title == page.title
-                        && crate::visual_pages::same_page_content(root_dir, id, newer)
+            !crate::visual_pages::has_unsent_edits(root_dir, id)
+                && page.created_ms.is_some_and(|created| {
+                    copies.iter().any(|&(newer, title, at)| {
+                        !newer.eq_ignore_ascii_case(id)
+                            && at > created
+                            && title == page.title
+                            && crate::visual_pages::same_page_content(root_dir, id, newer)
+                    })
                 })
-            }) && !crate::visual_pages::has_unsent_edits(root_dir, id)
         })
         .map(|(_, id, _)| id.clone())
         .collect()

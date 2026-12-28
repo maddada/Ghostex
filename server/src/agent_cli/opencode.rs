@@ -10,11 +10,12 @@
 //! SEE-ALSO: server/src/session_chat_opencode/mirror.rs (the notice), server/src/session_chat_agent_restart.rs (its actions).
 
 use super::{catalog::CATALOG, mise, process};
+use crate::managed_tools::probe_cache::{ProbeOutcome, ProgramProbeCache};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 pub(crate) const ACTION_INSTALL: &str = "installOpenCode2";
@@ -70,36 +71,28 @@ pub(crate) fn parse_release(output: &str) -> Release {
     }
 }
 
-type ReleaseKey = (PathBuf, Option<SystemTime>, u64);
-static RELEASES: LazyLock<Mutex<HashMap<ReleaseKey, Release>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+static RELEASES: LazyLock<ProgramProbeCache<PathBuf, Release>> =
+    LazyLock::new(ProgramProbeCache::new);
 
-/// The release of one executable, asked once per file version (an update replaces the file).
+/// The release of one executable, kept while the file on disk is unchanged; a failed or timed-out
+/// `--version` probe backs off briefly and tries again rather than pinning `Unusable` for good.
 pub(crate) fn release(path: &Path, home: &Path) -> Release {
-    let metadata = std::fs::metadata(path).ok();
-    let key = (
-        path.to_path_buf(),
-        metadata.as_ref().and_then(|m| m.modified().ok()),
-        metadata.as_ref().map_or(0, |m| m.len()),
-    );
-    if let Some(release) = RELEASES
-        .lock()
-        .ok()
-        .and_then(|cache| cache.get(&key).cloned())
-    {
-        return release;
-    }
-    let mut command = crate::platform::process::background_command(path);
-    command.arg("--version").current_dir(home).env("HOME", home);
-    let release = crate::agent_hooks::probing::run_command_stdout_with_timeout(
-        command,
-        Duration::from_secs(10),
-    )
-    .map_or(Release::Unusable, |output| parse_release(&output));
-    if let Ok(mut cache) = RELEASES.lock() {
-        cache.insert(key, release.clone());
-    }
-    release
+    RELEASES
+        .get_or_probe_file(path, || {
+            let mut command = crate::platform::process::background_command(path);
+            command.arg("--version").current_dir(home).env("HOME", home);
+            let release = crate::agent_hooks::probing::run_command_stdout_with_timeout(
+                command,
+                Duration::from_secs(10),
+            )
+            .map_or(Release::Unusable, |output| parse_release(&output));
+            match release {
+                Release::Unusable => ProbeOutcome::Failed(None),
+                good => ProbeOutcome::Good(good),
+            }
+        })
+        .value
+        .unwrap_or(Release::Unusable)
 }
 
 fn install_dirs(home: &Path) -> Vec<PathBuf> {
@@ -158,8 +151,11 @@ fn find_launch(home: &Path) -> Result<Option<PathBuf>, ()> {
         }));
     for candidate in candidates {
         if candidate.is_file()
-            && crate::agent_hooks::on_demand::classify(&candidate, home)
-                == crate::agent_hooks::on_demand::Kind::Real
+            && matches!(
+                crate::agent_hooks::on_demand::classify(&candidate, home),
+                crate::agent_hooks::on_demand::Kind::Real
+                    | crate::agent_hooks::on_demand::Kind::AsdfShim
+            )
             && release(&candidate, home) == Release::Two
         {
             return Ok(Some(candidate));
@@ -198,6 +194,7 @@ pub(crate) fn opencode2_program(home: &Path) -> Option<PathBuf> {
 }
 
 fn forget_launch() {
+    RELEASES.clear_failures();
     if let Ok(mut cached) = LAUNCH.lock() {
         *cached = None;
     }

@@ -38,10 +38,10 @@ pub(crate) struct ProjectContextInput {
     pub(crate) project_id: String,
     pub(crate) title: String,
     pub(crate) path: String,
-    pub(crate) icon_data_url: Option<String>,
+    pub(crate) icon_data_url: Option<Arc<str>>,
     pub(crate) icon_tile: Option<ghostex_gx_protocol::ProjectIconTile>,
     pub(crate) ghost_color: Option<String>,
-    pub(crate) discovered_icon_data_url: Option<String>,
+    pub(crate) discovered_icon_data_url: Option<Arc<str>>,
     pub(crate) worktree: Option<WorktreeView>,
     /// The names of the repos the folder covers when it covers several.
     pub(crate) repos: Vec<String>,
@@ -63,6 +63,8 @@ pub(crate) struct ProjectContextInput {
     pub(crate) bot_runs_today: u64,
     pub(crate) work_mode: bool,
     pub(crate) autopilot: Option<bool>,
+    pub(crate) muted: bool,
+    pub(crate) muted_by_space: bool,
     pub(crate) work_linear: bool,
     pub(crate) work_linear_create: bool,
     pub(crate) work_pull_requests: bool,
@@ -194,6 +196,7 @@ pub(crate) fn build_group(
     now_ms: u64,
     reusable_folded_worktrees: Option<Arc<Vec<FoldedWorktree>>>,
     skip_folded_worktrees: bool,
+    waits_in_groups: usize,
 ) -> GroupBuild {
     let rows: Vec<Arc<SessionRow>> = plan.rows.iter().map(|row| row.row.clone()).collect();
     let is_active = focus.active_group_id.as_deref() == Some(plan.group_id.as_str());
@@ -289,11 +292,30 @@ pub(crate) fn build_group(
                     plan,
                     project,
                     super::own_rows::own_row_count(&sessions),
+                    summary.muted_waiting + waits_in_groups,
                     home_folder,
                 )
             }),
             is_active,
-            project_context: plan.project.as_deref().map(project_context_view),
+            project_context: plan.project.as_deref().map(|project| {
+                let mut project = project_context_view(project);
+                // One computer's copy of a merged project is muted and another's isn't (it was away
+                // then): its chats still tell the user, so the header offers Mute.
+                let machine = (plan.remote_machine.as_ref())
+                    .map_or(super::LOCAL_MACHINE_ID, |machine| &machine.machine_id);
+                let tells = |row: &RowRef| {
+                    !row.row.muted
+                        && row.row.coordinator_parent.is_none()
+                        && (row.row.key.as_ref()).is_some_and(|key| {
+                            key.machine.remote_id().unwrap_or(super::LOCAL_MACHINE_ID) != machine
+                        })
+                };
+                if plan.machine_names.len() > 1 && plan.rows.iter().any(tells) {
+                    project.muted = false;
+                    project.muted_by_space = false;
+                }
+                project
+            }),
             summary,
             collapsed,
             lane: plan
@@ -371,6 +393,8 @@ fn project_context_view(project: &ProjectContextInput) -> ProjectContextView {
         bot_gateway_running: project.bot_gateway_running,
         work_mode: project.work_mode,
         autopilot: project.autopilot,
+        muted: project.muted,
+        muted_by_space: project.muted_by_space,
         work_linear: project.work_linear,
         work_linear_create: project.work_linear_create,
         work_pull_requests: project.work_pull_requests,
@@ -517,6 +541,9 @@ pub(crate) fn group_summary(sessions: &[SessionView]) -> GroupSummary {
         // A worker adds only its red dot (CDXC:Coordinators 2026-12-07 in view.rs `is_worker`).
         if row.counted_working() {
             summary.working_count += 1;
+        }
+        if row.waits_muted() {
+            summary.muted_waiting += 1;
         }
         match row.counted_needs_you() {
             Some(NeedsYou::Approval) => summary.approval_count += 1,

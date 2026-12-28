@@ -2,9 +2,9 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use ghostex_gx_core::sidebar_rail::{RAIL_CLASSIC_ITEM, rail_layout};
+use ghostex_gx_core::sidebar_rail::{RAIL_CLASSIC_ITEM, RAIL_FLOW_ITEM, rail_kept, rail_layout};
 use ghostex_gx_core::{ProjectKey, SessionKey};
-use ghostex_islands_core::{ContentId, LaneId};
+use ghostex_islands_core::{ContentId, LaneId, TileId};
 use ghostex_settings_catalog::built_in_extensions::ISLANDS;
 use ghostex_settings_catalog::flow;
 use gpui::{
@@ -16,6 +16,7 @@ use serde_json::Value;
 use super::bar_buttons::AskedSlot;
 use super::chats::{IslandChat, shell_id};
 use super::comeback::Closed;
+use super::empty_project::EmptyProjectAsked;
 use super::flow::LaneBook;
 use super::lanes::TakenAway;
 use super::page_bar::PageAsked;
@@ -98,6 +99,10 @@ pub(crate) struct Islands {
     pub(super) finishing: super::finishing::FinishingChats,
     /// The islands in the order they had the focus, the last one last.
     pub(super) by_use: Vec<ContentId>,
+    /// The panes that wait for what was picked in them.
+    pub(super) picked: Vec<super::picked::Picked>,
+    /// The focus moves without the keyboard, which the user has somewhere else.
+    pub(super) keys_stay: bool,
     /// The chat or terminal each lane had the focus on last, of those that count for its strip
     /// (`islands_counts_for`), and its project, which is still known once it is closed.
     pub(super) last_chats: HashMap<LaneId, (ContentId, ProjectKey)>,
@@ -108,6 +113,8 @@ pub(crate) struct Islands {
     /// What the views show (`view_project_snapshot`); `None` while Classic shows.
     pub(super) project: Option<GpuiProjectSnapshot>,
     pub(super) asked_slot: Option<AskedSlot>,
+    /// Whose menu of New pane was opened last.
+    pub(super) new_pane_menu: Option<Option<TileId>>,
     /// Classic came back and the keyboard is still with what the strip last drew.
     keyboard_left_behind: bool,
 }
@@ -155,11 +162,14 @@ impl Islands {
             seen_at_rest: None,
             finishing: Default::default(),
             by_use: Vec::new(),
+            picked: Vec::new(),
+            keys_stay: false,
             last_chats: HashMap::new(),
             last_agents: HashMap::new(),
             chat_in_front: None,
             project: None,
             asked_slot: None,
+            new_pane_menu: None,
             keyboard_left_behind: false,
         }
     }
@@ -214,7 +224,7 @@ impl GhostexGpuiApp {
             ));
             let stage = self.islands_stage(cx);
             self.islands.lanes.back = true;
-            if stage.read(cx).scene.lanes.contents().next().is_none() {
+            if stage.read(cx).scene.lanes.all().next().is_none() {
                 self.islands_start_with_classics_chat(cx);
             }
             self.session_popup_settle(cx);
@@ -237,6 +247,7 @@ impl GhostexGpuiApp {
         self.persist_shell_layout_state();
         // What waited for the islands to stand still shows, and the strips start or stop.
         self.gx_store_flow_after_slide(cx);
+        self.failed_starts_change_layout(cx);
         self.gx_store_unified_sidebar_changed(&Default::default(), cx);
         cx.notify();
     }
@@ -255,6 +266,12 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// Whether a click on Flow's button on the rail shows Classic: in Flow, for whoever has Classic.
+    /// A new user, who starts without it, stays in Flow.
+    pub(crate) fn flow_button_goes_to_classic(&self) -> bool {
+        self.islands.on && !crate::app::sidebar_rail::rail_item_off(RAIL_CLASSIC_ITEM)
+    }
+
     /// The user picked Classic or Flow on the rail: this window shows it, and new windows open in it.
     pub(crate) fn choose_window_kind(&mut self, flow: bool, cx: &mut Context<Self>) {
         self.set_islands_on(flow, cx);
@@ -270,14 +287,23 @@ impl GhostexGpuiApp {
         if flow::opens_windows(settings) != flow {
             patch.insert(flow::OPENS_WINDOWS_KEY.to_string(), Value::Bool(flow));
         }
-        // Classic's icon leaves the rail with Classic, so say once where it went.
+        // Classic's icon leaves the rail with Classic, so say once how to get back.
         let classic_off = crate::app::sidebar_rail::rail_item_off(RAIL_CLASSIC_ITEM);
-        let classic_out_of_sight =
-            classic_off || !rail_layout(settings).contains(RAIL_CLASSIC_ITEM);
+        let layout = rail_layout(settings);
+        let flow_in_view = layout.contains(RAIL_FLOW_ITEM)
+            && rail_kept(settings, &layout).contains(RAIL_FLOW_ITEM);
+        let classic_out_of_sight = classic_off || !layout.contains(RAIL_CLASSIC_ITEM);
         let shown = settings.get(flow::WAY_BACK_SHOWN_KEY) == Some(&Value::Bool(true));
         if flow && classic_out_of_sight && !shown {
             patch.insert(flow::WAY_BACK_SHOWN_KEY.to_string(), Value::Bool(true));
-            self.say_where_classic_is(classic_off, cx);
+            let way_back = if classic_off {
+                "To go back to Classic, turn off Ghostex Flow in Settings > Flow."
+            } else if flow_in_view {
+                "To go back to Classic, click the Flow button on the rail."
+            } else {
+                "To go back, open the three dots on the rail and pick Classic. If you don't see them, click the rail's arrow first."
+            };
+            self.say_where_classic_is(way_back, cx);
         }
         self.save_flow_settings(patch, cx);
     }
@@ -322,12 +348,7 @@ impl GhostexGpuiApp {
         );
     }
 
-    fn say_where_classic_is(&mut self, off_the_rail: bool, cx: &mut Context<Self>) {
-        let way_back = if off_the_rail {
-            "To go back to Classic, turn off Ghostex Flow in Settings > Flow."
-        } else {
-            "To go back, open the three dots on the rail and pick Classic. If you don't see them, click the rail's arrow first."
-        };
+    fn say_where_classic_is(&mut self, way_back: &'static str, cx: &mut Context<Self>) {
         self.upsert_gpui_app_toast(
             GpuiAppToast {
                 id: WAY_BACK_TOAST.to_string(),
@@ -368,7 +389,7 @@ impl GhostexGpuiApp {
         self.agents_workspace.active_session_in_pane(pane)
     }
 
-    /// With nothing open here, the first time for one, the strip starts with the chat or terminal
+    /// Without any strip, the first time for one, the first strip starts with the chat or terminal
     /// that is open in Classic, as it shows there. Who has none open gets the empty message box.
     fn islands_start_with_classics_chat(&mut self, cx: &mut Context<Self>) {
         let Some(shell) = self.classics_open_session() else {
@@ -427,6 +448,8 @@ impl GhostexGpuiApp {
             self.gx_store_space_stays_for(&session);
             self.gx_store_select_opened_session(&session, cx);
         } else if let Some(session) = self.strips_last_session() {
+            // Classic has a side chat beside its main chat, never in its place.
+            let session = self.gx_store_main_chat_of(&session).unwrap_or(session);
             self.gx_store_space_stays_for(&session);
             self.gx_store_focus_session_row(
                 &session.to_sidebar_session_id(),
@@ -513,6 +536,10 @@ impl GhostexGpuiApp {
             this.islands_moved(&taken.0, cx);
         })
         .detach();
+        cx.subscribe(&stage, |this, _, asked: &EmptyProjectAsked, cx| {
+            this.empty_project_asked(asked, cx);
+        })
+        .detach();
         cx.subscribe(&stage, |this, _, asked: &AddTabAsked, cx| {
             this.islands_add_view_tab(asked.0, cx);
         })
@@ -526,7 +553,7 @@ impl GhostexGpuiApp {
     /// The keyboard goes to the focused chat, terminal or page, or to nothing in particular when none is.
     /// A Space's panel keeps it until it closes, also when its pick starts that page again.
     pub(crate) fn islands_hand_over_keyboard(&mut self) {
-        if self.native_sidebar.flow.space_panel.is_some() {
+        if self.native_sidebar.flow.space_panel.is_some() || self.islands.keys_stay {
             return;
         }
         self.request_keyboard_handoff(PendingKeyboardHandoff {
@@ -600,11 +627,15 @@ impl GhostexGpuiApp {
         {
             let news = self.islands_news(cx);
             let faces = self.island_faces();
+            // What a project offers is asked for the strip's.
+            let views = self.in_view_scope(Some(&Default::default()), |app| app.pinned_views());
             let chat_comes = self.islands_chat_comes();
-            stage.update(cx, |stage, _| {
+            let empty = self.empty_projects(&stage, cx);
+            stage.update(cx, |stage, cx| {
+                stage.show_empty(empty, cx);
                 stage.chat_comes = chat_comes;
                 stage.open_menu_trigger = open_menu_trigger;
-                stage.show(faces, place);
+                stage.show(faces, views, place);
             });
             window.render_view_this_frame(stage.entity_id());
             let news = (first || !news.is_empty()).then_some(news);

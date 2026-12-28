@@ -63,6 +63,7 @@ pub(crate) use platform::x11_input_focus_belongs_to_ghostex;
 #[cfg(target_os = "macos")]
 pub(crate) use platform::{
     current_scroll_age, current_scroll_wheel_phases, main_menu_takes_current_function_key,
+    text_is_stray_key_character,
 };
 
 /// Seconds since the scroll being handled now happened; 0 where that is not known.

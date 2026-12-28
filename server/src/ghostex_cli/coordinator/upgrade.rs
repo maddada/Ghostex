@@ -241,6 +241,16 @@ fn print_import_summary(imp: &Value) {
                 "reminders",
             ),
             (
+                counts["scheduledReminders"].as_u64().unwrap_or(0),
+                "scheduled reminder",
+                "scheduled reminders",
+            ),
+            (
+                counts["queuedPrompts"].as_u64().unwrap_or(0),
+                "queued message",
+                "queued messages",
+            ),
+            (
                 counts["statuses"].as_u64().unwrap_or(0),
                 "unread status",
                 "unread statuses",

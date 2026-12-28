@@ -365,6 +365,7 @@ fn query_steps(current: &str, wanted: &str) -> Vec<SessionChatSendStep> {
     steps
 }
 
+#[crate::one_copy]
 async fn run(
     target: &SessionChatSendTarget,
     agent: &str,
@@ -408,6 +409,7 @@ pub(crate) fn is_picker_answer(params: &Map<String, Value>) -> bool {
 /// Answers `pickerKey` (one key), `pickerRow` (walk to a row and pick it) and `pickerQuery` (make
 /// the search text this). The picker is re-read here rather than trusted from the card, because
 /// the card is always a capture behind while keys are in flight.
+#[crate::one_copy]
 pub(crate) async fn answer_resume_picker(
     target: &SessionChatSendTarget,
     agent: &str,

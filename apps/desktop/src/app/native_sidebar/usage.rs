@@ -60,7 +60,7 @@ const SIDEBAR_USAGE_FROSTED_PADDING: f32 = 4.0;
 /// dark, glass on and off, by reusing the usage section's colour token rather than copying a value.
 /// The usage strip's three fills moved here from the strip's body, and the button
 /// (native_sidebar/new_session_row.rs) draws with them, its hover and pressed fills being the
-/// cards' hover and open steps.
+/// cards' hover and open steps. Since 2026-12-28 it has no fill at rest (top_rows.rs).
 pub(super) struct UsageCardFills {
     pub(super) rest: gpui::Hsla,
     pub(super) hover: gpui::Hsla,
@@ -499,12 +499,14 @@ impl GhostexGpuiApp {
     ) -> AnyElement {
         // CDXC:Sidebar 2026-12-27 DECISION: User, picking "One hint at a time": the sidebar shows
         // one card, never three. The most important one that applies shows: the update's notice
-        // about agents in the terminal (agents_in_terminal_card.rs), a phone's update or away card,
-        // else the star request (github_star.rs). The import card of an empty list (import_card.rs)
-        // waits for the first two and goes before the star. While one shows, Getting started folds
+        // about agents in the terminal (agents_in_terminal_card.rs), the question about Unsend after
+        // a message (unsend_card.rs), a phone's update or away card, else the star request
+        // (github_star.rs). The import card of an empty list (import_card.rs) waits for the first
+        // three and goes before the star. While one shows, Getting started folds
         // to its one line (getting_started/card.rs).
         let notice = self
             .render_native_sidebar_agents_in_terminal_card(appearance, cx)
+            .or_else(|| self.render_native_sidebar_unsend_card(appearance, cx))
             .or_else(|| self.render_native_sidebar_phone_notice(appearance, cx))
             .or_else(|| {
                 if super::import_card::showing() {

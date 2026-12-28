@@ -67,6 +67,7 @@ export const SPARKLE_FEED_URL = 'https://raw.githubusercontent.com/maddada/Ghost
  * cannot silently escape the fingerprint.
  */
 export const IGNORED_FOR_RELEASE = Object.freeze([
+  { path: '.agents', why: 'Links to the ai/ rule files for Antigravity; agent instructions only.' },
   { path: '.beads', why: 'Project board database; never compiled into an artifact.' },
   { path: '.cargo', why: 'Local dev profile settings; release builds use their own profiles.' },
   { path: '.claude', why: 'Agent skills for repo maintainers (the release procedure); dev tooling only.' },
@@ -84,6 +85,10 @@ export const IGNORED_FOR_RELEASE = Object.freeze([
   { path: 'CHANGELOG.md', why: 'Release notes source; metadata only (§4.11 rule 8).' },
   { path: 'CLAUDE.md', why: 'Agent instructions; metadata only.' },
   { path: 'CONTRIBUTING.md', why: 'Contributor guide; metadata only.' },
+  {
+    path: 'bunfig.toml',
+    why: 'Only sets how old a version must be for bun add and update; frozen release installs ignore it.',
+  },
   { path: 'deny.toml', why: 'cargo-deny policy for the Dependency checks workflow; changes no artifact.' },
   { path: 'docs', why: 'Design and implementation documentation; never compiled into a release artifact.' },
   { path: 'LICENSE', why: 'Metadata only.' },
@@ -93,6 +98,10 @@ export const IGNORED_FOR_RELEASE = Object.freeze([
   { path: 'claude-code-codex-keybindings.json', why: 'Developer keybindings; not packaged.' },
   { path: 'favicon.png', why: 'Web asset for local tooling; not packaged by any release job.' },
   { path: 'apps/history-cli', why: 'Local history CLI; not packaged by any release job.' },
+  {
+    path: 'apps/mac-installer',
+    why: 'Small Mac installer; its own workflow builds it from a release that is already out.',
+  },
   {
     path: '.dependencies/ghostty-patches',
     why: 'Source-sync overlay only; release jobs compile the already-patched tracked ghostty tree.',
@@ -142,20 +151,51 @@ const DESKTOP_APP_PATHSPECS = Object.freeze([
   { pathspec: 'release-go-back.json' },
   { pathspec: ':(exclude)apps/desktop/build' },
   { pathspec: ':(exclude)apps/desktop/target' },
-  { pathspec: 'packages/paths/**' },
-  { pathspec: 'packages/find/**' },
+  /*
+   * Every shared workspace package (Rust crates compiled into apps/desktop and native gxserver,
+   * TS/React packages for the CEF surfaces, i18n locales, team-sync Convex functions, first-use
+   * catalog, video-convert, editor-client) except the two Android-only WASM crates. One prefix
+   * keeps the threaded release plan well below Linux's 128 KiB single-env-var limit while ensuring
+   * a new workspace crate cannot silently miss desktop rebuilds.
+   */
+  { pathspec: 'packages/**' },
+  { pathspec: ':(exclude)packages/gx-chat-json' },
+  { pathspec: ':(exclude)packages/gx-chat-wasm' },
+  { pathspec: ':(exclude)packages/agent-sync/target' },
+  { pathspec: ':(exclude)packages/client-storage-native/target' },
+  { pathspec: ':(exclude)packages/editor-client/target' },
   { pathspec: ':(exclude)packages/find/target' },
-  /* The Settings rows, defaults and hotkeys, compiled into the desktop app and gxserver. */
-  { pathspec: 'packages/settings-catalog/**' },
+  { pathspec: ':(exclude)packages/first-use/target' },
+  { pathspec: ':(exclude)packages/gx-air-core/target' },
+  { pathspec: ':(exclude)packages/gx-chat-client/target' },
+  { pathspec: ':(exclude)packages/gx-chat-core/target' },
+  { pathspec: ':(exclude)packages/gx-client/target' },
+  { pathspec: ':(exclude)packages/gx-cloud/target' },
+  { pathspec: ':(exclude)packages/gx-core/target' },
+  { pathspec: ':(exclude)packages/gx-protocol/target' },
+  { pathspec: ':(exclude)packages/gx-visual/target' },
+  { pathspec: ':(exclude)packages/hey-ghostex/target' },
+  { pathspec: ':(exclude)packages/i18n/target' },
+  { pathspec: ':(exclude)packages/islands-core/target' },
+  { pathspec: ':(exclude)packages/owner-keys/target' },
+  { pathspec: ':(exclude)packages/pair-route/target' },
+  { pathspec: ':(exclude)packages/power-hold/target' },
+  { pathspec: ':(exclude)packages/project-docs/target' },
   { pathspec: ':(exclude)packages/settings-catalog/target' },
+  { pathspec: ':(exclude)packages/spaceo-heal/target' },
+  { pathspec: ':(exclude)packages/video-convert/target' },
   { pathspec: 'server/**' },
   { pathspec: ':(exclude)server/target' },
   /* The tray / menu bar helper beside gxserver (apps/tray-helper), shipped on macOS, Windows and Linux. */
   { pathspec: 'apps/tray-helper/**' },
   { pathspec: ':(exclude)apps/tray-helper/target' },
-  { pathspec: 'packages/shared/**' },
-  { pathspec: 'packages/core-ui/**' },
-  { pathspec: 'packages/components/**' },
+  /* What the first-use parts and sealed on-demand components (code-grammars, collab, storage, languages) are built from. */
+  { pathspec: 'tooling/first-use-parts/**' },
+  { pathspec: 'tooling/code-grammars/**' },
+  { pathspec: ':(exclude)tooling/code-grammars/target' },
+  { pathspec: 'tooling/collab/**' },
+  { pathspec: 'tooling/storage/**' },
+  { pathspec: 'tooling/i18n/**' },
   /*
    * CDXC:Dependencies 2026-11-06: components.json (the shadcn CLI's config) was deleted with the shadcn package. The
    * pathspec string is part of every desktop digest (`path\0<pathspec>\0…`), so dropping it would need a
@@ -176,6 +216,14 @@ const DESKTOP_APP_PATHSPECS = Object.freeze([
    * FINGERPRINT_ALGORITHM_REVISION is not bumped (same reasoning as the android product's note below).
    */
   { pathspec: '.dependencies/theme-presets/**' },
+  /* Embedded UI/chat/docs fonts (include_bytes! in apps/desktop/src/{ui_fonts,assets,native_chat/fonts,app/window/docs_window/page}.rs). */
+  { pathspec: '.dependencies/app-fonts/**' },
+  /* Patched / vendored local crates in apps/desktop/Cargo.toml and the disktree submodule sealed by tooling/storage/component-identity.mjs. */
+  { pathspec: '.dependencies/blob-decoder/**' },
+  { pathspec: ':(exclude).dependencies/blob-decoder/target' },
+  { pathspec: '.dependencies/zorite/**' },
+  { pathspec: ':(exclude).dependencies/zorite/target' },
+  { pathspec: '.dependencies/disktree' },
   { pathspec: 'THIRD_PARTY_NOTICES.md' },
   { pathspec: '.dependencies/ghostty/**' },
   { pathspec: ':(exclude).dependencies/ghostty/.zig-cache' },
@@ -185,13 +233,40 @@ const DESKTOP_APP_PATHSPECS = Object.freeze([
   { pathspec: '.dependencies/gpui-component' },
   /* The chat's Markdown parser with Ghostex's crash fixes (.dependencies/markdown-rs/GHOSTEX-PATCH.md). */
   { pathspec: '.dependencies/markdown-rs/**' },
+  /* Imported by apps/desktop/vite.config.ts and apps/editor/scripts/build-editor-web.mjs. */
+  { pathspec: 'tooling/docs-classic-assets.ts' },
+  { pathspec: 'tooling/client-storage/**' },
   { pathspec: 'tooling/release-gpui/prepare-references.sh' },
   { pathspec: 'tooling/release-gpui/create-deterministic-tar.sh' },
+  { pathspec: 'tooling/release-gpui/component-archive-name.mjs' },
+  { pathspec: 'tooling/release-gpui/components-repo.mjs' },
   { pathspec: 'tooling/release-gpui/publish-component.mjs' },
   { pathspec: 'tooling/release-gpui/component-signing.mjs' },
+  { pathspec: 'tooling/release-gpui/sign-component-records.mjs' },
   { pathspec: 'tooling/release-gpui/on-demand-manifest.mjs' },
   { pathspec: 'tooling/release-gpui/patches' },
   { pathspec: 'tsconfig.json' },
+]);
+
+/*
+ * What the first-use parts are built from (`BUILD` in tooling/first-use-parts/parts.mjs) outside
+ * packages/** and tooling/code-grammars/**: a package seals each part's version from these files.
+ */
+const FIRST_USE_PART_PATHSPECS = Object.freeze([
+  { pathspec: 'apps/screen-helper/**' },
+  { pathspec: ':(exclude)apps/screen-helper/target' },
+  { pathspec: 'tooling/build-screen-helper.sh' },
+  { pathspec: 'tooling/build-screen-helper.ps1' },
+  { pathspec: 'tooling/code-grammars-common/**' },
+  { pathspec: ':(exclude)tooling/code-grammars-common/target' },
+  { pathspec: 'tooling/diagrams-maths/**' },
+  { pathspec: ':(exclude)tooling/diagrams-maths/target' },
+]);
+
+/* The Ctrl+G editor's part, on macOS and Windows. Its crates and page also take files DESKTOP_APP_PATHSPECS lists. */
+const PROMPT_EDITOR_PATHSPECS = Object.freeze([
+  { pathspec: 'apps/editor/**' },
+  { pathspec: ':(exclude)apps/editor/desktop/target' },
 ]);
 
 /* Inputs shared by both gxserver Linux architectures. */
@@ -203,23 +278,61 @@ const GXSERVER_PATHSPECS = Object.freeze([
   { pathspec: ':(exclude)packages/find/target' },
   { pathspec: 'packages/settings-catalog/**' },
   { pathspec: ':(exclude)packages/settings-catalog/target' },
+  { pathspec: 'packages/first-use/**' },
+  { pathspec: ':(exclude)packages/first-use/target' },
+  { pathspec: 'packages/agent-sync/**' },
+  { pathspec: ':(exclude)packages/agent-sync/target' },
   /* The chat core's Files and links rules, which `readSessionFilesLinks` runs. */
   { pathspec: 'packages/gx-chat-core/**' },
   { pathspec: ':(exclude)packages/gx-chat-core/target' },
   /* The Markdown parser the chat core runs, patched (.dependencies/markdown-rs/GHOSTEX-PATCH.md). */
   { pathspec: '.dependencies/markdown-rs/**' },
+  { pathspec: 'packages/gx-cloud/**' },
+  { pathspec: ':(exclude)packages/gx-cloud/target' },
+  { pathspec: 'packages/gx-core/**' },
+  { pathspec: ':(exclude)packages/gx-core/target' },
   { pathspec: 'packages/gx-protocol/**' },
   { pathspec: ':(exclude)packages/gx-protocol/target' },
+  { pathspec: 'packages/gx-visual/**' },
+  { pathspec: ':(exclude)packages/gx-visual/target' },
+  { pathspec: 'packages/hey-ghostex/**' },
+  { pathspec: ':(exclude)packages/hey-ghostex/target' },
+  { pathspec: 'packages/i18n/**' },
+  { pathspec: ':(exclude)packages/i18n/target' },
+  { pathspec: 'packages/owner-keys/**' },
+  { pathspec: ':(exclude)packages/owner-keys/target' },
+  { pathspec: 'packages/pair-route/**' },
+  { pathspec: ':(exclude)packages/pair-route/target' },
+  { pathspec: 'packages/project-docs/**' },
+  { pathspec: ':(exclude)packages/project-docs/target' },
+  { pathspec: 'packages/spaceo-heal/**' },
+  { pathspec: ':(exclude)packages/spaceo-heal/target' },
+  /* Embedded by server/src/team_sync/deploy.rs (include_str!). */
+  { pathspec: 'packages/team-sync/**' },
+  /* Embedded by packages/gx-core/src/sidebar_menu/agent_logos.rs (include_str!). */
+  { pathspec: 'packages/core-ui/assets/**' },
+  /* Embedded by server/src/agent_cli/catalog.rs and accounts/usage_only/retire.rs (keeps packages/shared/** out per §4.11 rule 3). */
+  { pathspec: 'packages/shared/agent-cli-catalog.json' },
+  /* Embedded by server/src/agent_model_catalog.rs and packages/gx-chat-core/src/menus/catalog.rs. */
+  { pathspec: 'agent-model-catalog.json' },
+  /* Embedded by server/src/visual_pages/serve.rs. */
+  { pathspec: 'apps/desktop/src/app/window/visual_page_modal/page_script.js' },
   { pathspec: '.dependencies/zmx' },
+  /* Mirrored Zig packages seeded by tooling/release-gpui/fetch-zig-deps.sh zmx. */
+  { pathspec: '.dependencies/zmx-zig/**' },
+  /* server/package-remote-linux.mjs and tooling/zig-toolchain.sh read .minimum_zig_version here. */
+  { pathspec: '.dependencies/ghostty/build.zig.zon' },
   /* server/package-remote-linux.mjs builds and bundles bin/ghostex-tray beside gxserver. */
   { pathspec: 'apps/tray-helper/**' },
   { pathspec: ':(exclude)apps/tray-helper/target' },
   /* server/package-remote-linux.mjs stages the bundled skills catalog into the package. */
   { pathspec: 'skills/**' },
   { pathspec: 'tooling/build-remote-gxserver-linux-release.sh' },
+  { pathspec: 'tooling/zig-toolchain.sh' },
   { pathspec: 'tooling/release-shared.mjs' },
   { pathspec: 'tooling/release-gpui/build-watchdog.mjs' },
   { pathspec: 'tooling/release-gpui/prepare-references.sh' },
+  { pathspec: 'tooling/release-gpui/fetch-zig-deps.sh' },
   /*
    * release-gpui-runtime.yml was split into the gxserver package workflow and
    * the immutable code-server component workflow; only the package half builds
@@ -244,7 +357,7 @@ function windowsOptionalArtifacts(version, arch) {
 
 function gxserverProduct(arch) {
   return {
-    artifacts: () => [`gxserver-linux-${arch}.tar.gz`],
+    artifacts: () => [`gxserver-linux-${arch}.tar.gz`, `gxserver-linux-${arch}.tar.xz`],
     composedFrom: [],
     id: `gxserver-linux-${arch}`,
     kind: 'product',
@@ -316,10 +429,10 @@ function linuxDesktopProduct(format, arch = 'x64') {
       { pathspec: 'media/sounds/**' },
       { pathspec: 'tooling/release-gpui/build-watchdog.mjs' },
       { pathspec: 'tooling/release-gpui/linux-stage.sh' },
-      /* The remote screen helper beside gxserver (apps/screen-helper). */
-      { pathspec: 'apps/screen-helper/**' },
-      { pathspec: ':(exclude)apps/screen-helper/target' },
-      { pathspec: 'tooling/build-screen-helper.sh' },
+      { pathspec: 'tooling/release-gpui/linux-publish-components.sh' },
+      /* build-linux-app.sh packs and seals the Linux Easy Connect helper as the tailcat component. */
+      { pathspec: 'tooling/tailcat/**' },
+      ...FIRST_USE_PART_PATHSPECS,
       { pathspec: `tooling/release-gpui/linux-${format}.sh` },
       ...(format === 'appimage'
         ? [
@@ -329,7 +442,10 @@ function linuxDesktopProduct(format, arch = 'x64') {
             { pathspec: 'tooling/release-gpui/appimage-bundle-libraries.mjs' },
             { pathspec: 'tooling/release-gpui/linux-appimage-smoke.sh' },
           ]
-        : []),
+        : [
+            /* Compiled into ghostex-gpui on every Linux target (apps/desktop/src/appimage_signature.rs). */
+            { pathspec: 'tooling/packaging/appimage/ghostex-appimage-signing.asc' },
+          ]),
       { pathspec: '.github/workflows/release-gpui-linux.yml' },
     ],
     platform: { arch, os: 'linux', runnerLabel: arch === 'arm64' ? 'ubuntu-22.04-arm' : 'ubuntu-22.04' },
@@ -358,11 +474,13 @@ function windowsProduct(arch) {
     pathspecs: [
       ...DESKTOP_APP_PATHSPECS,
       { pathspec: 'media/sounds/**' },
+      /* Windows native terminal daemon bundled as resources/native/wmx.exe (windows.ps1 / build-windows-app.ps1). */
+      { pathspec: '.dependencies/wmx' },
+      { pathspec: 'tooling/prepare-windows-build.ps1' },
+      { pathspec: 'tooling/release-gpui/prepare-windows-editor-tools.ps1' },
       { pathspec: 'tooling/release-gpui/windows.ps1' },
-      /* The remote screen helper beside gxserver (apps/screen-helper). */
-      { pathspec: 'apps/screen-helper/**' },
-      { pathspec: ':(exclude)apps/screen-helper/target' },
-      { pathspec: 'tooling/build-screen-helper.ps1' },
+      ...FIRST_USE_PART_PATHSPECS,
+      ...PROMPT_EDITOR_PATHSPECS,
       { pathspec: 'tooling/release-gpui/windows-build-watchdog.ps1' },
       { pathspec: 'tooling/release-gpui/vpk-signpath-hook.ps1' },
       { pathspec: 'tooling/release-gpui/certum-sign.ps1' },
@@ -426,13 +544,14 @@ const COMPOSED_NODES = {
   cef: {
     /*
      * §4.3: the component identity is CEF_VERSION, which is a pure function of
-     * the pinned cef-rs checkout. Fingerprinting the gitlink keeps planning
+     * the pinned cef-rs checkout, plus the suffix in cef-distribution.json, which
+     * also names the build it is packed from. Fingerprinting both keeps planning
      * offline and submodule-checkout free while tracking the identity exactly.
      */
     composedFrom: [],
     id: 'cef',
     kind: 'component',
-    pathspecs: [{ pathspec: '.dependencies/cef-rs' }],
+    pathspecs: [{ pathspec: '.dependencies/cef-rs' }, { pathspec: 'apps/desktop/cef-distribution.json' }],
     values: {},
     versionStamped: false,
   },
@@ -520,6 +639,15 @@ const PRODUCT_LIST = [
       { pathspec: 'packages/gx-visual/**' },
       { pathspec: 'packages/gx-core/**' },
       { pathspec: ':(exclude)packages/gx-core/target' },
+      { pathspec: 'packages/i18n/**' },
+      { pathspec: ':(exclude)packages/i18n/target' },
+      /* Embedded into gx-core (agent_logos.rs) and gx-chat-core (menus/catalog.rs), compiled into gx-chat-wasm. */
+      { pathspec: 'packages/core-ui/assets/**' },
+      { pathspec: 'agent-model-catalog.json' },
+      /* Read by apps/mobile/app/scripts/generate-chat-agents.mjs and generate-settings-search-words.mjs during android.sh / ota-export.sh. */
+      { pathspec: 'packages/shared/session-chat.ts' },
+      { pathspec: 'packages/shared/session-chat-agents.ts' },
+      { pathspec: 'server/src/ghostex_cli/guide/settings-catalog.json' },
       { pathspec: 'packages/gx-cloud/**' },
       { pathspec: ':(exclude)packages/gx-cloud/target' },
       { pathspec: 'packages/settings-catalog/**' },
@@ -529,7 +657,10 @@ const PRODUCT_LIST = [
       { pathspec: 'tooling/release-mobile/chat-core-page.sh' },
       { pathspec: 'tooling/xtask/src/mobile_chat_wasm.rs' },
       { pathspec: 'tooling/release-mobile/android.sh' },
+      { pathspec: 'tooling/release-mobile/android-release-check.sh' },
       { pathspec: 'tooling/release-mobile/ota-export.sh' },
+      { pathspec: 'tooling/release-mobile/ota-release.mjs' },
+      { pathspec: 'tooling/release-mobile/ota-release-lib.mjs' },
       { pathspec: 'tooling/release-gpui/android.sh' },
       { pathspec: '.github/workflows/release-gpui-android.yml' },
     ],
@@ -569,29 +700,18 @@ const PRODUCT_LIST = [
     kind: 'product',
     pathspecs: [
       ...DESKTOP_APP_PATHSPECS,
-      /*
-       * The bundled sounds come from media/ (Linux and Windows list only
-       * media/sounds/**). macOS is the only builder that copies the CLI skills
-       * straight into the app bundle (the Linux packages get them through the
-       * gxserver package).
-       */
+      /* The bundled sounds come from media/ (Linux and Windows list only media/sounds/**). */
       { pathspec: 'media/**' },
-      { pathspec: 'skills/**' },
-      /*
-       * The Ctrl+G Monaco prompt editor ships as Contents/Resources/
-       * GhostexEditor.app, built from the Swift package plus the Monaco web
-       * payload. apps/editor/desktop/** is the Linux/Windows wry variant and is
-       * deliberately excluded: it cannot change the macOS artifact.
-       */
-      { pathspec: 'apps/editor/macos/**' },
-      { pathspec: 'apps/editor/web/**' },
-      { pathspec: 'apps/editor/scripts/**' },
+      /* Patched macOS-only accessibility crate in apps/desktop/Cargo.toml (used only by gpui_macos). */
+      { pathspec: '.dependencies/accesskit_macos/**' },
+      { pathspec: ':(exclude).dependencies/accesskit_macos/target' },
+      ...PROMPT_EDITOR_PATHSPECS,
       { pathspec: 'tooling/release-gpui/build-watchdog.mjs' },
       { pathspec: 'tooling/release-gpui/macos.sh' },
-      /* The remote screen helper beside gxserver (apps/screen-helper). */
-      { pathspec: 'apps/screen-helper/**' },
-      { pathspec: ':(exclude)apps/screen-helper/target' },
-      { pathspec: 'tooling/build-screen-helper.sh' },
+      { pathspec: 'tooling/release-gpui/macos-dmg.sh' },
+      /* DMG background art and Finder layout script embedded into the disk image by macos-dmg.sh. */
+      { pathspec: 'tooling/release-gpui/dmg/**' },
+      ...FIRST_USE_PART_PATHSPECS,
       { pathspec: 'tooling/release-gpui/macos-notary.sh' },
       { pathspec: 'tooling/release-gpui/macos-finalize.sh' },
       { pathspec: 'tooling/release-gpui/macos-prerequisite.sh' },
@@ -599,6 +719,8 @@ const PRODUCT_LIST = [
       { pathspec: 'tooling/release-gpui/verify-code-server-archive.mjs' },
       { pathspec: 'tooling/validate-macos-app-bundle.mjs' },
       { pathspec: '.github/workflows/release-gpui-macos.yml' },
+      /* Builds the darwin-arm64 code-server archive consumed only by macos-arm64 (kept off the shared code-server node so fp7 component identity recovery stays intact). */
+      { pathspec: '.github/workflows/release-gpui-code-server-macos.yml' },
     ],
     platform: { arch: 'arm64', os: 'macos', runnerLabel: 'macos-15' },
     scopeFlag: 'macos',

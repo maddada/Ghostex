@@ -269,7 +269,7 @@ fn rows(
         s,
         "sidebarSessionLinks",
         "Session links in the sidebar",
-        "How a session card shows the pull requests, issues and Linear tickets it is linked to. Always: a line of them under every card that has any. Selected session: that line only under the session you have open. Badge: the number of one link on the card, with + and how many more there are, coloured by the most pressing one, grey once all are merged or closed. Open work only: a line of the ones still open, none once they are all merged or closed. Hovering a card with links shows them all in a card beside the sidebar, except with Off, which shows nothing.",
+        "How a session card shows the pull requests, issues and Linear tickets it is linked to. Always: a line of them under every card that has any. Selected session: that line only under the session you have open. Badge: the number of one link on the card, with + and how many more there are, coloured by the most pressing one, grey once all are merged or closed. Open work only: a line of the ones still open, none once they are all merged or closed. Badge while open: the badge, gone once they are all merged or closed. Hovering a card with links shows them all in a card beside the sidebar, except with Off, which shows nothing: they are then under Links in the session's right-click menu and in its chat.",
         g.options("SIDEBAR_SESSION_LINKS_OPTIONS"),
         None,
         false,
@@ -705,7 +705,7 @@ fn layout_rows(
             s,
             ghostex_settings_catalog::spaces::ACTIVE_PROJECTS_KEY,
             "Show the Active projects star in the Spaces bar",
-            "Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy or waiting session, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it.",
+            "Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy session, one that started waiting for you in the last 24 hours, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it.",
             // A ↳ of Spaces in the page body; in the Power User Flags fold Spaces is not above it.
             !g.search.is_fold_pass(),
             cx,

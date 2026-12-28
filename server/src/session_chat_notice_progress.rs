@@ -16,9 +16,21 @@ struct ClearedNotice {
     response_at: i64,
 }
 
+struct RewoundInputRejected {
+    /// `notice.identity()`, independent of `detected_at` so a rewind pager overwriting the option
+    /// cache and forcing a fresh `detected_at` cannot resurrect the cleared 400 banner.
+    identity: String,
+    rewound_at: i64,
+}
+
 fn cleared() -> &'static Mutex<HashMap<String, ClearedNotice>> {
     static CLEARED: OnceLock<Mutex<HashMap<String, ClearedNotice>>> = OnceLock::new();
     CLEARED.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn rewound_input_rejected() -> &'static Mutex<HashMap<String, RewoundInputRejected>> {
+    static REWOUND: OnceLock<Mutex<HashMap<String, RewoundInputRejected>>> = OnceLock::new();
+    REWOUND.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 fn usage_limit_errors() -> &'static Mutex<HashMap<String, i64>> {
@@ -77,6 +89,28 @@ pub(crate) fn has_cleared_error(
 }
 
 pub(crate) fn visible(project: &str, session: &str, notice: &SessionChatTerminalNotice) -> bool {
+    // Native (ACP) `inputRejected` notices come directly from live `acp_state["lastError"]`,
+    // which is already cleared on turn start, `/clear`, and rewind; terminal scrollback
+    // suppression must never hide a live Native error.
+    if notice.kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_INPUT_REJECTED
+        && notice.source == crate::session_chat_notice::SessionChatTerminalNoticeSource::Watchdog
+    {
+        return true;
+    }
+    if notice.kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_INPUT_REJECTED
+        && rewound_input_rejected()
+            .lock()
+            .ok()
+            .and_then(|entries| {
+                entries
+                    .get(&key(project, session))
+                    .map(|entry| entry.identity.clone())
+            })
+            .as_deref()
+            == Some(notice.identity().as_str())
+    {
+        return false;
+    }
     cleared()
         .lock()
         .ok()
@@ -89,6 +123,97 @@ pub(crate) fn visible(project: &str, session: &str, notice: &SessionChatTerminal
         != Some(instance(notice).as_str())
 }
 
+/// Captures the identity of any currently cached (or recently retired) Terminal `inputRejected`
+/// screen notice BEFORE a rewind opens the agent's TUI pager and overwrites the option cache.
+pub(crate) fn current_input_rejected_identity(
+    state: &crate::server::AppState,
+    project: &str,
+    session: &str,
+) -> Option<String> {
+    let matches_screen_rejected = |notice: &SessionChatTerminalNotice| {
+        notice.kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_INPUT_REJECTED
+            && notice.source == crate::session_chat_notice::SessionChatTerminalNoticeSource::Screen
+    };
+    state
+        .session_chat_option_cache
+        .lock()
+        .ok()
+        .and_then(|entries| {
+            let entry = entries.get(&key(project, session))?;
+            entry
+                .value
+                .notice
+                .as_ref()
+                .filter(|notice| matches_screen_rejected(notice))
+                .or_else(|| {
+                    entry
+                        .retired_notice
+                        .as_ref()
+                        .map(|(notice, _)| notice)
+                        .filter(|notice| matches_screen_rejected(notice))
+                })
+                .map(SessionChatTerminalNotice::identity)
+        })
+}
+
+/// Records that a Terminal `inputRejected` banner was cleared by a rewind. Keyed by `identity`
+/// (without `detected_at`) so pager cache churn cannot resurrect the stale scrollback line, and
+/// lifted automatically by `refresh` if a newer `inputRejected` error lands in the transcript
+/// after `rewound_at`.
+pub(crate) fn mark_input_rejected_rewound(project: &str, session: &str, identity: String) {
+    if let Ok(mut entries) = rewound_input_rejected().lock() {
+        entries.insert(
+            key(project, session),
+            RewoundInputRejected {
+                identity,
+                rewound_at: chrono::Utc::now().timestamp_millis(),
+            },
+        );
+    }
+}
+
+/// BLOCKING (`history_facts`). Returns `true` when a newer user prompt was recorded strictly
+/// after a Terminal `inputRejected` notice's error (for example, the user sent a later message
+/// and interrupted it with Esc before any assistant reply), proving that the scrollback banner
+/// no longer belongs to the latest prompt.
+pub(crate) fn terminal_input_rejected_superseded_by_newer_prompt(
+    session: &Value,
+    notice: &SessionChatTerminalNotice,
+) -> bool {
+    let agent = crate::session_chat_follower::session_chat_agent_for_session(session);
+    let Some(transcript_agent) =
+        crate::session_chat::resolve_session_chat_transcript_agent(agent.as_deref())
+    else {
+        return false;
+    };
+    let Some(path) = crate::session_chat::resolve_session_chat_transcript_path(
+        transcript_agent,
+        session
+            .pointer("/runtimeSettings/agentSessionId")
+            .and_then(Value::as_str),
+        session
+            .pointer("/runtimeSettings/agentSessionPath")
+            .and_then(Value::as_str),
+    ) else {
+        return false;
+    };
+    let Some((input_rejected_error_at, user_prompt_at)) = history_facts(&path, |facts, window| {
+        let scan = facts.notice.scan(window, None);
+        (scan.input_rejected_error_at, scan.user_prompt_at)
+    }) else {
+        return false;
+    };
+    let Some(prompt_at) = user_prompt_at else {
+        return false;
+    };
+    let error_anchor = input_rejected_error_at.or_else(|| {
+        chrono::DateTime::parse_from_rfc3339(&notice.detected_at)
+            .ok()
+            .map(|t| t.timestamp_millis())
+    });
+    error_anchor.is_some_and(|anchor| prompt_at > anchor)
+}
+
 /// CDXC:AgentScreenDetection 2026-09-08 DECISION:
 /// User: when AI messages arrive in the transcript after an error, that error is old and must no longer be shown.
 /// Keep the raw screen notice in the detection cache so repeated captures retain the cleared instance's identity, while UI and recovery consumers receive only the visible notice.
@@ -99,7 +224,12 @@ pub(crate) fn refresh(
     agent: Option<&str>,
     notice: &SessionChatTerminalNotice,
 ) {
-    if !(crate::accounts::recovery::retryable(notice) || notice.sign_in_error())
+    let is_screen_input_rejected = notice.kind
+        == crate::session_chat_notice::SESSION_CHAT_NOTICE_INPUT_REJECTED
+        && notice.source == crate::session_chat_notice::SessionChatTerminalNoticeSource::Screen;
+    if !(crate::accounts::recovery::retryable(notice)
+        || notice.sign_in_error()
+        || is_screen_input_rejected)
         || (notice.is_answerable()
             && notice.kind != crate::session_chat_notice::SESSION_CHAT_NOTICE_USAGE_LIMIT)
     {
@@ -127,7 +257,11 @@ pub(crate) fn refresh(
     else {
         return;
     };
-    let detail = notice.detail.as_deref();
+    let detail = if notice.kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_INPUT_REJECTED {
+        notice.details.as_deref().or(notice.detail.as_deref())
+    } else {
+        notice.detail.as_deref()
+    };
     let Some(scan) = history_facts(&path, |facts, window| facts.notice.scan(window, detail)) else {
         return;
     };
@@ -137,6 +271,8 @@ pub(crate) fn refresh(
         usage_limit_error_at,
         account_disabled_error_at,
         sign_in_error_at,
+        input_rejected_error_at,
+        user_prompt_at: _,
     } = scan;
     // CDXC:AgentProviders 2026-09-11 WHY:
     // A limit the transcript records after the account switch is the new login running out, whatever the screen says: the resumed CLI repaints the old limit with other glyphs and wording, so the screen text cannot tell old from new. Only a transcript error written after the switch time lifts the suppression, in memory and in the row, so the notice can show and the switch pass can act on it.
@@ -172,6 +308,22 @@ pub(crate) fn refresh(
     // text. Its quota error still anchors progress and lifts switch suppression.
     if notice.kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_USAGE_LIMIT {
         error_at = usage_limit_error_at.or(error_at);
+    }
+    // Terminal `inputRejected` banners wrap across lines on screen, so verbatim substring matching
+    // against `self.errors` misses them; `input_rejected_error_at` anchors progress and lifts
+    // post-rewind suppression whenever a brand-new rejected-input error lands in the transcript.
+    if is_screen_input_rejected {
+        error_at = input_rejected_error_at.or(error_at);
+        if let Some(error) = error_at {
+            if let Ok(mut entries) = rewound_input_rejected().lock() {
+                if entries
+                    .get(&key(project, session))
+                    .is_some_and(|entry| error > entry.rewound_at)
+                {
+                    entries.remove(&key(project, session));
+                }
+            }
+        }
     }
     let mut recovered = response_at.filter(|response| *response > error_at.unwrap_or(observed_at));
     // A Terminal-based Claude on the computer's own login that reads signed in again since its last
@@ -278,6 +430,8 @@ struct TranscriptScan {
     usage_limit_error_at: Option<i64>,
     account_disabled_error_at: Option<i64>,
     sign_in_error_at: Option<i64>,
+    input_rejected_error_at: Option<i64>,
+    user_prompt_at: Option<i64>,
 }
 
 /// What the history file's rows say about notices (session_chat_history_facts.rs).
@@ -289,6 +443,8 @@ pub(crate) struct NoticeFacts {
     usage_limit_error_at: Newest<i64>,
     account_disabled_error_at: Newest<i64>,
     sign_in_error_at: Newest<i64>,
+    input_rejected_error_at: Newest<i64>,
+    user_prompt_at: Newest<i64>,
 }
 
 impl NoticeFacts {
@@ -307,6 +463,8 @@ impl NoticeFacts {
             usage_limit_error_at: self.usage_limit_error_at.get(window).copied(),
             account_disabled_error_at: self.account_disabled_error_at.get(window).copied(),
             sign_in_error_at: self.sign_in_error_at.get(window).copied(),
+            input_rejected_error_at: self.input_rejected_error_at.get(window).copied(),
+            user_prompt_at: self.user_prompt_at.get(window).copied(),
         }
     }
 
@@ -356,6 +514,31 @@ impl NoticeFacts {
             if usage_limit_error_message(&message) {
                 self.usage_limit_error_at.set(at, timestamp);
             }
+            if crate::session_chat_notice::classify_input_rejected_error(
+                None, &message, "codex", "Codex",
+            )
+            .is_some()
+            {
+                self.input_rejected_error_at.set(at, timestamp);
+            }
+        }
+        // CDXC:SessionChat 2026-08-01 in session_chat_decode_codex.rs: `response_item` `message`
+        // `role: "user"` carries harness envelopes (`<turn_aborted>`, `<environment_context>`,
+        // `<subagent_notification>`) and must not count as a user prompt; only clean `event_msg`
+        // user prompt rows do.
+        let codex_user_prompt = record["type"] == "event_msg"
+            && (payload["type"] == "user_message"
+                || (payload["type"] == "item_completed"
+                    && payload["item"]["type"] == "UserMessage"));
+        let claude_user_prompt = record["type"] == "user"
+            && record["isMeta"] != true
+            && !record["message"]["content"]
+                .as_array()
+                .is_some_and(|blocks| {
+                    !blocks.is_empty() && blocks.iter().all(|b| b["type"] == "tool_result")
+                });
+        if codex_user_prompt || claude_user_prompt {
+            self.user_prompt_at.set(at, timestamp);
         }
         let codex_response = (record["type"] == "response_item"
             && payload["type"] == "message"
@@ -382,4 +565,128 @@ fn codex_sign_in_error_message(message: &str) -> bool {
     let text = message.to_lowercase();
     text.contains("access token could not be refreshed")
         || (text.contains("login expired") && text.contains("/login"))
+}
+
+#[cfg(test)]
+mod input_rejected_progress_tests {
+    use super::*;
+    use crate::session_chat_notice::{
+        SessionChatTerminalNoticeSeverity, SessionChatTerminalNoticeSource,
+        SESSION_CHAT_NOTICE_INPUT_REJECTED,
+    };
+    use serde_json::json;
+
+    #[test]
+    fn rewound_terminal_input_rejected_stays_hidden_across_fresh_detected_at_and_never_hides_watchdog(
+    ) {
+        let project = "proj-input-rejected-vis";
+        let session = "sess-input-rejected-vis";
+        let mut screen_v1 = SessionChatTerminalNotice::new(
+            SESSION_CHAT_NOTICE_INPUT_REJECTED,
+            SessionChatTerminalNoticeSeverity::Error,
+            SessionChatTerminalNoticeSource::Screen,
+            "Codex rejected an input",
+        )
+        .with_detail("The audio input is too long.")
+        .with_details(Some(
+            "■ unexpected status 400 Bad Request: The audio input is too long.".to_string(),
+        ));
+        screen_v1.detected_at = "2026-12-28T10:00:00.000Z".to_string();
+
+        let mut screen_v2_after_pager = screen_v1.clone();
+        screen_v2_after_pager.detected_at = "2026-12-28T10:00:05.000Z".to_string();
+
+        let watchdog_native = SessionChatTerminalNotice::new(
+            SESSION_CHAT_NOTICE_INPUT_REJECTED,
+            SessionChatTerminalNoticeSeverity::Error,
+            SessionChatTerminalNoticeSource::Watchdog,
+            "Codex rejected an input",
+        )
+        .with_detail("The audio input is too long.")
+        .with_details(Some(
+            "■ unexpected status 400 Bad Request: The audio input is too long.".to_string(),
+        ));
+
+        mark_input_rejected_rewound(project, session, screen_v1.identity());
+
+        // B1: stays hidden even after pager churn mints a brand-new detected_at.
+        assert!(!visible(project, session, &screen_v1));
+        assert!(!visible(project, session, &screen_v2_after_pager));
+        // B2: Native (Watchdog) inputRejected is never hidden by scrollback suppression.
+        assert!(visible(project, session, &watchdog_native));
+
+        if let Ok(mut entries) = rewound_input_rejected().lock() {
+            entries.remove(&key(project, session));
+        }
+    }
+
+    #[test]
+    fn notice_facts_tracks_input_rejected_and_user_prompt_timestamps() {
+        let path = std::env::temp_dir().join(format!(
+            "ghostex-input-rejected-facts-{}-{}.jsonl",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let line1 = json!({
+            "timestamp": "2026-12-28T10:00:00.000Z",
+            "type": "event_msg",
+            "payload": {
+                "type": "item_completed",
+                "item": { "id": "m1", "type": "UserMessage" }
+            }
+        });
+        let line2 = json!({
+            "timestamp": "2026-12-28T10:00:05.000Z",
+            "type": "event_msg",
+            "payload": {
+                "type": "error",
+                "message": r#"{"error":{"message":"User subscription sharing supports text, image, and file input. Remove unsupported content or use an API key instead.","type":"invalid_request_error","param":"input","code":"subscription_sharing_unsupported_capability"}}"#
+            }
+        });
+        // Harness-injected `response_item` `role: "user"` envelopes after the error (e.g.
+        // `<turn_aborted>` or `<environment_context>`) must never bump `user_prompt_at`.
+        let harness_envelope = json!({
+            "timestamp": "2026-12-28T10:00:08.000Z",
+            "type": "response_item",
+            "payload": {
+                "type": "message",
+                "role": "user",
+                "content": [{ "type": "input_text", "text": "<turn_aborted/>" }]
+            }
+        });
+        std::fs::write(&path, format!("{line1}\n{line2}\n{harness_envelope}\n"))
+            .expect("write jsonl");
+
+        let (err1, prompt1) = history_facts(&path, |facts, window| {
+            let scan = facts.notice.scan(window, None);
+            (scan.input_rejected_error_at, scan.user_prompt_at)
+        })
+        .expect("facts 1");
+        assert!(err1.is_some());
+        assert!(prompt1.is_some());
+        assert!(prompt1.unwrap() < err1.unwrap());
+
+        // Later prompt sent after the error (e.g. interrupted with Esc) supersedes the error.
+        let line3 = json!({
+            "timestamp": "2026-12-28T10:01:00.000Z",
+            "type": "event_msg",
+            "payload": {
+                "type": "item_completed",
+                "item": { "id": "m2", "type": "UserMessage" }
+            }
+        });
+        std::fs::write(
+            &path,
+            format!("{line1}\n{line2}\n{harness_envelope}\n{line3}\n"),
+        )
+        .expect("write jsonl 2");
+        let (err2, prompt2) = history_facts(&path, |facts, window| {
+            let scan = facts.notice.scan(window, None);
+            (scan.input_rejected_error_at, scan.user_prompt_at)
+        })
+        .expect("facts 2");
+        assert!(prompt2.unwrap() > err2.unwrap());
+
+        let _ = std::fs::remove_file(&path);
+    }
 }

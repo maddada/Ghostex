@@ -40,6 +40,7 @@ fn snapshot(enabled_extensions: EnabledExtensions) -> HeartbeatSnapshot {
         days_since_install: 4,
         coordinators: Vec::new(),
         achievements_earned: vec!["captain-on-deck"],
+        getting_started_steps_done: 1,
     }
 }
 
@@ -902,4 +903,215 @@ fn mobile_onboarding_and_ghostex_notes_do_not_pollute_desktop_funnel_or_hold() {
         "properties": { "step": "completed", "screen": "done" },
     }));
     assert!(!gate::is_onboarding_held(&paths));
+}
+
+#[test]
+fn achievements_and_getting_started_taxonomy_rejects_free_form_strings() {
+    use super::taxonomy::{
+        EVENT_ACHIEVEMENT_ACTION, EVENT_ACHIEVEMENT_EARNED, EVENT_GETTING_STARTED,
+    };
+
+    // Valid achievement.earned
+    let earned = taxonomy::validate(
+        EVENT_ACHIEVEMENT_EARNED,
+        &[
+            ("achievement", PropertyValue::Enum("captain-on-deck")),
+            ("tier", PropertyValue::Enum("main")),
+            ("group", PropertyValue::Enum("first_steps")),
+            ("is_getting_started", PropertyValue::Bool(true)),
+            ("earned_count", PropertyValue::Number(1.0)),
+            ("main_earned_count", PropertyValue::Number(1.0)),
+        ],
+    )
+    .expect("valid achievement.earned");
+    assert_eq!(earned["achievement"], json!("captain-on-deck"));
+    assert_eq!(earned["tier"], json!("main"));
+    assert_eq!(earned["group"], json!("first_steps"));
+    assert_eq!(earned["is_getting_started"], json!(true));
+
+    // Free-form badge/tier/group rejected
+    assert!(taxonomy::validate(
+        EVENT_ACHIEVEMENT_EARNED,
+        &[("achievement", PropertyValue::Enum("alice-custom-badge"))]
+    )
+    .is_err());
+    assert!(taxonomy::validate(
+        EVENT_ACHIEVEMENT_EARNED,
+        &[("tier", PropertyValue::Enum("secret-tier"))]
+    )
+    .is_err());
+    assert!(taxonomy::validate(
+        EVENT_ACHIEVEMENT_EARNED,
+        &[("group", PropertyValue::Enum("Alice Group"))]
+    )
+    .is_err());
+
+    // Valid achievement.action
+    let viewed = taxonomy::validate(
+        EVENT_ACHIEVEMENT_ACTION,
+        &[
+            ("action", PropertyValue::Enum("badge_viewed")),
+            ("achievement", PropertyValue::Enum("admiral")),
+            ("tier", PropertyValue::Enum("full")),
+            ("client", PropertyValue::Enum("desktop")),
+        ],
+    )
+    .expect("valid achievement.action");
+    assert_eq!(viewed["action"], json!("badge_viewed"));
+    assert_eq!(viewed["tier"], json!("full"));
+
+    let shared = taxonomy::validate(
+        EVENT_ACHIEVEMENT_ACTION,
+        &[
+            ("action", PropertyValue::Enum("share_post_x")),
+            ("client", PropertyValue::Enum("desktop")),
+        ],
+    )
+    .expect("valid share action");
+    assert_eq!(shared["action"], json!("share_post_x"));
+
+    // Unknown action / badge rejected
+    assert!(taxonomy::validate(
+        EVENT_ACHIEVEMENT_ACTION,
+        &[("action", PropertyValue::Enum("tweet_body"))]
+    )
+    .is_err());
+    assert!(taxonomy::validate(
+        EVENT_ACHIEVEMENT_ACTION,
+        &[
+            ("action", PropertyValue::Enum("badge_viewed")),
+            ("achievement", PropertyValue::Enum("my-repo-name")),
+        ]
+    )
+    .is_err());
+
+    // Valid getting_started.action (including completion milestones)
+    for action in [
+        "shown",
+        "folded",
+        "unfolded",
+        "step_pressed",
+        "remove_asked",
+        "removed",
+        "first_steps_completed",
+        "completed",
+    ] {
+        let mut props = vec![
+            ("action", PropertyValue::Enum(action)),
+            ("earned_count", PropertyValue::Number(6.0)),
+            ("steps_done", PropertyValue::Number(6.0)),
+            ("part", PropertyValue::Enum("going_further")),
+        ];
+        if action == "step_pressed" {
+            props.push(("step", PropertyValue::Enum("show-me")));
+        }
+        assert!(
+            taxonomy::validate(EVENT_GETTING_STARTED, &props).is_ok(),
+            "{action} must validate"
+        );
+    }
+    assert!(taxonomy::validate(
+        EVENT_GETTING_STARTED,
+        &[("part", PropertyValue::Enum("secret-part"))]
+    )
+    .is_err());
+
+    // Achievements surface opens validate on both desktop and mobile
+    assert_eq!(
+        taxonomy::match_enum(taxonomy::SURFACES, "achievements"),
+        Some("achievements")
+    );
+    assert_eq!(
+        taxonomy::match_enum(taxonomy::SURFACES, "mobile_achievements"),
+        Some("mobile_achievements")
+    );
+    assert!(
+        surface_opened_details("achievements", Some(&json!({ "client": "desktop" }))).is_some()
+    );
+    assert!(
+        surface_opened_details("mobile_achievements", Some(&json!({ "client": "mobile" })))
+            .is_some()
+    );
+    assert!(surface_opened_details("achievements", Some(&json!({ "client": "mobile" }))).is_none());
+    assert!(
+        surface_opened_details("mobile_achievements", Some(&json!({ "client": "desktop" })))
+            .is_none()
+    );
+
+    // Heartbeat carries achievement and Getting started progress counts on event and $set
+    let hb = taxonomy::validate(
+        EVENT_HEARTBEAT,
+        &heartbeat_properties(&snapshot(EnabledExtensions::default())),
+    )
+    .expect("heartbeat validates");
+    assert_eq!(hb["achievements_earned"], json!(["captain-on-deck"]));
+    assert_eq!(hb["achievements_earned_count"], json!(1.0));
+    assert_eq!(hb["getting_started_steps_done"], json!(1.0));
+    assert_eq!(hb["$set"]["achievements_earned_count"], json!(1.0));
+    assert_eq!(hb["$set"]["getting_started_steps_done"], json!(1.0));
+}
+
+#[test]
+fn achievements_events_honor_opt_out_and_onboarding_hold() {
+    use super::{
+        gate,
+        queue::telemetry_for_test,
+        taxonomy::{EVENT_ACHIEVEMENT_ACTION, EVENT_ACHIEVEMENT_EARNED, EVENT_GETTING_STARTED},
+    };
+
+    let home = tempfile::tempdir().unwrap();
+    let paths = crate::paths::get_gxserver_paths(Some(home.path().to_path_buf()));
+    let telemetry = telemetry_for_test(paths.clone());
+    let base = SystemTime::now() - Duration::from_secs(600);
+
+    // 1. Settings OFF drops all Getting started and Achievements product events
+    write_settings(&paths, json!({ "analyticsEnabled": false }), base);
+    telemetry.enqueue(
+        EVENT_ACHIEVEMENT_EARNED,
+        &[
+            ("achievement", PropertyValue::Enum("captain-on-deck")),
+            ("tier", PropertyValue::Enum("main")),
+            ("group", PropertyValue::Enum("first_steps")),
+            ("is_getting_started", PropertyValue::Bool(true)),
+            ("earned_count", PropertyValue::Number(1.0)),
+            ("main_earned_count", PropertyValue::Number(1.0)),
+        ],
+    );
+    telemetry.enqueue(
+        EVENT_ACHIEVEMENT_ACTION,
+        &[
+            ("action", PropertyValue::Enum("badge_viewed")),
+            ("achievement", PropertyValue::Enum("captain-on-deck")),
+            ("tier", PropertyValue::Enum("main")),
+            ("client", PropertyValue::Enum("desktop")),
+        ],
+    );
+    telemetry.enqueue(
+        EVENT_GETTING_STARTED,
+        &[
+            ("action", PropertyValue::Enum("shown")),
+            ("earned_count", PropertyValue::Number(0.0)),
+            ("steps_done", PropertyValue::Number(0.0)),
+            ("part", PropertyValue::Enum("getting_started")),
+        ],
+    );
+    assert!(telemetry.queued_for_test().is_empty());
+
+    // 2. Brand-new install with analytics ON still holds outbound flushes during onboarding
+    write_settings(
+        &paths,
+        json!({ "analyticsEnabled": true }),
+        base + Duration::from_secs(60),
+    );
+    assert!(gate::is_onboarding_held_with_released(&paths, false));
+    telemetry.enqueue(
+        EVENT_GETTING_STARTED,
+        &[
+            ("action", PropertyValue::Enum("shown")),
+            ("earned_count", PropertyValue::Number(0.0)),
+            ("steps_done", PropertyValue::Number(0.0)),
+            ("part", PropertyValue::Enum("getting_started")),
+        ],
+    );
+    assert_eq!(telemetry.queued_for_test().len(), 1);
 }

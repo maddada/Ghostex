@@ -66,8 +66,10 @@ pub(crate) struct AssembleInput<'a> {
 
 /// Builds the whole list from the groups that were already built, and beside it the projects (with
 /// their session groups) it leaves out: the ones the user hid, and the ones without sessions
-/// (`show_all_projects_row`).
-pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>) {
+/// (`show_all_projects_row`). Last, when the Active projects list next changes with the clock alone
+/// (`active_projects.rs`); `None` while nothing ends that way. It is no part of the view, because
+/// nothing draws it: a session used again moves it, and a moved view redraws the whole sidebar.
+pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>, Option<u64>) {
     let section_key = input.ui.section_key();
     let group_ids: Vec<String> = input
         .plans
@@ -350,6 +352,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
                     icon,
                     color: space.color.clone(),
                     hidden: space.hidden,
+                    muted: space.muted,
                     joined_workspace: input.joined_spaces.get(&space.space_id).cloned(),
                     logo,
                     first_project,
@@ -421,6 +424,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
                         continue;
                     }
                     counts.count(session.row.counted_tile_status());
+                    row.muted_waiting += usize::from(session.row.waits_muted());
                 }
             }
             // The Hermes button is the selected slot while Bots is showing.
@@ -837,7 +841,6 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
         spaces_enabled: selection.is_some(),
         spaces,
         hide_project_icons,
-        active_projects_until_ms: active_until_ms,
         bots_enabled: input.settings.bots_enabled,
         bots_mode,
         autopilot_available: input.autopilot.available,
@@ -882,7 +885,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
             }
         },
     };
-    (view, left_out)
+    (view, left_out, active_until_ms)
 }
 
 /// `createNativeEmptyState`.

@@ -165,6 +165,18 @@ impl GhostexGpuiApp {
                 &frame::PAGE_WINDOW
             };
             let opening = memory.opening_frame(main, window_size, &screens);
+            #[cfg(not(ghostex_web))]
+            let opening = (kind == GpuiAppModalKind::VisualPage)
+                .then(|| {
+                    crate::app::window::visual_page_modal::window_fit::opening_frame(
+                        self.parent_ns_view as usize,
+                        main,
+                        opening,
+                        cx,
+                    )
+                })
+                .flatten()
+                .unwrap_or(opening);
             if frame::opens_off_main_display(opening, &screens) {
                 let (bounds, display) = crate::app::window::popup_frame::place_global(opening, cx);
                 off_main_display = Some(display);
@@ -241,11 +253,17 @@ impl GhostexGpuiApp {
             .open_window(options, move |window, cx| {
                 crate::app::window::popup_frame::frame_app_modal_window(window, window_border);
                 apply_frosted_menu_blur(window);
-                window.set_window_title(if cfg!(any(target_os = "windows", target_os = "linux")) {
-                    kind.window_title()
+                if matches!(
+                    kind,
+                    GpuiAppModalKind::VisualPage
+                        | GpuiAppModalKind::MermaidDiagram
+                        | GpuiAppModalKind::MarkdownTable
+                ) {
+                    // These open without a title for Hyprland's rules (window/window_name.rs).
+                    crate::app::window::window_name::name_window(window, kind.window_title(), cx);
                 } else {
-                    ""
-                });
+                    window.set_window_title(kind.window_title());
+                }
                 crate::app::window_activation::activate_window_if_frontmost(
                     window,
                     cx,
@@ -378,12 +396,8 @@ impl GhostexGpuiApp {
         open_message: &serde_json::Value,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        let return_focus_target = gpui_app_modal_command_return_focus_target(
-            kind,
-            open_message,
-            self.shell_focus,
-            &self.command_pane,
-        );
+        let return_focus_target =
+            gpui_app_modal_command_return_focus_target(kind, open_message, &self.command_pane);
         crate::crash_report::note_ui_open("modal", &format!("{kind:?}"));
         match kind {
             GpuiAppModalKind::ExportTranscriptResult => {

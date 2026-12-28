@@ -42,10 +42,7 @@ on:
         type: choice
         options: [x64, arm64]
 
-permissions:
-  attestations: write
-  contents: read
-  id-token: write
+# Permissions come from the caller job (read-only for build-only runs; attestations + id-token for releases).
 
 jobs:
   build:
@@ -127,7 +124,7 @@ jobs:
       - name: Install native build dependencies
         run: |
           tooling/release-gpui/retry.sh 3 5 -- sudo apt-get update
-          tooling/release-gpui/retry.sh 3 5 -- sudo apt-get install -y build-essential cmake ninja-build pkg-config
+          tooling/release-gpui/retry.sh 3 5 -- sudo apt-get install -y build-essential cmake ninja-build pkg-config xz-utils
       # CDXC:CloudBoxes 2026-11-02 WHY: the Linux package carries a prebuilt tailcat for Cloud
       # Boxes, which server/package-remote-linux.mjs cross-compiles with Go (tailcat v0.6.0 needs
       # Go 1.27.1 or newer; pinned to 1.27.5 with the Android bridge job for its stdlib security fixes).
@@ -168,20 +165,59 @@ jobs:
             -- tooling/build-remote-gxserver-linux-release.sh --arch "${{ inputs.arch }}"
           OUTPUT="build/release-gpui/${{ inputs.version }}/gxserver-linux-${{ inputs.arch }}"
           mkdir -p "$OUTPUT"
+          # CDXC:Release 2026-12-26 WHY: publish both .tar.gz (older desktop/mobile apps and WSL zips
+          # expect it by name) and .tar.xz (saves ~28 MB on x64 and ~20+ MB on arm64 for callers that
+          # support xz). On x64 we enable the universal --x86 BCJ filter (XZ >= 5.0, 2010). On arm64
+          # we omit --arm64 BCJ (requires XZ >= 5.4, Dec 2022) so Ubuntu 22.04 / Debian 11 / RHEL 8
+          # remotes with xz 5.2.5 can unpack the archive without unsupported-filter errors.
+          TAR_PATH="build/remote-gxserver-linux/${{ inputs.arch }}/gxserver-linux-${{ inputs.arch }}.tar"
+          GZ_PATH="$OUTPUT/gxserver-linux-${{ inputs.arch }}.tar.gz"
+          XZ_PATH="$OUTPUT/gxserver-linux-${{ inputs.arch }}.tar.xz"
           tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 --numeric-owner \
             -C "build/remote-gxserver-linux/${{ inputs.arch }}/package" \
-            -czf "$OUTPUT/gxserver-linux-${{ inputs.arch }}.tar.gz" .
+            -cf "$TAR_PATH" .
+          gzip -n -c "$TAR_PATH" > "$GZ_PATH"
+          if [[ "${{ inputs.arch }}" == "x64" ]]; then
+            xz --x86 --lzma2=preset=9e -T1 -c "$TAR_PATH" > "$XZ_PATH"
+          else
+            xz -9e -T1 -c "$TAR_PATH" > "$XZ_PATH"
+          fi
+          rm -f "$TAR_PATH"
+          tar -tzf "$GZ_PATH" >/dev/null
+          tar -tJf "$XZ_PATH" >/dev/null
           source tooling/release-gpui/common.sh
+          release_gpui_assert_size_budget "$GZ_PATH"
+          release_gpui_assert_size_budget "$XZ_PATH"
           release_gpui_write_manifest \
             "$OUTPUT" \
             "gxserver-linux-${{ inputs.arch }}" \
             "${{ inputs.version }}" \
-            "$OUTPUT/gxserver-linux-${{ inputs.arch }}.tar.gz"
-      - name: Attest build provenance
+            "$GZ_PATH" \
+            "$XZ_PATH"
+      - name: Check attestation permission
+        id: attest_ready
         if: ${{ !inputs.build_only }}
+        shell: bash
+        env:
+          HAS_PLAN: ${{ inputs.plan != '' && '1' || '' }}
+        run: |
+          if [[ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          elif [[ -n "$HAS_PLAN" ]]; then
+            echo "::error::Build provenance attestation requires id-token: write permission."
+            exit 1
+          else
+            echo "::notice::Skipping build provenance attestation on standalone dispatch without id-token: write."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+      # Attest both archives: materialize-reuse.mjs verifies an attestation for every artifact of the product.
+      - name: Attest build provenance
+        if: ${{ !inputs.build_only && steps.attest_ready.outputs.enabled == 'true' }}
         uses: actions/attest-build-provenance@v4
         with:
-          subject-path: build/release-gpui/${{ inputs.version }}/gxserver-linux-${{ inputs.arch }}/gxserver-linux-${{ inputs.arch }}.tar.gz
+          subject-path: |
+            build/release-gpui/${{ inputs.version }}/gxserver-linux-${{ inputs.arch }}/gxserver-linux-${{ inputs.arch }}.tar.gz
+            build/release-gpui/${{ inputs.version }}/gxserver-linux-${{ inputs.arch }}/gxserver-linux-${{ inputs.arch }}.tar.xz
       - name: Report kache statistics
         if: ${{ always() && steps.kache.conclusion == 'success' }}
         run: kache stats
@@ -197,11 +233,11 @@ jobs:
           name: release-gxserver-linux-${{ inputs.arch }}
           path: build/release-gpui/${{ inputs.version }}/gxserver-linux-${{ inputs.arch }}/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}
       - uses: actions/upload-artifact@v7
         if: ${{ inputs.plan != '' }}
         with:
           name: release-provenance-gxserver-linux-${{ inputs.arch }}
           path: build/release-gpui/${{ inputs.version }}/gxserver-linux-${{ inputs.arch }}/provenance.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}

@@ -27,6 +27,7 @@ use crate::app::element::cef_surface::*;
 use crate::app::helpers::agents_hub::agent_hook_status::*;
 use crate::app::helpers::chrome_palette::*;
 use crate::app::helpers::project::colors::*;
+use crate::app::helpers::window_art::pane_ground;
 use crate::app::helpers::window_glass::*;
 use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 use crate::app::model::browser_profiles::*;
@@ -133,7 +134,13 @@ impl GhostexGpuiApp {
         let cover_key =
             crate::app::broadcast_cover::CoverKey::ClaudeCloudChat(session_id.0.to_string());
         if crate::app::broadcast_cover::broadcast_covers(&cover_key) {
-            return Some(self.render_broadcast_cover(cover_key, cx));
+            return Some(
+                div()
+                    .size_full()
+                    .bg(pane_ground(gpui::transparent_black()))
+                    .child(self.render_broadcast_cover(cover_key, cx))
+                    .into_any_element(),
+            );
         }
         if let Some(surface) = surface {
             return Some(
@@ -381,7 +388,7 @@ fn cloud_chat_placeholder(session_id: TerminalSessionId, title: &str, message: &
         .min_h_0()
         .items_center()
         .justify_center()
-        .bg(glass_clear(gpui_session_chat_background_color()))
+        .bg(pane_ground(gpui_session_chat_background_color()))
         .child(
             div()
                 .text_size(px(13.0))

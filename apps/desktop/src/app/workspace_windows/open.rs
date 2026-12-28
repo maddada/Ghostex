@@ -66,6 +66,7 @@ impl WorkspaceWindowStart {
 pub(crate) fn workspace_window_options(
     window_bounds: WindowBounds,
     display_id: Option<gpui::DisplayId>,
+    cx: &App,
 ) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(window_bounds),
@@ -73,8 +74,8 @@ pub(crate) fn workspace_window_options(
         window_background: live_glass_window_creation_background(),
         display_id,
         window_min_size: Some(size(
-            px(GPUI_WINDOW_FRAME_MIN_WIDTH),
-            px(GPUI_WINDOW_FRAME_MIN_HEIGHT),
+            px(GPUI_WINDOW_FRAME_MIN_WIDTH / cx.zoom()),
+            px(GPUI_WINDOW_FRAME_MIN_HEIGHT / cx.zoom()),
         )),
         app_id: crate::gpui_platform_window_app_id(),
         icon: crate::gpui_platform_window_icon(),
@@ -113,7 +114,7 @@ pub(crate) fn workspace_window_options(
 }
 
 fn default_workspace_window_bounds(cx: &App) -> WindowBounds {
-    WindowBounds::centered(size(px(1280.0), px(820.0)), cx)
+    WindowBounds::centered(size(px(1280.0 / cx.zoom()), px(820.0 / cx.zoom())), cx)
 }
 
 /// Launch: every window open when the app last quit comes back where it was, the first one as the
@@ -126,7 +127,7 @@ pub(crate) fn open_saved_workspace_windows(cx: &mut App) {
             Some((window_bounds, display_id)) => (window_bounds, Some(display_id)),
             None => (default_workspace_window_bounds(cx), None),
         };
-        let mut options = workspace_window_options(window_bounds, display_id);
+        let mut options = workspace_window_options(window_bounds, display_id, cx);
         options.focus = lead;
         let opened =
             open_workspace_window(options, WorkspaceWindowStart::Restore { slot, lead }, cx);
@@ -197,7 +198,7 @@ pub(crate) fn open_new_workspace_window_on(
         workspace_id,
     };
     match open_workspace_window(
-        workspace_window_options(window_bounds, display_id),
+        workspace_window_options(window_bounds, display_id, cx),
         start,
         cx,
     ) {
@@ -285,23 +286,23 @@ pub(crate) fn open_workspace_window(
                 support_logs::append_startup_timing("firstFrame", facts);
                 // Warm system speech voices off the UI thread so Settings opens immediately.
                 crate::app::read_aloud::warm_voice_options();
-                // Register the vendored terminal Nerd Font faces and tree-sitter grammars after
-                // first paint so neither blocks pre-window startup. Any Terminal, Chat, or Docs
-                // view opening earlier also registers them synchronously on demand.
+                // Register the vendored terminal Nerd Font faces after first paint so they don't
+                // block pre-window startup. A Terminal view opening earlier registers them
+                // synchronously on demand.
                 cx.defer(|cx| {
                     crate::terminal_gpui_engine::register_gpui_terminal_engine_fonts(cx);
                 });
-                let grammar_warmup = cx
-                    .background_executor()
-                    .spawn(async { crate::app::native_docs::grammars::register() });
-                cx.spawn(async move |cx| {
-                    grammar_warmup.await;
-                    let _ = cx.update(|cx| {
-                        crate::app::native_docs::code_grammars::install(cx);
-                        cx.refresh_windows();
-                    });
-                })
-                .detach();
+                #[cfg(target_os = "linux")]
+                crate::ui_fonts::warm_text_fonts(
+                    &[
+                        crate::app::native_chat::chat_text_look::CHAT_BODY_FONT,
+                        crate::app::native_chat::chat_text_look::CHAT_MONO_FONT,
+                    ],
+                    cx,
+                );
+                crate::app::first_use::keep_after_first_frame();
+                crate::app::native_docs::code_grammars::install(cx);
+                crate::app::drawings::install(cx);
             }
             view_for_cef.update(cx, |app, cx| {
                 if reopen_popups {

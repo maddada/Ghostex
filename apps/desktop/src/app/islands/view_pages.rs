@@ -443,6 +443,11 @@ impl GhostexGpuiApp {
             }
             let cpu_frames = self.view_page_takes_cpu_frames(scope);
             self.in_view_scope(Some(scope), |app| {
+                if let TitlebarMode::Extension(id) = scope.mode
+                    && starts
+                {
+                    app.start_extension_of_pane(id, cx);
+                }
                 let ensure = |app: &mut Self, cx: &mut Context<Self>| {
                     app.ensure_project_workarea_runtime_cef_surfaces_for_current_context(cx)
                 };
@@ -716,6 +721,14 @@ impl GhostexGpuiApp {
         let mode = TitlebarMode::Extension(id);
         let mut shown = self.islands.view_pages.shown.iter();
         shown.any(|scope| scope.mode == mode && self.scope_project(scope) == project)
+    }
+
+    /// An open pane, on screen or not, is this view of the project.
+    pub(crate) fn pane_holds_extension(&self, id: ExtensionId, project: &str) -> bool {
+        let mode = TitlebarMode::Extension(id);
+        let mut panes = self.view_panes().into_iter();
+        self.islands_on()
+            && panes.any(|(_, scope)| scope.mode == mode && self.scope_project(&scope) == project)
     }
 
     /// An open pane keeps this project's views going.

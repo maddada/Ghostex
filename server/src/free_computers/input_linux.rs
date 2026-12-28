@@ -253,6 +253,9 @@ fn graphical_session() -> bool {
         .into_iter()
         .flatten()
         .flatten()
+        // systemd 255 keeps `<id>.ref` named pipes alongside session files; reading one blocks
+        // until that login session ends.
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
         .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
         .any(|text| {
             let has = |line: &str| text.lines().any(|l| l == line);
@@ -560,17 +563,14 @@ fn hyprland_fullscreen() -> bool {
 /// The last time someone typed in a terminal opened over SSH: the terminal's access time, which
 /// is what `w` shows as idle.
 fn last_ssh_input() -> Option<i64> {
-    std::fs::read_dir("/proc")
-        .ok()?
-        .flatten()
+    let snapshot = crate::proc_snapshot_linux::snapshot_cached()?;
+    snapshot
+        .entries()
+        .values()
+        .filter(|entry| entry.stat.name.starts_with("sshd"))
         .filter_map(|entry| {
-            let pid = entry.file_name();
-            pid.to_str()?
-                .bytes()
-                .all(|b| b.is_ascii_digit())
-                .then_some(())?;
             // `sshd: user@pts/3`, or `sshd-session: user@pts/3`.
-            let title = std::fs::read(entry.path().join("cmdline")).ok()?;
+            let title = snapshot.cmdline_bytes(entry.pid)?;
             let title = String::from_utf8_lossy(&title);
             let title = title.strip_prefix("sshd")?;
             let terminal = title.split_once("@pts/")?.1;

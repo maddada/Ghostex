@@ -186,6 +186,7 @@ impl BeadsView {
         for (kind, link) in &links {
             let (kind, link) = (*kind, link.clone());
             let open = link.clone();
+            let computer = self.other_computer();
             let full = link.clone();
             // The chip shrinks to the row's width and cuts its text with an ellipsis, so the ✕
             // stays inside the panel however long the link is; clicking still opens the whole link.
@@ -228,8 +229,10 @@ impl BeadsView {
                 chip = chip
                     .cursor_pointer()
                     .hover(|this| this.text_color(p.foreground))
-                    .link_menu(Some(open.clone()))
-                    .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&open)));
+                    .link_menu_on(Some(open.clone()), computer.clone())
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        crate::app::link_menu::open_link(&open, computer.clone(), cx)
+                    }));
             }
             if editable {
                 chip = chip.child(
@@ -286,16 +289,16 @@ impl BeadsView {
         Some(row.into_any_element())
     }
 
+    /// The computer that owns the project, when it is not this one.
+    pub(crate) fn other_computer(&self) -> Option<String> {
+        let machine = &self.target.as_ref()?.machine;
+        machine.remote_id().map(str::to_string)
+    }
+
     /// The computer that owns the project runs a Ghostex too old to edit links: the card names
     /// it and, on the desktop, installs the update there.
     fn render_links_update_notice(&self, p: &KanbanPalette, cx: &mut Context<Self>) -> AnyElement {
-        let machine_id = self
-            .target
-            .as_ref()
-            .and_then(|target| match &target.machine {
-                ghostex_gx_core::MachineId::Remote(id) => Some(id.clone()),
-                ghostex_gx_core::MachineId::Local => None,
-            });
+        let machine_id = self.other_computer();
         let name = machine_id
             .as_deref()
             .and_then(computer_name)

@@ -77,6 +77,8 @@ fn session_chat_skeleton(p: &ChatAppearance, glass: bool) -> AnyElement {
         } else {
             p.background
         })
+        .relative()
+        .children(crate::app::native_chat::render::art_reading_panel_before_chat(p))
         // The transcript area stays empty: the chat view fades its transcript in (transcript_reveal.rs).
         .child(
             div()

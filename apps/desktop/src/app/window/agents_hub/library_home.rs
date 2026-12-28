@@ -1,10 +1,11 @@
 //! The library's Home: Needs attention, Instructions, Skills, Built into your agents and More,
-//! in that order, plus the small list views one row opens (folder files, an agent's own skills).
+//! in that order, and which page is drawn beside the strip (library_columns.rs).
 //!
 //! CDXC:AgentLauncher 2026-12-21 DECISION:
-//! User picked design A, "One library" (Q2129), for the Agents Hub: one page in the Connectors' shape with no tabs, opening on the project you're in, Home in this order: Needs attention (only verified problems), Instructions (the project's AGENTS.md/CLAUDE.md, folder files, Rules for every project with Create), Skills (this project's first, then the shared ones), Built into your agents, then More (Hooks, Subagents and commands, Agent settings files, Sharing between agents, Apps and MCP servers in Settings › Connectors). It replaces the five tabs (Skills, MDs, Hooks, Configs & MCPs, Agent Sync) of CDXC:AgentLauncher 2026-09-28; Agent Sync lives on as Sharing between agents.
+//! User picked design A, "One library" (Q2129), for the Agents Hub: one page in the Connectors' shape with no tabs, opening on the project you're in, Home in this order: Needs attention (only verified problems), Instructions (the project's AGENTS.md/CLAUDE.md, folder files, Rules for every project with Create), Skills (this project's first, then the shared ones), Built into your agents, then More (Hooks, Subagents and commands, Agent settings files, Sharing between agents, Apps and MCP servers in Settings › Connectors). It replaces the five tabs (Skills, MDs, Hooks, Configs & MCPs, Agent Sync) of CDXC:AgentLauncher 2026-09-28; Agent Sync lives on as Sharing between agents. Since 2026-12-28 Home is the first of the Hub's parts and not its only page (library_columns.rs).
 //! SEE-ALSO: server/src/agents_hub/ (the list and every change), the phone's Settings › Agents Hub (apps/mobile/app/src/screens/settings/), /home/madda/.local/share/agent-work/Ghostex/agents-hub-redesign/decisions.md.
 use super::super::native_modal_kit::hsla;
+use super::library_parts::{Lead, ListEntry, Part, RowOpens};
 use super::library_ui::*;
 use super::model::*;
 use super::widgets::{
@@ -13,6 +14,7 @@ use super::widgets::{
     hub_search_input, icon,
 };
 use super::window::{AgentsHubModalCommand, GpuiAgentsHubModalWindow};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
@@ -23,31 +25,27 @@ use gpui_component::scroll::Scrollbar;
 const HOME_SKILLS: usize = 6;
 
 impl GpuiAgentsHubModalWindow {
-    /// The shown view, in the library's frame.
-    pub(crate) fn render_view(
+    /// The shown page, beside the strip and the list.
+    pub(crate) fn render_page(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let view = self.current_view().clone();
-        if view == HubView::Sharing {
-            return self.render_sharing(window, cx);
-        }
-        if let HubView::File(target) = &view {
-            return self.render_file_view(target.clone(), window, cx);
-        }
-        let hp = self.hp;
-        let body = match &view {
+        let body = match self.current_view().clone() {
+            HubView::Sharing => return self.render_sharing(window, cx),
+            HubView::File(target) => return self.render_file_view(target, window, cx),
+            HubView::BuiltInSkill(target) => return self.render_built_in_skill(target, window, cx),
             HubView::Home => self.render_home(window, cx),
-            HubView::Skill(name) => self.render_skill(name.clone(), cx),
-            HubView::Folders => self.render_folders(cx),
-            HubView::BuiltIn(agent) => self.render_built_in(agent.clone(), cx),
+            HubView::Attention => self.render_attention(cx),
+            HubView::Skill(name) => self.render_skill(name, cx),
             HubView::Hooks => self.render_hooks(cx),
-            HubView::Commands => self.render_commands(cx),
-            HubView::SettingsFiles => self.render_settings_files(cx),
-            HubView::File(_) | HubView::Sharing => unreachable!(),
+            part @ (HubView::Instructions
+            | HubView::Skills { .. }
+            | HubView::BuiltIn(_)
+            | HubView::Commands
+            | HubView::SettingsFiles) => self.render_nothing_picked(&part),
         };
-        page_frame(&hp)
+        page_frame()
             .child(
                 div()
                     .id("agents-hub-page")
@@ -60,15 +58,48 @@ impl GpuiAgentsHubModalWindow {
             .into_any_element()
     }
 
-    /// "‹ <previous view>" over a drill-in view.
-    pub(crate) fn render_back(&self, cx: &mut Context<Self>) -> AnyElement {
-        let label = self
-            .views
-            .len()
-            .checked_sub(2)
-            .and_then(|index| self.views.get(index))
-            .map_or_else(|| "Agents Hub".to_string(), HubView::back_label);
-        back_link(&self.hp, label, cx)
+    /// Beside a list with nothing in it: what would be there.
+    fn render_nothing_picked(&self, part: &HubView) -> AnyElement {
+        let line = match part {
+            HubView::Instructions => "The rules your agents read before they start.",
+            HubView::Skills { project: true } => {
+                "Only agents that work in this project have these. Add skill can put one here."
+            }
+            HubView::Skills { .. } => {
+                "Add skill finds one on skills.sh, takes a GitHub link, or starts your own."
+            }
+            HubView::Commands => {
+                "Subagents are helpers an agent hands work to. Commands are prompts you start with /name."
+            }
+            HubView::SettingsFiles => {
+                "Each agent's own settings: its model, permissions, hooks and the servers it reaches."
+            }
+            _ => "Skills an agent brought with it or got from its own account.",
+        };
+        page_column()
+            .when(self.library.is_some(), |column| {
+                column.child(detail_head(
+                    &self.hp,
+                    None,
+                    &part.back_label(),
+                    line,
+                    Vec::new(),
+                ))
+            })
+            .into_any_element()
+    }
+
+    /// "‹ <previous view>" over a view that has one to go back to.
+    pub(crate) fn render_back(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.has_back() {
+            return None;
+        }
+        let under = self.views.get(self.views.len().checked_sub(2)?)?;
+        let label = match (under, self.library.as_ref()) {
+            (HubView::BuiltIn(agent), Some(library)) => built_into(library, agent),
+            _ => under.back_label(),
+        };
+        Some(back_link(&self.hp, label, cx))
     }
 
     fn render_home(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -145,28 +176,21 @@ impl GpuiAgentsHubModalWindow {
         };
         let query = self.query.trim().to_string();
         if !query.is_empty() {
-            let skills = library.ordered_skills(&query);
-            column = column.child(section(&hp, "Skills", Some(skills.len()), None, None));
-            column = if skills.is_empty() {
-                column.child(note(&hp, format!("No skill matches “{query}”.")))
-            } else {
-                let rows = skills
-                    .iter()
-                    .map(|skill| self.skill_row(&library, skill, cx))
-                    .collect();
-                column.child(card(&hp, rows))
-            };
+            let found = self.found(&library);
+            if found.is_empty() {
+                column = column.child(note(&hp, format!("Nothing matches “{query}”.")));
+            }
+            for (part, entries) in found {
+                column = column
+                    .child(section(&hp, &part.title, Some(entries.len()), None, None))
+                    .child(card(&hp, self.found_rows(&library, &part, entries, cx)));
+            }
             return column.into_any_element();
         }
-        if !library.attention.is_empty() {
+        let attention = library.attention.len() + self.elsewhere.len();
+        if attention > 0 {
             column = column
-                .child(section(
-                    &hp,
-                    "Needs attention",
-                    Some(library.attention.len()),
-                    None,
-                    None,
-                ))
+                .child(section(&hp, "Needs attention", Some(attention), None, None))
                 .child(card(&hp, self.attention_rows(&library, cx)));
         }
         column = column
@@ -203,13 +227,21 @@ impl GpuiAgentsHubModalWindow {
             .into_any_element()
     }
 
-    fn attention_rows(&self, library: &HubAnswer, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(crate) fn attention_rows(
+        &self,
+        library: &HubAnswer,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let hp = self.hp;
         library
             .attention
             .iter()
+            .chain(&self.elsewhere)
             .enumerate()
             .map(|(index, problem)| {
+                if let Some(file) = problem.rules_file.as_ref() {
+                    return self.rules_file_row(problem, file, index, cx);
+                }
                 let mut parts = RowParts::new(problem.title.clone())
                     .lead(attention_dot(&hp))
                     .sub(problem.detail.clone());
@@ -258,21 +290,14 @@ impl GpuiAgentsHubModalWindow {
                     };
                     format!("{names} {verb} it")
                 };
-                let target = HubFileTarget {
-                    path: file.path.clone(),
-                    title: file.name.clone(),
-                    subtitle: format!("{} · project folder", project.name),
-                    readers: file.readers.clone(),
-                    instructions: true,
-                };
+                let target = file.target(project);
                 let mut parts = RowParts::new(file.name.clone())
                     .lead(lead_icon(&hp, ICON_FILE_TEXT))
                     .sub(format!("{} · {readers}", project.name));
                 if let Some(age) = edited_ago(file.modified_ms) {
                     parts = parts.right(trailing(&hp, age));
                 }
-                rows.push(nav_row(
-                    &hp,
+                rows.push(self.nav_row(
                     SharedString::from(format!("agents-hub-instr-{}", file.name)),
                     parts,
                     move |this, window, cx| {
@@ -282,20 +307,8 @@ impl GpuiAgentsHubModalWindow {
                 ));
             }
             if library.instructions.project.is_empty() {
-                let target = HubFileTarget {
-                    path: format!("{}/AGENTS.md", project.path.trim_end_matches('/')),
-                    title: "AGENTS.md".into(),
-                    subtitle: format!("{} · project folder", project.name),
-                    readers: library
-                        .agents
-                        .iter()
-                        .map(|agent| agent.id.clone())
-                        .collect(),
-                    instructions: true,
-                };
-                rows.push(nav_row(
-                    &hp,
-                    "agents-hub-instr-new",
+                let target = library.new_instructions(project);
+                rows.push(self.nav_row("agents-hub-instr-new",
                     RowParts::new("AGENTS.md")
                         .lead(lead_icon(&hp, ICON_FILE_TEXT))
                         .sub(format!(
@@ -311,23 +324,31 @@ impl GpuiAgentsHubModalWindow {
             let folders = &library.instructions.folders;
             if !folders.is_empty() {
                 let names: Vec<String> = folders.iter().map(|file| file.folder.clone()).collect();
+                let first = folders[0].target(project);
                 let title = if folders.len() == 1 {
                     "1 folder file".to_string()
                 } else {
                     format!("{} folder files", folders.len())
                 };
-                rows.push(nav_row(
-                    &hp,
-                    "agents-hub-instr-folders",
-                    RowParts::new(title)
-                        .lead(lead_icon(&hp, ICON_FOLDER))
-                        .sub(format!(
-                            "{} · each one applies only in its folder",
-                            some_names(&names, 3)
-                        )),
-                    |this, window, cx| this.open_view(HubView::Folders, window, cx),
-                    cx,
-                ));
+                rows.push(
+                    self.nav_row(
+                        "agents-hub-instr-folders",
+                        RowParts::new(title)
+                            .lead(lead_icon(&hp, ICON_FOLDER))
+                            .sub(format!(
+                                "{} · each one applies only in its folder",
+                                some_names(&names, 3)
+                            )),
+                        move |this, window, cx| {
+                            // The list holds them all; the first is shown while there is room beside it.
+                            let first = this
+                                .side_by_side(&HubView::Instructions)
+                                .then(|| HubView::File(first.clone()));
+                            this.show_in_part(HubView::Instructions, first, window, cx)
+                        },
+                        cx,
+                    ),
+                );
             }
         }
         let every = &library.instructions.every_project;
@@ -343,21 +364,14 @@ impl GpuiAgentsHubModalWindow {
                     agent_names(&every.not_reading, library)
                 )
             };
-            let target = HubFileTarget {
-                path: every.path.clone(),
-                title: "Rules for every project".into(),
-                subtitle: "~/.agents/main.md".into(),
-                readers: every.readers.clone(),
-                instructions: true,
-            };
+            let target = every.target();
             let mut parts = RowParts::new("Rules for every project")
                 .lead(lead_icon(&hp, ICON_FILE_TEXT))
                 .sub(sub);
             if let Some(age) = edited_ago(every.modified_ms) {
                 parts = parts.right(trailing(&hp, age));
             }
-            rows.push(nav_row(
-                &hp,
+            rows.push(self.nav_row(
                 "agents-hub-instr-every",
                 parts,
                 move |this, window, cx| this.open_view(HubView::File(target.clone()), window, cx),
@@ -425,8 +439,7 @@ impl GpuiAgentsHubModalWindow {
         };
         parts = parts.right(trailing(&hp, audience));
         let name = skill.name.clone();
-        nav_row(
-            &hp,
+        self.nav_row(
             SharedString::from(format!("agents-hub-skill-{}", skill.name)),
             parts,
             move |this, window, cx| this.open_view(HubView::Skill(name.clone()), window, cx),
@@ -514,8 +527,7 @@ impl GpuiAgentsHubModalWindow {
                     .map(|skill| skill.name.clone())
                     .collect();
                 let id = built_in.agent_id.clone();
-                nav_row(
-                    &hp,
+                self.nav_row(
                     SharedString::from(format!("agents-hub-builtin-{id}")),
                     RowParts::new(agent.name.clone())
                         .lead(lead_logo(&hp, &agent.icon, &agent.name))
@@ -598,8 +610,7 @@ impl GpuiAgentsHubModalWindow {
             "Every agent shares the same skills and rules".to_string()
         };
         vec![
-            nav_row(
-                &hp,
+            self.nav_row(
                 "agents-hub-more-hooks",
                 RowParts::new("Hooks")
                     .lead(lead_icon(&hp, ICON_BOLT))
@@ -607,8 +618,7 @@ impl GpuiAgentsHubModalWindow {
                 |this, window, cx| this.open_view(HubView::Hooks, window, cx),
                 cx,
             ),
-            nav_row(
-                &hp,
+            self.nav_row(
                 "agents-hub-more-commands",
                 RowParts::new("Subagents and commands")
                     .lead(lead_icon(&hp, ICON_ROBOT))
@@ -616,8 +626,7 @@ impl GpuiAgentsHubModalWindow {
                 |this, window, cx| this.open_view(HubView::Commands, window, cx),
                 cx,
             ),
-            nav_row(
-                &hp,
+            self.nav_row(
                 "agents-hub-more-settings",
                 RowParts::new("Agent settings files")
                     .lead(lead_icon(&hp, ICON_SETTINGS))
@@ -625,8 +634,7 @@ impl GpuiAgentsHubModalWindow {
                 |this, window, cx| this.open_view(HubView::SettingsFiles, window, cx),
                 cx,
             ),
-            nav_row(
-                &hp,
+            self.nav_row(
                 "agents-hub-more-sharing",
                 RowParts::new("Sharing between agents")
                     .lead(icon(ICON_LINK, 18.0, hp.muted))
@@ -656,100 +664,53 @@ impl GpuiAgentsHubModalWindow {
         ]
     }
 
-    fn render_folders(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let hp = self.hp;
-        let back = self.render_back(cx);
-        let Some(library) = self.library.clone() else {
-            return page_column().child(back).into_any_element();
-        };
-        let project = library
-            .project
-            .as_ref()
-            .map(|project| project.name.clone())
-            .unwrap_or_default();
-        let rows = library
-            .instructions
-            .folders
-            .iter()
-            .map(|file| {
-                let readers = if file.readers.is_empty() {
-                    "No agent reads it".to_string()
-                } else {
-                    format!(
-                        "{} read it in this folder",
-                        agent_names(&file.readers, &library)
-                    )
+    /// What the search found in one part. A skill's row is the one Home shows it in.
+    fn found_rows(
+        &self,
+        library: &HubAnswer,
+        part: &Part,
+        entries: Vec<ListEntry>,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        entries
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, entry)| {
+                let RowOpens::View(view) = entry.opens else {
+                    return None;
                 };
-                let target = HubFileTarget {
-                    path: file.path.clone(),
-                    title: file.name.clone(),
-                    subtitle: format!("{project} · {}", file.folder),
-                    readers: file.readers.clone(),
-                    instructions: true,
-                };
-                nav_row(
-                    &hp,
-                    SharedString::from(format!("agents-hub-folder-{}", file.path)),
-                    RowParts::new(format!("{}/{}", file.folder, file.name))
-                        .lead(lead_icon(&hp, ICON_FILE_TEXT))
-                        .sub(readers),
-                    move |this, window, cx| {
-                        this.open_view(HubView::File(target.clone()), window, cx)
-                    },
-                    cx,
+                if let HubView::Skill(name) = &view {
+                    return Some(self.skill_row(library, library.skill(name)?, cx));
+                }
+                let home = part.view.clone();
+                Some(
+                    self.nav_row(
+                        format!("agents-hub-found-{home:?}-{index}"),
+                        RowParts::new(entry.title)
+                            .lead(self.row_lead(&entry.lead))
+                            .sub(entry.sub),
+                        move |this, window, cx| {
+                            this.show_in_part(home.clone(), Some(view.clone()), window, cx)
+                        },
+                        cx,
+                    ),
                 )
             })
-            .collect();
-        page_column()
-            .child(back)
-            .child(detail_head(
-                &hp,
-                Some(lead_icon(&hp, ICON_FOLDER)),
-                "Folder files",
-                "Each one applies only when an agent works in its folder, on top of the project's own.",
-                Vec::new(),
-            ))
-            .child(div().pt(px(10.0)).child(card(&hp, rows)))
-            .into_any_element()
+            .collect()
     }
 
-    fn render_built_in(&mut self, agent_id: String, cx: &mut Context<Self>) -> AnyElement {
-        let hp = self.hp;
-        let back = self.render_back(cx);
-        let Some(library) = self.library.clone() else {
-            return page_column().child(back).into_any_element();
-        };
-        let agent = library.agent(&agent_id).cloned().unwrap_or_default();
-        let skills = library
-            .built_in
-            .iter()
-            .find(|built_in| built_in.agent_id == agent_id)
-            .map(|built_in| built_in.skills.clone())
-            .unwrap_or_default();
-        let rows = skills
-            .iter()
-            .map(|skill| {
-                let mut parts = RowParts::new(skill.name.clone())
-                    .lead(lead_icon(&hp, ICON_BOOK))
-                    .sub(skill.description.clone());
-                if let Some(plugin) = skill.plugin.clone() {
-                    parts = parts.tag(tag(&hp, plugin));
-                }
-                plain_row(&hp, parts)
-            })
-            .collect();
-        page_column()
-            .child(back)
-            .child(detail_head(
-                &hp,
-                Some(lead_logo(&hp, &agent.icon, &agent.name)),
-                &format!("Built into {}", agent.name),
-                &format!("They came with {} or from its own account, and work next to the shared skills. {} manages them itself.", agent.name, agent.name),
-                Vec::new(),
-            ))
-            .child(div().pt(px(10.0)).child(card(&hp, rows)))
-            .into_any_element()
+    fn row_lead(&self, lead: &Lead) -> AnyElement {
+        match lead {
+            Lead::Icon(path) => lead_icon(&self.hp, path),
+            Lead::Logo(id, name) => lead_logo(&self.hp, id, name),
+            Lead::Dot => attention_dot(&self.hp),
+        }
     }
+}
+
+/// "Built into Codex".
+pub(crate) fn built_into(library: &HubAnswer, agent_id: &str) -> String {
+    format!("Built into {}", library.agent_name(agent_id))
 }
 
 /// "1 agent", "3 agents".

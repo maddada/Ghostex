@@ -54,7 +54,10 @@ impl AccountsTab {
             cx,
         );
         let mut usage = v_flex().w_full().p(px(14.)).gap(px(10.));
-        if account.raw["usageStale"] == true {
+        // A one-year token can't read its own usage: a refresh finds nothing newer, and the notice
+        // below the bars says what does (gxserver's accounts/long_token/usage.rs).
+        let own_reading = account.raw["longToken"].is_null();
+        if own_reading && account.raw["usageStale"] == true {
             usage = usage.child(
                 div()
                     .text_size(px(12.))
@@ -81,7 +84,7 @@ impl AccountsTab {
             }
         }
         usage = usage
-            .child(meters.child(refresh))
+            .child(meters.children(own_reading.then_some(refresh)))
             .children(usage_lines(p, &extra, window));
         if let Some(error) = account.usage_error() {
             usage = usage.child(

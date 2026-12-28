@@ -19,7 +19,7 @@ Its README covers the toolchain it needs (`wasm-bindgen-cli`, Zig 0.17) and the 
 
 `cargo xtask start` builds and launches the desktop app. On macOS, `cargo xtask build` only packages it.
 The desktop crate (`apps/desktop/`), the gxserver crate (`server/`) and every other Rust project in
-the repository pin Rust 1.100.0 in their `rust-toolchain.toml` files. Besides Bun, Rust, CMake,
+the repository pin Rust 1.101.0 in their `rust-toolchain.toml` files. Besides Bun, Rust, CMake,
 Ninja, and Zig 0.17, local Rust builds require **kache** (the Rust build cache; v2.0.0 or newer):
 
 ```sh
@@ -31,9 +31,6 @@ kache doctor
 #### A new Mac
 
 The Command Line Tools (`xcode-select --install`) are enough to build the app, gxserver and zmx.
-Full Xcode with its Metal Toolchain is needed only to build GhosttyKit, the terminal library the app
-links; the start never builds it. Copy `.dependencies/ghostty/macos/GhosttyKit.xcframework` from a
-checkout that has it (its folder is ignored by Git), or build it with the command the start prints.
 
 ```sh
 brew install oven-sh/bun/bun node cmake ninja rustup kunobi-ninja/kunobi/kache   # and Zig 0.17: brew install zig

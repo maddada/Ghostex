@@ -71,13 +71,17 @@ impl NativeChatView {
                     .items_center()
                     .gap(px(6.0 * s))
                     .child(dock_group_label(&label, p))
-                    .when(value["count"].as_u64().is_some_and(|count| count > 0), |row| {
-                        row.child(crate::app::element::count_badge(
-                            value["count"].as_u64().unwrap_or(0).to_string(),
-                            gpui::rgb(crate::app::native_sidebar::status::QUESTION_COLOR).into(),
-                            s,
-                        ))
-                    }),
+                    .when(
+                        value["count"].as_u64().is_some_and(|count| count > 0),
+                        |row| {
+                            row.child(crate::app::element::count_badge(
+                                value["count"].as_u64().unwrap_or(0).to_string(),
+                                gpui::rgb(crate::app::native_sidebar::status::QUESTION_COLOR)
+                                    .into(),
+                                s,
+                            ))
+                        },
+                    ),
             )
             .child({
                 // While the pings show, a ⋯ holds Snooze all (a submenu of the dock row's snooze
@@ -126,12 +130,10 @@ impl NativeChatView {
                 );
                 super::work_cards::dock_header_end(buttons, turn, p)
             })
+            .child(self.board.dock_opened.row())
             .on_click(cx.listener(move |this, _, _, cx| {
-                let next_open = this.toggle_optimistic_dock_section("pings", core_open, cx);
-                this.invoke(
-                    json!({ "type": "inboxPings", "op": if next_open { "unfold" } else { "fold" } }),
-                    cx,
-                );
+                let open = this.effective_dock_section_open("pings", core_open);
+                this.press_dock_section("pings", open, cx);
             }))
             .into_any_element()
     }
@@ -266,6 +268,30 @@ pub(super) fn dock_header_more_button(
     dock_header_menu_button(id, "titlebar/dots.svg", label, rows, menu_width, p, cx)
 }
 
+/// A quiet icon button of a dock header; the caller adds its click, which has to stop the header's own.
+pub(super) fn dock_header_icon_button(
+    id: impl Into<gpui::SharedString>,
+    icon: &'static str,
+    label: &'static str,
+    p: &ChatAppearance,
+) -> gpui::Stateful<gpui::Div> {
+    let s = p.scale;
+    div()
+        .id(id.into())
+        .role(gpui::Role::Button)
+        .aria_label(label)
+        .flex_shrink_0()
+        .size(px(22.0 * s))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.0 * s))
+        .chat_cursor_pointer()
+        .hover(|style| style.bg(p.foreground.opacity(0.08)))
+        .tooltip(move |window, cx| crate::app::screenshot_mode::tooltip(label).build(window, cx))
+        .child(svg().path(icon).size(px(14.0 * s)).text_color(p.card_muted))
+}
+
 /// [`dock_header_more_button`] with an icon of its own.
 fn dock_header_menu_button(
     id: impl Into<gpui::SharedString>,
@@ -276,24 +302,9 @@ fn dock_header_menu_button(
     p: &ChatAppearance,
     cx: &mut Context<NativeChatView>,
 ) -> AnyElement {
-    let s = p.scale;
     let id: gpui::SharedString = id.into();
     let name = id.to_string();
-    div()
-        .id(id)
-        .role(gpui::Role::Button)
-        .aria_label(label)
-        .flex_shrink_0()
-        .w(px(22.0 * s))
-        .h(px(22.0 * s))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(6.0 * s))
-        .chat_cursor_pointer()
-        .hover(|style| style.bg(p.foreground.opacity(0.08)))
-        .tooltip(move |window, cx| crate::app::screenshot_mode::tooltip(label).build(window, cx))
-        .child(svg().path(icon).size(px(14.0 * s)).text_color(p.card_muted))
+    dock_header_icon_button(id, icon, label, p)
         .on_click(
             cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                 cx.stop_propagation();

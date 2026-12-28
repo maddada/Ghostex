@@ -67,11 +67,23 @@ pub(crate) fn with_project_cli_env(
     let Some(family) = family.filter(|family| matches!(*family, "claude" | "codex")) else {
         return command.to_string();
     };
-    let env = project_cli_env(db, project, chat);
-    if env.is_empty() {
-        return command.to_string();
-    }
-    with_env(family, &env, command)
+    let mut env = project_cli_env(db, project, chat);
+    // The mark is for this launch, not for the agent (connectors/claude_slack/launch.rs).
+    let slack = env
+        .iter()
+        .position(|(name, _)| name == super::super::CLAUDE_SLACK_ENV)
+        .map(|at| env.remove(at).1)
+        .filter(|_| family == "claude")
+        .map(|workspace| super::super::claude_slack_args(&workspace))
+        .unwrap_or_default();
+    let command = if env.is_empty() {
+        command.to_string()
+    } else {
+        with_env(family, &env, command)
+    };
+    slack.iter().fold(command, |command, arg| {
+        format!("{} {}", command.trim_end(), quote_shell_arg(arg))
+    })
 }
 
 /// The variables that hand an agent in `project` its workspace's `gh` and `gws` sign-ins; none
@@ -93,6 +105,7 @@ fn project_cli_env(
     let workspace = project_workspace(db, &repository, project)
         .unwrap_or_else(|_| DEFAULT_WORKSPACE_ID.to_string());
     let mut env = session_env(&paths, &workspace);
+    env.extend(super::super::workspace_mark(&paths, &workspace));
     super::super::space_apps::keep_cli_env(chat, &mut env);
     env
 }

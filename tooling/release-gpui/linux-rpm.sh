@@ -87,5 +87,6 @@ RPM_BUILT="$(find "$RPM_ROOT/RPMS" -type f -name '*.rpm' -print -quit)"
 RPM="$OUTPUT/ghostex-$VERSION-1.$RPM_ARCH.rpm"
 cp "$RPM_BUILT" "$RPM"
 rpm -qpi "$RPM" >/dev/null
+release_gpui_assert_size_budget "$RPM"
 release_gpui_write_manifest "$OUTPUT" "linux-rpm-$LINUX_ARCH" "$VERSION" "$RPM"
 printf 'Built Fedora/RHEL %s release payload in %s\n' "$LINUX_ARCH" "$OUTPUT"

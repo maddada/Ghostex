@@ -185,9 +185,9 @@ export interface GxserverPairDeviceResult {
   computerName: string;
 }
 
-/** `/api/pairingStatus` and `/api/renewDeviceToken`: signed by the device key. */
+/** `/api/pairingStatus`, `/api/cancelPairing` and `/api/renewDeviceToken`: signed by the device key. */
 export interface GxserverSignedDeviceAsk {
-  /** `pendingId` (pairingStatus) or `deviceId` (renewDeviceToken). */
+  /** `pendingId` (pairingStatus, cancelPairing) or `deviceId` (renewDeviceToken). */
   pendingId?: string;
   deviceId?: string;
   timestampMs: number;

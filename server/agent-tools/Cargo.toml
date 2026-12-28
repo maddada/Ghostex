@@ -1,0 +1,23 @@
+# Every open chat runs this program (WHY in src/lib.rs). Keep its dependencies few: what is linked here is paid once per chat.
+[package]
+name = "ghostex-agent-tools"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "ghostex_agent_tools"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ghostex-mcp"
+path = "src/main.rs"
+
+[dependencies]
+ghostex-gx-protocol = { workspace = true }
+ghostex-paths = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }

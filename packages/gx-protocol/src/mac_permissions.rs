@@ -1,9 +1,9 @@
-//! What macOS lets Ghostex do on one Mac: the rows of Settings > macOS Permissions, as the app on
+//! What macOS lets Ghostex do on one Mac: the rows of Settings > System > Permissions, as the app on
 //! that Mac reads them (`/api/macPermissions`), so another computer and the phone show the same
 //! list with the same words.
 //!
 //! CDXC:MacPermissions 2026-12-24 DECISION:
-//! User: "can we PLEASE have a great page for managing all the macOS permissions that ghostex needs? I see the computer use page in settings has some of those but not all so i don't know how to give this screen recording permissions easily". Then, on the design page: one list named by what each permission is for, with one button that walks through what is missing (Q2563); the first page under System (Q2564); called macOS Permissions, with the agents' page renamed Agent Permissions (Q2565); Computer Use keeps one line that opens it (Q2566); one small notice, once, when a permission that was on goes away (Q2567).
+//! User: "can we PLEASE have a great page for managing all the macOS permissions that ghostex needs? I see the computer use page in settings has some of those but not all so i don't know how to give this screen recording permissions easily". Then, on the design page: one list named by what each permission is for, with one button that walks through what is missing (Q2563); the first page under System (Q2564); called Permissions since 2026-12-28 (macOS Permissions before, Q2565), with the agents' page named Agent Permissions; Computer Use keeps one line that opens it (Q2566); one small notice, once, when a permission that was on goes away (Q2567).
 //! SEE-ALSO: server/src/mac_permissions.rs, apps/desktop/src/app/mac_permissions/, apps/desktop/src/app/window/settings_modal/tabs/mac_permissions.rs, apps/mobile/app/src/screens/settings/MacPermissionsScreen.tsx.
 
 use serde::{Deserialize, Serialize};

@@ -71,7 +71,11 @@ impl ConnectorsTab {
             let share = settings_button(
                 p,
                 SharedString::from(format!("connectors-share-{workspace_id}-{service}")),
-                "Share with all agents",
+                if service == "slack" {
+                    "Set up"
+                } else {
+                    "Share with all agents"
+                },
                 None,
                 ButtonVariant::Primary,
                 !self.rpc_available(cx),
@@ -88,10 +92,19 @@ impl ConnectorsTab {
                 None,
                 vec![settings_list_item_wrapped(
                     p,
-                    format!("Share {name} with all agents"),
-                    detail(format!(
-                        "Sign in once and every agent gets it. Agents that have their own {name} keep it too."
-                    )),
+                    if service == "slack" {
+                        "Slack for this workspace".to_string()
+                    } else {
+                        format!("Share {name} with all agents")
+                    },
+                    detail(if service == "slack" {
+                        "Sign in your Claude accounts, or connect it for every agent through Composio."
+                            .to_string()
+                    } else {
+                        format!(
+                            "Sign in once and every agent gets it. Agents that have their own {name} keep it too."
+                        )
+                    }),
                     Some(share),
                 )],
             ) {
