@@ -897,7 +897,7 @@ impl VoiceAgentTab {
         let mut blocks = Vec::new();
         // CDXC:VoiceMode 2026-11-05 DECISION: User (Q1275): Dictate's settings belong to each
         // computer, so the page follows the computer picked in its title; a remote machine shows
-        // its Dictate, while the keys stay this computer's.
+        // its Dictate and the keys saved there.
         let dictate_visible = |key: &str| search.row_visible("dictate", key);
         let dictate_rows = self.dictate_rows(p, &dictate_visible, window, cx);
         if let Some(section) = settings_section(

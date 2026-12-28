@@ -53,9 +53,18 @@ impl AccountsTab {
         } else if !installed && helper.is_some() && self.helper_offers_install(provider) {
             body.push(muted(
                 p,
-                format!(
-                    "Ghostex needs {} to keep several {label} logins. It installs it on this computer, then continues here.",
-                    helper_label(provider)
+                self.here_or_there(
+                    &format!(
+                        "Ghostex needs {} to keep several {label} logins. It installs it on this computer, then continues here.",
+                        helper_label(provider)
+                    ),
+                    |name| {
+                        format!(
+                            "Ghostex needs {} to keep several {label} logins. It installs it on {name}, then continues here.",
+                            helper_label(provider)
+                        )
+                    },
+                    cx,
                 ),
             ));
             if let Some(button) = self.render_helper_install_button(p, provider, "setup", cx) {
@@ -65,9 +74,18 @@ impl AccountsTab {
             if let Some(helper) = helper {
                 body.push(muted(
                     p,
-                    format!(
-                        "Install {} on this computer, then refresh accounts.",
-                        helper_label(provider)
+                    self.here_or_there(
+                        &format!(
+                            "Install {} on this computer, then refresh accounts.",
+                            helper_label(provider)
+                        ),
+                        |name| {
+                            format!(
+                                "Install {} on {name}, then refresh accounts.",
+                                helper_label(provider)
+                            )
+                        },
+                        cx,
                     ),
                 ));
                 let command = helper["installCommand"]

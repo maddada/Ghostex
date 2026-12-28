@@ -872,11 +872,11 @@ impl AccountsTab {
                 p,
                 SharedString::from(format!("account-{id}-overview-reconnect")),
                 if ends_soon || on_token.is_some() {
-                    "Sign in again"
+                    "Sign in again".to_string()
                 } else if account.synced_from().is_some() {
-                    "Sign in here"
+                    self.here_or_there("Sign in here", |name| format!("Sign in on {name}"), cx)
                 } else {
-                    "Reconnect"
+                    "Reconnect".to_string()
                 },
                 Some("modals/settings/refresh.svg"),
                 None,
@@ -996,7 +996,14 @@ impl AccountsTab {
                 None => match account.synced_from() {
                     Some(from) => note(
                         format!("Added from {from}"),
-                        Some("No login on this computer".into()),
+                        Some(
+                            self.here_or_there(
+                                "No login on this computer",
+                                |name| format!("No login on {name}"),
+                                cx,
+                            )
+                            .into(),
+                        ),
                     ),
                     None => note("Sign-in needed".into(), Some("Usage checks stopped".into())),
                 },

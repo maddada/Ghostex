@@ -327,9 +327,7 @@ impl AccountsTab {
             let helper_missing = self.helper_missing_sentence(provider, cx);
             let reason = match account.synced_from().filter(|_| on_token.is_none()) {
                 // CDXC:SettingsSync 2026-11-07 WHY in gx-core settings_sync/lists.rs: logins stay on each computer.
-                Some(from) => format!(
-                    "Added from {from}. Logins stay on each computer, so sign in on this one once to use it here."
-                ),
+                Some(from) => self.here_or_there(&format!("Added from {from}. Logins stay on each computer, so sign in on this one once to use it here."), |name| format!("Added from {from}. Logins stay on each computer, so sign in on {name} once to use it there."), cx),
                 None if on_token.is_some() => format!(
                     "Its sign-in ended. Chats run on the long-lasting token since {} until you sign in again.",
                     on_token.as_deref().unwrap_or_default()
@@ -372,11 +370,15 @@ impl AccountsTab {
                             p,
                             SharedString::from(format!("account-{id}-reconnect")),
                             if on_token.is_some() {
-                                "Sign in again"
+                                "Sign in again".to_string()
                             } else if account.synced_from().is_some() {
-                                "Sign in on this computer"
+                                self.here_or_there(
+                                    "Sign in on this computer",
+                                    |name| format!("Sign in on {name}"),
+                                    cx,
+                                )
                             } else {
-                                "Reconnect"
+                                "Reconnect".to_string()
                             },
                             None,
                             None,
@@ -456,15 +458,21 @@ impl AccountsTab {
             status_tag(p, "Auto-switch off", TagTone::Off)
         };
         let tag_tip = if account.user_disabled() {
-            "You paused this account. Set Use this account to Automatically or Manual to use it again."
+            "You paused this account. Set Use this account to Automatically or Manual to use it again.".to_string()
         } else if account.synced_from().is_some() {
-            "Sign in on this computer to use this account here."
+            self.here_or_there(
+                "Sign in on this computer to use this account here.",
+                |name| format!("Sign in on {name} to use this account there."),
+                cx,
+            )
         } else if account.needs_sign_in() {
-            "Reconnect this account to read its usage and use it again."
+            "Reconnect this account to read its usage and use it again.".to_string()
         } else if account.eligible() {
             "Ghostex can move a session to this account when another account hits its limit."
+                .to_string()
         } else {
             "Ghostex uses this account only when you pick it. Automatic switching skips it."
+                .to_string()
         };
         // CDXC:AgentProviders 2026-10-08 DECISION: User: show why gxserver set an account to Manual, as a short line under its Automatic/Manual status ("Subscription access disabled"), with the full reason in its tooltip. Since 2026-10-14 the line sits under the Auto-switch off tag.
         let disabled = account.disabled_reason().filter(|_| !account.eligible() && !account.user_disabled()).map(|reason| {

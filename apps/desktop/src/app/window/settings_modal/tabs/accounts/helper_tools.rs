@@ -584,6 +584,20 @@ impl AccountsTab {
             .unwrap_or_else(crate::host_name::local_computer_name)
     }
 
+    /// `here` on this computer; on another one the page shows, `there` with its name, since "here"
+    /// would read as the computer the user sits at. `here` stays a whole sentence: it is translated.
+    pub(crate) fn here_or_there(
+        &self,
+        here: &str,
+        there: impl FnOnce(&str) -> String,
+        cx: &gpui::App,
+    ) -> String {
+        match self.shown_machine_name(cx) {
+            Some(name) => there(&name),
+            None => here.to_string(),
+        }
+    }
+
     /// What an account's sign-in box (and a sign-in that failed) says while its helper is
     /// missing: it names the setup row, never a Settings page, and follows that row's state.
     pub(crate) fn helper_missing_sentence(&self, provider: &str, cx: &gpui::App) -> Option<String> {

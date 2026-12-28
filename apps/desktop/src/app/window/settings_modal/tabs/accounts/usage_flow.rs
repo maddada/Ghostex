@@ -366,12 +366,22 @@ impl AccountsTab {
             let (title, detail) = if provider == "antigravity" {
                 (
                     "Reading Antigravity usage…".to_string(),
-                    "Ghostex is asking the Antigravity CLI on this computer.".to_string(),
+                    self.here_or_there(
+                        "Ghostex is asking the Antigravity CLI on this computer.",
+                        |name| format!("Ghostex is asking the Antigravity CLI on {name}."),
+                        cx,
+                    ),
                 )
             } else if provider == "grok" {
                 (
                     "Reading Grok Build usage…".to_string(),
-                    "Ghostex is reading the plan usage of Grok Build on this computer.".to_string(),
+                    self.here_or_there(
+                        "Ghostex is reading the plan usage of Grok Build on this computer.",
+                        |name| {
+                            format!("Ghostex is reading the plan usage of Grok Build on {name}.")
+                        },
+                        cx,
+                    ),
                 )
             } else if starting || status == "starting" {
                 (
@@ -774,17 +784,17 @@ impl AccountsTab {
             let (again_provider, again_id) = (provider.clone(), id.clone());
             let (card_text, button) = if antigravity {
                 (
-                    "The Antigravity CLI on this computer is signed out, so Ghostex can't read its usage.",
+                    self.here_or_there("The Antigravity CLI on this computer is signed out, so Ghostex can't read its usage.", |name| format!("The Antigravity CLI on {name} is signed out, so Ghostex can't read its usage."), cx),
                     "Sign in",
                 )
             } else if provider == "grok" {
                 (
-                    "Grok Build on this computer is signed out or its sign-in expired, so Ghostex can't read its usage.",
+                    self.here_or_there("Grok Build on this computer is signed out or its sign-in expired, so Ghostex can't read its usage.", |name| format!("Grok Build on {name} is signed out or its sign-in expired, so Ghostex can't read its usage."), cx),
                     "Sign in",
                 )
             } else {
                 (
-                    "Its sign-in stopped working, so Ghostex can't read its usage.",
+                    "Its sign-in stopped working, so Ghostex can't read its usage.".to_string(),
                     "Sign in again",
                 )
             };
