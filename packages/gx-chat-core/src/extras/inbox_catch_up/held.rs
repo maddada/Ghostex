@@ -2,7 +2,7 @@
 //! Snooze or Dismiss waits before it goes out, and Undo drops it.
 //!
 //! CDXC:Coordinators 2026-12-28 DECISION:
-//! User: "When I answer something from the catch-up in a thread, it's not giving me the ability to undo. When I send to an agent, I need this ... If I have 5 seconds' undo, I should see a toast for 5 seconds so I can undo what I just did on a live page or on something like this. Undo is very important to me." Every answer given there waits as long as Unsend is set to (Settings > Chat, one number for the computer and the phone) and has an Undo for exactly that long; with Unsend off it goes out at once. Each one has its own time: the next answer, or closing Catch up, no longer sends the one before it early, and Undo takes back the newest that still waits. A refused one comes back. Supersedes the fixed 5 seconds of 2026-12-23. An agent's question answered in the open chat still never waits (composer/unsend.rs).
+//! User: "When I answer something from the catch-up in a thread, it's not giving me the ability to undo. When I send to an agent, I need this ... If I have 5 seconds' undo, I should see a toast for 5 seconds so I can undo what I just did on a live page or on something like this. Undo is very important to me." Every answer given there waits as long as Unsend is set to (Settings > Chat, one number for the computer and the phone) and has an Undo for exactly that long; with Unsend off that is 5 seconds (`composer::unsend::answer_wait_from_settings`). Each one has its own time: the next answer, or closing Catch up, no longer sends the one before it early, and Undo takes back the newest that still waits. A refused one comes back. Supersedes the fixed 5 seconds of 2026-12-23. An agent's question answered in the open chat still never waits (composer/unsend.rs).
 //!
 //! CDXC:Coordinators 2026-12-23 WHY:
 //! A wait kept only here would lose the answer when the app closes inside it, so gxserver holds a
@@ -31,7 +31,7 @@ use super::super::coordinator_board;
 use super::steps::{self, Step};
 use super::Took;
 
-/// How long what tells no agent (Snooze, Dismiss) can at least be undone, with Unsend off too.
+/// How long what tells no agent (Snooze, Dismiss) can at least be undone, also with Unsend set to less.
 const QUIET_MS: i64 = 5_000;
 /// How much longer gxserver keeps its copy, for a slow link.
 const COPY_GRACE_MS: i64 = 4_000;
@@ -215,7 +215,7 @@ fn typed(action: &UserAction) -> Option<&str> {
 }
 
 /// Puts an answer behind its Undo and moves the run on. `None` when there is nothing to hold (it
-/// opens something, or was refused at once, or Unsend is off outside a run): the caller runs it as
+/// opens something, was refused at once, or the host shows no Undo outside a run): the caller runs it as
 /// usual.
 pub(crate) fn hold(
     state: &mut ChatState,
