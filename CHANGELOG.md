@@ -23,6 +23,7 @@
 - **Keys work in a Live page on Windows as soon as it opens.** Esc and Page Down did nothing until you clicked in the page, and Catch up's own keys stopped when it showed one.
 - **Undo on every answer you send.** An answer, a reply or an approval from the Inbox, Catch up or a Live page now waits as long as Unsend in Settings > Chat before your agent gets it. Undo brings back the card with your words and picks. On the phone too.
 - **Ghostex asks once if you want to keep Unsend.** After you send a message, a small card at the bottom of the sidebar asks whether to keep it on or turn it off. One answer counts on all your computers. New users start with Unsend off: turn it on in Settings > Chat, and messages wait 5 seconds. Answers from the Inbox, Catch up and Live pages can be undone for 5 seconds even with Unsend off.
+- **Installing Ghostex on Windows no longer resets your other computers.** A new Windows app that used a WSL where Ghostex was already set up sent its fresh settings to all your computers. Now your settings stay as they are, and the new app gets them too.
 - **Catch up has no empty strip over its buttons any more.** The card fills it, and Undo stands at the bottom of the list on the left.
 - **Gx Air opens the chat you were in.** Coming from Ghostex Flow, it opened the chat Classic had last.
 - **A new chat tells you when its agent is slow to start.** After 15 seconds you can press Retry, and Ghostex stops waiting for Claude after 2 minutes. If an agent doesn't start, Try again or Use another agent sends the message you already wrote.
