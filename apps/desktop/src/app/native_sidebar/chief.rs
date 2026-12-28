@@ -403,10 +403,10 @@ impl GhostexGpuiApp {
                     "{}: ask anything",
                     super::chief_row_view::HOME_LABEL
                 ))
-                .h(px(34.0 * scale))
+                .h(px(30.0 * scale))
                 .mx(px(3.0 * scale))
-                .pl(px(8.0 * scale))
-                .pr(px(8.0 * scale))
+                .pl(px(4.0 * scale))
+                .pr(px(6.0 * scale))
                 .gap(px(10.0 * scale))
                 .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
                 .cursor_pointer()
