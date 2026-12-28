@@ -1691,3 +1691,131 @@ async fn real_changes_emit_immediately_on_sessions_list_stream() {
         "entire sessionsList stream lifecycle must make 0 loopback HTTP requests"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stream_handles_hud_error_cursor_config_and_bounded_external_reanchor() {
+    use crate::server::sessions_list_stream::{
+        build_summary_for_test, expire_slot_origin_for_test, shared_summary_for_test,
+        stream_stamp_matches_for_test, SummaryShape,
+    };
+
+    let _guard = super::presentation_overlay_test_lock().lock().await;
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = test_app_state(get_gxserver_paths(Some(temp.path().to_path_buf())));
+    std::fs::create_dir_all(&state.paths.app_config_dir).expect("mkdir config");
+    std::fs::write(
+        crate::shared_settings_file::shared_settings_path(&state.paths),
+        json!({ "actionsHidden": false }).to_string(),
+    )
+    .expect("write settings");
+    let (_project_ids, active_sessions) = seed_realistic_64_chat_fixture(&state, temp.path());
+    let db_path = open_gxserver_database(&state.paths)
+        .expect("db")
+        .path()
+        .expect("db path")
+        .to_string();
+    let shape = SummaryShape {
+        icon_refs: true,
+        chosen_icon_refs: true,
+        recent_preview: false,
+        flow_lanes: false,
+    };
+
+    // 1. Cursor `cli-config.json` edits invalidate `StreamStamp` immediately.
+    let cursor_dir = temp.path().join("cursor-cfg");
+    std::fs::create_dir_all(&cursor_dir).expect("mkdir cursor");
+    let cursor_dir_str = cursor_dir.to_string_lossy().to_string();
+    let _cursor_env = EnvRestore::set(&[("CURSOR_CONFIG_DIR", Some(&cursor_dir_str))]);
+    let (_, before_cursor_stamp) = stream_stamp_matches_for_test(&state, &db_path, shape, "");
+    std::fs::write(
+        cursor_dir.join("cli-config.json"),
+        json!({ "model": { "modelId": "gpt-5.4" } }).to_string(),
+    )
+    .expect("write cursor config");
+    let (same_after_cursor, _) =
+        stream_stamp_matches_for_test(&state, &db_path, shape, &before_cursor_stamp);
+    assert!(
+        !same_after_cursor,
+        "editing Cursor cli-config.json must invalidate StreamStamp immediately"
+    );
+
+    // 2. Bounded external-write re-anchor: after an unrelated pooled write advances
+    // `any_pooled_write_gen`, a subsequent unhooked external SQLite write is still picked up once
+    // `MAX_IDLE_REUSE_MS` elapses (and the 5s presentation snapshot cache TTL expires).
+    let initial = shared_summary_for_test(&state, shape)
+        .await
+        .expect("initial shared summary");
+    let (pid, sid) = active_sessions[0].clone();
+    let initial_queued = initial["sessions"]
+        .as_array()
+        .expect("sessions")
+        .iter()
+        .find(|row| row["projectId"] == pid && row["sessionId"] == sid)
+        .and_then(|row| row.get("queuedPromptCount"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    assert_eq!(initial_queued, 0);
+
+    // Unrelated pooled write moves `any_pooled_write_gen` without moving `StreamStamp`.
+    {
+        let db = open_gxserver_database(&state.paths).expect("db");
+        db.execute(
+            "INSERT INTO session_chat_resources \
+             (projectId, sessionId, entriesJson, pagesJson, entryCount, updatedAt) \
+             VALUES (?1, ?2, '[]', '[]', 1, '2026-12-28T00:00:00.000Z') \
+             ON CONFLICT(projectId, sessionId) DO UPDATE SET entryCount = excluded.entryCount",
+            params![pid, sid],
+        )
+        .expect("unrelated pooled write");
+    }
+    // Unhooked external SQLite connection commits a queued prompt.
+    {
+        let external = rusqlite::Connection::open(&state.paths.state_db_file).expect("unpooled");
+        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        external
+            .execute(
+                "INSERT INTO session_chat_queued_prompts \
+                 (promptId, projectId, sessionId, position, text, state, createdAt, updatedAt) \
+                 VALUES ('qp-after-pooled', ?1, ?2, 1, 'external after pooled', 'queued', ?3, ?3)",
+                params![pid, sid, now],
+            )
+            .expect("external queued prompt");
+    }
+    // Wait past the 5s `CachedPresentationSnapshot` TTL and expire the slot's idle reuse bound.
+    tokio::time::sleep(Duration::from_millis(5_200)).await;
+    expire_slot_origin_for_test(&state, shape).await;
+    let refreshed = shared_summary_for_test(&state, shape)
+        .await
+        .expect("re-anchored summary");
+    let refreshed_queued = refreshed["sessions"]
+        .as_array()
+        .expect("sessions")
+        .iter()
+        .find(|row| row["projectId"] == pid && row["sessionId"] == sid)
+        .and_then(|row| row.get("queuedPromptCount"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    assert_eq!(
+        refreshed_queued, 1,
+        "external write after unrelated pooled write must be observed on bounded re-anchor"
+    );
+
+    // 3. Global Actions read failure must omit optional HUD fields rather than dropping inventory.
+    {
+        let db = open_gxserver_database(&state.paths).expect("db");
+        db.execute("DROP TABLE global_sidebar_commands", [])
+            .expect("drop global_sidebar_commands");
+    }
+    let resilient = build_summary_for_test(state.clone(), shape)
+        .await
+        .expect("session list must still build when global_sidebar_commands read fails");
+    assert_eq!(
+        resilient["sessions"].as_array().map(Vec::len),
+        Some(64),
+        "all 64 sessions must still be delivered when Global Actions read fails"
+    );
+    assert!(
+        resilient.get("globalQuickActions").is_none(),
+        "optional HUD fields should be omitted on Global Actions error"
+    );
+}

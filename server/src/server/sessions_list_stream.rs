@@ -37,6 +37,11 @@ use crate::storage::open_gxserver_database;
 
 const CHECK_MS: u64 = 1_000;
 const REBUILD_MS: u64 = 5_000;
+/// Upper bound on renewing an idle cached summary via `check_repairs_only` without performing an
+/// in-process rebuild. Keeps unrelated WAL writes and idle sockets at ~0 CPU while guaranteeing
+/// that an out-of-process/unhooked SQLite write after unrelated pooled activity (or an external
+/// CLI config change such as Hermes/OpenCode) cannot stay stale indefinitely.
+const MAX_IDLE_REUSE_MS: u64 = 30_000;
 const MIN_PUSH_GAP_MS: u64 = 2_000;
 const ALIVE_MS: u64 = 20_000;
 
@@ -193,6 +198,7 @@ struct StreamStamp {
     presentation_revision_gen: u64,
     overlays: PresentationSnapshotOverlays,
     model_pins_gen: u64,
+    cursor_config_stamp: Option<FileMetaStamp>,
     workspaces_enabled: bool,
     settings_stamp: SettingsFileStamp,
     flow_client_storage_stamp: Option<DbFileStamp>,
@@ -217,6 +223,7 @@ struct BuiltSummary {
     any_pooled_write_gen: u64,
     db_stamp: DbFileStamp,
     has_clock_dependent_rows: bool,
+    origin_at: u64,
     at: u64,
     summary: Summary,
 }
@@ -237,6 +244,10 @@ impl BuiltSummary {
             return Err(());
         }
         Ok(true)
+    }
+
+    fn within_idle_reuse_bound(&self, now: u64) -> bool {
+        now.saturating_sub(self.origin_at) < MAX_IDLE_REUSE_MS
     }
 }
 
@@ -278,6 +289,8 @@ fn capture_stamp(state: &AppState, db_path: &str, shape: SummaryShape) -> Captur
         cmd_active_before.max(track.global_sidebar_commands_active_writers());
     let overlays = PresentationSnapshotOverlays::read();
     let model_pins_gen = crate::agent_model_pins::defaults_generation();
+    let cursor_config_stamp =
+        FileMetaStamp::read(&crate::agent_model_pins::cursor_cli_config_path());
     let workspaces_enabled = crate::workspaces::workspaces_feature_enabled();
     let settings_stamp = SettingsFileStamp::read(&state.paths);
     let flow_client_storage_stamp = shape.flow_lanes.then(|| {
@@ -296,6 +309,7 @@ fn capture_stamp(state: &AppState, db_path: &str, shape: SummaryShape) -> Captur
             presentation_revision_gen,
             overlays,
             model_pins_gen,
+            cursor_config_stamp,
             workspaces_enabled,
             settings_stamp,
             flow_client_storage_stamp,
@@ -337,12 +351,21 @@ async fn check_repairs_only(state: Arc<AppState>) -> bool {
     .unwrap_or(true)
 }
 
+struct SharedSummaryHit {
+    summary: Summary,
+    origin_at: u64,
+    at: u64,
+    stamp: StreamStamp,
+    any_pooled_write_gen: u64,
+    db_stamp: DbFileStamp,
+}
+
 async fn shared_summary(
     state: &Arc<AppState>,
     db_path: &str,
     captured: &CapturedStamp,
     shape: SummaryShape,
-) -> Option<(Summary, u64, StreamStamp, u64, DbFileStamp)> {
+) -> Option<SharedSummaryHit> {
     // Each wire shape has its own build slot on `AppState`. Patches, sequence numbers and
     // request acknowledgements remain per socket.
     let slot = &state.sessions_list_cache.slots[shape.slot_index()];
@@ -351,33 +374,39 @@ async fn shared_summary(
     let mut external_evicted = false;
     if let Some(old) = held.as_mut() {
         match old.check_fresh(captured) {
-            Ok(true) if now.saturating_sub(old.at) < REBUILD_MS => {
-                return Some((
-                    old.summary.clone(),
-                    old.at,
-                    old.stamp.clone(),
-                    old.any_pooled_write_gen,
-                    old.db_stamp.clone(),
-                ));
+            Ok(true)
+                if now.saturating_sub(old.at) < REBUILD_MS && old.within_idle_reuse_bound(now) =>
+            {
+                return Some(SharedSummaryHit {
+                    summary: old.summary.clone(),
+                    origin_at: old.origin_at,
+                    at: old.at,
+                    stamp: old.stamp.clone(),
+                    any_pooled_write_gen: old.any_pooled_write_gen,
+                    db_stamp: old.db_stamp.clone(),
+                });
             }
-            Ok(true) if !old.has_clock_dependent_rows => {
+            Ok(true) if !old.has_clock_dependent_rows && old.within_idle_reuse_bound(now) => {
                 // `REBUILD_MS` elapsed with zero presentation/overlay/settings changes and no
-                // clock-dependent rows. Run only the lightweight 5 s repair gate check; if
-                // zmx/sidecars reported no changes and the stamp still matches, reuse the
-                // existing summary without rebuilding the full snapshot or JSON tree.
+                // clock-dependent rows (within `MAX_IDLE_REUSE_MS`). Run only the lightweight 5 s
+                // repair gate check; if zmx/sidecars reported no changes and the stamp still
+                // matches, reuse the existing summary without rebuilding the full snapshot or JSON
+                // tree. Once `MAX_IDLE_REUSE_MS` passes, fall through to one bounded rebuild to
+                // re-anchor external/unpooled SQLite writes and external CLI config files.
                 let repair_changed = check_repairs_only(state.clone()).await;
                 if !repair_changed {
                     let after_repair = capture_stamp(state, db_path, shape);
                     if old.check_fresh(&after_repair) == Ok(true) {
                         let refreshed_at = now_ms();
                         old.at = refreshed_at;
-                        return Some((
-                            old.summary.clone(),
-                            refreshed_at,
-                            old.stamp.clone(),
-                            old.any_pooled_write_gen,
-                            old.db_stamp.clone(),
-                        ));
+                        return Some(SharedSummaryHit {
+                            summary: old.summary.clone(),
+                            origin_at: old.origin_at,
+                            at: refreshed_at,
+                            stamp: old.stamp.clone(),
+                            any_pooled_write_gen: old.any_pooled_write_gen,
+                            db_stamp: old.db_stamp.clone(),
+                        });
                     }
                 }
             }
@@ -406,19 +435,21 @@ async fn shared_summary(
             any_pooled_write_gen: pre.any_pooled_write_gen,
             db_stamp: pre_db_stamp.clone(),
             has_clock_dependent_rows: built.has_clock_dependent_rows,
+            origin_at: completed_at,
             at: completed_at,
             summary: summary.clone(),
         });
     } else {
         *held = None;
     }
-    Some((
+    Some(SharedSummaryHit {
         summary,
-        completed_at,
-        pre.stamp,
-        pre.any_pooled_write_gen,
-        pre_db_stamp,
-    ))
+        origin_at: completed_at,
+        at: completed_at,
+        stamp: pre.stamp,
+        any_pooled_write_gen: pre.any_pooled_write_gen,
+        db_stamp: pre_db_stamp,
+    })
 }
 
 struct InProcessSummaryBuild {
@@ -657,21 +688,30 @@ fn build_in_process_blocking(
                 projects,
                 Some(&settings),
             );
-            if actions_on {
-                if let Some(hud_obj) = hud.as_object_mut() {
-                    hud_obj.insert(
-                        "commandsByProject".to_string(),
-                        crate::sidebar_hud::read_sidebar_hud_commands_by_project(projects),
-                    );
-                    hud_obj.insert(
-                        "globalCommands".to_string(),
-                        crate::sidebar_hud::read_sidebar_hud_global_commands(
-                            &repository.list_global_sidebar_commands()?,
-                        ),
-                    );
+            let mobile_hud = if actions_on {
+                // Match legacy `fetch_mobile_sidebar_hud(...).ok()` resilience: if reading Global
+                // Actions fails, omit the optional HUD fields instead of failing the session list.
+                match repository.list_global_sidebar_commands() {
+                    Ok(global_commands) => {
+                        if let Some(hud_obj) = hud.as_object_mut() {
+                            hud_obj.insert(
+                                "commandsByProject".to_string(),
+                                crate::sidebar_hud::read_sidebar_hud_commands_by_project(projects),
+                            );
+                            hud_obj.insert(
+                                "globalCommands".to_string(),
+                                crate::sidebar_hud::read_sidebar_hud_global_commands(
+                                    &global_commands,
+                                ),
+                            );
+                        }
+                        Some(compact_mobile_sidebar_hud(&hud, true))
+                    }
+                    Err(_) => None,
                 }
-            }
-            let mobile_hud = compact_mobile_sidebar_hud(&hud, actions_on);
+            } else {
+                Some(compact_mobile_sidebar_hud(&hud, false))
+            };
             Ok((result, mobile_hud))
         })
         .ok()?;
@@ -679,7 +719,7 @@ fn build_in_process_blocking(
     let mut merged = assemble_mobile_summary_map(
         &result,
         &settings,
-        Some(&mobile_hud),
+        mobile_hud.as_ref(),
         actions_on,
         shape.recent_preview,
     );
@@ -727,6 +767,39 @@ pub(crate) async fn build_summary_for_test(
     shape: SummaryShape,
 ) -> Option<Map<String, Value>> {
     build_in_process(state, shape).await.map(|b| b.summary)
+}
+
+#[cfg(test)]
+pub(crate) async fn shared_summary_for_test(
+    state: &Arc<AppState>,
+    shape: SummaryShape,
+) -> Option<Map<String, Value>> {
+    let db_path = resolve_db_path(state).await;
+    let captured = capture_stamp(state, &db_path, shape);
+    shared_summary(state, &db_path, &captured, shape)
+        .await
+        .map(|hit| (*hit.summary).clone())
+}
+
+#[cfg(test)]
+pub(crate) async fn expire_slot_origin_for_test(state: &Arc<AppState>, shape: SummaryShape) {
+    let slot = &state.sessions_list_cache.slots[shape.slot_index()];
+    let mut held = slot.lock().await;
+    if let Some(entry) = held.as_mut() {
+        entry.origin_at = entry.origin_at.saturating_sub(MAX_IDLE_REUSE_MS + 1);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn stream_stamp_matches_for_test(
+    state: &AppState,
+    db_path: &str,
+    shape: SummaryShape,
+    other: &str,
+) -> (bool, String) {
+    let stamp = capture_stamp(state, db_path, shape).stamp;
+    let rendered = format!("{stamp:?}");
+    (rendered == other, rendered)
 }
 
 /// CDXC:StateSync 2026-11-12 WHY:
@@ -777,6 +850,7 @@ async fn run(
     let mut built_stamp: Option<StreamStamp> = None;
     let mut built_any_pooled_write_gen: u64 = 0;
     let mut built_db_stamp: Option<DbFileStamp> = None;
+    let mut built_origin_at = 0u64;
     let mut built_at = 0u64;
     let mut built_boxes_gen: Option<u64> = None;
     let mut boxes_checked_at = 0u64;
@@ -841,7 +915,10 @@ async fn run(
             || !captured.stamp.is_cacheable()
             || external_db_changed
             || pending_external_rebuild;
-        let due = sent.is_none() || stamp_changed || now.saturating_sub(built_at) >= REBUILD_MS;
+        let due = sent.is_none()
+            || stamp_changed
+            || now.saturating_sub(built_at) >= REBUILD_MS
+            || now.saturating_sub(built_origin_at) >= MAX_IDLE_REUSE_MS;
 
         let boxes_gen = state.event_hub.cloud_boxes_change_count();
         let boxes_due = sent_boxes.is_none()
@@ -878,12 +955,14 @@ async fn run(
             }
             sent_boxes = Some(boxes);
         }
-        if let Some((next, at, next_stamp, next_any_gen, next_db_stamp)) = built {
+        if let Some(hit) = built {
             pending_external_rebuild = false;
-            built_stamp = Some(next_stamp);
-            built_any_pooled_write_gen = next_any_gen;
-            built_db_stamp = Some(next_db_stamp);
-            built_at = at;
+            built_stamp = Some(hit.stamp);
+            built_any_pooled_write_gen = hit.any_pooled_write_gen;
+            built_db_stamp = Some(hit.db_stamp);
+            built_origin_at = hit.origin_at;
+            built_at = hit.at;
+            let next = hit.summary;
             frame = match &sent {
                 None => Some(summary_frame(seq + 1, &next)),
                 Some(previous) if Arc::ptr_eq(previous, &next) => None,
