@@ -20,9 +20,10 @@ use serde_json::{json, Map, Value};
 
 use super::held::{self, Held};
 use super::night_cover;
+use super::usage;
 use crate::accounts::{
     claude_resets, default_login, endpoint, helpers, model::*, queued_switch, restore, runtime,
-    store, usage_screen,
+    store,
 };
 use crate::cloud_boxes::long_token as tokens;
 use crate::domain::{DomainRepository, DomainStateError};
@@ -31,8 +32,6 @@ use crate::server::AppState;
 
 pub(crate) const ENDPOINT: &str = "/api/accountTokenRemote";
 
-/// Claude Swap goes by a reading this long, so chats still see limits when one is late.
-const USAGE_HOLD: Duration = Duration::from_secs(15 * 60);
 const SWAP_TIMEOUT: Duration = Duration::from_secs(40);
 
 /// One change of a login here at a time.
@@ -66,7 +65,7 @@ pub(crate) fn handle(
             Ok("notHeld") if kept => Ok("dropped"),
             answer => answer,
         },
-        "usage" => usage(state, server_id, params),
+        "usage" => usage::take(state, server_id, params),
         _ => Err(DomainStateError::bad_request(
             "This Ghostex doesn't know that request.",
         )),
@@ -74,7 +73,7 @@ pub(crate) fn handle(
     Ok(json!({ "state": answer }))
 }
 
-fn text<'a>(params: &'a Map<String, Value>, key: &str) -> &'a str {
+pub(super) fn text<'a>(params: &'a Map<String, Value>, key: &str) -> &'a str {
     params
         .get(key)
         .and_then(Value::as_str)
@@ -176,7 +175,7 @@ pub(super) fn login(home: &Path, row: &SwapRow) -> Result<Login, DomainStateErro
 }
 
 /// Reading and changing logins is off while the user chose Don't allow in Settings › Accounts.
-fn swap_allowed(home: &Path) -> Result<std::path::PathBuf, DomainStateError> {
+pub(super) fn swap_allowed(home: &Path) -> Result<std::path::PathBuf, DomainStateError> {
     if !crate::agent_data_access::sign_ins_allowed() {
         return Err(DomainStateError::bad_request(
             "Ghostex isn't allowed to read agent sign-ins there. Allow it in Settings › Accounts on that computer.",
@@ -420,7 +419,7 @@ pub(super) fn envelope(
 }
 
 /// The account's token from `server_id`, and the slot that should hold it.
-fn held_slot(
+pub(super) fn held_slot(
     state: &AppState,
     server_id: &str,
     account_id: &str,
@@ -535,55 +534,6 @@ fn sign_out(
     state.accounts.invalidate();
     endpoint::meters_changed(state);
     Ok(())
-}
-
-fn usage(
-    state: &AppState,
-    server_id: &str,
-    params: &Map<String, Value>,
-) -> Result<&'static str, DomainStateError> {
-    let home = &state.paths.home_dir;
-    let id = text(params, "accountId");
-    let Some((held, row)) = held_slot(state, server_id, id) else {
-        return Ok("notHeld");
-    };
-    swap_allowed(home)?;
-    let db = crate::storage::open_gxserver_database(&state.paths).map_err(store::error)?;
-    // The user removed the account from Ghostex here, so no chat runs on it.
-    if !store::read(&db)?
-        .accounts
-        .iter()
-        .any(|saved| saved.id == id)
-    {
-        return Ok("notHeld");
-    }
-    let Some(row) = row else {
-        return Ok("notHeld");
-    };
-    if login(home, &row)? != Login::Token(held.token_sha256) {
-        return Ok("notHeld");
-    }
-    let age = params
-        .get("ageSeconds")
-        .and_then(Value::as_f64)
-        .filter(|age| age.is_finite() && *age >= 0.);
-    let (Some(usage), Some(age)) = (params.get("usage").filter(|v| v.is_object()), age) else {
-        return Err(DomainStateError::bad_request(
-            "The usage reading arrived incomplete.",
-        ));
-    };
-    usage_screen::import(
-        home,
-        &json!({ "email": row.email, "organizationUuid": row.organization }),
-        usage.clone(),
-        age,
-        Some(USAGE_HOLD),
-    )
-    .map_err(DomainStateError::bad_request)?;
-    // The next reader of the accounts shows it.
-    state.accounts.invalidate();
-    endpoint::meters_changed(state);
-    Ok("taken")
 }
 
 pub(super) struct Said {

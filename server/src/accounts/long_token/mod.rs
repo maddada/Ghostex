@@ -17,8 +17,9 @@
 //!
 //! - `wizard.rs`: Settings' steps that do all accounts and computers at once.
 //! - `send.rs`: the computer that made it. Tells the ticked and unticked computers, again until
-//!   each has answered, and hands them the account's usage readings.
+//!   each has answered.
 //! - `receive.rs`: `/api/accountTokenRemote`, the computer that uses it.
+//! - `usage.rs`: the readings one computer hands to another.
 //! - `about.rs`: what that computer says about them later.
 //! - `held.rs`: the tokens it uses as an account's only login.
 //! - `night_cover.rs`: the token takes over when a normal sign-in ends, on every computer.
@@ -31,6 +32,7 @@ pub(crate) mod held;
 pub(crate) mod night_cover;
 mod receive;
 mod send;
+mod usage;
 mod wizard;
 
 use std::collections::BTreeMap;

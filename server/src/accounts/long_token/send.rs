@@ -1,15 +1,15 @@
 //! The computer that made a token: tells the ticked computers to save it and the unticked ones to
-//! drop it, and hands the usage it reads to the computers whose chats run on it.
+//! drop it.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{mpsc, Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 
 use super::receive::ENDPOINT;
-use crate::accounts::{endpoint::account_id, model::*, store};
+use super::usage;
+use crate::accounts::store;
 use crate::cloud_boxes::long_token::{self as tokens, ComputerState, Errand};
 use crate::connected_computers::ConnectedComputer;
 use crate::constants::{GXSERVER_PROTOCOL_HEADER, GXSERVER_PROTOCOL_VERSION};
@@ -21,7 +21,7 @@ const LOOK_EVERY: Duration = Duration::from_secs(30);
 const ASK_AGAIN_AFTER: Duration = Duration::from_secs(5 * 60);
 /// One that didn't answer, or where a chat still runs on the token.
 const TRY_AGAIN_AFTER: Duration = Duration::from_secs(60);
-/// Claude Swap there goes by a reading for 15 minutes (receive.rs), so one lost push costs nothing.
+/// Claude Swap there goes by a reading for 15 minutes (usage.rs), so one lost push costs nothing.
 const USAGE_EVERY: Duration = Duration::from_secs(4 * 60);
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a tick waits for the computer before it answers "sending".
@@ -29,7 +29,8 @@ const TELL_WAIT: Duration = Duration::from_secs(12);
 
 static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
-type Key = (String, String);
+/// An account's id and a computer's server id.
+pub(super) type Key = (String, String);
 
 /// The computers being told something now, so a tick and the loop never tell one twice at once.
 static TELLING: LazyLock<Mutex<HashSet<Key>>> = LazyLock::new(Default::default);
@@ -61,7 +62,7 @@ pub(super) fn start(state: Arc<AppState>) {
                 tell_waiting(&pass_state);
                 if usage_due {
                     super::about::ask_now(&pass_state);
-                    push_usage(&pass_state, &tokens::computers_on_tokens(&pass_state.paths));
+                    usage::push(&pass_state, &tokens::computers_on_tokens(&pass_state.paths));
                 }
             })
             .await;
@@ -215,7 +216,7 @@ fn tell(state: &AppState, account_id: &str, server_id: &str) {
                     );
                 }
                 if answer == ComputerState::Ready {
-                    push_usage(state, std::slice::from_ref(&key));
+                    usage::push(state, std::slice::from_ref(&key));
                 }
                 noted
             }
@@ -401,65 +402,4 @@ pub(super) fn call(computer: &ConnectedComputer, params: Value) -> Result<Value,
         return Err(away());
     }
     Err(Failed::Refused(format!("{}: {message}", computer.name)))
-}
-
-/// Hands this computer's newest usage reading of each account to the computers on its token: a
-/// token may not read usage itself.
-fn push_usage(state: &AppState, computers: &[Key]) {
-    if computers.is_empty() {
-        return;
-    }
-    let snapshot = state.accounts.refresh(&state.paths.home_dir, false);
-    for (id, server_id) in computers {
-        let Some((usage, age)) = snapshot
-            .accounts
-            .iter()
-            .find(|found| found.provider == Provider::Claude && account_id(found) == *id)
-            .and_then(|found| reading(found, Utc::now()))
-        else {
-            continue;
-        };
-        let Some(computer) = crate::connected_computers::find(server_id)
-            .filter(|computer| reachable(computer).is_ok())
-        else {
-            continue;
-        };
-        let params = json!({ "op": "usage", "accountId": id, "usage": usage, "ageSeconds": age });
-        // A reading that didn't arrive is followed by the next one.
-        if let Ok(answer) = call(&computer, params) {
-            if answer["state"] == "notHeld" {
-                let _ = tokens::note_gone(&state.paths, id, server_id);
-                crate::cloud_boxes::logins_changed(state);
-            }
-        }
-    }
-}
-
-/// The account's live reading in `cswap list`'s shape, and its age in seconds.
-fn reading(account: &DiscoveredAccount, now: DateTime<Utc>) -> Option<(Value, f64)> {
-    if account.status != "ready" || account.usage_error.is_some() || account.usage_stale {
-        return None;
-    }
-    let read_at = DateTime::parse_from_rfc3339(account.usage_updated_at.as_deref()?).ok()?;
-    let age = (now - read_at.with_timezone(&Utc)).num_milliseconds() as f64 / 1000.;
-    let window =
-        |window: &UsageWindow| json!({ "pct": window.used_percent, "resetsAt": window.resets_at });
-    let mut usage = json!({});
-    let mut scoped = Vec::new();
-    for item in &account.usage {
-        match (item.id.as_str(), &item.model) {
-            (id @ ("fiveHour" | "sevenDay"), _) => usage[id] = window(item),
-            (_, Some(model)) => {
-                let mut row = window(item);
-                row["name"] = json!(model);
-                scoped.push(row);
-            }
-            // Extra usage is about paying, not room.
-            _ => {}
-        }
-    }
-    if !scoped.is_empty() {
-        usage["scoped"] = json!(scoped);
-    }
-    (usage["fiveHour"].is_object() || usage["sevenDay"].is_object()).then_some((usage, age.max(0.)))
 }
