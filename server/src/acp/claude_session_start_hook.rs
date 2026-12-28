@@ -69,6 +69,8 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(3);
 /// [`NATIVE_CLAUDE_SESSION_START_COMMAND`]; never takes commands from caller input.
 pub(crate) fn hook_settings_value() -> Option<Value> {
     let exe = env::current_exe().ok()?;
+    // The CLI, not a chat's own small program: an older version, gone back to while the chat runs, has none.
+    let exe = super::small_program::out_of_folder(&exe).map_or(exe, |bin| bin.join("ghostex"));
     let command = hook_command_for_executable(&exe);
     let timeout = if cfg!(windows) { 30 } else { 5 };
     let hook = json!([{
