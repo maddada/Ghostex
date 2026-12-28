@@ -33,7 +33,6 @@ resvg = { workspace = true }
 ghostex-agent-sync = { workspace = true }
 tokio-tungstenite = { workspace = true }
 libc = { workspace = true }
-p256 = { workspace = true }
 rand = { workspace = true }
 ghostex-owner-keys = { workspace = true }
 tungstenite = { workspace = true }
