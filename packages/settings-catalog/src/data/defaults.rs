@@ -820,6 +820,14 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
         "heyGhostexShortcut",
         J::Str(crate::help::HEY_GHOSTEX_SHORTCUT),
     ),
+    (
+        crate::help::HEY_GHOSTEX_PAUSE.0,
+        J::Str(crate::help::HEY_GHOSTEX_PAUSE.1),
+    ),
+    (
+        crate::help::HEY_GHOSTEX_PICKED_WAIT.0,
+        J::Str(crate::help::HEY_GHOSTEX_PICKED_WAIT.1),
+    ),
     // Read aloud's Voice (empty is the system voice) and Speed, on Settings > Chat. Auto-read has no
     // saved value: CDXC:VoiceMode 2026-10-21 DECISION in packages/gx-chat-core/src/read_aloud/events.rs.
     ("readAloudVoice", J::Str("")),
