@@ -201,6 +201,13 @@ impl GpuiSettingsModalWindow {
                 cx,
                 |_, _, _| {},
             ));
+        // A field that closes under the caret (a row's Save, Cancel or Escape) takes the keyboard
+        // with it: the window takes it back, so Escape still closes Settings.
+        shell
+            ._subscriptions
+            .push(cx.on_focus_lost(window, |shell: &mut Self, window, cx| {
+                shell.focus_handle.focus(window, cx);
+            }));
         shell._subscriptions.push(cx.observe_window_bounds(
             window,
             |shell: &mut Self, window, cx| {

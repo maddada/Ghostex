@@ -52,7 +52,7 @@ pub const PAGE_INTROS: &[(&str, &str)] = &[
     ("remoteScreen", "See and control this computer's screen from your other devices."),
     ("remoteAdvanced", "The relay, ports, allowed keys and pairing address."),
     ("sync", "Carry Spaces, settings, skills and agents between your computers."),
-    ("projects", "Per-project worktree command, docs folders and cloud box choices."),
+    ("projects", "How each project is set up, and what they all share."),
     ("about", "Your version, links and privacy."),
     ("extensions", "Turn built-in features and extensions on or off."),
     ("workspaces", "Separate setups for work and personal projects, each with its colour, Claude and Codex accounts and keys."),

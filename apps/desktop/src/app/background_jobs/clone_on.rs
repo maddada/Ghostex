@@ -3,7 +3,7 @@
 //! folder and follows it as a background clone (clone.rs).
 //!
 //! The folder is the one Add Project's clone starts in on that machine: Settings > Projects >
-//! Default projects folder on this computer, else the home folder; the home folder on another
+//! New projects go in on this computer, else the home folder; the home folder on another
 //! machine. The new folder is named after the repository, or `<name>-2` … `<name>-9` when that
 //! name is taken there.
 

@@ -779,8 +779,8 @@ pub(crate) struct SettingsOpenRequest {
     /// `panelsMenus`): the header ⋯ menu's Customize header buttons row.
     pub(crate) initial_extensions_tab: Option<String>,
     pub(crate) initial_view_scope_key: Option<String>,
-    /// The project the Projects page opens on: `initialProjectId`, else the opening window's
-    /// current project (filled in by the host).
+    /// The project the Projects page lists first and links and searches open: `initialProjectId`,
+    /// else the opening window's current project (filled in by the host).
     pub(crate) initial_project_id: Option<String>,
     /// The workspace of the window that opened Settings, `None` for the default workspace (filled in
     /// by the host, never by the open message): Settings > Browser's sign-in rows act on it.

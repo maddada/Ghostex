@@ -1024,35 +1024,29 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **File and link handler status** `handlerStatus` (Settings UI row without a settings key; use `ghostex settings open`): Check system registration for editor defaults, script runner, and ghostex:// links.
 ## Projects (tab `projects`)
 
-### New projects
+### Worktrees, docs and tickets
 
-- **Default projects folder** `defaultProjectsFolder` (text, default (empty)): Folder that holds your projects, like ~/dev. Add Project opens here, and its New project makes new projects here. Left blank, Add Project suggests the folder that holds the selected project (else ~/dev) and saves the folder your first new project is made in.
-### No project
-
-- **No project chats start in** `noProjectChatsFolder` (text, default (empty)): Folder new No project chats start in, so the files they make stay together, like ~/Scratch. Made if it's missing. Leave blank to start them in your home folder. Chats you already started keep their folder.
-### Files
-
-- **Docs folders** `docsFolders` (Settings UI row without a settings key; use `ghostex settings open`): Comma-separated project-relative folders to scan recursively in the Files view.
-- **Additional docs folders** `manageAdditionalDocsFolders` (text, default (empty)): Extra folders (one per line) the Files view lists in every project.
-### Global Defaults
-
-- **Global worktree command** `globalWorktreeCommand` (text, default (empty)): Worktree command every project uses unless it sets its own.
-- **Worktrees folder** `globalWorktreesFolder` (text, default (empty)): Folder new worktrees are made in, in a subfolder per project. Leave blank to make them beside the project.
-- **Global Docs directory** `globalDocsDirectory` (text, default (empty)): Extra folder the Files view shows in every project, alongside that project's own docs.
-### Project settings
-
-- **Worktree command** `worktreeCommand` (Settings UI row without a settings key; use `ghostex settings open`): Runs in the new worktree folder before the project is added (useful for .envs, installing dependencies, etc.).
-- **Ticket key** `ticketKey` (Settings UI row without a settings key; use `ghostex settings open`): Three-letter prefix used for Linear-style ticket numbers on the Project board.
-- **Beads directory** `beadsDirectory` (Settings UI row without a settings key; use `ghostex settings open`): Absolute path the Project board reads its Beads workspace (.beads) from.
-- **Docs directory** `docsDirectory` (Settings UI row without a settings key; use `ghostex settings open`): Extra folder this project's Files view shows, in addition to its own docs.
-### Issues Workflow
-
-- **Project Linear API key** `projectLinearApiKey` (Settings UI row without a settings key; use `ghostex settings open`): A Linear key for this project only, used instead of its workspace's or the shared key. Issues Workflow shows Linear tickets once a key applies to the project.
+- **Run in new worktrees** `worktreeCommand` (Settings UI row without a settings key; use `ghostex settings open`): Runs in the folder of every new worktree of this project before an agent starts in it, for example to install what the project needs or copy its .env file.
+- **Extra docs folder** `docsDirectory` (Settings UI row without a settings key; use `ghostex settings open`): One more folder the Files view shows for this project, beside the project's own docs. It can be anywhere on this computer.
+- **Linear key** `projectLinearApiKey` (Settings UI row without a settings key; use `ghostex settings open`): Lets Ghostex show and update this project's Linear tickets. You make one in Linear, under Settings → Security & access → Personal API keys. A project without its own uses its workspace's key, else the one every project shares.
+- **Ticket key** `ticketKey` (Settings UI row without a settings key; use `ghostex settings open`): The three letters in front of this project's ticket numbers on the board.
+- **Beads folder** `beadsDirectory` (Settings UI row without a settings key; use `ghostex settings open`): Where this project's tickets are kept (its .beads folder). With none, it is the project's own folder.
 ### Cloud box
 
-- **Cloud box provider and size** `projectCloudBoxDefaults` (Settings UI row without a settings key; use `ghostex settings open`): Which provider and machine size a new Cloud Box for this project starts on.
-- **Cloud box snapshots** `projectCloudBoxSnapshots` (Settings UI row without a settings key; use `ghostex settings open`): This project's saved snapshots: what a new Cloud Box starts from. Make one the Default (★), update the Default from a running box, or delete one.
-- **Send to the box** `projectCloudBoxSecrets` (Settings UI row without a settings key; use `ghostex settings open`): Tick the project's .env files and name the variables a Cloud Box gets at start. Their values are read from this computer each time and never saved in a snapshot.
+- **New boxes start on** `projectCloudBoxDefaults` (Settings UI row without a settings key; use `ghostex settings open`): The service and machine size a new cloud box of this project starts with. You connect services in Settings › Cloud Boxes.
+- **Snapshots** `projectCloudBoxSnapshots` (Settings UI row without a settings key; use `ghostex settings open`): A saved box of this project. New boxes start as a copy of the one in use, so nothing has to be installed again.
+- **Files and keys it gets** `projectCloudBoxSecrets` (Settings UI row without a settings key; use `ghostex settings open`): The .env files and keys a cloud box of this project gets each time one starts, with the values on this computer. They are never saved in a snapshot.
+### For every project
+
+- **Run in new worktrees** `globalWorktreeCommand` (text, default (empty)): Runs in the folder of every new worktree before an agent starts in it, for example to install what the project needs. A project with its own command, or its own setup file you trusted, runs that one.
+- **Extra docs folder** `globalDocsDirectory` (text, default (empty)): One more folder the Files view shows in every project, beside the project's own docs. A project with its own folder shows that one.
+- **New worktrees go in** `globalWorktreesFolder` (text, default (empty)): Each project gets its own folder in it, for example to keep worktrees on a second disk. With none, new worktrees are made beside the project. The ones you have stay where they are.
+- **New projects go in** `defaultProjectsFolder` (text, default (empty)): Add Project opens here, and new projects are made here. With none, it suggests the folder your current project is in, and remembers where you make your first new project.
+- **Chats without a project start in** `noProjectChatsFolder` (text, default (empty)): Keeps the files these chats make together. The folder is made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder.
+- **Folders Files looks for docs in** `docsFolders` (Settings UI row without a settings key; use `ghostex settings open`): The Files view always looks in docs, artifacts, ai and tmp, also one folder down, and for Markdown, HTML and Excalidraw files at the top of the project. Add more folders of your projects here, with commas between them.
+### Files
+
+- **Additional docs folders** `manageAdditionalDocsFolders` (text, default (empty)): Extra folders (one per line) the Files view lists in every project.
 ## Devices (tab `remote`)
 
 ### Overview

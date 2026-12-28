@@ -50,6 +50,8 @@ mod settings_mac_permissions;
 #[path = "settings_machines.rs"]
 mod settings_machines;
 mod settings_media_gen;
+#[path = "settings_projects.rs"]
+mod settings_projects;
 mod settings_secrets;
 #[path = "settings_sync.rs"]
 mod settings_sync;
@@ -143,6 +145,7 @@ fn story_settings(state: &str) -> serde_json::Map<String, Value> {
     settings_mac_permissions::story_settings(state, &mut settings);
     settings_updates::story_settings(state, &mut settings);
     settings_cloud_boxes::story_settings(state, &mut settings);
+    settings_projects::story_settings(state, &mut settings);
     if let Ok(Value::Object(extra)) = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS")
         .map_err(|_| ())
         .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|_| ()))
@@ -505,6 +508,10 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     cx.defer(move |cx| reply(result, cx));
                     return;
                 }
+                if let Some(result) = settings_projects::rpc(&host_state, &path, &params) {
+                    cx.defer(move |cx| reply(result, cx));
+                    return;
+                }
                 if let Some(answer) = settings_cloud_boxes::rpc(&host_state, &path, &params) {
                     if let Some(result) = answer {
                         cx.defer(move |cx| reply(result, cx));
@@ -727,6 +734,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             .or_else(|| settings_f1::open_message(&state))
             .or_else(|| settings_sync::open_message(&state))
             .or_else(|| settings_cloud_boxes::open_message(&state))
+            .or_else(|| settings_projects::open_message(&state))
             .or_else(|| settings_secrets::open_message(&state))
             .or_else(|| settings_browser_profiles::open_message(&state))
             .or_else(|| settings_web_runtime::open_message(&state))
@@ -778,6 +786,8 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         settings_cloud_boxes::gxserver_rpc_available(&state)
     } else if settings_media_gen::owns(&state) {
         settings_media_gen::gxserver_rpc_available(&state)
+    } else if settings_projects::owns(&state) {
+        settings_projects::gxserver_rpc_available(&state)
     } else {
         settings_f2::gxserver_rpc_available(&state) || settings_f1::gxserver_rpc_available(&state)
     };

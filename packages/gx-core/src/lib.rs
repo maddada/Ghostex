@@ -354,6 +354,9 @@ pub use crate::sidebar_view::{
     gbots_department_storage_id, gbots_section_storage_id, GbotsDepartmentView, GbotsSectionView,
 };
 pub use crate::sidebar_view::{
+    is_ghostex_own_project, project_sidebar_icon_data_url, project_sidebar_icon_tile,
+};
+pub use crate::sidebar_view::{
     keep_status_entries, with_status_entries, without_status_entries, StatusGroup,
 };
 pub use crate::sidebar_view::{
@@ -361,7 +364,6 @@ pub use crate::sidebar_view::{
     DraftRow, DRAFT_ARRIVAL_WINDOW_MS, DRAFT_CLOCK_SLACK_MS, DRAFT_FOCUS_WAIT_MS,
 };
 pub use crate::sidebar_view::{own_row_count, own_rows_by_project, ListedSession};
-pub use crate::sidebar_view::{project_sidebar_icon_data_url, project_sidebar_icon_tile};
 pub use crate::sidebar_view::{tag_choice, tag_choices, TagChoice};
 pub use crate::sidebar_view::{ChiefRowView, HomeHeaderView};
 pub use crate::sidebar_view::{FolderProblemCause, FolderProblemPath, FolderProblemView};

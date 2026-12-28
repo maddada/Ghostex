@@ -253,11 +253,24 @@ Always-on meta-agent (formerly Main Hub / Chief of Staff) pinned at the top of t
 
 ---
 
+## Project settings (Settings > Projects)
+
+How each project is set up, and what they all share.
+
+- **Open / enable**: **Settings > Projects** lists your projects, the one you're working in first, with their worktrees under them. Main Hub and No project are in it only while they have a value of their own. Each row says what the project does its own way ("2 changes") or **Same as every project**. A click opens the project's page. With one project its page opens right away.
+- **Key capabilities**:
+  - **On a project's page**: **Run in new worktrees**, **Extra docs folder**, **Linear key** (and with Beads on, **Ticket key** and **Beads folder**), its cloud box, and what each custom view opens. A row shows the value in use and whose it is: **Only here**, **Shared** or **Its own file** (a setup file of the project such as `.cursor/worktrees.json`, once trusted).
+  - **Change** opens the row: **Save for <project>** keeps it for that project, **Save for every project** shares it. **Put back** returns to the shared value; the page's **⋯** puts all changes back.
+  - **For every project**, closed at the bottom of the list: the shared command and docs folder, and **New worktrees go in**, **New projects go in**, **Chats without a project start in** and **Folders Files looks for docs in**.
+- **CLI & settings**: `ghostex settings get|set <key>`. Settings: `globalWorktreeCommand`, `globalDocsDirectory`, `globalWorktreesFolder`, `defaultProjectsFolder`, `noProjectChatsFolder`, `manageAdditionalDocsFolders`.
+
+---
+
 ## No project (chats without a project)
 
 Sidebar bucket for ad-hoc chats, terminals, and coordinators outside any repository.
 
-- **Open / enable**: In the sidebar while it holds a session. Start one with **No project** above a new chat's box. Change its default folder (blank = `~`) in **Settings > Projects > Global settings > No project chats start in** (`noProjectChatsFolder`).
+- **Open / enable**: In the sidebar while it holds a session. Start one with **No project** above a new chat's box. Change its default folder (blank = `~`) in **Settings > Projects > For every project > Chats without a project start in** (`noProjectChatsFolder`).
 - **Key capabilities**: Runs with home secret-folder protections and no Git/worktrees. Move any chat into a real project with **More > Move to Project** (or the project pill above the chat box) keeping full history and offering **Undo** (old refs keep routing).
 - **CLI & settings**: `ghostex create-agent <agent> --no-project`, `ghostex create-session --no-project`, `ghostex move-session-to-project <sel> --to <project> [--if-idle]`. Setting: `noProjectChatsFolder`.
 - **Gotchas**: Moving a chat does not copy files on disk, stops a working agent unless `--if-idle`, and works only on the same computer (use Move a chat to another computer for cross-machine moves).
@@ -476,7 +489,7 @@ Connects Linux cloud boxes on your own **Instabox**, **Boat**, or **Agent 37** a
   - **Heavy work on a box & AgentBox**: Local agent edits locally and syncs code (excluding gitignored/secret files) to a box for builds/tests/headless checks; auto-sleeps after 5m idle, deletes after 3h, **$20/day** default cap (agents ask you to raise it via `ghostex cloud limit <dollars> --why "<reason>"`; past the cap, or without a known price, a chat's box an agent starts asks too). The question waits as **Blocked** at the top of that chat's Inbox, or its coordinator's, with **For today**, **Keep from now on** and **Deny**, and notifies your phone; one answer on either device lets the work go on. An agent's first box in a project asks the same way (**Approve** or **Deny**, once per project). Only you can answer these, and after a Deny agents can't ask again for an hour. `ghostex cloud sizes` shows hourly prices; `ghostex cloud spend` shows per-box today and 7-day cost. **AgentBox** (`agent-box.sh`, one-click install under **Services**) also runs free local Docker boxes (`ghostex cloud run --on agentbox -- <command>` or `--on agentbox:<server>` over SSH) outside the daily/monthly spend caps (for trusted code only).
   - **Which service to pick**: before anything is connected, **Settings > Cloud Boxes** says who boxes are for and lists every service with its offer and its price an hour. Later, **Services** there shows the ones you have set up first; click **Not connected** below them for the others, and **All Prices** for every size. A service's name opens its website, and the **i** beside it says what is special, what is free to try and which one is cheapest. The **i** beside AgentBox compares the five clouds it adds for chats.
   - **See and stop boxes**: the top of **Settings > Cloud Boxes** shows what today and this month cost against their limits; type in the box beside them to change one. **Your boxes** lists the chat boxes and the ones agents run builds and tests on, the awake ones first, with **Open Chat**, **Stop** and, under **⋯**, **Delete**. When a limit is reached or a service refuses its key, a notice at the top says so and has the button that helps.
-  - **Snapshots, env secrets & cost caps**: **Settings > Projects > Cloud box** writes `.ghostex/cloud-setup.sh` for snapshots and injects `.env` secrets at boot (never saved in snapshots). The monthly limit warns at 80% and blocks new boxes at 100%.
+  - **Snapshots, env secrets & cost caps**: **Settings > Projects**, the project's page > **Cloud box > Set up cloud box** writes `.ghostex/cloud-setup.sh` for snapshots and injects `.env` secrets at boot (never saved in snapshots). The monthly limit warns at 80% and blocks new boxes at 100%.
   - **Phone & agentbox**: View/wake/stop/delete/Pull branch/Open PR from phone (optional **Start boxes from your phone**, `cloudBoxesPhoneStartEnabled`, off by default). **More providers (agentbox)** under **Advanced: your own server and more clouds** at the end of **Settings > Cloud Boxes** supports local Docker, Hetzner, Vercel, Daytona, E2B, DigitalOcean, and custom SSH hosts.
 - **CLI & settings**: `ghostex cloud providers|connect|sizes|list|create|resume|stop|delete|spend|cap|run|look|limit|guide`, `ghostex agentbox status|list|url`, `ghostex create-agent <agent> --project-id <id> --run-on docker`. Settings: `cloudBoxesEnabled`, `cloudBoxesMonthlyCapUsd`, `cloudBoxesIdleStopMinutes`, `cloudBoxesDeleteStoppedAfterDays`, `cloudBoxesPhoneStartEnabled`, `agentboxDefaultLocation`.
 - **Gotchas**:
