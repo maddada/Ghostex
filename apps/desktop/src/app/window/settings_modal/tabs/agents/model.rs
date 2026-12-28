@@ -16,8 +16,8 @@ pub(in super::super) struct AgentButton {
     pub(in super::super) agent_id: String,
     pub(in super::super) name: String,
     pub(in super::super) command: Option<String>,
-    pub(super) icon: Option<String>,
-    pub(super) accept_all_mode: Option<String>,
+    pub(in super::super) icon: Option<String>,
+    pub(in super::super) accept_all_mode: Option<String>,
     /// The agent is on: it shows in the launcher, the New Thread picker and the phone.
     pub(super) enabled: bool,
     /// A built-in agent (no Delete, only off).
@@ -216,7 +216,7 @@ fn accept_all_spec_is_set(agent_id: &str) -> bool {
 }
 
 /// `supportsAgentAcceptAll(agentId, icon)` (`resolveAgentAcceptAllSpec(..) !== undefined`).
-pub(super) fn supports_accept_all(agent_id: &str, icon: Option<&str>) -> bool {
+pub(in super::super) fn supports_accept_all(agent_id: &str, icon: Option<&str>) -> bool {
     if let Some(default_agent) = default_agent_by_id(agent_id)
         && accept_all_spec_is_set(cli_agent_of(&default_agent.agent_id))
     {

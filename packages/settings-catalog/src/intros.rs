@@ -34,7 +34,7 @@ pub const PAGE_INTROS: &[(&str, &str)] = &[
     ("accounts", "Your agent accounts, their usage, and moving on when one hits a limit."),
     ("boosts", "The pills that ask the agent for a Live page, a chart, a browser run and more: edit what each one tells the agent, or make your own."),
     ("coordinators", "Which agents your coordinators give work to, what they do when usage runs low, and the playbook they follow."),
-    ("permissions", "How agents ask before acting, how you approve requests, and the activity log."),
+    ("permissions", "What agents may do without you, what they did, and what always asks you."),
     ("autopilot", "Keeps your sessions going while you're away, within limits you set, and logs what it did."),
     ("collab", "Share a chat through a link that opens in a browser, and what guests may do in it."),
     ("sharing", "Share a Live page or a local port through a link: how links are made, when they end, and the ones open now."),

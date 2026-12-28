@@ -562,49 +562,43 @@ How to use this file:
 - **Coordinators open in Quiet View** `chatQuietViewCoordinators` (boolean, default true): A coordinator's chat shows your messages, its replies, pages and questions, and folds everything between two replies (reports from threads, messages it sent, tool calls) into one line you can click open. A chat's own choice in More actions > View comes first.
 ## Agent Permissions (tab `permissions`)
 
-### Default level
+### How much agents may do
 
 - **Permission level** `agentPermissionLevel` (text, default ask-risky): How every agent on this computer asks before acting. Ask for everything: agents ask before edits, commands and leaving plan mode. Ask for risky things (the default): agents edit, build and test in the project and trust its folders; risky commands still ask. Skip permissions: agents do everything without asking, delete commands are checked by the supervisor model first, and turning it on shows a notice and asks for Touch ID, Windows Hello or your password once. Changing a switch below shows Custom. Pairing, Easy Connect, Collab and private secret cards always ask. Agents can lower the level but never raise it.
-### Delete commands
-
-- **Check delete commands with the supervisor** `agentCheckDeletesWithSupervisor` (boolean, default false): In Native chats on Skip permissions, every command that deletes files or data (rm, git clean, find -delete, dropping a database) goes to Autopilot's supervisor model first, even while Autopilot is off. It runs if the supervisor approves; otherwise it is blocked and the agent is told to try another way. If the supervisor doesn't answer in 10 minutes, the card waits for you. Removing your home, system or project folder is always blocked.
-- **Supervisor model** `permissionsSupervisor` (Settings UI row without a settings key; use `ghostex settings open`): The model that checks delete commands. It is the same supervisor Autopilot uses; change it under Settings > Autopilot > Advanced.
-### Everyday auto-approvals
+### Fine-tune this level
 
 - **Trust project and worktree folders** `trustProjectFoldersAutomatically` (boolean, default false): Mark each project and worktree folder as trusted before its agent starts, so no session stops at a "Do you trust this folder?" question. On with Ask for risky things and Skip permissions.
-- **Switch from plan mode to edit mode** `agentApprovePlanExit` (boolean, default false): Approve an agent's "Ready to code?" request at once in Native chats on Skip permissions, instead of showing the card.
 - **Open preview pages in the Browser** `permissionsOpenPages` (Settings UI row without a settings key; use `ghostex settings open`): Let agents open and switch Browser pages without asking. The same switch as Settings > Browser.
 - **Let read-only helper threads leave plan mode** `autopilotReadOnlyLeavePlan` (Settings UI row without a settings key; use `ghostex settings open`): Off by default. When on, a read-only helper's request to stop planning and start changing files is approved instead of keeping it in plan mode.
-### GBots
-
-- **GBot levels** `permissionsGbotLevels` (Settings UI row without a settings key; use `ghostex settings open`): How much each GBot may do without asking. A new GBot follows this computer's level; give one its own (Ask first, Allow edits, Autopilot or Full permissions), or press Follow this computer to put it back. New chats start at it; an open chat's Mode menu changes that chat. Also in GBot Settings > Profile.
-### Overrides
+- **Check delete commands with the supervisor** `agentCheckDeletesWithSupervisor` (boolean, default false): In Native chats on Skip permissions, every command that deletes files or data (rm, git clean, find -delete, dropping a database) goes to Autopilot's supervisor model first, even while Autopilot is off. It runs if the supervisor approves; otherwise it is blocked and the agent is told to try another way. If the supervisor doesn't answer in 10 minutes, the card waits for you. Removing your home, system or project folder is always blocked.
+- **Supervisor model** `permissionsSupervisor` (Settings UI row without a settings key; use `ghostex settings open`): The model that checks delete commands. It is the same supervisor Autopilot uses; change it under Settings > Autopilot > Advanced.
+- **Switch from plan mode to edit mode** `agentApprovePlanExit` (boolean, default false): Approve an agent's "Ready to code?" request at once in Native chats on Skip permissions, instead of showing the card.
+### Exceptions
 
 - **Project levels** `agentPermissionLevelProjects` (structured value; change it in Settings, not with `ghostex settings set`): Give a project its own level; its worktrees follow it. Projects without one use this computer's level.
+- **GBot levels** `permissionsGbotLevels` (Settings UI row without a settings key; use `ghostex settings open`): How much each GBot may do without asking. A new GBot follows this computer's level; give one its own (Ask first, Allow edits, Autopilot or Full permissions) or pick This computer's level to put it back. New chats start at it; an open chat's Mode menu changes that chat. Also in GBot Settings > Profile.
 - **Agent modes** `permissionsAgentModes` (Settings UI row without a settings key; use `ghostex settings open`): An agent's own permission mode, set in its row under Settings > Agents, wins over the level for that agent.
-### Protected folders and extra guardrails
+### While Autopilot answers for you
 
-- **Folders agents can't read in your home folder** `permissionsHomeFolders` (Settings UI row without a settings key; use `ghostex settings open`): Set under Settings > Agents > Home folder.
-- **Connectors rules** `permissionsConnectors` (Settings UI row without a settings key; use `ghostex settings open`): What agents may do through your connected apps is set under Settings > Connectors.
-- **Hard limits** `autopilotHardLimits` (Settings UI row without a settings key; use `ghostex settings open`): Each off until you turn it on: push a branch, finish a release you asked for, push main, merge pull requests, delete outside the project, change files outside the project, post publicly. They count while Autopilot answers permission cards. Sign-ins, 2FA, identity checks and payments are never done.
+- **Steps you allow** `autopilotHardLimits` (Settings UI row without a settings key; use `ghostex settings open`): Each off until you turn it on: push a branch, finish a release you asked for, push main, merge pull requests, delete outside the project, change files outside the project, post publicly. They count while Autopilot answers permission cards. Sign-ins, 2FA, identity checks and payments are never done.
 - **Allowed folders** `autopilotAllowedFolders` (Settings UI row without a settings key; use `ghostex settings open`): Folders outside the project where Autopilot may still change and delete files, such as the temporary folders a build tool leaves behind. Shown while Delete outside the project or Change files outside the project is off; Edit folders opens the list to add or remove them. Keys, logins and settings files stay protected inside them, and / or your home folder can't be added. Also ghostex autopilot allowed-folders list|add|remove.
 - **GitHub commands** `autopilotGhCommands` (Settings UI row without a settings key; use `ghostex settings open`): What Autopilot does with GitHub CLI (gh) commands that change something on GitHub: Allow all (the default), Check them with the supervisor, or Hold the risky ones. Also ghostex autopilot gh-commands allow-all|supervisor|hold-risky.
-### Changes by agents
+### What agents did
 
 - **Changes by agents** `agentChanges` (Settings UI row without a settings key; use `ghostex settings open`): What agents changed in Ghostex on this computer, newest first: settings, features, extensions, models, projects, Spaces and Control panel switches. Each says which chat did it and when, with Undo. `ghostex changes` reads the same list.
-### Approvals for this computer
+- **Activity log check** `securityLogCheck` (Settings UI row without a settings key; use `ghostex settings open`): Whether the activity log is intact. Each entry is chained to the one before it, so an entry that was changed or removed after it was written shows here.
+- **Activity log** `securityLog` (Settings UI row without a settings key; use `ghostex settings open`): Every sensitive action on this computer, newest first: pairing a phone, Easy Connect changes, sharing a chat in Collab, letting a connected computer's agents in, Autopilot answering an approval, and attempts to change settings only you can change. Each says who asked, when and how it ended. The important ones also show in the notification bell and on your paired phones: anything that opens this computer to other people or devices (turning on Collab, sharing a chat, pairing a phone, turning on or widening Easy Connect, letting a computer in), a new owner or approver key, a protection turned off, anything an agent, a phone, another computer or a Collab guest did, the same request refused three times, and an edited log. `ghostex security log` reads the same list.
+### What always asks you
 
 - **Approve with** `approvalsRequirePresence` (boolean, default false): One click: Approve on a card (a new phone or computer, a guest's message in Collab, an agent turning on Easy Connect) goes through at once. Touch ID or password: your computer asks for Touch ID, Windows Hello or your password first, and your phone for Face ID or your fingerprint. It applies to every device that approves for this computer.
-### What still asks
+- **What always asks you** `stillAsks` (Settings UI row without a settings key; use `ghostex settings open`): What asks for an Approve on this computer: a phone or computer asking to pair, a Collab guest's message in a share set to Ask me, a phone asking to change your computers or a computer's Agent access, and, when an agent asks, turning on Easy Connect, letting a device connect through it, sharing a chat, turning on Send mode, changing which model new threads use, turning a feature or extension on, or waking a sleeping computer. Everything else works without asking, and your own clicks never ask.
+### Set on other pages
 
-- **What still asks** `stillAsks` (Settings UI row without a settings key; use `ghostex settings open`): What asks for an Approve on this computer: a phone or computer asking to pair, a Collab guest's message in a share set to Ask me, a phone asking to change your computers or a computer's Agent access, and, when an agent asks, turning on Easy Connect, letting a device connect through it, sharing a chat, turning on Send mode, changing which model new threads use, turning a feature or extension on, or waking a sleeping computer. Everything else works without asking, and your own clicks never ask.
+- **Folders agents can't read in your home folder** `permissionsHomeFolders` (Settings UI row without a settings key; use `ghostex settings open`): Set under Settings > Agents > Home folder.
+- **Connected apps** `permissionsConnectors` (Settings UI row without a settings key; use `ghostex settings open`): What agents may do through your connected apps is set under Settings > Connectors.
 ### Ghostex in permission prompts
 
 - **Ghostex Server and Ghostex Sessions** `helperNames` (Settings UI row without a settings key; use `ghostex settings open`): The names macOS and Windows show when Ghostex's helpers ask for a permission. Ghostex Server is Ghostex's background service (your projects, phone and other computers). Ghostex Sessions keeps your terminals and agents running, and anything run in a session asks through it. Rows named zmx or gxserver in Privacy & Security are from Ghostex before 10.46 and can be removed. Keep Awake and Remote Login ask for your password in a dialog that names Ghostex. Only on macOS and Windows.
-### Activity log
-
-- **Activity log check** `securityLogCheck` (Settings UI row without a settings key; use `ghostex settings open`): Whether the activity log is intact. Each entry is chained to the one before it, so an entry that was changed or removed after it was written shows here.
-- **Activity log** `securityLog` (Settings UI row without a settings key; use `ghostex settings open`): Every sensitive action on this computer, newest first: pairing a phone, Easy Connect changes, sharing a chat in Collab, letting a connected computer's agents in, Autopilot answering an approval, and attempts to change settings only you can change. Each says who asked, when and how it ended. The important ones also show in the notification bell and on your paired phones: anything that opens this computer to other people or devices (turning on Collab, sharing a chat, pairing a phone, turning on or widening Easy Connect, letting a computer in), a new owner or approver key, a protection turned off, anything an agent, a phone, another computer or a Collab guest did, the same request refused three times, and an edited log. `ghostex security log` reads the same list.
 ## Autopilot (tab `autopilot`)
 
 ### Autopilot

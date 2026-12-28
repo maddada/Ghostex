@@ -375,6 +375,8 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "cef",
         ],
         "agentboxBoxes" => &["your boxes"],
+        // Its row's title until 2026-12-28.
+        "autopilotHardLimits" => &["hard limits", "guardrails"],
         // The log was the security log until 2026-12-08 (CDXC:Security in pages/security.rs).
         "securityLog" | "securityLogCheck" => &["security", "security log", "audit log"],
         // CDXC:HelperNames 2026-11-21: what people see in a macOS or Windows prompt and search for.
