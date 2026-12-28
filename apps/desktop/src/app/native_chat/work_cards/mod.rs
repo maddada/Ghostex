@@ -38,6 +38,7 @@ mod command;
 mod computer_row;
 mod dock;
 mod dock_lists;
+mod fold_all;
 mod header;
 mod look;
 mod recent;

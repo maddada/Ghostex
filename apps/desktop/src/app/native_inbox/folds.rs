@@ -22,6 +22,16 @@ pub(super) const SUGGESTIONS: &str = "suggestions";
 pub(super) const SNOOZED: &str = "snoozed";
 pub(super) const MUTED: &str = "muted";
 
+/// The button's name and picture; a chat's own Inbox has the same button (native_chat/work_cards/fold_all.rs).
+pub(crate) fn fold_all_picture(any_open: bool) -> (&'static str, &'static str) {
+    let (label, icon) = fold_all_look(any_open);
+    let picture = match icon {
+        ghostex_gx_core::COLLAPSE_ALL_ICON => "titlebar/arrows-diagonal-minimize-2.svg",
+        _ => "titlebar/arrows-diagonal.svg",
+    };
+    (label, picture)
+}
+
 /// The folds as the app keeps them while it runs: a page is made anew each time it opens.
 pub(crate) type InboxFolds = Rc<RefCell<Folds>>;
 
@@ -44,8 +54,8 @@ impl Default for Folds {
 pub(super) type FoldMotions = HashMap<String, FoldMotion>;
 
 impl PageRows {
-    /// Every section the list shows, by the name its fold goes by.
-    fn sections(&self) -> Vec<String> {
+    /// Every section the list shows, in its order.
+    pub(super) fn sections_by_name(&self) -> Vec<String> {
         let named = |shows: bool, name: &str| shows.then(|| name.to_string());
         let muted = self.list.muted().next().is_some() || !self.list.muted_spaces.is_empty();
         (named(!self.urgent.is_empty(), URGENT).into_iter())
@@ -78,17 +88,17 @@ impl InboxPage {
         let duration = app.read(cx).native_sidebar_fold_duration();
         let folds = self.folds.borrow();
         let mut motions = std::mem::take(&mut self.fold_motions);
-        self.fold_motions = (rows.sections().into_iter())
+        self.fold_motions = (rows.sections.iter())
             .map(|section| {
-                let folded = folds.folded.contains(&section);
-                let motion = match motions.remove(&section) {
+                let folded = folds.folded.contains(section);
+                let motion = match motions.remove(section) {
                     Some(mut motion) => {
                         motion.fold_to(folded, duration);
                         motion
                     }
                     None => FoldMotion::settled(folded),
                 };
-                (section, motion)
+                (section.clone(), motion)
             })
             .collect();
     }
@@ -125,21 +135,16 @@ impl InboxPage {
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let sections = rows.sections();
+        let sections = &rows.sections;
         if sections.is_empty() {
             return None;
         }
         let any_open = sections.iter().any(|section| !self.is_folded(section));
-        let (label, _) = fold_all_look(any_open);
-        let icon = if any_open {
-            "titlebar/arrows-diagonal-minimize-2.svg"
-        } else {
-            "titlebar/arrows-diagonal.svg"
-        };
+        let (label, icon) = fold_all_picture(any_open);
         let button = icon_button("inbox-fold-all", icon, label, p)
             .opacity(shown)
             .on_click(cx.listener(|this, _, _, cx| {
-                let sections = this.page_rows(cx).sections();
+                let sections = this.page_rows(cx).sections.clone();
                 let folds = &mut *this.folds.borrow_mut();
                 toggle_fold_all(&mut folds.folded, sections, &mut folds.previous);
                 cx.notify();

@@ -25,7 +25,7 @@ mod render;
 mod rows;
 mod run;
 
-pub(crate) use folds::InboxFolds;
+pub(crate) use folds::{InboxFolds, fold_all_picture};
 pub(crate) use menus::on_this_client;
 pub(crate) use page::InFlow;
 pub(crate) use page::InboxPage;

@@ -77,6 +77,8 @@ pub(super) struct PageRows {
     pub(super) finished: usize,
     /// The top bar's ⋯.
     pub(super) all_menu: Vec<Value>,
+    /// Every section the list shows, by the name its fold goes by (folds.rs).
+    pub(super) sections: Vec<String>,
 }
 
 impl PageRows {
@@ -120,7 +122,7 @@ impl PageRows {
                 })
             })
             .collect();
-        Self {
+        let mut rows = Self {
             urgent: run(urgent.clone()),
             projects,
             suggestions: run(list.suggestions().into_iter().map(|(_, row)| row).collect()),
@@ -129,8 +131,11 @@ impl PageRows {
             to_catch_up: list.to_catch_up(),
             finished: list.finished(),
             all_menu: all_menu(&list),
+            sections: Vec::new(),
             list,
-        }
+        };
+        rows.sections = rows.sections_by_name();
+        rows
     }
 }
 
