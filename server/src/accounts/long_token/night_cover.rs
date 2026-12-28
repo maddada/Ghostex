@@ -691,6 +691,10 @@ fn forget_replaced(state: &AppState, db: &Connection, id: &str) {
     match receive::login(home, &row) {
         Ok(Login::SignIn) => {}
         // `cswap switch` put it there again from `~/.claude`.
+        Ok(Login::Token(sha)) if is_covered(id) && sha == sent.token_sha256 => {
+            let _ = note_earlier(db, id, &sha);
+            return;
+        }
         Ok(Login::Token(sha))
             if sent.left
                 && (sha == sent.token_sha256 || (!is_covered(id) && is_earlier(id, &sha))) =>
@@ -739,6 +743,29 @@ pub(super) fn is_earlier(id: &str, sha: &str) -> bool {
         .as_ref()
         .and_then(|saved| saved.earlier.get(id))
         .is_some_and(|earlier| earlier.iter().any(|known| known == sha))
+}
+
+/// The slot holds `sha`, which another computer takes back, but the account runs on this computer's
+/// own token or has its normal sign-in locked away here (`cswap switch` put `sha` there): that one
+/// comes back into the slot, which must not be removed. False when there is none.
+pub(super) fn give_way(
+    state: &AppState,
+    db: &Connection,
+    id: &str,
+    sha: &str,
+) -> Result<bool, DomainStateError> {
+    if is_covered(id) {
+        // `keep` puts the account's own token over an earlier one.
+        note_earlier(db, id, sha)?;
+        wake();
+        return Ok(true);
+    }
+    if kept::until(id).is_none() {
+        return Ok(false);
+    }
+    let is_back = change_over::put_back(state, db, id)?;
+    state.accounts.invalidate();
+    Ok(is_back)
 }
 
 /// Whether none of the account's earlier tokens is anywhere here any more. As for [`clear`].
@@ -1629,6 +1656,10 @@ fn keep(
             else {
                 return Ok(());
             };
+            // It waits then, so Claude isn't asked either.
+            if runs_on_default_login(home, &account) {
+                return Ok(());
+            }
             let works = if token.made_at != cover.token_made_at {
                 is_right(state, db, &account, &token)?.filter(|right| *right)
             } else if cover.failed {
@@ -1641,19 +1672,22 @@ fn keep(
             let Some(works) = works else {
                 return Ok(());
             };
+            note_earlier(db, id, &cover.token_sha256)?;
             if let Some(fingerprint) = put_token(state, db, &account, &token)? {
-                change(db, |saved| {
+                let failed = change(db, |saved| {
                     if works {
                         saved.refused.remove(id);
                     }
-                    if let Some(cover) = saved.covers.get_mut(id) {
+                    saved.covers.get_mut(id).is_some_and(|cover| {
+                        let failed = cover.failed;
                         cover.token_sha256 = fingerprint;
                         cover.token_made_at = token.made_at.clone();
                         cover.token_ends_at = token.ends_at;
                         cover.failed = !works;
-                    }
+                        failed
+                    })
                 })?;
-                if works && cover.failed {
+                if works && failed {
                     login_works(state, db, id)?;
                 }
             }

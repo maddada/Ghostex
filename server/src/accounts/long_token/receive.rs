@@ -691,6 +691,10 @@ fn drop_token(
     // With a cover the slot is this computer's own, and an earlier token there too.
     let is_ours = matches!(&holds, Login::Token(sha) if *sha == held.token_sha256
         || (!night_cover::is_covered(id) && night_cover::is_earlier(id, sha)));
+    if is_ours && night_cover::give_way(state, &db, id, &held.token_sha256)? {
+        // The next try finds it gone from the slot.
+        return Ok("inUse");
+    }
     if !is_ours {
         // The user signed in here since, or put a token of their own there. A chat may still run
         // on the sent one, or the new sign-in is only with a Claude that runs.

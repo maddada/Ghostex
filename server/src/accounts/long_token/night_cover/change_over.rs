@@ -287,7 +287,11 @@ fn stay(state: &AppState, db: &Connection, id: &str) -> Result<(), DomainStateEr
 
 /// Puts the locked away sign-in into the account's slot, unless a newer one is there: true when the
 /// account has a sign-in afterwards. The caller holds [`receive::changing`].
-fn put_back(state: &AppState, db: &Connection, id: &str) -> Result<bool, DomainStateError> {
+pub(super) fn put_back(
+    state: &AppState,
+    db: &Connection,
+    id: &str,
+) -> Result<bool, DomainStateError> {
     let home = &state.paths.home_dir;
     let Some(row) = receive::slot_of(home, id) else {
         return Ok(false);
