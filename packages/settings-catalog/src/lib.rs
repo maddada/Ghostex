@@ -663,22 +663,25 @@ pub fn pin_docs_on_saved_rail_pins(
 pub fn pin_flow_on_saved_rail_pins(
     settings: &mut serde_json::Map<String, serde_json::Value>,
 ) -> bool {
-    pin_first_and_keep(settings, "flow")
+    pin_first_and_keep(settings, "flow", None)
 }
 
-/// Pins All panes first on the rail's saved pins and keeps it in view, once, when Flow's overview
-/// got its button (gx-core `RAIL_ALL_PANES_ITEM`). Returns whether it changed anything. The desktop
+/// Pins All panes on the rail's saved pins, right under Flow where Flow is among them and first
+/// otherwise, and keeps it in view, once, when Flow's overview got its button (gx-core
+/// `RAIL_ALL_PANES_ITEM`). Returns whether it changed anything. The desktop
 /// runs this behind its own marker file (`migrate_sidebar_rail_all_panes_once`), so unpinning or
 /// moving it afterwards sticks.
 pub fn pin_all_panes_on_saved_rail_pins(
     settings: &mut serde_json::Map<String, serde_json::Value>,
 ) -> bool {
-    pin_first_and_keep(settings, "allPanes")
+    pin_first_and_keep(settings, "allPanes", Some("flow"))
 }
 
+/// Pins `item` first, or right under `below` where that is pinned.
 fn pin_first_and_keep(
     settings: &mut serde_json::Map<String, serde_json::Value>,
     item: &str,
+    below: Option<&str>,
 ) -> bool {
     let mut changed = false;
     for key in ["sidebarRailPins", "sidebarRailKept"] {
@@ -686,7 +689,8 @@ fn pin_first_and_keep(
             continue;
         };
         if !keys.iter().any(|saved| saved == item) {
-            keys.insert(0, serde_json::Value::from(item));
+            let above = below.and_then(|below| keys.iter().position(|saved| saved == below));
+            keys.insert(above.map_or(0, |at| at + 1), serde_json::Value::from(item));
             changed = true;
         }
     }
