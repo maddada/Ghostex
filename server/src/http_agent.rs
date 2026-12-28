@@ -86,7 +86,6 @@ pub(crate) fn never_connected(error: &Error) -> bool {
                     | std::io::ErrorKind::AddrNotAvailable
                     | std::io::ErrorKind::NetworkUnreachable
                     | std::io::ErrorKind::HostUnreachable
-                    | std::io::ErrorKind::NetworkDown
             ) || io
                 .to_string()
                 .contains("failed to lookup address information")
@@ -334,7 +333,6 @@ mod tests {
             Error::Io(io::Error::from(io::ErrorKind::ConnectionRefused)),
             Error::Io(io::Error::from(io::ErrorKind::NetworkUnreachable)),
             Error::Io(io::Error::from(io::ErrorKind::HostUnreachable)),
-            Error::Io(io::Error::from(io::ErrorKind::NetworkDown)),
             Error::Io(io::Error::from(io::ErrorKind::AddrNotAvailable)),
             Error::Io(io::Error::other(
                 "failed to lookup address information: Temporary failure in name resolution",
@@ -351,6 +349,7 @@ mod tests {
             Error::Timeout(Timeout::RecvBody),
             Error::Timeout(Timeout::Global),
             Error::BodyStalled,
+            Error::Io(io::Error::from(io::ErrorKind::NetworkDown)),
             Error::Io(io::Error::from(io::ErrorKind::UnexpectedEof)),
             Error::Io(io::Error::from(io::ErrorKind::ConnectionReset)),
             Error::Io(io::Error::from(io::ErrorKind::TimedOut)),

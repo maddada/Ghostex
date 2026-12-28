@@ -57,7 +57,9 @@ pub(crate) fn reason_for_request(error: &ureq::Error) -> DownloadFailureReason {
         ureq::Error::StatusCode(_) => DownloadFailureReason::Server,
         ureq::Error::Tls(_) | ureq::Error::Rustls(_) => DownloadFailureReason::Blocked,
         error if crate::http_agent::never_connected(error) => DownloadFailureReason::Offline,
-        ureq::Error::Io(io) if io.kind() == ErrorKind::UnexpectedEof => {
+        ureq::Error::Io(io)
+            if matches!(io.kind(), ErrorKind::NetworkDown | ErrorKind::UnexpectedEof) =>
+        {
             DownloadFailureReason::Offline
         }
         ureq::Error::Io(io)
