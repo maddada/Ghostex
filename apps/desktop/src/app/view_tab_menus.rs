@@ -273,6 +273,7 @@ impl GhostexGpuiApp {
         menu.separator()
             .menu("Close tab", Box::new(CloseGpuiViewTab { mode_index }))
             .show(position, window, cx);
+        self.outside_notice_meets_menu(Some(position));
     }
 
     /// A view's stored state for one space, with no precedence applied: the space row ticks what the

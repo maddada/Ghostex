@@ -117,7 +117,7 @@ impl GhostexGpuiApp {
             .as_ref()
             .is_some_and(|surface| runtime_can_go_forward || surface.read(cx).can_go_forward());
         let can_reload = active_browser_surface.is_some();
-        let can_open_externally = self.browser_pane_can_open_externally(pane_id);
+        let can_open_externally = self.browser_pane_can_open_externally(pane_id, cx);
         let open_externally_tooltip: gpui::SharedString = if can_open_externally {
             self.view_pop_out_label(TitlebarMode::Browser, false).into()
         } else {
