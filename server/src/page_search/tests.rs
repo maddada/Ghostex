@@ -35,6 +35,8 @@ fn pages_are_found_by_every_part_of_their_title_and_by_sent_cards() {
     write_page(root.path(), 1, json!({ "title": "GitHub login" }), page);
     let sent = json!({ "title": "Colours", "sentCards": { "a": { "answers": { "a (note)": "make it teal" } } } });
     write_page(root.path(), 2, sent, Some("<p>Pick one</p>"));
+    let apart = Some("<p>120 users</p><p>月曜</p>");
+    write_page(root.path(), 3, json!({ "title": "Numbers" }), apart);
     let mut db = None;
     indexer::look(&mut db, &file, root.path()).unwrap();
     let db = db.unwrap();

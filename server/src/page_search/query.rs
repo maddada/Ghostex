@@ -255,6 +255,10 @@ fn matching(
             let title: String = row.get(8)?;
             let heads = Folded::new(row.get_ref(9)?.as_str().unwrap_or_default()).text;
             let answers = Folded::new(row.get_ref(10)?.as_str().unwrap_or_default()).text;
+            let elsewhere = [&title, &heads, &answers];
+            if !holds_split_words(index, page.rowid, wanted, &elsewhere)? {
+                continue;
+            }
             let score: f64 = (wanted.iter().zip(terms))
                 .map(|(seek, term)| {
                     let place = if starts_a_word(&title, &seek.words[0]) {
@@ -283,6 +287,33 @@ fn matching(
         found.push(page);
     }
     Ok(found)
+}
+
+/// Whether the page really holds the words of two scripts ("12月"): the index finds their parts
+/// anywhere on it (`starts_with`).
+fn holds_split_words(
+    index: &Connection,
+    rowid: i64,
+    wanted: &[Sought],
+    elsewhere: &[&String],
+) -> rusqlite::Result<bool> {
+    let missing: Vec<&Sought> = (wanted.iter())
+        .filter(|seek| {
+            let words = &seek.words;
+            words
+                .iter()
+                .all(|word| between_scripts(word, ' ') != word.as_str())
+                && !(words.iter()).any(|word| elsewhere.iter().any(|text| text.contains(word)))
+        })
+        .collect();
+    if missing.is_empty() {
+        return Ok(true);
+    }
+    let body: String = index
+        .prepare_cached("SELECT body FROM pages WHERE rowid = ?1")?
+        .query_row([rowid], |row| row.get(0))?;
+    let body = Folded::new(&body).text;
+    Ok((missing.iter()).all(|seek| seek.words.iter().any(|word| body.contains(word))))
 }
 
 fn fresh(created_at: &str, now: chrono::DateTime<chrono::Utc>) -> f64 {

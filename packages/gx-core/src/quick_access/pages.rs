@@ -189,6 +189,7 @@ impl QuickAccessController {
                             && !matcher.is_empty()))
             });
             // A computer that still reads its pages does not know all of them yet: the names do.
+            let listed = found.len();
             let reading = answer.is_some_and(|search| search.building.is_some());
             if answer.is_none() || (reading && !matcher.is_empty()) {
                 for page in &names.pages {
@@ -223,7 +224,8 @@ impl QuickAccessController {
             };
             let current = answer.query.as_deref() == Some(query);
             if current {
-                unsent += answer.total.saturating_sub(answer.hits.len());
+                let named = found.len() - listed;
+                unsent += answer.total.saturating_sub(answer.hits.len() + named);
             }
             for hit in &answer.hits {
                 let text = |key: &str| hit[key].as_str().unwrap_or("");
