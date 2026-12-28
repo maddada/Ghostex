@@ -11,6 +11,7 @@
   test-slot release <name>
   test-slot next <kind> [<session>...]                  these sessions go before everybody else, in this order, once each. The next
                                                         free turn waits for them. Without a session: nobody goes first any more
+  test-slot keep <pid> [<minutes>]                      keeps an app or emulator that nobody uses right now: 60 minutes, 120 at most
   test-slot status                                      who has a turn, who waits and for what
   test-slot idle [--tell]                               test servers, web previews and emulators nobody used for two hours.
                                                         --tell asks the thread of each, once, to stop it (so does a
@@ -25,6 +26,8 @@ Browsers pass: two may always run, apps and emulators leave a part of the total 
 What waited 10 minutes for memory gets the next that is free: nothing that came later passes it, except a browser.
 Where agent-guard runs, a test that did nothing for 4 minutes gives its slot back and keeps running (it counts again once it
 works), and heavy work an agent started without test-slot is paused until it is its turn.
+agent-guard also ends an app or emulator that nobody used for 10 minutes, after one message to its thread: no command named its
+folder, test server or screen, an emulator had no adb traffic, and it did next to nothing itself. `keep` prevents that.
 Only a Linux computer that set up ghostex-agent-work.slice has turns; anywhere else the command just runs (agent-run.sh).
 A computer can keep its own copy in ~/.local/share/agent-work/Ghostex/test-slot. Every checkout then uses that one, so they
 all follow the same rules, however old the checkout is.
@@ -43,6 +46,7 @@ ONE = {"emulator": "one Android emulator at a time", "windows": "one Windows VM 
 ALL_CORES, ALL_MEMORY = 20, 24                       # together. The group's MemoryHigh replaces ALL_MEMORY where it is set
 GROWS = 5 * 60                                       # seconds until something started has taken the memory it needs
 PATIENCE = 10 * 60                                   # seconds somebody waits for memory before nothing newer may pass
+WARN, UNUSED, KEEP = 5 * 60, 10 * 60, (60, 120)      # seconds without use until its thread is told, and until agent-guard ends it; minutes `keep` gives, and at most
 LEASE = 15 * 60                                      # seconds an unused lease lasts
 FOR_BROWSERS = 4, 4                                  # cores and GB of that which apps and emulators leave free
 SHORT = 5 * 60                                       # seconds a browser counts as 1 core: most only take a few pictures
@@ -158,9 +162,63 @@ def second_kind(kind, session, held):
     return bool(mine) and kind not in mine
 
 
+def agent():
+    """The session of the agent that runs this, or "": then nothing is sent. In a test server `ghostex` is that server's, not the real one."""
+    marks = ("GHOSTEX_SESSION_AGENT", "AI_AGENT", "CLAUDECODE", "CODEX_THREAD_ID", "ANTIGRAVITY_AGENT")
+    return os.environ.get("GHOSTEX_SESSION_ID", "") if any(m in os.environ for m in marks) and not os.environ.get("GHOSTEX_HOME", "").startswith("/") else ""
+
+
+def warned(e): return f"{FOLDER}/stops-{e['pid']}-{e['start']}"      # there once its thread was told that it will be ended
+
+
+def kept(e):
+    """Until when its thread wants to keep it, or 0."""
+    try:
+        with open(f"{FOLDER}/keep-{e['pid']}-{e['start']}") as f: until = float(f.read())
+    except (OSError, ValueError): return 0
+    return until if until > time.time() else 0
+
+
+def keep(pid, minutes):
+    e = next((e for e in running() if e["kind"] in ("app", "emulator") and covered(pid, [e])), None)
+    if not e: sys.exit(f"test-slot: {pid} is no running test app or emulator (test-slot status)")
+    until = time.time() + 60 * min(minutes, KEEP[1])
+    with open(f"{FOLDER}/keep-{e['pid']}-{e['start']}", "w") as f: f.write(str(until))
+    print(f"test-slot: this {e['kind']} stays until {time.strftime('%H:%M', time.localtime(until))}, used or not")
+
+
+def will_end(e): return e.get("stops") and time.time() - e.get("used", time.time()) >= WARN and not kept(e) and not os.path.exists(warned(e))
+
+
+def warn(e):
+    """What its thread is told, or "" when somebody else just told it."""
+    try: open(warned(e), "x").close()
+    except FileExistsError: return ""
+    what = "Android emulator" if e["kind"] == "emulator" else "test app"
+    return (f"Nobody has used your {what} (pid {e['pid']}, in {e.get('folder')}) for {(time.time() - e['used']) / 60:.0f} minutes. It is ended once nobody used it for {UNUSED // 60} minutes, so the next test gets its memory and its place. "
+            f"Its files stay. If you still need it, keep it for an hour: {OWN} keep {e['pid']}. Otherwise there is nothing to do.")
+
+
+def warn_mine(session):
+    for e in running():
+        if session and e.get("session") == session and will_end(e) and (text := warn(e)): print("test-slot:", text, file=sys.stderr, flush=True)
+
+
+def warn_others(session):
+    """agent-guard has no session and can't send messages, so the next test-slot an agent runs does it, in the background."""
+    for e in running():
+        if not session or not e.get("session") or e["session"] == session or e["session"].rsplit("-", 1)[0] != session.rsplit("-", 1)[0] or not will_end(e) or not (text := warn(e)): continue
+        try: sent = subprocess.run(["ghostex", "agents", "send", e["session"].replace("-", ":"), text + " No answer needed. (Sent by test-slot.)", "--queue"], capture_output=True, timeout=60).returncode == 0
+        except (OSError, subprocess.TimeoutExpired): sent = False
+        if not sent:                                     # the next one tries again; a thread that is gone is not asked for ever
+            with open(warned(e) + ".failed", "a") as f: f.write("x")
+            if os.path.getsize(warned(e) + ".failed") < 3: os.unlink(warned(e))
+
+
 def ask_idle(session, held):
     """Asks, once each, the threads whose test has done nothing for ten minutes to stop it. Sent by the thread that waits, from its own shell."""
     for e in held:
+        if e.get("stops"): continue                      # those are told by warn() and end by themselves
         told = f"{FOLDER}/told-{e['pid']}-{e['start']}"
         if not e.get("quiet_since") or time.time() - e["quiet_since"] < QUIET_MINUTES * 60 or not session or not e.get("session") or e["session"] == session or os.path.exists(told): continue
         open(told, "w").close()
@@ -217,7 +275,12 @@ def missing(kind, session, held, since=None, own=0):
 
 def line(e):
     minutes = round((time.time() - e["since"]) / 60)
-    return f"{e['kind']:9}{minutes:4} min  {str(round(e['memory'], 1)) + ' GB' if 'memory' in e else '':8}pid {e['pid']}  {e.get('session') or 'no session':20} {e.get('folder', '')}{'' if e.get('slot', True) else '  (started without test-slot)'}{'  (idle, gave its slot back)' if e.get('idle') else ''}{'  ' + e['why'] if e.get('why') else ''}{'  (paused by agent-guard)' if e.get('paused') else ''}"
+    return f"{e['kind']:9}{minutes:4} min  {str(round(e['memory'], 1)) + ' GB' if 'memory' in e else '':8}pid {e['pid']}  {e.get('session') or 'no session':20} {e.get('folder', '')}{'' if e.get('slot', True) else '  (started without test-slot)'}{'  (idle, gave its slot back)' if e.get('idle') else ''}{'  ' + e['why'] if e.get('why') else ''}{'  (paused by agent-guard)' if e.get('paused') else ''}{unused_for(e)}"
+
+
+def unused_for(e):
+    if not e.get("used") or time.time() - e["used"] < 3 * 60: return ""
+    return f"  (unused for {(time.time() - e['used']) / 60:.0f} min" + (f", kept until {time.strftime('%H:%M', time.localtime(kept(e)))}" if kept(e) else f", ends after {UNUSED // 60}" if e.get("stops") else "") + ")"
 
 
 def take(kind, pid, first=False):
@@ -238,13 +301,13 @@ def take(kind, pid, first=False):
                     if not why and not first and any(e["kind"] == kind and e.get("paused") and e["since"] < began for e in entries("waiting")): why = "one that is paused came first"
                     if not why:
                         write("held", pid, kind, **me)
+                        if kind in ("app", "emulator") and usual() is not None and agent(): print(f"test-slot: this {kind} is ended once nobody used it for {UNUSED // 60} minutes. To keep it longer: {OWN} keep {pid}", file=sys.stderr, flush=True)
                         if session in (ahead := goes_first(kind)): put_first(kind, [s for s in ahead if s != session])
                         return True
                 write("waiting", os.getpid(), kind, **me, why=why, since=began)
                 if time.time() - said > 60:
-                    if said:
-                        ask_idle(session, held)
-                        if session: tell_unused()
+                    if said and agent():
+                        warn_mine(session); warn_others(session); ask_idle(session, held); tell_unused()
                     said = time.time()
                     print(f"test-slot: waiting to start this {kind}: {why}. Running now:", *map(line, held), sep="\n  ", file=sys.stderr, flush=True)
                 time.sleep(1.5)
@@ -324,7 +387,16 @@ def status():
         if ahead := goes_first(kind): print(f"  the next {kind} goes to {', then '.join(ahead)}")
     print(f"Waiting: {len(waiting)}")
     for e in waiting: print(" ", line(e))
+    for e in ended():
+        if time.time() - e["at"] < 2 * 3600: print(f"Ended at {time.strftime('%H:%M', time.localtime(e['at']))}, unused for {e['unused']} min: the {e['kind']} of {e['session']}, {e['folder']}")
     if left := unused(): print(f"Unused for two hours: {len(left)}, {sum(e['memory'] for e in left):.1f} GB (test-slot idle)")
+
+
+def ended():
+    """The unused tests agent-guard ended lately."""
+    try:
+        with open(FOLDER + "/ended.json") as f: return json.load(f)
+    except (OSError, ValueError): return []
 
 
 def unused(hours=2):
@@ -358,6 +430,12 @@ def tell_unused():
 def main():
     args = sys.argv[1:]
     if os.access(OWN, os.X_OK) and not os.path.samefile(OWN, __file__): os.execv(OWN, [OWN, *args])
+    if args == ["warn"]: return warn_others(agent())
+    with contextlib.suppress(Exception):                 # telling others never stands in the way of the command itself
+        if (me := agent()) and os.path.isdir(FOLDER + "/more"):
+            warn_mine(me)
+            if any(map(will_end, running())): subprocess.Popen([sys.executable, os.path.realpath(__file__), "warn"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    if len(args) in (2, 3) and args[0] == "keep" and all(a.isdigit() for a in args[1:]): return keep(int(args[1]), int(args[2]) if args[2:] else KEEP[0])
     if args == ["status"]: return status()
     if args in (["idle"], ["idle", "--tell"]): return idle(args[1:])
     if len(args) in (4, 5) and args[0] == "take" and args[1] in CORES and args[2] == "--pid" and args[3].isdigit() and args[4:] in ([], ["--first"]):
