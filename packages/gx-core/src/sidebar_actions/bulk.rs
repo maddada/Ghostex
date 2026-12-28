@@ -921,7 +921,7 @@ mod tests {
         let raw_snap: ghostex_gx_protocol::PresentationSnapshot =
             serde_json::from_value(snapshot.clone()).unwrap();
         let remote = MachineId::Remote("rem-offline".into());
-        core.seed_last_seen_snapshot(remote.clone(), raw_snap, 1_766_800_000_000);
+        core.seed_last_seen_presentation(&remote, raw_snap);
         assert!(MachineBulkSummary::build(&core, &remote).is_none());
 
         let frame = json!({
@@ -939,7 +939,11 @@ mod tests {
             MachineBulkSummary::build(&core, &MachineId::Local).expect("live summary");
         for i in 1..=9 {
             let pid = format!("p{i}");
-            let gid = format!("project:{pid}");
+            let gid = ProjectKey {
+                machine: MachineId::Local,
+                project_id: pid.clone(),
+            }
+            .to_sidebar_group_id();
             let exp_sleep = !plan_bulk_request(
                 &core,
                 &json!({"type": "sleepInactiveProjectSessions", "groupId": gid}),

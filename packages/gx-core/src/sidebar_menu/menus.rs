@@ -21,7 +21,6 @@ use crate::sidebar_view::{
     LOCAL_MACHINE_ID,
 };
 
-use super::commands::message;
 use super::group::MenuGroup;
 use super::host::MenuHost;
 use super::hover::HoverAction;

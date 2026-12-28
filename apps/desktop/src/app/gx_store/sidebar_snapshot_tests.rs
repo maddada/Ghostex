@@ -1,9 +1,8 @@
 use super::*;
 use ghostex_gx_core::protocol::{GXSERVER_PROTOCOL_VERSION, PresentationSnapshot};
 use ghostex_gx_core::{
-    AgentChoiceScope, ChangeSummary, Core, LauncherAgent, MACHINE_STATE_CONNECTED,
-    MACHINE_STATE_OFFLINE, MachineId, MachineTabInput, SidebarHostInputs, SidebarInputs,
-    SidebarModel,
+    AgentChoiceScope, ChangeSummary, Core, LauncherAgent, MACHINE_STATE_CONNECTED, MachineId,
+    MachineTabInput, ProjectKey, SidebarHostInputs, SidebarInputs, SidebarViewModel,
 };
 
 const T0: u64 = 1_766_800_000_000;
@@ -107,7 +106,7 @@ fn row_fingerprint(row: &NativeSidebarSession) -> Value {
 fn assert_parity(
     step: &str,
     core: &Core,
-    model: &mut SidebarModel,
+    model: &mut SidebarViewModel,
     inputs: &SidebarInputs,
     host: &MenuHost,
     changes: &ChangeSummary,
@@ -195,7 +194,7 @@ fn assert_parity(
 #[test]
 fn cached_snapshot_matches_uncached_after_every_change_kind() {
     let mut core = Core::new();
-    let mut model = SidebarModel::new();
+    let mut model = SidebarViewModel::new();
     let mut cache = SnapshotCache::default();
     let remote = MachineId::Remote("rem1".into());
 
@@ -211,7 +210,7 @@ fn cached_snapshot_matches_uncached_after_every_change_kind() {
     );
     let parsed: PresentationSnapshot = serde_json::from_value(snap0).unwrap();
     let mut ch = core
-        .seed_last_seen_snapshot(MachineId::Local, parsed, T0)
+        .seed_last_seen_presentation(&MachineId::Local, parsed)
         .changes;
     ch.merge(
         core.handle_raw_frame(remote.clone(), &remote_snapshot_frame(1, false), T0)
@@ -255,11 +254,11 @@ fn cached_snapshot_matches_uncached_after_every_change_kind() {
         "initial", &core, &mut model, &inputs, &host, &ch, T0, &mut cache,
     );
 
-    // 1. Connect (lastSeen -> live, serverId arrives): 0 rows rebuilt.
+    // 1. Connect (lastSeen -> live, serverId arrives): row cache key stays intact,
+    // untouched remote row is reused, and a subsequent live frame adding serverId rebuilds 0 rows.
     let live1 = json!({
         "type": "presentationSnapshot",
         "protocolVersion": GXSERVER_PROTOCOL_VERSION,
-        "serverId": "Sloc1",
         "revision": 2,
         "snapshot": make_snapshot_json(2, "idle", false, false, None, Some("2026-12-27T02:10:00.000Z"), false),
     })
@@ -270,6 +269,33 @@ fn cached_snapshot_matches_uncached_after_every_change_kind() {
         .changes;
     let p = assert_parity(
         "connect-live",
+        &core,
+        &mut model,
+        &inputs,
+        &host,
+        &ch,
+        T0,
+        &mut cache,
+    );
+    assert!(
+        p.key_reused && p.rows_reused >= 1,
+        "lastSeen -> live must keep row cache key and reuse untouched remote rows"
+    );
+
+    let live1_server_id = json!({
+        "type": "presentationSnapshot",
+        "protocolVersion": GXSERVER_PROTOCOL_VERSION,
+        "serverId": "Sloc1",
+        "revision": 2,
+        "snapshot": make_snapshot_json(2, "idle", false, false, None, Some("2026-12-27T02:10:00.000Z"), false),
+    })
+    .to_string();
+    let ch = core
+        .handle_raw_frame(MachineId::Local, &live1_server_id, T0)
+        .unwrap()
+        .changes;
+    let p = assert_parity(
+        "server-id-arrival",
         &core,
         &mut model,
         &inputs,
@@ -378,14 +404,22 @@ fn cached_snapshot_matches_uncached_after_every_change_kind() {
         &mut cache,
     );
 
-    // 6. Hide group + collection, toggle clone_on connectivity, Space agent scope, and settings.
-    inputs.ui.hidden_items.groups.insert("project:p2".into());
+    // 6. Hide group + collection (with show_hidden so both stay drawn with Unhide), toggle
+    // clone_on connectivity, Space agent scope, and settings.
+    inputs.ui.show_hidden = true;
+    inputs.ui.hidden_items.group_ids.push(
+        ProjectKey {
+            machine: MachineId::Local,
+            project_id: "p2".into(),
+        }
+        .to_sidebar_group_id(),
+    );
     inputs
         .ui
         .hidden_items
-        .collections
-        .insert("local:col1".into());
-    inputs.host.machines[1].state = MACHINE_STATE_OFFLINE.into();
+        .collection_keys
+        .push("local:col1".into());
+    inputs.host.machines[1].state = "disconnected".into();
     host.agent_choices.scope = AgentChoiceScope::Space;
     assert_parity(
         "hide-clone-scope",
