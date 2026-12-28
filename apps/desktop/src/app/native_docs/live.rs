@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{AppContext as _, Context, Entity, Window, px};
+use gpui::{AppContext as _, Context, Entity, Pixels, Window, px};
 use serde_json::json;
 use zorite_editor::{EditorEvent, EditorState};
 
@@ -352,30 +352,70 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        cx.on_next_frame(window, |this, _, cx| {
-            let Some(document) = this.native_docs.active_document() else {
-                return;
-            };
-            let Some(live) = document.live.as_ref() else {
-                return;
-            };
-            let Some(caret) = live.read(cx).caret_screen_bounds() else {
-                return;
-            };
-            let scroll = document.scroll.clone();
-            let viewport = scroll.bounds();
-            let mut offset = scroll.offset();
-            let (top_margin, bottom_margin) = (px(24.0), px(96.0));
-            if caret.bottom() + bottom_margin > viewport.bottom() {
-                offset.y -= caret.bottom() + bottom_margin - viewport.bottom();
-            } else if caret.top() - top_margin < viewport.top() {
-                offset.y = (offset.y + (viewport.top() - (caret.top() - top_margin))).min(px(0.0));
-            } else {
+        self.native_docs.caret_follows += 1;
+        let asked = self.native_docs.caret_follows;
+        cx.on_next_frame(window, move |this, window, cx| {
+            // Once per picture: each key since the last one would scroll from the same old place.
+            if this.native_docs.caret_follows != asked {
                 return;
             }
-            scroll.set_offset(offset);
-            cx.notify();
+            // CDXC:Docs 2026-12-28 WHY: a line far from the view has a place and a height, but its text is laid out only once it comes near, so the caret's place in it is unknown. Giving up there left the page where it was after Ctrl+End and typing at once, or an undo further down: the line comes into view first, and the caret in it on the picture after.
+            if !this.native_docs_scroll_to_caret(cx) && this.native_docs_scroll_to_caret_line(cx) {
+                cx.on_next_frame(window, |this, _, cx| {
+                    this.native_docs_scroll_to_caret(cx);
+                });
+            }
         });
+    }
+
+    /// Whether the caret's place is known; then it is on screen now.
+    fn native_docs_scroll_to_caret(&mut self, cx: &mut Context<Self>) -> bool {
+        let caret = (self.native_docs.active_document())
+            .and_then(|document| document.live.as_ref())
+            .and_then(|live| live.read(cx).caret_screen_bounds());
+        let Some(caret) = caret else {
+            return false;
+        };
+        self.native_docs_scroll_into_view(caret.top(), caret.bottom(), cx);
+        true
+    }
+
+    fn native_docs_scroll_to_caret_line(&mut self, cx: &mut Context<Self>) -> bool {
+        let top = (self.native_docs.active_document())
+            .and_then(|document| document.live.as_ref())
+            .and_then(|live| {
+                let state = live.read(cx);
+                state.offset_screen_top(state.cursor())
+            });
+        let Some(top) = top else {
+            return false;
+        };
+        self.native_docs_scroll_into_view(top, top, cx);
+        true
+    }
+
+    fn native_docs_scroll_into_view(
+        &mut self,
+        top: Pixels,
+        bottom: Pixels,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(document) = self.native_docs.active_document() else {
+            return;
+        };
+        let scroll = document.scroll.clone();
+        let viewport = scroll.bounds();
+        let mut offset = scroll.offset();
+        let (top_margin, bottom_margin) = (px(24.0), px(96.0));
+        if bottom + bottom_margin > viewport.bottom() {
+            offset.y -= bottom + bottom_margin - viewport.bottom();
+        } else if top - top_margin < viewport.top() {
+            offset.y = (offset.y + (viewport.top() - (top - top_margin))).min(px(0.0));
+        } else {
+            return;
+        }
+        scroll.set_offset(offset);
+        cx.notify();
     }
 
     /// Live or Source for a Markdown document: the same editor, with or without its rendering.

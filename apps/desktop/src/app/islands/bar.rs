@@ -293,7 +293,9 @@ impl IslandsStage {
             (None, _) => NAME_LEAST,
         };
         let spare = free - name;
-        let outside = page.is_some_and(|page| page.web) && spare >= OUTSIDE;
+        let opens =
+            page.is_some_and(|page| page.web || self.typed_address(content, page, cx).is_some());
+        let outside = opens && spare >= OUTSIDE;
         let outside_room = if outside { OUTSIDE } else { 0.0 };
         let (slots, named) =
             self.bar_slots_in(tile, width, spare - outside_room, free - marks, window, cx);
@@ -302,6 +304,7 @@ impl IslandsStage {
             let mut bars = self.bars.borrow_mut();
             let drawn = bars.entry(id).or_default();
             drawn.outside = outside;
+            drawn.outside_at.set(None);
             drawn.tabs.borrow_mut().clear();
             drawn.buttons.borrow_mut().clear();
             drawn.slots = slots.iter().map(|(slot, ..)| *slot).collect();

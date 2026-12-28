@@ -16,7 +16,7 @@ use crate::app::element::{
     GroundCards, WorkAreaCardNotch, island_step_fill, island_step_overlay, work_area_ground_card,
 };
 use crate::app::helpers::{
-    WORK_AREA_FRAME_BORDER, WORK_AREA_FRAME_MARGIN, work_area_frame_border_color,
+    WORK_AREA_FRAME_BORDER, WORK_AREA_FRAME_MARGIN, pane_ground, work_area_frame_border_color,
     workspace_column_background,
 };
 use crate::app::model::TerminalSessionId;
@@ -115,7 +115,12 @@ impl GhostexGpuiApp {
                     .bg(workspace_column_background())
                     .border_color(work_area_frame_border_color()),
             })
-            .child(page);
+            .child(
+                div()
+                    .size_full()
+                    .bg(pane_ground(gpui::transparent_black()))
+                    .child(page),
+            );
         let both = div()
             .absolute()
             .size_full()
