@@ -103,8 +103,9 @@ pub struct PanelsState {
     pub threads_open_request: Option<u64>,
     /// Whether that click opens the thread on its terminal (a relayed card's Open terminal).
     pub threads_open_terminal: bool,
-    /// The moment (epoch ms) the opened thread's chat scrolls to.
-    pub threads_open_at: Option<i64>,
+    /// What it was opened for (`extras::inbox_sender::visit_of`): the moment its chat scrolls to,
+    /// the Inbox item to come back to.
+    pub threads_open_visit: Value,
     /// The side chat call in flight (`extras::side_chats`): Bring back or Delete, and the side
     /// chat it names.
     pub side_chat_request: Option<(u64, crate::extras::side_chats::SideChatCall)>,
@@ -281,7 +282,7 @@ impl Default for PanelsState {
             threads_all_request: None,
             threads_open_request: None,
             threads_open_terminal: false,
-            threads_open_at: None,
+            threads_open_visit: Value::Null,
             side_chat_request: None,
             attaching_secret: false,
             secret_attachment_name: String::new(),

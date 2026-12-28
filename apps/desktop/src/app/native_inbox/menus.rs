@@ -158,6 +158,17 @@ pub(super) fn item_menu(
             "command": write("forAgents"),
         })
     });
+    // First in the menu; named here for the same reason.
+    let open_sender = Some(super::sender::open_of(row))
+        .filter(Value::is_object)
+        .map(|open| {
+            let mut command = write("openSender");
+            command["open"] = open;
+            command["projectId"] = json!(session.project_id);
+            command["sessionId"] = json!(session.session_id);
+            command["machineId"] = json!(session.machine.remote_id());
+            super::sender::menu_row(row, command)
+        });
     // What its row has no button for: Always allow.
     let mut more_answers: Vec<Value> = (row["answers"].as_array().into_iter().flatten())
         .filter(|answer| !on_screen && !answered && answer["role"] == "more")
@@ -186,7 +197,8 @@ pub(super) fn item_menu(
         let (_, page) = page_menu::row_entries(row);
         let elsewhere = json!({ "label": page_menu::ELSEWHERE, "heading": true });
         return done(
-            (more_answers.into_iter())
+            (open_sender.into_iter())
+                .chain(more_answers)
                 .chain(dismiss)
                 .chain([elsewhere])
                 .chain(item("Show in chat", "message-share", chat))
@@ -205,6 +217,10 @@ pub(super) fn item_menu(
             return Some(entry.clone());
         }
         let action = text(entry, "action");
+        // The chat that lists the item sent it itself: its row stands at the top (`open_sender`).
+        if open_sender.is_some() && !row["openThread"].is_object() && action == "openChat" {
+            return None;
+        }
         let in_bar = matches!(action, "approve" | "reply" | "askForChanges")
             || (action == "snooze" && place == MenuPlace::CatchUp)
             || (action == "seen" && !row["review"].is_object());
@@ -256,8 +272,10 @@ pub(super) fn item_menu(
         remove["item"] = row["id"].clone();
         json!({ "label": "Remove", "icon": "trash", "command": remove })
     });
+    let first = open_sender.clone();
     done(
-        (more_answers.into_iter())
+        (first.into_iter())
+            .chain(more_answers)
             .chain(rows)
             .chain(own_page)
             .chain(for_agents)
@@ -691,6 +709,15 @@ impl GhostexGpuiApp {
         let machine = machine_of(command);
         let project_id = text(command, "projectId").to_string();
         match text(command, "op") {
+            "openSender" => {
+                let session = SessionKey {
+                    machine,
+                    project_id,
+                    session_id: text(command, "sessionId").to_string(),
+                };
+                let key = Some(text(command, "key").to_string());
+                self.open_inbox_sender(session, command["open"].clone(), key, false, cx);
+            }
             "answer" => {
                 let session = SessionKey {
                     machine,

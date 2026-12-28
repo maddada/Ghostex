@@ -166,8 +166,13 @@ fn menu_of(row: &Value) -> Value {
         return Value::Null;
     };
     let mut rows = rows.clone();
+    // The sender's row is made from the item's own `openThread` there, which a phone from before 2026-12-28
+    // doesn't know either.
     rows.retain(|entry| {
-        entry["action"] != inbox_menu::FOR_AGENTS && entry["action"] != inbox_menu::DISMISS_WHY
+        let action = &entry["action"];
+        action != inbox_menu::FOR_AGENTS
+            && action != inbox_menu::DISMISS_WHY
+            && action != "openThread"
     });
     if !rows.iter().any(|entry| entry["action"] == "showInChat") {
         let elsewhere = "Use elsewhere";
@@ -307,7 +312,7 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
     } else {
         Vec::new()
     };
-    json!({
+    let item = json!({
         "id": text(row, "key"),
         "kind": kind,
         "finished": false,
@@ -370,7 +375,8 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
         },
         "pageRows": if secret.is_object() { Value::Null } else { page_rows(row) },
         "secret": secret,
-    })
+    });
+    with_sender(item, row)
 }
 
 /// Its Reply is under the item itself: a client from before secret requests would open a box here
@@ -655,6 +661,17 @@ fn card(
     })
 }
 
+/// Who sent the item when it was not the chat that lists it, what opens that chat, and when it was
+/// sent, for the jump to it (`inbox_sender`).
+fn with_sender(mut item: Value, row: &Value) -> Value {
+    item["sentAt"] = row["sentAt"].clone();
+    if row["sender"]["own"] == false {
+        item["sender"] = row["sender"].clone();
+        item["openThread"] = row["openThread"].clone();
+    }
+    item
+}
+
 /// A row's link that is no Live page (those open as themselves), for the bar's Open.
 fn link_of(row: &Value) -> Value {
     let action = &row["statusAction"];
@@ -712,7 +729,7 @@ fn finished(state: &ChatState, row: &Value) -> Value {
             "approve": review["approve"],
         });
     }
-    out
+    with_sender(out, row)
 }
 
 /// The words of a suggestion's Comment + queue: [`REPLY`] with `comment`, which `reply_command` turns
@@ -747,7 +764,7 @@ fn suggestion(state: &ChatState, row: &Value) -> Value {
     } else {
         json!([{ "label": "Seen", "command": row["seen"], "tone": "primary" }])
     };
-    json!({
+    let item = json!({
         "id": id,
         "kind": "suggestion",
         "suggestionType": row["suggestionType"],
@@ -779,7 +796,8 @@ fn suggestion(state: &ChatState, row: &Value) -> Value {
         } else {
             Value::Null
         },
-    })
+    });
+    with_sender(item, row)
 }
 
 /// `{pings, finished, snoozed, suggestions}` of this chat, or `None` when it has none of them.

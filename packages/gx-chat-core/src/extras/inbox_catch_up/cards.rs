@@ -100,7 +100,10 @@ pub(super) fn status(
         "title": row["title"],
         "key": id,
         // "Finished by Opening hours", "Question from Cake orders".
-        "from": why::from(state, row, "", why::Item::Finished),
+        "from": why::on_card(state, row, "", why::Item::Finished),
+        // Who sent a page, which has no row of its own here (`inbox_sender`).
+        "sender": row["sender"],
+        "openThread": row["openThread"],
         "sent": super::super::inbox_statuses::sent_words(text(&row, "sent")),
         "why": why::asked(state, row),
         "open": row["open"],
@@ -193,7 +196,7 @@ pub(super) fn ask(
         "panel": if row["open"]["page"]["url"].is_string() { Value::Null } else { json!(key) },
         "seq": format!("{place}:{key}:{}", text(row, "card")),
         "why": why::asked(state, row),
-        "from": why::from(state, row, text(&approval, "threadTitle"), asked),
+        "from": why::on_card(state, row, text(&approval, "threadTitle"), asked),
         // Its answers, numbered, for the list right above the bar; `null` for one that is
         // answered in its own content (a page, a form, a pick of several).
         "answers": if gone { Value::Null } else { answers.list },

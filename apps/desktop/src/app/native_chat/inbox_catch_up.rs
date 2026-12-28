@@ -86,8 +86,13 @@ pub(crate) fn page_background(light: bool) -> gpui::Hsla {
     gpui::rgb(if light { PAGE_TOP_LIGHT } else { PAGE_TOP_DARK }).into()
 }
 
-/// The line at the top of a page's card: who it is from and when, then why it came.
-fn page_head(meta: String, why: Option<AnyElement>, p: &ChatAppearance) -> AnyElement {
+/// The line at the top of a page's card: what it is and when, who sent it, then why it came.
+fn page_head(
+    meta: String,
+    sender: Option<AnyElement>,
+    why: Option<AnyElement>,
+    p: &ChatAppearance,
+) -> AnyElement {
     div()
         .flex_1()
         .min_w_0()
@@ -102,6 +107,12 @@ fn page_head(meta: String, why: Option<AnyElement>, p: &ChatAppearance) -> AnyEl
                 .text_color(p.card_muted)
                 .child(meta),
         )
+        .children(sender.map(|sender| {
+            div()
+                .flex_shrink_0()
+                .max_w(gpui::relative(0.4))
+                .child(sender)
+        }))
         .child(div().flex_1().min_w_0().children(why))
         .into_any_element()
 }
@@ -332,6 +343,7 @@ impl NativeChatView {
             "catchUpDetails",
             "catchUpUndo",
             "inboxSnooze",
+            "inboxOpenChat",
             "catchUpAnswer1",
             "catchUpAnswer2",
             "catchUpAnswer3",
@@ -381,6 +393,12 @@ impl NativeChatView {
                     }
                     None => return true,
                 }
+            }
+            ("status" | "ask", Some("inboxOpenChat")) => {
+                // A page status has no row: its card names the sender itself.
+                let row = row.cloned().unwrap_or_else(|| card.clone());
+                self.open_sender_chat(&row, false, window, cx);
+                return true;
             }
             ("status" | "ask", Some("catchUpReply")) => {
                 // A Live page under Finished has no row here: its reply is the card's own.
@@ -698,7 +716,7 @@ impl NativeChatView {
                     row,
                     from,
                     age,
-                    div(),
+                    div().children(self.sender_line(row, p, cx)),
                     None,
                     vec![card],
                     p,
@@ -731,12 +749,10 @@ impl NativeChatView {
                 &row,
                 &from,
                 &age,
-                match notice {
-                    Some(notice) => (div().w_full().flex().flex_col().gap(px(12.0 * s)))
-                        .child(notice)
-                        .child(head),
-                    None => head,
-                },
+                (div().w_full().flex().flex_col().gap(px(8.0 * s)))
+                    .children(notice.map(|notice| div().pb(px(4.0 * s)).child(notice)))
+                    .child(head)
+                    .children(self.sender_line(&row, p, cx)),
                 parts.has_body.then_some(parts.column),
                 approval.into_iter().chain(why).collect(),
                 p,
@@ -951,7 +967,7 @@ impl NativeChatView {
             url,
             page_id: text(&card, "pageId"),
             title: text(&card, "title"),
-            head: page_head(status_meta(&card), why, p),
+            head: page_head(status_meta(&card), self.sender_line(&card, p, cx), why, p),
             notice,
             open: card,
         };
@@ -1044,6 +1060,7 @@ impl NativeChatView {
             title: text(&ask, "title"),
             head: page_head(
                 joined([text(&ask, "from"), text(&ask["row"], "age")]),
+                self.sender_line(&ask["row"], p, cx),
                 why,
                 p,
             ),
