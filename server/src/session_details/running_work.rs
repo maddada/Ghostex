@@ -93,6 +93,9 @@ fn open_tool_call_cache() -> &'static Mutex<LruMap<OpenToolCallCacheKey, OpenToo
 /// Whether the newest turn holds a tool call with no result yet. A turn the agent marked
 /// interrupted is over, whatever it left unanswered.
 fn newest_turn_has_open_tool_call(agent: SessionChatTranscriptAgent, transcript: &Path) -> bool {
+    if agent == SessionChatTranscriptAgent::OpenCode {
+        crate::session_chat_opencode::refresh_for_path(transcript);
+    }
     let rewinds = crate::session_chat_rewind_state::session_chat_pending_rewind_generation();
     let omp_sidecar_len = if agent == SessionChatTranscriptAgent::Pi {
         crate::session_chat_omp_local::sidecar_len_for_transcript(transcript)
@@ -130,8 +133,14 @@ fn newest_turn_has_open_tool_call(agent: SessionChatTranscriptAgent, transcript:
         .is_some_and(|lifecycle| lifecycle.state == SessionChatTurnLifecycleState::Interrupted)
         && has_open_tool_call(newest_turn(messages));
     if let Some(version) = version {
+        let current_sidecar_len = if agent == SessionChatTranscriptAgent::Pi {
+            crate::session_chat_omp_local::sidecar_len_for_transcript(transcript)
+        } else {
+            0
+        };
         if read_transcript_file_version(transcript).ok().as_ref() == Some(&version)
             && crate::session_chat_rewind_state::session_chat_pending_rewind_generation() == rewinds
+            && current_sidecar_len == omp_sidecar_len
         {
             if let Ok(mut cache) = open_tool_call_cache().lock() {
                 cache.insert(

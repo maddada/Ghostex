@@ -9,13 +9,15 @@ use std::{
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex},
-    time::SystemTime,
 };
 
 use serde_json::Value;
 
 use crate::lru_map::LruMap;
-use crate::session_chat::read_exact_at;
+use crate::session_chat::{
+    read_exact_at, read_transcript_file_version, read_transcript_file_version_from_file,
+    TranscriptFileVersion,
+};
 
 /// How much of the file's end counts. Two maximum-sized chat records still leave room for the
 /// preceding assistant/turn-context metadata row.
@@ -131,41 +133,9 @@ impl HistoryFacts {
     }
 }
 
-/// One version of a file: its size and time, and on Unix the file itself, so a file put in its
-/// place is read afresh.
-#[derive(Clone, PartialEq, Eq)]
-struct Stamp {
-    length: u64,
-    modified: Option<SystemTime>,
-    #[cfg(unix)]
-    file: (u64, u64),
-}
-
-impl Stamp {
-    fn of(metadata: &std::fs::Metadata) -> Self {
-        Self {
-            length: metadata.len(),
-            modified: metadata.modified().ok(),
-            #[cfg(unix)]
-            file: {
-                use std::os::unix::fs::MetadataExt;
-                (metadata.dev(), metadata.ino())
-            },
-        }
-    }
-
-    fn same_or_grew_from(&self, old: &Self) -> bool {
-        #[cfg(unix)]
-        if self.file != old.file {
-            return false;
-        }
-        self.length >= old.length
-    }
-}
-
 #[derive(Default)]
 struct FollowedFile {
-    stamp: Option<Stamp>,
+    version: Option<TranscriptFileVersion>,
     /// Where the first row not counted yet starts.
     read_to: u64,
     /// Up to `HEAD_BYTES` from byte 0, verified on same-size mtime bumps.
@@ -179,28 +149,36 @@ struct FollowedFile {
 
 impl FollowedFile {
     fn catch_up(&mut self, path: &Path) -> std::io::Result<Window> {
-        let stamp = Stamp::of(&std::fs::metadata(path)?);
-        if self.stamp.as_ref() == Some(&stamp) {
-            return Ok(Window::of(stamp.length));
+        let version = read_transcript_file_version(path)?;
+        if self.version.as_ref() == Some(&version) {
+            return Ok(Window::of(version.size));
         }
         let mut file = File::open(path)?;
-        // Taken before the read, which stops at its length: what lands meanwhile is the next look's.
-        let stamp = Stamp::of(&file.metadata()?);
-        let can_continue = self.stamp.take().is_some_and(|old| {
-            stamp.same_or_grew_from(&old)
+        // Taken from the opened handle before the read, which stops at its length: what lands
+        // meanwhile is the next look's.
+        let version = read_transcript_file_version_from_file(&file)?;
+        let can_continue = self.version.as_ref().is_some_and(|old| {
+            version.identity == old.identity
+                && version.size >= old.size
                 && self.read_to > 0
-                && self.read_to <= stamp.length
-                && stamp.length - self.read_to <= WINDOW_BYTES
+                && self.read_to <= version.size
+                && version.size - self.read_to <= WINDOW_BYTES
         });
         let added = match can_continue {
-            true => self.added(&mut file, stamp.length)?,
+            true => self.added(&mut file, version.size)?,
             false => None,
         };
         if let Some(bytes) = added.as_ref() {
             if bytes.len() == self.seam.len() && self.with_open_row.is_none() {
                 // Same-size mtime bump with identical head + tail seam: zero new bytes to parse.
-                let length = stamp.length;
-                self.stamp = Some(stamp);
+                let length = version.size;
+                let can_keep = read_transcript_file_version_from_file(&file)
+                    .ok()
+                    .is_some_and(|after| {
+                        after.identity == version.identity
+                            && (after == version || after.size > version.size)
+                    });
+                self.version = can_keep.then_some(version);
                 return Ok(Window::of(length));
             }
         }
@@ -208,8 +186,8 @@ impl FollowedFile {
             Some(bytes) => (bytes, Some(self.seam.len())),
             None => {
                 *self = Self::default();
-                let start = Window::of(stamp.length).start;
-                let bytes = read_range(&mut file, start, stamp.length)?;
+                let start = Window::of(version.size).start;
+                let bytes = read_range(&mut file, start, version.size)?;
                 // The first row of a cut tail is only the end of one.
                 let first = match start {
                     0 => Some(0),
@@ -222,13 +200,19 @@ impl FollowedFile {
                 (bytes, first)
             }
         };
-        let want_head = (stamp.length as usize).min(HEAD_BYTES);
+        let want_head = (version.size as usize).min(HEAD_BYTES);
         if self.head.len() < want_head {
             let mut head = vec![0u8; want_head];
             if read_exact_at(&file, &mut head, 0).is_ok() {
                 self.head = head;
             }
         }
+        let can_keep = read_transcript_file_version_from_file(&file)
+            .ok()
+            .is_some_and(|after| {
+                after.identity == version.identity
+                    && (after == version || after.size > version.size)
+            });
         // Closed before the rows are parsed, so nobody who replaces the file waits for that.
         drop(file);
         // Without a first row, one row is longer than the window: `read_to` stays 0, so the next
@@ -236,9 +220,9 @@ impl FollowedFile {
         if let Some(first) = first {
             self.count(&bytes, first);
         }
-        let window = Window::of(stamp.length);
+        let window = Window::of(version.size);
         self.facts.forget_before(window);
-        self.stamp = Some(stamp);
+        self.version = can_keep.then_some(version);
         Ok(window)
     }
 

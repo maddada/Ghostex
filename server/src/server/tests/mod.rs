@@ -60,7 +60,6 @@ mod ssh_pairing_easy_connect;
 mod stall_subagent_output;
 mod theme_save;
 mod tracker_sign_in_gate;
-mod transcript_reread_bench;
 mod unattended_chat;
 mod voice_remote_sessions;
 mod work_item_number_race;

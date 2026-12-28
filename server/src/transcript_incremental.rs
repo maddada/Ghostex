@@ -46,8 +46,9 @@ pub(crate) struct TranscriptSeam {
 
 impl TranscriptSeam {
     /// Captures the head (`0..min(consumed_to, 64)`) and tail
-    /// (`consumed_to.saturating_sub(256)..consumed_to`) bytes using positioned reads that do not
-    /// move `file`'s cursor.
+    /// (`consumed_to.saturating_sub(256)..consumed_to`) bytes via `read_exact_at`. On Unix this
+    /// uses `pread` and leaves `file`'s cursor unchanged; on Windows `seek_read` advances the file
+    /// cursor, so callers must seek explicitly before subsequent sequential reads.
     pub(crate) fn capture(file: &File, consumed_to: u64) -> io::Result<Self> {
         if consumed_to == 0 {
             return Ok(Self::default());
@@ -115,7 +116,11 @@ pub(crate) fn read_bounded_jsonl_line<R: BufRead>(
     let mut total = 0u64;
     let mut oversized = false;
     loop {
-        let chunk = reader.fill_buf()?;
+        let chunk = match reader.fill_buf() {
+            Ok(chunk) => chunk,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        };
         if chunk.is_empty() {
             buf.clear();
             return Ok(BoundedLine::Eof);
@@ -170,16 +175,17 @@ impl<T: Default> PathSlots<T> {
             *used = now;
             return Arc::clone(slot);
         }
-        if self.entries.len() >= self.capacity {
-            let oldest = self
+        while self.entries.len() >= self.capacity {
+            let Some(oldest) = self
                 .entries
                 .iter()
                 .filter(|(_, (slot, _))| Arc::strong_count(slot) == 1)
                 .min_by_key(|(_, (_, used))| *used)
-                .map(|(path, _)| path.clone());
-            if let Some(oldest) = oldest {
-                self.entries.remove(&oldest);
-            }
+                .map(|(path, _)| path.clone())
+            else {
+                break;
+            };
+            self.entries.remove(&oldest);
         }
         let slot = Arc::new(Mutex::new(T::default()));
         self.entries
