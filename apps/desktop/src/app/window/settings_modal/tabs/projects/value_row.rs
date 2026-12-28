@@ -356,7 +356,11 @@ impl ProjectsTab {
                     cx,
                 );
                 if focus {
-                    state.update(cx, |input, cx| input.focus(window, cx));
+                    state.update(cx, |input, cx| {
+                        input.focus(window, cx);
+                        let end = input.value().len();
+                        input.set_selected_range(end..end, cx);
+                    });
                 }
                 settings_textarea(p, &state, 64.0, false, false, window, cx)
             }
@@ -374,7 +378,11 @@ impl ProjectsTab {
                     );
                 }
                 if focus {
-                    state.update(cx, |input, cx| input.focus(window, cx));
+                    state.update(cx, |input, cx| {
+                        input.focus(window, cx);
+                        let end = input.value().len();
+                        input.set_selected_range(end..end, cx);
+                    });
                 }
                 div()
                     .w_full()

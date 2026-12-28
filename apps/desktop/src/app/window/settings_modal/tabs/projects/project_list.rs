@@ -140,6 +140,7 @@ fn list_rows(projects: &[ProjectItem], view: &ListView) -> Vec<ListRow> {
 }
 
 impl ProjectsTab {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn list_block(
         &mut self,
         p: &SettingsPalette,

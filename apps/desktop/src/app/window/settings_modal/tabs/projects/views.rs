@@ -586,7 +586,11 @@ impl ProjectsTab {
                 cx,
             );
             if index == 0 && draft.focus {
-                state.update(cx, |input, cx| input.focus(window, cx));
+                state.update(cx, |input, cx| {
+                    input.focus(window, cx);
+                    let end = input.value().len();
+                    input.set_selected_range(end..end, cx);
+                });
             }
             let input = settings_text_input(p, &state, None, false, window, cx);
             fields.push(labelled_field(p, label, help, input));

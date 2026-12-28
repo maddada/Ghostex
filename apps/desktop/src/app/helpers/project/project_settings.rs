@@ -405,8 +405,8 @@ pub(crate) fn gpui_project_settings_project_from_domain_project(
         project_board_config
             .and_then(|config| gpui_trimmed_json_string_field(config, "docsDirectory")),
     );
-    // Settings → Projects → Work mode (settings_modal/tabs/projects/work_mode.rs): the switch and
-    // the workspace whose Linear key the project falls back to (server/src/work_mode/project.rs,
+    // Settings → Projects → Linear key (settings_modal/tabs/projects/linear_key.rs): the workspace
+    // whose key the project falls back to (server/src/work_mode/project.rs,
     // server/src/workspaces/projects.rs).
     let launch_settings = project
         .get("launchSettings")

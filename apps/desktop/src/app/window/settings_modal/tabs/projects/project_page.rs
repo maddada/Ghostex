@@ -132,9 +132,11 @@ impl ProjectsTab {
         let changes = self.changes(projects, project, custom_views, beads_on);
         let mut blocks = vec![self.project_header(p, projects, project, alone, changes, cx)];
         let shows = |id: &str| should_show_section(&search.section(id), None);
-        let cloud_box = shows(CLOUD_BOX_SECTION)
-            .then(|| self.cloud_box_blocks(p, project, window, cx))
-            .unwrap_or_default();
+        let cloud_box = if shows(CLOUD_BOX_SECTION) {
+            self.cloud_box_blocks(p, project, window, cx)
+        } else {
+            Default::default()
+        };
         // Something wrong is said first, above the group it is about.
         blocks.extend(
             cloud_box

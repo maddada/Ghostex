@@ -109,6 +109,8 @@ pub(super) fn projects(state: &str) -> Value {
             json!({ "name": "Ghostex-settings-fold", "path": "/home/you/dev/Ghostex-settings-fold", "projectId": "project-ghostex-fold", "worktreeParentProjectId": "project-ghostex" }),
         ],
     };
+    // Every real computer has it; the page leaves it out.
+    projects.push(json!({ "name": "No project", "path": "/home/you/.local/state/ghostex/no-project", "projectId": "project-none", "ghostexOwn": true }));
     if state == "projects-many" {
         projects.extend((1..=5).map(|number| {
             json!({ "name": format!("Ghostex-inbox-{number}"), "path": format!("/home/you/dev/Ghostex-inbox-{number}"), "projectId": format!("project-inbox-{number}"), "worktreeParentProjectId": "project-ghostex" })

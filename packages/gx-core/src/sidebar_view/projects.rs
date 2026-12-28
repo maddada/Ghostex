@@ -161,6 +161,15 @@ pub fn project_sidebar_icon_data_url(
         })
 }
 
+/// Whether Ghostex made `project` for its own chats: Main Hub, Ask Ghostex AI's folder, No project,
+/// a GBot's folder or Autopilot's.
+pub fn is_ghostex_own_project(project: &PresentationProject) -> bool {
+    super::home_space::stands_at_home(project)
+        || project.gbots_project
+        || project.gbots_bot.is_some()
+        || project.autopilot_supervisor_project
+}
+
 /// The letter or icon chosen for a project, which a tile of its own draws in place of the picture
 /// [`project_sidebar_icon_data_url`] answers.
 pub fn project_sidebar_icon_tile(

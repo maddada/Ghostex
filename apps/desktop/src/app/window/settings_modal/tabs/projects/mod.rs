@@ -28,7 +28,7 @@ use gpui::{
 };
 use items::{ProjectItem, projects_from_hud};
 use own_values::{OwnValue, SetupFile, ValueOnItsWay};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use value_row::TextEdit;
 use views::ViewDraft;
@@ -102,6 +102,31 @@ impl ProjectsTab {
             more_menu: None,
             preview_applied: false,
         }
+    }
+
+    /// The projects the page is about. Ghostex's own (Main Hub, No project) are left out, so a
+    /// person with one project gets that project's page; one with a value of its own stays, or
+    /// nobody could see or change it.
+    fn listed_projects(
+        &self,
+        projects: Vec<ProjectItem>,
+        custom_views: &Value,
+        beads_on: bool,
+    ) -> Vec<ProjectItem> {
+        let kept: Vec<bool> = projects
+            .iter()
+            .map(|project| {
+                !project.ghostex_own
+                    || !self
+                        .changes(&projects, project, custom_views, beads_on)
+                        .is_empty()
+            })
+            .collect();
+        projects
+            .into_iter()
+            .zip(kept)
+            .filter_map(|(project, kept)| kept.then_some(project))
+            .collect()
     }
 
     /// Opens a project's page at its top.
@@ -220,6 +245,7 @@ impl Render for ProjectsTab {
         };
         self.apply_preview(cx);
         self.settle_saves(&projects);
+        let projects = self.listed_projects(projects, &custom_views, beads_on);
         self.ensure_linear_keys(cx);
         // The project Settings opened from, else the first one.
         let current = projects
