@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::{instance_directory, running_on_hyprland, send_request};
-use crate::app::hey_ghostex::floating::{CARD_TITLE, TITLE};
+use crate::app::hey_ghostex::floating::{CARD_TITLE, TITLES};
 
 /// The address of the window that had the keyboard before the card.
 static BEFORE: Mutex<Option<String>> = Mutex::new(None);
@@ -61,7 +61,7 @@ pub(crate) fn take() {
                 return;
             }
             // A click on one of the pen's pictures of the screens gave it to that.
-            if let Some((_, address)) = front.filter(|(title, _)| title != TITLE)
+            if let Some((_, address)) = front.filter(|(title, _)| !TITLES.contains(&title.as_str()))
                 && let Ok(mut before) = BEFORE.lock()
             {
                 *before = Some(address);
