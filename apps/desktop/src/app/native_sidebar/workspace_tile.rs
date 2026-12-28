@@ -17,7 +17,7 @@
 //! User: "please let's bring back the work workspace to be a toggle in the spaces row i can't keep clicking on it bottom left of the rail". The workspace tile stays at the start of the Spaces row in both Rail and Classic layouts (no longer hidden when the rail is on).
 //!
 //! CDXC:Workspaces 2026-11-24 DECISION:
-//! User: draw the Spaces-row workspace toggle as a plain glyph (just the briefcase or person icon, no colored circle or card fill behind it) in the same tone (`appearance.chrome_icon`) and size (`16pt`) as the neighbouring Spaces-row icons, with the row's normal tile hairline and hover/active chrome. Remove the duplicate workspace switch from the bottom of the left rail (`app/sidebar_rail/render.rs`); the Spaces-row tile replaces it. The workspace right-click menu keeps `workspace_badge`.
+//! User: draw the Spaces-row workspace toggle as a plain glyph (just the briefcase or person icon, no colored circle or card fill behind it) in the same tone (`appearance.chrome_icon`) and size (`16pt`) as the neighbouring Spaces-row icons, with the row's normal hover/active chrome. Remove the duplicate workspace switch from the bottom of the left rail (`app/sidebar_rail/render.rs`); the Spaces-row tile replaces it. The workspace right-click menu keeps `workspace_badge`.
 //!
 //! CDXC:Workspaces 2026-11-26 DECISION:
 //! User: "if i pick show work's spaces please hide the toggle between workspaces, not needed anymore". While the window's Spaces row shows another workspace's Spaces (Settings > Workspaces > Show Work's Spaces, with Spaces on) the tile and its hairline are not drawn; they come back when that switch is off. The workspace menu and the Go to Workspace hotkeys still switch.
@@ -116,12 +116,11 @@ impl GhostexGpuiApp {
             .aria_label(aria_label)
             .flex_shrink_0()
             .w(px(WORKSPACE_TILE_WIDTH * scale))
-            .h(px(28.0 * scale))
+            .h(px(super::space_tabs::TAB_HEIGHT * scale))
             .flex()
             .items_center()
             .justify_center()
             .rounded(px(super::navigation::SIDEBAR_TOP_ROW_BUTTON_RADIUS * scale))
-            .bg(super::usage::usage_card_fills(appearance.light).rest)
             .cursor_pointer()
             .hover(|tile| tile.bg(super::usage::usage_card_fills(appearance.light).hover))
             .active(|tile| tile.bg(appearance.selected))

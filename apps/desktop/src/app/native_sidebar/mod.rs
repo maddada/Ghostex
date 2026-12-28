@@ -93,6 +93,7 @@ mod space_drag;
 mod space_gesture;
 mod space_hold;
 mod space_row_fit;
+mod space_tabs;
 mod space_tint;
 pub(crate) mod state;
 pub(crate) mod status;
