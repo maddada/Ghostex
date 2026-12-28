@@ -339,7 +339,7 @@ impl GpuiNotificationFeedItem {
                 .filter(|id| !id.is_empty())
                 .map(str::to_string),
             read: value.get("read")?.as_bool()?,
-            limit: value["limit"] == Value::Bool(true),
+            limit: value["limit"] == true,
             blocks: ghostex_gx_core::blocks_work(value),
             seen: value
                 .get("seen")
