@@ -250,6 +250,13 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// The user opens `session` or starts it.
+    pub(super) fn islands_user_opened(&mut self, session: &SessionKey) {
+        let row = self.gx_store_main_chat_of(session);
+        self.islands.opened = Some(row.unwrap_or_else(|| session.clone()));
+        self.islands.opened_group = None;
+    }
+
     /// The user unfolds or goes to a project in the sidebar: it is not only swiped past any more.
     pub(crate) fn islands_opened_group(&mut self, group: &str) {
         if self.islands_on() {

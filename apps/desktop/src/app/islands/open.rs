@@ -117,9 +117,7 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> Option<Content> {
         let asked = self.take_row_open(&session);
-        let row = self.gx_store_main_chat_of(&session);
-        self.islands.opened = Some(row.unwrap_or_else(|| session.clone()));
-        self.islands.opened_group = None;
+        self.islands_user_opened(&session);
         if is_pending_session_id(&session.session_id) && self.failed_start(&session).is_none() {
             self.islands_wait_for_row(&session, asked, cx);
             return None;
