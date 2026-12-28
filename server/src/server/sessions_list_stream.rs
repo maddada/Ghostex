@@ -4,22 +4,36 @@
 //! The user chose to push the phone's sessions list over its link instead of the 5 s SSH poll ("push the sessions list over the existing socket"), adding "let's please not break things on older versions at all, so we might need to keep both". Measured on a test computer with 32 sessions: the poll moved about 460 KiB a minute while nothing changed, 99% of an idle phone's traffic. So a socket opened on this stream gets the whole mobile summary once (the value `ghostex sessions --json --mobile-summary` prints, built by the same code), then only what changed: top-level fields set or removed, sessions added, changed or removed, and the order when it moved. A phone opens it only when `ghostex server endpoint` lists `sessionsListStream`; every other phone, and this phone against an older computer, keeps the SSH poll unchanged.
 //!
 //! CDXC:StateSync 2026-11-12 WHY:
-//! While an agent works the summary changes every one to two seconds (`gitStatus` of every session in its project, `lastInteractionAt`), so pushing the whole list on each change cost more than the poll (564 KB in 40 s against 47 KB as patches). Patches leave at most every [`MIN_PUSH_GAP_MS`]. The summary is rebuilt when gxserver's database changed (the CLI memo's stamp, summary_memo.rs) and at least every [`REBUILD_MS`] for what is worked out at read time without being stored (time-based activity, cached git status), so the list is never staler than the poll it replaces. A quiet list still sends a small `sessionsListAlive` every [`ALIVE_MS`], so the phone can tell a quiet list from a socket iOS suspended.
+//! While an agent works the summary changes every one to two seconds (`gitStatus` of every session in its project, `lastInteractionAt`), so pushing the whole list on each change cost more than the poll (564 KB in 40 s against 47 KB as patches). Patches leave at most every [`MIN_PUSH_GAP_MS`]. The summary is rebuilt on real presentation/session/project/overlay/settings changes (exact 15-table + `global_sidebar_commands` write generations, `PresentationSnapshotOverlays`, event-hub presentation counter, model pins, and settings file stamp — ignoring unrelated WAL writes such as chat resources, message numbers, deliveries, and handovers) and checked at least every [`REBUILD_MS`] for external repair passes and wall-clock-dependent fields, built in-process directly from `AppState` and the shared presentation snapshot cache with zero loopback HTTP traffic. A quiet list still sends a small `sessionsListAlive` every [`ALIVE_MS`], so the phone can tell a quiet list from a socket iOS suspended.
 //! SEE-ALSO: `GXSERVER_EVENTS_STREAM_SESSIONS_LIST` in packages/gx-protocol/src/lib.rs, `ENDPOINT_CAPABILITIES` in server/src/cli.rs, apps/mobile/app/src/inventory/summaryStream.ts (the phone's twin, which applies the patches).
 
-use std::time::Duration;
+use std::path::Path;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, UNIX_EPOCH};
 
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use crate::domain::DomainRepository;
 use crate::events::EventClientSender;
-use crate::ghostex_cli::args::parse_args;
 use crate::ghostex_cli::sessions::{
-    database_stamp, mobile_summary_value, swap_chosen_icons_for_refs, swap_icons_for_refs,
+    apply_flow_lanes_from_snapshot, assemble_cli_session_list_in_process,
+    assemble_mobile_summary_map, compact_mobile_sidebar_hud, swap_chosen_icons_for_refs,
+    swap_icons_for_refs,
 };
-use crate::server::AppState;
-use std::sync::Arc;
+use crate::presentation::{
+    presentation_db_write_track, presentation_revision_write_generation, DbFileStamp,
+    PresentationSnapshotOverlays,
+};
+use crate::server::{
+    all_snapshot_sessions_fresh, has_fresh_full_repair,
+    read_cached_full_presentation_snapshot_in_sequence_with_prefetched, read_db_data_version,
+    read_presentation_snapshot_in_sequence, run_due_full_repair_passes, run_due_repair_passes,
+    strip_snapshot_icons_to_refs, try_get_cached_full_presentation_snapshot_in_sequence, AppState,
+};
+use crate::storage::open_gxserver_database;
 
 const CHECK_MS: u64 = 1_000;
 const REBUILD_MS: u64 = 5_000;
@@ -47,6 +61,23 @@ pub(crate) struct SummaryShape {
     pub(crate) recent_preview: bool,
     /// `flowLanes=1`: the phone's list is set to Ghostex Flow (ghostex_cli/sessions/flow_lanes.rs).
     pub(crate) flow_lanes: bool,
+}
+
+impl SummaryShape {
+    fn slot_index(self) -> usize {
+        8 * usize::from(self.chosen_icon_refs)
+            + 4 * usize::from(self.flow_lanes)
+            + 2 * usize::from(self.icon_refs)
+            + usize::from(self.recent_preview)
+    }
+}
+
+/// Per-`AppState` shared cache of the 16 `SummaryShape` slots so connected phones share builds
+/// while independent test daemons never collide or retain static cache memory after drop.
+#[derive(Default)]
+pub(crate) struct SessionsListCache {
+    slots: [tokio::sync::Mutex<Option<BuiltSummary>>; 16],
+    resolved_db_path: OnceLock<String>,
 }
 
 /// One socket's list stream; dropping it stops the task.
@@ -83,69 +114,619 @@ impl Drop for SessionsListStream {
 }
 
 type Summary = Arc<Map<String, Value>>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FileMetaStamp {
+    modified_nanos: u128,
+    len: u64,
+    #[cfg(unix)]
+    ino: u64,
+    #[cfg(unix)]
+    ctime: i64,
+    #[cfg(unix)]
+    ctime_nsec: i64,
+}
+
+impl FileMetaStamp {
+    fn read(path: &Path) -> Option<Self> {
+        let meta = std::fs::metadata(path).ok()?;
+        let modified_nanos = meta
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |elapsed| elapsed.as_nanos());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            Some(Self {
+                modified_nanos,
+                len: meta.len(),
+                ino: meta.ino(),
+                ctime: meta.ctime(),
+                ctime_nsec: meta.ctime_nsec(),
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            Some(Self {
+                modified_nanos,
+                len: meta.len(),
+            })
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SettingsFileStamp {
+    settings: Option<FileMetaStamp>,
+    held: Option<FileMetaStamp>,
+}
+
+impl SettingsFileStamp {
+    fn read(paths: &crate::paths::GxserverPaths) -> Self {
+        let settings_path = crate::shared_settings_file::shared_settings_path(paths);
+        let held_path = paths.app_state_dir.join("held-settings.json");
+        Self {
+            settings: FileMetaStamp::read(&settings_path),
+            held: FileMetaStamp::read(&held_path),
+        }
+    }
+}
+
+/// Exact invalidation fingerprint for `sessionsList` stream builds.
+///
+/// Tracks every SQLite table read by `sessionsList` (the 15 presentation snapshot tables plus
+/// `global_sidebar_commands`), all 15 in-memory `PresentationSnapshotOverlays`, the event hub's
+/// presentation-relevant broadcast counter, presentation revision writes, remembered default model
+/// pins, shared settings files, and (for `flowLanes=1`) `client-storage.sqlite3`. Unrelated WAL
+/// writes (chat resources, message numbers, send ledgers, message deliveries, session handovers,
+/// WAL checkpoints) and `sessionChat*` frames do not move this stamp.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct StreamStamp {
+    db_path: String,
+    server_id: String,
+    presentation_db_write_gen: u64,
+    presentation_active_writers: usize,
+    global_sidebar_commands_write_gen: u64,
+    global_sidebar_commands_active_writers: usize,
+    presentation_changes: u64,
+    presentation_revision_gen: u64,
+    overlays: PresentationSnapshotOverlays,
+    model_pins_gen: u64,
+    workspaces_enabled: bool,
+    settings_stamp: SettingsFileStamp,
+    flow_client_storage_stamp: Option<DbFileStamp>,
+}
+
+impl StreamStamp {
+    fn is_cacheable(&self) -> bool {
+        self.presentation_active_writers == 0 && self.global_sidebar_commands_active_writers == 0
+    }
+}
+
+struct CapturedStamp {
+    stamp: StreamStamp,
+    /// `any_pooled_write_gen` captured before `db_stamp`. While unchanged, a `db_stamp` mismatch
+    /// proves an unpooled or external SQLite writer modified `state.db`, invalidating the cached
+    /// summary immediately without coupling it to unrelated pooled WAL writes.
+    any_pooled_write_gen: u64,
+}
+
 struct BuiltSummary {
-    stamp: String,
+    stamp: StreamStamp,
+    any_pooled_write_gen: u64,
+    db_stamp: DbFileStamp,
+    has_clock_dependent_rows: bool,
     at: u64,
     summary: Summary,
 }
-async fn shared_summary(stamp: &str, shape: SummaryShape) -> Option<(Summary, u64)> {
-    // Each wire shape has its own build slot. Patches, sequence numbers and
-    // request acknowledgements remain per socket. Rebuild for clock changes too.
-    static SLOTS: std::sync::OnceLock<[tokio::sync::Mutex<Option<BuiltSummary>>; 16]> =
-        std::sync::OnceLock::new();
-    let slot = &SLOTS.get_or_init(Default::default)[8 * usize::from(shape.chosen_icon_refs)
-        + 4 * usize::from(shape.flow_lanes)
-        + 2 * usize::from(shape.icon_refs)
-        + usize::from(shape.recent_preview)];
-    let mut held = slot.lock().await;
-    let now = now_ms();
-    if let Some(old) = held
-        .as_ref()
-        .filter(|old| old.stamp == stamp && now.saturating_sub(old.at) < REBUILD_MS)
-    {
-        return Some((old.summary.clone(), old.at));
+
+impl BuiltSummary {
+    /// Checks whether this cached summary still matches `captured`.
+    /// Returns `Ok(true)` on a valid hit, `Ok(false)` when tracked generations/overlays/settings
+    /// changed, and `Err(())` when an external/unpooled SQLite write changed `state.db` while
+    /// `any_pooled_write_gen` stood still (caller must evict this entry immediately so a later
+    /// unrelated pooled write cannot resurrect it).
+    fn check_fresh(&self, captured: &CapturedStamp) -> Result<bool, ()> {
+        if !captured.stamp.is_cacheable() || self.stamp != captured.stamp {
+            return Ok(false);
+        }
+        if self.any_pooled_write_gen == captured.any_pooled_write_gen
+            && DbFileStamp::read(&self.stamp.db_path) != self.db_stamp
+        {
+            return Err(());
+        }
+        Ok(true)
     }
-    let summary = Arc::new(build(shape).await?);
-    // A cold build can itself take a full refresh interval. Start the
-    // freshness window on completion, keeping the pre-build change stamp.
-    let now = now_ms();
-    *held = Some(BuiltSummary {
-        stamp: stamp.to_string(),
-        at: now,
-        summary: summary.clone(),
-    });
-    Some((summary, now))
 }
 
-async fn build(shape: SummaryShape) -> Option<Map<String, Value>> {
-    tokio::task::spawn_blocking(move || {
-        let mut flags = parse_args(&[]).flags;
-        // The snapshot read inside sends refs already (ghostex_cli/sessions/inventory.rs).
-        if shape.icon_refs {
-            flags.insert_bool("iconRefs", true);
-        }
-        if shape.chosen_icon_refs {
-            flags.insert_bool("chosenIconRefs", true);
-        }
-        flags.insert_bool("recentPreview", shape.recent_preview);
-        flags.insert_bool("flowLanes", shape.flow_lanes);
-        match mobile_summary_value(&flags, false) {
-            Ok(Value::Object(mut map)) => {
-                keep_read_git_fields(&mut map);
-                if shape.icon_refs {
-                    swap_icons_for_refs(&mut map);
-                }
-                if shape.chosen_icon_refs {
-                    swap_chosen_icons_for_refs(&mut map);
-                }
-                Some(map)
-            }
-            _ => None,
-        }
+async fn resolve_db_path(state: &Arc<AppState>) -> String {
+    if let Some(path) = state.sessions_list_cache.resolved_db_path.get() {
+        return path.clone();
+    }
+    let state_clone = state.clone();
+    let resolved = tokio::task::spawn_blocking(move || {
+        let _off = crate::server::http_dispatch::mark_off_worker();
+        open_gxserver_database(&state_clone.paths)
+            .ok()
+            .and_then(|db| db.path().filter(|p| !p.is_empty()).map(str::to_string))
     })
     .await
     .ok()
     .flatten()
+    .unwrap_or_else(|| state.paths.state_db_file.to_string_lossy().to_string());
+    let _ = state
+        .sessions_list_cache
+        .resolved_db_path
+        .set(resolved.clone());
+    resolved
+}
+
+fn capture_stamp(state: &AppState, db_path: &str, shape: SummaryShape) -> CapturedStamp {
+    // Read presentation_changes BEFORE write generations and overlays so any change landing
+    // mid-capture leaves a pre-change stamp rather than stamping older data as newer.
+    let presentation_changes = state.event_hub.presentation_change_count();
+    let presentation_revision_gen = presentation_revision_write_generation();
+    let track = presentation_db_write_track(db_path);
+    let active_before = track.active_writers();
+    let cmd_active_before = track.global_sidebar_commands_active_writers();
+    let presentation_db_write_gen = track.presentation_write_gen();
+    let global_sidebar_commands_write_gen = track.global_sidebar_commands_write_gen();
+    let any_pooled_write_gen = track.any_pooled_write_gen();
+    let presentation_active_writers = active_before.max(track.active_writers());
+    let global_sidebar_commands_active_writers =
+        cmd_active_before.max(track.global_sidebar_commands_active_writers());
+    let overlays = PresentationSnapshotOverlays::read();
+    let model_pins_gen = crate::agent_model_pins::defaults_generation();
+    let workspaces_enabled = crate::workspaces::workspaces_feature_enabled();
+    let settings_stamp = SettingsFileStamp::read(&state.paths);
+    let flow_client_storage_stamp = shape.flow_lanes.then(|| {
+        let client_storage = state.paths.app_state_dir.join("client-storage.sqlite3");
+        DbFileStamp::read(&client_storage.to_string_lossy())
+    });
+    CapturedStamp {
+        stamp: StreamStamp {
+            db_path: db_path.to_string(),
+            server_id: state.metadata.server_id.clone(),
+            presentation_db_write_gen,
+            presentation_active_writers,
+            global_sidebar_commands_write_gen,
+            global_sidebar_commands_active_writers,
+            presentation_changes,
+            presentation_revision_gen,
+            overlays,
+            model_pins_gen,
+            workspaces_enabled,
+            settings_stamp,
+            flow_client_storage_stamp,
+        },
+        any_pooled_write_gen,
+    }
+}
+
+async fn check_repairs_only(state: Arc<AppState>) -> bool {
+    tokio::task::spawn_blocking(move || {
+        let _off = crate::server::http_dispatch::mark_off_worker();
+        let Ok(db) = open_gxserver_database(&state.paths) else {
+            return true;
+        };
+        if has_fresh_full_repair(&db) {
+            return false;
+        }
+        let server_id = state.metadata.server_id.as_str();
+        let repository = DomainRepository::new(&db, server_id);
+        let Ok(revision_before) = crate::presentation::read_presentation_revision(&db) else {
+            return true;
+        };
+        let clean_before = (db.is_autocommit() && crate::domain::sessions_active_writers() == 0)
+            .then_some((crate::domain::sessions_write_generation(), revision_before));
+        let Ok(sessions) = repository.list_presentation_sessions() else {
+            return true;
+        };
+        run_due_full_repair_passes(
+            &state,
+            &db,
+            &repository,
+            &sessions,
+            "sessions-list-stream-repair-check",
+            clean_before,
+        )
+        .unwrap_or(true)
+    })
+    .await
+    .unwrap_or(true)
+}
+
+async fn shared_summary(
+    state: &Arc<AppState>,
+    db_path: &str,
+    captured: &CapturedStamp,
+    shape: SummaryShape,
+) -> Option<(Summary, u64, StreamStamp, u64, DbFileStamp)> {
+    // Each wire shape has its own build slot on `AppState`. Patches, sequence numbers and
+    // request acknowledgements remain per socket.
+    let slot = &state.sessions_list_cache.slots[shape.slot_index()];
+    let mut held = slot.lock().await;
+    let now = now_ms();
+    let mut external_evicted = false;
+    if let Some(old) = held.as_mut() {
+        match old.check_fresh(captured) {
+            Ok(true) if now.saturating_sub(old.at) < REBUILD_MS => {
+                return Some((
+                    old.summary.clone(),
+                    old.at,
+                    old.stamp.clone(),
+                    old.any_pooled_write_gen,
+                    old.db_stamp.clone(),
+                ));
+            }
+            Ok(true) if !old.has_clock_dependent_rows => {
+                // `REBUILD_MS` elapsed with zero presentation/overlay/settings changes and no
+                // clock-dependent rows. Run only the lightweight 5 s repair gate check; if
+                // zmx/sidecars reported no changes and the stamp still matches, reuse the
+                // existing summary without rebuilding the full snapshot or JSON tree.
+                let repair_changed = check_repairs_only(state.clone()).await;
+                if !repair_changed {
+                    let after_repair = capture_stamp(state, db_path, shape);
+                    if old.check_fresh(&after_repair) == Ok(true) {
+                        let refreshed_at = now_ms();
+                        old.at = refreshed_at;
+                        return Some((
+                            old.summary.clone(),
+                            refreshed_at,
+                            old.stamp.clone(),
+                            old.any_pooled_write_gen,
+                            old.db_stamp.clone(),
+                        ));
+                    }
+                }
+            }
+            Ok(true) | Ok(false) => {}
+            Err(()) => {
+                external_evicted = true;
+            }
+        }
+    }
+    if external_evicted {
+        *held = None;
+    }
+
+    // Re-capture right before building so any write that committed while waiting on `slot` is
+    // reflected in the cached entry's pre-build stamp.
+    let pre = capture_stamp(state, db_path, shape);
+    let pre_db_stamp = DbFileStamp::read(&pre.stamp.db_path);
+    let built = build_in_process(state.clone(), shape).await?;
+    let summary = Arc::new(built.summary);
+    // A cold build can itself take a full refresh interval. Start the freshness window on
+    // completion, keeping the pre-build change stamp so any write during the build invalidates.
+    let completed_at = now_ms();
+    if pre.stamp.is_cacheable() {
+        *held = Some(BuiltSummary {
+            stamp: pre.stamp.clone(),
+            any_pooled_write_gen: pre.any_pooled_write_gen,
+            db_stamp: pre_db_stamp.clone(),
+            has_clock_dependent_rows: built.has_clock_dependent_rows,
+            at: completed_at,
+            summary: summary.clone(),
+        });
+    } else {
+        *held = None;
+    }
+    Some((
+        summary,
+        completed_at,
+        pre.stamp,
+        pre.any_pooled_write_gen,
+        pre_db_stamp,
+    ))
+}
+
+struct InProcessSummaryBuild {
+    summary: Map<String, Value>,
+    has_clock_dependent_rows: bool,
+}
+
+fn read_stream_settings(paths: &crate::paths::GxserverPaths) -> Map<String, Value> {
+    crate::shared_settings_file::read_shared_settings_arc(paths)
+        .and_then(|value| value.as_object().cloned())
+        .unwrap_or_default()
+}
+
+fn snapshot_has_session(snapshot: &Value, session: &Value) -> bool {
+    let (Some(project_id), Some(session_id)) = (
+        session.get("projectId").and_then(Value::as_str),
+        session.get("sessionId").and_then(Value::as_str),
+    ) else {
+        return false;
+    };
+    snapshot
+        .get("sessions")
+        .and_then(Value::as_array)
+        .is_some_and(|sessions| {
+            sessions.iter().any(|row| {
+                row.get("projectId").and_then(Value::as_str) == Some(project_id)
+                    && row.get("sessionId").and_then(Value::as_str) == Some(session_id)
+            })
+        })
+}
+
+fn has_clock_dependent_rows(
+    raw_sessions: &[Value],
+    summary: &Map<String, Value>,
+    flow_lanes: bool,
+) -> bool {
+    if flow_lanes {
+        return true;
+    }
+    let now = chrono::Utc::now().timestamp_millis();
+    if raw_sessions.iter().any(|session| {
+        if crate::presentation::pending_session_rename_title(session, now).is_some() {
+            return true;
+        }
+        if session.get("snoozedUntil").is_some_and(|v| !v.is_null()) {
+            return true;
+        }
+        let Some(runtime) = session.get("runtimeSettings").and_then(Value::as_object) else {
+            return false;
+        };
+        if runtime.contains_key("sessionChatSnoozedWaits")
+            || runtime.contains_key("sessionChatOpenQuestions")
+            || runtime.contains_key("sessionChatNeedsYou")
+        {
+            return true;
+        }
+        runtime
+            .get("agentActivity")
+            .and_then(Value::as_object)
+            .is_some_and(|activity| {
+                activity.get("activity").and_then(Value::as_str) == Some("working")
+                    || activity.get("titleSpinnerActive").and_then(Value::as_bool) == Some(true)
+                    || activity.get("sessionChatPrompt").is_some()
+            })
+    }) {
+        return true;
+    }
+    summary
+        .get("sessions")
+        .and_then(Value::as_array)
+        .is_some_and(|sessions| {
+            sessions.iter().any(|session| {
+                session.get("activity").and_then(Value::as_str) == Some("working")
+                    || session.get("awaitingApproval") == Some(&Value::Bool(true))
+                    || session.get("waitSnoozed") == Some(&Value::Bool(true))
+                    || session.get("backgroundWorkDetectedAt").is_some()
+                    || session.get("delayedSendDeadlineAt").is_some()
+                    || session.get("delayedSendRemainingLabel").is_some()
+                    || session.get("sendWhenAgentStopsActive") == Some(&Value::Bool(true))
+                    || session.get("sendWhenAllProjectSessionsStopActive")
+                        == Some(&Value::Bool(true))
+                    || session.get("closeAfterDone") == Some(&Value::Bool(true))
+                    || session.get("closeAfterDoneDeadlineAt").is_some()
+            })
+        })
+}
+
+async fn build_in_process(
+    state: Arc<AppState>,
+    shape: SummaryShape,
+) -> Option<InProcessSummaryBuild> {
+    tokio::task::spawn_blocking(move || build_in_process_blocking(&state, shape))
+        .await
+        .ok()
+        .flatten()
+}
+
+fn build_in_process_blocking(
+    state: &AppState,
+    shape: SummaryShape,
+) -> Option<InProcessSummaryBuild> {
+    let _off = crate::server::http_dispatch::mark_off_worker();
+    let db = open_gxserver_database(&state.paths).ok()?;
+    if let Some(path) = db.path().filter(|p| !p.is_empty()) {
+        let _ = state
+            .sessions_list_cache
+            .resolved_db_path
+            .set(path.to_string());
+    }
+    let server_id = state.metadata.server_id.as_str();
+    let repository = DomainRepository::new(&db, server_id);
+
+    // 1. Live (non-stopped) sessions, mirroring `/api/listSessions { includeStopped: false }`.
+    let mut sessions = repository.list_sessions_excluding_stopped(None).ok()?;
+    let live_repaired =
+        run_due_repair_passes(state, &db, &repository, &sessions, "sessions-list-stream").ok()?;
+    if live_repaired {
+        sessions = repository.list_sessions_excluding_stopped(None).ok()?;
+    }
+
+    // 2. Shared full presentation snapshot (reusing the in-process cache populated by desktop WS,
+    // HTTP `/api/readPresentationSnapshot`, and other `sessionsList` stream shapes).
+    let cached = if has_fresh_full_repair(&db) {
+        try_get_cached_full_presentation_snapshot_in_sequence(state, &db, server_id)
+            .ok()?
+            .filter(|cached| all_snapshot_sessions_fresh(&db, &cached.snapshot(false)))
+    } else {
+        None
+    };
+    let cached = match cached {
+        Some(cached) => cached,
+        None => {
+            let revision_before = crate::presentation::read_presentation_revision(&db).ok()?;
+            let clean_before = (db.is_autocommit()
+                && crate::domain::sessions_active_writers() == 0)
+                .then_some((crate::domain::sessions_write_generation(), revision_before));
+            let data_version_before = read_db_data_version(&db);
+            let total_changes_before = db.total_changes();
+            let presentation_sessions = repository.list_presentation_sessions().ok()?;
+            let sessions_changed = run_due_full_repair_passes(
+                state,
+                &db,
+                &repository,
+                &presentation_sessions,
+                "sessions-list-stream",
+                clean_before,
+            )
+            .ok()?;
+            if sessions_changed {
+                sessions = repository.list_sessions_excluding_stopped(None).ok()?;
+            }
+            let prefetched = (!sessions_changed && db.total_changes() == total_changes_before)
+                .then_some((
+                    revision_before,
+                    data_version_before,
+                    total_changes_before,
+                    presentation_sessions,
+                ));
+            read_cached_full_presentation_snapshot_in_sequence_with_prefetched(
+                state, &db, server_id, prefetched,
+            )
+            .ok()?
+        }
+    };
+
+    let base_snapshot = if shape.icon_refs {
+        cached.http_icon_refs_snapshot()
+    } else {
+        cached.snapshot(false)
+    };
+
+    // Rare fallback: if a non-stopped session with `lifecycleState` = `missing`/`unknown` is
+    // pinned/tagged and exceeded `select_presentation_sessions`'s per-project cap in the full
+    // snapshot, compute the keyed snapshot so output stays 100% identical to `/api/readPresentationSnapshot`.
+    let fallback_snapshot: Option<Value> = {
+        let missing_capped = sessions.iter().any(|session| {
+            !crate::presentation::is_active(session)
+                && crate::presentation::should_include_presentation_session(session)
+                && !snapshot_has_session(&base_snapshot, session)
+        });
+        if missing_capped {
+            let keys: Vec<(String, String)> = sessions
+                .iter()
+                .filter_map(|session| {
+                    Some((
+                        session.get("projectId")?.as_str()?.to_string(),
+                        session.get("sessionId")?.as_str()?.to_string(),
+                    ))
+                })
+                .collect();
+            let revision = crate::presentation::read_presentation_revision(&db).ok()?;
+            let keyed_sessions = repository.list_presentation_sessions_for(&keys).ok()?;
+            let snap = read_presentation_snapshot_in_sequence(
+                state,
+                &db,
+                server_id,
+                revision,
+                keyed_sessions,
+            )
+            .ok()?;
+            Some(if shape.icon_refs {
+                strip_snapshot_icons_to_refs(&snap)
+            } else {
+                snap
+            })
+        } else {
+            None
+        }
+    };
+    let snapshot_ref = fallback_snapshot.as_ref().unwrap_or(&base_snapshot);
+
+    // 3. Settings, recent projects, projects metadata, and sidebar HUD — all read in-process.
+    let settings = read_stream_settings(&state.paths);
+    let actions_on = ghostex_settings_catalog::built_in_extensions::enabled(
+        &settings,
+        ghostex_settings_catalog::built_in_extensions::ACTIONS,
+    );
+    let recent_projects = repository.list_recent_projects().ok()?;
+    let revision = Value::String(format!("req-{}", uuid::Uuid::new_v4()));
+
+    let (result, mobile_hud) = repository
+        .try_with_project_metadata(|projects| {
+            let result = assemble_cli_session_list_in_process(
+                projects,
+                recent_projects,
+                &sessions,
+                &revision,
+                snapshot_ref,
+                shape.chosen_icon_refs,
+            );
+            let mut hud = crate::sidebar_hud::read_sidebar_hud(projects, None);
+            crate::sidebar_hud::annotate_mobile_sidebar_hud_agents(
+                &mut hud,
+                &state.paths,
+                &db,
+                projects,
+                Some(&settings),
+            );
+            if actions_on {
+                if let Some(hud_obj) = hud.as_object_mut() {
+                    hud_obj.insert(
+                        "commandsByProject".to_string(),
+                        crate::sidebar_hud::read_sidebar_hud_commands_by_project(projects),
+                    );
+                    hud_obj.insert(
+                        "globalCommands".to_string(),
+                        crate::sidebar_hud::read_sidebar_hud_global_commands(
+                            &repository.list_global_sidebar_commands()?,
+                        ),
+                    );
+                }
+            }
+            let mobile_hud = compact_mobile_sidebar_hud(&hud, actions_on);
+            Ok((result, mobile_hud))
+        })
+        .ok()?;
+
+    let mut merged = assemble_mobile_summary_map(
+        &result,
+        &settings,
+        Some(&mobile_hud),
+        actions_on,
+        shape.recent_preview,
+    );
+
+    // 4. Optional Ghostex Flow lanes (`flowLanes=1`), reading the document and full icon-refs
+    // snapshot directly in-process without cloning the JSON Value tree.
+    if shape.flow_lanes {
+        if let Ok(document) = crate::flow_lanes::read_flow_document(&db) {
+            let flow_snapshot_arc = cached.http_icon_refs_snapshot();
+            if let Ok(flow_snapshot) = ghostex_gx_core::protocol::PresentationSnapshot::deserialize(
+                flow_snapshot_arc.as_ref(),
+            ) {
+                let settings_value = Value::Object(settings);
+                let client_storage = state.paths.app_state_dir.join("client-storage.sqlite3");
+                apply_flow_lanes_from_snapshot(
+                    &mut merged,
+                    &document,
+                    server_id,
+                    flow_snapshot,
+                    &settings_value,
+                    &client_storage,
+                );
+            }
+        }
+    }
+
+    keep_read_git_fields(&mut merged);
+    if shape.icon_refs {
+        swap_icons_for_refs(&mut merged);
+    }
+    if shape.chosen_icon_refs {
+        swap_chosen_icons_for_refs(&mut merged);
+    }
+
+    let clock_dependent = has_clock_dependent_rows(&sessions, &merged, shape.flow_lanes);
+    Some(InProcessSummaryBuild {
+        summary: merged,
+        has_clock_dependent_rows: clock_dependent,
+    })
+}
+
+#[cfg(test)]
+pub(crate) async fn build_summary_for_test(
+    state: Arc<AppState>,
+    shape: SummaryShape,
+) -> Option<Map<String, Value>> {
+    build_in_process(state, shape).await.map(|b| b.summary)
 }
 
 /// CDXC:StateSync 2026-11-12 WHY:
@@ -188,50 +769,108 @@ async fn run(
     mut reads: mpsc::UnboundedReceiver<Value>,
     shape: SummaryShape,
 ) {
+    let db_path = resolve_db_path(&state).await;
+    let mut pres_rx = state.event_hub.subscribe_presentation_changes();
     let mut sent: Option<Summary> = None;
     let mut sent_boxes: Option<Value> = None;
     let mut seq: u64 = 0;
-    let mut built_stamp = String::new();
+    let mut built_stamp: Option<StreamStamp> = None;
+    let mut built_any_pooled_write_gen: u64 = 0;
+    let mut built_db_stamp: Option<DbFileStamp> = None;
     let mut built_at = 0u64;
+    let mut built_boxes_gen: Option<u64> = None;
+    let mut boxes_checked_at = 0u64;
     let mut pushed_at = 0u64;
     let mut sent_at = 0u64;
+    let mut coalesced_change = false;
+    let mut pending_external_rebuild = false;
     let mut ticker = tokio::time::interval(Duration::from_millis(CHECK_MS));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
+        let remaining_gap_ms = if sent.is_some() {
+            MIN_PUSH_GAP_MS.saturating_sub(now_ms().saturating_sub(pushed_at))
+        } else {
+            0
+        };
         let request_id = tokio::select! {
-            _ = ticker.tick() => None,
             read = reads.recv() => match read {
                 Some(id) => Some(id),
                 None => return,
             },
+            _ = ticker.tick() => None,
+            Ok(()) = pres_rx.changed(), if sent.is_some() && !coalesced_change => {
+                pres_rx.borrow_and_update();
+                if now_ms().saturating_sub(pushed_at) < MIN_PUSH_GAP_MS {
+                    coalesced_change = true;
+                    continue;
+                }
+                None
+            }
+            _ = tokio::time::sleep(Duration::from_millis(remaining_gap_ms)), if coalesced_change => {
+                coalesced_change = false;
+                None
+            }
         };
         let now = now_ms();
-        // A Native <-> Terminal-based switch's flag (`switchingHostMode`) lives in memory, not in the database.
-        let stamp = format!(
-            "{} {}",
-            database_stamp(),
-            crate::acp::host_mode_switching::changes()
-        );
-        let due =
-            sent.is_none() || stamp != built_stamp || now.saturating_sub(built_at) >= REBUILD_MS;
         let may_push = request_id.is_some() || now.saturating_sub(pushed_at) >= MIN_PUSH_GAP_MS;
+        if may_push {
+            coalesced_change = false;
+            // Mark presentation broadcasts seen BEFORE capturing `stamp` so any broadcast arriving
+            // during the build leaves `pres_rx` marked dirty for the next loop iteration.
+            pres_rx.borrow_and_update();
+        }
+        let captured = capture_stamp(&state, &db_path, shape);
+        let external_db_changed = built_stamp.is_some()
+            && built_any_pooled_write_gen == captured.any_pooled_write_gen
+            && built_db_stamp
+                .as_ref()
+                .is_some_and(|expected| DbFileStamp::read(&db_path) != *expected);
+        if external_db_changed {
+            pending_external_rebuild = true;
+            // Evict any stale slot immediately so a later unrelated pooled write cannot resurrect it.
+            let slot = &state.sessions_list_cache.slots[shape.slot_index()];
+            let mut held = slot.lock().await;
+            if held.as_ref().is_some_and(|old| {
+                old.any_pooled_write_gen == captured.any_pooled_write_gen
+                    && DbFileStamp::read(&old.stamp.db_path) != old.db_stamp
+            }) {
+                *held = None;
+            }
+        }
+        let stamp_changed = built_stamp.as_ref() != Some(&captured.stamp)
+            || !captured.stamp.is_cacheable()
+            || external_db_changed
+            || pending_external_rebuild;
+        let due = sent.is_none() || stamp_changed || now.saturating_sub(built_at) >= REBUILD_MS;
+
+        let boxes_gen = state.event_hub.cloud_boxes_change_count();
+        let boxes_due = sent_boxes.is_none()
+            || built_boxes_gen != Some(boxes_gen)
+            || now.saturating_sub(boxes_checked_at) >= REBUILD_MS;
+        let fetch_boxes = (boxes_due && may_push) || request_id.is_some();
+        let fetch_summary = due && may_push;
+
         let mut frame: Option<Value> = None;
         // Side by side, or a phone that just opened the app waits for the boxes before its list is even begun. The
         // boxes still go first: a phone that gets a list without them asks for them.
         let (boxes, built) = tokio::join!(
             async {
-                match (due && may_push) || request_id.is_some() {
+                match fetch_boxes {
                     true => cloud_boxes(&state).await,
                     false => None,
                 }
             },
             async {
-                match due && may_push {
-                    true => shared_summary(&stamp, shape).await,
+                match fetch_summary {
+                    true => shared_summary(&state, &db_path, &captured, shape).await,
                     false => None,
                 }
             },
         );
+        if fetch_boxes {
+            built_boxes_gen = Some(boxes_gen);
+            boxes_checked_at = now_ms();
+        }
         if let Some(boxes) = boxes.filter(|boxes| sent_boxes.as_ref() != Some(boxes)) {
             let frame = json!({ "type": CLOUD_BOXES_FRAME, "result": boxes.clone() });
             if outbound.try_send(frame).is_err() {
@@ -239,8 +878,11 @@ async fn run(
             }
             sent_boxes = Some(boxes);
         }
-        if let Some((next, at)) = built {
-            built_stamp = stamp;
+        if let Some((next, at, next_stamp, next_any_gen, next_db_stamp)) = built {
+            pending_external_rebuild = false;
+            built_stamp = Some(next_stamp);
+            built_any_pooled_write_gen = next_any_gen;
+            built_db_stamp = Some(next_db_stamp);
             built_at = at;
             frame = match &sent {
                 None => Some(summary_frame(seq + 1, &next)),

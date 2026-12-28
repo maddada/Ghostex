@@ -224,7 +224,7 @@ mod session_native_release_sweep;
 mod session_remove;
 mod session_self_heal_runtime;
 mod session_stall_runtime;
-mod sessions_list_stream;
+pub(crate) mod sessions_list_stream;
 mod stall_watch;
 pub(crate) use crate::collab_shim::http::{handle_collab_http, COLLAB_ENDPOINTS};
 pub(crate) use agent_default_model_menu::{

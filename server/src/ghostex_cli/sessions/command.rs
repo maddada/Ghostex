@@ -94,25 +94,43 @@ pub(crate) fn mobile_summary_value(flags: &Flags, write_cache: bool) -> CliResul
         ghostex_settings_catalog::built_in_extensions::ACTIONS,
     );
     let hud = fetch_mobile_sidebar_hud(flags, actions_on).ok();
-    let mut merged =
-        match mobile_session_list_with_preview(&result, &settings, flags.truthy("recentPreview")) {
-            Value::Object(map) => map,
-            _ => Map::new(),
-        };
+    let mut merged = assemble_mobile_summary_map(
+        &result,
+        &settings,
+        hud.as_ref(),
+        actions_on,
+        flags.truthy("recentPreview"),
+    );
+    if flags.truthy("flowLanes") {
+        insert_flow_lanes(&mut merged, &Value::Object(settings), flags);
+    }
+    Ok(Value::Object(merged))
+}
+
+/// Pure mobile summary assembly shared by `ghostex sessions --json --mobile-summary` and
+/// gxserver's in-process `sessionsList` stream so both produce identical wire payloads.
+pub(crate) fn assemble_mobile_summary_map(
+    result: &Value,
+    settings: &Map<String, Value>,
+    hud: Option<&Value>,
+    actions_on: bool,
+    recent_preview: bool,
+) -> Map<String, Value> {
+    let mut merged = match mobile_session_list_with_preview(result, settings, recent_preview) {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    };
     if let Some(Value::Object(hud_map)) = hud {
         for (key, value) in hud_map {
-            merged.insert(key, value);
+            merged.insert(key.clone(), value.clone());
         }
     }
     if actions_on {
         insert_global_quick_actions_capability(&mut merged);
     }
     insert_pinned_sidebar_order_capability(&mut merged);
-    insert_built_in_features(&mut merged);
-    if flags.truthy("flowLanes") {
-        insert_flow_lanes(&mut merged, &Value::Object(settings), flags);
-    }
-    Ok(Value::Object(merged))
+    insert_built_in_features_from_settings(&mut merged, settings);
+    merged
 }
 
 fn fetch_mobile_sidebar_hud(flags: &Flags, actions_on: bool) -> CliResult<Value> {
@@ -121,6 +139,12 @@ fn fetch_mobile_sidebar_hud(flags: &Flags, actions_on: bool) -> CliResult<Value>
         &json!({ "includeAllProjectCommands": true }),
         flags,
     )?;
+    Ok(compact_mobile_sidebar_hud(&hud, actions_on))
+}
+
+/// Compacts a `/api/readSidebarHud` payload into the mobile summary's `{agents,
+/// globalQuickActions, quickActionsByProject}` fields.
+pub(crate) fn compact_mobile_sidebar_hud(hud: &Value, actions_on: bool) -> Value {
     let mut agents: Vec<Value> = Vec::new();
     if let Some(list) = hud.get("agents").and_then(Value::as_array) {
         for agent in list {
@@ -180,11 +204,11 @@ fn fetch_mobile_sidebar_hud(flags: &Flags, actions_on: bool) -> CliResult<Value>
         .filter(|command| is_configured_mobile_quick_action(command))
         .map(mobile_quick_action)
         .collect();
-    Ok(json!({
+    json!({
         "agents": agents,
         "globalQuickActions": global_quick_actions,
         "quickActionsByProject": quick_actions_by_project,
-    }))
+    })
 }
 
 /// One Action as the phone reads it: no command text, and a URL only for a Browser Action.

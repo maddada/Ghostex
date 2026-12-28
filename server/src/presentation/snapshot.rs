@@ -85,6 +85,8 @@ pub(crate) fn is_presentation_snapshot_table(table: &str) -> bool {
 pub(crate) struct PresentationDbWriteTrack {
     presentation_write_gen: AtomicU64,
     presentation_active_writers: AtomicUsize,
+    global_sidebar_commands_write_gen: AtomicU64,
+    global_sidebar_commands_active_writers: AtomicUsize,
     any_pooled_write_gen: AtomicU64,
 }
 
@@ -93,6 +95,8 @@ impl PresentationDbWriteTrack {
         Self {
             presentation_write_gen: AtomicU64::new(1),
             presentation_active_writers: AtomicUsize::new(0),
+            global_sidebar_commands_write_gen: AtomicU64::new(1),
+            global_sidebar_commands_active_writers: AtomicUsize::new(0),
             any_pooled_write_gen: AtomicU64::new(1),
         }
     }
@@ -117,12 +121,41 @@ impl PresentationDbWriteTrack {
             .fetch_sub(1, Ordering::AcqRel);
     }
 
+    pub(crate) fn note_global_sidebar_commands_write_started(&self) {
+        self.global_sidebar_commands_active_writers
+            .fetch_add(1, Ordering::AcqRel);
+        self.global_sidebar_commands_write_gen
+            .fetch_add(1, Ordering::Release);
+    }
+
+    pub(crate) fn note_global_sidebar_commands_written(&self) {
+        self.global_sidebar_commands_write_gen
+            .fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub(crate) fn note_global_sidebar_commands_write_finished(&self) {
+        self.global_sidebar_commands_write_gen
+            .fetch_add(1, Ordering::Release);
+        self.global_sidebar_commands_active_writers
+            .fetch_sub(1, Ordering::AcqRel);
+    }
+
     pub(crate) fn presentation_write_gen(&self) -> u64 {
         self.presentation_write_gen.load(Ordering::Acquire)
     }
 
     pub(crate) fn active_writers(&self) -> usize {
         self.presentation_active_writers.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn global_sidebar_commands_write_gen(&self) -> u64 {
+        self.global_sidebar_commands_write_gen
+            .load(Ordering::Acquire)
+    }
+
+    pub(crate) fn global_sidebar_commands_active_writers(&self) -> usize {
+        self.global_sidebar_commands_active_writers
+            .load(Ordering::Acquire)
     }
 
     pub(crate) fn any_pooled_write_gen(&self) -> u64 {

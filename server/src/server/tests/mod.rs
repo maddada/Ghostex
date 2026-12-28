@@ -44,6 +44,7 @@ mod queued_messages;
 mod remote_thread_stall;
 mod renderer_and_titles;
 mod session_chat_agent_gone;
+mod sessions_list_stream;
 mod settings_sync_appearance;
 mod settings_sync_not_deleted;
 mod settings_sync_session_tags;
@@ -64,3 +65,10 @@ mod zmx_and_sidecars;
 use helpers::*;
 
 use super::*;
+
+static PRESENTATION_OVERLAY_TEST_LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> =
+    std::sync::OnceLock::new();
+
+pub(super) fn presentation_overlay_test_lock() -> &'static tokio::sync::Mutex<()> {
+    PRESENTATION_OVERLAY_TEST_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
