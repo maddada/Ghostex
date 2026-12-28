@@ -151,7 +151,7 @@ exec "$ghostex_real" "$@"
 
 /// Whether sessions get the wrapper: only when the installed Codex accepts `--no-daemon` (0.156+), the same gate as Ghostex's own Codex launches.
 pub(crate) fn codex_wrapper_enabled() -> bool {
-    crate::agents::installed_codex_supports_no_daemon()
+    crate::agents::installed_codex_supports_no_daemon_so_far()
 }
 
 /// POSIX shell lines, run by session_bin.rs's setup with `$ghostex_session_bin_dir` set, that write the wrapper into `<state>/session-bin` (atomically, since other sessions may be running it). Empty when the installed Codex predates `--no-daemon`, the same gate as Ghostex's own Codex launches.

@@ -401,6 +401,13 @@ impl GhostexGpuiApp {
                 .any(|input| input.read(cx).focus_handle(cx).is_focused(window))
     }
 
+    /// Whether the keyboard goes to the pane in front with the next frame. A dialog or a menu keeps it
+    /// until it is closed.
+    pub(crate) fn keyboard_moves_next(&self) -> bool {
+        let kept = self.dialog_open() || self.native_sidebar.menu.is_some();
+        self.pending_keyboard_handoff.is_some() && !kept
+    }
+
     /// A dialog other than Settings and Docs, which live in a slot of their own, is open.
     fn dialog_open(&self) -> bool {
         self.native_app_modal.is_some() || self.app_modal_window.is_some()
@@ -899,6 +906,7 @@ impl GhostexGpuiApp {
         let view_drawn_before = view.read(cx).last_render.is_some();
         view.update(cx, |view, cx| {
             view.focus_requested = true;
+            view.pane_behind = false;
             view.ensure_input(window, cx);
         });
         support_logs::append(

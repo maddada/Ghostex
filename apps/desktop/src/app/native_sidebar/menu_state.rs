@@ -1058,6 +1058,20 @@ impl SidebarMenuPanel {
         } else {
             gpui::px(4.0 * scale)
         };
+        let center = self.center_x.unwrap_or(sidebar.center().x);
+        // A row that must not be cut (`whole`: Copy Path on another computer) lets the menu grow
+        // past the sidebar's right side, by what it needs.
+        let sidebar = if self.items.iter().any(|item| item["whole"] == true) {
+            Bounds {
+                size: gpui::size(
+                    sidebar.size.width.max(fitted_width + side * 2.0),
+                    sidebar.size.height,
+                ),
+                ..sidebar
+            }
+        } else {
+            sidebar
+        };
         let width = fitted_width.min((sidebar.size.width - side * 2.0).max(gpui::px(0.0)));
         let estimate = if launcher {
             super::agent_launcher_menu::estimated_height(&self.items, width, scale)
@@ -1173,7 +1187,6 @@ impl SidebarMenuPanel {
                 .min(sidebar.right() - width - margin)
                 .max(sidebar.left() + margin)
         } else {
-            let center = self.center_x.unwrap_or(sidebar.center().x);
             menu_left_centered(center, sidebar, side, width)
         };
         Bounds {
@@ -1846,6 +1859,22 @@ mod tests {
             let menu = row_menu(sidebar, left, right, 1.0).bounds(sidebar, 1.0, false);
             assert!(menu.left() >= sidebar.left() + px(4.0));
             assert!(menu.right() <= sidebar.right() - px(4.0));
+        }
+    }
+
+    #[test]
+    fn a_whole_row_grows_the_menu_past_a_narrow_sidebar() {
+        let sidebar = Bounds::new(Point::new(px(48.0), px(0.0)), size(px(180.0), px(900.0)));
+        let mut panel = row_menu(sidebar, 12.0, 12.0, 1.0);
+        panel.items[0] =
+            serde_json::json!({"label": "Copy Path on The Computer in the Studio", "whole": true});
+        for menu in [panel.bounds(sidebar, 1.0, false), {
+            panel.placement = SidebarMenuPlacement::Pointer;
+            panel.bounds(sidebar, 1.0, false)
+        }] {
+            assert_near(menu.size.width, px(panel.fitted_width()));
+            assert!(menu.right() > sidebar.right());
+            assert!(menu.left() >= sidebar.left());
         }
     }
 

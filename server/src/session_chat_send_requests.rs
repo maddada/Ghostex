@@ -120,6 +120,18 @@ pub(crate) struct Attempt {
 }
 
 impl Attempt {
+    /// Records that it was sent, in the caller's own transaction: with the queue row it became, so
+    /// a restart between the two can't leave a sent message that reads as interrupted. `settle`
+    /// follows with the whole answer.
+    pub(crate) fn sent_with(
+        &self,
+        db: &Connection,
+        answer: &Value,
+    ) -> Result<(), DomainStateError> {
+        self.write(db, Some(answer)).map_err(sql_error)?;
+        Ok(())
+    }
+
     /// Records how the attempt ended.
     pub(crate) fn settle(self, outcome: Outcome) {
         let result = match &outcome {
@@ -128,26 +140,31 @@ impl Attempt {
             Outcome::Uncertain => return,
         };
         if let Ok(db) = open_gxserver_database(&self.paths) {
-            let _ = db.execute(
-                r#"
-                UPDATE session_chat_send_requests
-                SET state = ?4, response = ?5, updatedAtMs = ?6
-                WHERE projectId = ?1 AND sessionId = ?2 AND sendRequestId = ?3
-                "#,
-                params![
-                    self.key.project_id,
-                    self.key.session_id,
-                    self.key.send_request_id,
-                    if result.is_some() {
-                        STATE_SENT
-                    } else {
-                        STATE_REFUSED
-                    },
-                    result.map(Value::to_string),
-                    now_ms(),
-                ],
-            );
+            let _ = self.write(&db, result);
         }
+    }
+
+    /// `None` is a refusal.
+    fn write(&self, db: &Connection, result: Option<&Value>) -> rusqlite::Result<usize> {
+        db.execute(
+            r#"
+            UPDATE session_chat_send_requests
+            SET state = ?4, response = ?5, updatedAtMs = ?6
+            WHERE projectId = ?1 AND sessionId = ?2 AND sendRequestId = ?3
+            "#,
+            params![
+                self.key.project_id,
+                self.key.session_id,
+                self.key.send_request_id,
+                if result.is_some() {
+                    STATE_SENT
+                } else {
+                    STATE_REFUSED
+                },
+                result.map(Value::to_string),
+                now_ms(),
+            ],
+        )
     }
 }
 

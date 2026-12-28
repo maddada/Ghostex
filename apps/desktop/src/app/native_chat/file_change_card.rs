@@ -1162,6 +1162,8 @@ impl NativeChatView {
         let locate_path = open_path.clone();
         let deleted = file["status"] == "deleted";
         let locatable = !deleted && !open_path.is_empty() && self.file_locate_available();
+        let downloadable = !deleted && self.file_downloadable(&open_path);
+        let download_path = open_path.clone();
         let toggle_all = all_key.clone();
         let footer = div()
             .flex()
@@ -1198,7 +1200,9 @@ impl NativeChatView {
                     ghost(
                         format!("file-copy-path:{key}"),
                         "titlebar/copy.svg",
-                        "Copy path".to_string(),
+                        ghostex_gx_core::copy_path::copy_path_button(
+                            self.file_computer().as_deref(),
+                        ),
                     )
                     .on_click(cx.listener(move |view, _, _, cx| {
                         view.copy_file_path(&copy_path, cx);
@@ -1214,6 +1218,18 @@ impl NativeChatView {
                     )
                     .on_click(cx.listener(move |view, _, _, cx| {
                         view.locate_file(&locate_path, cx);
+                    })),
+                )
+            })
+            .when(downloadable, |this| {
+                this.child(
+                    ghost(
+                        format!("file-download:{key}"),
+                        "titlebar/download.svg",
+                        self.file_download_label(&download_path).to_string(),
+                    )
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.download_file(&download_path, cx);
                     })),
                 )
             })

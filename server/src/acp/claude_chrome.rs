@@ -19,14 +19,13 @@
 //! computer's Chrome or do not run Ghostex's command.
 
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 use std::time::Duration;
 
 use serde_json::{Map, Value};
 
 use crate::accounts::claude_resets::ClaudeSlot;
+use crate::agent_cli::answers::{self, Question};
 use crate::domain::DomainStateError;
-use crate::managed_tools::probe_cache::{ProbeOutcome, ProgramProbeCache};
 
 use super::spec::AcpLaunchProfile;
 
@@ -35,7 +34,18 @@ pub const CLAUDE_CHROME_PARAM: &str = "chrome";
 /// Settings > Agents > Claude Code > Claude in Chrome, on when a settings file holds none.
 pub(crate) const CLAUDE_IN_CHROME_SETTING: &str = "claudeInChrome";
 
-const HELP_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+/// `claude --help`. A flag Ghostex passes is not taken away again, so an older answer does.
+const HELP: Question = Question {
+    id: "claude-help",
+    stands: Duration::from_secs(10 * 60),
+    wait: answers::SHORT_WAIT,
+    can_mislead: false,
+};
+/// `claude --version`.
+const VERSION: Question = Question {
+    id: "claude-version",
+    ..HELP
+};
 
 /// What the installed `claude --help` lists.
 #[derive(Clone, Copy, Default)]
@@ -52,8 +62,6 @@ struct ChromeFlags {
     strict_mcp_config: bool,
     /// `--disable-slash-commands`, used to skip skills on Ghostex's own text jobs.
     disable_slash_commands: bool,
-    /// Claude Code runs a plugin's hooks module, as `CLAUDE_HOOK_MODULES_VERSION` says.
-    hook_modules: bool,
 }
 
 /// CDXC:AgentProviders 2026-12-23 WHY: the first Claude Code Quick Compact's plugin was tried on. Its help lists no flag for hooks modules, and an older one would report the plugin's `hooks.json` as broken, so the version decides.
@@ -65,9 +73,6 @@ pub(crate) struct LeanTextJobSupport {
     pub(crate) tools: bool,
     pub(crate) disable_slash_commands: bool,
 }
-
-static CLAUDE_CHROME_HELP_CACHE: LazyLock<ProgramProbeCache<PathBuf, ChromeFlags>> =
-    LazyLock::new(ProgramProbeCache::new);
 
 /// Whether a create request explicitly asked to connect Chrome (accepted, changes nothing: the
 /// setting decides).
@@ -330,7 +335,22 @@ pub(crate) fn claude_cli_supports_strict_mcp_config(prog_hint: Option<&str>) -> 
 
 /// Whether the installed `claude` runs a plugin's hooks module (claude_in_place_compaction.rs).
 pub(crate) fn claude_cli_takes_hook_modules(prog_hint: Option<&str>) -> bool {
-    claude_cli_chrome_flags(prog_hint).hook_modules
+    resolve_claude_executable_for_probe(prog_hint)
+        .and_then(|executable| claude_cli_answer(VERSION, "--version", &executable))
+        .is_some_and(|version| takes_hook_modules(&version))
+}
+
+/// Has the installed `claude` say what new chats need to know before one is made: what it has not
+/// said yet, or everything `again`.
+pub(crate) fn ask_claude_ahead(again: bool) {
+    let Some(executable) = resolve_claude_executable_for_probe(None) else {
+        return;
+    };
+    for (question, arg) in [(HELP, "--help"), (VERSION, "--version")] {
+        if again || !answers::is_answered(question, &executable) {
+            claude_cli_answer(question, arg, &executable);
+        }
+    }
 }
 
 /// Whether `claude --version`'s answer (`2.1.357 (Claude Code)`) is new enough for hooks modules.
@@ -358,15 +378,11 @@ pub(crate) fn claude_cli_lean_text_job_support(prog_hint: Option<&str>) -> LeanT
     }
 }
 
-/// The Chrome flags `claude --help` lists (cached per binary path, mtime, and size). Failed or
-/// timed-out probes back off briefly instead of pinning empty flags for good.
+/// The flags `claude --help` lists; none while it has not answered (agent_cli/answers.rs).
 fn claude_cli_chrome_flags(prog_hint: Option<&str>) -> ChromeFlags {
-    let Some(executable) = resolve_claude_executable_for_probe(prog_hint) else {
-        return ChromeFlags::default();
-    };
-    CLAUDE_CHROME_HELP_CACHE
-        .get_or_probe_file(&executable, || probe_help_chrome_flags(&executable))
-        .value
+    resolve_claude_executable_for_probe(prog_hint)
+        .and_then(|executable| claude_cli_answer(HELP, "--help", &executable))
+        .map(|help| flags_in_help(&help))
         .unwrap_or_default()
 }
 
@@ -394,30 +410,26 @@ fn resolve_claude_executable_for_probe(prog_hint: Option<&str>) -> Option<PathBu
         .and_then(|home| crate::accounts::helpers::probe_executable(home, "claude"))
 }
 
-/// What the installed `claude` prints for `arg`, or `None` when it fails or does not answer.
+/// What the installed `claude` says to `question`, or `None` when it never answered.
 ///
 /// CDXC:AgentProviders 2026-12-28 WHY:
 /// `claude` can be a small script that starts the real one. Ending only the script at the time limit left what it had started holding its output open, and reading that output to its end held a new chat for as long as the stuck program lived: 14 min 40 s, measured with a stand-in. `output_within` ends everything the command started and never reads past the limit.
-fn claude_cli_answer(executable: &Path, arg: &str) -> Option<String> {
-    let mut command = crate::platform::process::background_command(executable);
-    command.arg(arg).env_remove("CLAUDECODE");
-    crate::managed_tools::run::output_within(command, HELP_PROBE_TIMEOUT)
-        .ok()
-        .filter(|answer| answer.status.success())
-        .map(|answer| answer.stdout)
+fn claude_cli_answer(question: Question, arg: &'static str, executable: &Path) -> Option<String> {
+    let program = executable.to_path_buf();
+    answers::ask(question, executable, move |limit| {
+        let mut command = crate::platform::process::background_command(program);
+        command.arg(arg).env_remove("CLAUDECODE");
+        crate::agent_hooks::probing::run_command_stdout_with_timeout(command, limit)
+    })
 }
 
-fn probe_help_chrome_flags(executable: &Path) -> ProbeOutcome<ChromeFlags> {
-    let Some(help) = claude_cli_answer(executable, "--help") else {
-        return ProbeOutcome::Failed(None);
-    };
-    let version = claude_cli_answer(executable, "--version");
+fn flags_in_help(help: &str) -> ChromeFlags {
     let lists = |flag: &str| {
         help.split_whitespace().any(|token| {
             token.trim_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-') == flag
         })
     };
-    let flags = ChromeFlags {
+    ChromeFlags {
         chrome: lists("--chrome"),
         no_chrome: lists("--no-chrome"),
         prompt_suggestions: lists("--prompt-suggestions"),
@@ -425,14 +437,6 @@ fn probe_help_chrome_flags(executable: &Path) -> ProbeOutcome<ChromeFlags> {
         setting_sources: lists("--setting-sources"),
         strict_mcp_config: lists("--strict-mcp-config"),
         disable_slash_commands: lists("--disable-slash-commands"),
-        hook_modules: version.as_deref().is_some_and(takes_hook_modules),
-    };
-    if version.is_some() {
-        ProbeOutcome::Good(flags)
-    } else {
-        // `--help` answered, so keep its flags now and during the short retry pause, then try
-        // again to read `--version` for hooks-module support.
-        ProbeOutcome::Failed(Some(flags))
     }
 }
 
@@ -453,7 +457,6 @@ mod tests {
         setting_sources: false,
         strict_mcp_config: false,
         disable_slash_commands: false,
-        hook_modules: false,
     };
 
     #[test]

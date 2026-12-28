@@ -103,8 +103,9 @@ pub struct PanelsState {
     pub threads_open_request: Option<u64>,
     /// Whether that click opens the thread on its terminal (a relayed card's Open terminal).
     pub threads_open_terminal: bool,
-    /// The moment (epoch ms) the opened thread's chat scrolls to.
-    pub threads_open_at: Option<i64>,
+    /// What it was opened for (`extras::inbox_sender::visit_of`): the moment its chat scrolls to,
+    /// the Inbox item to come back to.
+    pub threads_open_visit: Value,
     /// The side chat call in flight (`extras::side_chats`): Bring back or Delete, and the side
     /// chat it names.
     pub side_chat_request: Option<(u64, crate::extras::side_chats::SideChatCall)>,
@@ -167,10 +168,20 @@ pub struct PanelsState {
     /// Status note ids (lowercased) optimistically marked unread here (`mark_note_seen(..., false)`),
     /// overriding server `seenAt` until the server clears it or the RPC fails.
     pub status_note_reopening: std::collections::BTreeSet<String>,
+    /// The ratings the user chose here, by the suggestion's id lowercased
+    /// (`extras::suggestion_rating`).
+    pub chosen_ratings:
+        std::collections::BTreeMap<String, crate::extras::suggestion_rating::ChosenRating>,
     /// Seen, Approve and Undo of a status whose call before is still on its way, oldest first:
     /// `(its id lowercased, request id, params)`. Sent side by side over a slow connection, an Undo
     /// could arrive after the Seen that followed it.
     pub status_note_calls: Vec<(String, u64, Value)>,
+    /// The suggestions queued here (id lowercased) whose call gxserver answered with the queue they
+    /// wait in: from then on that queue alone says where they are.
+    pub placed_suggestions: std::collections::BTreeSet<String>,
+    /// Presses on the row of a suggestion gxserver has not answered for yet, by the suggestion's id
+    /// lowercased (`extras::suggestion_queue::press`).
+    pub queueing_presses: Vec<(String, crate::action::UserAction)>,
     /// Live page submissions (`Send to agent`, `Submit`, `Seen`, `Archive`) started on
     /// this client, keyed by lowercased `pageId`: hides the page across Inbox, Work panel, Catch
     /// up, Open Questions, and transcript in the same frame and holds until server confirms or
@@ -210,6 +221,11 @@ pub struct PanelsState {
     /// answer, the message, whether it is a Reply, whether it is the message (else the record),
     /// the call's parameters, and the RPC id it went under.
     pub board_answer_waiting: Vec<(String, String, String, bool, bool, serde_json::Value, u64)>,
+    /// Replies from Recent and answers to a status or suggestion gxserver never answered, waiting to
+    /// go again with those: the change, its call's parameters, and the RPC id it went under.
+    pub board_changes_waiting: Vec<(PendingBoardChange, serde_json::Value, u64)>,
+    /// The answers above on this device's record (`coordinator_board/on_record.rs`).
+    pub answers_record: crate::extras::coordinator_board::AnswersRecord,
     /// The records of [`Self::board_answer_requests`] that are repeats of one gxserver never
     /// answered, which it may have taken all the same.
     pub board_answer_resent: std::collections::BTreeSet<u64>,
@@ -281,7 +297,7 @@ impl Default for PanelsState {
             threads_all_request: None,
             threads_open_request: None,
             threads_open_terminal: false,
-            threads_open_at: None,
+            threads_open_visit: Value::Null,
             side_chat_request: None,
             attaching_secret: false,
             secret_attachment_name: String::new(),
@@ -307,7 +323,10 @@ impl Default for PanelsState {
             board_answers: Default::default(),
             board_answer_versions: Default::default(),
             status_note_reopening: Default::default(),
+            chosen_ratings: Default::default(),
             status_note_calls: Vec::new(),
+            placed_suggestions: Default::default(),
+            queueing_presses: Vec::new(),
             pending_page_submits: Default::default(),
             pending_page_withdrawals: Default::default(),
             pending_page_updates: Default::default(),
@@ -319,6 +338,8 @@ impl Default for PanelsState {
             board_answer_generation: 0,
             board_answer_calls: Default::default(),
             board_answer_waiting: Default::default(),
+            board_changes_waiting: Default::default(),
+            answers_record: Default::default(),
             board_answer_resent: Default::default(),
             page_question_counts: Default::default(),
             answered_page_ids: Default::default(),
@@ -433,14 +454,24 @@ pub enum PendingBoardChange {
         previous_answer: Option<String>,
         previous_version: Option<String>,
         reply_text: Option<String>,
+        /// A Reply's message in this chat, by its id in `pending.sends`.
+        bubble: Option<String>,
+        /// Queue it, with a comment when `reply_text` is there.
+        queued: bool,
     },
     /// Reply or Change my answer from Recent (`extras::recent_menu`).
     RecentReply {
         key: String,
         words: String,
         change: bool,
+        /// Its message in this chat, by its id in `pending.sends`.
+        bubble: Option<String>,
         /// The thread the menu said it goes to, or empty for this chat.
         thread: String,
+    },
+    RateSuggestion {
+        id_lower: String,
+        previous: Option<crate::extras::suggestion_rating::ChosenRating>,
     },
     ReopenTodo {
         key: String,

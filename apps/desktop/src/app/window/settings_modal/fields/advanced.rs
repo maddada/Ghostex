@@ -1,16 +1,14 @@
 //! The Power User Flags fold at the bottom of a page: a line of muted text with a chevron that opens
 //! the page's Power User Flags under it (CDXC:Settings 2026-11-27 DECISION in search.rs; it was the Advanced
-//! fold of CDXC:Settings 2026-10-29). Cloud Boxes keeps an Advanced fold of its own for its older
-//! providers (`advanced_fold_header`). The sections themselves are ordinary `settings_section`s the page appends
-//! after this header while it is open. Settings > Projects draws its Global settings fold with the
-//! same row (`settings_fold_row`), as the header of the panel that holds those sections.
+//! fold of CDXC:Settings 2026-10-29). Cloud Boxes draws the same line for its older providers
+//! (`plain_fold_header`), and Autopilot keeps an Advanced card (`advanced_fold_header`). The sections themselves are ordinary `settings_section`s the page appends
+//! after this header while it is open. Settings > Projects draws its For every project fold with the
+//! same row (`settings_fold_row`).
 use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
 use super::SettingsPage;
 use super::icon;
-use super::row::{
-    LIST_ITEM_DOT, LIST_ITEM_ICON, ROW_GAP, ROW_MIN_HEIGHT, ROW_PADDING_X, settings_icon,
-};
+use super::row::{LIST_ITEM_ICON, ROW_GAP, ROW_MIN_HEIGHT, ROW_PADDING_X, settings_icon};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -30,12 +28,27 @@ pub(crate) fn power_user_flags_fold_header<V: SettingsPage>(
     on_toggle: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> AnyElement {
-    let id = "settings-power-user-flags-fold";
     let label = ghostex_i18n::tr(ghostex_settings_catalog::power_user_flags::fold_title(
         tab.id(),
     ));
     let note =
         ghostex_settings_catalog::power_user_flags::fold_note(tab.id()).map(ghostex_i18n::tr);
+    let id = "settings-power-user-flags-fold";
+    plain_fold_header(p, id, label, note, open, on_toggle, cx)
+}
+
+/// A fold that doesn't ask to be opened: muted text with a small chevron after it, and an optional
+/// small line under it. For the Power User Flags, and Cloud Boxes' older providers (CDXC:CloudBoxes
+/// 2026-11-02).
+pub(crate) fn plain_fold_header<V: SettingsPage>(
+    p: &SettingsPalette,
+    id: &'static str,
+    label: &str,
+    note: Option<&str>,
+    open: bool,
+    on_toggle: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    cx: &mut Context<V>,
+) -> AnyElement {
     v_flex()
         .w_full()
         .pt(px(6.0))
@@ -81,7 +94,7 @@ pub(crate) fn power_user_flags_fold_header<V: SettingsPage>(
         .into_any_element()
 }
 
-/// Cloud Boxes' Advanced fold (its older agentbox providers, CDXC:CloudBoxes 2026-11-02).
+/// Autopilot's Advanced fold.
 pub(crate) fn advanced_fold_header<V: SettingsPage>(
     p: &SettingsPalette,
     open: bool,
@@ -106,16 +119,16 @@ pub(crate) fn advanced_fold_header<V: SettingsPage>(
 /// Where a fold row sits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FoldFrame {
-    /// Its own bordered card (Advanced at the bottom of a page).
+    /// Its own bordered card (Advanced and For every project at the bottom of a page).
     Card,
-    /// The header row of a hairline panel that holds the fold's sections (Settings > Projects'
-    /// Global settings): no border of its own, a hairline under it while open.
+    /// The header row of a hairline panel that holds the fold's sections (Settings > Updates'
+    /// checks): no border of its own, a hairline under it while open.
     PanelHeader,
     /// A row of a `settings_section` card, which draws the hairlines between its rows (Settings >
     /// Permissions' log, and the services of Cloud Boxes that aren't connected).
     SectionRow,
-    /// [`Self::SectionRow`] among `settings_list_item`s with a status dot and an icon: the chevron
-    /// is centered under the dots and the label starts where the names do.
+    /// [`Self::SectionRow`] among `settings_list_item`s with an icon: the chevron is centered under
+    /// the icons and the label starts where the names do.
     ListRow,
 }
 
@@ -207,9 +220,9 @@ pub(crate) fn settings_fold_row<V: SettingsPage>(
         }
     };
     let (chevron_side, label_side) = if frame == FoldFrame::ListRow {
-        // What the wider chevron takes on each side of the dot's column.
-        let side = (LIST_ITEM_DOT - FOLD_CHEVRON) / 2.0;
-        (side, LIST_ITEM_ICON + 2.0 * ROW_GAP - 10.0)
+        // What the narrower chevron leaves on each side of the icons' column.
+        let side = (LIST_ITEM_ICON - FOLD_CHEVRON) / 2.0;
+        (side, ROW_GAP - 10.0)
     } else {
         (0.0, 0.0)
     };

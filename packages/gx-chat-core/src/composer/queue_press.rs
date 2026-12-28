@@ -33,6 +33,11 @@ enum Shows {
     /// The row is gone, and so are its bubbles, kept here for a refusal.
     Deleted(Vec<PendingSend>),
     Paused(bool),
+    /// A failed row waits again.
+    Retried,
+    /// Edit: its words are on their way back to the chat box, and gxserver says whether the agent
+    /// had them already, so the row stays until then.
+    TakenBack,
     /// The row is on its way, with the bubble drawn for it when it had none.
     Sending(Option<String>),
     /// The whole queue in the order it was dragged into; no row of its own.
@@ -53,6 +58,14 @@ pub fn reorder(order: Vec<String>) -> QueuePress {
 
 pub fn pause(prompt_id: &str, paused: bool) -> QueuePress {
     press(prompt_id, Shows::Paused(paused))
+}
+
+pub fn retry(prompt_id: &str) -> QueuePress {
+    press(prompt_id, Shows::Retried)
+}
+
+pub fn take_back(prompt_id: &str) -> QueuePress {
+    press(prompt_id, Shows::TakenBack)
 }
 
 pub fn send_now(state: &mut ChatState, context: &ChatContext, prompt_id: &str) -> QueuePress {
@@ -129,6 +142,15 @@ pub(crate) fn project(state: &ChatState, queue: &[Value]) -> Vec<Value> {
                     row.remove("waitLabel");
                 }
             }
+            Shows::Retried => {
+                rows[at]["state"] = json!("queued");
+                if let Some(row) = rows[at].as_object_mut() {
+                    row.remove("errorMessage");
+                    row.remove("waitReason");
+                    row.remove("waitLabel");
+                }
+            }
+            Shows::TakenBack => rows[at]["waitLabel"] = json!("Back to the chat box\u{2026}"),
             // Drawn above.
             Shows::Ordered(_) => {}
             // gxserver has it already, in the place it gave the row.

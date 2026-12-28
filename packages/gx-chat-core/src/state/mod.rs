@@ -37,7 +37,9 @@ pub use crate::state::messages::{
     messages_of, ChatRow, FramePosition, LoadEarlierRequest, MessagesState, OutstandingRead,
     PushedSince, ReadKind, ResyncState,
 };
-pub use crate::state::pending::{CommandMarker, PendingSend, PendingState, TerminalStream};
+pub use crate::state::pending::{
+    CardSend, CommandMarker, PendingSend, PendingState, TerminalStream,
+};
 pub use crate::state::pickers::{
     ContextPreferencesByAgent, ContextState, DraftHandoffModel, ForkBranchesState, PickersState,
 };

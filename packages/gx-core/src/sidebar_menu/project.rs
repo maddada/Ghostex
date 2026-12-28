@@ -160,9 +160,8 @@ pub fn project_menu(input: &ProjectMenuInput<'_>) -> Vec<MenuItem> {
         if !menu.is_empty() {
             menu.push(MenuItem::separator());
         }
-        menu.push(MenuItem::row(
-            "Copy Path",
-            "copy",
+        menu.push(MenuItem::copy_path(
+            input.group.remote_machine_name,
             MenuCommand::command(message::copy_project_path(group_id)),
         ));
         menu.push(MenuItem::row(
@@ -272,11 +271,15 @@ impl ProjectPlaces<'_, '_> {
                 false,
                 MenuCommand::rename_project(group_id),
             )],
-            "copyPath" => vec![entry_row(
-                "copyPath",
-                false,
-                command(message::copy_project_path(group_id)),
-            )],
+            "copyPath" => {
+                let mut row = entry_row(
+                    "copyPath",
+                    false,
+                    command(message::copy_project_path(group_id)),
+                );
+                row.label = Some(crate::copy_path::copy_path_row(group.remote_machine_name));
+                vec![row.with_whole(group.remote_machine_name.is_some())]
+            }
             // A project's folders (project_folders.rs): not a worktree's (its chats use the main
             // project's) and not a bot's.
             "projectFolders"
@@ -288,7 +291,12 @@ impl ProjectPlaces<'_, '_> {
                 vec![MenuItem::submenu(
                     "Folders",
                     "folders",
-                    super::project_folders::folder_rows(group_id, project, group.is_remote),
+                    super::project_folders::folder_rows(
+                        group_id,
+                        project,
+                        group.is_remote,
+                        group.remote_machine_name,
+                    ),
                 )]
             }
             "copyRemoteUrl" => group

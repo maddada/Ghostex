@@ -5,7 +5,7 @@
 //! read), `set` (`changes: {key: value}`, saved as one change), `undo` and `redo` (`change`, else
 //! the newest one that can be), `history` (the kept changes, newest first) and `change` (one,
 //! for its card). The community themes' ops (`communityList`, `communityApply`,
-//! `communityPreview`, `communityArt`, `communitySubmit`) are in community.rs and
+//! `communityPreview`, `communityArt`, `communityThumbnail`, `communitySubmit`) are in community.rs and
 //! community_submit.rs.
 //!
 //! CDXC:Theming 2026-11-14 DECISION:
@@ -779,6 +779,7 @@ pub(crate) async fn handle_theme_http(
         "communityApply" => community::apply(&state, &caller, &params).await,
         "communityPreview" => community::file(&state, &params, FileKind::Preview).await,
         "communityArt" => community::file(&state, &params, FileKind::Artwork).await,
+        "communityThumbnail" => community::thumbnail(&state, &params).await,
         "communitySubmit" => community_submit::submit(&state, &params).await,
         "undo" => undo_or_redo(&state, &caller, &params, true).await,
         "redo" => undo_or_redo(&state, &caller, &params, false).await,

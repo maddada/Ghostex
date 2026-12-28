@@ -29,7 +29,7 @@ const BEFORE: f32 = 6.0;
 
 impl GhostexGpuiApp {
     /// How far the corner with the window's buttons reaches into the strip from its right edge.
-    pub(super) fn islands_caption_width(&self, window: &Window) -> f32 {
+    pub(crate) fn islands_caption_width(&self, window: &Window) -> f32 {
         if !app_draws_window_caption(window) {
             return 0.0;
         }
@@ -43,7 +43,7 @@ impl GhostexGpuiApp {
 
     /// They reach the window's very corner, past the strip's margin, so throwing the pointer there
     /// lands on Close (CDXC:Titlebar 2026-10-03 in titlebar/open_targets_and_window_controls.rs).
-    pub(super) fn render_islands_caption(
+    pub(crate) fn render_islands_caption(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,

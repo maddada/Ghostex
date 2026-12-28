@@ -103,6 +103,26 @@ pub enum ChatBlock {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         alt: Option<String>,
     },
+    /// A sound an agent's tool made or returned (server/src/session_chat_sounds.rs). A Ghostex or
+    /// phone from before 15.0.0 drops the block and still shows the tool's own row.
+    #[serde(rename = "sound-ref")]
+    SoundRef {
+        /// Where it is on the session's computer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+        /// The name it is shown under.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        /// How long it plays, when that was cheap to read.
+        #[serde(rename = "lengthMs", default, skip_serializing_if = "Option::is_none")]
+        length_ms: Option<u64>,
+        /// `coming` while the computer still saves it, `ended` when it no longer can.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        state: Option<String>,
+        /// Why there is no sound, in the tool's own words (may be empty); absent for a sound.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failure: Option<String>,
+    },
     /// A block type this client does not know. Its content is dropped.
     #[serde(other, rename = "unknown")]
     Unknown,

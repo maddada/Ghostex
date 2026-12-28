@@ -39,6 +39,8 @@ pub(crate) struct DocsPictureViewer {
     picture: Arc<gpui::Image>,
     /// The file's full path, for Copy path.
     path: String,
+    /// The other computer the picture is on.
+    computer: Option<String>,
     natural: Option<Size<Pixels>>,
     /// 0 is the fitted size; every step after it enlarges, and the last step returns to fitted.
     zoom: usize,
@@ -96,6 +98,11 @@ impl GhostexGpuiApp {
                 _ => path.to_string(),
             }
         };
+        let computer = self.native_docs_remote_target().and_then(|(reference, _)| {
+            self.coordinator_remote_computer_name(&ghostex_gx_core::MachineId::Remote(
+                reference.remote_machine_id,
+            ))
+        });
         let parent = self.parent_ns_view;
         let glass = crate::app::helpers::window_glass_active();
         let app = cx.weak_entity();
@@ -164,6 +171,7 @@ impl GhostexGpuiApp {
                                     app,
                                     picture,
                                     path: full_path,
+                                    computer,
                                     natural,
                                     zoom: 0,
                                     scroll: ScrollHandle::new(),
@@ -317,13 +325,14 @@ impl DocsPictureViewer {
     fn action_button(
         &self,
         id: &'static str,
-        label: &'static str,
+        label: impl Into<gpui::SharedString>,
         icon: &'static str,
         done: bool,
         p: &ChatAppearance,
         cx: &Context<Self>,
         action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> gpui::AnyElement {
+        let label: gpui::SharedString = label.into();
         div()
             .id(id)
             .size(px(28.0))
@@ -334,7 +343,7 @@ impl DocsPictureViewer {
             .cursor_pointer()
             .hover(|style| style.bg(p.input))
             .tooltip(move |window, cx| {
-                crate::app::screenshot_mode::tooltip(label).build(window, cx)
+                crate::app::screenshot_mode::tooltip(label.clone()).build(window, cx)
             })
             .child(
                 svg()
@@ -418,6 +427,7 @@ impl Render for DocsPictureViewer {
         let surface_hover =
             surface.blend(crate::app::helpers::titlebar_popup_menu_foreground().opacity(0.1));
         let completed = self.completed;
+        let this_computer = self.computer.clone();
         // The X takes the top-left corner on macOS and the toolbar the whole right one
         // (CDXC:AppModal 2026-11-10 in window/round_close_button.rs).
         let close_on_left = crate::app::window::round_close_button::close_buttons_on_left();
@@ -435,14 +445,15 @@ impl Render for DocsPictureViewer {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(self.action_button(
                 "docs-picture-copy-path",
-                "Copy path",
+                ghostex_gx_core::copy_path::copy_path_button(this_computer.as_deref()),
                 "titlebar/link.svg",
                 completed == Some("Path copied"),
                 &p,
                 cx,
                 |this, cx| {
-                    crate::app::helpers::gpui_copy_to_clipboard(
-                        gpui::ClipboardItem::new_string(this.path.clone()),
+                    crate::app::helpers::gpui_copy_path_to_clipboard(
+                        this.path.clone(),
+                        this.computer.as_deref(),
                         cx,
                     );
                     this.completed = Some("Path copied");

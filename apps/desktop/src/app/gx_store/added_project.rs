@@ -42,7 +42,7 @@ pub(crate) struct NewProjectChoice {
     /// The project group it joins, which also gives it that group's Spaces.
     pub(crate) collection_id: Option<String>,
     pub(crate) start: NewProjectStart,
-    /// The folder to save as Settings > Projects > Default projects folder, when none was set.
+    /// The folder to save as Settings > Projects > New projects go in, when none was set.
     pub(crate) save_default_folder: Option<String>,
 }
 

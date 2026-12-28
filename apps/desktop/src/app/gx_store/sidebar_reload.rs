@@ -14,8 +14,8 @@
 //! SEE-ALSO: packages/gx-core/src/sidebar_actions/reload.rs.
 
 use ghostex_gx_core::{
-    owns_reload_message, owns_reload_set_message, owns_remote_session_message, plan_full_reload,
-    plan_reload_set, reload_continues_after,
+    RowWork, owns_reload_message, owns_reload_set_message, owns_remote_session_message,
+    plan_full_reload, plan_reload_set, reload_continues_after,
 };
 use serde_json::Value;
 
@@ -70,6 +70,7 @@ impl GhostexGpuiApp {
         // focus) while the sleep kills its attach client (`CDXC:Sessions 2026-10-03 DECISION` in
         // gx-core reload.rs).
         self.gx_store.reloading_sessions.push(session.clone());
+        self.gx_store_say_row_work(&session, Some(RowWork::Reloading), cx);
         Some(cx.spawn(async move |this, cx| {
             let mut completed = true;
             for leg in legs {
@@ -96,7 +97,8 @@ impl GhostexGpuiApp {
                     break;
                 }
             }
-            let _ = this.update(cx, |this, _| {
+            let _ = this.update(cx, |this, cx| {
+                this.gx_store_say_row_work(&session, None, cx);
                 let reloading = &mut this.gx_store.reloading_sessions;
                 if let Some(index) = reloading.iter().position(|held| *held == session) {
                     reloading.remove(index);

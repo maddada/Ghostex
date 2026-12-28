@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 
 use super::controller::{QuickAccessContext, QuickAccessController, QuickAccessEffect};
 use super::names::{parse_history_id, ComputerNames};
+use super::pages::PageSearch;
 use super::preview::PreviewState;
 use super::wire::QuickAccessGroup;
 use crate::sidebar_view::text::js_trim;
@@ -34,7 +35,7 @@ pub(crate) enum Unsearched {
 }
 
 impl Unsearched {
-    fn parse(value: &str) -> Self {
+    pub(crate) fn parse(value: &str) -> Self {
         match value {
             "offline" => Self::Offline,
             "old" => Self::Old,
@@ -62,6 +63,7 @@ pub(crate) struct SearchState {
     pub(crate) names: BTreeMap<String, ComputerNames>,
     names_requests: BTreeMap<String, String>,
     pub(crate) messages: BTreeMap<String, MessageSearch>,
+    pub(crate) pages: BTreeMap<String, PageSearch>,
     /// The closed chats (history ids) opened again or deleted since the search opened: they leave
     /// the list before their computer's next answer does.
     pub(crate) gone: BTreeSet<String>,
@@ -77,6 +79,7 @@ impl SearchState {
     pub(crate) fn opened(&mut self) {
         self.names_requests.clear();
         self.messages.clear();
+        self.pages.clear();
         self.gone.clear();
         self.shown.clear();
         self.held = None;
@@ -326,6 +329,7 @@ impl QuickAccessController {
                     "known": known,
                     "requestId": request_id,
                     "type": "requestSearchNames",
+                    "work": true,
                 }),
                 &machine,
             )));
@@ -423,7 +427,7 @@ impl QuickAccessController {
     /// User, on the lines "<computer> is offline. Its messages are not searched.": "maybe hide these". An offline computer is left out of the search without a word.
     pub(crate) fn search_notes(&self, context: &QuickAccessContext<'_>) -> Vec<String> {
         if js_trim(&self.query).is_empty() || !self.searches_chats() {
-            return Vec::new();
+            return self.page_notes(context);
         }
         let mut notes = Vec::new();
         for machine in &context.data.machines {
@@ -463,7 +467,7 @@ impl QuickAccessController {
 }
 
 /// This computer (`""`) and the connected ones that are reachable.
-fn searched_machines(context: &QuickAccessContext<'_>) -> Vec<String> {
+pub(crate) fn searched_machines(context: &QuickAccessContext<'_>) -> Vec<String> {
     std::iter::once(String::new())
         .chain(
             context

@@ -137,6 +137,14 @@ pub(super) fn parse_normalized_record(
                     path.or(url).unwrap_or_default()
                 ),
             ),
+            SessionChatBlock::SoundRef { path, name, .. } => {
+                if let Some(path) = path {
+                    builder.push_dialog(
+                        TranscriptExportSection::UserMessage,
+                        format!("{}: {path}", name.unwrap_or_else(|| "Sound".into())),
+                    );
+                }
+            }
         }
     }
 }

@@ -904,6 +904,23 @@ fn thread_pages_with_overlay(
         .collect())
 }
 
+/// The session's own pages that ask nothing and still wait to be looked at (lower case ids), as
+/// every client lists them.
+///
+/// CDXC:Coordinators 2026-12-28 WHY:
+/// Nine pages the user had opened on 10 December stood in Review as new again on the 28th, and each page published added one more. A session's own list of published pages holds the newest 80 (`PUBLISHED_LIMIT`), and the refresh forgot that a page was opened once it had left that list, while this index, which the Inbox reads, still had it waiting. What keeps an open is that the Inbox still lists the page.
+pub(crate) fn waiting_status_page_ids(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> HashSet<String> {
+    read_entries(db, project_id, session_id)
+        .into_iter()
+        .filter(|entry| entry.status == "waiting" && entry.seen_only())
+        .map(|entry| entry.id.to_ascii_lowercase())
+        .collect()
+}
+
 /// The pages the threads of coordinator `project_id`/`session_id` published without pasting their
 /// block and that still wait (lower case ids): the thread entries the coordinator's chat lifts into
 /// its Inbox (gx-chat-core `resource_index::add_linked_pages`), a page that asks nothing as a status.
@@ -1380,6 +1397,24 @@ mod tests {
         write_entries(&db, "asleep", "linked", &[cover, section]).unwrap();
         let sent = frame_index(&db, "asleep", "linked");
         assert_eq!(sent[1]["url"], "http://127.0.0.1:58744/visual/section");
+    }
+
+    /// The open of a page that left the newest 80 is kept for as long as the Inbox lists the page.
+    #[test]
+    fn a_status_page_waits_until_it_is_settled_however_old_it_is() {
+        let (_temp, db) = database();
+        let mut old = entry("Old-Status", "page", "waiting", 1);
+        old.linked_from = Some("published".into());
+        old.awaits_seen = true;
+        let mut asks = entry("asks", "page", "waiting", 2);
+        asks.untagged_questions = true;
+        let mut read = entry("read", "page", "answered", 3);
+        read.awaits_seen = true;
+        write_entries(&db, "statuses", "own", &[old, asks, read]).unwrap();
+        assert_eq!(
+            waiting_status_page_ids(&db, "statuses", "own"),
+            HashSet::from(["old-status".to_string()])
+        );
     }
 
     #[test]

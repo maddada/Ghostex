@@ -935,6 +935,16 @@ pub(crate) fn handle_needs_you_request_with_window(
                 let _lock = store::write_lock();
                 let session = session_of(repository, &owner.0, &owner.1)?;
                 let mut record = NeedsYouRecord::of(&session);
+                // The user's words are about what the card says now, so it stays until they went.
+                if (record.statuses.iter()).any(|note| {
+                    note.id.eq_ignore_ascii_case(&tag)
+                        && note.is_queued()
+                        && !note.comment.is_empty()
+                }) {
+                    return Err(bad(format!(
+                        "The user queued {tag} with a comment, so it stays and goes to the agent with their words."
+                    )));
+                }
                 let session = format!("{project_id}:{session_id}");
                 match record.withdraw(&tag, &session, owner == key) {
                     None => return Err(bad(format!("{tag} is not a status of this session."))),
@@ -1284,6 +1294,8 @@ pub(crate) struct StatusNoteExtras {
     pub(crate) allow_same_title: bool,
     /// What the agent asked the user to check (`--review`, review.rs).
     pub(crate) review: String,
+    /// How much a suggestion counts (gx-protocol `suggestion_ratings`), empty when nobody said.
+    pub(crate) rating: String,
     /// Every link of the finished work, whose open pull requests keep it under Review.
     pub(crate) links: Vec<String>,
 }
@@ -1293,36 +1305,8 @@ pub(crate) struct StatusNoteExtras {
 /// Deduplicates against existing unseen/recent statuses with the same normalized title; a card
 /// about a work item (`item`) only against that item's own cards, so two pieces of work with the
 /// same headline ("Review finished") both reach the user (GitHub #2130).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn add_auto_status_note(
-    state: &AppState,
-    db: &rusqlite::Connection,
-    repository: &DomainRepository<'_>,
-    project_id: &str,
-    session_id: &str,
-    title: &str,
-    detail: &str,
-    thread: &str,
-    kind: &str,
-    item: &str,
-) -> Option<String> {
-    add_auto_status_note_with_extras(
-        state,
-        db,
-        repository,
-        project_id,
-        session_id,
-        title,
-        detail,
-        thread,
-        kind,
-        item,
-        StatusNoteExtras::default(),
-    )
-}
-
-/// Like [`add_auto_status_note`], also recording additive availability badge, collapsed Details
-/// Markdown, and optional footer action link on the stored [`StatusNote`].
+/// The extras are its availability badge, collapsed Details Markdown, footer action link and the
+/// rest of [`StatusNoteExtras`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn add_auto_status_note_with_extras(
     state: &AppState,
@@ -1389,7 +1373,15 @@ pub(crate) fn add_auto_status_note_with_extras(
         }
         if kind == "suggestion" {
             use super::suggestions::{from_reply, FromReply};
-            match from_reply(state, db, repository, &owner, &clipped_title, &clean_detail) {
+            match from_reply(
+                state,
+                db,
+                repository,
+                &owner,
+                &clipped_title,
+                &clean_detail,
+                &extras.rating,
+            ) {
                 FromReply::Card(others) => near = others,
                 FromReply::Known => return None,
             }
@@ -1449,8 +1441,10 @@ pub(crate) fn add_auto_status_note_with_extras(
                     name: own_name.unwrap_or_default().to_string(),
                     at: now.clone(),
                     kind: added.suggestion_type.clone(),
+                    priority: extras.rating.clone(),
                     ..Default::default()
                 }];
+                added.priority = extras.rating.clone();
             }
             added.review = extras.review.clone();
             added.pull_requests =
@@ -1463,6 +1457,9 @@ pub(crate) fn add_auto_status_note_with_extras(
     .ok()??;
     let (record, note) = written;
     changed(state, db, repository, project_id, session_id, &record);
+    if kind == "suggestion" && extras.rating.is_empty() {
+        super::suggestion_rater::soon();
+    }
     if !near.is_empty() {
         let others: Vec<String> = near
             .iter()
@@ -2003,6 +2000,17 @@ fn status_seen(
         op @ ("apart" | "together") => {
             return suggestion_apart(state, db, repository, params, op == "apart");
         }
+        "rate" => {
+            let rating = text(params, "priority");
+            return rate_suggestion(
+                state,
+                db,
+                repository,
+                (&project_id, &session_id),
+                &id,
+                &rating,
+            );
+        }
         // A suggestion's Queue it and Reply (suggestion_answers.rs); its Dismiss is Seen.
         "do" | "reply" => {
             return super::suggestion_answers::answer(state, db, repository, params);
@@ -2036,6 +2044,7 @@ fn status_seen(
             return Err(bad("It was already sent to the agent."));
         }
     }
+    let was_queued = note.is_some_and(store::StatusNote::is_queued);
     let name = format!("{id} \"{}\" (status seen)", title.trim());
     let now = crate::coordinators::now_iso();
     let why = text(params, "text");
@@ -2049,7 +2058,11 @@ fn status_seen(
             crate::session_chat_dismissed::record(db, &project_id, &session_id, &name);
         }
     }
-    Ok(json!({ "item": id, "seen": !restore }))
+    let mut said = json!({ "item": id, "seen": !restore });
+    if was_queued {
+        super::suggestion_queue::with_queue(&mut said, db, (&project_id, &session_id));
+    }
+    Ok(said)
 }
 
 /// `op: "apart"` takes `report` out of suggestion card `item`, as a card of its own;
@@ -2087,6 +2100,38 @@ fn suggestion_apart(
     };
     changed(state, db, repository, &project_id, &session_id, &record);
     Ok(json!({ "item": id, "card": card.id }))
+}
+
+/// The user rates suggestion `id` of `chat` `rating` (P0 to P3), and that stays: no agent changes it.
+pub(crate) fn rate_suggestion(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    chat: (&str, &str),
+    id: &str,
+    rating: &str,
+) -> Result<Value, DomainStateError> {
+    let rating = ghostex_gx_protocol::suggestion_ratings::parse(rating)
+        .ok_or_else(|| bad("Rate it P0, P1, P2 or P3."))?
+        .id;
+    let _lock = store::write_lock();
+    let written = crate::session_chat_queue::with_write_tx(db, |db| {
+        let tx_repo = DomainRepository::new(db, repository.server_id.as_str());
+        let session = session_of(&tx_repo, chat.0, chat.1)?;
+        let mut record = NeedsYouRecord::of(&session);
+        // Gone meanwhile: nothing left to rate.
+        let Some(note) = record.open_suggestion(id) else {
+            return Ok(None);
+        };
+        note.rate(rating, 0, true);
+        store::write(db, chat.0, chat.1, &record)?;
+        Ok(Some(record))
+    })?;
+    let Some(record) = written else {
+        return Ok(json!({ "item": id, "gone": true }));
+    };
+    changed(state, db, repository, chat.0, chat.1, &record);
+    Ok(json!({ "item": id, "priority": rating }))
 }
 
 /// The to-dos a message answers with Reply in chat box pills (`[<title>](answering:Q61) words`,

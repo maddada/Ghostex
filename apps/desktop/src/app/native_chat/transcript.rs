@@ -96,7 +96,8 @@ impl NativeChatView {
         // After the transcript's own rows: the messages just sent that the core has not drawn
         // yet (send_watch.rs).
         if index >= self.items.len() {
-            return self.sent_row(index, index - self.items.len(), window, cx);
+            let row = self.sent_row(index, index - self.items.len(), window, cx);
+            return self.glide.row(index, row);
         }
         let items = self.items.clone();
         // Folds in one row do not hold the next row's (a Quiet View line's parts say so for theirs).
@@ -106,7 +107,7 @@ impl NativeChatView {
         let row = self.transcript_item_row(&items, index, true, window, cx);
         self.disclosure_motion.borrow_mut().nesting.end_pass();
         self.row_motion.end_row();
-        row
+        self.glide.row(index, row)
     }
 
     /// The column every transcript row sits in: the transcript's width (768px, or the Transcript
@@ -133,7 +134,7 @@ impl NativeChatView {
             .when_some(self.held_text_width, |this, width| {
                 // Wider than the pane still is, it keeps its left edge in view instead of its
                 // middle: this margin takes back what centring puts outside.
-                let over = (width - self.bounds.get().size.width.as_f32()).max(0.0);
+                let over = (width - self.pane_width()).max(0.0);
                 this.flex_shrink_0()
                     .w(px(width))
                     .max_w(px(width))
@@ -244,10 +245,16 @@ impl NativeChatView {
             })
             // A row on an opened quiet line's rail keeps the rail through the gap below it, and a
             // shut line sits close to its reply (quiet_view.rs).
-            .child(match bottom {
-                Some(bottom) => self.transcript_row_column(&p).pb(px(bottom)).child(content),
-                None => self.transcript_row_column(&p).child(content),
-            })
+            .child(
+                match bottom {
+                    Some(bottom) => self.transcript_row_column(&p).pb(px(bottom)).child(content),
+                    None => self.transcript_row_column(&p).child(content),
+                }
+                .when_some(
+                    main.then(|| self.landed_row_mark(index, &p)).flatten(),
+                    |row, mark| row.relative().child(mark),
+                ),
+            )
             .into_any_element()
     }
 
@@ -441,6 +448,14 @@ impl NativeChatView {
                 .child(self.disclosure_body_motion(&card.key, frame, gap, card_row))
                 .into_any_element();
         }
+        if !self.in_subagent
+            && message["role"] == "user"
+            && message["suppressed"].is_null()
+            && !message["interAgentMessage"].is_object()
+            && !message["pageAnswers"].is_object()
+        {
+            self.glide.row_is_at_right();
+        }
         let row = self.message_row_drawn(message, p, window, cx);
         // Words selected inside a prompt of the user's own keep Save as Boost (selection_bar.rs);
         // another agent's message, answers to a form and a shell command's output are not theirs.
@@ -508,6 +523,14 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = text(message, "id");
+        // What comes after text that can wrap anew has a way of its own when the sidebar moves.
+        let part =
+            |name: &str, child: AnyElement| super::glide::part(&format!("{name}:{id}"), child);
+        let each_part = |name: &str, children: Vec<AnyElement>| {
+            let children = children.into_iter().enumerate();
+            let parts = children.map(|(index, child)| part(&format!("{name}:{index}"), child));
+            parts.collect::<Vec<_>>()
+        };
         let body = text(message, "text");
         let s = p.scale;
         let reply_focus = self.reply_focus(message, p.compact(), window, cx);
@@ -613,6 +636,7 @@ impl NativeChatView {
                             .flex_col()
                             .items_end()
                             .gap(px(4.0 * s))
+                            .children(self.sound_players(message, true, p, cx))
                             .children(indicator.map(|(icon, _)| icon))
                             .children(self.attaching_line(&id, true, p))
                             .children(self.held_notes_line(&id, message, true, p, cx))
@@ -672,6 +696,7 @@ impl NativeChatView {
                         .items_end()
                         .gap(px(4.0 * s))
                         .child(bubble)
+                        .children(self.sound_players(message, true, p, cx))
                         // "Image is being uploaded" while it waits for its picture.
                         .children(self.attaching_line(&id, true, p))
                         // "2 held notes went in with this message", which opens onto them.
@@ -893,8 +918,8 @@ impl NativeChatView {
                                 work,
                                 cx,
                             );
-                            row =
-                                row.child(self.disclosure_body_motion(&key, motion, 8.0 * s, body));
+                            let body = self.disclosure_body_motion(&key, motion, 8.0 * s, body);
+                            row = row.child(part("calls", body));
                         }
                     } else if let Some(pictures) = self.read_picture_strip(
                         &format!("{key}:read"),
@@ -906,12 +931,13 @@ impl NativeChatView {
                     ) {
                         // The sentence's closed calls keep the pictures they read in view
                         // (gx-chat-core `read_images.rs`).
-                        row = row.child(pictures);
+                        row = row.child(part("pictures", pictures));
                     }
                     tools_rendered = true;
                 }
             }
         }
+        row = row.children(self.sound_players(message, false, p, cx));
         // Whether the part last added is a one-line card: two cards in a row are a row gap apart
         // (`SINGLE_LINE_CARD.gap_above`), whichever kinds they are.
         let mut card_above = lead_is_card;
@@ -933,12 +959,13 @@ impl NativeChatView {
                 let first = tools.remove(0);
                 tools.insert(0, lifted(first));
             }
-            row = row.children(tools);
+            row = row.children(each_part("tool", tools));
             for (index, card) in self
                 .file_change_cards(message, p, cx)
                 .into_iter()
                 .enumerate()
             {
+                let card = part(&format!("change:{index}"), card);
                 row = row.child(if index == 0 && after_line {
                     div()
                         .mt(px(-MESSAGE_PART_GAP * s))
@@ -974,20 +1001,19 @@ impl NativeChatView {
             // Flat calls can share the Thought's message. Match the gap they get
             // as a separate row on this rail instead of adding the prose gap.
             if self.quiet_boxed_here() && (cards.len() > 1 || (rail_thought && !cards.is_empty())) {
-                row = row.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .w_full()
-                        .min_w_0()
-                        .gap(px(self.card_stack_gap(p) * s))
-                        .when(rail_thought, |stack| {
-                            stack.mt(px((self.card_stack_gap(p) - MESSAGE_PART_GAP) * s))
-                        })
-                        .children(cards),
-                );
+                let stack = div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(self.card_stack_gap(p) * s))
+                    .when(rail_thought, |stack| {
+                        stack.mt(px((self.card_stack_gap(p) - MESSAGE_PART_GAP) * s))
+                    })
+                    .children(cards);
+                row = row.child(part("cards", stack.into_any_element()));
             } else {
-                row = row.children(cards);
+                row = row.children(each_part("card", cards));
             }
         }
         // The rows' own 8px part gap is already there; a card under a card adds the rest.
@@ -1011,39 +1037,45 @@ impl NativeChatView {
                 cx,
             )
         {
-            row = row.child(div().mt(card_gap(card_above)).child(cards));
+            let cards = div().mt(card_gap(card_above)).child(cards);
+            row = row.child(part("questions", cards.into_any_element()));
             card_above = true;
         }
         if !self.in_work_fold
             && let Some(cards) = self.sent_agent_message_cards(list(message, "sentMessages"), p, cx)
         {
-            row = row.child(div().mt(card_gap(card_above)).child(cards));
+            let cards = div().mt(card_gap(card_above)).child(cards);
+            row = row.child(part("sent", cards.into_any_element()));
             card_above = true;
         }
         if !self.in_work_fold
             && let Some(cards) = self.gbot_cards(list(message, "gbotCards"), p, cx)
         {
-            row = row.child(div().mt(card_gap(card_above)).child(cards));
+            let cards = div().mt(card_gap(card_above)).child(cards);
+            row = row.child(part("gbot", cards.into_any_element()));
             card_above = true;
         }
         if !self.in_work_fold
             && let Some(cards) = self.workflow_cards(list(message, "workflows"), p, cx)
         {
-            row = row.child(div().mt(card_gap(card_above)).child(cards));
+            let cards = div().mt(card_gap(card_above)).child(cards);
+            row = row.child(part("workflows", cards.into_any_element()));
             card_above = true;
         }
         if !self.in_work_fold
             && let Some(cards) = self.plan_cards(list(message, "plans"), p, cx)
         {
-            row = row.child(div().mt(card_gap(card_above)).child(cards));
+            let cards = div().mt(card_gap(card_above)).child(cards);
+            row = row.child(part("plans", cards.into_any_element()));
         }
         if self.has_reply_actions(message) {
             // Agent work Quiet: the reply that carries the work button opens its steps right
             // under its hover row (hidden_work.rs).
             let work = self.take_hidden_work(&id);
-            row = row.children(self.reply_actions(message, reply_focused, work.as_ref(), p, cx));
+            let foot = self.reply_actions(message, reply_focused, work.as_ref(), p, cx);
+            row = row.children(foot.map(|foot| part("foot", foot)));
             if let Some(steps) = work.and_then(|work| work.steps) {
-                row = row.child(steps);
+                row = row.child(part("steps", steps));
             }
         }
         row.into_any_element()

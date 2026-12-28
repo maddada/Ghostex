@@ -14,7 +14,7 @@
 use std::time::{Duration, Instant};
 
 use ghostex_gx_core::{
-    ChangeSummary, ConnectionPhase, FocusState, MachineId, SidebarInputs, SidebarMenus,
+    ChangeSummary, ConnectionPhase, FocusState, MachineId, OpenedLast, SidebarInputs, SidebarMenus,
     SidebarSettings, SidebarView, SidebarViewModel, UnavailableState,
 };
 use serde_json::Value;
@@ -348,12 +348,19 @@ impl SidebarList {
 
     /// Whether an update would find nothing to do. Only the cheap signals are read here; the view
     /// model still decides what is actually rebuilt.
-    fn nothing_moved(&self, settings: &SidebarSettings, focus: &FocusState, now_ms: u64) -> bool {
+    fn nothing_moved(
+        &self,
+        settings: &SidebarSettings,
+        focus: &FocusState,
+        opened_last: &OpenedLast,
+        now_ms: u64,
+    ) -> bool {
         self.built
             && !self.dirty
             && self.changes.is_empty()
             && self.last_focus.as_ref() == Some(focus)
             && self.last_inputs.settings == *settings
+            && self.last_inputs.ui.opened_last == *opened_last
             && self
                 .model
                 .next_deadline_ms()
@@ -500,15 +507,17 @@ impl GhostexGpuiApp {
 
         let settings = self.gx_store.sidebar_list.settings();
         let settings = self.gx_store_manual_order_seed(settings, loaded, cx);
+        let opened_last = self.islands_opened_last();
         // Nothing the list reads moved: the burst carried no change it draws, no click or channel
         // post marked it, focus stands where it did, no row's own clock has run out, and the settings
         // read the same. Returning here is what keeps a pump that changed nothing free, rather
         // than re-assembling the inputs and comparing them field by field inside the view model.
-        if self
-            .gx_store
-            .sidebar_list
-            .nothing_moved(&settings, self.gx_store.core.focus(), now_ms)
-        {
+        if self.gx_store.sidebar_list.nothing_moved(
+            &settings,
+            self.gx_store.core.focus(),
+            &opened_last,
+            now_ms,
+        ) {
             self.gx_store.sidebar_list.counters.idle += 1;
             return;
         }
@@ -540,6 +549,7 @@ impl GhostexGpuiApp {
             &mut inputs,
             &mut store.sidebar_list.inputs_cache,
             store.sidebar_ui.state(),
+            opened_last.clone(),
             ui_generation,
             settings,
             &store.runtime_facts,
@@ -639,6 +649,7 @@ impl GhostexGpuiApp {
                 &mut inputs,
                 &mut store.sidebar_list.inputs_cache,
                 store.sidebar_ui.state(),
+                opened_last,
                 ui_generation,
                 settings,
                 &store.runtime_facts,

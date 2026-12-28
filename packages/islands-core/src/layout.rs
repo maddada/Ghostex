@@ -91,12 +91,28 @@ impl Room {
     }
 }
 
-fn weight(kind: ContentKind) -> f32 {
+pub(crate) fn weight(kind: ContentKind) -> f32 {
     match kind {
         ContentKind::Page => 1.35,
         ContentKind::View => 1.2,
         ContentKind::Chat | ContentKind::Terminal => 1.0,
     }
+}
+
+/// The weight of a column with these tiles, in a lane with this many columns.
+pub(crate) fn weight_of<'a>(
+    column: &Column,
+    tiles: impl IntoIterator<Item = &'a Tile>,
+    columns: usize,
+) -> f32 {
+    let held = column.held.filter(|(_, with)| *with == columns);
+    held.map_or_else(
+        || {
+            let weights = tiles.into_iter().map(|tile| weight(tile.content().kind));
+            weights.fold(1.0, f32::max)
+        },
+        |(weight, _)| weight,
+    )
 }
 
 /// `skip` is an island being dragged: the others close ranks as if it were gone.
@@ -118,10 +134,7 @@ pub fn lane_layout(
         .enumerate()
         .filter_map(|(index, c)| {
             let tiles: Vec<&Tile> = c.tiles.iter().filter(|t| Some(t.id) != skip).collect();
-            let weight = tiles
-                .iter()
-                .map(|t| weight(t.content().kind))
-                .fold(1.0, f32::max);
+            let weight = weight_of(c, tiles.iter().copied(), lane.columns.len());
             (!tiles.is_empty()).then_some(Col {
                 index,
                 tiles,

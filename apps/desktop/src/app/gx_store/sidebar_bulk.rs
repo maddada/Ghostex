@@ -183,13 +183,19 @@ impl GhostexGpuiApp {
         let interval = Duration::from_millis(request.interval_ms);
         let waits_for_each = request.waits_for_each();
         let messages = request.messages;
+        self.gx_store_say_set_going_to_sleep(&messages, cx);
         cx.spawn(async move |this, cx| {
             for (index, message) in messages.into_iter().enumerate() {
                 if index > 0 {
                     cx.background_executor().timer(interval).await;
                 }
+                let said = message.clone();
                 let started = this.update(cx, |this, cx| {
-                    this.gx_store_start_paced_message(message, waits_for_each, cx)
+                    let leg = this.gx_store_start_paced_message(message, waits_for_each, cx);
+                    if leg.is_none() {
+                        this.gx_store_said_sleep_or_wake(&said, cx);
+                    }
+                    leg
                 });
                 match started {
                     Err(_) => return,
@@ -226,7 +232,7 @@ impl GhostexGpuiApp {
                 }
             } else if let Some(task) = self.gx_store_start_lifecycle(&message, cx) {
                 self.gx_store.sidebar_bulk.paced_legs_waited += 1;
-                let task = self.gx_store_say_going_to_sleep(&message, task, cx);
+                let task = self.gx_store_say_sleep_or_wake(&message, task, cx);
                 return Some(PacedLeg::Local(task));
             }
         }

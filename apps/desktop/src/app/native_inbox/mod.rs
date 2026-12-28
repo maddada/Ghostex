@@ -15,6 +15,8 @@
 //! apps/mobile/app/src/inbox/ (the phone's page).
 
 mod folds;
+#[cfg(not(ghostex_web))]
+mod in_window;
 mod menus;
 mod motion;
 mod page;
@@ -24,6 +26,7 @@ mod parts;
 mod render;
 mod rows;
 mod run;
+mod sender;
 
 pub(crate) use folds::{InboxFolds, fold_all_picture};
 pub(crate) use menus::on_this_client;

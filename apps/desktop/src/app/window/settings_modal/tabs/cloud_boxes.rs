@@ -1,6 +1,8 @@
-//! The Cloud Boxes page. Its top part is Cloud Boxes proper (Instabox, Boat, and the debug-only
-//! Local provider) over `/api/cloudBoxes`: providers, spending and the cap, stopping and deleting,
-//! every box, and agent logins for boxes (the `cloud_*` files). Under Advanced sits "More providers
+//! The Cloud Boxes page. Its top part is Cloud Boxes proper (Instabox, Boat, Agent 37, and the
+//! debug-only Local provider) over `/api/cloudBoxes`: what is wrong (notices.rs), what it costs, every
+//! box, the services, the accounts boxes may use, and when boxes start and stop (the `cloud_*`
+//! files). Someone new sees what boxes are for and the services instead (first_visit.rs). Under
+//! Advanced sits "More providers
 //! (agentbox)": running agent sessions in an agentbox sandbox on this computer (Docker) or in the
 //! cloud. That part reads `/api/agentbox` (`status`, `list`, `openTarget`, `stop`, `destroy`) from
 //! gxserver, and every setup step opens in a Main Hub terminal with its command typed in: the page
@@ -8,24 +10,28 @@
 //! so a page can never make the app type text of its choosing. "Set it up for me" posts
 //! `setUpAgentboxWithAgent`, which starts an agent session that does the whole setup.
 //!
+//! CDXC:CloudBoxes 2026-12-28 DECISION:
+//! User picked "one page" of three layouts on the page "Settings: a clearer Cloud Boxes page": what it costs comes first, then the boxes, and the services after them, since they are set up once and the other two are looked at every day. It supersedes "Instabox and Boat first on this page" (2026-11-02) and Prices as a group of its own (2026-12-25); everything else of those stays.
 //! CDXC:AgentBox 2026-10-01 DECISION:
 //! User: Cloud Boxes "has a new page in settings", and "we need explanation in the app on how to configure it (or a prompt to an agent that configures it with computer use would be even better)". The page explains boxes in plain words, shows what is set up, runs each setup step in a terminal, and offers "Set it up for me", which hands the whole setup to an agent.
 //! SEE-ALSO: docs/2026-10-01/agentbox/PLAN.md (wire contract 3), server/src (the `/api/agentbox` endpoint), apps/desktop/src/app/os_integration/agentbox_settings.rs (the terminal commands and the setup chat), packages/core-ui/settings-modal/tabs/cloud-boxes.tsx (deleted 2026-10-01) (the React twin that feeds search, Help and Storybook).
 use super::super::super::native_modal_kit::ui_focus_ring_inset;
 use super::super::fields::{
-    ButtonVariant, FieldStates, ListItemStatus, SettingsPage, advanced_fold_header, card_inset,
-    description_info_button, info_button, settings_button, settings_icon, settings_list_item,
-    settings_section, tooltip_text,
+    ButtonVariant, FieldStates, HasMoreMenu, ListItemStatus, MenuRow, MoreMenu, OpenMenu,
+    SettingsPage, card_inset, description_info_button, info_button, plain_fold_header,
+    settings_button, settings_icon, settings_list_item, settings_more_menu, settings_section,
+    tooltip_text,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
+use super::super::search::TabSearch;
 use super::super::store::{SettingsStore, post_store_message, store_gxserver_rpc};
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Task, Window, div, px,
+    AnyElement, AnyView, App, AppContext as _, Context, ElementId, Entity, FocusHandle,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Task, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Map, Value, json};
@@ -42,19 +48,21 @@ mod cloud_prices;
 mod cloud_providers;
 mod cloud_spend;
 mod cloud_state;
+mod first_visit;
 mod model;
+mod notices;
 mod preferences;
 mod providers;
+mod rows;
+mod run_boxes;
 mod service_groups;
 
 pub(crate) use cloud_logins::CLAUDE_TOKENS_URL;
 use model::{BoxRow, ProviderKind, StatusSummary, provider_rows, status_summary};
+use rows::{Line, Row, RowIcon, price_block};
 
 const ICON_BOX: &str = "modals/settings/box.svg";
-const ICON_REFRESH: &str = "modals/settings/refresh.svg";
 const ICON_SPARKLES: &str = "modals/settings/sparkles.svg";
-const ICON_DOWNLOAD: &str = "modals/settings/download.svg";
-const ICON_STETHOSCOPE: &str = "modals/settings/microscope.svg";
 const ICON_ARROW_UP_RIGHT: &str = "modals/settings/arrow-up-right.svg";
 const ICON_EXTERNAL: &str = "modals/settings/external-link.svg";
 const ICON_INFO: &str = "modals/settings/info-circle.svg";
@@ -105,6 +113,15 @@ pub(crate) struct CloudBoxesTab {
     cloud: cloud_state::CloudState,
     /// Gx Air's page shows the services to pick from (air.rs).
     air_picking: bool,
+    /// The pop-up with every price (cloud_prices.rs).
+    prices_open: bool,
+    prices_focus: FocusHandle,
+}
+
+impl HasMoreMenu for CloudBoxesTab {
+    fn open_more_menu(&mut self) -> &mut Option<OpenMenu> {
+        &mut self.cloud.more_menu
+    }
 }
 
 impl CloudBoxesTab {
@@ -117,9 +134,10 @@ impl CloudBoxesTab {
             }
         })
         .detach();
-        // The preview binary's state with the Add Server form open.
-        let adding_server =
-            store.read(cx).request().preview_state.as_deref() == Some("cloud-boxes-add-server");
+        // The preview binary's states with the Add Server form or the prices open.
+        let preview = store.read(cx).request().preview_state.clone();
+        let adding_server = preview.as_deref() == Some("cloud-boxes-add-server");
+        let prices_open = preview.as_deref() == Some("cloud-boxes-prices");
         // Read after the window being built reaches its host, as Integrations does.
         cx.spawn(async move |page, cx| {
             let _ = page.update(cx, |page, cx| {
@@ -147,6 +165,8 @@ impl CloudBoxesTab {
             busy_boxes: HashSet::new(),
             cloud: cloud_state::CloudState::default(),
             air_picking: false,
+            prices_open,
+            prices_focus: cx.focus_handle(),
         };
         // The Add Server form the last visit left open (settings_modal/restore.rs).
         if let Some(form) = page.store.update(cx, |store, _| {
@@ -354,7 +374,11 @@ impl SettingsPage for CloudBoxesTab {
     }
 }
 
-/// A Cloud Boxes list row: the label with the hover-revealed info icon whose tooltip explains the
+/// The buttons of [`info_row`]s are at least this wide, so they line up from row to row.
+const INFO_ROW_BUTTON_WIDTH: f32 = 120.0;
+
+/// A list row of the Advanced part, and of a group that couldn't be read (the other rows are
+/// rows.rs): the label with the hover-revealed info icon whose tooltip explains the
 /// row, an optional one-line live state under it (the item's own data, like the Tools rows'
 /// versions), and the controls.
 ///
@@ -376,25 +400,7 @@ pub(super) fn info_row(
         format!("cloud-boxes-row-{id}").into(),
         tooltip,
     );
-    let title = div().min_w_0().child(title.into()).into_any_element();
-    service_row(p, id, status, icon, title, Some(info), state, controls)
-}
-
-/// The buttons of the rows are at least this wide, so they line up from row to row.
-const SERVICE_BUTTON_WIDTH: f32 = 120.0;
-
-/// A row of a service: its name ([`homepage_link`], or plain text) and the (i) beside it.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn service_row(
-    p: &SettingsPalette,
-    id: &str,
-    status: Option<ListItemStatus>,
-    icon: &'static str,
-    title: AnyElement,
-    info: Option<AnyElement>,
-    state: Option<String>,
-    controls: Vec<AnyElement>,
-) -> AnyElement {
+    let title = div().min_w_0().child(title.into());
     let group: SharedString = format!("cloud-boxes-row-{id}").into();
     let icon = settings_icon(icon, 17.0, p.muted).into_any_element();
     let controls = (!controls.is_empty()).then(|| {
@@ -405,7 +411,7 @@ pub(super) fn service_row(
             .gap(px(8.0))
             .children(
                 (controls.into_iter())
-                    .map(|control| v_flex().min_w(px(SERVICE_BUTTON_WIDTH)).child(control)),
+                    .map(|control| v_flex().min_w(px(INFO_ROW_BUTTON_WIDTH)).child(control)),
             )
             .into_any_element()
     });
@@ -414,7 +420,7 @@ pub(super) fn service_row(
         .items_center()
         .gap(px(4.0))
         .child(title)
-        .children(info);
+        .child(info);
     div()
         .id(ElementId::Name(group.clone()))
         .group(group)
@@ -513,7 +519,14 @@ impl CloudBoxesTab {
         } else if summary.installed == Some(false) {
             (
                 ListItemStatus::Neutral,
-                "Five more clouds · Not installed".to_string(),
+                match self
+                    .cloud
+                    .about("agentbox")
+                    .map(|about| about.offer.as_str())
+                {
+                    Some(offer) if !offer.is_empty() => ghostex_i18n::tr_sent(offer),
+                    _ => "Not installed".to_string(),
+                },
                 String::new(),
             )
         } else if summary.too_old.is_some() {
@@ -553,45 +566,44 @@ impl CloudBoxesTab {
             (dot, state.join(" · "), full)
         };
         let installed = summary.installed == Some(true);
-        let mut controls: Vec<AnyElement> = Vec::new();
-        let unsupported = !summary.supported;
+        let mut controls: Vec<AnyElement> = (self.cloud.about("agentbox"))
+            .and_then(|about| price_block(p, &about.price, &about.price_of))
+            .into_iter()
+            .collect();
         let missing = summary.installed == Some(false) || summary.too_old.is_some();
-        if connected {
-            controls.push(settings_button(
-                p,
-                "cloud-boxes-refresh",
-                "Refresh",
-                Some(ICON_REFRESH),
-                ButtonVariant::Ghost,
-                self.status_loading,
-                Some("Checking agentbox…".into()),
-                |page: &mut Self, _window, cx| page.refresh_all(cx),
-                cx,
-            ));
-        }
-        if connected && installed && !unsupported {
-            controls.push(settings_button(
-                p,
-                "cloud-boxes-doctor",
-                "Run Check",
-                Some(ICON_STETHOSCOPE),
-                ButtonVariant::Outline,
-                false,
-                None,
-                |page: &mut Self, _window, cx| page.run_terminal_command("doctor", &[], cx),
-                cx,
-            ));
-        }
-        if connected && missing && !unsupported {
+        if connected && missing && summary.supported {
             controls.push(settings_button(
                 p,
                 "cloud-boxes-install",
-                if installed { "Update" } else { "Install" },
-                Some(ICON_DOWNLOAD),
+                if installed { "Update…" } else { "Install…" },
+                None,
                 ButtonVariant::Outline,
                 false,
                 None,
                 |page: &mut Self, _window, cx| page.run_terminal_command("install", &[], cx),
+                cx,
+            ));
+        }
+        if connected && (installed || self.status_error.is_some()) {
+            let mut menu = vec![
+                MenuRow::action("Refresh", |page: &mut Self, cx| page.refresh_all(cx))
+                    .enabled(!self.status_loading),
+            ];
+            if installed && summary.supported {
+                menu.push(MenuRow::action("Run Check", |page: &mut Self, cx| {
+                    page.run_terminal_command("doctor", &[], cx)
+                }));
+            }
+            controls.push(settings_more_menu(
+                self,
+                p,
+                MoreMenu {
+                    page: "cloud-boxes",
+                    key: "agentbox",
+                    tooltip: "More".into(),
+                    size: 32.0,
+                },
+                menu,
                 cx,
             ));
         }
@@ -602,23 +614,21 @@ impl CloudBoxesTab {
             lines.push(full.into());
         }
         let info = self.service_info(p, "agentbox", "AgentBox", lines, window, cx);
-        service_row(
-            p,
-            "agentbox",
-            Some(dot),
-            ICON_BOX,
-            homepage_link(p, "agentbox", "AgentBox", AGENTBOX_HOMEPAGE, cx),
+        Row {
+            id: "agentbox",
+            icon: RowIcon::Plain(ICON_BOX),
+            title: homepage_link(p, "agentbox", "AgentBox", AGENTBOX_HOMEPAGE, cx),
             info,
-            Some(state),
+            line: Line::new(dot, state),
             controls,
-        )
+        }
+        .render(p)
     }
 
     /// What gxserver says about a service (packages/gx-cloud `services`, which has the user's
     /// decision and the sources).
     pub(super) fn about_lines(&self, id: &str) -> Vec<SharedString> {
-        (self.cloud.about.iter())
-            .filter(|about| about.provider.as_str() == id)
+        (self.cloud.about(id).into_iter())
             .flat_map(|about| about.lines.iter().cloned().map(SharedString::from))
             .collect()
     }
@@ -760,14 +770,22 @@ impl CloudBoxesTab {
 }
 
 /// The Cloud Boxes sections, in page order.
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum CloudSection {
-    Providers,
-    Prices,
     Spending,
-    Lifetime,
     Boxes,
+    Services,
     Logins,
+    Lifetime,
 }
+
+const CLOUD_SECTIONS: [(&str, CloudSection); 5] = [
+    ("cloudSpending", CloudSection::Spending),
+    ("cloudBoxList", CloudSection::Boxes),
+    ("cloudProviders", CloudSection::Services),
+    ("cloudAgentLogins", CloudSection::Logins),
+    ("cloudLifetime", CloudSection::Lifetime),
+];
 
 impl Render for CloudBoxesTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -788,7 +806,6 @@ impl Render for CloudBoxesTab {
             )
         };
         let summary = status_summary(self.status.as_ref());
-        let ready_to_use = summary.supported && summary.installed != Some(false);
         let mut blocks: Vec<PageBlock> = Vec::new();
         if search.tab.is_searching && !search.tab.has_visible() {
             let store = self.store.clone();
@@ -803,30 +820,40 @@ impl Render for CloudBoxesTab {
             let search = search.clone();
             move |key: &str| search.row_visible(section, key)
         };
-        let cloud_sections: [(&'static str, CloudSection); 6] = [
-            ("cloudProviders", CloudSection::Providers),
-            ("cloudPrices", CloudSection::Prices),
-            ("cloudSpending", CloudSection::Spending),
-            ("cloudLifetime", CloudSection::Lifetime),
-            ("cloudBoxList", CloudSection::Boxes),
-            ("cloudAgentLogins", CloudSection::Logins),
-        ];
-        for (id, kind) in cloud_sections {
-            if !search.section(id).has_visible() {
+        self.cloud.drawn = true;
+        self.cloud_watch(cx);
+        let first_visit = !search.tab.is_searching && self.first_visit(cx);
+        if first_visit {
+            blocks.extend(self.is_it_for_you(&p).map(PageBlock::plain));
+        } else if !search.tab.is_searching {
+            blocks.extend(self.cloud_notices(&p, cx).into_iter().map(PageBlock::plain));
+        }
+        for (id, kind) in CLOUD_SECTIONS {
+            if !search.section(id).has_visible() || (first_visit && kind != CloudSection::Services)
+            {
                 continue;
             }
             let show = visible(id);
             let element = match kind {
-                CloudSection::Providers => self.cloud_providers_section(&p, show, window, cx),
-                CloudSection::Prices => self.cloud_prices_section(&p, show, cx),
                 CloudSection::Spending => self.cloud_spending_section(&p, show, window, cx),
-                CloudSection::Lifetime => self.cloud_lifetime_section(&p, show, window, cx),
                 CloudSection::Boxes => self.cloud_box_list_section(&p, show, cx),
+                CloudSection::Services => self.cloud_providers_section(&p, show, window, cx),
                 CloudSection::Logins => self.cloud_logins_section(&p, show, window, cx),
+                CloudSection::Lifetime => self.cloud_lifetime_section(&p, show, window, cx),
             };
             blocks.extend(element.map(|element| PageBlock::section(id, element)));
         }
         // CDXC:CloudBoxes 2026-11-02 DECISION: the user put today's agentbox providers (Docker, your SSH server, Hetzner, Vercel, Daytona, E2B, DigitalOcean) under Advanced (Q997 "advanced"): they keep working unchanged in the fold, and a search still shows their matching rows in place.
+        // A deep link to a section the fold holds opens it.
+        let linked = self.store.update(cx, |store, _| {
+            let tracker = store.tracker(SettingsTabId::CloudBoxes);
+            tracker.borrow().pending_scroll.clone()
+        });
+        if linked.is_some_and(|section| ADVANCED_SECTIONS.contains(&section.as_str())) {
+            self.store.update(cx, |store, _| {
+                store.open_advanced_fold(SettingsTabId::CloudBoxes)
+            });
+        }
         let advanced_open = search.tab.is_searching
             || self
                 .store
@@ -835,8 +862,11 @@ impl Render for CloudBoxesTab {
         if !search.tab.is_searching {
             blocks.push(PageBlock::section(
                 "advancedFold",
-                advanced_fold_header(
+                plain_fold_header(
                     &p,
+                    "cloud-boxes-advanced-fold",
+                    ghostex_i18n::tr("Advanced: your own server and more clouds"),
+                    None,
                     advanced_open,
                     |page: &mut Self, _window, cx| {
                         let store = page.store.clone();
@@ -848,45 +878,85 @@ impl Render for CloudBoxesTab {
                 ),
             ));
         }
-        if !advanced_open {
-            return settings_page(&self.store, SettingsTabId::CloudBoxes, &p, blocks, cx);
+        if advanced_open {
+            self.push_advanced(&p, &summary, &search, &mut blocks, window, cx);
         }
+        let prices = self.render_prices(&p, window, cx);
+        v_flex()
+            .size_full()
+            .child(settings_page(
+                &self.store,
+                SettingsTabId::CloudBoxes,
+                &p,
+                blocks,
+                cx,
+            ))
+            .children(prices)
+            .into_any_element()
+    }
+}
+
+/// The groups of the Advanced fold, in the order [`CloudBoxesTab::push_advanced`] draws them.
+const ADVANCED_SECTIONS: [&str; 6] = [
+    "overview",
+    "providers",
+    "agentSignIn",
+    "newThreads",
+    "boxes",
+    "howTo",
+];
+
+impl CloudBoxesTab {
+    /// The groups of the Advanced fold.
+    fn push_advanced(
+        &mut self,
+        p: &SettingsPalette,
+        summary: &StatusSummary,
+        search: &TabSearch,
+        blocks: &mut Vec<PageBlock>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ready_to_use = summary.supported && summary.installed != Some(false);
+        let visible = |section: &'static str| {
+            let search = search.clone();
+            move |key: &str| search.row_visible(section, key)
+        };
         if search.section("overview").has_visible() {
             blocks.extend(
-                self.overview_section(&p, &summary, visible("overview"), cx)
+                self.overview_section(p, summary, visible("overview"), cx)
                     .map(|element| PageBlock::section("overview", element)),
             );
         }
         if summary.supported && search.section("providers").has_visible() {
             blocks.extend(
-                self.providers_section(&p, &summary, visible("providers"), window, cx)
+                self.providers_section(p, summary, visible("providers"), window, cx)
                     .map(|element| PageBlock::section("providers", element)),
             );
         }
         if summary.supported && search.section("agentSignIn").has_visible() {
             blocks.extend(
-                self.sign_in_section(&p, &summary, visible("agentSignIn"), cx)
+                self.sign_in_section(p, summary, visible("agentSignIn"), cx)
                     .map(|element| PageBlock::section("agentSignIn", element)),
             );
         }
         if summary.supported && search.section("newThreads").has_visible() {
             blocks.extend(
-                self.default_location_section(&p, visible("newThreads"), window, cx)
+                self.default_location_section(p, visible("newThreads"), window, cx)
                     .map(|element| PageBlock::section("newThreads", element)),
             );
         }
         if ready_to_use && search.section("boxes").has_visible() {
             blocks.extend(
-                self.boxes_section(&p, visible("boxes"), cx)
+                self.boxes_section(p, visible("boxes"), cx)
                     .map(|element| PageBlock::section("boxes", element)),
             );
         }
         if search.section("howTo").has_visible() {
             blocks.extend(
-                self.how_to_section(&p, visible("howTo"))
+                self.how_to_section(p, visible("howTo"))
                     .map(|element| PageBlock::section("howTo", element)),
             );
         }
-        settings_page(&self.store, SettingsTabId::CloudBoxes, &p, blocks, cx)
     }
 }

@@ -541,9 +541,68 @@ pub(crate) fn start_held_send_delivery(state: Arc<AppState>) {
     });
 }
 
+/// How a computer can be reached now: over its own connection, its approved link, or both.
+///
+/// CDXC:RemoteMachines 2026-12-28 WHY:
+/// A message held for a computer that came back only over its link waited for its own connection, up to the whole day, while the chat beside it worked. Both ways carry the same `sendRequestId`, and the other computer answers a repeated id with the first attempt's result (session_chat_send_requests.rs), so a message whose answer got lost on one way can go over the other in a later round without arriving twice. The own connection goes first; in the same round the link follows only when nothing was sent, as in relay.rs.
+struct Ways {
+    server_id: String,
+    own: Option<ConnectedComputer>,
+    link: bool,
+}
+
+enum Reach {
+    Now(Ways),
+    /// Not connected, or this computer is still checking its links after a start: it keeps waiting.
+    NotYet,
+    /// Agent access is off, so the message goes back to the chat box with this.
+    Off(String),
+}
+
+fn reach(send: &HeldSend, links: &[ConnectedComputer]) -> Reach {
+    let own = registry::find_by_server_or_machine(&send.server_id, send.machine_id.as_deref());
+    let server_id = own
+        .as_ref()
+        .map_or(&send.server_id, |own| &own.server_id)
+        .clone();
+    let link = links.iter().find(|link| link.server_id == server_id);
+    choose(server_id, own, link, |server_id| {
+        super::mesh::checking(server_id) && !super::mesh::off(server_id)
+    })
+}
+
+fn choose(
+    server_id: String,
+    own: Option<ConnectedComputer>,
+    link: Option<&ConnectedComputer>,
+    checking: impl Fn(&str) -> bool,
+) -> Reach {
+    match (&own, link) {
+        // What the own connection says about access wins over the link.
+        (Some(own), _) if !own.agent_access || own.base_url.is_empty() => {
+            Reach::Off(super::relay::access_off_message(own))
+        }
+        (None, None) => Reach::NotYet,
+        (None, Some(link)) if !link.agent_access => {
+            if checking(&server_id) {
+                Reach::NotYet
+            } else {
+                Reach::Off(super::relay::access_off_message(link))
+            }
+        }
+        _ => Reach::Now(Ways {
+            server_id,
+            link: link.is_some_and(|link| link.agent_access),
+            own,
+        }),
+    }
+}
+
 /// The messages that can go now, grouped per computer and chat in the order they were held, and
 /// marked as sending. Ends the holds that are past their day.
-fn due() -> Vec<(ConnectedComputer, Vec<HeldSend>)> {
+fn due() -> Vec<(Ways, Vec<HeldSend>)> {
+    // The links have locks of their own, so they are read before the store's.
+    let links = registry::approved_links();
     let mut store = store();
     if store.path.is_none() {
         return Vec::new();
@@ -557,8 +616,7 @@ fn due() -> Vec<(ConnectedComputer, Vec<HeldSend>)> {
     } = *store;
     let now = now_ms();
     let mut changed = false;
-    let mut groups: BTreeMap<(String, String, String), (ConnectedComputer, Vec<HeldSend>)> =
-        BTreeMap::new();
+    let mut groups: BTreeMap<(String, String, String), (Ways, Vec<HeldSend>)> = BTreeMap::new();
     let busy: HashSet<(String, String)> = file
         .sends
         .iter()
@@ -581,27 +639,20 @@ fn due() -> Vec<(ConnectedComputer, Vec<HeldSend>)> {
         if busy.contains(&(send.project_id.clone(), send.session_id.clone())) {
             continue;
         }
-        let Some(computer) =
-            registry::find_by_server_or_machine(&send.server_id, send.machine_id.as_deref())
-        else {
-            continue;
+        let computer = match reach(send, &links) {
+            Reach::Now(ways) => ways,
+            Reach::NotYet => continue,
+            Reach::Off(why) => {
+                send.returned = Some(format!("Not sent: {why}"));
+                changed = true;
+                continue;
+            }
         };
-        if !computer.agent_access || computer.base_url.is_empty() {
-            send.returned = Some(format!(
-                "Not sent: {}",
-                super::relay::access_off_message(&computer)
-            ));
-            changed = true;
-            continue;
-        }
         if send.server_id.is_empty() {
             send.server_id = computer.server_id.clone();
             changed = true;
         }
-        let current_epoch = super::reachability::route_recovery_epoch(
-            &computer.server_id,
-            super::reachability::Route::Direct,
-        );
+        let current_epoch = super::reachability::recovery_epoch(&computer.server_id);
         if let Some(wait) = backoff.get(&computer.server_id) {
             if wait.recovery_epoch != current_epoch {
                 backoff.remove(&computer.server_id);
@@ -648,33 +699,28 @@ fn due() -> Vec<(ConnectedComputer, Vec<HeldSend>)> {
 
 enum Delivery {
     Sent,
-    /// Genuine TCP/transport connect failure (`never_connected`): back off locally and publish
-    /// a Direct-route transport failure on shared `reachability`.
-    TransportUnreachable,
-    /// Local retry backoff without poisoning shared `reachability` (e.g. listener ownership check
-    /// failure, mid-stream drop, or unexpected non-2xx health reply).
-    LocalBackoff,
+    /// Not answered in a way that says it arrived: tried again under the same id, later each time.
+    Backoff,
     /// The computer answered over HTTP (`401` token rotation or `503`/`serverStarting`), so it is
-    /// reachable; wait for the next sweep without escalating backoff or poisoning `reachability`.
+    /// reachable; wait for the next sweep without escalating backoff.
     Wait,
     /// The computer answered with a refusal (the chat was closed there, for one); the message
     /// goes back to the chat box with it.
     Refused(String),
 }
 
-fn deliver_in_order(computer: &ConnectedComputer, sends: Vec<HeldSend>) {
-    let mut attempt_epoch = super::reachability::route_recovery_epoch(
-        &computer.server_id,
-        super::reachability::Route::Direct,
-    );
+fn deliver_in_order(computer: &Ways, sends: Vec<HeldSend>) {
+    let mut attempt_epoch = super::reachability::recovery_epoch(&computer.server_id);
     let started_reset_gen = store().current_reset_gen(&computer.server_id);
     let mut stopped = false;
-    let mut failure_kind: Option<bool> = None; // Some(true) = shared reachability + local backoff, Some(false) = local backoff only
+    let mut failed = false;
     for send in sends {
         let outcome = if stopped {
             Delivery::Wait
         } else {
-            deliver(computer, &send)
+            deliver(computer, &send, |path, body| {
+                super::relay::send_over_link(&computer.server_id, path, body)
+            })
         };
         let mut store = store();
         store.sending.remove(&send.id);
@@ -684,10 +730,7 @@ fn deliver_in_order(computer: &ConnectedComputer, sends: Vec<HeldSend>) {
                 store.file.sends.retain(|held| held.id != send.id);
                 save(&store);
                 drop(store);
-                attempt_epoch = super::reachability::record_success(
-                    &computer.server_id,
-                    super::reachability::Route::Direct,
-                );
+                attempt_epoch = super::reachability::recovery_epoch(&computer.server_id);
                 continue;
             }
             Delivery::Refused(reason) => {
@@ -696,16 +739,8 @@ fn deliver_in_order(computer: &ConnectedComputer, sends: Vec<HeldSend>) {
                     held.returned = Some(format!("Not sent: {reason}"));
                 }
             }
-            Delivery::TransportUnreachable => {
-                if !stopped {
-                    failure_kind = Some(true);
-                }
-                stopped = true;
-            }
-            Delivery::LocalBackoff => {
-                if !stopped {
-                    failure_kind = Some(false);
-                }
+            Delivery::Backoff => {
+                failed = true;
                 stopped = true;
             }
             Delivery::Wait => {
@@ -714,36 +749,78 @@ fn deliver_in_order(computer: &ConnectedComputer, sends: Vec<HeldSend>) {
         }
         save(&store);
     }
-    if let Some(record_shared_transport) = failure_kind {
-        let current_epoch = super::reachability::route_recovery_epoch(
+    if failed && super::reachability::recovery_epoch(&computer.server_id) == attempt_epoch {
+        store().record_failure_backoff(
             &computer.server_id,
-            super::reachability::Route::Direct,
+            attempt_epoch,
+            started_reset_gen,
+            Instant::now(),
+            rand::random::<f64>(),
         );
-        if current_epoch == attempt_epoch {
-            if record_shared_transport {
-                super::reachability::record_transport_failure(
-                    &computer.server_id,
-                    super::reachability::Route::Direct,
-                    attempt_epoch,
-                );
-            }
-            let mut store = store();
-            store.record_failure_backoff(
-                &computer.server_id,
-                attempt_epoch,
-                started_reset_gen,
-                Instant::now(),
-                rand::random::<f64>(),
-            );
-        }
     }
 }
 
-fn deliver(computer: &ConnectedComputer, send: &HeldSend) -> Delivery {
+const SEND_ROUTE: &str = "/api/sendSessionChatMessage";
+
+/// One attempt: over the own connection, and over the link when that isn't there or took nothing.
+fn deliver(
+    computer: &Ways,
+    send: &HeldSend,
+    over_link: impl Fn(&str, &[u8]) -> anyhow::Result<super::pairs::Reply>,
+) -> Delivery {
+    let body = send_body(send);
+    if let Some(own) = &computer.own {
+        match deliver_directly(own, &body) {
+            Direct::Ended(outcome) => return outcome,
+            Direct::NothingSent(outcome) if !computer.link => return outcome,
+            Direct::NothingSent(_) => {}
+        }
+    }
+    match over_link(SEND_ROUTE, &body) {
+        Ok((status, _, answer)) => match outcome_of(status, &answer) {
+            // Over a link this also means that the other computer just woke up and is checking its
+            // links, so the message isn't given back for it.
+            Answer::Refused { code, .. } if code == "agentAccessOff" => Delivery::Backoff,
+            answer => answer.into(),
+        },
+        // The exchange keeps the link's own record of what it could not reach.
+        Err(_) => Delivery::Backoff,
+    }
+}
+
+/// The request as either way carries it. Its id is what keeps it from arriving twice, so a send
+/// whose client gave none goes under the hold's.
+fn send_body(send: &HeldSend) -> Vec<u8> {
+    let mut params = json!({
+        "projectId": send.project_id,
+        "sessionId": send.session_id,
+        "text": send.text,
+        "sendRequestId": send.send_request_id.as_deref().unwrap_or(&send.id),
+    });
+    if !send.image_paths.is_empty() {
+        params["imagePaths"] = json!(send.image_paths);
+    }
+    json!({ "params": params }).to_string().into_bytes()
+}
+
+enum Direct {
+    /// The message left, or the computer said what to do.
+    Ended(Delivery),
+    /// The message did not leave, so another way may take it now.
+    NothingSent(Delivery),
+}
+
+fn deliver_directly(computer: &ConnectedComputer, body: &[u8]) -> Direct {
+    use super::reachability::{record_success, record_transport_failure, Route};
     let base = &computer.base_url;
+    let epoch = super::reachability::route_recovery_epoch(&computer.server_id, Route::Direct);
+    let unreachable = || {
+        record_transport_failure(&computer.server_id, Route::Direct, epoch);
+        Direct::NothingSent(Delivery::Backoff)
+    };
     // The token goes only to a listener of this account (ghostex_paths::loopback_owner).
     if computer.check_listener(base).is_err() {
-        return Delivery::LocalBackoff;
+        return Direct::NothingSent(Delivery::Backoff);
     }
     let agent = crate::http_agent::answering_agent();
     let authorization = format!("Bearer {}", computer.token());
@@ -761,31 +838,16 @@ fn deliver(computer: &ConnectedComputer, send: &HeldSend) -> Delivery {
         .call()
     {
         Ok(response) if response.status().is_success() => {}
-        Ok(response) if matches!(response.status().as_u16(), 401 | 503) => {
-            return Delivery::Wait;
+        Ok(response) if response.status().as_u16() == 401 => {
+            return Direct::NothingSent(Delivery::Wait);
         }
-        Ok(_) => return Delivery::LocalBackoff,
-        Err(error) => {
-            return if crate::http_agent::never_connected(&error) {
-                Delivery::TransportUnreachable
-            } else {
-                Delivery::LocalBackoff
-            };
-        }
-    }
-    let mut body = json!({
-        "projectId": send.project_id,
-        "sessionId": send.session_id,
-        "text": send.text,
-    });
-    if !send.image_paths.is_empty() {
-        body["imagePaths"] = json!(send.image_paths);
-    }
-    if let Some(id) = send.send_request_id.as_deref() {
-        body["sendRequestId"] = json!(id);
+        Ok(response) if response.status().as_u16() == 503 => return Direct::Ended(Delivery::Wait),
+        Ok(_) => return Direct::NothingSent(Delivery::Backoff),
+        Err(error) if crate::http_agent::never_connected(&error) => return unreachable(),
+        Err(_) => return Direct::NothingSent(Delivery::Backoff),
     }
     let response = match agent
-        .post(format!("{base}/api/sendSessionChatMessage"))
+        .post(format!("{base}{SEND_ROUTE}"))
         .header("authorization", &authorization)
         .header("content-type", "application/json")
         .header(
@@ -796,44 +858,69 @@ fn deliver(computer: &ConnectedComputer, send: &HeldSend) -> Delivery {
         .timeout_global(Some(SEND_TIMEOUT))
         .http_status_as_error(false)
         .build()
-        .send(json!({ "params": body }).to_string().as_bytes())
+        .send(body)
     {
         Ok(response) => response,
-        Err(error) => {
-            return if crate::http_agent::never_connected(&error) {
-                Delivery::TransportUnreachable
-            } else {
-                Delivery::LocalBackoff
-            };
-        }
+        Err(error) if crate::http_agent::never_connected(&error) => return unreachable(),
+        Err(_) => return Direct::Ended(Delivery::Backoff),
     };
     let status = response.status().as_u16();
     let mut bytes = Vec::new();
     if std::io::Read::read_to_end(&mut response.into_body().into_reader(), &mut bytes).is_err() {
-        return Delivery::LocalBackoff;
+        return Direct::Ended(Delivery::Backoff);
     }
-    let answer: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    if status == 401 {
+        return Direct::NothingSent(Delivery::Wait);
+    }
+    let outcome = Delivery::from(outcome_of(status, &bytes));
+    if matches!(outcome, Delivery::Sent) {
+        record_success(&computer.server_id, Route::Direct);
+    }
+    Direct::Ended(outcome)
+}
+
+/// What the other computer's answer to a send says, whichever way it came.
+enum Answer {
+    Sent,
+    Unreachable,
+    NotReady,
+    Refused { code: String, why: String },
+}
+
+impl From<Answer> for Delivery {
+    fn from(answer: Answer) -> Self {
+        match answer {
+            Answer::Sent => Self::Sent,
+            Answer::Unreachable => Self::Backoff,
+            Answer::NotReady => Self::Wait,
+            Answer::Refused { why, .. } => Self::Refused(why),
+        }
+    }
+}
+
+fn outcome_of(status: u16, bytes: &[u8]) -> Answer {
+    let answer: Value = serde_json::from_slice(bytes).unwrap_or(Value::Null);
     if (200..300).contains(&status) && answer.get("ok") == Some(&Value::Bool(true)) {
-        return Delivery::Sent;
+        return Answer::Sent;
     }
     let code = answer.get("error").and_then(Value::as_str).unwrap_or("");
     if matches!(code, "computerUnreachable" | "unreachable") {
-        return Delivery::LocalBackoff;
+        return Answer::Unreachable;
     }
     // Still starting, a link that dropped mid-call, or a token the desktop app has not renewed
-    // yet (a grant lasts three minutes between renewals): try again on the next round without
-    // poisoning reachability cooldown. Any other refusal the computer named (the chat was closed
-    // there, its agent is not running) is final.
+    // yet (a grant lasts three minutes between renewals): try again on the next round. Any other
+    // refusal the computer named (the chat was closed there, its agent is not running) is final.
     if status == 401 || code.is_empty() || code == "serverStarting" {
-        return Delivery::Wait;
+        return Answer::NotReady;
     }
-    Delivery::Refused(
-        answer
+    Answer::Refused {
+        code: code.to_string(),
+        why: answer
             .get("message")
             .and_then(Value::as_str)
             .unwrap_or("the computer refused it.")
             .to_string(),
-    )
+    }
 }
 
 #[cfg(test)]
@@ -912,5 +999,110 @@ mod tests {
         assert!(store().backoff.contains_key(&sid));
         note_registered(&sid, "Peer");
         assert!(!store().backoff.contains_key(&sid));
+    }
+
+    fn held(send_request_id: Option<&str>) -> HeldSend {
+        serde_json::from_value(json!({
+            "id": "held-1", "serverId": "S2", "computerName": "Work Mac", "projectId": "P1",
+            "sessionId": "G1", "text": "Hello", "sendRequestId": send_request_id, "heldAtMs": 1,
+        }))
+        .unwrap()
+    }
+
+    fn own(base_url: &str) -> ConnectedComputer {
+        let mut computer = ConnectedComputer::pair("S2", "Work Mac", true);
+        computer.base_url = base_url.to_string();
+        computer
+    }
+
+    /// Answers one request per entry with that text, and closes the connection.
+    fn computer_that_answers(answers: Vec<&'static str>) -> String {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for answer in answers {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = [0; 4096];
+                let _ = std::io::Read::read(&mut stream, &mut request);
+                let _ = std::io::Write::write_all(&mut stream, answer.as_bytes());
+            }
+        });
+        url
+    }
+
+    const HEALTHY: &str = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}";
+
+    /// How it ended, and the ids the link was asked to send.
+    fn deliver_with(
+        own: Option<ConnectedComputer>,
+        answer: (u16, Value),
+    ) -> (Delivery, Vec<Value>) {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let ways = Ways {
+            server_id: "S2".to_string(),
+            own,
+            link: true,
+        };
+        let outcome = deliver(&ways, &held(Some("send-1")), |path, body| {
+            assert_eq!(path, SEND_ROUTE);
+            let body: Value = serde_json::from_slice(body).unwrap();
+            asked
+                .borrow_mut()
+                .push(body["params"]["sendRequestId"].clone());
+            Ok((answer.0, None, answer.1.to_string().into_bytes()))
+        });
+        (outcome, asked.into_inner())
+    }
+
+    #[test]
+    fn a_held_message_goes_over_the_link_only_when_nothing_was_sent() {
+        let took = || (200, json!({ "ok": true }));
+        // No own connection, and one that nobody answers.
+        let closed = {
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            format!("http://{}", listener.local_addr().unwrap())
+        };
+        for own in [None, Some(own(&closed))] {
+            let (outcome, asked) = deliver_with(own, took());
+            assert!(matches!(outcome, Delivery::Sent));
+            assert_eq!(asked, [json!("send-1")]);
+        }
+        // The computer took the message and the answer got lost: it may be there already.
+        let cut = own(&computer_that_answers(vec![HEALTHY, ""]));
+        let (outcome, asked) = deliver_with(Some(cut), took());
+        assert!(matches!(outcome, Delivery::Backoff));
+        assert!(asked.is_empty());
+    }
+
+    #[test]
+    fn a_link_that_is_still_checked_keeps_the_message_and_a_refusal_gives_it_back() {
+        let refused = |code: &str| (403, json!({ "ok": false, "error": code, "message": "No." }));
+        let (outcome, _) = deliver_with(None, refused("agentAccessOff"));
+        assert!(matches!(outcome, Delivery::Backoff));
+        let (outcome, _) = deliver_with(None, refused("invalidState"));
+        assert!(matches!(outcome, Delivery::Refused(why) if why == "No."));
+
+        let off = ConnectedComputer::pair("S2", "Work Mac", false);
+        let choose = |own, link, checking| choose("S2".to_string(), own, link, |_| checking);
+        assert!(matches!(choose(None, None, false), Reach::NotYet));
+        assert!(matches!(choose(None, Some(&off), true), Reach::NotYet));
+        assert!(matches!(choose(None, Some(&off), false), Reach::Off(_)));
+        let on = ConnectedComputer::pair("S2", "Work Mac", true);
+        assert!(matches!(choose(None, Some(&on), false), Reach::Now(ways) if ways.link));
+        // The own connection's switch is off: the link is no way around it.
+        assert!(matches!(
+            choose(Some(off.clone()), Some(&on), false),
+            Reach::Off(_)
+        ));
+    }
+
+    #[test]
+    fn a_send_without_an_id_keeps_one_id_over_every_attempt() {
+        let id = |send: &HeldSend| -> Value {
+            serde_json::from_slice::<Value>(&send_body(send)).unwrap()["params"]["sendRequestId"]
+                .clone()
+        };
+        assert_eq!(id(&held(None)), json!("held-1"));
+        assert_eq!(id(&held(Some("send-1"))), json!("send-1"));
     }
 }

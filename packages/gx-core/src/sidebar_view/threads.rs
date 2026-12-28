@@ -1,6 +1,6 @@
 //! Coordinator trees: each thread drawn right under its coordinator.
 //!
-//! CDXC:Coordinators 2026-10-07 SEE-ALSO: the user's decision in packages/gx-chat-core/src/extras/coordinator_threads.rs ("show the working or the active in the last 2 hours", "Don't actually 'hide' them please"). An expanded coordinator lists its threads that are working, waiting, or were active in the last two hours (and the one the user is looking at); the older ones, resolved threads included, wait behind one "N older threads" row at the end of its children. That row and the coordinator's fold change only when the user clicks them, and are remembered per coordinator; opening the coordinator's own chat changes neither, and opening a thread unfolds its coordinator (the 2026-10-01 decision below) but never lists the older threads. A folded coordinator shows no threads, and its badge counts what it lists.
+//! CDXC:Coordinators 2026-10-07 SEE-ALSO: the user's decision in packages/gx-chat-core/src/extras/coordinator_threads.rs ("show the working or the active in the last 2 hours", "Don't actually 'hide' them please"). An expanded coordinator lists its threads that are working, waiting, or were active in the last two hours (and the one in `OpenedLast`); the older ones, resolved threads included, wait behind one "N older threads" row at the end of its children. That row and the coordinator's fold change only when the user clicks them, and are remembered per coordinator; opening the coordinator's own chat changes neither, and opening a thread unfolds its coordinator (the 2026-10-01 decision below) but never lists the older threads. A folded coordinator shows no threads, and its badge counts what it lists.
 //! SEE-ALSO: server/src/coordinators/presentation.rs (the fields), view.rs `RowNesting`, apps/desktop/src/app/native_sidebar/threads.rs (the "N older threads" row), packages/gx-chat-core/src/extras/coordinator_threads.rs (the chat panel's twin rule).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use crate::keys::SessionKey;
 
-use super::inputs::SectionId;
+use super::inputs::{OpenedLast, SectionId};
 use super::ordering::{is_snoozed, section_of};
 use super::view::{FoldedStatus, NeedsYou, RowNesting, SessionRow, SessionView, ThreadTally};
 
@@ -280,6 +280,7 @@ pub(crate) fn nest_threads(
     held: &HashSet<String>,
     collapsed: &BTreeSet<String>,
     older_shown: &BTreeSet<String>,
+    opened: &OpenedLast,
     now_ms: u64,
 ) -> (Vec<SessionView>, Vec<SectionId>) {
     let base_sections: Vec<SectionId> = sessions
@@ -339,12 +340,9 @@ pub(crate) fn nest_threads(
         list.retain(|child| parent_of[*child].is_some());
         !list.is_empty()
     });
-    // The thread the user is looking at is never tucked away, however long it has been idle.
     let is_older: Vec<bool> = sessions
         .iter()
-        .map(|session| {
-            !session.is_focused && !session.is_visible && !is_recent_thread(&session.row, now_ms)
-        })
+        .map(|session| !opened.lists(session) && !is_recent_thread(&session.row, now_ms))
         .collect();
     let shows_older: Vec<bool> = sessions
         .iter()
@@ -622,6 +620,7 @@ mod tests {
             &HashSet::new(),
             &collapsed,
             &BTreeSet::new(),
+            &OpenedLast::default(),
             0,
         )
         .0

@@ -374,6 +374,24 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// After a row's click opened a session: when that click was Enter, the keyboard follows.
+    pub(super) fn sidebar_keyboard_follow_opened(
+        &mut self,
+        event: &gpui::ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let gpui::ClickEvent::Keyboard(click) = event
+            && click.button == gpui::KeyboardButton::Enter
+        {
+            cx.defer_in(window, |app, window, cx| {
+                if app.native_sidebar_stop_focused(window) {
+                    app.sidebar_keyboard_open_session_surface(window, cx);
+                }
+            });
+        }
+    }
+
     /// Enter on a session row: its click opened the session; the keyboard goes there, not back.
     pub(crate) fn sidebar_keyboard_open_session_surface(
         &mut self,

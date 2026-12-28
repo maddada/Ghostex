@@ -425,6 +425,7 @@ pub(super) fn merge_machines(
                     &guest.chip,
                     input.inputs,
                     &context,
+                    guest.is_stale,
                     next_row_id,
                     work,
                 )
@@ -528,6 +529,7 @@ pub(super) fn merge_machines(
                         &guest.chip,
                         input.inputs,
                         &context,
+                        guest.is_stale,
                         next_row_id,
                         work,
                     ) {
@@ -658,6 +660,7 @@ pub(super) fn merge_machines(
                         &guest.chip,
                         input.inputs,
                         &context,
+                        guest.is_stale,
                         next_row_id,
                         work,
                     ) {
@@ -718,9 +721,10 @@ pub(super) fn merge_machines(
     }
     for (entry, entry_copies) in &copies {
         if entry_copies.len() > 1 {
-            if !is_one_no_project_entry(&plans[*entry]) {
-                plans[*entry].action_target = last_used_copy(&plans[*entry], entry_copies);
-            }
+            // CDXC:RemoteMachines 2026-12-28 FIX:
+            // User: "on mac 16 why is this project in the sidebar dimmed?". Two other computers had it and the first of them was off. The entry took its state from the first computer in the list alone. It is faded only while none of its computers can be reached, whatever their order; each row says it of its own computer. The entry keeps its first copy's id, name and icon while computers come and go, so it stays the same entry.
+            plans[*entry].is_stale = entry_copies.iter().all(|copy| !copy.connected);
+            plans[*entry].action_target = action_target(&plans[*entry], entry_copies);
             let listed = Arc::new(project_copies(entry_copies));
             for copy in entry_copies {
                 outcome.copies.insert(copy.group_id.clone(), listed.clone());
@@ -916,9 +920,8 @@ fn guests(store: &PresentationStore, inputs: &SidebarInputs) -> Vec<Guest> {
             Some(Guest {
                 chip: machine_chip(inputs, &tab.machine_id),
                 label,
-                // A machine whose stream is down keeps drawing its last rows, faded
-                // (`SidebarViewModel::update`).
-                is_stale: entry.connection().phase != crate::ConnectionPhase::Live,
+                // Its last rows stay, faded.
+                is_stale: super::machines::is_out_of_reach(store, &machine),
                 machine,
             })
         })
@@ -1228,20 +1231,31 @@ fn subgroups_after(plans: &[GroupPlan], index: usize) -> std::ops::Range<usize> 
     index + 1..end
 }
 
-/// The copy the newest session of an entry started in, when that is not the entry's own.
-fn last_used_copy(plan: &GroupPlan, copies: &[Copy]) -> Option<PlanActionTarget> {
+/// The copy an entry's creating actions go to, when that is not the entry's own: the one its newest
+/// session started in, or for No project the entry's own. A copy whose computer can't be reached
+/// takes them only while no other can.
+fn action_target(plan: &GroupPlan, copies: &[Copy]) -> Option<PlanActionTarget> {
+    let takes_new = |copy: &&Copy| copy.connected || plan.is_stale;
+    let mut open = copies.iter().filter(takes_new);
     let newest = plan
         .rows
         .iter()
+        .filter(|_| !is_one_no_project_entry(plan))
         .filter_map(|row| {
-            let key = row.row.key.as_ref()?;
-            Some((row.row.timing.created_ms.unwrap_or(0), key))
+            Some((
+                row.row.timing.created_ms.unwrap_or(0),
+                row.row.key.as_ref()?,
+            ))
         })
-        .max_by_key(|(created_ms, _)| *created_ms)?
-        .1;
-    let copy = copies
-        .iter()
-        .find(|copy| copy.machine == newest.machine && copy.project_id == newest.project_id)?;
+        .filter(|(_, key)| open.clone().any(|copy| copy.machine == key.machine))
+        .max_by_key(|(created_ms, _)| *created_ms)
+        .and_then(|(_, key)| {
+            open.clone()
+                .find(|copy| copy.machine == key.machine && copy.project_id == key.project_id)
+        });
+    let copy = newest
+        .or_else(|| open.clone().find(|copy| copy.group_id == plan.group_id))
+        .or_else(|| open.next())?;
     (copy.group_id != plan.group_id).then(|| PlanActionTarget {
         group_id: copy.group_id.clone(),
         project: copy.project.clone(),
@@ -1270,20 +1284,25 @@ fn guest_row(
     machine: &MachineChip,
     inputs: &SidebarInputs,
     context: &RowContext<'_>,
+    is_stale: bool,
     next_row_id: &mut u64,
     work: &mut SidebarUpdateWork,
 ) -> Option<RowRef> {
+    let out_of_reach = is_stale.then_some(true);
     let is_autopilot = store
         .loaded(&key.machine)
         .and_then(|loaded| loaded.project(&key.project_id))
         .is_some_and(|project| project.autopilot_supervisor_project);
     let muted = super::model::project_is_muted(store, &key.machine, &key.project_id);
-    if let Some(row) = rows.get(&key).filter(|row| {
+    if let Some(row) = rows.get_mut(&key).filter(|row| {
         row.row.machine_name.as_deref() == Some(machine.name.as_str())
             && row.row.machine_short_name.as_deref() == Some(machine.short_name.as_str())
             && row.row.is_autopilot_supervisor == is_autopilot
             && row.row.muted == muted
     }) {
+        if row.row.is_out_of_reach != out_of_reach {
+            Arc::make_mut(&mut row.row).is_out_of_reach = out_of_reach;
+        }
         return Some(row.clone());
     }
     let session = store
@@ -1301,6 +1320,7 @@ fn guest_row(
     row.muted = muted;
     row.machine_name = Some(machine.name.clone());
     row.machine_short_name = Some(machine.short_name.clone());
+    row.is_out_of_reach = out_of_reach;
     *next_row_id += 1;
     work.rows_built += 1;
     let row = RowRef {

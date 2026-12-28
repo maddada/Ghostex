@@ -120,6 +120,10 @@ pub(crate) struct NativeSidebarGroup {
     /// One of this project's session groups holds the focused session.
     #[serde(default)]
     pub(crate) holds_active_session_group: bool,
+    /// The project's coordinator while it is the project's only chat: a click on the header opens it
+    /// (gx-core `GroupView::only_coordinator`).
+    #[serde(default)]
+    pub(crate) only_coordinator: Option<String>,
     /// The machines a project the one-list sidebar merged is on (gx-core `GroupCore::machine_names`),
     /// drawn after its name.
     /// The chip draws that computer's icon (gx-core `MachineChip`, computer_icons.rs).

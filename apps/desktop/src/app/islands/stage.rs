@@ -10,8 +10,8 @@ use std::time::Instant;
 use ghostex_islands_core::metrics::HEADER_H;
 use ghostex_islands_core::spring::Spring;
 use ghostex_islands_core::{
-    Action, Content, ContentId, Focus, Frame, IslandFrame, LaneId, Lanes, Rect, Row, Scene, Size,
-    TileId, Was,
+    Action, Content, ContentId, ContentKind, Focus, Frame, IslandFrame, LaneId, Lanes, Rect, Row,
+    Scene, Size, TileId, Was,
 };
 use gpui::{
     Bounds, Context, EventEmitter, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -48,6 +48,8 @@ pub(crate) struct Face {
     pub(super) terminal: bool,
     /// What only a page has.
     pub(super) page: Option<PageFace>,
+    /// A sound of this chat plays (`sound_player/`).
+    pub(super) heard: bool,
     /// What the menu can do with a view, besides what it can with any island.
     pub(super) view_rows: Vec<ViewRow>,
     pub(super) dot: Option<Hsla>,
@@ -555,6 +557,18 @@ impl IslandsStage {
         self.note_change();
         self.nudge(cx);
         self.announce(cx);
+    }
+
+    /// The island of `id` is as wide as one with a `kind`, or as it is now (`Scene::as_wide_as`).
+    pub(super) fn as_wide_as(
+        &mut self,
+        id: ContentId,
+        kind: Option<ContentKind>,
+        cx: &mut Context<Self>,
+    ) {
+        self.catch_up();
+        self.scene.as_wide_as(id, kind);
+        self.nudge(cx);
     }
 
     /// The same island shows another session from now on.

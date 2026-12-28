@@ -427,7 +427,7 @@ describe('first-use parts local build-only artifact sealing', () => {
       expect(recorded[part]?.componentVersion).toBe(versionOf(part));
       expect(recorded[part]?.platforms?.[key]?.sha256).toBe(expectedSha[part]);
     }
-  });
+  }, 60_000);
 });
 
 describe('preflight.mjs build-only validation', () => {

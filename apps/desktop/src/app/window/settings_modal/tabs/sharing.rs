@@ -416,11 +416,23 @@ impl SharingTab {
                 String::new()
             };
             let detail = format!(
-                "{passcode_note}OpenTunnel \u{b7} {}",
+                "{passcode_note}{} \u{b7} {}",
+                if share["online"].is_object() {
+                    "Copy online on GitHub Pages"
+                } else {
+                    "OpenTunnel"
+                },
                 format_remaining(share["expiresAtMs"].as_i64())
             );
             let offline = share["offline"].as_bool().unwrap_or(false);
-            let detail = if offline {
+            let copy_problem = share["online"]["problem"].as_str();
+            let detail = if let Some(problem) = copy_problem {
+                v_flex()
+                    .child(crate::app::screenshot_mode::masked_string(
+                        problem.to_string(),
+                    ))
+                    .child(detail)
+            } else if offline {
                 let reason = share["offlineReason"].as_str().unwrap_or_default();
                 v_flex()
                     .child(format!("Offline \u{b7} {reason}"))
@@ -471,7 +483,7 @@ impl SharingTab {
             rows.push(
                 settings_list_item_wrapped_with_status(
                     p,
-                    if offline {
+                    if offline || copy_problem.is_some() {
                         ListItemStatus::Warning
                     } else {
                         ListItemStatus::Success

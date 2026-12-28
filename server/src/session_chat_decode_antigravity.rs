@@ -27,6 +27,7 @@ gets one `task` row per task before its own rows, numbered by `taskIndex`.
 use serde_json::{Map, Value};
 
 use crate::session_chat::*;
+use crate::session_chat_sounds::{tool_result_sounds, SoundsOf};
 
 fn antigravity_row_id(record: &Map<String, Value>, part: &str, fallback_id: &str) -> String {
     match record.get("stepIndex").and_then(Value::as_u64) {
@@ -332,15 +333,25 @@ pub fn decode_antigravity_transcript_line(
         }
         "tool" => {
             let is_error = (record.get("isError") == Some(&Value::Bool(true))).then_some(true);
-            Some(message(
-                SessionChatRole::Tool,
-                vec![SessionChatBlock::ToolResult {
-                    output: text.unwrap_or_default(),
-                    is_error,
-                    call_id: None,
-                    patch: None,
-                }],
-            ))
+            // The sounds its step names, and the ones the result's own words hold as JSON.
+            let named = record.get("sounds").and_then(Value::as_array);
+            let links = named.into_iter().flatten().filter_map(Value::as_str).map(
+                |path| serde_json::json!({ "type": "resource_link", "uri": format!("file://{path}") }),
+            );
+            let words = text.iter().map(|text| Value::from(text.as_str()));
+            let sounds = tool_result_sounds(
+                Some(&links.chain(words).collect()),
+                SoundsOf::AnyTool,
+                timestamp,
+            );
+            let mut blocks = vec![SessionChatBlock::ToolResult {
+                output: text.unwrap_or_default(),
+                is_error,
+                call_id: None,
+                patch: None,
+            }];
+            blocks.extend(sounds);
+            Some(message(SessionChatRole::Tool, blocks))
         }
         _ => None,
     }

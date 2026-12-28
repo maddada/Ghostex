@@ -6,6 +6,7 @@ pub(crate) mod http;
 pub(crate) mod links;
 pub(crate) mod manager;
 mod notice;
+mod online;
 mod port_program;
 mod provider;
 mod proxy;

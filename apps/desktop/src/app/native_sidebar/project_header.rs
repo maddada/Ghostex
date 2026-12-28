@@ -282,6 +282,10 @@ impl GhostexGpuiApp {
             .as_mut()
             .map(|lane| std::mem::replace(&mut lane.mark, div().into_any_element()));
         let open_lane = lane.as_ref().map(|lane| lane.open.clone());
+        let only_coordinator = group.only_coordinator.clone().filter(|_| home.is_none());
+        let opens_coordinator = only_coordinator.clone();
+        let fold_toggle = json!({"type": "toggleGroup", "groupId": id});
+        let arrow_toggle = fold_toggle.clone();
         // Where this header (or its pinned copy) was painted: its menus hang below it (menus.rs).
         let header_bounds = Rc::new(Cell::new(None::<gpui::Bounds<gpui::Pixels>>));
         // CDXC:Projects 2026-09-18 DECISION:
@@ -368,22 +372,35 @@ impl GhostexGpuiApp {
             })
             // CDXC:Projects 2026-10-06 DECISION:
             // User: "Make the chevron to the left of the project part of the button, not outside it". The chevron sits inside the header's hover/selected box at its left edge and is not a hit area of its own: a click on it is the row's click, which expands/collapses the project, and a drag from it moves the project. This supersedes the 2026-09-19 separate chevron button hanging outside the row.
+            // Since 2026-12-28 the chevron is the fold's own button on a project whose click opens its only chat (CDXC:Projects in gx-core sidebar_view/assemble.rs `mark_only_coordinators`), as on a chat's own line; a drag from it still moves the project.
             .child(match mark {
                 Some(mark) => mark,
-                None => div()
-                    .absolute()
-                    .left(px(PROJECT_HEADER_CHEVRON_LEFT * scale))
-                    .top(px(7.0 * scale))
-                    .child(
-                        gpui::svg()
-                            .path(COMMAND_ICON_CHEVRON_RIGHT)
-                            .size(px(16.0 * scale))
-                            .text_color(appearance.muted)
-                            .with_transformation(gpui::Transformation::rotate(gpui::percentage(
-                                if group.collapsed { 0.0 } else { 0.25 },
-                            ))),
-                    )
-                    .into_any_element(),
+                None => {
+                    let chevron = gpui::svg()
+                        .path(COMMAND_ICON_CHEVRON_RIGHT)
+                        .size(px(16.0 * scale))
+                        .text_color(appearance.muted)
+                        .with_transformation(gpui::Transformation::rotate(gpui::percentage(
+                            if group.collapsed { 0.0 } else { 0.25 },
+                        )));
+                    match &only_coordinator {
+                        Some(_) => {
+                            super::own_line::fold_slot(&group.group_id, group.collapsed, appearance)
+                                .child(chevron)
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    cx.stop_propagation();
+                                    app.dispatch_native_sidebar_ui(fold_toggle.clone(), cx);
+                                }))
+                                .into_any_element()
+                        }
+                        None => div()
+                            .absolute()
+                            .left(px(PROJECT_HEADER_CHEVRON_LEFT * scale))
+                            .top(px(7.0 * scale))
+                            .child(chevron)
+                            .into_any_element(),
+                    }
+                }
             })
             .when(lane.as_ref().is_some_and(|lane| lane.view.draft), |row| {
                 row.child(super::decorations::composer_draft_dot(scale))
@@ -627,18 +644,42 @@ impl GhostexGpuiApp {
             .on_click(
                 cx.listener(move |app, event: &gpui::ClickEvent, window, cx| {
                     cx.stop_propagation();
-                    let Some(open) = &open_lane else {
+                    // Selecting is for the chats under it.
+                    let modifiers = event.modifiers();
+                    let selecting = modifiers.shift || modifiers.platform || modifiers.control;
+                    if let Some(open) = &open_lane {
+                        if !selecting {
+                            open(app, window, cx);
+                        }
+                        return;
+                    }
+                    let Some(coordinator) = opens_coordinator.as_ref().filter(|_| !selecting)
+                    else {
                         let toggle = json!({"type": "toggleGroup", "groupId": id});
                         app.dispatch_native_sidebar_ui(toggle, cx);
                         return;
                     };
-                    // Selecting is for the chats under it.
-                    let modifiers = event.modifiers();
-                    if !(modifiers.shift || modifiers.platform || modifiers.control) {
-                        open(app, window, cx);
-                    }
+                    app.open_own_line(coordinator, window, cx);
+                    app.sidebar_keyboard_follow_opened(event, window, cx);
                 }),
             )
+            // Enter and Space are the click, which opens the chat here, so Left and Right fold.
+            .when(only_coordinator.is_some(), |row| {
+                let (collapsed, toggle) = (group.collapsed, arrow_toggle);
+                row.on_key_down(cx.listener(move |app, event: &gpui::KeyDownEvent, _, cx| {
+                    let folds = match event.keystroke.key.as_str() {
+                        "left" => !collapsed,
+                        "right" => collapsed,
+                        _ => return,
+                    };
+                    if !event.keystroke.modifiers.modified() {
+                        cx.stop_propagation();
+                        if folds {
+                            app.dispatch_native_sidebar_ui(toggle.clone(), cx);
+                        }
+                    }
+                }))
+            })
             // The header in the list is the stop; its pinned copy only mirrors it (sticky.rs).
             .when(!pinned, |row| {
                 self.sidebar_focus_stop(

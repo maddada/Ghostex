@@ -156,6 +156,16 @@ impl GhostexGpuiApp {
     /// on that computer, else where Classic starts one. When the picked Space has not got that, it is the
     /// project used last in this one, or no project at Home.
     pub(crate) fn gx_store_start_flow_chat(&mut self, cx: &mut gpui::Context<Self>) {
+        self.gx_store_start_flow_chat_for(true, cx);
+    }
+
+    /// The same, or without the user (`user`) the message box of an empty window, whose pane comes
+    /// with it.
+    pub(crate) fn gx_store_start_flow_chat_for(
+        &mut self,
+        user: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let Some(project) = self.gx_store_flow_chat_project(cx) else {
             return;
         };
@@ -171,10 +181,16 @@ impl GhostexGpuiApp {
         if let Some(empty) = empty.cloned() {
             self.gx_store_hand_over_coordinator_mode(&empty, cx);
             self.open_flow_chat(&empty.to_sidebar_session_id(), cx);
+            self.islands_go_to_unused(&empty, cx);
             return;
         }
         self.gx_store.flow_lanes.asked = Some(Instant::now());
-        self.start_new_agent_session_in_group(project.to_sidebar_group_id(), cx);
+        let group = project.to_sidebar_group_id();
+        if user {
+            self.start_new_agent_session_in_group(group, cx);
+        } else {
+            self.start_new_agent_session_target(Some(group), cx);
+        }
     }
 
     /// Where that is now.

@@ -86,7 +86,7 @@ impl NativeChatView {
         else {
             return;
         };
-        crate::app::helpers::gpui_copy_to_clipboard(gpui::ClipboardItem::new_string(path), cx);
+        self.copy_file_path(&path, cx);
         self.note_image_viewer_action("Path copied", cx);
     }
 
@@ -186,7 +186,7 @@ impl ImageViewerWindow {
             json!({"label":"Copy Image","iconPath":"titlebar/copy.svg","command":command("copyImage")}),
         ];
         if copyable {
-            rows.push(json!({"label":"Copy Path","iconPath":"titlebar/link.svg","command":command("copyPath")}));
+            rows.push(json!({"label":ghostex_gx_core::copy_path::copy_path_row(self.chat.read(cx).file_computer().as_deref()),"iconPath":"titlebar/link.svg","command":command("copyPath")}));
         }
         // The folder row of every file the chat shows (CDXC:SessionChat 2026-10-17 in file_actions.rs).
         let locatable = self.chat.read(cx).file_locate_available()

@@ -1,21 +1,22 @@
-//! "Changes by agents": what agents changed in Ghostex, newest first, each with Undo
-//! (`/api/agentControls` `changes` and `undo`, server/src/agent_controls/). The phone shows the
+//! The first rows of "What agents did": what agents changed in Ghostex, newest first, each with
+//! Undo (`/api/agentControls` `changes` and `undo`, server/src/agent_controls/). The phone shows the
 //! same list in its Permissions page and `ghostex changes` prints it.
 
 use super::super::super::fields::{
-    ButtonVariant, settings_button, settings_list_item, settings_note_row, settings_section,
+    ButtonVariant, FoldFrame, FoldRow, settings_button, settings_fold_row, settings_list_item,
+    settings_note_row,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_gxserver_rpc;
 use super::{CALL_TIMEOUT, SecurityTab, when};
-use gpui::{AnyElement, Context, Div, IntoElement, ParentElement as _, div};
+use gpui::{AnyElement, Context, IntoElement, ParentElement as _, div};
 use serde_json::{Value, json};
 use std::time::Duration;
 
 const ENDPOINT: &str = "/api/agentControls";
 /// Undoing can write settings or files, which takes longer than reading the list.
 const UNDO_TIMEOUT: Duration = Duration::from_secs(30);
-const FIRST_SHOWN: usize = 6;
+const FIRST_SHOWN: usize = 3;
 const READ: usize = 100;
 /// Every change the server keeps, read once the user asks for the rest.
 const READ_ALL: usize = 500;
@@ -114,22 +115,19 @@ impl SecurityTab {
         cx.notify();
     }
 
-    pub(super) fn agent_changes_section(
+    /// The newest changes, then the row that shows the rest under it; nothing on a gxserver that
+    /// keeps no list.
+    pub(super) fn agent_change_rows(
         &mut self,
         p: &SettingsPalette,
         cx: &mut Context<Self>,
-    ) -> Option<Div> {
+    ) -> Vec<AnyElement> {
+        let mut rows: Vec<AnyElement> = Vec::new();
         let unread = self.changes.unread.clone();
         if self.changes.rows.is_none() && unread.is_none() {
-            return None;
+            return rows;
         }
         let list = self.changes.rows.clone().unwrap_or_default();
-        let shown = if self.changes.all_shown {
-            list.len()
-        } else {
-            FIRST_SHOWN
-        };
-        let mut rows: Vec<AnyElement> = Vec::new();
         if let Some(error) = &self.changes.error {
             rows.push(settings_note_row(p, error.clone()));
         }
@@ -148,43 +146,46 @@ impl SecurityTab {
                 "Nothing yet. When an agent changes a setting, a feature, a model or a project, it shows here.",
             ));
         }
-        for change in list.iter().take(shown) {
+        for change in list.iter().take(FIRST_SHOWN) {
             rows.push(self.agent_change_row(change, p, cx));
         }
-        if list.len() > FIRST_SHOWN {
-            let label = if self.changes.all_shown {
-                "Show fewer".to_string()
-            } else if list.len() == READ {
-                "Show all".to_string()
-            } else {
-                ghostex_i18n::tr_args(
-                    "Show {count} more",
-                    &[("count", &(list.len() - FIRST_SHOWN).to_string())],
-                )
-            };
-            rows.push(settings_button(
-                p,
-                "agent-changes-more",
-                label,
-                None,
-                ButtonVariant::Outline,
-                false,
-                None,
-                |page: &mut Self, _window, cx| {
-                    page.changes.all_shown = !page.changes.all_shown;
-                    page.reload_agent_changes(cx);
-                    cx.notify();
-                },
-                cx,
-            ));
+        if list.len() <= FIRST_SHOWN {
+            return rows;
         }
-        settings_section(
+        let all = self.changes.all_shown;
+        let label = if all {
+            ghostex_i18n::tr("Show fewer").to_string()
+        } else if list.len() == READ {
+            ghostex_i18n::tr("Show all").to_string()
+        } else {
+            ghostex_i18n::tr_args(
+                "Show {count} more",
+                &[("count", &(list.len() - FIRST_SHOWN).to_string())],
+            )
+        };
+        rows.push(settings_fold_row(
             p,
-            "Changes by agents",
-            Some("What agents changed in Ghostex on this computer.".into()),
-            None,
-            rows,
-        )
+            FoldRow {
+                id: "agent-changes-more".into(),
+                label: label.into(),
+                open: all,
+                frame: FoldFrame::SectionRow,
+                trailing: None,
+                held_open: None,
+            },
+            |page: &mut Self, _window, cx| {
+                page.changes.all_shown = !page.changes.all_shown;
+                page.reload_agent_changes(cx);
+                cx.notify();
+            },
+            cx,
+        ));
+        if all {
+            for change in &list[FIRST_SHOWN..] {
+                rows.push(self.agent_change_row(change, p, cx));
+            }
+        }
+        rows
     }
 
     fn agent_change_row(

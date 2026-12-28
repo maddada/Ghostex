@@ -121,7 +121,7 @@ pub(crate) struct GroupPlan {
     pub(crate) project: Option<Arc<ProjectContextInput>>,
     /// The remote machine this group belongs to, with the raw project id in that machine's daemon.
     pub(crate) remote_machine: Option<RemoteMachineView>,
-    /// The machine's stream is down while its rows are still held.
+    /// [`GroupCore::is_stale`](super::view::GroupCore::is_stale).
     pub(crate) is_stale: bool,
     /// [`GroupCore::machine_names`]: set by the one-list merge (`merged.rs`).
     pub(crate) machine_names: Vec<super::view::MachineChip>,
@@ -499,6 +499,7 @@ pub(crate) fn lay_out_group_rows(
         &held,
         &folded_coordinators,
         &ui.collapse.expanded_coordinator_older_threads,
+        &ui.opened_last,
         now_ms,
     );
     super::chief::order_home_machine_rows(&mut sessions, &mut section_by_session, is_home);

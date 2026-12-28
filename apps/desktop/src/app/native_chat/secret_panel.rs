@@ -330,6 +330,7 @@ impl NativeChatView {
             .font_weight(CARD_TITLE_WEIGHT)
             .text_color(p.strengthened(p.prose))
             .child(title.clone());
+        let head = self.head_with_sender(head, row, p, cx);
         let busy = card["busy"] == true;
         let mut buttons = parts.answers;
         if card["reply"].is_object() {

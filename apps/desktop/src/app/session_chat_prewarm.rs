@@ -128,7 +128,7 @@ impl GhostexGpuiApp {
     fn native_chat_prewarm_remote_ready(&self, session_id: TerminalSessionId) -> bool {
         match self.workspace_terminal_key_for_shell_session(session_id) {
             Some(GpuiWorkspaceTerminalSessionKey::Remote(key)) => self
-                .gpui_remote_gxserver_request_target(&key.remote_machine_id)
+                .gpui_remote_gxserver_chat_target(&key.remote_machine_id)
                 .is_some(),
             _ => true,
         }

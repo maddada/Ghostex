@@ -236,6 +236,13 @@ impl GhostexGpuiApp {
         terminal: bool,
         cx: &mut gpui::Context<Self>,
     ) {
+        // Set before it opens, or a sleeping session's terminal would be woken before it is left.
+        // What the session shown until now can show doesn't matter here.
+        if !terminal
+            && !ghostex_gx_core::session_chat_view_unavailable(&self.gx_store.core, &session)
+        {
+            self.show_terminal = false;
+        }
         self.web_open_session(session, cx);
         if terminal != self.show_terminal {
             self.web_show_terminal(terminal, cx);

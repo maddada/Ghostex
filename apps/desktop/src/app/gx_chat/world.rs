@@ -470,16 +470,14 @@ fn step(world: &mut World, command: Option<HostCommand>) {
                 sent: Default::default(),
             });
             let listeners = views.len();
+            #[cfg(not(ghostex_web))]
+            let back;
             {
                 let retained = world.store.entry(&identity);
                 // Computer links grant sends and queue edits, but no cross-device draft sync.
                 #[cfg(not(ghostex_web))]
-                if crate::app::gx_store::linked::server(transport::machine(&identity)).is_some() {
-                    let methods = &mut retained.core.state_mut().composer.transport;
-                    methods.set_draft = false;
-                    methods.remove_queued_prompt = false;
-                    methods.reorder_queue = false;
-                    methods.send_queued_prompt = false;
+                {
+                    back = fit_to_way(retained);
                 }
                 retained.listeners = listeners;
                 retained.touched_at = Instant::now();
@@ -497,6 +495,10 @@ fn step(world: &mut World, command: Option<HostCommand>) {
             events.extend(visibility_moved(world, &key));
             events.extend(focus_moved(world, &key));
             drive(world, &key, events);
+            #[cfg(not(ghostex_web))]
+            if back {
+                own_connection_is_back(world, &key);
+            }
         }
         Some(HostCommand::Detach { key, sink }) => {
             let Some(views) = world.views.get_mut(&key) else {
@@ -843,6 +845,35 @@ fn focus_moved(world: &World, key: &str) -> Option<Event> {
 /// How often the timer pass compares the chats' settings with Settings.
 const SETTINGS_RECHECK: Duration = Duration::from_secs(2);
 
+/// What the chat may ask of its computer: a saved computer's chat can go over to its link and back
+/// while it is open (gx_store/linked.rs). `true` when its own connection is back.
+#[cfg(not(ghostex_web))]
+fn fit_to_way(retained: &mut super::store::Retained) -> bool {
+    let own =
+        crate::app::gx_store::linked::server(transport::machine(&retained.identity)).is_none();
+    let methods = &mut retained.core.state_mut().composer.transport;
+    let back = own && !methods.set_draft;
+    methods.set_draft = own;
+    methods.remove_queued_prompt = own;
+    methods.reorder_queue = own;
+    methods.send_queued_prompt = own;
+    back
+}
+
+/// Drafts and saves that waited while the chat went over its computer's link go there now.
+#[cfg(not(ghostex_web))]
+fn own_connection_is_back(world: &mut World, key: &str) {
+    world.retry_wakes.insert(key.to_string(), Instant::now());
+    if world.store.get_mut(key).is_some_and(|retained| {
+        ghostex_gx_chat_core::composer::draft_sync::carried_again(
+            retained.core.state_mut(),
+            now_millis() as f64,
+        )
+    }) {
+        drive(world, key, vec![Event::Tick]);
+    }
+}
+
 /// Settings changed while chats were open: each started chat is told.
 ///
 /// `subscribeNativeChatSettings` pushed the change from the app runtime's store; that store is
@@ -868,6 +899,10 @@ fn settings_pass(world: &mut World) {
     let keys: Vec<String> = world.views.keys().cloned().collect();
     for key in keys {
         sync_view_pool_flags(world, &key);
+        #[cfg(not(ghostex_web))]
+        if world.store.get_mut(&key).is_some_and(fit_to_way) {
+            own_connection_is_back(world, &key);
+        }
         // Peer grants allow reads but no websocket. Use the core's single-flight
         // refresh only while this conversation is on screen and the link is up.
         #[cfg(not(ghostex_web))]

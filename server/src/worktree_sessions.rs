@@ -104,8 +104,8 @@ pub fn is_managed_worktree_branch(branch: &str) -> bool {
 }
 
 /// The folder a new worktree of the project at `source_path` is made in: beside the project,
-/// unless Settings > Projects > Global Defaults > Worktrees folder (`globalWorktreesFolder`) is
-/// set, then that project's own subfolder there (`<folder>/<project folder name>`).
+/// unless Settings > Projects > For every project > New worktrees go in (`globalWorktreesFolder`)
+/// is set, then that project's own subfolder there (`<folder>/<project folder name>`).
 ///
 /// CDXC:Worktrees 2026-12-14 WHY: one computer's home disk filled to 100% with ~150 thread
 /// worktrees and their build output beside the project; the user asked for every new thread's

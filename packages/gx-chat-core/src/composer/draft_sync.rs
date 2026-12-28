@@ -106,6 +106,30 @@ pub fn keeps_out_of_drafts(text: &str) -> bool {
     crate::composer::secret_like::has_key_fragment(text)
 }
 
+/// The chat's computer takes drafts again after a time over a link that doesn't carry them: what
+/// was typed meanwhile is pushed after the usual pause. `true` when there is something to push.
+pub fn carried_again(state: &mut ChatState, now_ms: f64) -> bool {
+    let text = state.composer.text.clone();
+    let version = state.composer.version.as_ref();
+    let Some(version) = version.and_then(|version| serde_json::to_value(version).ok()) else {
+        return false;
+    };
+    if text.trim().is_empty()
+        || !state.composer.boot_read
+        || crate::composer::page_box::is_page_box(state)
+        || keeps_out_of_drafts(&text)
+        || already_synced(state, &version)
+    {
+        return false;
+    }
+    state.composer.draft_sync.pending_push = Some((text, version));
+    state
+        .core
+        .timers
+        .arm(DRAFT_PUSH_TIMER, now_ms, DRAFT_PUSH_IDLE_MS);
+    true
+}
+
 /// Drops the push waiting for the pause: a blur save, a send or a handoff carries the text itself.
 pub fn cancel_pending_push(state: &mut ChatState) {
     state.composer.draft_sync.pending_push = None;

@@ -407,9 +407,10 @@ impl UnifiedSidebarHost {
             .map(|session| session.row.sidebar_session_id.clone())
     }
 
-    /// The coordinators' saved folds, with the newest reveal's target.
-    fn folds(&self) -> ghostex_gx_core::unified_sidebar::UnifiedFolds {
+    /// The coordinators' saved folds, with the newest reveal's target and the user's own thread.
+    fn folds(&self, list_inputs: &SidebarInputs) -> ghostex_gx_core::unified_sidebar::UnifiedFolds {
         let mut folds = self.saved.folds();
+        folds.opened_last = list_inputs.ui.opened_last.clone();
         folds.reveal.clone_from(&self.reveal_target);
         folds
     }
@@ -917,7 +918,7 @@ impl UnifiedSidebarHost {
             })
             .map(|input| input.machine.clone())
             .collect();
-        let folds = self.folds();
+        let folds = self.folds(list_inputs);
         let mut view = build_unified_sidebar_folded(
             &inputs,
             settings,
@@ -1173,13 +1174,20 @@ impl UnifiedSidebarHost {
                     .chain(&group.active)
                     .filter_map(card)
                     .collect();
+                let icon = icons
+                    .get(&group.repo_key)
+                    .filter(|_| group.passing)
+                    .cloned();
                 UnifiedGroupView {
                     machines,
+                    swiped_to: view.passing.contains(&group.repo_key),
                     repo_key: group.repo_key,
                     label: group.label,
                     cards: Arc::new(cards),
                     shelves: shelves_of(group.working, group.snoozed, group.parked),
                     count,
+                    passing: group.passing,
+                    icon,
                 }
             })
             .collect();
@@ -1409,7 +1417,7 @@ impl UnifiedSidebarHost {
             unified_list_settings(list_inputs),
             &UnifiedFilter::default(),
             unified_space_scope(core.presentation(), list_inputs).as_ref(),
-            &self.folds(),
+            &self.folds(list_inputs),
             now_ms,
         );
         find_unified_row(&view, sidebar_session_id)
@@ -1444,7 +1452,7 @@ impl UnifiedSidebarHost {
         // Inside the active Space: a card of another Space is fetched by the Space switch, not by
         // lifting the filter.
         let scope = unified_space_scope(core.presentation(), list_inputs);
-        let folds = self.folds();
+        let folds = self.folds(list_inputs);
         let build = |filter: &UnifiedFilter| {
             build_unified_sidebar_folded(
                 &inputs,
