@@ -1,6 +1,7 @@
 //! What the Cloud Boxes part of the page (Instabox, Boat, and the debug-only Local provider)
 //! reads from gxserver's `/api/cloudBoxes`, and the reads themselves. The shapes are
 //! `ghostex_gx_protocol::cloud_box`; a read that fails keeps the last answer and shows the error.
+use super::super::super::fields::OpenMenu;
 use super::super::super::store::store_gxserver_rpc;
 use super::CloudBoxesTab;
 use ghostex_gx_protocol::cloud_box::{
@@ -70,7 +71,7 @@ pub(super) struct CloudState {
     /// The monthly limit's.
     pub(super) cap_input: Option<(Entity<InputState>, String)>,
     /// The row whose ⋯ menu is open.
-    pub(super) more_menu: Option<String>,
+    pub(super) more_menu: Option<OpenMenu>,
     /// Reads in flight, by action.
     pub(super) loading: HashSet<&'static str>,
     /// Provider ids, box ids and account ids with an action in flight.

@@ -10302,5 +10302,6 @@
  "a day": "в день",
  "a month": "в месяц",
  "Ghostex could not read today's costs: {error}": "Ghostex не удалось прочитать расходы за сегодня: {error}",
- "Ghostex could not read your accounts: {error}": "Ghostex не удалось прочитать ваши аккаунты: {error}"
+ "Ghostex could not read your accounts: {error}": "Ghostex не удалось прочитать ваши аккаунты: {error}",
+ "Set a limit to stop new boxes there.": "Задайте лимит, чтобы после него новые боксы не запускались."
 }

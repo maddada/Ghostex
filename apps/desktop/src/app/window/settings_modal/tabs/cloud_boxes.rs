@@ -17,9 +17,10 @@
 //! SEE-ALSO: docs/2026-10-01/agentbox/PLAN.md (wire contract 3), server/src (the `/api/agentbox` endpoint), apps/desktop/src/app/os_integration/agentbox_settings.rs (the terminal commands and the setup chat), packages/core-ui/settings-modal/tabs/cloud-boxes.tsx (deleted 2026-10-01) (the React twin that feeds search, Help and Storybook).
 use super::super::super::native_modal_kit::ui_focus_ring_inset;
 use super::super::fields::{
-    ButtonVariant, FieldStates, HasMoreMenu, ListItemStatus, MenuRow, MoreMenu, SettingsPage,
-    card_inset, description_info_button, info_button, plain_fold_header, settings_button,
-    settings_icon, settings_list_item, settings_more_menu, settings_section, tooltip_text,
+    ButtonVariant, FieldStates, HasMoreMenu, ListItemStatus, MenuRow, MoreMenu, OpenMenu,
+    SettingsPage, card_inset, description_info_button, info_button, plain_fold_header,
+    settings_button, settings_icon, settings_list_item, settings_more_menu, settings_section,
+    tooltip_text,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -118,7 +119,7 @@ pub(crate) struct CloudBoxesTab {
 }
 
 impl HasMoreMenu for CloudBoxesTab {
-    fn open_more_menu(&mut self) -> &mut Option<String> {
+    fn open_more_menu(&mut self) -> &mut Option<OpenMenu> {
         &mut self.cloud.more_menu
     }
 }

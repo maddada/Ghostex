@@ -45,7 +45,9 @@ pub(crate) mod widgets;
 mod year_sign_in;
 mod year_state;
 
-use super::super::fields::{FieldStates, SettingsPage, SizedButtonSize, SizedButtonVariant};
+use super::super::fields::{
+    FieldStates, OpenMenu, SettingsPage, SizedButtonSize, SizedButtonVariant,
+};
 use super::super::fields::{settings_list_item, settings_section, settings_sized_button};
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -114,8 +116,8 @@ pub(crate) struct AccountsTab {
     claude_ai_polling: bool,
     /// The account a Reconnect outside the page asked to sign in, until the accounts are read.
     pending_reconnect: Option<String>,
-    /// The ⋯ menu that is open (`menus.rs`), by its key.
-    pub(crate) open_menu: Option<String>,
+    /// The ⋯ menu that is open (`menus.rs`).
+    pub(crate) open_menu: Option<OpenMenu>,
     /// The Cursor, Antigravity or Copilot sign-in under way (`usage_flow.rs`).
     pub(crate) usage_sign_in: Option<usage_flow::UsageSignIn>,
     /// The Antigravity entry's sign-in with its code box (`antigravity_sign_in.rs`).

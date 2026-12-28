@@ -10305,5 +10305,6 @@
  "a day": "每天",
  "a month": "每月",
  "Ghostex could not read today's costs: {error}": "Ghostex 无法读取今日费用：{error}",
- "Ghostex could not read your accounts: {error}": "Ghostex 无法读取你的账户：{error}"
+ "Ghostex could not read your accounts: {error}": "Ghostex 无法读取你的账户：{error}",
+ "Set a limit to stop new boxes there.": "设置上限后，达到上限就不会启动新的 Box。"
 }

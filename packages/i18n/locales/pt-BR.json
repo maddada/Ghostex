@@ -10299,5 +10299,6 @@
  "a day": "por dia",
  "a month": "por mês",
  "Ghostex could not read today's costs: {error}": "O Ghostex não conseguiu ler os custos de hoje: {error}",
- "Ghostex could not read your accounts: {error}": "O Ghostex não conseguiu ler suas contas: {error}"
+ "Ghostex could not read your accounts: {error}": "O Ghostex não conseguiu ler suas contas: {error}",
+ "Set a limit to stop new boxes there.": "Defina um limite para que nenhum box novo inicie depois dele."
 }

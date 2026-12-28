@@ -1,6 +1,6 @@
 //! The page's ⋯ menus (the page menu in the Accounts header, each account's menu in its pane), on
 //! the shared ⋯ menu of Settings (fields/more_menu.rs).
-use super::super::super::fields::{HasMoreMenu, MoreMenu, settings_more_menu};
+use super::super::super::fields::{HasMoreMenu, MoreMenu, OpenMenu, settings_more_menu};
 use super::super::super::palette::SettingsPalette;
 use super::AccountsTab;
 use gpui::{AnyElement, Context};
@@ -8,7 +8,7 @@ use gpui::{AnyElement, Context};
 pub(crate) type MenuRow = super::super::super::fields::MenuRow<AccountsTab>;
 
 impl HasMoreMenu for AccountsTab {
-    fn open_more_menu(&mut self) -> &mut Option<String> {
+    fn open_more_menu(&mut self) -> &mut Option<OpenMenu> {
         &mut self.open_menu
     }
 }

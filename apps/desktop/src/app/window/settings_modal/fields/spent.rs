@@ -13,6 +13,8 @@ use gpui_component::input::InputState;
 
 const BAR_WIDTH: f32 = 120.0;
 const LIMIT_WIDTH: f32 = 72.0;
+/// Room for "No limit" in every language.
+const NO_LIMIT_WIDTH: f32 = 112.0;
 /// Room for "$999.99", so the amounts of two rows end at the same place.
 const AMOUNT_WIDTH: f32 = 66.0;
 /// Room for "a month".
@@ -26,6 +28,8 @@ pub(crate) struct Spent<'a> {
     /// Close to the limit or past it: the bar is yellow.
     pub(crate) warn: bool,
     pub(crate) limit: &'a Entity<InputState>,
+    /// A box of this group is empty and says "No limit", so all of them are wider.
+    pub(crate) no_limit: bool,
     /// Today's own limit, such as "$30", while it isn't the one in the box.
     pub(crate) for_now: Option<String>,
     /// "a day", "a month", in the user's language.
@@ -82,7 +86,11 @@ pub(crate) fn spent_of_limit(
         .child(settings_number_input(
             p,
             spent.limit,
-            LIMIT_WIDTH,
+            if spent.no_limit {
+                NO_LIMIT_WIDTH
+            } else {
+                LIMIT_WIDTH
+            },
             window,
             cx,
         ))

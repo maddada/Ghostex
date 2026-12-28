@@ -12,7 +12,7 @@ use super::cloud_spend::{CAP_KEY, usd, whole};
 use super::rows::{plain_title, row_info};
 use crate::app::window::hsla;
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
+    AnyElement, App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
     IntoElement, ParentElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::h_flex;
@@ -293,6 +293,7 @@ impl CloudBoxesTab {
                     part,
                     warn: part.is_some_and(|part| part >= DAY_WARNS),
                     limit: &input,
+                    no_limit: self.no_month_limit(cx),
                     for_now: (limit.limit_usd != limit.kept_usd)
                         .then(|| format!("${}", amount(limit.limit_usd))),
                     per: ghostex_i18n::tr("a day").to_string().into(),
@@ -321,6 +322,11 @@ impl CloudBoxesTab {
             line,
             controls.into_any_element(),
         )
+    }
+
+    /// Whether the month has no limit: its box is empty then.
+    pub(super) fn no_month_limit(&self, cx: &App) -> bool {
+        self.store.read(cx).f64(CAP_KEY) <= 0.0
     }
 
     /// The number box of the monthly limit, with what is kept in it.

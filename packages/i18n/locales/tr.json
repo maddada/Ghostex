@@ -10300,5 +10300,6 @@
  "a day": "günde",
  "a month": "ayda",
  "Ghostex could not read today's costs: {error}": "Ghostex bugünün maliyetlerini okuyamadı: {error}",
- "Ghostex could not read your accounts: {error}": "Ghostex hesaplarınızı okuyamadı: {error}"
+ "Ghostex could not read your accounts: {error}": "Ghostex hesaplarınızı okuyamadı: {error}",
+ "Set a limit to stop new boxes there.": "Sonrasında yeni kutu başlamaması için bir sınır belirleyin."
 }

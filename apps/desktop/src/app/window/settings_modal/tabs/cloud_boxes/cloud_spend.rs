@@ -94,7 +94,12 @@ impl CloudBoxesTab {
         // CDXC:ScreenshotMode 2026-12-16 WHY: the plan's inventory lists billing and spend as
         // private on a stream ("cover spend while on"), so Broadcast mode leaves the amounts out.
         let hidden = crate::app::screenshot_mode::screenshot_mode_on();
-        let rule = ghostex_i18n::tr("At the limit no new box starts.");
+        let no_limit = self.no_month_limit(cx);
+        let rule = if no_limit {
+            ghostex_i18n::tr("Set a limit to stop new boxes there.")
+        } else {
+            ghostex_i18n::tr("At the limit no new box starts.")
+        };
         let line = match (&self.cloud.spend, &self.cloud.spend_error) {
             (_, Some(error)) => ghostex_i18n::tr_args(
                 "Ghostex could not read this month's costs: {error}",
@@ -124,6 +129,7 @@ impl CloudBoxesTab {
                     )
                 }),
                 limit: &input,
+                no_limit,
                 for_now: None,
                 per: ghostex_i18n::tr("a month").to_string().into(),
             },

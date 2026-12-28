@@ -10303,5 +10303,6 @@
  "a day": "/ 日",
  "a month": "/ 月",
  "Ghostex could not read today's costs: {error}": "Ghostex は今日の費用を読み込めませんでした: {error}",
- "Ghostex could not read your accounts: {error}": "Ghostex はアカウントを読み込めませんでした: {error}"
+ "Ghostex could not read your accounts: {error}": "Ghostex はアカウントを読み込めませんでした: {error}",
+ "Set a limit to stop new boxes there.": "上限を設定すると、達した時点で新しいボックスは開始しません。"
 }
