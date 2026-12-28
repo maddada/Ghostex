@@ -21,7 +21,10 @@ pub fn making_room() -> (Params, f32) {
     static HOW: std::sync::OnceLock<(Params, f32)> = std::sync::OnceLock::new();
     *HOW.get_or_init(|| {
         let of = |name: &str, or: f32| {
-            std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or)
+            std::env::var(name)
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(or)
         };
         let params = Params {
             response: of("TRY_RESP", GEOM.response),

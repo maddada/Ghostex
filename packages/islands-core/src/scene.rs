@@ -117,7 +117,11 @@ impl TileAnim {
             (&mut self.above, row as f32 / rows),
             (&mut self.cut, (rows - 1.0) / rows),
         ] {
-            if glide { s.off_to(to, kick) } else { s.snap(to) }
+            if glide {
+                s.off_to(to, kick)
+            } else {
+                s.snap(to)
+            }
         }
     }
 
@@ -405,6 +409,10 @@ impl Scene {
     fn lay_out(&mut self, how: Motion) {
         let glide = how == Motion::Glide && self.started;
         let current = self.lanes.at();
+        let (pace, kick) = match self.dragging() {
+            true => crate::spring::making_room(),
+            false => (GEOM, 0.0),
+        };
         for (rank, lane) in self.lanes.list_mut().iter_mut().enumerate() {
             let skip = self.drag.as_ref().and_then(|d| d.lifted_tile());
             let drop = self.drag.as_ref().and_then(|d| match d.drop {
@@ -419,10 +427,6 @@ impl Scene {
                 }
                 (Some(old), _) => old.cam.target,
                 (None, _) => lane.scroll,
-            };
-            let (pace, kick) = match self.dragging() {
-                true => crate::spring::making_room(),
-                false => (GEOM, 0.0),
             };
             // A gap being dragged stays under the pointer.
             let held = self.resize.and_then(|r| r.cam());
@@ -488,8 +492,13 @@ impl Scene {
                     anim
                 });
                 for s in [
-                    &mut anim.x, &mut anim.y, &mut anim.w, &mut anim.h, &mut anim.nth,
-                    &mut anim.above, &mut anim.cut,
+                    &mut anim.x,
+                    &mut anim.y,
+                    &mut anim.w,
+                    &mut anim.h,
+                    &mut anim.nth,
+                    &mut anim.above,
+                    &mut anim.cut,
                 ] {
                     s.params = pace;
                 }
