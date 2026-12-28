@@ -965,7 +965,8 @@ impl GhostexGpuiApp {
         let tooltip = match rail_item_hotkey(&key) {
             Some(hotkey) => titlebar_tooltip_label(&name, hotkey).to_string(),
             None if key == RAIL_ALL_PANES_ITEM => {
-                format!("{name} ({})", crate::app::islands::overview_chord_label())
+                let keys = crate::app::islands::overview_chord_label();
+                format!("{} ({keys})", ghostex_i18n::tr(&name))
             }
             None => name,
         };
