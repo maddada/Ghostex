@@ -42,6 +42,7 @@ pub mod inbox_pings;
 pub mod inbox_review;
 pub mod inbox_snooze_all;
 pub mod inbox_statuses;
+pub mod inbox_undo;
 pub mod minimap;
 pub mod minimap_rail;
 pub mod native_switch;

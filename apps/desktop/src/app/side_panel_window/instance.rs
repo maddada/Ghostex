@@ -296,6 +296,7 @@ impl GhostexGpuiApp {
             .child(inner)
             // Its menus drawn in its window with Windowless web views on (titlebar/in_window_popup.rs).
             .children(self.render_in_window_titlebar_popup(window, cx))
+            .children(self.render_outside_notice(window, cx))
             .into_any_element()
     }
 }

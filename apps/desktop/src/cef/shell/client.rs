@@ -225,6 +225,21 @@ wrap_load_handler! {
     }
 
     impl LoadHandler {
+        fn on_load_error(
+            &self,
+            browser: Option<&mut cef::Browser>,
+            frame: Option<&mut Frame>,
+            error_code: cef::Errorcode,
+            _error_text: Option<&CefString>,
+            _failed_url: Option<&CefString>,
+        ) {
+            if let (Some(browser), Some(frame)) = (browser, frame)
+                && frame.is_main() != 0
+            {
+                note_page_load_failed(browser.identifier(), error_code);
+            }
+        }
+
         fn on_loading_state_change(
             &self,
             _browser: Option<&mut cef::Browser>,
@@ -257,6 +272,8 @@ wrap_load_handler! {
                 && frame.is_main() != 0
             {
                 forget_typed_in_frame(browser.identifier());
+                // Only a page that arrived gets here, not Chromium's error page.
+                forget_page_load_failed(browser.identifier());
                 if let Some(sound) = &self.page_sound {
                     sound.mute_new_document(browser);
                 }

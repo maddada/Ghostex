@@ -775,7 +775,7 @@ impl InboxPage {
         let (what, title, can) = {
             let app = app.read(cx);
             let (held, can) = app.gx_store.inbox.held()?;
-            let (what, title) = held.words.split_once(": ").unwrap_or((&held.words, ""));
+            let (what, title) = held.words.split_once('\n').unwrap_or((&held.words, ""));
             (what.to_string(), title.to_string(), can)
         };
         let undo = can.then(|| {

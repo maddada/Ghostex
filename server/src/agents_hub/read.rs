@@ -117,6 +117,13 @@ fn listed(answer: &AgentsHubAnswer, home: &Path, project: Option<&Path>) -> List
         file(&row.path);
     }
     file(&answer.instructions.every_project.path);
+    for rules_file in answer
+        .attention
+        .iter()
+        .filter_map(|problem| problem.rules_file.as_ref())
+    {
+        file(&rules_file.path);
+    }
     for hook in &answer.hooks.yours {
         file(&hook.path);
     }

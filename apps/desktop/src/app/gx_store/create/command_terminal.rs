@@ -13,10 +13,9 @@
 use std::time::Duration;
 
 use ghostex_gx_core::{
-    ProjectKey, SessionKey, command_terminal_create_params, created_session,
-    open_remote_session_terminal, start_provider_params,
+    ProjectKey, SessionKey, command_terminal_create_params, created_session, start_provider_params,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::super::gx_rpc;
 use crate::GhostexGpuiApp;
@@ -57,6 +56,7 @@ impl GhostexGpuiApp {
                 None
             }
         };
+        let asked = self.gx_store_asked_from();
         let params =
             command_terminal_create_params(&project.project_id, cwd.as_deref(), &command, submit);
         cx.spawn(async move |this, cx| {
@@ -100,35 +100,12 @@ impl GhostexGpuiApp {
                 let _ = gx_rpc(remote.clone(), "/api/sendSessionText", typed).await;
             }
             let _ = this.update(cx, |this, cx| {
-                match project.machine.remote_id() {
-                    // `openRemoteSessionTerminal`, as a remote project's terminal create opens it.
-                    Some(machine_id) => {
-                        let session = SessionKey::remote(machine_id, created_project, session_id);
-                        let payload: Value = open_remote_session_terminal(
-                            &session.to_sidebar_session_id(),
-                            false,
-                            None,
-                        );
-                        this.receive_sidebar_native_project_path_action_payload(
-                            &payload.to_string(),
-                            cx,
-                        );
-                    }
-                    None => {
-                        this.gx_store_focus_created_session(
-                            &created_project,
-                            &session_id,
-                            false,
-                            Some("terminal"),
-                            cx,
-                        );
-                        this.show_created_terminal_tab_while_attaching(
-                            &created_project,
-                            &session_id,
-                            cx,
-                        );
-                    }
-                }
+                let session = SessionKey {
+                    machine: project.machine.clone(),
+                    project_id: created_project,
+                    session_id,
+                };
+                this.gx_store_open_command_terminal(&asked, &session, cx);
             });
         })
     }

@@ -5,10 +5,11 @@
 //! SEE-ALSO: server/src/shown_commands/ (the ids and the terminal), `ghostex shown-command open`
 //! (the phone's way in), command_terminal.rs (a chat's Run and Paste in terminal).
 
-use ghostex_gx_core::{SessionKey, open_remote_session_terminal};
+use ghostex_gx_core::SessionKey;
 use serde_json::{Value, json};
 
 use super::super::gx_rpc;
+use super::AskedFrom;
 use crate::GhostexGpuiApp;
 
 impl GhostexGpuiApp {
@@ -68,6 +69,7 @@ impl GhostexGpuiApp {
         let password_update = command_id
             .strip_prefix("agentSystemUpdate:")
             .map(str::to_string);
+        let asked = self.gx_store_asked_from();
         cx.spawn(async move |this, cx| {
             let opened = gx_rpc(
                 remote,
@@ -106,6 +108,7 @@ impl GhostexGpuiApp {
                     );
                 }
                 this.gx_store_focus_shown_command_terminal(
+                    &asked,
                     machine_id.as_deref(),
                     &project_id,
                     &session_id,
@@ -120,28 +123,31 @@ impl GhostexGpuiApp {
     /// (`machine_id` `None`) or another one.
     pub(crate) fn gx_store_focus_shown_command_terminal(
         &mut self,
+        asked: &AskedFrom,
         machine_id: Option<&str>,
         project_id: &str,
         session_id: &str,
         cx: &mut gpui::Context<Self>,
     ) {
-        match machine_id {
-            Some(machine_id) => {
-                let session = SessionKey::remote(machine_id, project_id, session_id);
-                let payload: Value =
-                    open_remote_session_terminal(&session.to_sidebar_session_id(), false, None);
-                self.receive_sidebar_native_project_path_action_payload(&payload.to_string(), cx);
-            }
-            None => {
-                self.gx_store_focus_created_session(
-                    project_id,
-                    session_id,
-                    false,
-                    Some("terminal"),
-                    cx,
-                );
-                self.show_created_terminal_tab_while_attaching(project_id, session_id, cx);
-            }
+        let session = match machine_id {
+            Some(machine_id) => SessionKey::remote(machine_id, project_id, session_id),
+            None => SessionKey::local(project_id, session_id),
+        };
+        self.gx_store_open_command_terminal(asked, &session, cx);
+    }
+
+    /// Shows a new terminal that runs a command.
+    pub(super) fn gx_store_open_command_terminal(
+        &mut self,
+        asked: &AskedFrom,
+        session: &SessionKey,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let view = session.machine.is_local().then_some("terminal");
+        let opened = self.gx_store_open_created_session(asked, session, false, view, cx);
+        if opened && session.machine.is_local() {
+            let (project_id, session_id) = (&session.project_id, &session.session_id);
+            self.show_created_terminal_tab_while_attaching(project_id, session_id, cx);
         }
     }
 }

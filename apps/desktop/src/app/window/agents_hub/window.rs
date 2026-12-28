@@ -40,6 +40,19 @@ pub(crate) enum AgentsHubModalCommand {
         path: String,
         params: Value,
         request_id: String,
+        /// The other computer to ask; `None` for this one.
+        machine_id: Option<String>,
+    },
+    /// Read what needs attention in the open project when it is on another computer; answered
+    /// through [`GpuiAgentsHubModalWindow::receive_rpc`], `null` when it is on this one.
+    ReadOtherComputer {
+        request_id: String,
+    },
+    /// A new chat in the project at `project_path` with `draft` in its chat box, not sent.
+    NewChat {
+        machine_id: Option<String>,
+        project_path: String,
+        draft: String,
     },
     /// Reveal a file or open a folder in the OS file manager.
     OpenPath {
@@ -246,7 +259,12 @@ pub(crate) struct HubEditor {
 /// on disk meanwhile is caught), and what was on disk when a save found it changed.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct HubFileState {
+    /// Which opening this is: two computers can hold a file at the same path, and a late answer
+    /// for the one opened before must not land in this one.
+    pub(crate) opening: u64,
     pub(crate) path: String,
+    /// The other computer it is on; `None` for this one.
+    pub(crate) place: Option<HubPlace>,
     pub(crate) revision: String,
     pub(crate) exists: bool,
     pub(crate) loading: bool,
@@ -339,6 +357,8 @@ pub(crate) struct GpuiAgentsHubModalWindow {
     pub(crate) views: Vec<HubView>,
     pub(crate) library: Option<HubAnswer>,
     pub(crate) library_error: Option<String>,
+    /// Rules files cut short in the open project, when that is on another computer.
+    pub(crate) elsewhere: Vec<HubProblem>,
     pub(crate) loading: bool,
     pub(crate) skill_detail: Option<HubSkillDetail>,
     pub(crate) file: Option<HubFileState>,
@@ -360,6 +380,7 @@ pub(crate) struct GpuiAgentsHubModalWindow {
     pub(crate) word_wrap: bool,
     pub(crate) copied_at: Option<Instant>,
     request_counter: u64,
+    pub(crate) file_openings: u64,
     rpc_replies: HashMap<String, RpcReply>,
     pub(crate) sync: SyncTabState,
     pub(crate) sync_search: gpui::Entity<InputState>,
@@ -500,6 +521,7 @@ impl GpuiAgentsHubModalWindow {
             views,
             library: None,
             library_error: None,
+            elsewhere: Vec::new(),
             loading: false,
             skill_detail: None,
             file: None,
@@ -518,6 +540,7 @@ impl GpuiAgentsHubModalWindow {
             word_wrap: config.word_wrap,
             copied_at: None,
             request_counter: 0,
+            file_openings: 0,
             rpc_replies: HashMap::new(),
             sync: SyncTabState::new(),
             sync_search,
@@ -554,17 +577,38 @@ impl GpuiAgentsHubModalWindow {
         reply: impl FnOnce(&mut Self, Result<Value, String>, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        self.request_counter += 1;
-        let request_id = format!("agents-hub-rpc-{}", self.request_counter);
-        self.rpc_replies.insert(request_id.clone(), Box::new(reply));
+        self.rpc_at(None, path, params, reply, cx);
+    }
+
+    /// [`Self::rpc`] on the computer `place` names.
+    pub(crate) fn rpc_at(
+        &mut self,
+        place: Option<&HubPlace>,
+        path: &str,
+        params: Value,
+        reply: impl FnOnce(&mut Self, Result<Value, String>, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let request_id = self.expect_answer(reply);
         self.send(
             AgentsHubModalCommand::Rpc {
                 path: path.to_string(),
                 params,
                 request_id,
+                machine_id: place.map(|place| place.machine_id.clone()),
             },
             cx,
         );
+    }
+
+    fn expect_answer(
+        &mut self,
+        reply: impl FnOnce(&mut Self, Result<Value, String>, &mut Window, &mut Context<Self>) + 'static,
+    ) -> String {
+        self.request_counter += 1;
+        let request_id = format!("agents-hub-rpc-{}", self.request_counter);
+        self.rpc_replies.insert(request_id.clone(), Box::new(reply));
+        request_id
     }
 
     /// A gxserver call's answer, from the app.
@@ -613,6 +657,41 @@ impl GpuiAgentsHubModalWindow {
         params
     }
 
+    /// `params` with `place`'s project added, or the library's own.
+    pub(crate) fn with_project_at(&self, place: Option<&HubPlace>, mut params: Value) -> Value {
+        match (place, params.as_object_mut()) {
+            (Some(place), Some(map)) => {
+                map.insert(
+                    "projectPath".into(),
+                    Value::String(place.project_path.clone()),
+                );
+                params
+            }
+            _ => self.with_project(params),
+        }
+    }
+
+    /// The open project's rules files when it is on another computer. That computer's own Hub
+    /// finds them; the page doesn't wait for it, and says nothing when it can't be asked.
+    fn read_other_computer(&mut self, cx: &mut Context<Self>) {
+        let request_id = self.expect_answer(|this, result, _window, _cx| {
+            let answer = result
+                .ok()
+                .and_then(|value| serde_json::from_value::<HubElsewhere>(value).ok())
+                .unwrap_or_default();
+            this.elsewhere = answer
+                .attention
+                .into_iter()
+                .filter(|problem| problem.rules_file.is_some())
+                .map(|problem| HubProblem {
+                    place: Some(answer.place.clone()),
+                    ..problem
+                })
+                .collect();
+        });
+        self.send(AgentsHubModalCommand::ReadOtherComputer { request_id }, cx);
+    }
+
     /// Reads the library again; the page keeps showing the last answer meanwhile.
     pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
         self.loading = true;
@@ -634,6 +713,7 @@ impl GpuiAgentsHubModalWindow {
             },
             cx,
         );
+        self.read_other_computer(cx);
         cx.notify();
     }
 
@@ -727,6 +807,25 @@ impl GpuiAgentsHubModalWindow {
     }
 
     // ---- the editor ---------------------------------------------------------------------------
+
+    /// Puts the caret on `line` (from 1), near the top of the editor.
+    pub(crate) fn show_editor_line(
+        &mut self,
+        line: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(state) = self.editor.as_ref().map(|editor| editor.state.clone()) else {
+            return;
+        };
+        // Past the wanted line first: the editor scrolls no further than it must, so coming back
+        // up leaves the line at the top instead of at the bottom edge.
+        state.update(cx, |state, cx| {
+            let last = state.value().lines().count().saturating_sub(1);
+            state.set_cursor_position(editor_line(last), window, cx);
+        });
+        come_back_to_line(state, line.saturating_sub(1), 30, window, cx);
+    }
 
     /// Shows `content` for `path` in the editor and makes it the saved text.
     pub(crate) fn set_editor_text(
@@ -1208,4 +1307,28 @@ impl super::super::native_modal_kit::ModalCornerClose for GpuiAgentsHubModalWind
             || self.sync.sheet.is_some()
             || self.sync.applying
     }
+}
+
+fn editor_line(line: usize) -> gpui_component::input::Position {
+    gpui_component::input::Position::new(u32::try_from(line).unwrap_or(u32::MAX), 0)
+}
+
+/// Moves the caret up to `line` once the editor has drawn itself scrolled down; a new editor
+/// needs a frame or two for that, and one whose text all fits never scrolls (`frames` ends that).
+fn come_back_to_line(
+    state: gpui::Entity<EditorState>,
+    line: usize,
+    frames: usize,
+    window: &mut Window,
+    cx: &mut Context<GpuiAgentsHubModalWindow>,
+) {
+    cx.on_next_frame(window, move |_, window, cx| {
+        if frames > 0 && state.read(cx).scroll_offset().y >= px(0.0) {
+            come_back_to_line(state, line, frames - 1, window, cx);
+            return;
+        }
+        state.update(cx, |state, cx| {
+            state.set_cursor_position(editor_line(line), window, cx);
+        });
+    });
 }

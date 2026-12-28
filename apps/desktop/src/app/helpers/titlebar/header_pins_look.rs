@@ -152,13 +152,26 @@ pub(crate) const HEADER_ICON_BOX: f32 = 16.0;
 
 /// `path` drawn by the sizing rule, centred in the 16px box.
 pub(crate) fn header_icon(path: &'static str, color: gpui::Hsla) -> impl IntoElement {
+    header_icon_at(path, color, 1.0)
+}
+
+/// The same `scale` times as big, for a pane's bar in Ghostex Flow.
+pub(crate) fn header_icon_at(
+    path: &'static str,
+    color: gpui::Hsla,
+    scale: f32,
+) -> impl IntoElement {
     div()
         .flex()
         .flex_shrink_0()
-        .size(px(HEADER_ICON_BOX))
+        .size(px(HEADER_ICON_BOX * scale))
         .items_center()
         .justify_center()
-        .child(titlebar_svg_icon(path, header_icon_size(path), color))
+        .child(titlebar_svg_icon(
+            path,
+            header_icon_size(path) * scale,
+            color,
+        ))
 }
 
 /// The shared header look for an icon-only control: 27px tall, at least as wide, one hover fill

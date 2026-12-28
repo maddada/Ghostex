@@ -86,6 +86,7 @@ pub(crate) fn rail_item_icon(key: &str) -> &'static str {
         "agentsHub" => "titlebar/users-group.svg",
         "classic" => "titlebar/app-window.svg",
         "flow" => "titlebar/islands.svg",
+        "allPanes" => "titlebar/panes-overview.svg",
         "allAutomations" => "titlebar/clock.svg",
         "commands" => "titlebar/bolt.svg",
         "remote" => "titlebar/devices.svg",
@@ -242,6 +243,8 @@ pub(super) struct RailEntry {
     pub(super) separator: bool,
     /// Classic or Flow, which a line sets apart from the icons under them.
     pub(super) window_kind: bool,
+    /// All panes, which that line lets stand above them.
+    pub(super) all_panes: bool,
     /// Something it shows needs the user.
     pub(super) dot: bool,
 }

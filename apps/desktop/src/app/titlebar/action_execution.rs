@@ -53,8 +53,9 @@ impl GhostexGpuiApp {
         let remote_project = self.view_remote_project_reference();
         for link in links {
             // CDXC:RemoteMachines 2026-09-23 WHY:
-            // An Action's localhost belongs to its project host. Opening an external saved link in the OS browser instead reaches the client's own service; keep the same machine-scoped Browser route used by remote chat and terminal links.
-            if gpui_remote_link_is_loopback(&link.url)
+            // An Action's localhost belongs to its project host, so an integrated link keeps the machine-scoped Browser route of remote chat and terminal links. An external one goes outside with its computer (open_link_outside.rs).
+            if link.target == GpuiTitlebarActionLinkTarget::Integrated
+                && gpui_remote_link_is_loopback(&link.url)
                 && let Some(reference) = remote_project.as_ref()
             {
                 self.open_browser_url_from_renderer_command_with_machine(
@@ -87,9 +88,10 @@ impl GhostexGpuiApp {
                     );
                 }
                 GpuiTitlebarActionLinkTarget::External => {
-                    if let Some(url) = normalize_address(&link.url) {
-                        let _ = gpui_open_external_http_url(&url);
-                    }
+                    let machine_id = remote_project
+                        .as_ref()
+                        .map(|project| project.remote_machine_id.as_str());
+                    self.open_link_outside(&link.url, machine_id, cx);
                 }
             }
         }
