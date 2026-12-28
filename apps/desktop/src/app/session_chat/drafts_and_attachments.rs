@@ -1004,7 +1004,10 @@ impl GhostexGpuiApp {
     ) {
         let Some(key) = self
             .workspace_terminal_key_for_shell_session(session_id)
-            .filter(|key| self.pending_session_chat_composer_insert.contains_key(key))
+            .filter(|key| {
+                self.pending_session_chat_composer_insert.contains_key(key)
+                    || self.session_chat_openings.contains_key(key)
+            })
         else {
             return;
         };
@@ -1014,14 +1017,21 @@ impl GhostexGpuiApp {
         else {
             return;
         };
-        if let Some(content) = self.pending_session_chat_composer_insert.remove(&key) {
-            let elsewhere = self.island_without_keyboard(session_id);
-            let typed_ahead = self.session_chats_typed_ahead.remove(&key);
-            view.update(cx, |view, cx| match (typed_ahead, elsewhere) {
-                (true, _) => view.put_typed_ahead(&content, !elsewhere, cx),
-                (false, true) => view.append_prompt_without_focus(&content, cx),
-                (false, false) => view.append_prompt(&content, cx),
+        let elsewhere = self.island_without_keyboard(session_id);
+        let opening = self.session_chat_openings.remove(&key);
+        if let Some(opening) = &opening {
+            view.update(cx, |view, cx| {
+                view.open_with(&opening.starts, &opening.typed, !elsewhere, cx)
             });
+        }
+        let held = self.pending_session_chat_composer_insert.remove(&key);
+        if let Some(content) = &held {
+            view.update(cx, |view, cx| match elsewhere {
+                true => view.append_prompt_without_focus(content, cx),
+                false => view.append_prompt(content, cx),
+            });
+        }
+        if opening.is_some() || held.is_some() {
             self.help_chat_timing_tab_step(
                 session_id,
                 "draftInComposer",
@@ -1051,6 +1061,15 @@ impl GhostexGpuiApp {
         hold_composer_text(&mut self.pending_session_chat_composer_insert, key, content);
     }
 
+    /// Keeps the text a chat was made with until its box is ready.
+    pub(crate) fn chat_starts_with(&mut self, key: GpuiWorkspaceTerminalSessionKey, content: &str) {
+        let opening = self.session_chat_openings.entry(key).or_default();
+        opening.starts = ghostex_gx_chat_core::composer::review_comments::append_to_draft(
+            &opening.starts,
+            content,
+        );
+    }
+
     /// `session_id` when it still names the session `key` names. A tab's number restarts in every
     /// project, so after a wait (a gxserver answer, a confirmation) it may name another project's
     /// tab; with the session's own project no longer shown this is `None`.
@@ -1065,6 +1084,15 @@ impl GhostexGpuiApp {
             == Some(key))
         .then_some(session_id)
     }
+}
+
+/// What the box of a chat opens with.
+#[derive(Default)]
+pub(crate) struct ChatOpening {
+    /// The text the chat was made with.
+    pub(crate) starts: String,
+    /// What was typed for it before it had a box.
+    pub(crate) typed: String,
 }
 
 /// `content` joined after the text already held under `key`.
@@ -1185,7 +1213,7 @@ impl GhostexGpuiApp {
                     }
                     // Its project was left meanwhile. gxserver has handed the draft over, so it
                     // waits for this chat's box when the project is shown again.
-                    None => this.hold_for_chat_composer_of(chat, &content),
+                    None => this.chat_starts_with(chat, &content),
                 }
             });
         })
