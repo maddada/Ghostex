@@ -71,6 +71,8 @@ pub(super) struct PageFace {
     pub(super) site: SharedString,
     /// The default browser can open it: no blank page, and no file of this computer.
     pub(super) web: bool,
+    /// It is a Live page, whose menu has Find in page.
+    pub(super) live_page: bool,
     /// It has no address yet.
     pub(super) empty: bool,
     back: bool,
@@ -141,6 +143,7 @@ impl PageFace {
             site: crate::app::screenshot_mode::masked_string(short(&address)).into(),
             address: address.into(),
             web: is_web(&tab.url),
+            live_page: crate::app::window::visual_page_modal::page_id(&tab.url).is_some(),
             empty: tab.has_no_page(),
             covered,
             back: tab.runtime_can_go_back,

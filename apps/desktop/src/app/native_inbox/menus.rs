@@ -324,7 +324,7 @@ fn page_rows(entries: &[Value], session: &SessionKey, row: &Value) -> Vec<Value>
         .collect()
 }
 
-/// Puts Export as PDF and Reload under More where the open page's own menu has them
+/// Puts Find in page, Export as PDF and Reload under More where the open page's own menu has them
 /// (`page_menu::more`).
 fn add_page_on_screen_rows(mut rows: Vec<Value>) -> Vec<Value> {
     let entry = |action: PageAction, op: &str| {
@@ -337,6 +337,9 @@ fn add_page_on_screen_rows(mut rows: Vec<Value>) -> Vec<Value> {
     };
     let more = (rows.iter_mut()).find(|row| row["label"] == PageAction::More.label());
     if let Some(more) = more.and_then(|more| more["children"].as_array_mut()) {
+        let mut find = entry(PageAction::Find, "findInPage");
+        find["hotkey"] = json!(page_menu::FIND_HOTKEY);
+        more.insert(0, find);
         let export = (more.iter()).position(|row| row["label"] == PageAction::Export.label());
         let at = export.map_or(more.len(), |at| at + 1);
         more.insert(at, entry(PageAction::ExportPdf, "exportPagePdf"));
@@ -345,12 +348,17 @@ fn add_page_on_screen_rows(mut rows: Vec<Value>) -> Vec<Value> {
     rows
 }
 
-/// Share link, Import answers, Export as PDF and Reload need the app.
+/// Share link, Import answers, Find in page, Export as PDF and Reload need the app. A browser's own
+/// find bar already finds in the page.
 pub(crate) fn on_this_client(action: PageAction) -> bool {
     !cfg!(ghostex_web)
         || !matches!(
             action,
-            PageAction::ShareLink | PageAction::Import | PageAction::ExportPdf | PageAction::Reload
+            PageAction::ShareLink
+                | PageAction::Import
+                | PageAction::Find
+                | PageAction::ExportPdf
+                | PageAction::Reload
         )
 }
 
@@ -752,6 +760,13 @@ impl GhostexGpuiApp {
                 let inbox = self.islands_inbox().or(self.inbox_takeover.as_ref());
                 if let Some(inbox) = inbox.cloned() {
                     inbox.update(cx, |inbox, cx| inbox.reload_live_page(cx));
+                }
+            }
+            #[cfg(not(ghostex_web))]
+            "findInPage" => {
+                let inbox = self.islands_inbox().or(self.inbox_takeover.as_ref());
+                if let Some(inbox) = inbox.cloned() {
+                    inbox.update(cx, |inbox, cx| inbox.find_in_live_page(cx));
                 }
             }
             #[cfg(not(ghostex_web))]

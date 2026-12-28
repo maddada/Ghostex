@@ -20,12 +20,13 @@ use super::more_menu_panel::{
 };
 use super::{GpuiVisualPageModalWindow, VisualPageModalCommand};
 use crate::app::gx_store::gx_rpc;
+use crate::app::hotkeys::gpui_configured_hotkey_label;
 use crate::app::native_inbox::{PageAnswerChange, import_page_answers};
 use crate::app::window::frosted_host::{
     FrostedHostKind, hide_frosted_host, host_windows_blur, show_frosted_host,
 };
 use futures::FutureExt as _;
-use ghostex_gx_chat_core::extras::page_menu::{PageAction, PageAnswer, PageOffers};
+use ghostex_gx_chat_core::extras::page_menu::{FIND_HOTKEY, PageAction, PageAnswer, PageOffers};
 use ghostex_gx_core::MachineId;
 use ghostex_gx_core::pending_actions::PendingActionKind;
 use ghostex_gx_protocol::snooze::{SNOOZE_CHOICES, SnoozeFor};
@@ -220,6 +221,7 @@ impl GpuiVisualPageModalWindow {
                     menu_ink(light),
                     lines.clone(),
                     open,
+                    None,
                     Rc::new(move |index, cx| {
                         if let Some(action) = shown.get(index).copied().flatten() {
                             view.update(cx, |this, cx| this.run_more_action(action, cx));
@@ -249,6 +251,7 @@ impl GpuiVisualPageModalWindow {
                     menu_ink(light),
                     lines.clone(),
                     None,
+                    gpui_configured_hotkey_label(FIND_HOTKEY),
                     Rc::new(move |index, cx| {
                         let action = shown.get(index).copied().flatten();
                         view.update(cx, |this, cx| match action {
@@ -439,6 +442,8 @@ impl GpuiVisualPageModalWindow {
             PageAction::Star | PageAction::Unstar => self.star_page(cx),
             PageAction::Light | PageAction::Dark => self.switch_page_theme(cx),
             PageAction::Reload => self.reload_page(cx),
+            // The field takes the keyboard, so the menu does not give it back to the page.
+            PageAction::Find => self.open_find(cx),
             PageAction::Snooze | PageAction::More => {}
         }
     }

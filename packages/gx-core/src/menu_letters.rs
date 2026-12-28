@@ -122,6 +122,7 @@ const COMMON_ACTIONS: &[(&[&str], &str)] = &[
     (&["show in chat", "add to chat"], "h"),
     (&["ask for changes", "ask the agent"], "k"),
     (&["export page"], "e"),
+    (&["find in page"], "f"),
     (&["share link"], "l"),
     (&["take back answer", "put answer back"], "b"),
     (&["reset zoom"], "r"),

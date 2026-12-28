@@ -547,6 +547,14 @@ impl InboxPage {
         }
     }
 
+    /// Find in page in the open item's ⋯ menu, under More.
+    pub(in crate::app::native_inbox) fn find_in_live_page(&mut self, cx: &mut Context<Self>) {
+        if self.live_page_on_screen().is_some() {
+            self.run_view.live.find.open();
+            cx.notify();
+        }
+    }
+
     pub(super) fn live_page_failed(&self) -> bool {
         self.run_view.live.failed
     }
