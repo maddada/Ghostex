@@ -49,6 +49,7 @@ pub(in crate::acp) struct ChatFacts<'a> {
 /// - On macOS, until it was tried on a Mac: macOS decides the access to Documents, Desktop, Downloads and the local network by the program it holds responsible, and that is the `zmx` of the chat that started the shared Codex. Once that chat is closed the others would lose their network (GitHub #504, .dependencies/zmx/src/daemonize.zig) and could lose their folders. The sharing program needs a launchd job of its own there, as a session has (zmx/launch.rs).
 /// - On a deny profile (chats at the home folder, GBots) and for a GBot chat strangers write in: its commands are kept from the user's secrets, so it neither lends its Codex to other chats nor borrows theirs. Its `TMPDIR` rule and launch flags are per program too (`keep_default`).
 /// - When this Codex turned out too old for it (`serve::FIRST_SHARED_VERSION`, remembered by a marker), when the path of the socket is too long for the system, or when a variable cannot be passed on as text.
+/// - When there is no login file: the key stands for the login, and nothing would tell a switched one.
 /// - When the user's `shell_environment_policy.include_only` would drop the chat's own variables again; only Codex knows that, for the chat's folder, so `driver_codex/start.rs` asks it and calls the sharing off then.
 ///
 /// Everything else that must not differ inside one program is part of its key, so two chats that differ in it get two programs: the Codex on disk (a new version starts a new one), its arguments, its folder and login, the worker history, this Ghostex and its home, and the environment. The whole environment counts, not a list of known names, because Codex reads any variable a config names (`env_key`, `env_vars`, `bearer_token_env_var`): a chat in a folder with a `direnv` of its own must neither lend nor borrow those.
@@ -71,7 +72,9 @@ pub(in crate::acp) fn share_or_own(chat: &ChatFacts) -> Sharing {
     };
     let env = program_environment(all);
     let paths = crate::paths::get_gxserver_paths(None);
-    let login = login(env.get("CODEX_HOME").map(String::as_str), &paths.home_dir);
+    let Some(login) = login(env.get("CODEX_HOME").map(String::as_str), &paths.home_dir) else {
+        return own("Codex keeps its login where Ghostex can't see it change");
+    };
     let spec = ShareSpec {
         key: group_key(chat, &env, &login, &paths),
         prog: chat.prog.to_string(),
@@ -209,21 +212,23 @@ fn group_key(
 
 /// The login in the Codex folder these chats use. Codex keeps the one it started with, so a chat
 /// started again after the folder's login was switched must not join a program on the old one.
-fn login(codex_home: Option<&str>, home: &Path) -> String {
+/// `None` without a file to tell a switch by: Codex can keep its login in the system's keyring.
+fn login(codex_home: Option<&str>, home: &Path) -> Option<String> {
     let root = codex_home
         .filter(|root| !root.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| ghostex_paths::agent_homes::codex_default_home(home));
+    let file = root.join("auth.json");
     crate::accounts::session_identity::codex_login_identity(&root, home)
-        // An API key or a login elsewhere has no name; the file's own change tells it.
-        .unwrap_or_else(|| file_stamp(&root.join("auth.json")))
+        // An API key has no name; the file's own change tells it.
+        .or_else(|| file.is_file().then(|| file_stamp(&file)))
 }
 
 /// The same from inside the sharing program, which runs with the environment of the group.
 #[cfg(unix)]
 pub(super) fn login_of_this_program() -> String {
     let paths = crate::paths::get_gxserver_paths(None);
-    login(std::env::var("CODEX_HOME").ok().as_deref(), &paths.home_dir)
+    login(std::env::var("CODEX_HOME").ok().as_deref(), &paths.home_dir).unwrap_or_default()
 }
 
 /// Every program `prog` can lead to, except Ghostex's own `codex` wrapper: that is written again at
@@ -339,8 +344,10 @@ mod tests {
             let text = json!({ "OPENAI_API_KEY": key }).to_string();
             std::fs::write(home.join("auth.json"), text).unwrap();
         };
+        assert_eq!(now(), None, "nothing would tell a switched login");
         sign_in("first");
         let first = now();
+        assert!(first.is_some());
         assert_eq!(first, now());
         sign_in("another one");
         assert_ne!(first, now());
