@@ -638,6 +638,10 @@ pub async fn run_gxserver_foreground(
     crate::session_chat_first_message::resume_all(&state);
     crate::collab_shim::migrate_at_start(&paths);
     crate::accounts::long_token::start(state.clone());
+    {
+        let home = paths.home_dir.clone();
+        std::thread::spawn(move || crate::accounts::replaced_login::clear_left(&home));
+    }
     crate::accounts::recovery::start(state.clone());
     crate::accounts::reset_watch::start(state.clone());
     crate::accounts::usage_warning::start(state.clone());

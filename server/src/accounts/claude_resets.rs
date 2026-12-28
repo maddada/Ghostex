@@ -383,6 +383,38 @@ fn request<B>(
         .build()
 }
 
+pub(super) enum Whose {
+    This,
+    Another,
+    /// Claude doesn't take the login any more.
+    Refused,
+    NoAnswer,
+}
+
+/// Asks Claude whether `login` is one of the account `email` of `organization`.
+pub(super) fn whose(login: &str, email: &str, organization: &str) -> Whose {
+    let login: Value = serde_json::from_str(login).unwrap_or_default();
+    let token = login["claudeAiOauth"]["accessToken"]
+        .as_str()
+        .unwrap_or_default();
+    let answer = request(ureq::Agent::get, "/api/oauth/profile", token).call();
+    let profile: Value = match answer {
+        Ok(response) => crate::http_agent::read_json(response).unwrap_or_default(),
+        Err(ureq::Error::StatusCode(401)) => return Whose::Refused,
+        Err(_) => return Whose::NoAnswer,
+    };
+    let Some(told) = profile["account"]["email"].as_str() else {
+        return Whose::NoAnswer;
+    };
+    let same_organization =
+        profile["organization"]["uuid"].as_str().unwrap_or_default() == organization;
+    if told.eq_ignore_ascii_case(email) && same_organization {
+        Whose::This
+    } else {
+        Whose::Another
+    }
+}
+
 /// What the reset panel shows for one Claude account: `None` when Anthropic reports no reset program for the plan.
 type Status = Option<Vec<ResetCredit>>;
 
