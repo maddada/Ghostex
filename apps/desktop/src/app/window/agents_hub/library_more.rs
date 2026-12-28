@@ -55,8 +55,7 @@ impl GpuiAgentsHubModalWindow {
                     let agent = library.agent(&hook.agent_id).cloned().unwrap_or_default();
                     let target =
                         file_target(&hook.path, &file_name(&hook.path), agent.name.clone());
-                    nav_row(
-                        &hp,
+                    self.nav_row(
                         SharedString::from(format!("agents-hub-hook-{index}")),
                         RowParts::new(hook.event.clone())
                             .lead(lead_logo(&hp, &agent.icon, &agent.name))
@@ -182,8 +181,7 @@ impl GpuiAgentsHubModalWindow {
                         };
                         let target =
                             file_target(&command.path, &label, format!("{} · {place}", agent.name));
-                        nav_row(
-                            &hp,
+                        self.nav_row(
                             SharedString::from(format!("agents-hub-command-{}", command.path)),
                             RowParts::new(label)
                                 .lead(lead_logo(&hp, &agent.icon, &agent.name))
@@ -212,8 +210,7 @@ impl GpuiAgentsHubModalWindow {
         let row = |file: &HubSettingsFile, cx: &mut Context<Self>| {
             let agent = library.agent(&file.agent_id).cloned().unwrap_or_default();
             let target = file_target(&file.path, &file.name, agent.name.clone());
-            nav_row(
-                &hp,
+            self.nav_row(
                 SharedString::from(format!("agents-hub-settings-{}", file.path)),
                 RowParts::new(file.name.clone())
                     .lead(lead_logo(&hp, &agent.icon, &agent.name))
