@@ -219,8 +219,6 @@ const DESKTOP_APP_PATHSPECS = Object.freeze([
   /* Embedded UI/chat/docs fonts (include_bytes! in apps/desktop/src/{ui_fonts,assets,native_chat/fonts,app/window/docs_window/page}.rs). */
   { pathspec: '.dependencies/app-fonts/**' },
   /* Patched / vendored local crates in apps/desktop/Cargo.toml and the disktree submodule sealed by tooling/storage/component-identity.mjs. */
-  { pathspec: '.dependencies/accesskit_macos/**' },
-  { pathspec: ':(exclude).dependencies/accesskit_macos/target' },
   { pathspec: '.dependencies/blob-decoder/**' },
   { pathspec: ':(exclude).dependencies/blob-decoder/target' },
   { pathspec: '.dependencies/zorite/**' },
@@ -432,7 +430,6 @@ function linuxDesktopProduct(format, arch = 'x64') {
       { pathspec: 'tooling/release-gpui/build-watchdog.mjs' },
       { pathspec: 'tooling/release-gpui/linux-stage.sh' },
       { pathspec: 'tooling/release-gpui/linux-publish-components.sh' },
-      { pathspec: 'tooling/release-gpui/verify-code-server-archive.mjs' },
       /* build-linux-app.sh packs and seals the Linux Easy Connect helper as the tailcat component. */
       { pathspec: 'tooling/tailcat/**' },
       ...FIRST_USE_PART_PATHSPECS,
@@ -493,7 +490,6 @@ function windowsProduct(arch) {
       { pathspec: 'tooling/release-gpui/prepare-zig.ps1' },
       { pathspec: 'tooling/release-gpui/windows-update-feed.mjs' },
       { pathspec: 'tooling/release-gpui/verify-code-server-archive.mjs' },
-      { pathspec: 'tooling/release-gpui/verify-windows-native-code-server-archive.mjs' },
       { pathspec: '.github/workflows/release-gpui-windows.yml' },
       /*
        * CDXC:Release 2026-09-01:
@@ -706,6 +702,9 @@ const PRODUCT_LIST = [
       ...DESKTOP_APP_PATHSPECS,
       /* The bundled sounds come from media/ (Linux and Windows list only media/sounds/**). */
       { pathspec: 'media/**' },
+      /* Patched macOS-only accessibility crate in apps/desktop/Cargo.toml (used only by gpui_macos). */
+      { pathspec: '.dependencies/accesskit_macos/**' },
+      { pathspec: ':(exclude).dependencies/accesskit_macos/target' },
       ...PROMPT_EDITOR_PATHSPECS,
       { pathspec: 'tooling/release-gpui/build-watchdog.mjs' },
       { pathspec: 'tooling/release-gpui/macos.sh' },

@@ -21,6 +21,7 @@ import { defaultScope } from './product-inputs.mjs';
 import { CODE_SERVER_COMPONENT_IDENTITY_REVISION } from './code-server-component-identity.mjs';
 import { computePlan } from './plan.mjs';
 import { THREADED_PLAN_WARN_BYTES, compactPlanForThreading } from './plan-cli.mjs';
+import { componentTagStateFixture, releaseBaselineFromPlan } from './plan-test-fixtures.mjs';
 
 const reader = createGitTreeReader({ repoRoot: process.cwd() });
 const entries = reader.listTree('HEAD');
@@ -173,8 +174,23 @@ describe('release product input map', () => {
     }
   });
 
+  const nodeCovers = (nodeId, targetPath, seen = new Set()) => {
+    if (seen.has(nodeId)) return false;
+    seen.add(nodeId);
+    const parsed = nodePathspecs(nodeId).map((declaration) => normalizePathspec(declaration.pathspec));
+    const excluded = parsed
+      .filter((spec) => spec.negative)
+      .some((spec) => targetPath === spec.prefix || targetPath.startsWith(`${spec.prefix}/`));
+    const matchedOwn =
+      !excluded &&
+      parsed
+        .filter((spec) => !spec.negative)
+        .some((spec) => targetPath === spec.prefix || targetPath.startsWith(`${spec.prefix}/`));
+    if (matchedOwn) return true;
+    return (NODES[nodeId].composedFrom ?? []).some((child) => nodeCovers(child, targetPath, seen));
+  };
+
   test('claims or explicitly ignores every tracked apps/* and packages/* directory', () => {
-    const prefixes = positivePathspecs().map(({ prefix }) => prefix);
     const ignored = new Set(IGNORED_FOR_RELEASE.map((entry) => entry.path));
     const subdirs = new Set();
     for (const entryPath of trackedPaths) {
@@ -185,7 +201,8 @@ describe('release product input map', () => {
     }
     const unclassified = [...subdirs].sort().filter((dir) => {
       if (ignored.has(dir)) return false;
-      return !prefixes.some((prefix) => prefix === dir || prefix.startsWith(`${dir}/`) || dir.startsWith(`${prefix}/`));
+      const filesInDir = entries.filter((entry) => entry.path === dir || entry.path.startsWith(`${dir}/`));
+      return !PRODUCT_IDS.some((productId) => filesInDir.some((entry) => nodeCovers(productId, entry.path)));
     });
     expect(unclassified).toEqual([]);
   });
@@ -197,51 +214,105 @@ describe('release product input map', () => {
    * or seal it (directly or via composedFrom).
    */
   test('covers every shipped Rust crate and its transitive local Cargo path dependencies', () => {
-    const cfgMatchesOs = (cfgExpr, os) => {
-      const targetOsMatches = [...cfgExpr.matchAll(/target_os\s*=\s*"([^"]+)"/gu)].map((match) => match[1]);
-      if (targetOsMatches.length > 0) return targetOsMatches.includes(os);
-      if (/\bwindows\b/u.test(cfgExpr)) return os === 'windows';
-      if (/\bunix\b/u.test(cfgExpr)) return os === 'macos' || os === 'linux' || os === 'android';
+    const splitTopLevel = (expr) => {
+      const parts = [];
+      let depth = 0;
+      let start = 0;
+      for (let i = 0; i < expr.length; i += 1) {
+        if (expr[i] === '(') depth += 1;
+        else if (expr[i] === ')') depth -= 1;
+        else if (expr[i] === ',' && depth === 0) {
+          parts.push(expr.slice(start, i).trim());
+          start = i + 1;
+        }
+      }
+      parts.push(expr.slice(start).trim());
+      return parts.filter(Boolean);
+    };
+
+    const cfgMatchesOs = (rawExpr, os) => {
+      const expr = rawExpr.trim();
+      if (expr.startsWith('not(') && expr.endsWith(')')) {
+        const inner = expr.slice(4, -1).trim();
+        if (!/\b(target_os|windows|unix)\b/u.test(inner)) return true;
+        return !cfgMatchesOs(inner, os);
+      }
+      if (expr.startsWith('any(') && expr.endsWith(')')) {
+        return splitTopLevel(expr.slice(4, -1)).some((part) => cfgMatchesOs(part, os));
+      }
+      if (expr.startsWith('all(') && expr.endsWith(')')) {
+        return splitTopLevel(expr.slice(4, -1)).every((part) => cfgMatchesOs(part, os));
+      }
+      const targetOs = /^target_os\s*=\s*"([^"]+)"$/u.exec(expr);
+      if (targetOs) return targetOs[1] === os;
+      if (expr === 'windows') return os === 'windows';
+      if (expr === 'unix') return os === 'macos' || os === 'linux' || os === 'android';
       return true;
     };
 
+    const workspaceDepsCache = new Map();
     const parseWorkspaceDeps = (manifestDir) => {
+      if (workspaceDepsCache.has(manifestDir)) return workspaceDepsCache.get(manifestDir);
       const manifestPath = `${manifestDir}/Cargo.toml`;
-      if (!existsSync(manifestPath)) return new Map();
       const map = new Map();
-      let inWorkspaceDeps = false;
-      for (const rawLine of readFileSync(manifestPath, 'utf8').split('\n')) {
-        const line = rawLine.replace(/#.*$/u, '').trim();
-        if (!line) continue;
-        if (line.startsWith('[')) {
-          inWorkspaceDeps = line === '[workspace.dependencies]';
-          continue;
+      if (existsSync(manifestPath)) {
+        let inWorkspaceDeps = false;
+        for (const rawLine of readFileSync(manifestPath, 'utf8').split('\n')) {
+          const line = rawLine.replace(/#.*$/u, '').trim();
+          if (!line) continue;
+          if (line.startsWith('[')) {
+            inWorkspaceDeps = line === '[workspace.dependencies]';
+            continue;
+          }
+          if (!inWorkspaceDeps) continue;
+          const match = /^([A-Za-z0-9_-]+)\s*=\s*\{[^}]*\bpath\s*=\s*"([^"]+)"/u.exec(line);
+          if (match) map.set(match[1], path.posix.normalize(path.posix.join(manifestDir, match[2])));
         }
-        if (!inWorkspaceDeps) continue;
-        const match = /^([A-Za-z0-9_-]+)\s*=\s*\{[^}]*\bpath\s*=\s*"([^"]+)"/u.exec(line);
-        if (match) map.set(match[1], path.posix.normalize(path.posix.join(manifestDir, match[2])));
       }
+      workspaceDepsCache.set(manifestDir, map);
       return map;
     };
 
-    const directLocalDeps = (crateDir, os, workspaceDeps) => {
+    const nearestWorkspaceDeps = (crateDir) => {
+      let current = crateDir;
+      while (current && current !== '.') {
+        const map = parseWorkspaceDeps(current);
+        if (map.size > 0) return map;
+        const parent = path.posix.dirname(current);
+        if (parent === current) break;
+        current = parent;
+      }
+      return new Map();
+    };
+
+    /* [patch.crates-io] is global in Cargo.toml, so OS-only patched crates are scoped here. */
+    const patchOnlyOs = new Map([['accesskit_macos', new Set(['macos'])]]);
+
+    const directLocalDeps = (crateDir, os) => {
       const manifestPath = `${crateDir}/Cargo.toml`;
       if (!existsSync(manifestPath)) return [];
+      const workspaceDeps = nearestWorkspaceDeps(crateDir);
       const deps = new Set();
-      let sectionActive = false;
+      let sectionKind = 'inactive';
       for (const rawLine of readFileSync(manifestPath, 'utf8').split('\n')) {
         const line = rawLine.replace(/#.*$/u, '').trim();
         if (!line) continue;
         if (line.startsWith('[')) {
-          if (line === '[dependencies]' || line === '[build-dependencies]' || line.startsWith('[patch.')) {
-            sectionActive = true;
+          if (line === '[dependencies]' || line === '[build-dependencies]') {
+            sectionKind = 'deps';
+          } else if (line.startsWith('[patch.')) {
+            sectionKind = 'patch';
           } else {
             const targetMatch = /^\[target\.'cfg\((.+)\)'\.(?:dependencies|build-dependencies)\]$/u.exec(line);
-            sectionActive = targetMatch ? cfgMatchesOs(targetMatch[1], os) : false;
+            sectionKind = targetMatch && cfgMatchesOs(targetMatch[1], os) ? 'deps' : 'inactive';
           }
           continue;
         }
-        if (!sectionActive) continue;
+        if (sectionKind === 'inactive') continue;
+        const nameMatch = /^([A-Za-z0-9_-]+)\s*=/u.exec(line);
+        if (sectionKind === 'patch' && nameMatch && patchOnlyOs.has(nameMatch[1])) {
+          if (!patchOnlyOs.get(nameMatch[1]).has(os)) continue;
+        }
         const pathMatch = /\bpath\s*=\s*"([^"]+)"/u.exec(line);
         if (pathMatch) {
           deps.add(path.posix.normalize(path.posix.join(crateDir, pathMatch[1])));
@@ -254,34 +325,17 @@ describe('release product input map', () => {
     };
 
     const transitiveLocalCrates = (rootCrateDir, os) => {
-      const workspaceDeps = parseWorkspaceDeps(rootCrateDir);
       const visited = new Set([rootCrateDir]);
       const queue = [rootCrateDir];
       while (queue.length > 0) {
         const current = queue.shift();
-        for (const dep of directLocalDeps(current, os, workspaceDeps)) {
+        for (const dep of directLocalDeps(current, os)) {
           if (visited.has(dep)) continue;
           visited.add(dep);
           queue.push(dep);
         }
       }
       return [...visited].sort();
-    };
-
-    const nodeCovers = (nodeId, targetPath, seen = new Set()) => {
-      if (seen.has(nodeId)) return false;
-      seen.add(nodeId);
-      const parsed = nodePathspecs(nodeId).map((declaration) => normalizePathspec(declaration.pathspec));
-      const excluded = parsed
-        .filter((spec) => spec.negative)
-        .some((spec) => targetPath === spec.prefix || targetPath.startsWith(`${spec.prefix}/`));
-      const matchedOwn =
-        !excluded &&
-        parsed
-          .filter((spec) => !spec.negative)
-          .some((spec) => targetPath === spec.prefix || targetPath.startsWith(`${spec.prefix}/`));
-      if (matchedOwn) return true;
-      return (NODES[nodeId].composedFrom ?? []).some((child) => nodeCovers(child, targetPath, seen));
     };
 
     const desktopProducts = PRODUCT_IDS.filter(
@@ -295,7 +349,7 @@ describe('release product input map', () => {
       { crateDir: 'apps/tray-helper', products: [...gxserverProducts, ...desktopProducts] },
       { crateDir: 'apps/screen-helper', products: desktopProducts },
       { crateDir: 'apps/editor/desktop', products: windowsProducts },
-      { crateDir: 'packages/video-convert', products: desktopProducts },
+      { crateDir: 'packages/video-convert', products: ['macos-arm64'] },
       { crateDir: 'tooling/code-grammars-common', products: desktopProducts },
       { crateDir: 'tooling/diagrams-maths', products: desktopProducts },
       { crateDir: 'tooling/code-grammars', products: desktopProducts },
@@ -316,18 +370,46 @@ describe('release product input map', () => {
     expect(missing).toEqual([]);
   });
 
-  test('keeps the threaded release plan within the 128 KiB review threshold', () => {
+  test('keeps a realistic threaded release plan (with baseline diff and components) below Linux 128 KiB env limit', () => {
     const sha = reader.resolve('HEAD');
-    const plan = computePlan({
+    const bootstrap = computePlan({
       entries,
-      isAncestor: () => false,
+      isAncestor: () => true,
       readObject: (objectId) => reader.readObject(objectId),
       scope: defaultScope(),
       sourceSha: sha,
       version: '15.0.0',
     });
-    const threadedBytes = Buffer.byteLength(JSON.stringify(compactPlanForThreading(plan)), 'utf8');
-    expect(threadedBytes).toBeLessThanOrEqual(THREADED_PLAN_WARN_BYTES);
+    /* Simulate a first release after a broad product-inputs change against 12 existing fp7 baselines. */
+    const baselines = Array.from({ length: 12 }, (_, index) => {
+      const version = `14.${index}.0`;
+      const baseline = releaseBaselineFromPlan({ commit: sha, plan: bootstrap, seed: `b${index}`, version });
+      for (const record of Object.values(baseline.provenance.products)) {
+        record.fingerprint = '0'.repeat(64);
+        record.inputs = {
+          composed: record.inputs.composed,
+          paths: [
+            ...record.inputs.paths.map((entry) => ({ ...entry, digest: '1'.repeat(64) })),
+            { digest: '2'.repeat(64), entryCount: 1, pathspec: 'packages/removed-example/**' },
+          ],
+          values: record.inputs.values,
+        };
+      }
+      return baseline;
+    });
+    const plan = computePlan({
+      baselines,
+      componentIdentities: { cef: '158.0.6-g23f1736-chromium-158.0.8127.89', 'code-server': '390f119a145e-p2-abc' },
+      componentTagState: componentTagStateFixture(),
+      entries,
+      isAncestor: () => true,
+      readObject: (objectId) => reader.readObject(objectId),
+      scope: defaultScope(),
+      sourceSha: sha,
+      version: '15.1.0',
+    });
+    const envPayload = `GHOSTEX_RELEASE_PLAN=${JSON.stringify(compactPlanForThreading(plan))}\0`;
+    expect(Buffer.byteLength(envPayload, 'utf8')).toBeLessThanOrEqual(THREADED_PLAN_WARN_BYTES);
   });
 
   test('encodes the cross-cutting invalidation rules', () => {

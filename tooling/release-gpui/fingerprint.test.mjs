@@ -171,6 +171,10 @@ describe('release fingerprint algorithm', () => {
     repo.write('tooling/release-gpui/dmg/background.tiff', 'tiff bytes');
     expect(changed(beforeDmg, fingerprintsAt(repo.commit('dmg art change')))).toEqual(['macos-arm64']);
 
+    const beforeAccesskit = fingerprintsAt(repo.commit('before accesskit'));
+    repo.write('.dependencies/accesskit_macos/src/lib.rs', '// macOS only\n');
+    expect(changed(beforeAccesskit, fingerprintsAt(repo.commit('accesskit_macos change')))).toEqual(['macos-arm64']);
+
     const beforeFonts = fingerprintsAt(repo.commit('before app-fonts'));
     repo.write('.dependencies/app-fonts/inter/Inter-Regular.ttf', 'font bytes');
     const movedFonts = changed(beforeFonts, fingerprintsAt(repo.commit('app-fonts change')));
