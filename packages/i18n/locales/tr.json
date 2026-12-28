@@ -10194,5 +10194,16 @@
  "{count} settings on {computers} change.": "{computers} bilgisayarlarında {count} ayar değişecek.",
  "See what changed": "Nelerin değiştiğini gör",
  "{categories}: what your computers have is put together. Where two differ, {computer}'s is used.": "{categories}: bilgisayarlarınızdakiler birleştirilir. Farklı olanlarda {computer} bilgisayarındaki kullanılır.",
- "put together": "birleştirilir"
+ "put together": "birleştirilir",
+ "1 pane is open.": "1 panel açık.",
+ "{count} panes are open.": "{count} panel açık.",
+ "Ask before closing the window": "Pencereyi kapatmadan önce sor",
+ "Close pane": "Paneli kapat",
+ "Close the whole window?": "Tüm pencere kapatılsın mı?",
+ "Close window": "Pencereyi kapat",
+ "Maximize window": "Pencereyi büyüt",
+ "Minimize window": "Pencereyi küçült",
+ "Restore window": "Pencereyi geri yükle",
+ "With a pane in view, the X in the window's corner asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.": "Bir panel görünürken pencerenin köşesindeki X, pencereyi mi yoksa yalnızca paneli mi kapatmak istediğinizi sorar. Alt+F4 ve görev çubuğu pencereyi hemen kapatır.",
+ "Your chats keep running, and the panes are back when you open Ghostex again.": "Sohbetleriniz çalışmaya devam eder ve Ghostex'i yeniden açtığınızda paneller geri gelir."
 }

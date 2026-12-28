@@ -14,11 +14,13 @@
 //! CDXC:AppModal 2026-11-13 DECISION: User: "please let's not close the settings or the inline html or the ghostex form pop up when i open another app's window like we do now. it should stay on screen so i can paste from my clipboard app's window." The card is a window of its own that only Escape, its X and an answer close.
 
 use super::chat_text_look::{PROSE_LINE_HEIGHT, PROSE_SIZE};
-use super::floating_card::{CARD_PAD_X, CardFrame, CardHeights};
+use super::floating_card::{
+    CARD_PAD_X, CARD_TITLE_LINE, CARD_TITLE_SIZE, CARD_TITLE_WEIGHT, CardFrame, CardHeights,
+};
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use gpui::{
-    AnyElement, Context, FontWeight, IntoElement as _, ParentElement as _, Styled as _, Window,
-    div, px,
+    AnyElement, Context, Focusable as _, FontWeight, IntoElement as _, ParentElement as _,
+    Styled as _, Window, div, px,
 };
 use serde_json::json;
 
@@ -148,6 +150,11 @@ impl NativeChatView {
             )
         } else {
             self.sync_modal_form_inputs(id, window, cx);
+            let focused = self.modal_form_inputs.iter().find_map(|(key, entry)| {
+                let field = entry.input.read(cx).focus_handle(cx);
+                field.is_focused(window).then(|| key.clone())
+            });
+            *self.modal_form_focused.borrow_mut() = focused;
             self.form_in_modal.set(true);
             let parts = self.form_parts(id, p, cx);
             self.form_in_modal.set(false);
@@ -192,9 +199,9 @@ impl NativeChatView {
             .flex_shrink_0()
             .px(px(CARD_PAD_X * s))
             .pb(px(10.0 * s))
-            .text_size(px((PROSE_SIZE + 2.0) * s))
-            .line_height(px((PROSE_LINE_HEIGHT + 3.0) * s))
-            .font_weight(FontWeight::MEDIUM)
+            .text_size(px(CARD_TITLE_SIZE * s))
+            .line_height(px(CARD_TITLE_LINE * s))
+            .font_weight(CARD_TITLE_WEIGHT)
             .text_color(p.strengthened(p.prose))
             .child(title.clone());
         // For later, Snooze and Send take most of a small card's width.

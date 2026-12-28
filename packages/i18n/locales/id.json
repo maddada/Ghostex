@@ -10192,5 +10192,16 @@
  "{count} settings on {computers} change.": "{count} pengaturan di {computers} berubah.",
  "See what changed": "Lihat yang berubah",
  "{categories}: what your computers have is put together. Where two differ, {computer}'s is used.": "{categories}: yang ada di komputer Anda digabungkan. Jika ada yang berbeda, milik {computer} yang dipakai.",
- "put together": "digabungkan"
+ "put together": "digabungkan",
+ "1 pane is open.": "1 panel terbuka.",
+ "{count} panes are open.": "{count} panel terbuka.",
+ "Ask before closing the window": "Tanya sebelum menutup jendela",
+ "Close pane": "Tutup panel",
+ "Close the whole window?": "Tutup seluruh jendela?",
+ "Close window": "Tutup jendela",
+ "Maximize window": "Maksimalkan jendela",
+ "Minimize window": "Minimalkan jendela",
+ "Restore window": "Pulihkan jendela",
+ "With a pane in view, the X in the window's corner asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.": "Saat sebuah panel terlihat, X di sudut jendela menanyakan apakah yang dimaksud jendela atau hanya panelnya. Alt+F4 dan bilah tugas langsung menutup jendela.",
+ "Your chats keep running, and the panes are back when you open Ghostex again.": "Chat Anda tetap berjalan, dan panel muncul lagi saat Anda membuka Ghostex kembali."
 }

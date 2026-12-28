@@ -10196,5 +10196,16 @@
  "{count} settings on {computers} change.": "Изменится настроек на {computers}: {count}.",
  "See what changed": "Посмотреть, что изменилось",
  "{categories}: what your computers have is put together. Where two differ, {computer}'s is used.": "{categories}: содержимое ваших компьютеров объединяется. При различиях используется вариант {computer}.",
- "put together": "объединяется"
+ "put together": "объединяется",
+ "1 pane is open.": "Открыта 1 панель.",
+ "{count} panes are open.": "Открыто панелей: {count}.",
+ "Ask before closing the window": "Спрашивать перед закрытием окна",
+ "Close pane": "Закрыть панель",
+ "Close the whole window?": "Закрыть всё окно?",
+ "Close window": "Закрыть окно",
+ "Maximize window": "Развернуть окно",
+ "Minimize window": "Свернуть окно",
+ "Restore window": "Восстановить окно",
+ "With a pane in view, the X in the window's corner asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.": "Если на экране есть панель, X в углу окна спрашивает, закрыть окно или только панель. Alt+F4 и панель задач закрывают окно сразу.",
+ "Your chats keep running, and the panes are back when you open Ghostex again.": "Чаты продолжат работать, а панели вернутся, когда вы снова откроете Ghostex."
 }

@@ -18,6 +18,8 @@ pub(crate) struct ModalFieldSkin {
     pub(crate) border: Rgba,
     pub(crate) focus_border: Rgba,
     pub(crate) text_size: f32,
+    /// A text area's corners.
+    pub(crate) radius: f32,
 }
 
 /// [`modal_select_trigger`] with a [`ModalFieldSkin`] and a caller-chosen
@@ -108,7 +110,7 @@ pub(crate) fn modal_text_area_skinned(
         .min_h(px(min_height))
         .px(px(12.0))
         .py(px(12.0))
-        .rounded(px(MODAL_RADIUS_CONTROL))
+        .rounded(px(skin.radius))
         .border_1()
         .border_color(hsla(if focused { p.muted } else { skin.border }))
         .bg(hsla(skin.background))

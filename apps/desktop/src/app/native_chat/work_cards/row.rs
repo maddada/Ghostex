@@ -319,7 +319,7 @@ impl NativeChatView {
             let sources_count = row["sourcesCount"]
                 .as_u64()
                 .unwrap_or((duplicates.len() + 1) as u64);
-            let toggle_key = dupes_key.clone();
+            let (toggle_key, own_key) = (dupes_key.clone(), key.clone());
             div()
                 .id(gpui::SharedString::from(format!("dock-row-sources:{key}")))
                 .role(gpui::Role::Button)
@@ -352,6 +352,7 @@ impl NativeChatView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.note_dock_opening();
+                    this.board.dock_lists.sources_opened.insert(own_key.clone());
                     if !this.expanded.remove(&toggle_key) {
                         this.expanded.insert(toggle_key.clone());
                     }
