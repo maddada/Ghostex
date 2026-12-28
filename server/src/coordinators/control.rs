@@ -775,15 +775,22 @@ pub(crate) fn handle(
         let rule_id = text_of(&answer["rule"]["id"]);
         let is_shared = answer["shared"] == true;
         match post_confirm_card(state, db, repo, &k, &rule_id, is_shared) {
-            Ok(tag) => {
+            Ok((tag, confirm_session_id, already_existed)) => {
                 answer["confirmTag"] = json!(tag);
                 answer["rule"]["confirmTag"] = json!(tag);
                 if is_shared {
-                    answer["rule"]["confirmSessionId"] = json!(k.1);
+                    let sid = if confirm_session_id.is_empty() {
+                        k.1.as_str()
+                    } else {
+                        confirm_session_id.as_str()
+                    };
+                    answer["rule"]["confirmSessionId"] = json!(sid);
                 }
-                answer["message"] = json!(
+                answer["message"] = json!(if already_existed {
+                    "Confirmation card is already open in chat and Inbox. Rule activates once the user clicks Confirm rule."
+                } else {
                     "Confirmation card posted in chat and Inbox. Rule activates once the user clicks Confirm rule."
-                );
+                });
             }
             Err(error) => {
                 answer["confirmError"] = json!(error.message);
@@ -839,7 +846,7 @@ fn text_of(value: &Value) -> String {
 }
 
 /// Posts the "Save standing rule?" card of a pending rule and records its tag on the rule, or
-/// returns the tag of the card it already has.
+/// returns `(tag, confirm_session_id, already_existed)` of the card it already has.
 fn post_confirm_card(
     state: &AppState,
     db: &Connection,
@@ -847,7 +854,7 @@ fn post_confirm_card(
     k: &SessionKey,
     rule_id: &str,
     shared: bool,
-) -> Result<String> {
+) -> Result<(String, String, bool)> {
     // Two requests at once must not post two cards for one rule.
     static POSTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _posting = POSTING
@@ -863,7 +870,7 @@ fn post_confirm_card(
         .find(|rule| !rule.confirmed && rule.id == rule_id)
         .ok_or_else(|| bad("This standing rule no longer waits for confirmation."))?;
     if !rule.confirm_tag.is_empty() {
-        return Ok(rule.confirm_tag);
+        return Ok((rule.confirm_tag, rule.confirm_session_id, true));
     }
     let tag = crate::session_needs_you::add_ghostex_question_item(
         state,
@@ -878,10 +885,11 @@ fn post_confirm_card(
     )?;
     if shared {
         super::project_shared::attach_shared_confirm_tag(db, &k.0, &k.1, rule_id, &tag);
+        Ok((tag, k.1.clone(), false))
     } else {
         super::standing_rules::attach_confirm_tag(db, k, rule_id, &tag);
+        Ok((tag, String::new(), false))
     }
-    Ok(tag)
 }
 
 /// Posts the card of every pending rule that has none: one refused by 13.7.0 and older (#1884),

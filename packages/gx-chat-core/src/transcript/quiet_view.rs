@@ -1097,7 +1097,7 @@ fn is_quiet_coordinator_ack(row: &Value, inputs: &Inputs, after_internal_wake: b
             if trimmed.contains('?') {
                 return false;
             }
-            let lower = trimmed.to_ascii_lowercase();
+            let lower = trimmed.replace('\u{2019}', "'").to_ascii_lowercase();
             const KEEP_VISIBLE_PHRASES: &[&str] =
                 &["need your ", "needs your ", "could not ", "please "];
             if KEEP_VISIBLE_PHRASES
@@ -1970,6 +1970,17 @@ mod v2_quiet_tests {
         ));
         assert!(!is_quiet_coordinator_ack(
             &msg("Blocked waiting on credentials."),
+            &inputs,
+            true
+        ));
+        // Curly apostrophe contractions stay visible too.
+        assert!(!is_quiet_coordinator_ack(
+            &msg("I can\u{2019}t merge this yet."),
+            &inputs,
+            true
+        ));
+        assert!(!is_quiet_coordinator_ack(
+            &msg("It couldn\u{2019}t build on Windows."),
             &inputs,
             true
         ));

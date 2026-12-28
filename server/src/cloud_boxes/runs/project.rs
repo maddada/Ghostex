@@ -89,7 +89,9 @@ pub(super) fn format_security_refusal(where_found: &str, word: &str) -> String {
 }
 
 /// Whole-word matcher for security/advisory markers so ordinary words like "invulnerable" or
-/// "Postgres advisory lock" never trigger false positives.
+/// "Postgres advisory lock" never trigger false positives. In branch/folder names
+/// (`include_generic_security == true`), standalone "advisory"/"advisories" also match unless
+/// immediately followed by "lock"/"locks".
 pub(super) fn matched_security_word(
     text: &str,
     include_generic_security: bool,
@@ -99,16 +101,29 @@ pub(super) fn matched_security_word(
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|w| !w.is_empty())
         .collect();
-    for word in &words {
+    for (idx, word) in words.iter().enumerate() {
         match *word {
             "cve" => return Some("cve"),
+            "cves" => return Some("cves"),
             "ghsa" => return Some("ghsa"),
             "vuln" => return Some("vuln"),
+            "vulns" => return Some("vulns"),
+            "vulnerable" => return Some("vulnerable"),
             "vulnerability" => return Some("vulnerability"),
             "vulnerabilities" => return Some("vulnerabilities"),
             "embargo" => return Some("embargo"),
             "embargoed" => return Some("embargoed"),
             "security" if include_generic_security => return Some("security"),
+            "advisory" | "advisories" if include_generic_security => {
+                let next_is_lock = matches!(words.get(idx + 1).copied(), Some("lock" | "locks"));
+                if !next_is_lock {
+                    return Some(if *word == "advisories" {
+                        "advisories"
+                    } else {
+                        "advisory"
+                    });
+                }
+            }
             _ => {}
         }
     }
@@ -593,5 +608,43 @@ mod upload_safety_tests {
         assert!(err.contains("Bump dependency for GHSA-abcd-1234"), "{err}");
         assert!(err.contains("\"ghsa\""), "{err}");
         assert!(check_upload_safety(&wt_proj, false, true).is_ok());
+
+        // Branch/folder advisory names still block unless immediately followed by lock/locks,
+        // and vulnerable/vulns/cves are caught while invulnerable stays allowed.
+        assert_eq!(
+            matched_security_word("advisory-fix-1", true),
+            Some("advisory")
+        );
+        assert_eq!(
+            matched_security_word("fix/zbus-advisory", true),
+            Some("advisory")
+        );
+        assert_eq!(
+            matched_security_word("ghostex/w854-quickjs-advisory", true),
+            Some("advisory")
+        );
+        assert_eq!(
+            matched_security_word("my-advisories", true),
+            Some("advisories")
+        );
+        assert_eq!(matched_security_word("feat/advisory-lock", true), None);
+        assert_eq!(
+            matched_security_word("feat/postgres-advisory-locks", true),
+            None
+        );
+        assert_eq!(
+            matched_security_word("Use a Postgres advisory lock", false),
+            None
+        );
+        assert_eq!(
+            matched_security_word("Make the player invulnerable for 2 seconds", false),
+            None
+        );
+        assert_eq!(
+            matched_security_word("Patch vulnerable parser", false),
+            Some("vulnerable")
+        );
+        assert_eq!(matched_security_word("Fix two vulns", false), Some("vulns"));
+        assert_eq!(matched_security_word("Audit old CVEs", false), Some("cves"));
     }
 }

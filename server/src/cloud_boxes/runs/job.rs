@@ -317,6 +317,42 @@ fn spawn(paths: &GxserverPaths, run: Run) {
     });
 }
 
+fn thread_worktree_path(
+    repo: &crate::domain::DomainRepository,
+    thread_rows: &[serde_json::Value],
+    wt: &crate::coordinators::WorkThread,
+) -> Option<String> {
+    if let Some(path) = thread_rows.iter().find_map(|row| {
+        if row["projectId"].as_str() == Some(wt.project_id.as_str())
+            && row["sessionId"].as_str() == Some(wt.session_id.as_str())
+            && row["serverId"].as_str().unwrap_or("") == wt.server_id.as_str()
+        {
+            row["worktreePath"]
+                .as_str()
+                .map(|p| p.trim().trim_end_matches('/').to_string())
+                .filter(|p| !p.is_empty())
+        } else {
+            None
+        }
+    }) {
+        return Some(path);
+    }
+    if !wt.server_id.is_empty() {
+        return None;
+    }
+    let session = repo.get_session(&wt.project_id, &wt.session_id).ok()??;
+    let raw = crate::worktree_sessions::read_worktree_session_marker(&session)
+        .map(|marker| marker.path)
+        .or_else(|| {
+            session
+                .get("cwd")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+        })?;
+    let norm = raw.trim().trim_end_matches('/').to_string();
+    (!norm.is_empty()).then_some(norm)
+}
+
 /// Wakes any v2 coordinator whose open work item was waiting on this cloud run (`--on cloud:<id>`
 /// or `--on cloud`) or whose open item's thread worktree matches `run.worktree` when the run failed
 /// (CDXC:Coordinators 2026-12-27 WK-2).
@@ -324,7 +360,15 @@ fn notify_coordinators_cloud_run_ended(paths: &GxserverPaths, run: &Run) {
     let Ok(db) = crate::storage::open_gxserver_database(paths) else {
         return;
     };
-    let v2_keys = crate::coordinators::v2_coordinator_keys(&db);
+    notify_coordinators_cloud_run_ended_in_db(&db, run, crate::coordinators::cached_thread_rows);
+}
+
+fn notify_coordinators_cloud_run_ended_in_db(
+    db: &rusqlite::Connection,
+    run: &Run,
+    thread_rows_for: impl Fn(&crate::coordinators::SessionKey) -> Vec<serde_json::Value>,
+) {
+    let v2_keys = crate::coordinators::v2_coordinator_keys(db);
     if v2_keys.is_empty() {
         return;
     }
@@ -341,15 +385,14 @@ fn notify_coordinators_cloud_run_ended(paths: &GxserverPaths, run: &Run) {
         "ended".to_string()
     };
     let norm_run_wt = run.worktree.trim().trim_end_matches('/');
-    let repo = crate::domain::DomainRepository::new(&db, "");
+    let repo = crate::domain::DomainRepository::new(db, "");
     let mut woke_any = false;
-    let mut delivered_projects: std::collections::HashMap<String, bool> =
-        std::collections::HashMap::new();
+    let mut explicit_projects: std::collections::HashSet<String> = std::collections::HashSet::new();
     for coord_key in v2_keys {
-        let Ok(items) = crate::coordinators::list_work_items(&db, &coord_key) else {
+        let Ok(items) = crate::coordinators::list_work_items(db, &coord_key) else {
             continue;
         };
-        let thread_rows = crate::coordinators::cached_thread_rows(&coord_key);
+        let thread_rows = thread_rows_for(&coord_key);
         let project_matches_run = repo
             .get_project(&coord_key.0)
             .ok()
@@ -358,48 +401,53 @@ fn notify_coordinators_cloud_run_ended(paths: &GxserverPaths, run: &Run) {
             .and_then(|path| project::of_folder(&path).ok())
             .is_some_and(|proj| !run.project_key.is_empty() && proj.key == run.project_key);
         let mut matched_items: Vec<String> = Vec::new();
-        let mut any_explicit_wait = false;
-        let mut any_bare_wait = false;
         for item in &items {
             if item.dropped_at.is_some() || item.finished_at.is_some() || item.status == "finished"
             {
                 continue;
             }
             let explicit_id_wait = item.waits.iter().any(|w| {
-                crate::coordinators::parse_targeted_external_wait(&w.on)
-                    .is_some_and(|(kind, tid, _)| kind == "cloud" && tid == run.id)
+                w.over.is_empty()
+                    && crate::coordinators::parse_targeted_external_wait(&w.on)
+                        .is_some_and(|(kind, tid, _)| kind == "cloud" && tid == run.id)
             });
-            let worktree_match = !norm_run_wt.is_empty()
-                && item.threads.iter().any(|wt| {
-                    thread_rows.iter().any(|row| {
-                        row["projectId"].as_str() == Some(wt.project_id.as_str())
-                            && row["sessionId"].as_str() == Some(wt.session_id.as_str())
-                            && row["worktreePath"]
-                                .as_str()
-                                .map(|p| p.trim().trim_end_matches('/'))
-                                == Some(norm_run_wt)
-                    })
-                });
-            let has_bare_cloud_wait = item
-                .waits
-                .iter()
-                .any(|w| crate::coordinators::wait_event(&w.on) == Some("cloud"));
-            let bare_cloud_wait = has_bare_cloud_wait && (worktree_match || project_matches_run);
-            if explicit_id_wait {
-                any_explicit_wait = true;
+            let mut item_has_known_worktree = false;
+            let mut worktree_match = false;
+            for wt in &item.threads {
+                let wt_path = thread_worktree_path(&repo, &thread_rows, wt);
+                if wt_path.is_some() || !wt.server_id.is_empty() {
+                    item_has_known_worktree = true;
+                }
+                if wt.server_id.is_empty()
+                    && !norm_run_wt.is_empty()
+                    && wt_path.as_deref() == Some(norm_run_wt)
+                {
+                    worktree_match = true;
+                }
             }
-            if bare_cloud_wait {
-                any_bare_wait = true;
+            let has_open_bare_cloud_wait = item.waits.iter().any(|w| {
+                w.over.is_empty() && crate::coordinators::wait_event(&w.on) == Some("cloud")
+            });
+            // Match bare `--on cloud` by the item's own worktree; fall back to the project only
+            // when none of the item's threads has a known worktree so runs in other worktrees do
+            // not close unrelated items' waits.
+            let bare_cloud_wait = has_open_bare_cloud_wait
+                && (worktree_match || (!item_has_known_worktree && project_matches_run));
+            if explicit_id_wait || bare_cloud_wait {
+                let _ = crate::coordinators::settle_cloud_wait_on_item(
+                    db,
+                    &coord_key,
+                    item.number,
+                    &run.id,
+                    bare_cloud_wait,
+                );
+            }
+            if explicit_id_wait {
+                explicit_projects.insert(coord_key.0.clone());
             }
             if explicit_id_wait || bare_cloud_wait || (failed && worktree_match) {
                 matched_items.push(format!("{} (\"{}\")", item.reference(), item.title));
             }
-        }
-        if any_explicit_wait || any_bare_wait {
-            let entry = delivered_projects
-                .entry(coord_key.0.clone())
-                .or_insert(false);
-            *entry |= any_bare_wait;
         }
         if matched_items.is_empty() {
             continue;
@@ -411,7 +459,7 @@ fn notify_coordinators_cloud_run_ended(paths: &GxserverPaths, run: &Run) {
             matched_items.join(", "),
         );
         crate::server::enqueue_active_send(
-            &db,
+            db,
             crate::server::PendingActiveSend {
                 target: coord_key.clone(),
                 remote_server_id: None,
@@ -422,9 +470,8 @@ fn notify_coordinators_cloud_run_ended(paths: &GxserverPaths, run: &Run) {
         );
         woke_any = true;
     }
-    for (project_id, clear_bare) in delivered_projects {
-        let _ =
-            crate::coordinators::record_cloud_run_delivered(&db, &project_id, &run.id, clear_bare);
+    for project_id in explicit_projects {
+        let _ = crate::coordinators::record_cloud_run_delivered(db, &project_id, &run.id);
     }
     if woke_any {
         crate::coordinators::thread_card_changed();
@@ -945,4 +992,253 @@ pub(super) fn stop(paths: &GxserverPaths, run_id: &str, reason: &str) -> Answer<
         boxes::remote(paths, &row)?.stop(run_id)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod cloud_wait_tests {
+    use super::*;
+    use crate::coordinators::{
+        list_work_items, mark_coordinator_v2, work_value, write_work_item, SessionKey, WorkItem,
+        WorkThread, WorkWait,
+    };
+    use serde_json::json;
+    use std::process::Command;
+
+    fn run_git(dir: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .expect("git command");
+        assert!(
+            status.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&status.stderr)
+        );
+    }
+
+    fn pending_send_message(
+        db: &rusqlite::Connection,
+        session_id: &str,
+        run_id: &str,
+    ) -> Option<String> {
+        let key = format!("coordinatorActiveSend:cloud-run-ended:{session_id}:{run_id}");
+        let raw: String = db
+            .query_row(
+                "SELECT value FROM metadata WHERE key = ?1",
+                rusqlite::params![key],
+                |row| row.get(0),
+            )
+            .ok()?;
+        let parsed: serde_json::Value = serde_json::from_str(&raw).ok()?;
+        parsed
+            .get("send")
+            .and_then(|s| s.get("message"))
+            .and_then(|m| m.as_str())
+            .map(str::to_string)
+    }
+
+    fn ended_run(id: &str, project_key: &str, worktree: &Path) -> Run {
+        Run {
+            id: id.to_string(),
+            project_key: project_key.to_string(),
+            project_name: "demo".to_string(),
+            worktree: worktree.to_string_lossy().into_owned(),
+            box_name: "main".to_string(),
+            command: "cargo test".to_string(),
+            state: RunState::Ended,
+            exit_code: Some(0),
+            ..Run::default()
+        }
+    }
+
+    #[test]
+    fn bare_cloud_wait_matches_item_worktree_and_never_wakes_unrelated_items_or_repeats() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let main_repo = temp.path().join("repo");
+        std::fs::create_dir_all(&main_repo).unwrap();
+        run_git(&main_repo, &["init", "-b", "main"]);
+        run_git(&main_repo, &["config", "user.email", "test@example.com"]);
+        run_git(&main_repo, &["config", "user.name", "Test"]);
+        std::fs::write(main_repo.join("README.md"), "hello\n").unwrap();
+        run_git(&main_repo, &["add", "README.md"]);
+        run_git(&main_repo, &["commit", "-m", "init"]);
+
+        let wt_a = temp.path().join("wt-a");
+        let wt_b = temp.path().join("wt-b");
+        let wt_c = temp.path().join("wt-c");
+        run_git(
+            &main_repo,
+            &["worktree", "add", "-b", "branch-a", wt_a.to_str().unwrap()],
+        );
+        run_git(
+            &main_repo,
+            &["worktree", "add", "-b", "branch-b", wt_b.to_str().unwrap()],
+        );
+        run_git(
+            &main_repo,
+            &["worktree", "add", "-b", "branch-c", wt_c.to_str().unwrap()],
+        );
+
+        let proj = project::of_folder(main_repo.to_str().unwrap()).expect("project info");
+        let mut db = rusqlite::Connection::open_in_memory().unwrap();
+        crate::storage::run_gxserver_migrations(&mut db).unwrap();
+        db.execute(
+            "INSERT INTO projects (projectId, name, path, createdAt, updatedAt) VALUES ('P1', 'Demo', ?1, 'x', 'x')",
+            rusqlite::params![main_repo.to_string_lossy().as_ref()],
+        )
+        .unwrap();
+
+        let coord: SessionKey = ("P1".into(), "G_CLOUD_WAIT_TEST".into());
+        mark_coordinator_v2(&db, &coord).unwrap();
+
+        let now = chrono::Utc::now().to_rfc3339();
+        let make_bare_wait = || WorkWait {
+            on: "cloud".into(),
+            until: String::new(),
+            since: now.clone(),
+            every: String::new(),
+            over: String::new(),
+        };
+        write_work_item(
+            &db,
+            &coord,
+            &WorkItem {
+                number: 1,
+                title: "Item A".into(),
+                status: "waiting".into(),
+                threads: vec![WorkThread {
+                    server_id: String::new(),
+                    project_id: "P1".into(),
+                    session_id: "TA".into(),
+                }],
+                waits: vec![make_bare_wait()],
+                ..WorkItem::default()
+            },
+        )
+        .unwrap();
+        write_work_item(
+            &db,
+            &coord,
+            &WorkItem {
+                number: 2,
+                title: "Item B".into(),
+                status: "waiting".into(),
+                threads: vec![WorkThread {
+                    server_id: String::new(),
+                    project_id: "P1".into(),
+                    session_id: "TB".into(),
+                }],
+                waits: vec![make_bare_wait()],
+                ..WorkItem::default()
+            },
+        )
+        .unwrap();
+
+        let thread_rows = vec![
+            json!({
+                "projectId": "P1",
+                "sessionId": "TA",
+                "worktreePath": wt_a.to_string_lossy(),
+            }),
+            json!({
+                "projectId": "P1",
+                "sessionId": "TB",
+                "worktreePath": wt_b.to_string_lossy(),
+            }),
+        ];
+
+        // 1. A run from a third worktree in the same repo must not wake or settle W1 or W2.
+        let run_c = ended_run("run-c-1", &proj.key, &wt_c);
+        notify_coordinators_cloud_run_ended_in_db(&db, &run_c, |_| thread_rows.clone());
+        assert!(
+            pending_send_message(&db, &coord.1, "run-c-1").is_none(),
+            "third worktree run should not wake coordinator"
+        );
+        let after_c = list_work_items(&db, &coord).unwrap();
+        assert!(after_c.iter().all(|it| it.waits[0].over.is_empty()));
+
+        // 2. A run from worktree A wakes and settles ONLY W1; W2 stays open.
+        let run_a1 = ended_run("run-a-1", &proj.key, &wt_a);
+        notify_coordinators_cloud_run_ended_in_db(&db, &run_a1, |_| thread_rows.clone());
+        let wake_a1 = pending_send_message(&db, &coord.1, "run-a-1")
+            .expect("worktree A run should wake coordinator for W1");
+        assert!(wake_a1.contains("W1"), "expected W1 in wake: {wake_a1}");
+        assert!(!wake_a1.contains("W2"), "W2 must not be in wake: {wake_a1}");
+
+        let after_a1 = list_work_items(&db, &coord).unwrap();
+        let w1 = after_a1.iter().find(|it| it.number == 1).unwrap();
+        let w2 = after_a1.iter().find(|it| it.number == 2).unwrap();
+        assert_eq!(w1.waits[0].over, "run-a-1");
+        assert!(w2.waits[0].over.is_empty());
+
+        // Work evaluation reports W1's wait closed and W2's wait still open, and no bare project
+        // delivery was written.
+        let payload = work_value(
+            &thread_rows,
+            &after_a1,
+            true,
+            chrono::Utc::now(),
+            None,
+            Some(&coord),
+        );
+        let rows = payload["items"].as_array().unwrap();
+        let w1_row = rows.iter().find(|r| r["ref"] == "W1").unwrap();
+        let w2_row = rows.iter().find(|r| r["ref"] == "W2").unwrap();
+        assert_eq!(w1_row["waits"][0]["open"], false);
+        assert_eq!(w1_row["waits"][0]["delivered"], "run-a-1");
+        assert_eq!(w2_row["waits"][0]["open"], true);
+        let deliveries_raw: Option<String> = db
+            .query_row(
+                "SELECT value FROM metadata WHERE key = 'coordinatorDeliveries'",
+                [],
+                |row| row.get(0),
+            )
+            .ok();
+        assert!(
+            deliveries_raw
+                .as_deref()
+                .is_none_or(|raw| !raw.contains("\"cloud\"")),
+            "must not persist project-wide bare cloud delivery: {deliveries_raw:?}"
+        );
+
+        // 3. A second run from worktree A must NOT wake W1 again because its wait is already over.
+        let run_a2 = ended_run("run-a-2", &proj.key, &wt_a);
+        notify_coordinators_cloud_run_ended_in_db(&db, &run_a2, |_| thread_rows.clone());
+        assert!(
+            pending_send_message(&db, &coord.1, "run-a-2").is_none(),
+            "settled bare wait must not wake coordinator on later runs"
+        );
+
+        // 4. An item with no threads falls back to project match, settling only itself while W2
+        // (which has a known worktree B) remains untouched.
+        write_work_item(
+            &db,
+            &coord,
+            &WorkItem {
+                number: 3,
+                title: "Item No Thread".into(),
+                status: "waiting".into(),
+                threads: Vec::new(),
+                waits: vec![make_bare_wait()],
+                ..WorkItem::default()
+            },
+        )
+        .unwrap();
+        let run_c2 = ended_run("run-c-2", &proj.key, &wt_c);
+        notify_coordinators_cloud_run_ended_in_db(&db, &run_c2, |_| thread_rows.clone());
+        let wake_c2 = pending_send_message(&db, &coord.1, "run-c-2")
+            .expect("item with no thread should fall back to project match");
+        assert!(wake_c2.contains("W3"), "expected W3 in wake: {wake_c2}");
+        assert!(
+            !wake_c2.contains("W2"),
+            "W2 must remain isolated: {wake_c2}"
+        );
+        let after_c2 = list_work_items(&db, &coord).unwrap();
+        let w2 = after_c2.iter().find(|it| it.number == 2).unwrap();
+        let w3 = after_c2.iter().find(|it| it.number == 3).unwrap();
+        assert!(w2.waits[0].over.is_empty());
+        assert_eq!(w3.waits[0].over, "run-c-2");
+    }
 }

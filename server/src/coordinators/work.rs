@@ -270,14 +270,15 @@ fn record_delivery(
     Ok(())
 }
 
-/// Persists a finished cloud run delivery into `DELIVERIES_KEY` so `--on cloud:<runId>` stays
-/// satisfied even after `cloud_run_runs` prunes ended runs after 3 days, and (when
-/// `clear_bare_cloud` is true) bare `--on cloud` waits clear automatically too.
+/// Persists a finished cloud run delivery under its specific `cloud:<runId>` slot in
+/// `DELIVERIES_KEY` so explicit `--on cloud:<runId>` waits stay satisfied even after
+/// `cloud_run_runs` prunes ended runs after 3 days. Never writes the project-wide bare `"cloud"`
+/// slot (per-item bare `--on cloud` waits are settled individually via
+/// [`settle_cloud_wait_on_item`]).
 pub fn record_cloud_run_delivered(
     db: &Connection,
     project_id: &str,
     run_id: &str,
-    clear_bare_cloud: bool,
 ) -> Result<(), DomainStateError> {
     let norm = run_id.trim();
     if project_id.trim().is_empty() || norm.is_empty() {
@@ -291,10 +292,7 @@ pub fn record_cloud_run_delivered(
             at: at.clone(),
             name: norm.to_string(),
         };
-        entry.insert(format!("cloud:{norm}"), delivery.clone());
-        if clear_bare_cloud {
-            entry.insert("cloud".to_string(), delivery);
-        }
+        entry.insert(format!("cloud:{norm}"), delivery);
         db.execute(
             r#"
             INSERT INTO metadata (key, value, updatedAt)
@@ -310,6 +308,54 @@ pub fn record_cloud_run_delivered(
         *loaded = Some(all);
     }
     Ok(())
+}
+
+/// Marks matching open cloud wait(s) (`cloud:<run_id>` and, when `settle_bare` is true, bare
+/// `cloud`) on one work item as over (`wait.over = run_id`) without affecting other items or
+/// other coordinators. Returns `true` if any open wait on that item was settled.
+pub fn settle_cloud_wait_on_item(
+    db: &Connection,
+    coord: &SessionKey,
+    item_number: i64,
+    run_id: &str,
+    settle_bare: bool,
+) -> Result<bool, DomainStateError> {
+    let norm = run_id.trim();
+    if norm.is_empty() {
+        return Ok(false);
+    }
+    let settled = super::playbook::in_write_transaction(db, |db| {
+        let Some(mut item) = read_item(db, coord, item_number)? else {
+            return Ok(None);
+        };
+        if item.dropped_at.is_some() || item.finished_at.is_some() || item.status == "finished" {
+            return Ok(None);
+        }
+        let mut changed = false;
+        for wait in &mut item.waits {
+            if !wait.over.is_empty() {
+                continue;
+            }
+            let matches_explicit = parse_targeted_external_wait(&wait.on)
+                .is_some_and(|(kind, tid, _)| kind == "cloud" && tid == norm);
+            let matches_bare = settle_bare && wait_event(&wait.on) == Some("cloud");
+            if matches_explicit || matches_bare {
+                wait.over = norm.to_string();
+                changed = true;
+            }
+        }
+        if !changed {
+            return Ok(None);
+        }
+        item.record("wait", format!("Cloud run {norm} ended"), &now_iso());
+        write_work_item_row(db, coord, &item)?;
+        Ok(Some(item))
+    })?;
+    if let Some(item) = settled {
+        after_work_item_written(db, coord, &item);
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 pub(super) fn parse_time(at: &str) -> Option<DateTime<Utc>> {
@@ -1530,20 +1576,26 @@ impl<'a> WorkContext<'a> {
             out["event"] = json!(kind);
             if kind == "cloud" {
                 out["label"] = json!(format!("cloud run {target_id}"));
-                if let Some(paths) = self.gxserver_paths.as_ref() {
-                    if let Some(outcome) =
-                        crate::cloud_boxes::cloud_run_outcome_from_paths(paths, &target_id)
-                    {
-                        if outcome.ended {
-                            out["open"] = json!(false);
-                            let summary = if let Some(why) = outcome.why.as_deref() {
-                                format!("{target_id} ({why})")
-                            } else if let Some(code) = outcome.exit_code {
-                                format!("{target_id} (exit {code})")
-                            } else {
-                                format!("{target_id} (ended)")
-                            };
-                            out["delivered"] = json!(summary);
+                if !wait.over.is_empty() {
+                    out["open"] = json!(false);
+                    out["delivered"] = json!(wait.over);
+                }
+                if out["open"] == true {
+                    if let Some(paths) = self.gxserver_paths.as_ref() {
+                        if let Some(outcome) =
+                            crate::cloud_boxes::cloud_run_outcome_from_paths(paths, &target_id)
+                        {
+                            if outcome.ended {
+                                out["open"] = json!(false);
+                                let summary = if let Some(why) = outcome.why.as_deref() {
+                                    format!("{target_id} ({why})")
+                                } else if let Some(code) = outcome.exit_code {
+                                    format!("{target_id} (exit {code})")
+                                } else {
+                                    format!("{target_id} (ended)")
+                                };
+                                out["delivered"] = json!(summary);
+                            }
                         }
                     }
                 }
@@ -1576,7 +1628,10 @@ impl<'a> WorkContext<'a> {
             out["kind"] = json!("event");
             out["event"] = json!(kind);
             out["label"] = json!(wait_event_words(kind));
-            if let Some(event) = self.delivered(kind, &wait.since) {
+            if !wait.over.is_empty() {
+                out["open"] = json!(false);
+                out["delivered"] = json!(wait.over);
+            } else if let Some(event) = self.delivered(kind, &wait.since) {
                 out["open"] = json!(false);
                 out["delivered"] = json!(event.name);
                 out["deliveredAt"] = json!(event.at);

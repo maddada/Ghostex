@@ -342,7 +342,7 @@ pub fn save_owner_shared_memory_checked(
 }
 
 /// Outcome metadata from updating shared project memory via `/api/updateCoordinator` (`shared: true`).
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct SharedMemoryUpdateInfo {
     pub saved_id: Option<String>,
     pub saved_number: Option<usize>,
