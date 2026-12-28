@@ -5,6 +5,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -14,9 +15,8 @@ use ghostex_i18n::{tr, tr_args};
 use gpui::{Context, WeakEntity};
 use serde_json::{Value, json};
 
-use super::download_transfer::{
-    DownloadError, DownloadProgress, DownloadSource, RemoteFile, download,
-};
+pub(crate) use super::download_transfer::{DownloadError, DownloadProgress};
+use super::download_transfer::{DownloadSource, RemoteFile, download};
 use super::entry::is_review_path;
 use crate::app::consts::GPUI_PROJECT_CONTRACT_STRING_MAX_CHARS;
 use crate::app::helpers::agents_hub::agent_hook_status::*;
@@ -29,7 +29,7 @@ use crate::app::window::toast::{
     GPUI_APP_TOAST_DEFAULT_DURATION_MS, GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel,
     GpuiChatUndoToast,
 };
-use crate::{GhostexGpuiApp, TerminalSessionId};
+use crate::{GhostexGpuiApp, GpuiRemoteGxserverRequestTarget, TerminalSessionId};
 
 const PROGRESS_EVERY: Duration = Duration::from_millis(300);
 const ASK_TIMEOUT: Duration = Duration::from_secs(60);
@@ -72,7 +72,7 @@ struct FileDownload {
     place: DownloadPlace,
 }
 
-enum DownloadPlace {
+pub(crate) enum DownloadPlace {
     /// A file of the project, as Files names it.
     Files(String),
     /// A file as the chat of `session_id` names it.
@@ -302,66 +302,17 @@ impl GhostexGpuiApp {
         let task = {
             let (progress, target) = (progress.clone(), target.clone());
             cx.background_executor().spawn(async move {
-                let now = || {
-                    let target = target.lock().unwrap_or_else(|error| error.into_inner());
-                    target.clone()
-                };
-                let session = match &place {
-                    DownloadPlace::Files(_) => None,
-                    DownloadPlace::Chat { session_id, .. } => Some(session_id.clone()),
-                };
-                let ask = |mut params: Value| {
-                    let target = now().ok_or("The computer is not connected.")?;
-                    params["additionalDocsFolders"] = json!(additional_docs_folders);
-                    params["projectId"] = json!(project_id);
-                    params["requestId"] = json!(uuid::Uuid::new_v4().to_string());
-                    params["scope"] = json!("project");
-                    if let Some(session) = &session {
-                        params["sessionId"] = json!(session);
-                    }
-                    gpui_remote_gxserver_rpc_result(
-                        &target,
-                        "/api/runProjectDocsAction",
-                        &params,
-                        ASK_TIMEOUT,
-                    )
-                };
-                let origin = || now()?.tunnel_origin();
                 let home = gpui_home_dir();
                 let downloads = home.join("Downloads");
                 let folder = if downloads.is_dir() { downloads } else { home };
-                let from = |file: RemoteFile<'_>| {
-                    let source = DownloadSource {
-                        ask: &ask,
-                        origin: &origin,
-                        file,
-                    };
-                    download(&source, &folder, &progress)
-                };
-                match &place {
-                    DownloadPlace::Files(path) => from(RemoteFile::Project(path)),
-                    DownloadPlace::Chat { path, .. } => {
-                        // Any kind of file of the project comes the way Files brings it.
-                        let project = now().and_then(|target| {
-                            gpui_remote_gxserver_project_path_by_id(&target, &project_id).ok()
-                        });
-                        let (inside, outside) =
-                            gpui_remote_chat_file_place(path, &project.unwrap_or_default());
-                        // A share's path is refused on its text, as a click on it is
-                        // (session_chat_context_menu/remote_files.rs).
-                        if inside.starts_with("//") {
-                            return Err(tr("Copy it from the network share instead.").into());
-                        }
-                        if outside {
-                            return from(RemoteFile::Named(path));
-                        }
-                        match from(RemoteFile::Project(&inside)) {
-                            // An agent in a subfolder names its files from there.
-                            Err(DownloadError::NotFound) => from(RemoteFile::Named(path)),
-                            saved => saved,
-                        }
-                    }
-                }
+                bring_file(
+                    &place,
+                    &project_id,
+                    &target,
+                    &additional_docs_folders,
+                    &folder,
+                    &progress,
+                )
             })
         };
 
@@ -439,6 +390,69 @@ impl GhostexGpuiApp {
             });
         })
         .detach();
+    }
+}
+
+/// Saves the file at `place` on another computer in `folder`. Blocking. `target` is that computer
+/// as the app reaches it now, `None` while the connection is down.
+pub(crate) fn bring_file(
+    place: &DownloadPlace,
+    project_id: &str,
+    target: &Mutex<Option<GpuiRemoteGxserverRequestTarget>>,
+    additional_docs_folders: &str,
+    folder: &Path,
+    progress: &DownloadProgress,
+) -> Result<PathBuf, DownloadError> {
+    let now = || {
+        let target = target.lock().unwrap_or_else(|error| error.into_inner());
+        target.clone()
+    };
+    let session = match place {
+        DownloadPlace::Files(_) => None,
+        DownloadPlace::Chat { session_id, .. } => Some(session_id),
+    };
+    let ask = |mut params: Value| {
+        let target = now().ok_or("The computer is not connected.")?;
+        params["additionalDocsFolders"] = json!(additional_docs_folders);
+        params["projectId"] = json!(project_id);
+        params["requestId"] = json!(uuid::Uuid::new_v4().to_string());
+        params["scope"] = json!("project");
+        if let Some(session) = session {
+            params["sessionId"] = json!(session);
+        }
+        gpui_remote_gxserver_rpc_result(&target, "/api/runProjectDocsAction", &params, ASK_TIMEOUT)
+    };
+    let origin = || now()?.tunnel_origin();
+    let from = |file: RemoteFile<'_>| {
+        let source = DownloadSource {
+            ask: &ask,
+            origin: &origin,
+            file,
+        };
+        download(&source, folder, progress)
+    };
+    match place {
+        DownloadPlace::Files(path) => from(RemoteFile::Project(path)),
+        DownloadPlace::Chat { path, .. } => {
+            // Any kind of file of the project comes the way Files brings it.
+            let project = now().and_then(|target| {
+                gpui_remote_gxserver_project_path_by_id(&target, project_id).ok()
+            });
+            let (inside, outside) = gpui_remote_chat_file_place(path, &project.unwrap_or_default());
+            // A share's path is refused on its text, as a click on it is
+            // (session_chat_context_menu/remote_files.rs).
+            if inside.starts_with("//") {
+                return Err(tr("Copy it from the network share instead.").into());
+            }
+            if outside {
+                return from(RemoteFile::Named(path));
+            }
+            match from(RemoteFile::Project(&inside)) {
+                // An agent in a subfolder names its files from there.
+                Err(DownloadError::NotFound) => from(RemoteFile::Named(path)),
+                saved => saved,
+            }
+        }
     }
 }
 

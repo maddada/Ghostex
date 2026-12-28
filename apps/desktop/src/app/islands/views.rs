@@ -285,6 +285,7 @@ impl GhostexGpuiApp {
                 .map_or_else(Vec::new, |scope| self.view_rows(&scope)),
             terminal: false,
             page: None,
+            heard: false,
             dot: None,
             doing: None,
             both: false,

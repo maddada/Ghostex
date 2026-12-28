@@ -179,6 +179,26 @@ pub enum SessionChatBlock {
         #[serde(skip_serializing_if = "Option::is_none", default)]
         alt: Option<String>,
     },
+    /// A sound an agent's tool made or returned (session_chat_sounds.rs). A Ghostex or
+    /// phone from before 15.1 drops the block and still shows the tool's own row.
+    #[serde(rename = "sound-ref")]
+    SoundRef {
+        /// Where it is on the session's computer.
+        #[serde(skip_serializing_if = "Option::is_none", default)]
+        path: Option<String>,
+        /// The name it is shown under.
+        #[serde(skip_serializing_if = "Option::is_none", default)]
+        name: Option<String>,
+        /// How long it plays, when that was cheap to read.
+        #[serde(rename = "lengthMs", skip_serializing_if = "Option::is_none", default)]
+        length_ms: Option<u64>,
+        /// `coming` while the computer still saves it, `ended` when it no longer can.
+        #[serde(skip_serializing_if = "Option::is_none", default)]
+        state: Option<String>,
+        /// Why there is no sound, in the tool's own words (may be empty); absent for a sound.
+        #[serde(skip_serializing_if = "Option::is_none", default)]
+        failure: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -309,6 +329,19 @@ pub(crate) fn to_chat_message(message: &SessionChatMessage) -> ghostex_gx_protoc
                 path: path.clone(),
                 url: url.clone(),
                 alt: alt.clone(),
+            },
+            SessionChatBlock::SoundRef {
+                path,
+                name,
+                length_ms,
+                state,
+                failure,
+            } => ChatBlock::SoundRef {
+                path: path.clone(),
+                name: name.clone(),
+                length_ms: *length_ms,
+                state: state.clone(),
+                failure: failure.clone(),
             },
         })
         .collect();

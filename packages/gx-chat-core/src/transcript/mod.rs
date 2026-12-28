@@ -101,6 +101,7 @@ pub mod settled;
 pub mod shell_script;
 pub mod side_question;
 pub mod simple;
+pub mod sounds;
 pub mod subagent;
 pub mod system_cards;
 pub mod text_strength;

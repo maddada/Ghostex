@@ -475,6 +475,9 @@ fn collect_texts<'a>(row: &'a mut SessionChatMessage, texts: &mut Vec<&'a mut St
             SessionChatBlock::Text { text } => texts.push(text),
             SessionChatBlock::ImageRef {
                 path: Some(path), ..
+            }
+            | SessionChatBlock::SoundRef {
+                path: Some(path), ..
             } => texts.push(path),
             _ => {}
         }

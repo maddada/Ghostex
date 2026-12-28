@@ -48,6 +48,8 @@ pub(crate) struct Face {
     pub(super) terminal: bool,
     /// What only a page has.
     pub(super) page: Option<PageFace>,
+    /// A sound of this chat plays (`sound_player/`).
+    pub(super) heard: bool,
     /// What the menu can do with a view, besides what it can with any island.
     pub(super) view_rows: Vec<ViewRow>,
     pub(super) dot: Option<Hsla>,

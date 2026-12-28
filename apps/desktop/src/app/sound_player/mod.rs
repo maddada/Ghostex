@@ -298,12 +298,13 @@ impl SoundStage {
                     }
                 }
             });
-            if started != Ok(true) {
+            if !started.unwrap_or(false) {
                 return;
             }
             loop {
                 cx.background_executor().timer(TICK).await;
-                if stage.update(cx, |stage, cx| stage.tick(cx)) != Ok(true) {
+                let going = stage.update(cx, |stage, cx| stage.tick(cx));
+                if !going.unwrap_or(false) {
                     return;
                 }
             }
@@ -370,4 +371,26 @@ impl SoundStage {
 /// Stops the sound with this key, when its file or card goes away.
 pub(crate) fn stop_sound(key: &str, cx: &mut App) {
     SoundStage::global(cx).update(cx, |stage, cx| stage.stop(key, cx));
+}
+
+/// The sound that can be heard right now ([`SoundStage::playing_key`]).
+#[cfg_attr(ghostex_web, allow(dead_code))]
+pub(crate) fn playing_now(cx: &App) -> Option<SharedString> {
+    let stage = cx.try_global::<StageGlobal>()?;
+    stage.0.read(cx).playing_key().cloned()
+}
+
+/// Pauses whatever plays, from a place that does not show the player.
+#[cfg_attr(ghostex_web, allow(dead_code))]
+pub(crate) fn pause(cx: &mut App) {
+    SoundStage::global(cx).update(cx, |stage, cx| {
+        if let Some(current) = stage.current.as_mut()
+            && current.phase == SoundPhase::Playing
+            && let Some(engine) = &current.engine
+        {
+            engine.set_paused(true);
+            current.phase = SoundPhase::Paused;
+            cx.notify();
+        }
+    });
 }

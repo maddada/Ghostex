@@ -178,7 +178,12 @@ fn attach_claude_tool_pictures(
         if item.get("type").and_then(Value::as_str) != Some("tool_result") {
             continue;
         }
-        let pictures = tool_result_pictures(item.get("content"));
+        let mut pictures = tool_result_pictures(item.get("content"));
+        pictures.extend(crate::session_chat_sounds::tool_result_sounds(
+            item.get("content"),
+            crate::session_chat_sounds::SoundsOf::AnyTool,
+            None,
+        ));
         if pictures.is_empty() {
             continue;
         }

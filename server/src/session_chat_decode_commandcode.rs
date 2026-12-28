@@ -46,6 +46,11 @@ fn commandcode_content(content: Option<&Value>) -> (Vec<SessionChatBlock>, Vec<S
         visible.push(block);
         if record.get("type").and_then(Value::as_str) == Some("tool_result") {
             visible.extend(tool_result_pictures(record.get("content")));
+            visible.extend(crate::session_chat_sounds::tool_result_sounds(
+                record.get("content"),
+                crate::session_chat_sounds::SoundsOf::AnyTool,
+                None,
+            ));
         }
     }
     (visible, reasoning)

@@ -321,13 +321,19 @@ fn settle(snapshot: &Snapshot, mut result: Value) -> Result<Step, String> {
 /// `audio/*` binary `resource` blobs) returned by an Executor app stay in Codex's thread history
 /// and break every later message under plans or models that reject audio input; text, images,
 /// non-audio resources, and `structuredContent` stay untouched.
+///
+/// The sound itself is kept as a file here and named after the word (`[audio](/path)`), which the
+/// chat plays and the agent can use (session_chat_sounds.rs).
 pub(crate) fn flatten_audio_content(mut result: Value) -> Value {
     let Some(blocks) = result.get_mut("content").and_then(Value::as_array_mut) else {
         return result;
     };
     for block in blocks {
         if is_raw_audio_content_block(block) {
-            *block = json!({ "type": "text", "text": "[audio]" });
+            *block = json!({
+                "type": "text",
+                "text": crate::session_chat_sounds::kept_sound_words(block),
+            });
         }
     }
     result

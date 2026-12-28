@@ -9,8 +9,8 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, Hsla, InteractiveElement as _, IntoElement,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
-    canvas, div, px, relative, svg,
+    Render, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Window, canvas, div, px, relative, svg,
 };
 
 use ghostex_gx_protocol::sound_file::clock;
@@ -53,12 +53,28 @@ impl SoundLook {
 }
 
 /// The player for `source`, as wide as its parent and at most 420 points.
-pub(crate) fn sound_player(
+pub(crate) fn sound_player(source: SoundSource, look: SoundLook) -> AnyElement {
+    SoundPlayer { source, look }.into_any_element()
+}
+
+#[derive(IntoElement)]
+struct SoundPlayer {
+    source: SoundSource,
+    look: SoundLook,
+}
+
+impl RenderOnce for SoundPlayer {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        player_view(self.source, self.look, window, cx)
+    }
+}
+
+fn player_view(
     source: SoundSource,
     look: SoundLook,
     window: &mut Window,
     cx: &mut App,
-) -> AnyElement {
+) -> Entity<SoundPlayerView> {
     let id = SharedString::from(format!("ghostex-sound-player:{}", source.key));
     let view = window.use_keyed_state(id, cx, |_, cx| {
         let stage = SoundStage::global(cx);
@@ -91,7 +107,7 @@ pub(crate) fn sound_player(
         view.stage
             .update(cx, |stage, cx| stage.learn_length(&source, cx));
     });
-    view.into_any_element()
+    view
 }
 
 struct SoundPlayerView {

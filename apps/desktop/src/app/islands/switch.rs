@@ -515,6 +515,17 @@ impl GhostexGpuiApp {
             this.islands_close(close.0, "tabCloseButton", cx);
         })
         .detach();
+        // A chat's bar has a speaker while one of its sounds plays.
+        let sounds = crate::app::sound_player::SoundStage::global(cx);
+        let mut playing = None;
+        cx.observe(&sounds, move |_, sounds, cx| {
+            let now = sounds.read(cx).playing_key().cloned();
+            if now != playing {
+                playing = now;
+                cx.notify();
+            }
+        })
+        .detach();
         cx.subscribe(&stage, |this, _, asked: &PageAsked, cx| {
             this.island_page_asked(asked, cx);
         })
@@ -625,7 +636,7 @@ impl GhostexGpuiApp {
             || stage.read(cx).open_menu_trigger != open_menu_trigger
         {
             let news = self.islands_news(cx);
-            let faces = self.island_faces();
+            let faces = self.island_faces(cx);
             // What a project offers is asked for the strip's.
             let views = self.in_view_scope(Some(&Default::default()), |app| app.pinned_views());
             let chat_comes = self.islands_chat_comes();
