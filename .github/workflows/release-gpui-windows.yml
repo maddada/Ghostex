@@ -254,7 +254,7 @@ jobs:
         shell: bash
         run: |
           {
-            printf 'cef=%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)"
+            printf 'cef=%s-%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)" "$(git rev-parse --short=12 HEAD:apps/desktop/cef-distribution.json)"
             printf 'zig=%s\n' "$(git rev-parse HEAD:.dependencies/ghostty)"
           } >> "$GITHUB_OUTPUT"
           # The libghostty-vt key (CDXC:Release 2026-10-19 DECISION in apps/desktop/build.rs): the Ghostty

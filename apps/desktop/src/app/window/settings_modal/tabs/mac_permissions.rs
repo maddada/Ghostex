@@ -13,7 +13,7 @@ use super::super::fields::{
     settings_button, settings_fold_row, settings_icon, settings_note_row, settings_section,
 };
 use super::super::model::SettingsTabId;
-use super::super::page::{PageBlock, page_header, settings_page};
+use super::super::page::{INTRO_GAP, PageBlock, intro_line, page_header, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::search::TabSearch;
@@ -364,7 +364,7 @@ impl MacPermissionsTab {
             .then(|| back_to_this_computer(p, &self.store, cx));
             return v_flex()
                 .w_full()
-                .gap(px(4.0))
+                .gap(px(INTRO_GAP))
                 .child(title_line(
                     p,
                     SettingsTabId::MacPermissions,
@@ -372,14 +372,7 @@ impl MacPermissionsTab {
                     picker,
                     back,
                 ))
-                .child(
-                    div()
-                        .px(px(2.0))
-                        .text_size(px(13.5))
-                        .line_height(px(19.0))
-                        .text_color(hsla(p.muted))
-                        .child(ghostex_i18n::tr(&intro).to_string()),
-                )
+                .child(intro_line(p, &intro).px(px(2.0)))
                 .into_any_element();
         }
         page_header(SettingsTabId::MacPermissions, p, Some(intro)).into_any_element()
