@@ -63,6 +63,8 @@ pub(crate) struct ProjectContextInput {
     pub(crate) bot_runs_today: u64,
     pub(crate) work_mode: bool,
     pub(crate) autopilot: Option<bool>,
+    pub(crate) muted: bool,
+    pub(crate) muted_by_space: bool,
     pub(crate) work_linear: bool,
     pub(crate) work_linear_create: bool,
     pub(crate) work_pull_requests: bool,
@@ -289,6 +291,7 @@ pub(crate) fn build_group(
                     plan,
                     project,
                     super::own_rows::own_row_count(&sessions),
+                    summary.muted_waiting,
                     home_folder,
                 )
             }),
@@ -371,6 +374,8 @@ fn project_context_view(project: &ProjectContextInput) -> ProjectContextView {
         bot_gateway_running: project.bot_gateway_running,
         work_mode: project.work_mode,
         autopilot: project.autopilot,
+        muted: project.muted,
+        muted_by_space: project.muted_by_space,
         work_linear: project.work_linear,
         work_linear_create: project.work_linear_create,
         work_pull_requests: project.work_pull_requests,
@@ -517,6 +522,9 @@ pub(crate) fn group_summary(sessions: &[SessionView]) -> GroupSummary {
         // A worker adds only its red dot (CDXC:Coordinators 2026-12-07 in view.rs `is_worker`).
         if row.counted_working() {
             summary.working_count += 1;
+        }
+        if row.waits_muted() {
+            summary.muted_waiting += 1;
         }
         match row.counted_needs_you() {
             Some(NeedsYou::Approval) => summary.approval_count += 1,

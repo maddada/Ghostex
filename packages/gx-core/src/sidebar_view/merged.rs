@@ -1271,10 +1271,15 @@ fn guest_row(
         .loaded(&key.machine)
         .and_then(|loaded| loaded.project(&key.project_id))
         .is_some_and(|project| project.autopilot_supervisor_project);
+    let muted = store
+        .loaded(&key.machine)
+        .and_then(|loaded| loaded.project(&key.project_id))
+        .is_some_and(|project| project.muted || project.muted_by_space);
     if let Some(row) = rows.get(&key).filter(|row| {
         row.row.machine_name.as_deref() == Some(machine.name.as_str())
             && row.row.machine_short_name.as_deref() == Some(machine.short_name.as_str())
             && row.row.is_autopilot_supervisor == is_autopilot
+            && row.row.muted == muted
     }) {
         return Some(row.clone());
     }
@@ -1290,6 +1295,7 @@ fn guest_row(
         context,
     );
     row.mark_autopilot_supervisor(is_autopilot);
+    row.muted = muted;
     row.machine_name = Some(machine.name.clone());
     row.machine_short_name = Some(machine.short_name.clone());
     *next_row_id += 1;

@@ -77,6 +77,7 @@ mod sidebar_bulk;
 mod sidebar_clock;
 mod sidebar_close_confirm;
 pub(crate) use sidebar_close_confirm::close_confirm_mode;
+mod mute;
 mod sidebar_close_project;
 mod sidebar_drag;
 mod sidebar_drop_queue;

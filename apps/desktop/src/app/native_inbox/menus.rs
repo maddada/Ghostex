@@ -482,7 +482,7 @@ pub(super) fn project_menu(list: &InboxList, project: &InboxProject) -> Vec<Valu
     let mut rows: Vec<Value> = snooze.into_iter().chain(sweeps).collect();
     let mute = json!({
         "label": "Mute project",
-        "icon": "volume-off",
+        "icon": "bell-off",
         "command": {
             "type": "inboxMenu",
             "op": "mute",

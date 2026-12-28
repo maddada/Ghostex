@@ -222,6 +222,26 @@ fn home_project_menu(places: &ProjectPlaces<'_, '_>) -> Vec<MenuItem> {
     menu
 }
 
+/// The muted Space the project is in.
+fn muted_space<'a>(
+    input: &ProjectMenuInput<'a>,
+    project: &crate::sidebar_view::view::ProjectContextView,
+) -> Option<&'a crate::sidebar_view::spaces::Space> {
+    let spaces = input.spaces?;
+    spaces.spaces.values().find(|space| {
+        space.muted
+            && crate::sidebar_view::spaces::space_claims_project(
+                space,
+                &project.project_id,
+                input.collection_id,
+                project
+                    .worktree
+                    .as_ref()
+                    .map(|tree| tree.parent_project_id.as_str()),
+            )
+    })
+}
+
 /// What each place of the project menu's layout shows for one project right now.
 struct ProjectPlaces<'i, 'a> {
     input: &'i ProjectMenuInput<'a>,
@@ -333,6 +353,25 @@ impl ProjectPlaces<'_, '_> {
             // User: a project's menu does not have both a sessions group row and Add to Group > New Group; only
             // the second stays. A session still starts a sessions group with its own Move to New
             // Group (Q1312, 2026-11-05: the project menu stays without one).
+            // In a muted Space the Space is what can be unmuted.
+            "mute" if project.muted_by_space => muted_space(input, project)
+                .map(|space| {
+                    MenuItem::row(
+                        &format!("Unmute {}", space.name),
+                        "bell",
+                        command(message::set_space_muted(&space.space_id, false)),
+                    )
+                })
+                .into_iter()
+                .collect(),
+            "mute" if !bot && !group.is_stale => vec![entry_row(
+                "mute",
+                project.muted,
+                command(message::set_project_muted(
+                    &project.project_id,
+                    !project.muted,
+                )),
+            )],
             "hide" => vec![entry_row(
                 "hide",
                 input.hidden_group,

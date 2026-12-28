@@ -390,6 +390,11 @@ impl GhostexGpuiApp {
             Some((_, workspace)) => format!("{}\n{workspace} workspace", space.name),
             None => space.name.clone(),
         };
+        let name = match (space.muted, space.muted_waiting) {
+            (false, _) => name,
+            (true, 0) => format!("{name}\nMuted"),
+            (true, waiting) => format!("{name}\nMuted, {waiting} waiting"),
+        };
         let scale = appearance.scale;
         let tooltip_span = self.native_sidebar_tooltip_span(scale);
         let display_color = crate::app::window::space_editor_modal::space_display_color(
@@ -477,7 +482,13 @@ impl GhostexGpuiApp {
             space.logo.as_deref(),
             project.as_ref(),
             color,
-            if has_status { 0.8 } else { 1.0 },
+            if space.muted && super::muted::mute_look().dim {
+                super::muted::MUTED_OPACITY
+            } else if has_status {
+                0.8
+            } else {
+                1.0
+            },
             scale,
         );
         /*
@@ -511,6 +522,15 @@ impl GhostexGpuiApp {
             .cursor_pointer()
             // A hidden Space, drawn while Show Hidden is on (gx-core `SpaceView::hidden`).
             .when(space.hidden, |row| row.opacity(0.4))
+            .when(space.muted && super::muted::mute_look().bell, |row| {
+                row.child(
+                    div()
+                        .absolute()
+                        .top(px(2.0 * scale))
+                        .right(px(2.0 * scale))
+                        .child(super::muted::crossed_bell(9.0 * scale, appearance.muted)),
+                )
+            })
             .when(self.native_sidebar.is_dragging("space", &id), |row| {
                 row.opacity(0.3)
             })
@@ -610,6 +630,13 @@ impl GhostexGpuiApp {
             items.push(json!({"label": "Accounts and connectors", "icon": "key", "command": {"type": "spaceHolds", "space": space_id}}));
         }
         items.push(json!({"label": "New Space", "icon": "plus", "command": {"type": "editSpace"}}));
+        if let Some(muted) = self.gx_store_space_muted(space_id) {
+            items.push(json!({
+                "label": if muted { "Unmute Space" } else { "Mute Space" },
+                "icon": if muted { "bell" } else { "bell-off" },
+                "command": {"type": "setSpaceMuted", "spaceId": space_id, "muted": !muted},
+            }));
+        }
         // Another workspace's Space shown here hides from this row alone: Hide Here, or Unhide
         // Here (CDXC:Workspaces 2026-11-26 in gx_store/space_hide.rs), never Hide Space.
         if let Some(hidden) = self.gx_store_space_hidden_here(space_id) {

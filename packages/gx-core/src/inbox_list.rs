@@ -38,6 +38,8 @@ pub struct InboxProject {
     pub project_id: String,
     pub name: String,
     pub muted: bool,
+    /// Muted with its Space, not by itself.
+    pub muted_by_space: bool,
     pub left_out: bool,
     /// The pings the reader has not marked read.
     pub unread: usize,
@@ -96,6 +98,8 @@ impl InboxProject {
 pub struct InboxList {
     /// Every project with something in it, or that is muted or left out, in the sidebar's order.
     pub projects: Vec<InboxProject>,
+    /// The muted Spaces with their computer: `{spaceId, name, icon, color, projectIds}`.
+    pub muted_spaces: Vec<(MachineId, Value)>,
     /// The offline computers that had something waiting when last read.
     pub offline: Vec<String>,
     /// Every computer whose rows are left out while it is offline.
@@ -163,7 +167,7 @@ impl InboxList {
     }
 
     pub fn muted(&self) -> impl Iterator<Item = &InboxProject> {
-        self.projects.iter().filter(|project| project.muted)
+        (self.projects.iter()).filter(|project| project.muted && !project.muted_by_space)
     }
 
     /// The snoozed rows of the projects shown, with their project.
@@ -250,6 +254,7 @@ pub fn joined_inbox(machines: &[MachineInbox<'_>]) -> InboxList {
                         .to_string(),
                     name: project["name"].as_str().unwrap_or_default().to_string(),
                     muted: project["muted"] == true,
+                    muted_by_space: project["mutedBySpace"] == true,
                     left_out: project["leftOut"] == true,
                     unread: project["unread"].as_u64().unwrap_or(0) as usize,
                     pings: rows(project, "pings"),
@@ -272,6 +277,14 @@ pub fn joined_inbox(machines: &[MachineInbox<'_>]) -> InboxList {
             continue;
         }
         joined.loaded = true;
+        for space in list["mutedSpaces"].as_array().into_iter().flatten() {
+            let same = |(_, other): &(MachineId, Value)| other["spaceId"] == space["spaceId"];
+            if !joined.muted_spaces.iter().any(same) {
+                joined
+                    .muted_spaces
+                    .push((computer.machine.clone(), space.clone()));
+            }
+        }
         projects.sort_by_key(|project| {
             computer
                 .order

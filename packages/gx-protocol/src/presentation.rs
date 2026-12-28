@@ -452,6 +452,13 @@ pub struct PresentationProject {
         skip_serializing_if = "is_false"
     )]
     pub work_mode: bool,
+    /// The project is muted by itself (server/src/inbox_list/mutes.rs): it shows no dots and tells
+    /// the user nothing. Present only when true; absent from an older daemon.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub muted: bool,
+    /// The project is quiet because its Space is muted.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub muted_by_space: bool,
     /// Whether Autopilot covers this project and its worktrees (server/src/autopilot/mod.rs): sent
     /// only while Autopilot is on and goes by project, for the menu's Advanced > Autopilot row.
     #[serde(default, skip_serializing_if = "Option::is_none")]

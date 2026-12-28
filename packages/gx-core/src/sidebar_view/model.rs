@@ -1259,11 +1259,15 @@ fn resolve_row(
         .loaded(machine)
         .and_then(|loaded| loaded.project(project_id))
         .is_some_and(|project| project.autopilot_supervisor_project);
+    let muted = store
+        .loaded(machine)
+        .and_then(|loaded| loaded.project(project_id))
+        .is_some_and(|project| project.muted || project.muted_by_space);
     if let Some(row) = state
         .rows
         .get(project_id)
         .and_then(|sessions| sessions.get(session_id))
-        .filter(|row| row.row.is_autopilot_supervisor == is_autopilot)
+        .filter(|row| row.row.is_autopilot_supervisor == is_autopilot && row.row.muted == muted)
     {
         return Some(row.clone());
     }
@@ -1284,6 +1288,7 @@ fn resolve_row(
         context,
     );
     row.mark_autopilot_supervisor(is_autopilot);
+    row.muted = muted;
     row.cloud_box = row.cloud_box.map(|badge| badge.with_started_box(boxes));
     state.next_row_id += 1;
     state.work.rows_built += 1;
@@ -1640,6 +1645,8 @@ pub(super) fn project_context(
         bot_runs_today: project.bot_runs_today.unwrap_or_default(),
         work_mode: project.work_mode,
         autopilot: project.autopilot,
+        muted: project.muted,
+        muted_by_space: project.muted_by_space,
         work_linear: project.work_mode && project.work_linear,
         work_linear_create: project.work_mode && project.work_linear && project.work_linear_create,
         work_pull_requests: project.work_mode && !project.work_github_off,

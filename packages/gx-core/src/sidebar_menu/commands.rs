@@ -577,6 +577,14 @@ pub(crate) mod message {
 
     /// Advanced > Autopilot: puts the project (and its worktrees) in Autopilot or takes it out
     /// (`/api/autopilot` `setProject`, server/src/server/autopilot_http.rs).
+    pub(crate) fn set_project_muted(project_id: &str, muted: bool) -> Value {
+        json!({ "type": "setProjectMuted", "projectId": project_id, "muted": muted })
+    }
+
+    pub(crate) fn set_space_muted(space_id: &str, muted: bool) -> Value {
+        json!({ "type": "setSpaceMuted", "spaceId": space_id, "muted": muted })
+    }
+
     pub(crate) fn set_project_autopilot(project_id: &str, on: bool) -> Value {
         json!({ "type": "setProjectAutopilot", "projectId": project_id, "on": on })
     }

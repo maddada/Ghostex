@@ -153,7 +153,7 @@ pub use crate::project_docs::{
     apply_space_row_reorder, can_drop_project_with_worktrees, create_collection,
     keep_spaces_across_collection_edit, move_members_to_space, move_projects_to_collection,
     move_projects_with_worktrees, order_projects_with_worktrees, owns_collection_menu_command,
-    plan_collection_menu_edit, plan_space_editor_result, plan_space_hidden,
+    plan_collection_menu_edit, plan_space_editor_result, plan_space_hidden, plan_space_muted,
     reorder_collection_projects, reorder_spaces, toggle_space_member, CollectionsDocument,
     DropPosition, ProjectOrderItem, SpaceEditorMode, SpaceEditorResult, SpaceMemberKind,
     SpacesDocument, COLLECTIONS_SYNC_DELAY_MS, COLLECTIONS_SYNC_RETRY_DELAY_MS,

@@ -364,6 +364,9 @@ fn cli_session_list_from(
         "autopilotSupervisorProject",
         // The No project project (server/src/no_project/project.rs), found by gxserver's folder.
         "isNoProject",
+        // Muted by itself or with its Space (inbox_list/mutes.rs).
+        "muted",
+        "mutedBySpace",
         // CDXC:Projects 2026-11-20 WHY: whether the project's folder is missing and why are read by
         // gxserver's folder watch (project_folder_problem.rs); the phone draws the header's mark and
         // its sheet from them.

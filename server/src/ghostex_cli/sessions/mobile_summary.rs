@@ -368,6 +368,14 @@ pub(super) fn mobile_session_list_with_preview(
                             project.get("extraFolders"),
                         );
                         insert_present(&mut project_map, "projectId", project.get("projectId"));
+                        // Muted by itself or with its Space (inbox_list/mutes.rs); an older phone
+                        // ignores both.
+                        insert_present(&mut project_map, "muted", project.get("muted"));
+                        insert_present(
+                            &mut project_map,
+                            "mutedBySpace",
+                            project.get("mutedBySpace"),
+                        );
                         // The project whose header is Main Hub's row (server/src/chief/home.rs `presents_as_home`).
                         if crate::chief::presents_as_home(project) {
                             project_map.insert("isHome".to_string(), json!(true));
@@ -828,6 +836,9 @@ fn to_mobile_sidebar_spaces(spaces_state: Option<&Value>) -> Option<Value> {
             // than it ignores the field and keeps showing the Space.
             if space.get("hidden").and_then(Value::as_bool) == Some(true) {
                 row["hidden"] = json!(true);
+            }
+            if space.get("muted").and_then(Value::as_bool) == Some(true) {
+                row["muted"] = json!(true);
             }
             // The Space's uploaded logo (CDXC:Spaces 2026-12-07 in gx-protocol side_state.rs
             // `is_space_logo`); a phone older than it ignores the field and keeps the icon. With

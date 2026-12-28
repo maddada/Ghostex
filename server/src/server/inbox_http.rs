@@ -181,6 +181,55 @@ pub(super) async fn route(
     })
 }
 
+/// Reads what is muted again and sends the rows of the projects it changed.
+pub(crate) fn publish_mutes(state: &AppState) {
+    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
+        return;
+    };
+    let repository = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+    for project_id in inbox_list::refresh_mutes(&db, &state.paths) {
+        let _ = crate::server::schedule_presentation_project_delta(
+            state,
+            &db,
+            &repository,
+            &project_id,
+            "projectUpdated",
+        );
+    }
+    inbox_list::hurry();
+}
+
+/// Mutes one Space or unmutes it, leaving everything else in the document as it is.
+fn mute_space(state: &AppState, space_id: &str, muted: bool) -> Result<(), String> {
+    let db = crate::storage::open_gxserver_database(&state.paths).map_err(|e| e.to_string())?;
+    let mut spaces = crate::sidebar_spaces::read_sidebar_spaces(&db).map_err(|e| e.message)?;
+    if !spaces["spaces"][space_id].is_object() {
+        return Err("This space is gone.".to_string());
+    }
+    spaces["spaces"][space_id]["muted"] = json!(muted);
+    let params = serde_json::Map::from_iter([("state".to_string(), spaces)]);
+    {
+        let _sequence =
+            crate::server::lock_presentation_event_sequence(state).map_err(|e| e.message)?;
+        let spaces =
+            crate::sidebar_spaces::update_sidebar_spaces(&db, &params).map_err(|e| e.message)?;
+        let revision =
+            crate::presentation::increment_presentation_revision(&db).map_err(|e| e.message)?;
+        state.event_hub.broadcast(json!({
+            "protocolVersion": crate::constants::GXSERVER_PROTOCOL_VERSION,
+            "revision": revision,
+            "serverId": state.metadata.server_id.clone(),
+            "sidebarSpaces": spaces,
+            "sidebarSpacesEnabled":
+                crate::sidebar_spaces::read_sidebar_spaces_enabled(&state.paths),
+            "type": "sidebarSpacesChanged",
+        }));
+    }
+    crate::settings_sync::nudge_settings_sync();
+    publish_mutes(state);
+    Ok(())
+}
+
 fn text(params: &Value, name: &str) -> String {
     params[name].as_str().unwrap_or_default().to_string()
 }
@@ -201,11 +250,27 @@ async fn update(
         result.map_err(|error| format!("Your choice could not be saved: {error}"))
     };
     match text(params, "op").as_str() {
-        "mute" => kept(inbox_list::set_muted(
-            &state.paths,
-            &text(params, "projectId"),
-            params["muted"] == true,
-        ))?,
+        "mute" => {
+            kept(inbox_list::set_muted(
+                &state.paths,
+                &text(params, "projectId"),
+                params["muted"] == true,
+            ))?;
+            let of = state.clone();
+            crate::server::blocking_section(move || {
+                publish_mutes(&of);
+                Ok::<_, String>(())
+            })
+            .await?;
+        }
+        "muteSpace" => {
+            let (of, space, muted) = (
+                state.clone(),
+                text(params, "spaceId"),
+                params["muted"] == true,
+            );
+            crate::server::blocking_section(move || mute_space(&of, &space, muted)).await?;
+        }
         "projects" => {
             let left_out: Vec<(String, bool)> = params["leftOut"]
                 .as_object()

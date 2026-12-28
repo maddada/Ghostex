@@ -189,6 +189,7 @@ pub(crate) fn project_presentation_project_with_mounts(
     if crate::autopilot::is_supervisor_project(project) {
         output.insert("autopilotSupervisorProject".to_string(), Value::Bool(true));
     }
+    crate::inbox_list::insert_mute(project, &mut output);
     // Settings > Autopilot covers this project and its worktrees (the sidebar's Advanced row).
     if let Some(inside) = crate::autopilot::project_presentation(project) {
         output.insert("autopilot".to_string(), Value::Bool(inside));
