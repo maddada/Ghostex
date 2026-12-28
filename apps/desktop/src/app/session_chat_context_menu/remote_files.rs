@@ -117,7 +117,7 @@ impl GhostexGpuiApp {
             );
             return;
         };
-        // CDXC:Navigation 2026-10-17 WHY: a remote file follows Settings > File opening too, but an editor app or the system app on this computer cannot reach a file on the session computer: an editor choice opens it in Files, and what only the system app could show (HEIC, JPEG XL) keeps opening in Code as it did before. Video and audio play in the browser, through the other computer's link (since 2026-12-28): Code shows neither (CDXC:SessionChat 2026-09-24 in packages/gx-chat-core/src/composer/reference_pills.rs).
+        // CDXC:Navigation 2026-10-17 WHY: a remote file follows Settings > File opening too, but an editor app or the system app on this computer cannot reach a file on the session computer: an editor choice opens it in Files, and what only the system app could show (HEIC, JPEG XL) keeps opening in Code as it did before. Video and audio a browser plays open there, through the other computer's link (since 2026-12-28): Code shows neither (CDXC:SessionChat 2026-09-24 in packages/gx-chat-core/src/composer/reference_pills.rs).
         let video_or_audio = matches!(
             crate::app::native_docs::state::DocsMediaKind::for_path(path),
             Some(
@@ -125,6 +125,19 @@ impl GhostexGpuiApp {
                     | crate::app::native_docs::state::DocsMediaKind::Audio
             )
         );
+        // A Mac's screen recording (.mov) and the like: neither a browser nor Code plays them.
+        if requested_view.is_none()
+            && video_or_audio
+            && !ghostex_gx_chat_core::composer::reference_pills::opens_in_browser(path)
+        {
+            let folder = snapshot
+                .in_memory_project_path
+                .as_ref()
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            self.offer_chat_file_download(key, path, &folder, cx);
+            return;
+        }
         // HTML, SVG and PDF open in a browser by default, through the other computer's link
         // (CDXC:SessionChat 2026-12-05 in server/src/project_docs/browser_link.rs).
         if requested_view.is_none()

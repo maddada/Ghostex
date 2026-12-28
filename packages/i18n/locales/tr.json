@@ -10220,9 +10220,13 @@
  "that computer": "o bilgisayar",
  "{done} of {total}": "{done} / {total}",
  "There isn't enough free space on this computer.": "Bu bilgisayarda yeterli boş alan yok.",
- "Only pictures, videos, audio, PDFs and text can be downloaded from outside the project.": "Proje dışından yalnızca resim, video, ses, PDF ve metin indirilebilir.",
  "The file changed while it was downloading. Try again.": "Dosya indirilirken değişti. Tekrar deneyin.",
  "Reconnect that computer, then try again.": "O bilgisayarı yeniden bağlayıp tekrar deneyin.",
  "Copy it from the network share instead.": "Bunun yerine ağ paylaşımından kopyalayın.",
- "Copy path on {computer}": "{computer} üzerindeki yolu kopyala"
+ "Copy path on {computer}": "{computer} üzerindeki yolu kopyala",
+ "This kind of file can only be downloaded from inside the project.": "Bu tür dosyalar yalnızca projenin içinden indirilebilir.",
+ "Ask the agent for the file's full path, then download that.": "Ajandan dosyanın tam yolunu isteyin, sonra onu indirin.",
+ "Ghostex can't play this kind of file": "Ghostex bu tür dosyayı oynatamıyor",
+ "Download it to play it on this computer.": "Bu bilgisayarda oynatmak için indirin.",
+ "Open it on {computer}.": "{computer} üzerinde açın."
 }

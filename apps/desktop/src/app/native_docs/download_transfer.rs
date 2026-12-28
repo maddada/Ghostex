@@ -13,10 +13,10 @@
 //! phone (`openSessionFileLink`) and the browser rows (`browserLink`) ask for, so Download reads
 //! nothing they could not. The computer's address changes when its connection comes back and its
 //! links end when its Ghostex restarts, so after a drop both are asked for again and the download
-//! goes on from the byte it had.
+//! goes on from the byte it had, once the last bytes it has are still the same there.
 
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -28,6 +28,8 @@ use serde_json::{Value, json};
 use crate::app::helpers::download_names::{safe_file_name, take_free_name};
 
 const PART_BYTES: u64 = 4 * 1024 * 1024;
+/// How much of what came before a drop is read again before the download goes on.
+const TAIL_BYTES: u64 = 64 * 1024;
 /// `RESOURCE_MAX_BYTES` in server/src/project_docs/limits.rs.
 const WHOLE_FILE_MAX_BYTES: u64 = 12 * 1024 * 1024;
 
@@ -45,9 +47,9 @@ fn disk_full() -> DownloadError {
     tr("There isn't enough free space on this computer.").into()
 }
 
-fn other_kind() -> DownloadError {
-    tr("Only pictures, videos, audio, PDFs and text can be downloaded from outside the project.")
-        .into()
+/// A path from `~` or a folder the app couldn't tell, of a kind only a whole path gets a link for.
+fn needs_whole_path() -> DownloadError {
+    tr("Ask the agent for the file's full path, then download that.").into()
 }
 
 fn changed() -> DownloadError {
@@ -70,6 +72,8 @@ pub(crate) enum DownloadError {
     Dropped,
     /// The computer has no such file.
     NotFound,
+    /// A kind of file no link serves outside the project.
+    OtherKind,
     Failed(String),
 }
 
@@ -81,6 +85,9 @@ impl DownloadError {
             Self::Cancelled => String::new(),
             Self::Dropped => tr_args("The connection to {computer} dropped. Try again.", computer),
             Self::NotFound => tr_args("This file isn't on {computer}.", computer),
+            Self::OtherKind => {
+                tr("This kind of file can only be downloaded from inside the project.").to_string()
+            }
             Self::Failed(reason) => reason.clone(),
         }
     }
@@ -135,7 +142,7 @@ impl DownloadSource<'_> {
     /// The file's size there, and its change time where Files tells it.
     fn stat(&self) -> Result<(u64, Value), DownloadError> {
         if let RemoteFile::Named(_) = self.file {
-            let link = self.link()?.ok_or_else(other_kind)?;
+            let link = self.link()?.ok_or(DownloadError::OtherKind)?;
             return Ok((size_behind(&link)?, Value::Null));
         }
         let answer = self.action(json!({ "action": "stat", "path": self.path() }))?;
@@ -158,14 +165,16 @@ impl DownloadSource<'_> {
                 let absolute = path.starts_with('/') || path.get(1..2) == Some(":");
                 let one_file = if absolute {
                     self.action(json!({ "action": "openSessionFileLink", "filePath": path }))
+                        .map_err(|error| named_file_refused(error, absolute))
                 } else {
-                    Err(other_kind())
+                    Err(DownloadError::OtherKind)
                 };
                 match one_file {
-                    // Text, pages and data have a browser link, which also finds a relative path.
-                    Err(DownloadError::Failed(_)) => self
+                    // Text, pages and data have a browser link, which also finds a relative path
+                    // and one a chat shortened.
+                    Err(DownloadError::OtherKind | DownloadError::NotFound) => self
                         .action(json!({ "action": "browserLink", "path": path }))
-                        .map_err(named_file_refused),
+                        .map_err(|error| named_file_refused(error, absolute)),
                     answer => answer,
                 }
             }
@@ -186,13 +195,23 @@ impl DownloadSource<'_> {
 }
 
 /// gxserver's reasons speak of opening the file; Download says its own.
-/// SEE-ALSO: `browser_link_target` in server/src/project_docs/browser_link.rs.
-fn named_file_refused(error: DownloadError) -> DownloadError {
+/// SEE-ALSO: `browser_link_target` in server/src/project_docs/browser_link.rs, `file_link_path` in
+/// server/src/file_links/registry.rs.
+fn named_file_refused(error: DownloadError, absolute: bool) -> DownloadError {
     match error {
-        DownloadError::Failed(reason) if reason.contains("not on the session computer") => {
+        DownloadError::Failed(reason)
+            if reason.contains("not on the session computer")
+                || reason.contains("does not exist on this computer") =>
+        {
             DownloadError::NotFound
         }
-        DownloadError::Failed(reason) if reason.contains("this kind of file") => other_kind(),
+        DownloadError::Failed(reason) if reason.to_lowercase().contains("this kind of file") => {
+            if absolute {
+                DownloadError::OtherKind
+            } else {
+                needs_whole_path()
+            }
+        }
         error => error,
     }
 }
@@ -243,7 +262,12 @@ pub(crate) fn download(
     let partial = folder.join(format!(".ghostex-{}.part", uuid::Uuid::new_v4().simple()));
     let mut target = None;
     let saved = (|| {
-        let mut file = File::create_new(&partial).map_err(not_saved)?;
+        let mut file = File::options()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&partial)
+            .map_err(not_saved)?;
         fetch(source, before.0, &mut file, progress)?;
         file.sync_all().map_err(not_saved)?;
         drop(file);
@@ -308,12 +332,25 @@ fn fetch(
     let mut done = 0u64;
     // Whether a link asked for since the last byte was refused already.
     let mut refused = false;
+    // Whether the bytes here have to be compared with the file there before more are added.
+    let mut unsure = false;
     while let Some(url) = &link {
         if done == size {
             return Ok(());
         }
         let before = done;
-        let part = fetch_part(&agent, url, size, &mut done, file, progress);
+        let same = if unsure {
+            check_tail(&agent, url, size, done, file)
+        } else {
+            Ok(PartEnd::Whole)
+        };
+        let part = match same {
+            Ok(PartEnd::Whole) => {
+                unsure = false;
+                fetch_part(&agent, url, size, &mut done, file, progress)
+            }
+            other => other,
+        };
         if done > before {
             last_byte = Instant::now();
             refused = false;
@@ -321,16 +358,18 @@ fn fetch(
         }
         match part {
             Ok(PartEnd::Whole) => continue,
+            // Its Ghostex may have restarted since it gave the link.
+            Ok(PartEnd::NoFile) if !refused => refused = true,
             Ok(PartEnd::NoFile) if done == 0 => {
                 too_big = TOO_BIG_HIDDEN;
                 break;
             }
-            Ok(PartEnd::NoFile) if refused => return Err(DownloadError::NotFound),
-            Ok(PartEnd::NoFile) => refused = true,
+            Ok(PartEnd::NoFile) => return Err(DownloadError::NotFound),
             Err(DownloadError::Dropped) => wait_for_computer(progress, last_byte)?,
             Err(error) => return Err(error),
         }
         // That link is no good any more: ask for a new one and go on from here.
+        unsure = done > 0;
         link = when_connected(progress, last_byte, || source.link())?;
     }
     if done > 0 || matches!(source.file, RemoteFile::Named(_)) {
@@ -385,6 +424,7 @@ fn size_behind(url: &str) -> Result<u64, DownloadError> {
         // An empty file has no first byte to give.
         200 => Ok(0),
         404 => Err(DownloadError::NotFound),
+        502..=504 => Err(DownloadError::Dropped),
         status => Err(format!("That computer answered {status}. Try again.").into()),
     }
 }
@@ -394,6 +434,73 @@ enum PartEnd {
     Whole,
     /// The link serves no file: it ended with a restart, or the file is gone.
     NoFile,
+}
+
+/// Asks for the bytes `from` to `end` of `url`; `None` when the link serves no file.
+fn ask_part(
+    agent: &ureq::Agent,
+    url: &str,
+    from: u64,
+    end: u64,
+    size: u64,
+) -> Result<Option<ureq::http::Response<ureq::Body>>, DownloadError> {
+    let expected = format!("bytes {from}-{end}/{size}");
+    let answer = agent
+        .get(url)
+        .header("Range", &format!("bytes={from}-{end}"))
+        .call()
+        .map_err(|_| DownloadError::Dropped)?;
+    match answer.status().as_u16() {
+        206 => {
+            let given = answer
+                .headers()
+                .get("content-range")
+                .and_then(|range| range.to_str().ok());
+            if given == Some(expected.as_str()) {
+                Ok(Some(answer))
+            } else {
+                Err(changed())
+            }
+        }
+        404 => Ok(None),
+        200 | 416 => Err(changed()),
+        // The tunnel's own answer while the computer behind it is away.
+        502..=504 => Err(DownloadError::Dropped),
+        status => Err(format!("That computer answered {status}. Try again.").into()),
+    }
+}
+
+/// Compares the last of the `done` bytes in `file` with the file there: one replaced by another of
+/// the same size during a drop must not be joined with the old one's start.
+fn check_tail(
+    agent: &ureq::Agent,
+    url: &str,
+    size: u64,
+    done: u64,
+    file: &mut File,
+) -> Result<PartEnd, DownloadError> {
+    let length = done.min(TAIL_BYTES);
+    let Some(mut answer) = ask_part(agent, url, done - length, done - 1, size)? else {
+        return Ok(PartEnd::NoFile);
+    };
+    let mut there = Vec::new();
+    answer
+        .body_mut()
+        .as_reader()
+        .take(length)
+        .read_to_end(&mut there)
+        .map_err(|_| DownloadError::Dropped)?;
+    if there.len() as u64 != length {
+        return Err(DownloadError::Dropped);
+    }
+    let mut here = vec![0u8; there.len()];
+    file.seek(SeekFrom::Start(done - length))
+        .and_then(|_| file.read_exact(&mut here))
+        .map_err(not_saved)?;
+    if here != there {
+        return Err(changed());
+    }
+    Ok(PartEnd::Whole)
 }
 
 /// Reads the next part of `url` after the `done` bytes already in `file`.
@@ -406,28 +513,9 @@ fn fetch_part(
     progress: &DownloadProgress,
 ) -> Result<PartEnd, DownloadError> {
     let end = (*done + PART_BYTES).min(size) - 1;
-    let expected = format!("bytes {done}-{end}/{size}");
-    let mut answer = agent
-        .get(url)
-        .header("Range", &format!("bytes={done}-{end}"))
-        .call()
-        .map_err(|_| DownloadError::Dropped)?;
-    match answer.status().as_u16() {
-        206 => {
-            let given = answer
-                .headers()
-                .get("content-range")
-                .and_then(|range| range.to_str().ok());
-            if given != Some(expected.as_str()) {
-                return Err(changed());
-            }
-        }
-        404 => return Ok(PartEnd::NoFile),
-        200 | 416 => return Err(changed()),
-        // The tunnel's own answer while the computer behind it is away.
-        502..=504 => return Err(DownloadError::Dropped),
-        status => return Err(format!("That computer answered {status}. Try again.").into()),
-    }
+    let Some(mut answer) = ask_part(agent, url, *done, end, size)? else {
+        return Ok(PartEnd::NoFile);
+    };
     let mut buffer = vec![0u8; 128 * 1024];
     let mut body = answer.body_mut().as_reader();
     while *done <= end {
@@ -452,13 +540,14 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::Mutex;
 
-    /// A computer whose link `/1` cuts off within the second part and then ends, as a Ghostex that
-    /// restarts does; `/2` is the link it gives after that.
-    fn computer(content: Vec<u8>, cut_at: usize) -> String {
+    /// A computer whose link `/1` cuts off at `cut_at` and then ends, as a Ghostex that restarts
+    /// does (`None`: it has ended before the first byte); the links after it serve `later`.
+    fn computer(content: Vec<u8>, later: Vec<u8>, cut_at: Option<usize>) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         std::thread::spawn(move || {
-            let mut ended = false;
+            let mut ended = cut_at.is_none();
+            let cut_at = cut_at.unwrap_or_default();
             for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
                 let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
@@ -480,6 +569,7 @@ mod tests {
                     );
                     continue;
                 }
+                let content = if old { &content } else { &later };
                 let part = &content[range.0..=range.1.min(content.len() - 1)];
                 let _ = write!(
                     stream,
@@ -504,7 +594,11 @@ mod tests {
         let content: Vec<u8> = (0..PART_BYTES as usize + 900_000)
             .map(|at| (at.wrapping_mul(2_654_435_761) >> 7) as u8)
             .collect();
-        let origin = computer(content.clone(), PART_BYTES as usize + 300_000);
+        let origin = computer(
+            content.clone(),
+            content.clone(),
+            Some(PART_BYTES as usize + 300_000),
+        );
         let folder = std::env::temp_dir().join(format!("gx-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&folder).unwrap();
         std::fs::write(folder.join("Résumé film.mp4"), b"mine").unwrap();
@@ -535,5 +629,45 @@ mod tests {
         assert!(download(&source, &folder, &DownloadProgress::default()).is_err());
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
         let _ = std::fs::remove_dir_all(&folder);
+    }
+    /// Every link of `origin` in turn, to a project file of `size` bytes, saved in a new folder.
+    fn bring(origin: String, size: usize) -> (Result<Vec<u8>, String>, usize) {
+        let folder = std::env::temp_dir().join(format!("gx-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&folder).unwrap();
+        let links = Mutex::new(0);
+        let ask = |params: Value| -> Result<Value, String> {
+            if params["action"] == "stat" {
+                return Ok(json!({ "file": { "size": size, "modifiedAt": 1 } }));
+            }
+            let mut links = links.lock().unwrap();
+            *links += 1;
+            Ok(json!({ "linkPath": format!("/{links}") }))
+        };
+        let source = DownloadSource {
+            ask: &ask,
+            origin: &|| Some(origin.clone()),
+            file: RemoteFile::Project("film.mp4"),
+        };
+        let saved = download(&source, &folder, &DownloadProgress::default())
+            .map(|path| std::fs::read(path).unwrap())
+            .map_err(|error| error.reason("it"));
+        let left = std::fs::read_dir(&folder).unwrap().count();
+        let _ = std::fs::remove_dir_all(&folder);
+        (saved, left)
+    }
+
+    /// A file replaced during a drop by one of the same size is never joined with the old start.
+    #[test]
+    fn a_file_replaced_during_a_drop_is_not_mixed_with_the_old_one() {
+        let origin = computer(vec![1; 900_000], vec![2; 900_000], Some(300_000));
+        let (saved, left) = bring(origin, 900_000);
+        assert_eq!(saved, Err(changed().reason("it")));
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn a_restart_before_the_first_byte_asks_for_a_new_link() {
+        let origin = computer(vec![3; 900_000], vec![3; 900_000], None);
+        assert_eq!(bring(origin, 900_000), (Ok(vec![3; 900_000]), 1));
     }
 }

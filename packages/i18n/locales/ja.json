@@ -10223,9 +10223,13 @@
  "that computer": "そのコンピュータ",
  "{done} of {total}": "{done} / {total}",
  "There isn't enough free space on this computer.": "このコンピュータの空き容量が足りません。",
- "Only pictures, videos, audio, PDFs and text can be downloaded from outside the project.": "プロジェクトの外からダウンロードできるのは、画像、動画、音声、PDF、テキストだけです。",
  "The file changed while it was downloading. Try again.": "ダウンロード中にファイルが変更されました。もう一度お試しください。",
  "Reconnect that computer, then try again.": "そのコンピュータに再接続してから、もう一度お試しください。",
  "Copy it from the network share instead.": "代わりにネットワーク共有からコピーしてください。",
- "Copy path on {computer}": "{computer} のパスをコピー"
+ "Copy path on {computer}": "{computer} のパスをコピー",
+ "This kind of file can only be downloaded from inside the project.": "この種類のファイルはプロジェクト内からのみダウンロードできます。",
+ "Ask the agent for the file's full path, then download that.": "エージェントにファイルのフルパスを聞いて、そこからダウンロードしてください。",
+ "Ghostex can't play this kind of file": "Ghostex はこの種類のファイルを再生できません",
+ "Download it to play it on this computer.": "ダウンロードすると、このコンピューターで再生できます。",
+ "Open it on {computer}.": "{computer} で開いてください。"
 }
