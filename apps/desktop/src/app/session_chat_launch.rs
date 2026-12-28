@@ -30,6 +30,7 @@ impl GhostexGpuiApp {
         );
         cx.spawn(async move |this, cx| {
             let request_id = message.request_id;
+            let opens_with_text = message.first_input_draft.is_some();
             let created = background.spawn(async move {
                 gpui_create_local_project_workspace_agent_record(
                     &message.project_id,
@@ -45,10 +46,11 @@ impl GhostexGpuiApp {
                     attach_key = Some(key.clone());
                     // CDXC:AgentLauncher 2026-10-04 WHY:
                     // The agent CLI's own startup is the longest wait before a new chat's composer can show its model and status line, so the provider start (inside the attach plan) runs beside the read that mounts the chat instead of after it.
-                    let plan_key = key.clone();
-                    let plan = background.spawn(async move {
+                    let start_agent = |plan_key: GpuiLocalWorkspaceSessionKey| background.spawn(async move {
                         gpui_prepare_local_workspace_attach_terminal_plan(&plan_key, GpuiLocalWorkspaceAttachIntent::Attach).map(|plan| (plan_key, plan)).map_err(GpuiGxserverRpcError::from)
                     });
+                    // CDXC:Drafts 2026-12-28 WHY: gxserver types a text that no chat has claimed into the agent's terminal. A chat that stays behind for a user who went elsewhere was then empty when they opened it, so its agent waits for that.
+                    let plan = (!opens_with_text).then(|| start_agent(key.clone()));
                     let preview_key = key.clone();
                     let metadata = background.spawn(async move {
                         gpui_gxserver_rpc_result("/api/attachSessionMetadata", &serde_json::json!({
@@ -70,7 +72,11 @@ impl GhostexGpuiApp {
                             this.show_pending_agents_chat_launch(workspace_key, &metadata, this.agents_workspace.focused_pane, true, cx);
                         }
                     });
-                    plan.await
+                    match plan {
+                        Some(plan) => plan.await.map(Some),
+                        None if opens => start_agent(key).await.map(Some),
+                        None => Ok(None),
+                    }
                 }
                 Err(error) => Err(error),
             };
@@ -79,8 +85,9 @@ impl GhostexGpuiApp {
                     this.local_workspace_attach_pending.remove(key);
                 }
                 let outcome = match result {
-                    Ok(_) if !opens => Ok(()),
-                    Ok((key, plan)) => {
+                    Ok(None) => Ok(()),
+                    Ok(Some(_)) if !opens => Ok(()),
+                    Ok(Some((key, plan))) => {
                         if this.local_workspace_latest_focus_key.as_ref() != Some(&key) {
                             return;
                         }
