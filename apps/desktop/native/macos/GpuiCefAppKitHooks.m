@@ -847,6 +847,11 @@ static void GhostexGpuiDetachSystemWindowsMenu(void) {
   }
 }
 
+// Every title GPUI sets on a window ends in `changeWindowsItem:`, which finds the menu named
+// "Window" again and refills it, so the detached menu stays detached only without these two.
+static void GhostexGpuiIgnoreWindowsItem(id self, SEL command, NSWindow *window,
+                                         NSString *title, BOOL filename) {}
+
 void GhostexGpuiCEFInstallApplicationHooks(void) {
   GhostexGpuiCEFInstallStandardEditMenu();
   GhostexGpuiDetachSystemWindowsMenu();
@@ -874,6 +879,16 @@ void GhostexGpuiCEFInstallApplicationHooks(void) {
    GPUIApplication for direct conformance checks while leaving the early
    swizzled sendEvent implementation in place.
    */
+  for (NSString *name in @[
+         @"changeWindowsItem:title:filename:", @"addWindowsItem:title:filename:"
+       ]) {
+    SEL selector = NSSelectorFromString(name);
+    Method method = class_getInstanceMethod(appClass, selector);
+    if (method != NULL) {
+      class_replaceMethod(appClass, selector, (IMP)GhostexGpuiIgnoreWindowsItem,
+                          method_getTypeEncoding(method));
+    }
+  }
   class_addProtocol(appClass, @protocol(CrAppProtocol));
   class_addProtocol(appClass, @protocol(CrAppControlProtocol));
   class_addProtocol(appClass, @protocol(CefAppProtocol));
