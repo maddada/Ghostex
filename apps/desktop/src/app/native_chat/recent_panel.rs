@@ -6,7 +6,9 @@
 
 use super::chat_text_look::{PROSE_LINE_HEIGHT, PROSE_SIZE};
 use super::dock_ask_modal::title_markdown;
-use super::floating_card::{CARD_PAD_X, CardFrame, CardHeights};
+use super::floating_card::{
+    CARD_PAD_X, CARD_TITLE_LINE, CARD_TITLE_SIZE, CARD_TITLE_WEIGHT, CardFrame, CardHeights,
+};
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::prelude::FluentBuilder as _;
@@ -256,7 +258,6 @@ impl NativeChatView {
         let (done_icon, done_color) = super::work_cards::status_look("finished", p);
         let mark = Self::panel_mark(done_icon, done_color, "", p);
         let band = self.panel_band(Some(mark), count, None, p, cx);
-        let title_line = PROSE_LINE_HEIGHT + 3.0;
         let head = div()
             .flex()
             .flex_col()
@@ -268,9 +269,9 @@ impl NativeChatView {
                 div()
                     .id("recent-history-title")
                     .role(gpui::Role::Heading)
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_size(px((PROSE_SIZE + 2.0) * s))
-                    .line_height(px(title_line * s))
+                    .font_weight(CARD_TITLE_WEIGHT)
+                    .text_size(px(CARD_TITLE_SIZE * s))
+                    .line_height(px(CARD_TITLE_LINE * s))
                     .text_color(p.strengthened(p.prose))
                     .child("Answered in the last 24 hours"),
             )
@@ -482,7 +483,6 @@ impl NativeChatView {
                 .into_any_element()
         });
         let band = self.panel_band(Some(mark), status, controls, p, cx);
-        let title_line = PROSE_LINE_HEIGHT + 3.0;
         let body = p.strengthened(p.prose);
         let head = div()
             .flex()
@@ -505,9 +505,9 @@ impl NativeChatView {
                         p,
                         super::rich_markdown::TextLook {
                             color: body,
-                            semibold: false,
-                            size: PROSE_SIZE + 2.0,
-                            line_height: title_line,
+                            semibold: true,
+                            size: CARD_TITLE_SIZE,
+                            line_height: CARD_TITLE_LINE,
                             arrow: true,
                             quiet_links: true,
                         },
@@ -665,16 +665,9 @@ impl NativeChatView {
                     .flex()
                     .items_center()
                     .gap(px(6.0 * s))
-                    .px(px(12.0 * s))
-                    .py(px(5.0 * s))
-                    .rounded(px(7.0 * s))
-                    .border_1()
-                    .border_color(p.foreground.opacity(0.1))
-                    .bg(p.foreground.opacity(0.05))
-                    .text_size(px(13.0 * s))
                     .text_color(p.foreground)
                     .chat_cursor_pointer()
-                    .hover(|style| style.bg(p.foreground.opacity(0.09)))
+                    .map(|button| super::floating_card::card_button_look(button, true, p))
                     .child(
                         svg()
                             .path("titlebar/message-share.svg")

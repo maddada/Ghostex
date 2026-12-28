@@ -10,8 +10,9 @@ use super::item::{answer_key, answer_words, run_title, small};
 use super::parts::key_of;
 use super::*;
 use crate::app::native_chat::floating_card::{
-    CARD_MARGIN, CARD_MAX_SHARE, CARD_PAD_X, CARD_RADIUS, CARD_WIDTH, CardFrame, card_band,
-    card_button, card_divider, card_icon_button, foot_wraps,
+    CARD_BUTTON_ROOM, CARD_CONTROL_RADIUS, CARD_MARGIN, CARD_MAX_SHARE, CARD_PAD_X, CARD_RADIUS,
+    CARD_TITLE_LINE, CARD_TITLE_SIZE, CARD_TITLE_WEIGHT, CARD_WIDTH, CardFrame, card_band,
+    card_button, card_divider, card_icon_button, card_rim, card_well, foot_wraps,
 };
 use crate::app::native_chat::{answers_explained, short_label};
 use crate::app::native_inbox::menus::{MenuPlace, item_menu};
@@ -72,7 +73,13 @@ impl InboxPage {
         }
         let entry = step.entry;
         let row = &entry.row;
-        let colors = deck_colors(p).on_window_glass(p.glass);
+        let colors = deck_colors(p).on_window_glass(p.glass).on_floating_card();
+        // The card's text boxes: no line until they have the keyboard.
+        let boxes = &ModalPalette {
+            raised: card_well(p.light).into(),
+            hairline: gpui::transparent_black().into(),
+            ..*p
+        };
         let page = self
             .page_bounds
             .get()
@@ -80,7 +87,7 @@ impl InboxPage {
         let margin = px(CARD_MARGIN);
         let width = at(CARD_WIDTH).min(page.width - margin * 2.0).max(px(0.0));
 
-        let writes = self.run_reply_row(p, window, cx);
+        let writes = self.run_reply_row(boxes, CARD_CONTROL_RADIUS, window, cx);
         let mut body = Vec::new();
         let from = text(row, "from");
         if !from.is_empty() {
@@ -93,7 +100,7 @@ impl InboxPage {
         if let Some(writes) = writes {
             // The box has the foot's room while it is open.
             if row["secret"].is_object() {
-                body.extend(self.run_secret_field(row, p, window, cx));
+                body.extend(self.run_secret_field(row, boxes, CARD_CONTROL_RADIUS, window, cx));
             }
             buttons.push(writes.into_any_element());
             wraps = true;
@@ -102,10 +109,10 @@ impl InboxPage {
         } else {
             let mut widths = Vec::new();
             if row["secret"].is_object() {
-                body.extend(self.run_secret_field(row, p, window, cx));
+                body.extend(self.run_secret_field(row, boxes, CARD_CONTROL_RADIUS, window, cx));
                 buttons.extend(self.run_secret_buttons(&colors, cx));
                 // Decline and Save privately.
-                widths.extend([76.0, 140.0]);
+                widths.extend([82.0, 146.0]);
             } else {
                 body.extend(self.card_ticks(run, entry, p, cx));
                 if row["choices"].as_array().is_none_or(Vec::is_empty) && row["multiple"] != true {
@@ -152,9 +159,9 @@ impl InboxPage {
             .flex_shrink_0()
             .px(at(CARD_PAD_X))
             .pb(at(6.0))
-            .text_size(at(16.0))
-            .line_height(at(24.0))
-            .font_weight(FontWeight::MEDIUM)
+            .text_size(at(CARD_TITLE_SIZE))
+            .line_height(at(CARD_TITLE_LINE))
+            .font_weight(CARD_TITLE_WEIGHT)
             .text_color(colors.strengthened(colors.prose))
             .child(masked_string(run_title(row)));
         let mut frame = CardFrame::new(
@@ -163,7 +170,8 @@ impl InboxPage {
             self.card_top(run, &step, &colors, cx),
             head,
         )
-        .foot(lead, buttons, wraps);
+        .foot(lead, buttons, wraps)
+        .foot_is_box(self.run_view.reply.is_some());
         if !body.is_empty() {
             frame = frame.body(v_flex().w_full().min_w_0().gap(at(10.0)).children(body));
         }
@@ -190,8 +198,6 @@ impl InboxPage {
             .overflow_hidden()
             .bg(glass.fill)
             .children(glass.backdrop)
-            .border_1()
-            .border_color(hsla(p.menu_border))
             .shadow_lg()
             .occlude()
             .capture_any_mouse_down(cx.listener(|this, _, _, _| {
@@ -199,7 +205,8 @@ impl InboxPage {
             }))
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(crate::app::element::page_cover())
-            .child(frame.draw(None, &colors));
+            .child(frame.draw(None, &colors))
+            .child(card_rim(glass.radius, p.light));
         // Nothing dims the list and nothing covers it: its rows can be pressed beside the card.
         gpui::deferred(
             div()
@@ -344,7 +351,7 @@ impl InboxPage {
                 14.0 * p.scale,
                 cx,
             );
-            widths.push(words / p.scale + 24.0 + more);
+            widths.push(words / p.scale + CARD_BUTTON_ROOM + more);
             buttons.push(button);
         };
         let several = (row["choices"].as_array()).is_some_and(|list| !list.is_empty());

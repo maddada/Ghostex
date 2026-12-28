@@ -381,8 +381,24 @@ pub(crate) fn card_window_background() -> gpui::WindowBackgroundAppearance {
     }
 }
 
-/// A card's background: `color` is the menus' solid colour, `radius` the card's own corners (none
-/// for a card in a window of its own).
+/// The corners a card in a window of its own ends up with: `drawn` where the card rounds itself, the
+/// system's where that rounds the window.
+#[allow(dead_code)] // The browser page has no such windows.
+pub(crate) fn own_window_corners(drawn: Pixels) -> Pixels {
+    /// Windows' own, whatever a window asks for.
+    const WINDOWS_CORNERS: f32 = 8.0;
+    if cfg!(target_os = "macos") {
+        px(SYSTEM_CARD_RADIUS)
+    } else if cfg!(target_os = "windows") && super::window_glass_active() {
+        px(WINDOWS_CORNERS)
+    } else {
+        drawn
+    }
+}
+
+/// A card's background: `color` is the menus' solid colour, `radius` the card's own corners. Of a
+/// card in a window of its own only Linux takes them (none: `SYSTEM_CARD_RADIUS`), since the other
+/// systems round the window themselves.
 ///
 /// Without a picture (it could not be taken, a browser page, a dialog inside the window on macOS)
 /// the theme's frosted artwork stands in, or the solid colour without an artwork.
@@ -402,17 +418,17 @@ pub(crate) fn card_glass(
     if cfg!(all(target_os = "macos", not(ghostex_web))) && place == CardPlace::OwnWindow {
         return CardGlass {
             fill: tint,
-            radius,
+            radius: px(0.0),
             backdrop: None,
         };
     }
     let rounds = cfg!(target_os = "linux")
         && place == CardPlace::OwnWindow
         && frozen.is_some_and(|frozen| frozen.0.round);
-    let radius = if rounds {
-        px(SYSTEM_CARD_RADIUS)
-    } else {
-        radius
+    let radius = match place {
+        CardPlace::OwnWindow if !rounds => px(0.0),
+        CardPlace::OwnWindow if radius == px(0.0) => px(SYSTEM_CARD_RADIUS),
+        _ => radius,
     };
     let frozen = frozen
         .map(|frozen| &frozen.0)

@@ -317,6 +317,7 @@ impl InboxPage {
     pub(super) fn run_reply_row(
         &self,
         p: &ModalPalette,
+        corners: f32,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Div> {
@@ -326,6 +327,7 @@ impl InboxPage {
             border: p.hairline,
             focus_border: p.muted,
             text_size: ROW_TEXT * chat_scale(),
+            radius: corners * chat_scale(),
         };
         let least = 44.0 * chat_scale();
         let field = modal_text_area_skinned(p, &reply.input, skin, least, false, None, window, cx);
@@ -366,7 +368,9 @@ impl InboxPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let gap = self.run_bar_gap();
-        if let Some(writes) = self.run_reply_row(p, window, cx) {
+        if let Some(writes) =
+            self.run_reply_row(p, crate::app::window::MODAL_RADIUS_CONTROL, window, cx)
+        {
             return run_bar(gap).child(writes).into_any_element();
         }
         let row = step.entry.row.clone();

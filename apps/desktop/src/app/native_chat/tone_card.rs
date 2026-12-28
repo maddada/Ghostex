@@ -572,16 +572,22 @@ pub(super) fn draw_square_icon_button(
     let s = p.scale;
     let v = &VISUAL.shell;
     let name = label.to_owned();
+    let (size, radius) = if p.on_card {
+        use super::floating_card::{CARD_BUTTON_HEIGHT, CARD_CONTROL_RADIUS};
+        (CARD_BUTTON_HEIGHT, CARD_CONTROL_RADIUS)
+    } else {
+        (v.button_height, v.button_radius)
+    };
     div()
         .id(id)
         .role(gpui::Role::Button)
         .aria_label(label.to_owned())
-        .size(px(v.button_height * s))
+        .size(px(size * s))
         .flex_shrink_0()
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(v.button_radius * s))
+        .rounded(px(radius * s))
         .border_1()
         .chat_filled(p.neutral_button_fills(), !disabled)
         .text_color(p.foreground)
@@ -635,12 +641,18 @@ pub(super) fn draw_tone_button(
         .flex()
         .items_center()
         .gap(px(6.0 * s))
-        .rounded(px(v.button_radius * s))
-        .border_1()
-        .chat_filled(fills, !disabled)
-        .text_size(px(v.button_text_size * s))
-        .font_weight(FontWeight::MEDIUM)
         .text_color(text)
+        .map(|button| {
+            if p.on_card && kind != ToneButton::Primary {
+                return super::floating_card::card_button_look(button, !disabled, p);
+            }
+            button
+                .rounded(px(v.button_radius * s))
+                .border_1()
+                .chat_filled(fills, !disabled)
+                .text_size(px(v.button_text_size * s))
+                .font_weight(FontWeight::MEDIUM)
+        })
         .when(disabled, |button| button.opacity(0.5))
         .when(!disabled, |button| button.chat_cursor_pointer())
         .when_some(icon, |button, icon| {
