@@ -614,8 +614,7 @@ impl NativeChatView {
             .into_any_element()
     }
 
-    /// Who sent a finished item, a suggestion or a review, and the room it takes of `room`: by name
-    /// while the title keeps half of it, else the logo alone.
+    /// Who sent a finished item, a suggestion or a review, and the room it takes of `room`.
     fn status_row_sender(
         &self,
         key: &str,
@@ -627,9 +626,12 @@ impl NativeChatView {
         if !super::item_sender::has_sender(row) {
             return (0.0, None);
         }
-        let width = |named| super::item_sender::sender_width(row, named, p, cx) + DOCK_GAP;
-        let named = width(true) <= room / 2.0;
-        (width(named), self.row_sender(key, row, named, p, cx))
+        // The title keeps half.
+        let name = super::item_sender::sender_name_width(row, room / 2.0 - DOCK_GAP, p, cx);
+        (
+            super::item_sender::sender_width(name) + DOCK_GAP,
+            self.row_sender(key, row, name, p, cx),
+        )
     }
 
     /// Opens a Review row the way its button or a press on it does, and tells the core it was

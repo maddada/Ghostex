@@ -194,7 +194,7 @@ impl GhostexGpuiApp {
         &mut self,
         remote: Option<crate::app::helpers::GpuiRemoteProjectReference>,
         (project_id, session_id): (String, String),
-        at: Option<i64>,
+        open: serde_json::Value,
         beside: bool,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -206,17 +206,7 @@ impl GhostexGpuiApp {
             project_id,
             session_id,
         };
-        let row_id = session.to_sidebar_session_id();
-        self.show_moment_once_open(session, at, None, cx);
-        self.note_row_click(&row_id, beside);
-        if !self.focus_session_to_read(&row_id, cx) {
-            self.gx_store_create_toast(
-                "info",
-                "That chat is closed",
-                Some("Bring it back from Previous Sessions to read it."),
-                cx,
-            );
-        }
+        self.open_inbox_sender(session, open, None, beside, cx);
     }
 
     /// The chat that sent an item of the Inbox of every project, where it was sent, without waking

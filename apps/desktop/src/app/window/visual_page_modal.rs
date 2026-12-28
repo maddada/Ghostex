@@ -164,7 +164,7 @@ pub(crate) enum VisualPageModalCommand {
     OpenSender {
         project_id: String,
         session_id: String,
-        at: Option<i64>,
+        open: serde_json::Value,
         beside: bool,
     },
     /// Saves the page's exported file, built by this computer's gxserver from the page at `url`

@@ -55,6 +55,20 @@ pub(super) fn from(state: &ChatState, row: &Value, named: &str, item: Item) -> S
     } else {
         named.to_string()
     };
+    from_thread(row, &thread, item)
+}
+
+/// `from` for a card, which names a sender of its own on the next line (`inbox_sender`): only what
+/// the item is.
+pub(super) fn on_card(state: &ChatState, row: &Value, named: &str, item: Item) -> String {
+    if row["sender"]["own"] == false {
+        from_thread(row, "", item)
+    } else {
+        from(state, row, named, item)
+    }
+}
+
+fn from_thread(row: &Value, thread: &str, item: Item) -> String {
     let (kind, by) = if item == Item::Finished {
         ("Finished", "by")
     } else if item == Item::Suggestion {

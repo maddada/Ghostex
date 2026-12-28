@@ -19134,6 +19134,13 @@
       "noTerminalBinding": true
     },
     {
+      "id": "inboxOpenChat",
+      "title": "Inbox: Open the Chat",
+      "description": "While the Session Inbox has keyboard focus, open the chat that sent the highlighted item, where it was sent.",
+      "defaultKey": "c",
+      "noTerminalBinding": true
+    },
+    {
       "id": "inboxMarkRead",
       "title": "Inbox: Mark Seen",
       "description": "While the Session Inbox has keyboard focus, mark the highlighted item seen.",

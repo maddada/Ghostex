@@ -529,7 +529,7 @@ impl NativeChatView {
                 let dismiss = card["dismiss"].is_object().then(|| {
                     self.dismiss_card_button(&text(card, "id"), card["dismiss"].clone(), p, cx)
                 });
-                self.secret_request_card(card, true, dismiss.into_iter().collect(), p, cx)
+                self.secret_request_card(card, None, true, dismiss.into_iter().collect(), p, cx)
             })
             .collect();
         (!cards.is_empty()).then(|| {
@@ -558,7 +558,20 @@ impl NativeChatView {
             .iter()
             .find(|card| card["id"] == id.as_str())?;
         let reply = floating.is_some();
-        self.secret_request_card(card, reply, floating.unwrap_or_default(), p, cx)
+        // Who asked, on a line that opens its chat, and so not in the small line under the title.
+        let sender = super::item_sender::has_sender(row).then(|| self.sender_line(row, p, cx));
+        let mut card = card.clone();
+        if sender.is_some() {
+            card["title"] = "Secret requested".into();
+        }
+        self.secret_request_card(
+            &card,
+            sender.flatten(),
+            reply,
+            floating.unwrap_or_default(),
+            p,
+            cx,
+        )
     }
 
     /// Whether `words` hold what is typed in a card's private field.
@@ -578,6 +591,7 @@ impl NativeChatView {
     fn secret_request_card(
         &self,
         card: &Value,
+        sender: Option<AnyElement>,
         reply: bool,
         header_end: Vec<AnyElement>,
         p: &ChatAppearance,
@@ -652,7 +666,8 @@ impl NativeChatView {
         let attachment = card["attachment"] == true;
         let has_text = !input.read(cx).value().trim().is_empty();
         let error = text(card, "error");
-        let mut body = vec![
+        let mut body: Vec<AnyElement> = sender.into_iter().collect();
+        body.extend([
             // CDXC:Secrets 2026-11-25 WHY:
             // #752: the reason was plain text, so it could not be selected or copied and a web address in it could not be clicked. It is drawn by the chat's own message text view (`text_view_look`), which selects, copies and opens links the way a message does; the masked field below is unchanged.
             div()
@@ -695,7 +710,7 @@ impl NativeChatView {
                         .text_size(px(14.0 * s)),
                 )
                 .into_any_element(),
-        ];
+        ]);
         if attachment && let Some(name) = &self.secret_request_inputs.name {
             body.insert(
                 1,

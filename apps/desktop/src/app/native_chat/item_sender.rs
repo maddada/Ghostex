@@ -12,8 +12,9 @@ use super::work_cards::dock_text_width;
 
 /// The words of the jump, wherever it is offered.
 const OPEN_CHAT: &str = "Open the chat";
-/// A longer name is cut on a row.
+/// A longer name is cut on a row, and below the least the logo stands alone.
 const NAME_MAX: f32 = 170.0;
+const NAME_LEAST: f32 = 80.0;
 const ICON: f32 = 13.0;
 const GAP: f32 = 5.0;
 const PAD: f32 = 7.0;
@@ -46,14 +47,22 @@ pub(super) fn has_sender(row: &Value) -> bool {
     row["openThread"].is_object() && row["sender"]["own"] == false
 }
 
-/// The room the sender takes among a row's buttons: its logo and name, or its logo alone.
-pub(super) fn sender_width(row: &Value, named: bool, p: &ChatAppearance, cx: &gpui::App) -> f32 {
-    let name = if named {
-        GAP + dock_text_width(&text(&row["sender"], "title"), 13.0, p, cx).min(NAME_MAX)
-    } else {
+/// How wide the sender's name may be on a row that has `room` for the sender: cut when it needs more,
+/// 0 for the logo alone.
+pub(super) fn sender_name_width(row: &Value, room: f32, p: &ChatAppearance, cx: &gpui::App) -> f32 {
+    let whole = dock_text_width(&text(&row["sender"], "title"), 13.0, p, cx).ceil() + 1.0;
+    let left = room - (ICON + 2.0 * PAD + GAP);
+    if whole.min(NAME_LEAST) > left {
         0.0
-    };
-    ICON + name + 2.0 * PAD
+    } else {
+        whole.min(NAME_MAX).min(left)
+    }
+}
+
+/// The room the sender takes among a row's buttons with a name of `name`
+/// (`sender_name_width`).
+pub(super) fn sender_width(name: f32) -> f32 {
+    ICON + 2.0 * PAD + if name > 0.0 { GAP + name } else { 0.0 }
 }
 
 impl NativeChatView {
@@ -82,13 +91,13 @@ impl NativeChatView {
         self.open_work_target(open, window, cx);
     }
 
-    /// The sender on a row: the agent's logo and the chat's name; without the room (`named`) the
+    /// The sender on a row: the agent's logo and the chat's name; without room for it (`name`, `sender_name_width`) the
     /// logo alone, with the name in its tooltip.
     pub(super) fn row_sender(
         &self,
         id: &str,
         row: &Value,
-        named: bool,
+        name_width: f32,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
@@ -126,8 +135,8 @@ impl NativeChatView {
                         .build(window, cx)
                 })
                 .child(sender_logo(&row["sender"], p))
-                .when(named, |chip| {
-                    chip.child(div().max_w(px(NAME_MAX * s)).truncate().child(name))
+                .when(name_width > 0.0, |chip| {
+                    chip.child(div().max_w(px(name_width * s)).truncate().child(name))
                 })
                 .on_click(
                     cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
@@ -298,6 +307,7 @@ impl NativeChatView {
                     cx.stop_propagation();
                     this.set_way_back(None, cx);
                     cx.emit(super::state::NativeChatEvent::Host(json!({
+                        "type": "sessionChatHostAction",
                         "action": "backToInboxItem",
                         "chat": back.chat,
                         "key": back.key,

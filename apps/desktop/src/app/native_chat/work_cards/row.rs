@@ -265,9 +265,13 @@ impl NativeChatView {
                 + dock_text_width(&text(row, "count"), PROSE_SIZE, p, cx)
                 + 2.0 * DOCK_GAP;
             let room = beside_room.max(row_width - DOCK_LEAD - age_width - title);
-            let name = super::super::item_sender::sender_width(row, true, p, cx) + 6.0;
-            let named = wrap || answers + reply_width + name <= room;
-            buttons.extend(self.row_sender(&key, row, named, p, cx));
+            let room = if wrap {
+                row_width
+            } else {
+                room - answers - reply_width - 6.0
+            };
+            let name = super::super::item_sender::sender_name_width(row, room, p, cx);
+            buttons.extend(self.row_sender(&key, row, name, p, cx));
         }
         buttons.extend(match &action {
             _ if look.buttons.is_some() => look.buttons.into_iter().collect::<Vec<_>>(),

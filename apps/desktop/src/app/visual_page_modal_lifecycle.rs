@@ -659,10 +659,16 @@ impl GhostexGpuiApp {
                 VisualPageModalCommand::OpenSender {
                     project_id,
                     session_id,
-                    at,
+                    open,
                     beside,
                 } => {
-                    self.open_page_sender(remote_project, (project_id, session_id), at, beside, cx);
+                    self.open_page_sender(
+                        remote_project,
+                        (project_id, session_id),
+                        open,
+                        beside,
+                        cx,
+                    );
                     return;
                 }
                 _ => {}
@@ -720,11 +726,11 @@ impl GhostexGpuiApp {
             VisualPageModalCommand::OpenSender {
                 project_id,
                 session_id,
-                at,
+                open,
                 beside,
             } => {
                 self.hide_visual_page_modal(cx);
-                self.open_page_sender(remote_project, (project_id, session_id), at, beside, cx);
+                self.open_page_sender(remote_project, (project_id, session_id), open, beside, cx);
                 return;
             }
             // The exported page is saved where the reader picks; the page stays open.

@@ -83,8 +83,13 @@ pub(crate) fn page_background(light: bool) -> gpui::Hsla {
     gpui::rgb(if light { PAGE_TOP_LIGHT } else { PAGE_TOP_DARK }).into()
 }
 
-/// The line at the top of a page's card: who it is from and when, then why it came.
-fn page_head(meta: String, why: Option<AnyElement>, p: &ChatAppearance) -> AnyElement {
+/// The line at the top of a page's card: what it is and when, who sent it, then why it came.
+fn page_head(
+    meta: String,
+    sender: Option<AnyElement>,
+    why: Option<AnyElement>,
+    p: &ChatAppearance,
+) -> AnyElement {
     div()
         .flex_1()
         .min_w_0()
@@ -99,6 +104,12 @@ fn page_head(meta: String, why: Option<AnyElement>, p: &ChatAppearance) -> AnyEl
                 .text_color(p.card_muted)
                 .child(meta),
         )
+        .children(sender.map(|sender| {
+            div()
+                .flex_shrink_0()
+                .max_w(gpui::relative(0.4))
+                .child(sender)
+        }))
         .child(div().flex_1().min_w_0().children(why))
         .into_any_element()
 }
@@ -924,7 +935,7 @@ impl NativeChatView {
             url,
             page_id: text(&card, "pageId"),
             title: text(&card, "title"),
-            head: page_head(status_meta(&card), why, p),
+            head: page_head(status_meta(&card), self.sender_line(&card, p, cx), why, p),
             notice,
             open: card,
         };
@@ -1017,6 +1028,7 @@ impl NativeChatView {
             title: text(&ask, "title"),
             head: page_head(
                 joined([text(&ask, "from"), text(&ask["row"], "age")]),
+                self.sender_line(&ask["row"], p, cx),
                 why,
                 p,
             ),

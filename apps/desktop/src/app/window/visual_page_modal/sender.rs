@@ -13,7 +13,9 @@ pub(crate) struct PageSender {
     session_id: String,
     title: String,
     agent: String,
-    at: Option<i64>,
+    /// What opens its chat: the worker's when a coordinator's chat got the page from one, and when it
+    /// was sent.
+    open: Value,
 }
 
 impl PageSender {
@@ -31,7 +33,12 @@ impl PageSender {
             session_id: text(&status["sessionId"]),
             title: text(&status["sender"]["title"]),
             agent: text(&status["sender"]["agent"]),
-            at: status["createdAtMs"].as_i64(),
+            open: serde_json::json!({
+                "serverId": status["sender"]["serverId"],
+                "projectId": status["sender"]["projectId"],
+                "sessionId": status["sender"]["sessionId"],
+                "at": status["createdAtMs"],
+            }),
         };
         (!sender.title.is_empty() && !sender.project_id.is_empty() && !sender.session_id.is_empty())
             .then_some(sender)
@@ -86,7 +93,7 @@ impl GpuiVisualPageModalWindow {
                         VisualPageModalCommand::OpenSender {
                             project_id: sender.project_id.clone(),
                             session_id: sender.session_id.clone(),
-                            at: sender.at,
+                            open: sender.open.clone(),
                             beside: event.modifiers().alt,
                         },
                         cx,
