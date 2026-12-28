@@ -244,15 +244,15 @@ impl NativeChatView {
 
     /// Effective rows, "N more" / "Show fewer" label, and `notShown` count of a Work Items group,
     /// using `columnRows` (already present in the snapshot) whenever a toggle is optimistically
-    /// ahead of `gx-chat-core`.
-    pub(super) fn effective_board_group_rows(
+    /// ahead of `gx-chat-core`. The rows come with the name of the list in the group they are from.
+    pub(super) fn effective_board_group_rows<'a>(
         &self,
         id: &str,
-        group: &Value,
-    ) -> (Vec<Value>, String, u64) {
+        group: &'a Value,
+    ) -> (&'a [Value], &'static str, String, u64) {
         let open = self.effective_board_group_open(id, group);
         if !open {
-            return (Vec::new(), String::new(), 0);
+            return (&[], "rows", String::new(), 0);
         }
         let core_open = group["open"] == true;
         let core_expanded = text(group, "moreLabel") == "Show fewer";
@@ -263,13 +263,14 @@ impl NativeChatView {
             .map_or(core_expanded, |ov| ov.target);
         if open == core_open && expanded == core_expanded {
             return (
-                group["rows"].as_array().cloned().unwrap_or_default(),
+                board_rows(group, "rows"),
+                "rows",
                 text(group, "moreLabel"),
                 group["notShown"].as_u64().unwrap_or(0),
             );
         }
         let limit = ghostex_gx_chat_core::extras::coordinator_board::GROUP_ROWS;
-        let all_rows = group["columnRows"].as_array().cloned().unwrap_or_default();
+        let all_rows = board_rows(group, "columnRows");
         let total = group["count"].as_u64().unwrap_or(all_rows.len() as u64) as usize;
         let not_shown = if expanded {
             total.saturating_sub(all_rows.len()) as u64
@@ -286,9 +287,9 @@ impl NativeChatView {
         let rows = if expanded {
             all_rows
         } else {
-            all_rows.into_iter().take(limit).collect()
+            &all_rows[..all_rows.len().min(limit)]
         };
-        (rows, more_label, not_shown)
+        (rows, "columnRows", more_label, not_shown)
     }
 
     /// Repaints the docked board column without notifying `NativeChatView` (and thus without
