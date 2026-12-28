@@ -17,6 +17,9 @@ pub(super) struct AskedPage {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PageAsk {
+    /// Sent from Catch up here, and it can still be taken back.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    Waits,
     OnItsWay,
     /// gxserver has the answers or the request.
     Taken,
@@ -70,9 +73,12 @@ impl GhostexGpuiApp {
                 taken: (ask == PageAsk::Taken).then_some(inbox.calls),
             });
         }
-        self.inbox_run_page_asked(page_id, ask != PageAsk::NotSent);
+        self.inbox_run_page_asked(page_id, ask);
         self.gx_store_join_inbox(cx);
-        if ask != PageAsk::OnItsWay {
+        if ask == PageAsk::NotSent {
+            self.inbox_run_undo_landed();
+        }
+        if !matches!(ask, PageAsk::OnItsWay | PageAsk::Waits) {
             let online: Vec<MachineId> = self
                 .gx_store
                 .inbox

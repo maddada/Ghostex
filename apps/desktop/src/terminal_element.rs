@@ -1610,6 +1610,10 @@ impl TerminalView {
         let keystroke = &event.keystroke;
         let modifiers = &keystroke.modifiers;
         self.last_modifiers = *modifiers;
+        // Windows closes the window with this key, once nobody here took it.
+        if closes_window_on_windows(keystroke) {
+            return;
+        }
         // A Cmd-A release lost to a focus change must not swallow a later one.
         self.select_all_release_pending = false;
         // A text key AppKit never committed must not pair with later text.
@@ -1905,6 +1909,9 @@ impl TerminalView {
     fn handle_key_up(&mut self, event: &KeyUpEvent, caps_lock: bool) {
         let keystroke = &event.keystroke;
         self.last_modifiers = keystroke.modifiers;
+        if closes_window_on_windows(keystroke) {
+            return;
+        }
         self.awaiting_text_key = None;
         // Shift+Insert's press went to the browser paste event, so its release
         // must not reach the PTY either.
@@ -5141,6 +5148,15 @@ fn build_row_layout(
         runs,
         graphics,
     }
+}
+
+/// Alt+F4. A program in the terminal never gets it, as in Windows' own terminal, and a web page
+/// drawn in the window (page_keys.rs) doesn't either, as in a browser.
+pub(crate) fn closes_window_on_windows(keystroke: &Keystroke) -> bool {
+    cfg!(target_os = "windows")
+        && keystroke.key == "f4"
+        && keystroke.modifiers.alt
+        && keystroke.modifiers.number_of_modifiers() == 1
 }
 
 /// CDXC:Terminal 2026-09-11 WHY:

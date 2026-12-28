@@ -132,3 +132,69 @@ impl GhostexGpuiApp {
         self.dispatch_gpui_menu_bar_project_activation(&project.to_workspace_project_id(), cx)
     }
 }
+
+/// How long a chat that is being opened may take to show before the moment it was opened for is
+/// given up.
+const MOMENT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+impl GhostexGpuiApp {
+    /// Scrolls the chat of `session`, which was just opened, to what was going on at `at` (epoch
+    /// ms). The chat's core waits for its messages and loads older ones by itself.
+    pub(crate) fn show_moment_once_open(
+        &mut self,
+        session: ghostex_gx_core::SessionKey,
+        at: i64,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            let started = web_time::Instant::now();
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(100))
+                    .await;
+                let shown = this.update(cx, |this, cx| {
+                    let Some(chat) = this.open_chat_of(&session) else {
+                        return false;
+                    };
+                    chat.update(cx, |chat, cx| {
+                        chat.invoke(
+                            serde_json::json!({
+                                "type": "sentHistoryJump",
+                                "messageId": "",
+                                "timestamp": at,
+                            }),
+                            cx,
+                        );
+                    });
+                    true
+                });
+                if !matches!(shown, Ok(false)) || started.elapsed() >= MOMENT_WAIT {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    #[cfg(ghostex_web)]
+    fn open_chat_of(
+        &self,
+        session: &ghostex_gx_core::SessionKey,
+    ) -> Option<gpui::Entity<crate::app::native_chat::state::NativeChatView>> {
+        self.native_chats.get(session).map(|(_, view)| view.clone())
+    }
+
+    #[cfg(not(ghostex_web))]
+    fn open_chat_of(
+        &self,
+        session: &ghostex_gx_core::SessionKey,
+    ) -> Option<gpui::Entity<crate::app::native_chat::state::NativeChatView>> {
+        // In Flow a chat is a column of the strip, which no tab knows.
+        if self.islands_on()
+            && let Some(chat) = self.island_chat_view_of(session)
+        {
+            return Some(chat);
+        }
+        self.native_chat_view_for_shell_session(self.session_popup_shell_session(session)?)
+    }
+}

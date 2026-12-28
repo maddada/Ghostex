@@ -507,7 +507,11 @@ impl InboxPage {
         cx: &mut Context<Self>,
     ) {
         let InboxStepId(key) = on;
-        let words = self.run_view.drafts.get(key).cloned().unwrap_or_default();
+        let unsent = (self.app.upgrade())
+            .and_then(|app| app.update(cx, |app, _| app.take_unsent_inbox_words(on)));
+        let words = (self.run_view.drafts.get(key).cloned())
+            .or(unsent)
+            .unwrap_or_default();
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, REPLY_ROWS)

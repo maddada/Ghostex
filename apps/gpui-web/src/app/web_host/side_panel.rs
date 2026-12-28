@@ -308,6 +308,11 @@ impl GhostexGpuiApp {
             .id("ghostex-gpui-view-panel")
             .size_full()
             .overflow_hidden()
+            // As the desktop's `render_project_editor_surface`; the picker and a side chat have it.
+            .when_some(
+                view.and_then(|_| crate::app::helpers::art_reading_wash()),
+                |panel, wash| panel.bg(wash),
+            )
             .child(content)
             .into_any_element();
         Some((strip, panel))

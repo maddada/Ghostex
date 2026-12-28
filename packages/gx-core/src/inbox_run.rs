@@ -226,6 +226,8 @@ struct Before {
 
 /// Starts what [`InboxRun::undo`] gives for answers taken back; the page's id follows.
 const PUT_BACK: &str = "put-answer-back:";
+/// What a page sent from the run is called while it can be taken back, before the page's id.
+const PAGE_WAITS: &str = "page-waits:";
 
 /// Something done in the run. The newest stays named beside the item as long as the run is open
 /// (CDXC:Coordinators 2026-12-26 in gx-chat-core `inbox_catch_up/steps.rs`).
@@ -1030,8 +1032,18 @@ impl InboxRun {
         (self.entries.iter()).find(|entry| entry.row["page"]["pageId"] == page_id)
     }
 
-    /// A Live page was sent, or a change to it was asked for: it goes at once and has no Undo.
-    pub fn page_sent(&mut self, page_id: &str) {
+    /// The page an Undo has to take back before it goes out, from what [`Self::undo`] gave.
+    pub fn page_waits(sent: &str) -> Option<&str> {
+        sent.strip_prefix(PAGE_WAITS)
+    }
+
+    /// A Live page was sent, or a change to it was asked for. It `waits` behind its Undo when it
+    /// was sent from here; said again without, it is on its way.
+    pub fn page_sent(&mut self, page_id: &str, waits: bool) {
+        let sent = format!("{PAGE_WAITS}{page_id}");
+        if !waits {
+            self.undo_over(&sent, false);
+        }
         self.done.retain(|done| {
             (done.sent.as_deref()).is_none_or(|sent| Self::puts_back(sent) != Some(page_id))
         });
@@ -1055,7 +1067,14 @@ impl InboxRun {
             entry.leaving = true;
         }
         if let Some(title) = here {
-            self.note_sent("Sent", title, before);
+            self.done.push(InboxRunUndo {
+                what: "Sent".to_string(),
+                title,
+                sent: waits.then_some(sent),
+                mark: None,
+                over: !waits,
+                before,
+            });
             self.advance();
         }
     }
@@ -1094,8 +1113,9 @@ impl InboxRun {
         }
     }
 
-    /// It did not go through after all.
+    /// It did not go through after all, or was taken back.
     pub fn page_not_sent(&mut self, page_id: &str) {
+        self.undo_failed(&format!("{PAGE_WAITS}{page_id}"));
         for entry in &mut self.entries {
             if entry.row["page"]["pageId"] == page_id && entry.leaving {
                 entry.mark = None;
