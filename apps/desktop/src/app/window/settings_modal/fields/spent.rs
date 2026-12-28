@@ -5,7 +5,8 @@ use super::super::palette::SettingsPalette;
 use super::settings_number_input;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Entity, IntoElement as _, ParentElement as _, Styled as _, Window, div, px,
+    AnyElement, App, Entity, IntoElement as _, ParentElement as _, SharedString, Styled as _,
+    Window, div, px,
 };
 use gpui_component::h_flex;
 use gpui_component::input::InputState;
@@ -27,8 +28,8 @@ pub(crate) struct Spent<'a> {
     pub(crate) limit: &'a Entity<InputState>,
     /// Today's own limit, such as "$30", while it isn't the one in the box.
     pub(crate) for_now: Option<String>,
-    /// "a day", "a month".
-    pub(crate) per: &'static str,
+    /// "a day", "a month", in the user's language.
+    pub(crate) per: SharedString,
 }
 
 pub(crate) fn spent_of_limit(
@@ -37,19 +38,19 @@ pub(crate) fn spent_of_limit(
     window: &Window,
     cx: &App,
 ) -> AnyElement {
-    let word = |text: &'static str| {
+    let word = |text: SharedString| {
         div()
             .flex_shrink_0()
             .text_size(px(13.0))
             .text_color(hsla(p.muted))
             .whitespace_nowrap()
-            .child(tr_text(text))
+            .child(text)
     };
     let bar =
         (spent.part.filter(|_| spent.amount.is_some())).map(|part| spent_bar(p, part, spent.warn));
     let before_box = match (&spent.for_now, &spent.amount) {
-        (Some(_), _) => "then $",
-        (None, Some(_)) => "of $",
+        (Some(_), _) => ghostex_i18n::tr("then $"),
+        (None, Some(_)) => ghostex_i18n::tr("of $"),
         (None, None) => "$",
     };
     let for_now = spent.for_now.filter(|_| spent.amount.is_some());
@@ -77,7 +78,7 @@ pub(crate) fn spent_of_limit(
                 .whitespace_nowrap()
                 .child(ghostex_i18n::tr_args("of {limit},", &[("limit", &limit)]))
         }))
-        .child(word(before_box))
+        .child(word(before_box.to_string().into()))
         .child(settings_number_input(
             p,
             spent.limit,

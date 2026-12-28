@@ -39,7 +39,7 @@ pub(super) struct DailyLimit {
 
 impl DailyLimit {
     fn part(&self) -> Option<f64> {
-        (self.limit_usd > 0.0).then(|| self.today_usd / self.limit_usd)
+        (self.limit_usd > 0.0).then_some(self.today_usd / self.limit_usd)
     }
 
     /// What runs was stopped for it. A limit of 0 is a choice, not something that happened.
@@ -292,7 +292,7 @@ impl CloudBoxesTab {
                     limit: &input,
                     for_now: (limit.limit_usd != limit.kept_usd)
                         .then(|| format!("${}", amount(limit.limit_usd))),
-                    per: "a day",
+                    per: ghostex_i18n::tr("a day").to_string().into(),
                 },
                 window,
                 cx,

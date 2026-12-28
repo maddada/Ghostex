@@ -34,20 +34,22 @@ const CHANGE_TIMEOUT: Duration = Duration::from_secs(130);
 /// Up to this many boxes all show; with more, the ones that are asleep fold.
 const ALL_SHOW: usize = 8;
 
+/// A box that waits for its first message has no machine yet.
+fn chat_box_awake(row: &CloudBox) -> bool {
+    row.state.is_reachable()
+        || matches!(row.state, CloudBoxState::Creating | CloudBoxState::Booting)
+}
+
 /// One row of the list.
 enum AnyBox {
-    Chat(CloudBox),
+    Chat(Box<CloudBox>),
     Run(CloudRunBox),
 }
 
 impl AnyBox {
     fn awake(&self) -> bool {
         match self {
-            // One that waits for its first message has no machine yet.
-            Self::Chat(row) => {
-                row.state.is_reachable()
-                    || matches!(row.state, CloudBoxState::Creating | CloudBoxState::Booting)
-            }
+            Self::Chat(row) => chat_box_awake(row),
             Self::Run(row) => super::run_boxes::awake(row),
         }
     }
@@ -288,7 +290,7 @@ impl CloudBoxesTab {
         }
         let read = self.cloud.boxes.is_some();
         let mut boxes: Vec<AnyBox> = (self.cloud.boxes.iter().flatten().cloned())
-            .map(AnyBox::Chat)
+            .map(|row| AnyBox::Chat(Box::new(row)))
             .chain((self.cloud.run_boxes.iter().flatten().cloned()).map(AnyBox::Run))
             .collect();
         // The awake ones keep their order, so a row stays where it is from one read to the next.
@@ -364,7 +366,7 @@ impl CloudBoxesTab {
         let chat = main_chat(row);
         let title = (chat.map(|chat| chat.title.trim()))
             .filter(|title| !title.is_empty())
-            .map_or_else(|| row.name.clone(), |title| masked_string(title));
+            .map_or_else(|| row.name.clone(), masked_string);
         let mut line = Line::new(dot(&row.state), state_words(row));
         if row.state != CloudBoxState::Idle
             && let Some(detail) = row.state_detail.as_ref().filter(|text| !text.is_empty())
@@ -375,7 +377,7 @@ impl CloudBoxesTab {
             line.facts.push(masked_string(project));
         }
         line.facts.push(row.provider.label().to_string());
-        let awake = AnyBox::Chat(row.clone()).awake();
+        let awake = chat_box_awake(row);
         if let Some(usd_per_hour) = row.usd_per_hour.filter(|_| awake && !hidden) {
             line.facts.push(rate(usd_per_hour));
         }

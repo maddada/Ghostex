@@ -125,7 +125,7 @@ impl CloudBoxesTab {
                 }),
                 limit: &input,
                 for_now: None,
-                per: "a month",
+                per: ghostex_i18n::tr("a month").to_string().into(),
             },
             window,
             cx,
