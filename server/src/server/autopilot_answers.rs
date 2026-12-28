@@ -1179,6 +1179,19 @@ pub(super) fn decide_prompt(
                 },
             );
         }
+        // What a picture or video may cost is the user's choice too (CDXC:MediaGen 2026-12-28
+        // DECISION in server/src/media/second_model.rs), and these cards spend money.
+        if crate::media::is_media_card(&prompt) {
+            return decision(
+                "question",
+                "Media Gen asks about a picture or video.".to_string(),
+                PromptAct::Leave {
+                    note:
+                        "Media Gen asks you about a picture or video. You decide what it may cost."
+                            .to_string(),
+                },
+            );
+        }
         match prompt {
             SessionChatInteractivePrompt::Question {
                 questions,

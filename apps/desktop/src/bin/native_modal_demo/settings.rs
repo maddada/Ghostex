@@ -49,6 +49,7 @@ mod settings_grok_bot;
 mod settings_mac_permissions;
 #[path = "settings_machines.rs"]
 mod settings_machines;
+mod settings_media_gen;
 mod settings_secrets;
 #[path = "settings_sync.rs"]
 mod settings_sync;
@@ -486,6 +487,12 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     cx.defer(move |cx| reply(result, cx));
                     return;
                 }
+                if settings_media_gen::owns(&host_state)
+                    && let Some(result) = settings_media_gen::rpc(&host_state, &path, &params)
+                {
+                    cx.defer(move |cx| reply(result, cx));
+                    return;
+                }
                 if settings_grok_bot::owns(&host_state)
                     && let Some(result) = settings_grok_bot::rpc(&host_state, &path, &params)
                 {
@@ -704,6 +711,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             .or_else(|| settings_browser_profiles::open_message(&state))
             .or_else(|| settings_web_runtime::open_message(&state))
             .or_else(|| settings_grok_bot::open_message(&state))
+            .or_else(|| settings_media_gen::open_message(&state))
             .or_else(|| settings_voice::open_message(&state))
             .or_else(|| settings_f2::open_message(&state))
             .or_else(|| settings_e::open_message(&state))
@@ -748,6 +756,8 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         true
     } else if settings_cloud_boxes::owns(&state) {
         settings_cloud_boxes::gxserver_rpc_available(&state)
+    } else if settings_media_gen::owns(&state) {
+        settings_media_gen::gxserver_rpc_available(&state)
     } else {
         settings_f2::gxserver_rpc_available(&state) || settings_f1::gxserver_rpc_available(&state)
     };

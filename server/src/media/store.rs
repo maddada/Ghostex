@@ -1,6 +1,7 @@
 //! Main-computer Media Gen storage: config JSON, SQLite gallery + daily spend ledger,
 //! generated media files, and fast PNG thumbnails for Desktop, Web, and Phone galleries.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -119,7 +120,13 @@ fn open_db(paths: &GxserverPaths) -> Result<Connection, String> {
             completed_at_ms INTEGER
         );
         CREATE INDEX IF NOT EXISTS idx_media_created ON media_generations(created_at_ms DESC);
-        CREATE INDEX IF NOT EXISTS idx_media_kind ON media_generations(kind);",
+        CREATE INDEX IF NOT EXISTS idx_media_kind ON media_generations(kind);
+        CREATE TABLE IF NOT EXISTS media_deleted_spend (
+            id TEXT PRIMARY KEY,
+            provider TEXT NOT NULL,
+            cost_usd REAL NOT NULL,
+            created_at_ms INTEGER NOT NULL
+        );",
     )
     .map_err(|e| format!("Couldn't initialize Media Gen gallery table: {e}"))?;
     Ok(conn)
@@ -383,8 +390,21 @@ pub fn delete_generation(paths: &GxserverPaths, id: &str) -> Result<bool, String
     }
     let _ = fs::remove_file(thumbs_dir(paths).join(format!("{id}.png")));
     let conn = open_db(paths)?;
-    conn.execute("DELETE FROM media_generations WHERE id = ?1", params![id])
-        .map_err(|e| format!("Couldn't delete generation record: {e}"))?;
+    let removed = (|| {
+        let tx = conn.unchecked_transaction()?;
+        // What it cost is still spent, today and this month, and still counts toward the limit.
+        tx.execute(
+            &format!(
+                "INSERT OR REPLACE INTO media_deleted_spend (id, provider, cost_usd, created_at_ms)
+                 SELECT id, provider, COALESCE(actual_cost_usd, est_cost_usd), created_at_ms
+                 FROM media_generations WHERE id = ?1 AND {PAID}"
+            ),
+            params![id],
+        )?;
+        tx.execute("DELETE FROM media_generations WHERE id = ?1", params![id])?;
+        tx.commit()
+    })();
+    removed.map_err(|e| format!("Couldn't delete generation record: {e}"))?;
     Ok(true)
 }
 
@@ -416,36 +436,104 @@ pub fn read_item_bytes(
     Ok((bytes, mime, name))
 }
 
+/// Counts what a picture or video cost that could not be kept (its folder can't be written).
+pub fn note_spend(paths: &GxserverPaths, id: &str, provider: MediaProviderId, cost_usd: f64) {
+    let Ok(conn) = open_db(paths) else {
+        return;
+    };
+    let _ = conn.execute(
+        "INSERT OR REPLACE INTO media_deleted_spend (id, provider, cost_usd, created_at_ms)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![id, provider.id(), cost_usd, now_ms()],
+    );
+}
+
+/// The rows that cost money: finished, and not made with a plan the user already pays for.
+const PAID: &str = "status = 'completed' AND included_in_plan = 0";
+
+/// What one service got from the user, in USD.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Spend {
+    pub today: f64,
+    pub month: f64,
+}
+
+/// When that day starts here. Where the clocks go forward at midnight, that is 1:00.
+fn local_ms(year: i32, month: u32, day: u32) -> i64 {
+    (0..3)
+        .find_map(|hour| {
+            Local
+                .with_ymd_and_hms(year, month, day, hour, 0, 0)
+                .earliest()
+        })
+        .map_or(0, |at| at.timestamp_millis().max(0))
+}
+
+fn tenths_of_cents(usd: f64) -> f64 {
+    (usd * 10000.0).round() / 10000.0
+}
+
+/// What was spent per service since local midnight and since the 1st of this month, deleted
+/// pictures included.
+pub fn spend_by_provider(paths: &GxserverPaths) -> BTreeMap<String, Spend> {
+    let now = Local::now();
+    let midnight = local_ms(now.year(), now.month(), now.day());
+    let month = local_ms(now.year(), now.month(), 1);
+    let read = || -> Result<BTreeMap<String, Spend>, String> {
+        let conn = open_db(paths)?;
+        let mut rows = conn
+            .prepare(&format!(
+                "SELECT provider, SUM(CASE WHEN at >= ?1 THEN cost ELSE 0.0 END), SUM(cost) FROM (
+                     SELECT provider, created_at_ms AS at,
+                            COALESCE(actual_cost_usd, est_cost_usd) AS cost
+                     FROM media_generations WHERE {PAID}
+                     UNION ALL
+                     SELECT provider, created_at_ms, cost_usd FROM media_deleted_spend
+                 ) WHERE at >= ?2 GROUP BY provider"
+            ))
+            .map_err(|e| e.to_string())?;
+        let spent = rows
+            .query_map(params![midnight, month], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    Spend {
+                        today: tenths_of_cents(row.get(1)?),
+                        month: tenths_of_cents(row.get(2)?),
+                    },
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(spent.flatten().collect())
+    };
+    read().unwrap_or_default()
+}
+
 /// Total paid USD spent since local midnight today (plan-included calls count as $0).
 pub fn today_spend_usd(paths: &GxserverPaths) -> f64 {
-    let Ok(conn) = open_db(paths) else {
-        return 0.0;
-    };
-    let now = Local::now();
-    let midnight_ms = Local
-        .with_ymd_and_hms(now.year(), now.month(), now.day(), 0, 0, 0)
-        .single()
-        .map(|dt| dt.timestamp_millis().max(0) as i64)
-        .unwrap_or(0);
-    let sum: f64 = conn
-        .query_row(
-            "SELECT COALESCE(SUM(COALESCE(actual_cost_usd, est_cost_usd)), 0.0)
-             FROM media_generations
-             WHERE status = 'completed' AND included_in_plan = 0 AND created_at_ms >= ?1",
-            params![midnight_ms],
-            |row| row.get(0),
-        )
-        .unwrap_or(0.0);
-    (sum * 10000.0).round() / 10000.0
+    tenths_of_cents(
+        spend_by_provider(paths)
+            .values()
+            .map(|spend| spend.today)
+            // Not `sum`: nothing spent would be -0.0, shown as "$-0.00".
+            .fold(0.0, |all, usd| all + usd),
+    )
 }
 
 pub fn total_count(paths: &GxserverPaths) -> u64 {
-    let Ok(conn) = open_db(paths) else {
-        return 0;
-    };
-    conn.query_row("SELECT COUNT(*) FROM media_generations", [], |row| {
-        row.get::<_, i64>(0)
-    })
-    .map(|n| n.max(0) as u64)
-    .unwrap_or(0)
+    count(paths, "SELECT COUNT(*) FROM media_generations")
+}
+
+/// The pictures and videos that were made, without the tries that failed.
+pub fn made_count(paths: &GxserverPaths) -> u64 {
+    count(
+        paths,
+        "SELECT COUNT(*) FROM media_generations WHERE status = 'completed'",
+    )
+}
+
+fn count(paths: &GxserverPaths, sql: &str) -> u64 {
+    open_db(paths)
+        .ok()
+        .and_then(|conn| conn.query_row(sql, [], |row| row.get::<_, i64>(0)).ok())
+        .map_or(0, |n| n.max(0) as u64)
 }

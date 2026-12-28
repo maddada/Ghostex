@@ -523,6 +523,7 @@ impl AccountsTab {
         if !self.client.read(cx).connected(cx) {
             return;
         }
+        self.show_asked_sign_in(cx);
         self.poll_setup_jobs(cx);
         self.setup_poll = Some(cx.spawn(async move |this, cx| {
             loop {

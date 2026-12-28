@@ -824,16 +824,19 @@ File public GitHub bug reports or feedback directly from Ghostex—optionally wi
 
 Unified image generation, image editing, and video generation for you and every coding agent, backed by your own APIs (**OpenRouter**, **Google AI Studio / Gemini**, **fal.ai**) or included plans (**Antigravity** Nano Banana, **Codex** GPT Image).
 
-- **Open / enable**: Click **Media Gen** on the left rail (behind the rail arrow if tucked) for the gallery & quick generator, or configure providers, encrypted/`op://` keys, Main/Secondary fallback models, and caps in **Settings > Media Gen**.
-- **Key capabilities**: Keys, defaults, spending ledger, and unified gallery live on your **main computer** (secondary computers and phone forward automatically). **Ask which video model each time** is on by default; paid single calls >$0.25 or daily spend >$5.00 prompt for confirmation.
+- **Open / enable**: Click **Media Gen** on the left rail (behind the rail arrow if tucked) for the gallery & quick generator, or open **Settings > Media Gen**. Someone who has set nothing up sees what to start with there: **Use a plan you already have** (**Codex** or **Antigravity**, costs nothing extra, makes no video), **Or pay per picture or video** (**Add Key…** for **OpenRouter**, **fal.ai** or **Google AI Studio**).
+- **What it costs**: **Today** shows what was spent, by which service, and the limit for a day ($5 at first). **Ask me before a picture or video costs more than** is $0.25 at first. Above that, or once the day's limit is reached, the agent asks the user on a card in the chat first; the day ends at midnight. Plans never count. What the user makes themselves in Media Gen is never stopped.
+- **Which model makes it**: For **Pictures**, **Edits** and **Videos** the model that comes **First** and the one **If that fails**, each with its price; any other model can be typed as `provider:model`. Videos can say **Ask me each time**. A paid second model that steps in is held to the same limits, and a card in the chat says what it cost. When Ghostex doesn't know its price, the user is always asked. Autopilot never answers Media Gen's cards.
+- **In your plans** / **Pay per picture or video**: a switch for each plan (or **Sign In…** when it is signed out), and for each service its key (**Add Key…**, or **Change Key…** and **Remove Key…** in its `⋯`), what it cost this month, and what a picture and 5 seconds of video cost. A key can also be a 1Password address (`op://`).
+- **Where everything is kept**: keys, models, limits and pictures are on one **Computer**; the other computers and the phone use them from there. **Folder** says where new pictures and videos go. When that computer is off, the page says so and lets the user pick another one.
 - **CLI & settings**: `ghostex media image|edit|video|models|status|history|defaults|guide`.
-- **Gotchas**: Keys, workers, and default models are configured on the computer (phone has gallery, generation box, and spending limits).
+- **Gotchas**: Keys, plans and models are set on the computer (the phone has the gallery, the box to make one, and the two limits).
 
 ---
 
 ## Answering the common questions
 
-- **"Generate images or video from an agent"**: Configure providers in **Settings > Media Gen**, open **Media Gen** on the rail, or run `ghostex media image|edit|video` (`ghostex media guide`).
+- **"Generate images or video from an agent"**: Set up a plan or a key in **Settings > Media Gen**, open **Media Gen** on the rail, or run `ghostex media image|edit|video` (`ghostex media guide`).
 - **"Make Claude control Codex"**: See **Agents, actions, and orchestration** (`ghostex agents guide`).
 - **"Match the terminal width to the chat"**: `ghostex settings set terminalViewWidthMode match-chat`.
 - **"How do I annotate a Browser page or Markdown file"**: Browser pages and HTML files in Files use **Agentation** (`Cmd+Ctrl+A` / `Alt+Shift+A` or **Annotate** in the header); Markdown files in Files support selecting text to comment or mark Looks good / Clarify / Needs tests and sending to the last-clicked session.

@@ -26,6 +26,7 @@ pub(crate) mod long_value;
 pub(crate) mod media;
 pub(crate) mod menu_surface;
 pub(crate) mod model_picker;
+pub(crate) mod money;
 pub(crate) mod more_menu;
 pub(crate) mod nested_glass;
 pub(crate) mod notice;
@@ -41,6 +42,7 @@ pub(crate) mod searchable_list;
 pub(crate) mod searchable_select;
 pub(crate) mod segmented;
 pub(crate) mod select;
+pub(crate) mod service_row;
 pub(crate) mod sized_button;
 pub(crate) mod slider;
 pub(crate) mod spent;
@@ -69,6 +71,7 @@ pub(crate) use log_dialog::*;
 pub(crate) use long_value::*;
 pub(crate) use media::*;
 pub(crate) use menu_surface::*;
+pub(crate) use money::*;
 pub(crate) use more_menu::*;
 pub(crate) use nested_glass::*;
 pub(crate) use open_row::*;
@@ -82,6 +85,7 @@ pub(crate) use searchable_list::*;
 pub(crate) use searchable_select::*;
 pub(crate) use segmented::*;
 pub(crate) use select::*;
+pub(crate) use service_row::*;
 pub(crate) use sized_button::*;
 pub(crate) use slider::*;
 pub(crate) use spent::*;
@@ -120,6 +124,7 @@ pub(crate) struct FieldStates {
     pub(crate) selects: HashMap<SharedString, SelectState>,
     pub(crate) sliders: HashMap<SharedString, SliderFieldState>,
     pub(crate) texts: HashMap<SharedString, TextFieldState>,
+    pub(crate) money: HashMap<SharedString, MoneyFieldState>,
     pub(crate) textareas: HashMap<SharedString, TextareaFieldState>,
     /// Drag-to-reorder lists in progress, keyed by list id.
     pub(crate) reorders: HashMap<SharedString, ReorderState>,

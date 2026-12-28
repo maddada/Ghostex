@@ -729,26 +729,28 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Custom background command** `customSessionTitleGenerationCommand` (text, default (empty)) [power user flag]: Custom command run with the prompt on stdin when the Background model is custom. It should print only the answer.
 ## Media Gen (tab `mediaGen`)
 
-### Main computer
+### What it costs
 
-- **Main computer for Media Gen** `mediaGenMainComputer` (Settings UI row without a settings key; use `ghostex settings open`): One computer holds your Media Gen API keys, default models, spending ledger, and gallery. Other computers forward generations there so you only set up once and see all outputs in one gallery.
-### Providers & API keys
+- **Today** `mediaGenDailyCap` (Settings UI row without a settings key; use `ghostex settings open`): What your agents may spend on pictures and videos in a day, $5 at first. At the limit they ask you before each paid one, until midnight. What your plans make doesn't count.
+- **Ask me before a picture or video costs more than** `mediaGenConfirmAbove` (Settings UI row without a settings key; use `ghostex settings open`): Your agents ask you in the chat before they make one that costs more than this, $0.25 at first.
+### Which model makes it
 
-- **OpenRouter API key** `mediaGenOpenrouterKey` (Settings UI row without a settings key; use `ghostex settings open`): Paid per-use key for 50+ image models and async video models (Veo, Kling, Wan, FLUX, Nano Banana, GPT Image). Supports 1Password op:// references.
-- **Google AI Studio API key** `mediaGenGeminiKey` (Settings UI row without a settings key; use `ghostex settings open`): Nano Banana 3 images/edits and Veo 3.1 video. Paid personal Google AI Pro/Ultra plans include monthly Cloud credits claimable in AI Studio. Supports 1Password op:// references.
-- **fal.ai API key** `mediaGenFalKey` (Settings UI row without a settings key; use `ghostex settings open`): Paid per-use key for fast FLUX images, FLUX Kontext edits, and Kling / Wan / Veo 3 video. Supports 1Password op:// references.
-- **Antigravity worker (agy)** `mediaGenAntigravityWorker` (Settings UI row without a settings key; use `ghostex settings open`): Uses the official agy CLI with built-in Nano Banana image generation. Included in your Antigravity plan ($0 direct API spend).
-- **Codex worker (codex)** `mediaGenCodexWorker` (Settings UI row without a settings key; use `ghostex settings open`): Uses the official codex CLI with built-in GPT Image generation. Included in your ChatGPT / Codex plan ($0 direct API spend).
-### Default models (Main & Secondary)
+- **Pictures** `mediaGenImageModels` (Settings UI row without a settings key; use `ghostex settings open`): The model that comes first, and the one that steps in if it fails. A paid one that steps in is held to your limits, and you see what it cost.
+- **Edits** `mediaGenEditModels` (Settings UI row without a settings key; use `ghostex settings open`): The model that changes a picture you have, and the one that steps in if it fails.
+- **Videos** `mediaGenVideoModels` (Settings UI row without a settings key; use `ghostex settings open`): The model that makes videos, or Ask me each time: you pick one in the chat, with the price of each.
+### In your plans
 
-- **Image generation** `mediaGenImageModels` (Settings UI row without a settings key; use `ghostex settings open`): Main model and optional secondary fallback if the main model fails. Unset defaults prompt you in chat and save your pick.
-- **Image editing** `mediaGenEditModels` (Settings UI row without a settings key; use `ghostex settings open`): Main model and optional secondary fallback for editing an existing image.
-- **Video generation** `mediaGenVideoModels` (Settings UI row without a settings key; use `ghostex settings open`): Main and secondary video models, or ask with OpenRouter / fal.ai / Google AI Studio options and prices every time.
-### Spending guardrails & gallery
+- **Antigravity** `mediaGenAntigravityWorker` (Settings UI row without a settings key; use `ghostex settings open`): Makes pictures and edits with your Antigravity plan. Costs nothing extra, but counts toward the plan's own limits.
+- **Codex** `mediaGenCodexWorker` (Settings UI row without a settings key; use `ghostex settings open`): Makes pictures and edits with your ChatGPT plan. Costs nothing extra, but counts toward the plan's own limits.
+### Pay per picture or video
 
-- **Confirm paid calls above ($)** `mediaGenConfirmAbove` (Settings UI row without a settings key; use `ghostex settings open`): Show a confirmation card in chat before running a paid generation estimated above this amount (default $0.25). Plan-included workers never trip this limit.
-- **Daily spending cap ($)** `mediaGenDailyCap` (Settings UI row without a settings key; use `ghostex settings open`): Maximum daily paid Media Gen spend before asking for explicit approval (default $5.00).
-- **Gallery save folder** `mediaGenOutputDir` (Settings UI row without a settings key; use `ghostex settings open`): Where the main computer stores generated images and videos.
+- **OpenRouter** `mediaGenOpenrouterKey` (Settings UI row without a settings key; use `ghostex settings open`): One key for more than 50 models that make pictures, edits and videos. Paste a key, or the 1Password address (op://) it is read from.
+- **fal.ai** `mediaGenFalKey` (Settings UI row without a settings key; use `ghostex settings open`): Quick FLUX pictures, edits, and videos from Kling, Wan and Veo. Paste a key, or the 1Password address (op://) it is read from.
+- **Google AI Studio** `mediaGenGeminiKey` (Settings UI row without a settings key; use `ghostex settings open`): Nano Banana pictures and edits, and Veo videos. Google AI Pro and Ultra include some credit each month. Paste a key, or the 1Password address (op://) it is read from.
+### Where everything is kept
+
+- **Computer** `mediaGenMainComputer` (Settings UI row without a settings key; use `ghostex settings open`): One computer keeps your keys, models, limits and pictures. Your other computers use them from there, so you set it up once.
+- **Folder** `mediaGenOutputDir` (Settings UI row without a settings key; use `ghostex settings open`): The folder on that computer for new pictures and videos.
 ## Integrations (tab `integrations`)
 
 ### Integrations
