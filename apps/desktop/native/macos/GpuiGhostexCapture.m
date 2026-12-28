@@ -341,6 +341,12 @@ void GhostexGpuiCaptureShowWindow(void *native_view, bool focus) {
   }
 }
 
+/// The window server's number for a window that is on the screen; 0 when it isn't.
+uint32_t GhostexGpuiCaptureWindowNumber(void *native_view) {
+  NSWindow *window = GhostexGpuiCaptureWindowOfView(native_view);
+  return window.visible && window.windowNumber > 0 ? (uint32_t)window.windowNumber : 0;
+}
+
 /// The pid of the app the user is in; 0 when there is none.
 int32_t GhostexGpuiCaptureFrontmostPid(void) {
   NSRunningApplication *app = NSWorkspace.sharedWorkspace.frontmostApplication;
@@ -475,12 +481,19 @@ static CGImageRef GhostexGpuiCaptureDisplayImage(SCContentFilter *filter, CGRect
 
 /// A display filter can crop at native pixel density on macOS 15.0. A rectangle crossing displays
 /// uses the largest backing scale, with each display drawn at its original position in the crop.
-static CGImageRef GhostexGpuiCaptureScreenRect(CGRect rect) {
+/// What is under the window `without` shows in its place; 0 leaves no window out.
+static CGImageRef GhostexGpuiCaptureScreenRect(CGRect rect, CGWindowID without) {
   if (CGRectIsEmpty(rect) || CGRectIsInfinite(rect)) {
     return NULL;
   }
   dispatch_time_t deadline = GhostexGpuiCaptureDeadline();
   SCShareableContent *content = GhostexGpuiCaptureContent(deadline);
+  NSMutableArray<SCWindow *> *leftOut = [NSMutableArray array];
+  for (SCWindow *window in without ? content.windows : @[]) {
+    if (window.windowID == without) {
+      [leftOut addObject:window];
+    }
+  }
   NSMutableArray<SCContentFilter *> *filters = [NSMutableArray array];
   NSMutableArray<NSValue *> *displayBounds = [NSMutableArray array];
   CGFloat scale = 1.0;
@@ -490,7 +503,7 @@ static CGImageRef GhostexGpuiCaptureScreenRect(CGRect rect) {
     if (CGRectIsEmpty(crop)) {
       continue;
     }
-    SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display excludingWindows:@[]];
+    SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display excludingWindows:leftOut];
     if (CGRectEqualToRect(rect, crop)) {
       CGRect source = CGRectOffset(crop, -bounds.origin.x, -bounds.origin.y);
       return GhostexGpuiCaptureDisplayImage(filter, source, filter.pointPixelScale, deadline);
@@ -549,11 +562,11 @@ static bool GhostexGpuiCaptureWritePng(CGImageRef image, const char *path) {
 }
 
 /// Writes everything on screen inside a rect in GPUI's global space (which is also CoreGraphics'
-/// global display space) to a PNG at full resolution.
-bool GhostexGpuiCaptureRectPng(double x, double y, double width, double height,
+/// global display space) to a PNG at full resolution, without the window `without` (0: with all).
+bool GhostexGpuiCaptureRectPng(double x, double y, double width, double height, uint32_t without,
                                const char *path) {
   @autoreleasepool {
-    CGImageRef image = GhostexGpuiCaptureScreenRect(CGRectMake(x, y, width, height));
+    CGImageRef image = GhostexGpuiCaptureScreenRect(CGRectMake(x, y, width, height), without);
     bool written = GhostexGpuiCaptureWritePng(image, path);
     if (image) {
       CFRelease(image);
@@ -598,7 +611,7 @@ bool GhostexGpuiCaptureAppWindowPng(int32_t pid, const char *path,
         // before its real window in the list; the capture wants the window the user sees.
         continue;
       }
-      CGImageRef image = GhostexGpuiCaptureScreenRect(bounds);
+      CGImageRef image = GhostexGpuiCaptureScreenRect(bounds, kCGNullWindowID);
       bool written = GhostexGpuiCaptureWritePng(image, path);
       if (image) {
         CFRelease(image);
