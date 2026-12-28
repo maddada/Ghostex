@@ -17,7 +17,7 @@ use crate::app::model::{GpuiBrowserRendererOpenReuse, GpuiSidebarOpenBrowserUrlM
 const PULL_REQUEST_RPC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
 
 impl GhostexGpuiApp {
-    /// Answers `openSessionLink {url, sessionId}`, `removeSessionLink {sessionId, key}`, `removeSessionLinks {sessionId, keys}`,
+    /// Answers `showSessionLinks {sessionId}`, `openSessionLink {url, sessionId}`, `removeSessionLink {sessionId, key}`, `removeSessionLinks {sessionId, keys}`,
     /// `restoreSessionLink {sessionId, key}`, `pinSessionLink {sessionId, key, pinned}` and
     /// `addSessionLink {sessionId, link}`, `watchSessionLink {sessionId, key, watched}`,
     /// `sessionPullRequestAction {sessionId, key, action}` and
@@ -59,6 +59,14 @@ impl GhostexGpuiApp {
                     }),
                     cx,
                 );
+                true
+            }
+            // The row's menu, while the sidebar shows no links (`sidebarSessionLinks` Off).
+            Some("showSessionLinks") => {
+                if let Some(session_id) = command.get("sessionId").and_then(Value::as_str) {
+                    self.native_sidebar.links_card_from_menu = true;
+                    self.open_session_links_card(session_id.to_string(), cx);
+                }
                 true
             }
             Some("openSessionLink") => {
