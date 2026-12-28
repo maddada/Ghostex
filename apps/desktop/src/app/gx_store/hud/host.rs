@@ -214,7 +214,8 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         // A machine with no tunnel has nobody to ask, as the runtime's request would have failed.
-        let Some(target) = self.gpui_remote_gxserver_request_target(machine_id) else {
+        // Its agents are what a new chat there starts from, so a link's answer counts too.
+        let Some(target) = self.gpui_remote_gxserver_chat_target(machine_id) else {
             return;
         };
         if !self

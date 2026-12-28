@@ -68,7 +68,7 @@ impl GhostexGpuiApp {
         {
             return;
         }
-        let Some(target) = self.gpui_remote_gxserver_request_target(&reference.remote_machine_id)
+        let Some(target) = self.gpui_remote_gxserver_chat_target(&reference.remote_machine_id)
         else {
             if message.action == GpuiSidebarNativeProjectPathAction::OpenRemoteSessionTerminal
                 && self.open_remote_chat_while_away(&reference, &message, cx)
