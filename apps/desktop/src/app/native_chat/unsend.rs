@@ -37,7 +37,7 @@ const APART: f32 = 5.0;
 
 /// How long a message sent from this chat box waits, in ms; 0 while Unsend is off.
 pub(super) fn wait_ms() -> u64 {
-    crate::app::gx_chat::undo_wait_ms()
+    crate::app::gx_chat::unsend_wait_ms()
 }
 
 /// The countdown: a full circle that empties clockwise with the seconds left in it. Under the

@@ -88,6 +88,19 @@ pub fn wait_from_settings(settings: &serde_json::Map<String, Value>) -> u64 {
     (seconds * 1_000.0).clamp(MIN_WAIT_MS, MAX_WAIT_MS) as u64
 }
 
+/// How long an answer from the Inbox, Catch up or a Live page can be taken back: as long as Unsend,
+/// and 5 seconds while Unsend is off.
+///
+/// CDXC:Inbox 2026-12-28 DECISION:
+/// User, on the page about Unsend being off for new users, picked "Merge it, and keep a 5 second Undo in the Inbox", so a new user can still take back a wrong answer. Supersedes "with Unsend off it goes out at once" for these answers; a message from a chat box still goes at once then.
+/// SEE-ALSO: apps/mobile/app/src/settingsSync/unsend.ts (`answerUndoMs`).
+pub fn answer_wait_from_settings(settings: &serde_json::Map<String, Value>) -> u64 {
+    match wait_from_settings(settings) {
+        0 => (DEFAULT_SECONDS * 1_000.0) as u64,
+        wait => wait,
+    }
+}
+
 /// The shortest and longest wait, whatever the setting says.
 pub const MIN_WAIT_MS: f64 = 1_000.0;
 pub const MAX_WAIT_MS: f64 = 60_000.0;
