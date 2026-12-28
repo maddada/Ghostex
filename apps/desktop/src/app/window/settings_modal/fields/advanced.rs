@@ -1,7 +1,7 @@
 //! The Power User Flags fold at the bottom of a page: a line of muted text with a chevron that opens
 //! the page's Power User Flags under it (CDXC:Settings 2026-11-27 DECISION in search.rs; it was the Advanced
-//! fold of CDXC:Settings 2026-10-29). Cloud Boxes keeps an Advanced fold of its own for its older
-//! providers (`advanced_fold_header`). The sections themselves are ordinary `settings_section`s the page appends
+//! fold of CDXC:Settings 2026-10-29). Cloud Boxes draws the same line for its older providers
+//! (`plain_fold_header`), and Autopilot keeps an Advanced card (`advanced_fold_header`). The sections themselves are ordinary `settings_section`s the page appends
 //! after this header while it is open. Settings > Projects draws its Global settings fold with the
 //! same row (`settings_fold_row`), as the header of the panel that holds those sections.
 use super::super::super::native_modal_kit::*;
@@ -30,12 +30,27 @@ pub(crate) fn power_user_flags_fold_header<V: SettingsPage>(
     on_toggle: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> AnyElement {
-    let id = "settings-power-user-flags-fold";
     let label = ghostex_i18n::tr(ghostex_settings_catalog::power_user_flags::fold_title(
         tab.id(),
     ));
     let note =
         ghostex_settings_catalog::power_user_flags::fold_note(tab.id()).map(ghostex_i18n::tr);
+    let id = "settings-power-user-flags-fold";
+    plain_fold_header(p, id, label, note, open, on_toggle, cx)
+}
+
+/// A fold that doesn't ask to be opened: muted text with a small chevron after it, and an optional
+/// small line under it. For the Power User Flags, and Cloud Boxes' older providers (CDXC:CloudBoxes
+/// 2026-11-02).
+pub(crate) fn plain_fold_header<V: SettingsPage>(
+    p: &SettingsPalette,
+    id: &'static str,
+    label: &str,
+    note: Option<&str>,
+    open: bool,
+    on_toggle: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    cx: &mut Context<V>,
+) -> AnyElement {
     v_flex()
         .w_full()
         .pt(px(6.0))
@@ -81,7 +96,7 @@ pub(crate) fn power_user_flags_fold_header<V: SettingsPage>(
         .into_any_element()
 }
 
-/// Cloud Boxes' Advanced fold (its older agentbox providers, CDXC:CloudBoxes 2026-11-02).
+/// Autopilot's Advanced fold.
 pub(crate) fn advanced_fold_header<V: SettingsPage>(
     p: &SettingsPalette,
     open: bool,

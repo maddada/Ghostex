@@ -1,0 +1,102 @@
+//! What something cost against its limit, at the right end of a row: a small bar, the amount, "of"
+//! and the box the limit is typed in. Rows of these line up below each other.
+use super::super::super::native_modal_kit::*;
+use super::super::palette::SettingsPalette;
+use super::settings_number_input;
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, App, Entity, IntoElement as _, ParentElement as _, Styled as _, Window, div, px,
+};
+use gpui_component::h_flex;
+use gpui_component::input::InputState;
+
+const BAR_WIDTH: f32 = 120.0;
+const LIMIT_WIDTH: f32 = 72.0;
+/// Room for "$999.99", so the amounts of two rows end at the same place.
+const AMOUNT_WIDTH: f32 = 66.0;
+/// Room for "a month".
+const PER_WIDTH: f32 = 52.0;
+
+pub(crate) struct Spent<'a> {
+    /// "$1.90"; `None` hides it with the bar (Broadcast mode, or not read yet).
+    pub(crate) amount: Option<String>,
+    /// How much of the limit that is; `None` when there is no limit.
+    pub(crate) part: Option<f64>,
+    /// Close to the limit or past it: the bar is yellow.
+    pub(crate) warn: bool,
+    pub(crate) limit: &'a Entity<InputState>,
+    /// "a day", "a month".
+    pub(crate) per: &'static str,
+}
+
+pub(crate) fn spent_of_limit(
+    p: &SettingsPalette,
+    spent: Spent,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    let word = |text: &'static str| {
+        div()
+            .flex_shrink_0()
+            .text_size(px(13.0))
+            .text_color(hsla(p.muted))
+            .whitespace_nowrap()
+            .child(tr_text(text))
+    };
+    let bar =
+        (spent.part.filter(|_| spent.amount.is_some())).map(|part| spent_bar(p, part, spent.warn));
+    let shown = spent.amount.is_some();
+    h_flex()
+        .max_w_full()
+        .flex_wrap()
+        .justify_end()
+        .items_center()
+        .gap(px(8.0))
+        .children(bar)
+        .children(spent.amount.map(|amount| {
+            div()
+                .min_w(px(AMOUNT_WIDTH))
+                .text_right()
+                .text_size(px(14.0))
+                .text_color(hsla(p.foreground))
+                .whitespace_nowrap()
+                .child(amount)
+        }))
+        .child(word(if shown { "of $" } else { "$" }))
+        .child(settings_number_input(
+            p,
+            spent.limit,
+            LIMIT_WIDTH,
+            window,
+            cx,
+        ))
+        .child(word(spent.per).min_w(px(PER_WIDTH)))
+        .into_any_element()
+}
+
+fn spent_bar(p: &SettingsPalette, part: f64, warn: bool) -> AnyElement {
+    let part = part.clamp(0.0, 1.0) as f32;
+    let fill = if warn {
+        p.agent_flag_warning_yellow()
+    } else {
+        p.foreground_alpha(0.55)
+    };
+    div()
+        .flex_shrink_0()
+        .w(px(BAR_WIDTH))
+        .h(px(5.0))
+        .rounded(px(3.0))
+        .overflow_hidden()
+        .bg(hsla(p.foreground_alpha(0.12)))
+        // Something spent always shows.
+        .when(part > 0.0, |bar| {
+            bar.child(
+                div()
+                    .h_full()
+                    .w(gpui::relative(part.max(0.02)))
+                    .rounded(px(3.0))
+                    .bg(hsla(fill)),
+            )
+        })
+        .into_any_element()
+}
