@@ -220,17 +220,25 @@ pub(super) fn refresh_with_session(
     removed.extend(retired);
     let (open, newly) = leave_out_removed(open, newly, &removed);
     // An opened page that waits only to be seen is still listed by every client, but not counted.
-    // One whose page no longer waits (answered, its own Mark as read, withdrawn) is forgotten. A
-    // coordinator also keeps the opens of its threads' pages its Inbox still lists.
+    // One whose page no longer waits (answered, its own Mark as read, withdrawn) is forgotten. The
+    // session's index and, for a coordinator, its threads' pages its Inbox still lists are looked
+    // through only for an open or a For later the pages above do not account for.
     let opened = opened_ids(session);
-    // Its threads' pages are looked through only for an open its own pages do not account for.
-    let mut keep_opened = if is_coordinator
-        && opened_still_open(&opened, &open, &HashSet::new()).len() != opened.len()
-    {
-        crate::session_chat_resources::waiting_thread_page_ids(db, project_id, session_id)
-    } else {
-        HashSet::new()
-    };
+    let mut keep_opened: HashSet<String> = HashSet::new();
+    let unaccounted =
+        |keep: &HashSet<String>| opened_still_open(&opened, &open, keep).len() != opened.len();
+    let later_unaccounted = later_ids(session)
+        .iter()
+        .any(|id| !waiting_ids.contains(&id.to_ascii_lowercase()));
+    if !is_active_thread && (unaccounted(&keep_opened) || later_unaccounted) {
+        keep_opened =
+            crate::session_chat_resources::waiting_status_page_ids(db, project_id, session_id);
+    }
+    if is_coordinator && unaccounted(&keep_opened) {
+        keep_opened.extend(crate::session_chat_resources::waiting_thread_page_ids(
+            db, project_id, session_id,
+        ));
+    }
     // Retain opened/For later/reminded marks for any published page whose summary read failed
     // transiently, while continuing to prune settled pages whose reads succeeded.
     keep_opened.extend(read_flags.summary_read_failed_ids.iter().cloned());
