@@ -570,6 +570,14 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     .detach();
                     return;
                 }
+                // Another computer's Agent Permissions, answered by the same gxserver as this one's.
+                if host_state.starts_with("machines-which-permissions")
+                    && settings_sync::gxserver_rpc_available()
+                {
+                    let result = settings_sync::rpc(&path, &params);
+                    cx.defer(move |cx| reply(result, cx));
+                    return;
+                }
                 let result = settings_mac_permissions::remote_rpc(&host_state, &path, &params)
                     .unwrap_or_else(|| settings_machines::remote_rpc(&host_state, &path, &params));
                 cx.defer(move |cx| reply(result, cx));
@@ -639,10 +647,10 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         "pick-color" | "theme-terminal-colours" => {
             json!({ "initialTab": "theme", "initialSection": "terminalColours" })
         }
-        // Settings > Permissions scrolled to its security log, unfolded (the bell's deep link).
+        // Settings > Permissions with its activity log open (the bell's deep link).
         "security-log" => json!({ "initialTab": "permissions", "initialSection": "log" }),
         "sounds-downloading" | "sounds-failed" => json!({ "initialTab": "notifications" }),
-        // Settings > Permissions scrolled to Approvals for this computer (the merged Security rows).
+        // Settings > Permissions scrolled to What always asks you, by its old section name.
         "permissions-approvals" => {
             json!({ "initialTab": "permissions", "initialSection": "approvals" })
         }

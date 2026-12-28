@@ -266,12 +266,13 @@ Sidebar bucket for ad-hoc chats, terminals, and coordinators outside any reposit
 
 ## Agent Permissions (how agents ask before acting)
 
-Per-computer permission level controlling what agents can edit or run without prompting, plus supervisor delete checks and per-project/GBot overrides.
+Per-computer permission level controlling what agents can edit or run without prompting, plus supervisor delete checks and exceptions for single projects, GBots and agents.
 
 - **Open / enable**: Always active; configured in **Settings > Agent Permissions** (phone: **Settings > Computer > Agent Permissions**).
 - **Key capabilities**:
   - **Three levels**: **Ask for everything**, **Ask for risky things** (default for new installs — auto-trusts project/worktree folders and routine edits/builds/tests, asks for risky commands), and **Skip permissions** (full auto; requires Touch ID / Windows Hello / password and pairs with **Check delete commands with the supervisor**, which blocks home/system/project wipes unconditionally).
-  - **Ghostex tools & rules**: Read-only/UI Ghostex tools run freely; state-changing tools prompt (with **Always allow in this project**, manageable via `ghostex tools`). Includes everyday auto-approvals, per-project & per-GBot overrides, protected folders, and **Approvals for this computer**.
+  - **Ghostex tools & rules**: Read-only/UI Ghostex tools run freely; state-changing tools prompt (with **Always allow in this project**, manageable via `ghostex tools`).
+  - **The page, from the top**: the level; **Fine-tune this level** (a closed row with the switches a level sets); **Exceptions** (only the projects, GBots and agents with a level of their own; **Add exception** gives one its own, **This computer's level** takes it off again); **While Autopilot answers for you**; **What agents did** with the activity log; **What always asks you** with **Approve with**.
 - **CLI & settings**: `ghostex tools allowed`, `ghostex tools forget <n> --project-id <id> [--all]`. Settings: `agentPermissionLevel`, `agentPermissionLevelProjects`, `agentCheckDeletesWithSupervisor`, `agentApprovePlanExit`, `trustProjectFoldersAutomatically`.
 - **Gotchas**:
   - Raising a computer's permission level requires physical biometric/password approval on that computer or its paired phone; agents, CLI, and other computers can only lower it, and Settings Sync never syncs permission levels.
@@ -286,7 +287,7 @@ Unattended session supervisor that unblocks agents while you are away—nudging 
 - **Open / enable**: **Off by default**. Enable in **Settings > Autopilot**, the **Autopilot** pill in a coordinator chat, or `ghostex autopilot on` in an external terminal (user-only to enable or widen scope; agents can only turn off or exclude).
 - **Key capabilities**:
   - **Automated recovery** (turn end + sweep every 2m): Continues interrupted tasks, kills commands hung ≥8m, reloads stuck sessions, restarts dead terminals, switches accounts on limits (or waits for reset; optional Claude limit-reset credit spend, off by default).
-  - **Questions, approvals & hard limits**: Configurable per question/Live page (**Wait for me** default, **Right away**, or recommended after 5/10/15m). Approval cards obey opt-in hard limits in **Settings > Agent Permissions > Protected folders and extra guardrails** (push branch/main, releases, PR merges, outside-project edits/deletes, public posts, allowed folders, GitHub commands). Always keeps sign-ins/2FA/payments, Codex network prompts and protected files (`.git/`, `~/.ssh`, `/etc`, configs) for the user, judged by what a step does and not by words in a drawing, post or note; asks for unreadable commands to be written more simply.
+  - **Questions, approvals & hard limits**: Configurable per question/Live page (**Wait for me** default, **Right away**, or recommended after 5/10/15m). Approval cards obey opt-in hard limits in **Settings > Agent Permissions > While Autopilot answers for you > Steps you allow** (push branch/main, releases, PR merges, outside-project edits/deletes, public posts, allowed folders, GitHub commands). Always keeps sign-ins/2FA/payments, Codex network prompts and protected files (`.git/`, `~/.ssh`, `/etc`, configs) for the user, judged by what a step does and not by words in a drawing, post or note; asks for unreadable commands to be written more simply.
   - **Steps it holds**: A step Autopilot won't allow keeps its card for up to 30 minutes, then the agent goes on with the rest. The step stands first in the Inbox, under Urgent, from any chat, project or computer: **Allow it now** lets the agent run exactly that step, once; **Leave it out** drops it. Rows go after 7 days.
   - **Supervisor & audit**: Wakes an AI supervisor (rail plane icon) only for judgment calls and periodic check-ups (10m default). Actions show as one chat row with the reason under it and a **Turn off** menu (**This chat**, **Always**, **Configure**). Manual Stop/Esc pauses Autopilot on that session for 30m; auto-pauses offline; logs every decision for 30 days.
 - **CLI & settings**: `ghostex autopilot [status|on|off|log|project|session|read-only-plan|limit-resets|checkup|flagged-removals|allowed-folders|gh-commands]`. Settings: **Settings > Autopilot**, **Settings > Agent Permissions**.
@@ -518,7 +519,7 @@ Lets agents publish persistent single-file HTML apps (dashboards, trackers, tool
 
 Tamper-evident hash-chained log of every sensitive action on this computer (pairing, Easy Connect, Collab, cross-computer agent access, Autopilot approvals, GBot/API key changes, synced playbooks/skills/commands, and approval outcomes).
 
-- **Open / enable**: Always on. Open in **Settings > Agent Permissions > Activity log > Open log** (`ghostex settings open --tab security`).
+- **Open / enable**: Always on. Open in **Settings > Agent Permissions > What agents did > Activity log > Open log** (`ghostex settings open --tab security`).
 - **Key capabilities**: Records action, requester, timestamp, and outcome; alerts bell and paired phones (**Check this was you**) on high-sensitivity events; detects hash-chain tampering.
 - **CLI & settings**: `ghostex security log [--last <n>] [--json]` (exits code 2 if tampered).
 - **Gotchas**: Devices, Accounts, and secret/key settings are never writable via `ghostex settings`.
@@ -529,7 +530,7 @@ Tamper-evident hash-chained log of every sensitive action on this computer (pair
 
 Lets any agent apply requested Ghostex changes (settings, features, default models, closing unused projects, Spaces, computer names, wake-on-LAN) with a full undoable history.
 
-- **Open / enable**: Always available. Review or undo in **Settings > Agent Permissions > Changes by agents** (phone: **Settings > Computer > Agent Permissions**).
+- **Open / enable**: Always available. Review or undo in **Settings > Agent Permissions > What agents did** (phone: **Settings > Computer > Agent Permissions**).
 - **Key capabilities**: Three actions always show an **Approve/Deny** card: changing coordinator thread models / low-usage behavior, turning a feature/extension on, and waking a sleeping computer. Other allowed changes apply immediately with one-click **Undo**.
 - **CLI & settings**: `ghostex changes [--since today|30d]`, `ghostex changes undo <n>`, `ghostex features [on|off <name>]`, `ghostex coordinator setup threads|low-usage`, `ghostex agents default|show|hide`, `ghostex projects close|reopen`, `ghostex spaces`, `ghostex notifications clear`, `ghostex open-page <page>`, `ghostex computers wake|reconnect|rename|icon`, `ghostex phones`.
 - **Gotchas**: Approvals, sign-ins, passwords, pairing, spending limit resets, and thread-location rules remain owner-only; cleared notifications cannot be undone.

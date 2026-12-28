@@ -1,33 +1,38 @@
-//! Settings > Permissions: how agents ask before acting, on one page. From the top: the three
-//! level cards (with a quiet Custom when a switch below no longer matches the level), Delete
-//! commands, Everyday auto-approvals, the level of each GBot, then two folds: Overrides (a project's own level) and
-//! Protected folders and extra guardrails. Picking Skip permissions shows its notice once and asks
-//! for Touch ID, Windows Hello or the password first.
+//! Settings > Agent Permissions: what agents may do without the user, what they did, and what always
+//! asks, on one page. From the top: the level (level.rs), what differs from it (exceptions.rs),
+//! what Autopilot may do while it answers (autopilot_answers.rs), then what agents did and what
+//! always asks (security.rs), and the rules set on other pages. Picking Skip permissions shows its
+//! notice once and asks for Touch ID, Windows Hello or the password first.
 //!
 //! The level and its switches are keys of the settings file (packages/settings-catalog/src/
 //! permission_level.rs, where the user's decision is); the supervisor, read-only threads, the hard
 //! limits and GitHub commands are gxserver's Autopilot choices (`/api/autopilot`), so phones and
 //! `ghostex autopilot` keep reading and changing them as before.
 //!
-//! CDXC:Permissions 2026-12-06 DECISION: User: "i want 1 cohesive ux ... I wanna move most stuff to a new permissions page and keep autopilot just for few things that it makes sense to keep it for". The design page's layout: level cards with a Custom tag as Settings > Experience has, Delete commands with the supervisor model, Everyday auto-approvals, then the collapsed Overrides and Protected folders and extra guardrails folds. Agent approvals, Never stop for approvals and Trust project folders automatically left Settings > Agents; When it asks permission, Removals Claude flags, the hard limits, GitHub commands and read-only threads left Settings > Autopilot. Supersedes CDXC:AgentProviders 2026-11-14 (turning folder trust on asked for the system's prompt): folder trust is part of Ask for risky things, and only Skip permissions asks.
-//! With another computer picked at the top (machine_picker.rs) the level, Delete commands and
-//! Everyday auto-approvals are that computer's (`/api/machineSettings`, server/src/server/
-//! machine_settings.rs) and its Autopilot choices come from its `/api/autopilot`. That gxserver
-//! checks every change as it checks any API write, so the level can be lowered from here but only
-//! raised on that computer or its paired phone, after Touch ID, Windows Hello or Face ID there
-//! (CDXC:Permissions 2026-12-19 DECISION in machine_settings.rs). Overrides, Allowed folders and the
-//! approvals below name that computer's projects and folders, so they stay on it.
+//! CDXC:Permissions 2026-12-06 DECISION: User: "i want 1 cohesive ux ... I wanna move most stuff to a new permissions page and keep autopilot just for few things that it makes sense to keep it for". Agent approvals, Never stop for approvals and Trust project folders automatically left Settings > Agents; When it asks permission, Removals Claude flags, the hard limits, GitHub commands and read-only threads left Settings > Autopilot. Supersedes CDXC:AgentProviders 2026-11-14 (turning folder trust on asked for the system's prompt): folder trust is part of Ask for risky things, and only Skip permissions asks.
+//!
+//! CDXC:Permissions 2026-12-28 DECISION: User, picking from the page of layouts for Agent Permissions: one page in the order people want it (Q1 "one page", over tabs and over a table of the levels), a list of only what differs from the level (Q2 "only different"), the switches a level sets in one closed row (Q3 "folded"), every line of what always asks on the page (Q4 "on page"), and one short line at Approve with, with the full text behind an i (Q5). Each level's card says what runs and what asks. Supersedes the order, the Custom tag beside the heading and the two folds at the bottom of 2026-12-06.
+//! With another computer picked in the title (computer_title.rs) the level and its switches are
+//! that computer's (`/api/machineSettings`, server/src/server/machine_settings.rs) and its Autopilot
+//! choices come from its `/api/autopilot`. That gxserver checks every change as it checks any API
+//! write, so the level can be lowered from here but only raised on that computer or its paired
+//! phone, after Touch ID, Windows Hello or Face ID there (CDXC:Permissions 2026-12-19 DECISION in
+//! machine_settings.rs). Exceptions, Allowed folders and everything below them name that computer's
+//! projects and folders, so they stay on it.
 //! SEE-ALSO: packages/settings-catalog/src/pages/permissions.rs (its search rows), apps/desktop/src/app/window/onboarding/permissions_step.rs (the same pick in onboarding), server/src/settings_agent_writable.rs (agents may lower the level, never raise it).
-/// Every GBot's level, in one list.
-mod gbot_levels;
+mod autopilot_answers;
+mod exceptions;
+mod level;
 
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::SettingOption;
-use super::super::fields::notice::{is_service_unreachable, service_unreachable_state};
+use super::super::fields::notice::{
+    is_service_unreachable, service_unreachable_state, settings_notice_colors,
+};
 use super::super::fields::{
-    ButtonVariant, FieldStates, FoldFrame, FoldRow, ROW_PADDING_X, ROW_PADDING_Y, RowSpec,
-    SettingsDialogSpec, SettingsPage, custom_note, dialog_footer, select_field, setting_row,
-    settings_button, settings_dialog, settings_fold_row, settings_section,
+    ButtonVariant, CHECK_ICON, DropdownState, FieldStates, FoldFrame, FoldRow, RowSpec,
+    SettingsDialogSpec, SettingsPage, dialog_footer, icon, select_field, setting_row,
+    settings_button, settings_dialog, settings_fold_row, settings_icon, settings_section,
     settings_section_heading, static_note, toggle_field_with,
 };
 use super::super::model::SettingsTabId;
@@ -64,6 +69,8 @@ const OPEN_PAGES: &str = "agentPagesOpenWithoutAsking";
 /// What the system prompt says Ghostex is trying to do ("Ghostex is trying to …" on macOS).
 const PRESENCE_REASON: &str =
     "turn on Skip permissions, so agents run commands and edits without asking you";
+/// Why a closed row's switches show during a search.
+const OPEN_WHILE_SEARCHING: &str = "Open while the search matches settings in it.";
 
 pub(crate) fn permissions_tab_view(store: &Entity<SettingsStore>, cx: &mut App) -> AnyView {
     cx.new(|cx| PermissionsTab::new(store.clone(), cx)).into()
@@ -108,13 +115,19 @@ pub(crate) struct PermissionsTab {
     saving: usize,
     was_active: bool,
     notice: Notice,
-    overrides_open: bool,
-    guardrails_open: bool,
-    /// Approvals for this computer and the security log, drawn below this page's own sections
-    /// (formerly Settings > Security; CDXC:Permissions 2026-12-08 in security.rs).
+    /// Fine-tune this level and Steps you allow are open (level.rs, autopilot_answers.rs).
+    fine_tune_open: bool,
+    steps_open: bool,
+    /// What agents did and what always asks, drawn below this page's own sections (formerly
+    /// Settings > Security; CDXC:Permissions 2026-12-08 in security.rs).
     security: Entity<super::security::SecurityTab>,
-    /// This computer's GBots as `/api/gbots {op:"list"}` answered them (gbot_levels.rs).
+    /// This computer's GBots as `/api/gbots {op:"list"}` answered them (exceptions.rs).
     gbots: Vec<Value>,
+    /// The menu of Add exception, and the project or GBot picked there that has no level yet.
+    add_exception: DropdownState,
+    adding_exception: Option<exceptions::Follower>,
+    /// The last press would have raised another computer's level.
+    raise_refused: bool,
     confirm_focus: FocusHandle,
     /// The Allowed folders dialog is open.
     allowed_folders_open: bool,
@@ -198,16 +211,25 @@ fn row_id(id: String) -> &'static str {
     leaked
 }
 
-/// A line of muted text with a row's padding.
-fn note_line(p: &SettingsPalette, text: impl Into<SharedString>) -> AnyElement {
+/// A few quiet words at the right of a row or a heading.
+fn quiet(p: &SettingsPalette, text: impl Into<SharedString>) -> AnyElement {
     div()
-        .w_full()
-        .px(px(ROW_PADDING_X))
-        .py(px(ROW_PADDING_Y + 2.0))
         .text_size(px(13.0))
+        .line_height(px(18.0))
         .text_color(hsla(p.muted))
-        .child(text.into())
+        .child(tr_text(text))
         .into_any_element()
+}
+
+/// The section that holds a row now, for a link that names the one it had before 28 Dec 2026.
+fn section_now(section: &str) -> Option<&'static str> {
+    Some(match section {
+        "deletes" => "everyday",
+        "gbots" => "overrides",
+        "approvals" => "stillAsks",
+        "log" => "agentChanges",
+        _ => return None,
+    })
 }
 
 impl PermissionsTab {
@@ -221,6 +243,8 @@ impl PermissionsTab {
             if !active {
                 page.notice = Notice::Closed;
                 page.allowed_folders_open = false;
+                page.adding_exception = None;
+                page.raise_refused = false;
             }
             page.was_active = active;
             cx.notify();
@@ -236,10 +260,13 @@ impl PermissionsTab {
             saving: 0,
             was_active: true,
             notice: Notice::Closed,
-            overrides_open: false,
-            guardrails_open: false,
+            fine_tune_open: false,
+            steps_open: false,
             security,
             gbots: Vec::new(),
+            add_exception: DropdownState::default(),
+            adding_exception: None,
+            raise_refused: false,
             confirm_focus: cx.focus_handle(),
             allowed_folders_open: false,
             allowed_folders_note: None,
@@ -325,6 +352,8 @@ impl PermissionsTab {
         self.autopilot = None;
         self.error = None;
         self.notice = Notice::Closed;
+        self.adding_exception = None;
+        self.raise_refused = false;
         self.reload(cx);
     }
 
@@ -339,13 +368,7 @@ impl PermissionsTab {
         {
             return false;
         }
-        let name = self
-            .machine_name
-            .clone()
-            .unwrap_or_else(|| "that computer".into());
-        self.error = Some(format!(
-            "To raise the level on {name}, open Settings > Agent Permissions there, or on a phone paired with it, and confirm with Touch ID, Windows Hello or Face ID. You can lower it from here."
-        ));
+        self.raise_refused = true;
         cx.notify();
         true
     }
@@ -432,6 +455,29 @@ impl PermissionsTab {
         self.call(json!({ "op": "set", "patch": patch }), cx);
     }
 
+    /// A link to a row opens the closed row that holds it, one to the log (the bell's security
+    /// rows) opens the log, and one to a section from before 28 Dec 2026 goes to where its rows
+    /// are now.
+    fn follow_section_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tracker = self
+            .store
+            .update(cx, |store, _| store.tracker(SettingsTabId::Permissions));
+        let Some(section) = tracker.borrow().pending_scroll.clone() else {
+            return;
+        };
+        if let Some(now) = section_now(&section) {
+            tracker.borrow_mut().pending_scroll = Some(now.to_string());
+        }
+        match section.as_str() {
+            "log" => self
+                .security
+                .update(cx, |security, cx| security.open_log(window, cx)),
+            "everyday" | "deletes" => self.fine_tune_open = true,
+            "guardrails" => self.steps_open = true,
+            _ => {}
+        }
+    }
+
     fn autopilot_config(&self) -> Value {
         self.autopilot
             .as_ref()
@@ -449,6 +495,7 @@ impl PermissionsTab {
         ) {
             return;
         }
+        self.raise_refused = false;
         let values = self.values(cx);
         if level == PermissionLevel::SkipPermissions && !skip_confirmed(values.map()) {
             self.open_notice(SkipFor::Computer, window, cx);
@@ -577,317 +624,16 @@ impl PermissionsTab {
         self.apply(patch, cx);
     }
 
-    /// The three level cards, with Custom beside the heading when a switch below no longer
-    /// matches the level.
-    fn level_section(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
-        let values = self.values(cx);
-        let current = computer_level(values.map());
-        let custom = preset_matching(values.map()).is_none();
-        let cards = PermissionLevel::ALL.into_iter().map(|level| {
-            let selected = level == current;
-            let hover = p.raised_hover;
-            div()
-                .id(SharedString::from(format!(
-                    "permissions-level-{}",
-                    level.as_str()
-                )))
-                .role(gpui::Role::RadioButton)
-                .aria_label(level.label())
-                .aria_toggled(a11y_toggled(selected))
-                .flex_1()
-                // One under the other when three don't fit.
-                .min_w(px(110.0))
-                .px(px(14.0))
-                .py(px(12.0))
-                .rounded(px(12.0))
-                .border_1()
-                .border_color(hsla(p.hairline))
-                .bg(hsla(if selected {
-                    p.card_picked_fill()
-                } else {
-                    p.raised
-                }))
-                .cursor_pointer()
-                .hover(move |this| this.bg(hsla(hover)))
-                .on_press(cx, move |page: &mut Self, window, cx| {
-                    page.pick_level(level, window, cx)
-                })
-                .child(
-                    div()
-                        .text_size(px(14.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(hsla(p.foreground))
-                        .child(level.label()),
-                )
-                .child(
-                    div()
-                        .mt(px(6.0))
-                        .text_size(px(13.0))
-                        .line_height(px(18.0))
-                        .text_color(hsla(p.muted))
-                        .child(level.description()),
-                )
-        });
-        v_flex()
-            .w_full()
-            .gap(px(12.0))
-            .child(settings_section_heading(
-                p,
-                "Default level",
-                Some(match &self.machine_name {
-                    Some(name) => ghostex_i18n::tr_args("How every agent on {computer} asks before acting. Pairing, Easy Connect, Collab and private secret cards always ask.", &[("computer", name.as_str())]).into(),
-                    None => "How every agent on this computer asks before acting. Pairing, Easy Connect, Collab and private secret cards always ask.".into(),
-                }),
-                custom.then(|| custom_note(p)),
-            ))
-            .child(
-                h_flex()
-                    .w_full()
-                    .flex_wrap()
-                    .gap(px(10.0))
-                    .items_stretch()
-                    .children(cards),
-            )
-            .into_any_element()
-    }
-
-    fn deletes_section(
+    /// The rules about agents that have a page of their own.
+    fn other_pages_section(
         &mut self,
         p: &SettingsPalette,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::Div> {
-        let values = self.values(cx);
-        let mut rows = vec![toggle_field_with(
-            p,
-            DELETE_CHECK_SETTING,
-            RowSpec::new("Check delete commands with the supervisor").description(
-                "On Skip permissions, commands that delete files or data go to the supervisor model first, even while Autopilot is off. If it doesn't approve, the command is blocked and the agent tries another way. Removing your home, system or project folder is always blocked.",
-            ),
-            delete_check_on(values.map()),
-            None,
-            |page: &mut Self, checked, _, cx| {
-                let mut patch = Map::new();
-                patch.insert(DELETE_CHECK_SETTING.to_string(), json!(checked));
-                page.apply(patch, cx);
-            },
-            cx,
-        )];
-        let label = self
-            .autopilot
-            .as_ref()
-            .and_then(|view| view["supervisorLabels"]["supervisor"].as_str())
-            .map(str::to_string);
-        let change = settings_button(
-            p,
-            "permissions-change-supervisor",
-            "Change in Autopilot",
-            Some("modals/settings/arrow-up-right.svg"),
-            ButtonVariant::Outline,
-            false,
-            None,
-            |page: &mut Self, _window, cx| {
-                page.store.update(cx, |store, cx| {
-                    store.open_advanced_fold(SettingsTabId::Autopilot);
-                    store.scroll_to_section(SettingsTabId::Autopilot, "supervisor", cx);
-                });
-            },
-            cx,
-        );
-        rows.push(setting_row(
-            p,
-            "permissionsSupervisor",
-            RowSpec::new("Supervisor model").description(match label {
-                Some(label) => format!("{label}. The same supervisor Autopilot uses."),
-                None => "The same supervisor Autopilot uses.".to_string(),
-            }),
-            None,
-            change,
-            cx,
-        ));
-        settings_section(p, "Delete commands", None, None, rows)
-    }
-
-    fn everyday_section(
-        &mut self,
-        p: &SettingsPalette,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::Div> {
-        let values = self.values(cx);
-        let mut rows = vec![
-            toggle_field_with(
-                p,
-                TRUST_PROJECT_FOLDERS_SETTING,
-                RowSpec::new("Trust project and worktree folders").description(
-                    "Mark each project and worktree folder as trusted before its agent starts, so no session stops at \"Do you trust this folder?\".",
-                ),
-                trust_project_folders_on(values.map()),
-                None,
-                |page: &mut Self, checked, _, cx| {
-                    let mut patch = Map::new();
-                    patch.insert(TRUST_PROJECT_FOLDERS_SETTING.to_string(), json!(checked));
-                    patch.insert(
-                        TRUST_PROJECT_FOLDERS_CONFIRMED_SETTING.to_string(),
-                        json!(if checked { now() } else { String::new() }),
-                    );
-                    page.apply(patch, cx);
-                },
-                cx,
-            ),
-            toggle_field_with(
-                p,
-                PLAN_EXIT_SETTING,
-                RowSpec::new("Switch from plan mode to edit mode").description(
-                    "Approve an agent's \"Ready to code?\" at once in Native chats on Skip permissions.",
-                ),
-                plan_exit_on(values.map()),
-                None,
-                |page: &mut Self, checked, _, cx| {
-                    let mut patch = Map::new();
-                    patch.insert(PLAN_EXIT_SETTING.to_string(), json!(checked));
-                    page.apply(patch, cx);
-                },
-                cx,
-            ),
-        ];
-        // Not shown while the built-in browser is uninstalled (CDXC:CefRuntime 2026-12-08 in
-        // tabs/general/web_runtime.rs).
-        if !super::general::web_runtime::built_in_browser_removed() {
-            rows.push(toggle_field_with(
-                p,
-                "permissionsOpenPages",
-                RowSpec::new("Open preview pages in the Browser")
-                    .description("Let agents open and switch Browser pages without asking."),
-                values.bool(OPEN_PAGES),
-                None,
-                |page: &mut Self, checked, _, cx| {
-                    let mut patch = Map::new();
-                    patch.insert(OPEN_PAGES.to_string(), json!(checked));
-                    page.apply(patch, cx);
-                },
-                cx,
-            ));
-        }
-        // An older gxserver may not send it; the row then stays hidden.
-        if let Some(on) = self.autopilot_config()["readOnlyLeavePlan"].as_bool() {
-            rows.push(toggle_field_with(
-                p,
-                "autopilotReadOnlyLeavePlan",
-                RowSpec::new("Let read-only helper threads leave plan mode").description(
-                    "Approve a read-only helper's request to stop planning and start changing files.",
-                ),
-                on,
-                None,
-                |page: &mut Self, checked, _, cx| {
-                    page.set_autopilot(json!({ "readOnlyLeavePlan": checked }), cx)
-                },
-                cx,
-            ));
-        }
-        settings_section(p, "Everyday auto-approvals", None, None, rows)
-    }
-
-    fn fold(
-        &mut self,
-        p: &SettingsPalette,
-        id: &'static str,
-        label: &'static str,
-        open: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        settings_fold_row(
-            p,
-            FoldRow {
-                id: id.into(),
-                label: label.into(),
-                open,
-                frame: FoldFrame::Card,
-                trailing: None,
-                held_open: None,
-            },
-            move |page: &mut Self, _window, cx| {
-                match id {
-                    "permissions-overrides-fold" => page.overrides_open = !page.overrides_open,
-                    _ => page.guardrails_open = !page.guardrails_open,
-                }
-                cx.notify();
-            },
-            cx,
-        )
-    }
-
-    fn overrides_section(
-        &mut self,
-        p: &SettingsPalette,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::Div> {
-        let values = self.values(cx);
-        let projects = self
-            .autopilot
-            .as_ref()
-            .and_then(|view| view["projects"].as_array())
-            .cloned()
-            .unwrap_or_default();
-        let mut options = vec![option("This computer's level", "")];
-        options.extend(
-            PermissionLevel::ALL
-                .into_iter()
-                .map(|level| option(level.label(), level.as_str())),
-        );
-        let mut rows = Vec::new();
-        for project in projects {
-            let Some(project_id) = project["projectId"].as_str().map(str::to_string) else {
-                continue;
-            };
-            let name = project["name"].as_str().unwrap_or(&project_id).to_string();
-            let current = project_override(values.map(), &project_id)
-                .map(PermissionLevel::as_str)
-                .unwrap_or("");
-            rows.push(select_field(
-                self,
-                p,
-                row_id(format!("permissions-project-{project_id}")),
-                RowSpec::new(name),
-                None,
-                &options,
-                current,
-                Some(240.0),
-                move |page: &mut Self, value, window, cx| {
-                    page.set_project_level(project_id.clone(), value, window, cx)
-                },
-                window,
-                cx,
-            ));
-        }
-        if rows.is_empty() {
-            rows.push(note_line(
-                p,
-                "Your projects show here once Ghostex's background service answers.",
-            ));
-        }
-        rows.push(note_line(
-            p,
-            "A project's worktrees follow it. An agent's own permission mode, set in its row under Settings > Agents, wins over these for that agent.",
-        ));
-        settings_section(
-            p,
-            "Project levels",
-            Some("Give a project its own level.".into()),
-            None,
-            rows,
-        )
-    }
-
-    fn guardrails_section(
-        &mut self,
-        p: &SettingsPalette,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Div> {
         let open_home = settings_button(
             p,
             "permissions-open-home-folders",
-            "Open",
+            "Open in Agents",
             Some("modals/settings/arrow-up-right.svg"),
             ButtonVariant::Outline,
             false,
@@ -902,8 +648,7 @@ impl PermissionsTab {
         let mut rows = vec![setting_row(
             p,
             "permissionsHomeFolders",
-            RowSpec::new("Folders agents can't read in your home folder")
-                .description("Set under Settings > Agents > Home folder."),
+            RowSpec::new("Folders agents can't read").hint("In your home folder"),
             None,
             open_home,
             cx,
@@ -912,7 +657,7 @@ impl PermissionsTab {
             let open_connectors = settings_button(
                 p,
                 "permissions-open-connectors",
-                "Open",
+                "Open Connectors",
                 Some("modals/settings/arrow-up-right.svg"),
                 ButtonVariant::Outline,
                 false,
@@ -927,77 +672,17 @@ impl PermissionsTab {
             rows.push(setting_row(
                 p,
                 "permissionsConnectors",
-                RowSpec::new("Connectors rules")
-                    .description("What agents may do through your connected apps."),
+                RowSpec::new("Connected apps").hint("What agents may do through Connectors"),
                 None,
                 open_connectors,
                 cx,
             ));
         }
-        let config = self.autopilot_config();
-        if config["limits"].is_object() {
-            rows.push(note_line(
-                p,
-                "Hard limits: Autopilot never crosses one while it answers cards for you, unless you turn it on here.",
-            ));
-            for (key, label, description) in HARD_LIMITS {
-                rows.push(toggle_field_with(
-                    p,
-                    *key,
-                    RowSpec::new(*label).description(*description).dependent(),
-                    config["limits"][*key].as_bool() == Some(true),
-                    None,
-                    move |page: &mut Self, checked, _, cx| {
-                        page.set_autopilot(json!({ "limits": { *key: checked } }), cx)
-                    },
-                    cx,
-                ));
-                if *key == "writeOutsideProject"
-                    && self.machine.is_none()
-                    && let Some(row) = self.allowed_folders_row(p, &config, cx)
-                {
-                    rows.push(row);
-                }
-            }
-        }
-        // An older gxserver sends no `ghCommands`, so the row stays hidden there.
-        if let Some(held) = config["ghCommands"].as_str() {
-            let held = held.to_string();
-            rows.push(select_field(
-                self,
-                p,
-                "autopilotGhCommands",
-                RowSpec::new("GitHub commands").description(match held.as_str() {
-                    "checkSupervisor" => "The supervisor checks each gh command that changes something on GitHub, and approves it or tells the agent what to do instead.",
-                    "holdRisky" => "Commands that are hard to undo or touch access (deleting, repository settings, secrets, keys) are declined; the rest are approved.",
-                    _ => "Other gh commands are approved. Merging, pull requests, comments, releases and workflows follow the hard limits.",
-                }),
-                None,
-                &[
-                    option("Allow all", "allowAll"),
-                    option("Check them with the supervisor", "checkSupervisor"),
-                    option("Hold the risky ones", "holdRisky"),
-                ],
-                held.as_str(),
-                Some(300.0),
-                |page: &mut Self, value, _, cx| {
-                    page.set_autopilot(json!({ "ghCommands": value }), cx)
-                },
-                window,
-                cx,
-            ));
-        }
-        settings_section(
-            p,
-            "Protected folders and extra guardrails",
-            None,
-            None,
-            rows,
-        )
+        settings_section(p, "Set on other pages", None, None, rows)
     }
 
-    /// The Allowed folders row, under the two limits on changes and deletes outside the project
-    /// while one of them holds; `None` with both allowed, or from a gxserver without the list.
+    /// The Allowed folders row, while one of the two limits on changes and deletes outside the
+    /// project holds; `None` with both allowed, or from a gxserver without the list.
     ///
     /// CDXC:Autopilot 2026-12-07 DECISION in server/src/autopilot/allowed_folders.rs (#1345): one
     /// row whose button opens the list in a dialog, so the page stays short.
@@ -1014,10 +699,14 @@ impl PermissionsTab {
         if !holds {
             return None;
         }
-        let description = match folders.len() {
-            0 => "Folders outside the project where Autopilot may still change and delete files, such as a build tool's temporary folders.".to_string(),
-            1 => "1 folder outside the project where Autopilot may change and delete files.".to_string(),
-            count => format!("{count} folders outside the project where Autopilot may change and delete files."),
+        let hint = match folders.len() {
+            0 => ghostex_i18n::tr("None yet").to_string(),
+            1 => ghostex_i18n::tr("1 folder outside the project it may change and clean up")
+                .to_string(),
+            count => ghostex_i18n::tr_args(
+                "{count} folders outside the project it may change and clean up",
+                &[("count", &count.to_string())],
+            ),
         };
         let button = settings_button(
             p,
@@ -1042,9 +731,9 @@ impl PermissionsTab {
         Some(setting_row(
             p,
             "autopilotAllowedFolders",
-            RowSpec::new("Allowed folders")
-                .description(description)
-                .dependent(),
+            RowSpec::new("Allowed folders").hint(hint).description(
+                "Folders outside the project where Autopilot may still change and delete files, such as a build tool's temporary folders.",
+            ),
             None,
             button,
             cx,
@@ -1352,46 +1041,6 @@ impl PermissionsTab {
     }
 }
 
-/// The hard limits: their key in Autopilot's `limits`, label and line (moved from Settings >
-/// Autopilot; CDXC:Autopilot 2026-11-30 Q292/Q310 on `writeOutsideProject` still holds).
-const HARD_LIMITS: &[(&str, &str, &str)] = &[
-    (
-        "pushBranch",
-        "Push a branch",
-        "Push work to a branch other than main. Nothing reaches your users.",
-    ),
-    (
-        "finishRelease",
-        "Finish a release you asked for",
-        "Retry its failed jobs, push and publish it. It never starts one.",
-    ),
-    (
-        "pushMain",
-        "Push main",
-        "Other sessions' local commits could go with it.",
-    ),
-    (
-        "merge",
-        "Merge pull requests",
-        "Merge a pull request on GitHub.",
-    ),
-    (
-        "deleteOutsideProject",
-        "Delete outside the project",
-        "Delete files outside the project and its work folders.",
-    ),
-    (
-        "writeOutsideProject",
-        "Change files outside the project",
-        "Edit files outside the project. Never keys or settings files.",
-    ),
-    (
-        "postPublicly",
-        "Post publicly",
-        "Post on Discord or X, comment on GitHub, or send email.",
-    ),
-];
-
 impl Render for PermissionsTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tab = SettingsTabId::Permissions;
@@ -1424,36 +1073,20 @@ impl Render for PermissionsTab {
         if ask_to_skip {
             self.pick_level(PermissionLevel::SkipPermissions, window, cx);
         }
+        self.follow_section_link(window, cx);
         let shown = |section: &str| {
             let result = search.section(section);
             !result.is_searching || result.has_visible()
         };
+        // A search that matches the switches of a closed row shows them in place.
+        let searching = search.tab.is_searching;
         let remote = self.machine.is_some();
-        if remote && self.remote_values.is_none() && self.error.is_none() {
-            blocks.push(PageBlock::plain(static_note(
-                &p,
-                "Reading that computer's permissions…",
-                false,
-            )));
-        }
-        if shown("level") && (!remote || self.remote_values.is_some()) {
-            let mut block = PageBlock::plain(self.level_section(&p, cx));
-            if blocks.is_empty() {
-                block.margin_top += 20.0;
-            }
-            blocks.push(block);
-        }
-        if shown("deletes")
-            && (!remote || self.remote_values.is_some())
-            && let Some(section) = self.deletes_section(&p, cx)
-        {
-            blocks.push(PageBlock::section("deletes", section));
-        }
-        if shown("everyday")
-            && (!remote || self.remote_values.is_some())
-            && let Some(section) = self.everyday_section(&p, cx)
-        {
-            blocks.push(PageBlock::section("everyday", section));
+        // What is wrong comes first.
+        if !remote && !searching {
+            let warning = self
+                .security
+                .update(cx, |security, cx| security.log_changed_card(&p, cx));
+            blocks.extend(warning.map(PageBlock::plain));
         }
         if self.error.as_deref().is_some_and(is_service_unreachable) {
             blocks.push(PageBlock::plain(service_unreachable_state(
@@ -1465,61 +1098,67 @@ impl Render for PermissionsTab {
         } else if let Some(error) = self.error.clone() {
             blocks.push(PageBlock::plain(static_note(&p, error, true)));
         }
-        // A search that matches a fold's rows shows them in place, as Advanced folds do.
-        let searching = search.tab.is_searching;
+        let reading = remote && self.remote_values.is_none();
+        if reading && self.error.is_none() {
+            blocks.push(PageBlock::plain(static_note(
+                &p,
+                "Reading that computer's permissions…",
+                false,
+            )));
+        }
+        if shown("level") && !reading {
+            blocks.push(PageBlock::section("level", self.level_section(&p, cx)));
+        }
+        if shown("everyday")
+            && !reading
+            && let Some(section) = self.fine_tune_section(&p, searching, cx)
+        {
+            let mut block = PageBlock::section("everyday", section);
+            // As near to the cards as they are to their heading.
+            if shown("level") {
+                block.margin_top = -12.0;
+            }
+            blocks.push(block);
+        }
+        if shown("overrides")
+            && !remote
+            && let Some(section) = self.exceptions_section(&p, window, cx)
+        {
+            blocks.push(PageBlock::section("overrides", section));
+        }
+        if shown("guardrails")
+            && let Some(section) = self.autopilot_section(&p, searching, window, cx)
+        {
+            blocks.push(PageBlock::section("guardrails", section));
+        }
         if remote {
             let name = self.machine_name.clone().unwrap_or_default();
             blocks.push(PageBlock::plain(static_note(
                 &p,
-                format!("You can lower {name}'s level from here; raise it on {name} or its paired phone. Project overrides, GBots, Allowed folders, approvals and the Activity log name {name}'s own projects and folders, so they are changed in Settings on {name}."),
-                false,
+                ghostex_i18n::tr_args(
+                    "Exceptions, allowed folders, what agents did and what always asks are in Settings on {computer}.",
+                    &[("computer", &name)],
+                ),
+                true,
             )));
-        }
-        if shown("gbots")
-            && !remote
-            && let Some(section) = self.gbots_section(&p, window, cx)
-        {
-            blocks.push(PageBlock::section("gbots", section));
-        }
-        if shown("overrides") && !remote {
-            if !searching {
-                let open = self.overrides_open;
-                blocks.push(PageBlock::section(
-                    "overridesFold",
-                    self.fold(&p, "permissions-overrides-fold", "Overrides", open, cx),
-                ));
-            }
-            if (searching || self.overrides_open)
-                && let Some(section) = self.overrides_section(&p, window, cx)
-            {
-                blocks.push(PageBlock::section("overrides", section));
-            }
-        }
-        if shown("guardrails") {
-            if !searching {
-                let open = self.guardrails_open;
-                blocks.push(PageBlock::section(
-                    "guardrailsFold",
-                    self.fold(
-                        &p,
-                        "permissions-guardrails-fold",
-                        "Protected folders and extra guardrails",
-                        open,
-                        cx,
-                    ),
-                ));
-            }
-            if (searching || self.guardrails_open)
-                && let Some(section) = self.guardrails_section(&p, window, cx)
-            {
-                blocks.push(PageBlock::section("guardrails", section));
-            }
-        }
-        if !remote {
+        } else {
             blocks.extend(
                 self.security
                     .update(cx, |security, cx| security.blocks(&p, window, cx)),
             );
+            if shown("otherPages")
+                && let Some(section) = self.other_pages_section(&p, cx)
+            {
+                blocks.push(PageBlock::section("otherPages", section));
+            }
+            if shown("helperNames")
+                && let Some(section) = super::security::helper_names_section(&p)
+            {
+                blocks.push(PageBlock::section("helperNames", section));
+            }
+        }
+        if let Some(first) = blocks.first_mut() {
+            first.margin_top = 20.0;
         }
         let dialog = self.render_notice(&p, window, cx);
         let folders_dialog = self.render_allowed_folders(&p, window, cx);
