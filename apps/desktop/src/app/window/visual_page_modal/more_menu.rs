@@ -353,6 +353,7 @@ impl GpuiVisualPageModalWindow {
     }
 
     fn run_more_action(&mut self, action: PageAction, cx: &mut Context<Self>) {
+        let page_window = self.more_menu.map(|menu| menu.parent);
         match action {
             // The row opens its panel on a press, and a press again folds it (no chat menu opens a
             // submenu on hover, CDXC:ContextMenus in native_chat/option_menu/render.rs).
@@ -385,6 +386,7 @@ impl GpuiVisualPageModalWindow {
                             title,
                         },
                         self.remote.clone(),
+                        page_window,
                         cx,
                     );
                 } else {

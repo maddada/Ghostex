@@ -255,6 +255,7 @@ impl GhostexGpuiApp {
                         title,
                     },
                     remote,
+                    Some(gpui::Window::window_handle(window)),
                     cx,
                 );
             }
