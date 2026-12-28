@@ -13,6 +13,7 @@ pub(crate) mod keys;
 pub(crate) mod main_computer;
 pub(crate) mod providers;
 pub(crate) mod runner;
+mod second_model;
 pub(crate) mod store;
 pub(crate) mod types;
 
@@ -31,3 +32,4 @@ pub(crate) use keys::set_up;
 pub(crate) use main_computer::{
     remember_state, MEDIA_REMOTE_ENDPOINT, SET_MEDIA_MAIN_COMPUTER_ENDPOINT,
 };
+pub use types::dollars;

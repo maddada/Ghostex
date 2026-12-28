@@ -31,6 +31,14 @@ impl MediaKind {
         }
     }
 
+    /// "Make this picture?" and "Picture made".
+    pub fn noun(self) -> &'static str {
+        match self {
+            Self::Image | Self::Edit => "picture",
+            Self::Video => "video",
+        }
+    }
+
     pub fn from_str_id(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "image" | "images" | "img" | "photo" => Some(Self::Image),
@@ -244,10 +252,10 @@ pub struct MediaConfig {
     pub antigravity_enabled: bool,
     #[serde(default = "default_true")]
     pub codex_enabled: bool,
-    /// Confirm paid single calls above this USD amount (default $0.25).
+    /// Agents ask before one that costs more than this (default $0.25).
     #[serde(default = "default_confirm_above_usd")]
     pub confirm_above_usd: f64,
-    /// Hard daily paid spend cap in USD (default $5.00).
+    /// Once this is spent in a day, agents ask before each paid one (default $5).
     #[serde(default = "default_daily_cap_usd")]
     pub daily_cap_usd: f64,
     /// Optional custom save directory on the main computer (defaults to `<root>/media/files`).
@@ -335,6 +343,25 @@ pub struct CatalogModel {
 }
 
 impl CatalogModel {
+    /// The model's own name: "Nano Banana 3" of the label "Nano Banana 3 (OpenRouter)".
+    pub fn name(&self) -> &str {
+        let label = self.label.trim();
+        match label.rsplit_once(" (") {
+            Some((name, service)) if service.starts_with(self.provider.label()) => name,
+            _ => label,
+        }
+    }
+
+    /// Who makes it, as the user is told: a plan by its own name, else "Nano Banana 3 on
+    /// OpenRouter".
+    pub fn maker(&self) -> String {
+        if self.included_in_plan {
+            self.provider.label().to_string()
+        } else {
+            format!("{} on {}", self.name(), self.provider.label())
+        }
+    }
+
     /// Estimates cost in USD for a call of `kind` with optional video `duration_secs` and `resolution`.
     pub fn estimate_cost_usd(
         &self,
@@ -458,6 +485,18 @@ pub struct GenerateInput {
     pub origin_computer: Option<String>,
     #[serde(default)]
     pub origin_server_id: Option<String>,
+}
+
+/// "$0.04", "$5", or "under $0.01".
+pub fn dollars(usd: f64) -> String {
+    let cents = (usd * 100.0).round();
+    if usd > 0.0 && cents < 1.0 {
+        "under $0.01".to_string()
+    } else if cents % 100.0 == 0.0 {
+        format!("${:.0}", cents / 100.0)
+    } else {
+        format!("${:.2}", cents / 100.0)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

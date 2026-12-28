@@ -77,8 +77,8 @@ pub(crate) enum SettingsTabId {
     /// Background model (id `backgroundModel`): the small, fast model for automatic and on-demand
     /// background jobs (tabs/background_model.rs).
     BackgroundModel,
-    /// Media Gen (id `mediaGen`): image, image-edit, and video generation models, keys, spending
-    /// guardrails, and main computer gallery (tabs/media_gen.rs).
+    /// Media Gen (id `mediaGen`): what pictures and videos cost, which model makes them, the plans
+    /// and keys behind them, and where they are kept (tabs/media_gen.rs).
     MediaGen,
     Accounts,
     /// Coordinators (id `coordinators`): the setup every coordinator shares (tabs/coordinators.rs).
@@ -768,6 +768,9 @@ pub(crate) struct SettingsOpenRequest {
     /// The saved account whose page the Accounts page opens on, with no sign-in started: the
     /// usage pop-up's computer rows (their settings button).
     pub(crate) initial_accounts_account: Option<String>,
+    /// The agent whose sign-in Accounts shows as it opens (`antigravity`): Media Gen's Sign In.
+    /// Set by that page, never by an open message.
+    pub(crate) accounts_sign_in: Option<String>,
     /// The voice agent key field (`xai`, `openai`) Voice agent focuses on arrival: Dictate's Add
     /// key / Check key (`native_chat/dictation.rs` `open_voice_agent_key`).
     pub(crate) initial_voice_agent_key: Option<String>,
@@ -896,6 +899,7 @@ impl SettingsOpenRequest {
                 .filter(|id| !id.trim().is_empty()),
             initial_accounts_account: optional_text(message, "initialAccountsAccount")
                 .filter(|id| !id.trim().is_empty()),
+            accounts_sign_in: None,
             initial_voice_agent_key: optional_text(message, "initialVoiceAgentKey")
                 .filter(|provider| provider == "xai" || provider == "openai"),
             initial_custom_view_id: optional_text(message, "initialCustomViewId"),

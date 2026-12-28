@@ -551,10 +551,13 @@ impl MediaGenPage {
                         page.banner = Some((
                             true,
                             match fb {
-                                Some(from) => format!(
-                                    "Generated using secondary fallback (primary failed: {from})."
-                                ),
-                                None => "Generated and saved to main computer gallery.".to_string(),
+                                Some(why) => match val.get("costNote").and_then(Value::as_str) {
+                                    Some(note) => note.to_string(),
+                                    None => format!(
+                                        "The first model couldn't make it, so the second one did: {why}"
+                                    ),
+                                },
+                                None => "Saved in your pictures and videos.".to_string(),
                             },
                         ));
                         if let Some(id) = new_id {

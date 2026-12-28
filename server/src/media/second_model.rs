@@ -1,0 +1,196 @@
+//! When the first model can't make a picture or video: whether the second one may step in by
+//! itself, and what the user is told about its price.
+
+use std::sync::Arc;
+
+use serde_json::Value;
+
+use crate::domain::{DomainRepository, DomainStateError};
+use crate::server::AppState;
+
+use super::types::{dollars, CatalogModel, MediaConfig, MediaKind, ModelRef};
+
+/// What one picture or video may cost before the user is asked.
+pub(crate) struct Limits {
+    pub(super) ask_above: f64,
+    pub(super) a_day: f64,
+    pub(super) spent_today: f64,
+}
+
+impl Limits {
+    pub(super) fn of(config: &MediaConfig, spent_today: f64) -> Self {
+        Self {
+            ask_above: config.confirm_above_usd,
+            a_day: config.daily_cap_usd,
+            spent_today,
+        }
+    }
+
+    pub(super) fn over_today(&self, cost: f64) -> bool {
+        self.spent_today + cost > self.a_day + 1e-6
+    }
+
+    /// Whether the user is asked first. `approved` is what they already said yes to for this one.
+    ///
+    /// CDXC:MediaGen 2026-12-28 DECISION: User, on the Media Gen page review, about a paid model stepping in when the one in a plan fails: "within my limits", which read "Yes, within my limits: Up to $0.25 it goes ahead, and you see what it cost. Above that, or once the day's limit is reached, the agent asks you first." So the second model is held to the same two limits as the first. Before this it ran without asking at any price.
+    pub(super) fn needs_ok(&self, model: &CatalogModel, cost: f64, approved: f64) -> bool {
+        !model.included_in_plan
+            && cost > approved + 1e-6
+            && (cost > self.ask_above + 1e-6 || self.over_today(cost))
+    }
+
+    /// Why the user is asked, as one sentence.
+    pub(super) fn reason(&self, cost: f64) -> String {
+        if self.over_today(cost) {
+            format!(
+                "You have spent {} today, and your limit is {} a day.",
+                dollars(self.spent_today),
+                dollars(self.a_day)
+            )
+        } else {
+            format!("You asked to be asked above {}.", dollars(self.ask_above))
+        }
+    }
+}
+
+/// Outside a chat nobody can press a button, so the caller hears the price and how to say yes.
+pub(super) fn needs_yes(message: String) -> DomainStateError {
+    DomainStateError {
+        code: "spendApprovalRequired",
+        message,
+    }
+}
+
+/// `Some((title, detail))` when a paid model made it because the first one couldn't: "Picture
+/// made for $0.04" and "Antigravity couldn't make it, so Nano Banana 3 on OpenRouter did. $1.24
+/// of $5 spent today."
+pub(super) fn stepped_in(
+    first: &CatalogModel,
+    result: &Value,
+    kind: MediaKind,
+) -> Option<(String, String)> {
+    let item = &result["item"];
+    if item["fallbackFrom"].as_str().is_none() || item["includedInPlan"].as_bool() == Some(true) {
+        return None;
+    }
+    let cost = item["actualCostUsd"]
+        .as_f64()
+        .or_else(|| item["estCostUsd"].as_f64())?;
+    let used: ModelRef = serde_json::from_value(serde_json::json!({
+        "provider": item["provider"],
+        "model": item["model"],
+    }))
+    .ok()?;
+    let used = super::catalog::lookup_or_synthesize(&used, kind);
+    let made = match kind {
+        MediaKind::Image => "Picture made",
+        MediaKind::Edit => "Picture edited",
+        MediaKind::Video => "Video made",
+    };
+    let mut detail = format!(
+        "{} couldn't make it, so {} did.",
+        first.maker(),
+        used.maker()
+    );
+    if let (Some(today), Some(limit)) = (
+        result["todaySpendUsd"].as_f64(),
+        result["dailyCapUsd"].as_f64(),
+    ) {
+        detail.push_str(&format!(
+            " {} of {} spent today.",
+            dollars(today),
+            dollars(limit)
+        ));
+    }
+    Some((format!("{made} for {}", dollars(cost)), detail))
+}
+
+/// Puts [`stepped_in`] in the chat that asked for the picture, once for each paid one.
+pub(super) async fn tell_chat(
+    state: &Arc<AppState>,
+    project_id: String,
+    session_id: String,
+    title: String,
+    detail: String,
+) {
+    let state = state.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
+            return;
+        };
+        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        let _ = crate::session_needs_you::add_auto_status_note_with_extras(
+            &state,
+            &db,
+            &repository,
+            &project_id,
+            &session_id,
+            &title,
+            &detail,
+            "",
+            "",
+            "",
+            // The next one at the same price is money too.
+            crate::session_needs_you::StatusNoteExtras {
+                allow_same_title: true,
+                ..Default::default()
+            },
+        );
+    })
+    .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn model(spec: &str) -> CatalogModel {
+        let model = ModelRef::parse(spec, None).expect("a known service");
+        crate::media::catalog::lookup_or_synthesize(&model, MediaKind::Image)
+    }
+
+    /// Trying this for real costs money.
+    #[test]
+    fn a_paid_model_is_held_to_both_limits_and_a_plan_to_none() {
+        let paid = model("openrouter:google/gemini-3.1-flash-image-preview");
+        let plan = model("codex:gpt-image");
+        let limits = |spent_today| Limits {
+            ask_above: 0.25,
+            a_day: 5.0,
+            spent_today,
+        };
+        assert!(!limits(1.2).needs_ok(&paid, 0.04, 0.0));
+        assert!(!limits(1.2).needs_ok(&paid, 0.25, 0.0));
+        assert!(limits(1.2).needs_ok(&paid, 0.26, 0.0));
+        assert!(!limits(4.96).needs_ok(&paid, 0.04, 0.0));
+        assert!(limits(4.97).needs_ok(&paid, 0.04, 0.0));
+        assert!(!limits(9.0).needs_ok(&plan, 0.0, 0.0));
+        // A yes to a dearer model covers a cheaper one, not the other way round.
+        assert!(!limits(4.97).needs_ok(&paid, 0.04, 0.4));
+        assert!(limits(1.2).needs_ok(&paid, 0.4, 0.04));
+    }
+
+    #[test]
+    fn a_paid_second_model_says_what_it_cost() {
+        let first = model("antigravity:nano-banana");
+        let made = |included: bool| {
+            json!({
+                "item": {
+                    "provider": "openrouter", "model": "google/gemini-3.1-flash-image-preview",
+                    "fallbackFrom": "antigravity:nano-banana (no answer)",
+                    "estCostUsd": 0.04, "actualCostUsd": null, "includedInPlan": included,
+                },
+                "todaySpendUsd": 1.24, "dailyCapUsd": 5.0,
+            })
+        };
+        assert_eq!(
+            stepped_in(&first, &made(false), MediaKind::Image),
+            Some((
+                "Picture made for $0.04".to_string(),
+                "Antigravity couldn't make it, so Nano Banana 3 on OpenRouter did. $1.24 of $5 spent today.".to_string(),
+            ))
+        );
+        assert_eq!(stepped_in(&first, &made(true), MediaKind::Image), None);
+    }
+}

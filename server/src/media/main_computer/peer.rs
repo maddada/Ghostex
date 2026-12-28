@@ -85,7 +85,7 @@ async fn dispatch_op(
     match op {
         "readState" => {
             let paths = state.paths.clone();
-            tokio::task::spawn_blocking(move || Ok(runner::local_read_state(&paths)))
+            tokio::task::spawn_blocking(move || Ok(runner::local_read_state_for(&paths, &params)))
                 .await
                 .map_err(|_| bad("Media Gen state read failed."))?
         }

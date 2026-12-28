@@ -1077,6 +1077,13 @@ pub(crate) mod native_sidebar {
 /// The notice cards' update button for an older computer (app/remote_conn/app_update.rs): the
 /// preview has no computers, so the button only checks for updates.
 pub(crate) mod remote_conn {
+    /// Settings > Media Gen's "Sign In…" on another computer (app/remote_conn/connected_computers.rs).
+    pub(crate) mod connected_computers {
+        pub(crate) fn gpui_remote_machine_for_server_id(_server_id: &str) -> Option<String> {
+            None
+        }
+    }
+
     pub(crate) mod app_update {
         use crate::app::window::native_modal_kit::{BoundPress, NoticeAction, NoticeCard};
 

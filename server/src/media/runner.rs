@@ -1,6 +1,6 @@
 //! Core Media Gen orchestration: config/key operations, interactive model & spend cards,
-//! primary -> secondary automatic fallback, main-computer execution, gallery storage, and
-//! local `--out` delivery.
+//! the second model when the first fails (`second_model.rs`), main-computer execution, gallery
+//! storage, and local `--out` delivery.
 
 use std::fs;
 use std::path::PathBuf;
@@ -20,9 +20,10 @@ use super::catalog;
 use super::keys;
 use super::main_computer::forward::{call_main_if_remote, ForwardTarget};
 use super::providers::{self, ProviderCallParams};
+use super::second_model::{self, Limits};
 use super::store;
 use super::types::{
-    CatalogModel, GenerateInput, InlineImage, MediaConfig, MediaGeneration, MediaKind,
+    dollars, CatalogModel, GenerateInput, InlineImage, MediaConfig, MediaGeneration, MediaKind,
     MediaProviderId, ModelRef,
 };
 
@@ -39,8 +40,16 @@ pub(crate) fn local_read_state(paths: &GxserverPaths) -> Value {
     let config = store::load_config(paths);
     let providers = keys::provider_status_list(paths, &config);
     let models = catalog::list_models(paths, &config, None, None, false, false);
+    let spend = store::spend_by_provider(paths);
     let today_spend = store::today_spend_usd(paths);
     let total_items = store::total_count(paths);
+    let of = |read: fn(&store::Spend) -> f64| -> Value {
+        spend
+            .iter()
+            .map(|(provider, spend)| (provider.clone(), json!(read(spend))))
+            .collect::<Map<_, _>>()
+            .into()
+    };
     let effective_dir = store::effective_files_dir(paths, &config)
         .to_string_lossy()
         .into_owned();
@@ -49,10 +58,44 @@ pub(crate) fn local_read_state(paths: &GxserverPaths) -> Value {
         "providers": providers,
         "models": models,
         "todaySpendUsd": today_spend,
+        "todayByProvider": of(|spend| spend.today),
+        "monthByProvider": of(|spend| spend.month),
         "totalCount": total_items,
+        "madeCount": store::made_count(paths),
         "effectiveOutputDir": effective_dir,
         "computerName": crate::connected_computers::this_computer_name(),
     })
+}
+
+/// [`local_read_state`] for `params`: with `checkSignIn` each plan's `signedIn` too, from its own
+/// CLI's login, the one its pictures are made with. That asks the CLI, which takes seconds, so
+/// only the Settings page wants it, after it has drawn the rest. Left out when the CLI can't say.
+pub(crate) fn local_read_state_for(paths: &GxserverPaths, params: &Map<String, Value>) -> Value {
+    let mut state = local_read_state(paths);
+    if params.get("checkSignIn").and_then(Value::as_bool) != Some(true) {
+        return state;
+    }
+    let home = paths.home_dir.as_path();
+    std::thread::scope(|scope| {
+        let checks: Vec<_> = state["providers"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+            .filter(|p| p["mode"] == "worker" && p["ready"] == true)
+            .map(|provider| {
+                scope.spawn(move || {
+                    let id = provider["id"].as_str().unwrap_or_default();
+                    if let Some(signed_in) = crate::agent_sign_in::chat_signed_in(home, id) {
+                        provider["signedIn"] = json!(signed_in);
+                    }
+                })
+            })
+            .collect();
+        for check in checks {
+            let _ = check.join();
+        }
+    });
+    state
 }
 
 /// Saves or removes one direct API provider key on THIS computer, validating it via a free endpoint.
@@ -183,6 +226,7 @@ pub(crate) fn local_set_config(
     params: &Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
     let mut cfg = store::load_config(paths);
+    let video_before = cfg.video.primary.clone();
 
     // Shorthand per-kind update: `{ kind: "image", primary: "...", secondary: "..." }`
     if let Some(kind_str) = params.get("kind").and_then(Value::as_str) {
@@ -214,6 +258,9 @@ pub(crate) fn local_set_config(
 
     if let Some(v) = params.get("videoAskBeforePick").and_then(Value::as_bool) {
         cfg.video_ask_before_pick = v;
+    } else if cfg.video.primary.is_some() && cfg.video.primary != video_before {
+        // A video model that was just picked is used, instead of asking each time.
+        cfg.video_ask_before_pick = false;
     }
     if let Some(v) = params.get("antigravityEnabled").and_then(Value::as_bool) {
         cfg.antigravity_enabled = v;
@@ -223,13 +270,13 @@ pub(crate) fn local_set_config(
     }
     if let Some(v) = params.get("confirmAboveUsd").and_then(Value::as_f64) {
         if !v.is_finite() || v < 0.0 || v > 1000.0 {
-            return Err(bad("Confirm above must be between $0 and $1000."));
+            return Err(bad("Type an amount between $0 and $1000."));
         }
         cfg.confirm_above_usd = (v * 100.0).round() / 100.0;
     }
     if let Some(v) = params.get("dailyCapUsd").and_then(Value::as_f64) {
         if !v.is_finite() || v < 0.0 || v > 10000.0 {
-            return Err(bad("Daily cap must be between $0 and $10,000."));
+            return Err(bad("Type an amount between $0 and $10,000."));
         }
         cfg.daily_cap_usd = (v * 100.0).round() / 100.0;
     }
@@ -513,30 +560,40 @@ pub(crate) async fn run_generate(
         (p, sec)
     };
 
+    let cost_of =
+        |model: &CatalogModel| model.estimate_cost_usd(kind, duration_secs, resolution.as_deref());
+    let first_info = catalog::lookup_or_synthesize(&primary, kind);
+    // What the user already said yes to: the model they picked themselves, at its price.
+    let mut approved = if price_already_confirmed {
+        cost_of(&first_info)
+    } else {
+        0.0
+    };
+    // Set when another model than the first one makes it.
+    let mut fallback_from: Option<String> = None;
+
     // Validate provider readiness for the chosen primary (or fall back immediately if secondary is ready).
     if !ready_providers.contains(&primary.provider) {
         if let Some(sec) = secondary
             .clone()
             .filter(|s| ready_providers.contains(&s.provider))
         {
+            fallback_from = Some(format!("{} (not ready)", primary.to_spec()));
             primary = sec;
             secondary = None;
         } else {
             return Err(bad(format!(
-                "{} is not ready on the main computer. Configure it in Settings > Media Gen (or pick another model).",
+                "{} isn't ready on the computer that keeps your keys. Set it up in Settings > Media Gen, or pick another model.",
                 primary.provider.label()
             )));
         }
     }
 
-    // 3. Spending Guardrail check ($0.25 per-call confirm / $5.00 daily cap).
+    // 3. The user's two limits: what one may cost, and what a day may cost.
+    let limits = Limits::of(&config, today_spend);
     let primary_info = catalog::lookup_or_synthesize(&primary, kind);
-    let est_cost = primary_info.estimate_cost_usd(kind, duration_secs, resolution.as_deref());
-    let needs_confirm = !primary_info.included_in_plan
-        && !price_already_confirmed
-        && (est_cost > config.confirm_above_usd || today_spend + est_cost > config.daily_cap_usd);
-
-    if needs_confirm {
+    let est_cost = cost_of(&primary_info);
+    if limits.needs_ok(&primary_info, est_cost, approved) {
         let cheaper_alt: Option<(CatalogModel, f64)> = secondary
             .as_ref()
             .filter(|s| ready_providers.contains(&s.provider))
@@ -545,19 +602,11 @@ pub(crate) async fn run_generate(
                 ready_models_for_kind
                     .iter()
                     .filter(|m| m.spec != primary.to_spec())
-                    .min_by(|a, b| {
-                        a.estimate_cost_usd(kind, duration_secs, resolution.as_deref())
-                            .partial_cmp(&b.estimate_cost_usd(
-                                kind,
-                                duration_secs,
-                                resolution.as_deref(),
-                            ))
-                            .unwrap_or(std::cmp::Ordering::Equal)
-                    })
+                    .min_by(|a, b| cost_of(a).total_cmp(&cost_of(b)))
                     .cloned()
             })
             .and_then(|alt| {
-                let c = alt.estimate_cost_usd(kind, duration_secs, resolution.as_deref());
+                let c = cost_of(&alt);
                 (c + 0.001 < est_cost).then_some((alt, c))
             });
 
@@ -569,31 +618,49 @@ pub(crate) async fn run_generate(
                 kind,
                 &primary_info,
                 est_cost,
-                today_spend,
-                config.daily_cap_usd,
+                &limits,
                 &prompt,
                 cheaper_alt.as_ref().map(|(m, c)| (m, *c)),
             )
             .await
             .map_err(bad)?;
             match decision {
-                SpendDecision::Approve => {}
+                SpendDecision::Approve => approved = est_cost,
                 SpendDecision::SwitchTo(alt_ref) => {
                     primary = alt_ref;
                     secondary = None;
+                    fallback_from = None;
                 }
                 SpendDecision::Cancel => {
-                    return Err(bad("Paid Media Gen call cancelled by user."));
+                    return Err(bad(format!(
+                        "The user said no, so no {} was made and nothing was spent.",
+                        kind.noun()
+                    )));
                 }
             }
         } else {
-            return Err(DomainStateError {
-                code: "spendApprovalRequired",
-                message: format!(
-                    "Estimated cost ~${est_cost:.2} for {} exceeds your guardrail (confirm above ${:.2}, today's spend ${today_spend:.2} / ${:.2} daily cap). Re-run with `--yes` to confirm.",
-                    primary_info.label, config.confirm_above_usd, config.daily_cap_usd
-                ),
-            });
+            return Err(second_model::needs_yes(format!(
+                "{} costs about {}. {} Run it again with `--model {} --yes` to go ahead.",
+                primary_info.maker(),
+                dollars(est_cost),
+                limits.reason(est_cost),
+                primary.to_spec()
+            )));
+        }
+    }
+
+    // A second model that needs the user's yes stays out of the first try, and is offered to them
+    // if that one fails.
+    let mut second_to_offer: Option<(ModelRef, CatalogModel, f64)> = None;
+    if let Some(second) = secondary
+        .clone()
+        .filter(|s| ready_providers.contains(&s.provider))
+    {
+        let info = catalog::lookup_or_synthesize(&second, kind);
+        let cost = cost_of(&info);
+        if limits.needs_ok(&info, cost, approved) {
+            second_to_offer = Some((second, info, cost));
+            secondary = None;
         }
     }
 
@@ -618,11 +685,13 @@ pub(crate) async fn run_generate(
         .clone()
         .unwrap_or_else(|| state.metadata.server_id.clone());
 
-    let exec_params = json!({
+    let mut exec_params = json!({
         "kind": kind.id(),
         "prompt": prompt,
         "primary": primary.to_spec(),
         "secondary": secondary.as_ref().map(ModelRef::to_spec),
+        "fallbackFrom": fallback_from,
+        "reportFailure": second_to_offer.is_some(),
         "size": input.size,
         "aspect": input.aspect,
         "durationSecs": duration_secs,
@@ -636,30 +705,46 @@ pub(crate) async fn run_generate(
     });
 
     // 5. Execute on Main Computer (remote or local).
-    let mut exec_result = match call_main_if_remote(
-        state,
-        "executeGeneration",
-        {
-            // When remote, ALWAYS request the file bytes back so the calling computer has a real local file!
-            let mut p = exec_params.clone();
-            p["includeFileBytes"] = json!(true);
-            p
-        },
-        REMOTE_GENERATE_TIMEOUT,
-    )
-    .await?
-    {
-        ForwardTarget::Remote(val) => {
-            state
-                .event_hub
-                .broadcast(json!({ "type": "mediaGalleryChanged" }));
-            val
+    let mut exec_result = execute_on_main_computer(state, &exec_params).await?;
+    let mut picked_second = false;
+    if let Some(failure) = exec_result["modelFailed"].as_str().map(str::to_string) {
+        // Only a model that said no gets here. A computer that can't be reached is an error, so a
+        // lost connection never starts a second, paid try.
+        let Some((second, info, cost)) = second_to_offer else {
+            return Err(bad(failure));
+        };
+        let failed = primary_info.maker();
+        let Some((ref pid, ref sid)) = session_ctx else {
+            return Err(second_model::needs_yes(format!(
+                "{failed} couldn't make it: {failure}\n{} can, for about {}. {} Run it again with `--model {} --yes` to use it.",
+                info.maker(),
+                dollars(cost),
+                limits.reason(cost),
+                second.to_spec()
+            )));
+        };
+        let yes = cards::ask_second_model(state, pid, sid, kind, &failed, &info, cost, &limits)
+            .await
+            .map_err(bad)?;
+        if !yes {
+            return Err(bad(format!(
+                "{failed} couldn't make it: {failure}\nThe user said no to {} for about {}, so nothing was spent.",
+                info.maker(),
+                dollars(cost)
+            )));
         }
-        ForwardTarget::Local => {
-            let map = exec_params.as_object().cloned().unwrap_or_default();
-            execute_resolved_on_main(state, map).await?
+        picked_second = true;
+        exec_params["fallbackFrom"] = json!(format!("{} ({failure})", primary.to_spec()));
+        exec_params["primary"] = json!(second.to_spec());
+        exec_params["reportFailure"] = json!(false);
+        exec_result = execute_on_main_computer(state, &exec_params).await?;
+    }
+    if let Some((title, detail)) = second_model::stepped_in(&first_info, &exec_result, kind) {
+        exec_result["costNote"] = json!(format!("{title}. {detail}"));
+        if let Some((pid, sid)) = session_ctx.clone().filter(|_| !picked_second) {
+            second_model::tell_chat(state, pid, sid, title, detail).await;
         }
-    };
+    }
 
     // 6. Write `--out` file (or local cache copy when generated on remote main computer).
     let returned_b64 = exec_result
@@ -744,8 +829,39 @@ pub(crate) async fn run_generate(
     Ok(exec_result)
 }
 
-/// Runs a resolved generation directly on THIS computer (the Main Computer), applying automatic
-/// primary -> secondary fallback, saving output + thumbnail + SQLite gallery record.
+async fn execute_on_main_computer(
+    state: &Arc<AppState>,
+    exec_params: &Value,
+) -> Result<Value, DomainStateError> {
+    // When remote, ALWAYS request the file bytes back so the calling computer has a real local file!
+    let mut remote_params = exec_params.clone();
+    remote_params["includeFileBytes"] = json!(true);
+    match call_main_if_remote(
+        state,
+        "executeGeneration",
+        remote_params,
+        REMOTE_GENERATE_TIMEOUT,
+    )
+    .await?
+    {
+        ForwardTarget::Remote(val) => {
+            state
+                .event_hub
+                .broadcast(json!({ "type": "mediaGalleryChanged" }));
+            Ok(val)
+        }
+        ForwardTarget::Local => {
+            let map = exec_params.as_object().cloned().unwrap_or_default();
+            execute_resolved_on_main(state, map).await
+        }
+    }
+}
+
+/// Runs a resolved generation directly on THIS computer (the Main Computer), going on to
+/// `secondary` when `primary` fails, saving output + thumbnail + SQLite gallery record.
+///
+/// With `reportFailure` a model that couldn't make it is the answer `{ "modelFailed": why }`
+/// instead of an error, so the asking computer can tell it from a lost connection.
 pub(crate) async fn execute_resolved_on_main(
     state: &Arc<AppState>,
     params: Map<String, Value>,
@@ -773,6 +889,11 @@ pub(crate) async fn execute_resolved_on_main(
         .and_then(Value::as_str)
         .and_then(|s| ModelRef::parse(s, None))
         .filter(|s| s != &primary);
+    let came_from = params
+        .get("fallbackFrom")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let report_failure = params.get("reportFailure").and_then(Value::as_bool) == Some(true);
 
     let size = params
         .get("size")
@@ -841,7 +962,7 @@ pub(crate) async fn execute_resolved_on_main(
 
         let (used_model, fallback_from, output) =
             match providers::execute_blocking(&paths, &primary, &call_primary) {
-                Ok(out) => (primary.clone(), None, out),
+                Ok(out) => (primary.clone(), came_from, out),
                 Err(primary_err) => {
                     if let Some(ref sec) = secondary {
                         if keys::provider_ready(&paths, &config, sec.provider) {
@@ -872,7 +993,7 @@ pub(crate) async fn execute_resolved_on_main(
                                         fallback_from: Some(sec.to_spec()),
                                         status: "failed".to_string(),
                                         error: Some(format!(
-                                            "Main ({}) failed: {primary_err}; Fallback ({}) failed: {sec_err}",
+                                            "{} couldn't make it: {primary_err}; {} couldn't either: {sec_err}",
                                             primary.to_spec(),
                                             sec.to_spec()
                                         )),
@@ -902,7 +1023,7 @@ pub(crate) async fn execute_resolved_on_main(
                             }
                         } else {
                             return Err(bad(format!(
-                                "Main model ({}) failed: {primary_err} (secondary fallback {} is not ready).",
+                                "{} couldn't make it: {primary_err} (the second model, {}, isn't ready).",
                                 primary.to_spec(),
                                 sec.to_spec()
                             )));
@@ -938,6 +1059,9 @@ pub(crate) async fn execute_resolved_on_main(
                         };
                         let _ = store::save_generation(&paths, &failed);
                         event_hub.broadcast(json!({ "type": "mediaGalleryChanged" }));
+                        if report_failure {
+                            return Ok(json!({ "modelFailed": primary_err }));
+                        }
                         return Err(bad(primary_err));
                     }
                 }
@@ -1012,7 +1136,7 @@ fn format_video_options_error(
     if options.is_empty() {
         return DomainStateError {
             code: "modelPickRequired",
-            message: "No video providers are configured yet. Add an OpenRouter, fal.ai, or Google AI Studio key in Settings > Media Gen."
+            message: "Nothing is set up for video yet. The user can add an OpenRouter, fal.ai or Google AI Studio key in Settings > Media Gen."
                 .to_string(),
         };
     }
@@ -1030,7 +1154,7 @@ fn format_video_options_error(
     DomainStateError {
         code: "modelPickRequired",
         message: format!(
-            "Pick a video model — cost and quality vary widely across providers. Re-run with `--model <provider:model>` (or run from a Ghostex chat so Ghostex can show a clickable picker card):\n{}",
+            "Pick a video model, they differ a lot in price and quality. Run it again with `--model <provider:model>`, or from a Ghostex chat, where Ghostex asks the user:\n{}",
             lines.join("\n")
         ),
     }
@@ -1041,8 +1165,8 @@ fn format_unset_defaults_error(kind: MediaKind, options: &[CatalogModel]) -> Dom
         return DomainStateError {
             code: "modelPickRequired",
             message: format!(
-                "No {} providers are ready yet. Open Settings > Media Gen to add an OpenRouter, Google AI Studio, or fal.ai key, or enable Antigravity/Codex workers.",
-                kind.label().to_lowercase()
+                "Nothing is set up for a {} yet. The user can sign in to Codex or Antigravity, or add an OpenRouter, fal.ai or Google AI Studio key, in Settings > Media Gen.",
+                kind.noun()
             ),
         };
     }
@@ -1054,7 +1178,7 @@ fn format_unset_defaults_error(kind: MediaKind, options: &[CatalogModel]) -> Dom
     DomainStateError {
         code: "modelPickRequired",
         message: format!(
-            "No default {} model is set yet. Pick your main & secondary fallback in Settings > Media Gen, save with `ghostex media defaults set --kind {} --primary <provider:model> --secondary <provider:model>`, or pass `--model <provider:model>`:\n{}",
+            "No {} model is picked yet. Pick one in Settings > Media Gen, save it with `ghostex media defaults set --kind {} --primary <provider:model> --secondary <provider:model>`, or pass `--model <provider:model>`:\n{}",
             kind.label().to_lowercase(),
             kind.id(),
             lines.join("\n")
