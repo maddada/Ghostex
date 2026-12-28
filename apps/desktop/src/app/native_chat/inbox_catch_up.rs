@@ -106,14 +106,19 @@ fn page_head(meta: String, why: Option<AnyElement>, p: &ChatAppearance) -> AnyEl
         .into_any_element()
 }
 
+/// The run open in `snapshot`, or `Null`. A notice on its own card (`solo`) is notice_card.rs's.
+fn open_run(snapshot: &Value) -> &Value {
+    static NOTHING: Value = Value::Null;
+    match &snapshot["workDock"]["catchUp"] {
+        value if value["solo"] == true => &NOTHING,
+        value => value,
+    }
+}
+
 impl NativeChatView {
-    /// The open run, or `Null`. A notice on its own card (`solo`) is notice_card.rs's.
+    /// The open run, or `Null`.
     pub(super) fn inbox_catch_up(&self) -> &Value {
-        static NOTHING: Value = Value::Null;
-        match &self.snapshot["workDock"]["catchUp"] {
-            value if value["solo"] == true => &NOTHING,
-            value => value,
-        }
+        open_run(&self.snapshot)
     }
 
     /// The Inbox bar's Catch up button: ▶ and how many things it goes through ("▶ 4"), a quiet
@@ -561,7 +566,7 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let snapshot = self.snapshot.clone();
-        let value = &snapshot["workDock"]["catchUp"];
+        let value = open_run(&snapshot);
         if !value.is_object() {
             self.drop_catch_up_page(cx);
             return None;

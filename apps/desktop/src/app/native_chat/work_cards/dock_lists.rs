@@ -516,9 +516,19 @@ impl NativeChatView {
         let chat = cx.weak_entity();
         let heights = &self.board.dock_lists.heights;
         let p = p.clone();
-        rows_on_screen(kinds, heights, p.scale, move |index, _, cx| {
-            chat.update(cx, |chat, cx| row(chat, index, &p, cx))
-                .unwrap_or_else(|_| div().into_any_element())
+        let mut moving = false;
+        rows_on_screen(kinds, heights, p.scale, move |index, window, cx| {
+            chat.update(cx, |chat, cx| {
+                let row = row(chat, index, &p, cx);
+                // A fold inside a row (its sources, its command) starts to move here, after the
+                // chat box asked whether anything does (composer.rs).
+                if !moving && chat.disclosure_motion.borrow().running() {
+                    moving = true;
+                    window.request_animation_frame();
+                }
+                row
+            })
+            .unwrap_or_else(|_| div().into_any_element())
         })
         .always(pointed)
         .into_any_element()
