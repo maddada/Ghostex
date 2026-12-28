@@ -62,42 +62,13 @@ impl GhostexGpuiApp {
         let hover_id = id.clone();
         let drag_id = id.clone();
         let scale = appearance.scale;
-        // The home project's header is Main Hub (chief.rs): the flower and "Main Hub", Start Chief of Staff
-        // over the project's menu before its first open, and its card beside the sidebar; everything else is
-        // the project header's own, its click folding it like any project's.
-        let home = self.native_sidebar.snapshot.as_ref().and_then(|snapshot| {
-            snapshot
-                .home_headers
-                .iter()
-                .find(|home| home.group_id == group.group_id)
-                .cloned()
-        });
-        let menu = match &home {
-            Some(home) => {
-                let mut items = self
-                    .native_sidebar_home_menu(&home.machine_id)
-                    .as_array()
-                    .cloned()
-                    .unwrap_or_default();
-                let project_rows = group.menu.as_array().cloned().unwrap_or_default();
-                if !items.is_empty() && !project_rows.is_empty() {
-                    items.push(json!({ "separator": true }));
-                }
-                items.extend(project_rows);
-                std::sync::Arc::new(Value::Array(items))
-            }
-            None => group.menu.clone(),
-        };
-        let home_title = home
-            .as_ref()
-            .map(|_| super::chief_row_view::HOME_LABEL.to_string());
+        let menu = group.menu.clone();
         let hovered = self.native_sidebar.hovered_group.as_ref() == Some(&id);
         let mut lane = self.own_line_header(group, hovered, appearance, cx);
         // None at all in a Space whose tile shows its first project's icon, so the names line up
         // at the left, as with Project icons off (CDXC:Spaces 2026-12-22 in gx-protocol space_icon.rs).
-        let is_ghostex_ai = home.is_some();
         let is_no_project = group.is_no_project;
-        let show_icon = (lane.is_none() || is_ghostex_ai || is_no_project)
+        let show_icon = (lane.is_none() || is_no_project)
             && hud["settings"]["showProjectIcons"].as_bool() != Some(false)
             && !self
                 .native_sidebar
@@ -139,7 +110,6 @@ impl GhostexGpuiApp {
         let is_hidden = lane.as_ref().is_some_and(|lane| lane.view.plan.hidden);
         // CDXC:Sidebar 2026-11-10 DECISION: Discord request (a user with many experimental projects): Advanced > Dim inactive projects fades the header of a project whose sessions are all asleep or closed, none working or waiting on the user, or that has none. Like a dimmed sleeping session, hovering the header brings it back to full strength so its buttons stay readable. The rule is gx-core `GroupSummary::inactive`; a session group, Main Hub and the project holding the focused session never dim.
         let dim_inactive = !hovered
-            && home.is_none()
             && lane.is_none()
             && !folder_icon
             && !group.is_active
@@ -158,10 +128,7 @@ impl GhostexGpuiApp {
                     Some(_) => super::row_drag::RowDragIdentity::Lane,
                     None => super::row_drag::RowDragIdentity::Project {
                         mark: icon_mark.clone(),
-                        lettered: !(folder_icon
-                            || is_no_project
-                            || is_ghostex_ai
-                            || repo_count > 0),
+                        lettered: !(folder_icon || is_no_project || repo_count > 0),
                         show_icon,
                     },
                 },
@@ -201,10 +168,12 @@ impl GhostexGpuiApp {
             }),
             None => None,
         };
-        let title = if let Some(editor) =
-            self.native_sidebar.name_editor.as_ref().filter(|editor| {
-                home.is_none() && matches!(editor.kind, "group" | "project") && editor.id == id
-            }) {
+        let title = if let Some(editor) = self
+            .native_sidebar
+            .name_editor
+            .as_ref()
+            .filter(|editor| matches!(editor.kind, "group" | "project") && editor.id == id)
+        {
             div()
                 .flex_1()
                 .min_w_0()
@@ -234,7 +203,7 @@ impl GhostexGpuiApp {
                         .truncate()
                         // Masked in Broadcast mode like session titles (sessions.rs).
                         .child(crate::app::screenshot_mode::masked_string(
-                            home_title.clone().unwrap_or_else(|| title_text.clone()),
+                            title_text.clone(),
                         )),
                 )
                 .when_some(
@@ -263,8 +232,6 @@ impl GhostexGpuiApp {
                         )
                     },
                 )
-                // CDXC:RemoteMachines 2026-11-21 DECISION:
-                // User, of Main Hub's header: "why dont i see the machine icons here so i can click to toggle each machine pls". Main Hub's header draws the same per-computer icons as a project's (the homes are one merged entry since Q1993, so gx-core fills its chips and hides a computer's chats there, its Chief of Staff included), with the same rules: shown while another computer is in the list, clickable only when more than one computer has a Main Hub. Main Hub's title keeps no tooltip of its own; its card opens on hover.
                 .children(group.machine_names.iter().filter_map(|chip| {
                     let visible =
                         !super::computer_mark::hide_computer_icon_until_hover(hud) || hovered;
@@ -279,24 +246,10 @@ impl GhostexGpuiApp {
                     )
                 }))
                 // The slashed computer of a project whose folder is missing (folder_mark.rs).
-                .when(home.is_none(), |title| {
-                    title.children(self.render_project_folder_mark(
-                        group,
-                        tooltip_span,
-                        appearance,
-                        cx,
-                    ))
-                })
+                .children(self.render_project_folder_mark(group, tooltip_span, appearance, cx))
                 // The folder count chip of a project with extra folders (project_folders.rs).
-                .when(home.is_none(), |title| {
-                    title.children(self.render_project_folders_chip(
-                        group,
-                        tooltip_span,
-                        appearance,
-                        cx,
-                    ))
-                })
-                .when_some(tooltip.filter(|_| home.is_none()), |title, tooltip| {
+                .children(self.render_project_folders_chip(group, tooltip_span, appearance, cx))
+                .when_some(tooltip, |title, tooltip| {
                     title.when(
                         self.native_sidebar.pointer_inside
                             && self.native_sidebar.menu.is_none()
@@ -323,29 +276,8 @@ impl GhostexGpuiApp {
                 })
                 .into_any_element()
         };
-        // Borrowed, not copied: the buttons are drawn only while the header is hovered. Ghostex AI's
-        // header has only its ⋯ (gx-core sidebar_menu/header.rs, Q5299), which opens the same menu
-        // as a right click, Ghostex AI's own items first.
-        let home_actions;
         let always_new = header_new_session_always_shown(hud);
-        let actions = match &home {
-            Some(_) if hovered => {
-                home_actions = group
-                    .header_actions
-                    .iter()
-                    .map(|item| match item.get("children") {
-                        Some(_) => {
-                            let mut item = item.clone();
-                            item["children"] = menu.as_ref().clone();
-                            item
-                        }
-                        None => item.clone(),
-                    })
-                    .collect::<Vec<Value>>();
-                &home_actions
-            }
-            _ => group.header_actions.as_ref(),
-        };
+        let actions = group.header_actions.as_ref();
         let mark = lane
             .as_mut()
             .map(|lane| std::mem::replace(&mut lane.mark, div().into_any_element()));
@@ -357,7 +289,7 @@ impl GhostexGpuiApp {
         h_flex()
             .id(format!("native-sidebar-project-{id}"))
             .role(gpui::Role::TreeItem)
-            .aria_label(home_title.clone().unwrap_or_else(|| title_text.clone()))
+            .aria_label(title_text.clone())
             .when_some(lane.as_ref(), |row, lane| {
                 let status = &lane.view.status;
                 let says = [
@@ -429,32 +361,11 @@ impl GhostexGpuiApp {
                     hint_rows.note(&id, bounds);
                 }
             })
-            // Resting on Main Hub's header opens its card beside the sidebar (chief.rs).
-            .when(home.is_some(), |row| {
-                let header_bounds = header_bounds.clone();
-                let card_key = id.clone();
-                row.on_prepaint(self.main_hub_card_row_probe(&card_key))
-                    .on_hover(cx.listener(move |app, hovered: &bool, _, cx| {
-                        let top = header_bounds.get().map(|bounds| bounds.top().as_f32());
-                        app.hover_main_hub_row(card_key.clone(), top, *hovered, cx);
-                    }))
-                    .on_any_mouse_down(cx.listener(|app, _, _, cx| app.dismiss_main_hub_card(cx)))
-            })
             .child(self.native_sidebar.header_hover.probe(hover_id))
             // Its popover hangs under the list's header, not the pinned copy (folder_mark.rs).
             .when(!pinned, |row| {
                 row.children(self.render_project_folder_popover(group, appearance, cx))
             })
-            // Where the pick-an-agent menu of this computer's Chief hangs (chief.rs).
-            .when(
-                home.as_ref()
-                    .is_some_and(|home| home.machine_id == ghostex_gx_core::LOCAL_MACHINE_ID),
-                |row| {
-                    row.on_prepaint(super::menus::record_menu_owner(
-                        &self.native_sidebar.chief_row_bounds,
-                    ))
-                },
-            )
             // CDXC:Projects 2026-10-06 DECISION:
             // User: "Make the chevron to the left of the project part of the button, not outside it". The chevron sits inside the header's hover/selected box at its left edge and is not a hit area of its own: a click on it is the row's click, which expands/collapses the project, and a drag from it moves the project. This supersedes the 2026-09-19 separate chevron button hanging outside the row.
             .child(match mark {
@@ -479,12 +390,6 @@ impl GhostexGpuiApp {
             })
             .when(show_icon, |row| {
                 row.child(match icon_mark.as_ref() {
-                    _ if is_ghostex_ai => gpui::svg()
-                        .path(super::chief_row_view::FLOWER_ICON)
-                        .size(px(16.0 * scale))
-                        .flex_shrink_0()
-                        .text_color(appearance.muted)
-                        .into_any_element(),
                     // CDXC:Projects 2026-11-27 DECISION: User approved the option C mockup: No project's header draws the outlined chat bubble (message.svg), not a letter tile.
                     _ if is_no_project => gpui::svg()
                         .path("titlebar/message.svg")

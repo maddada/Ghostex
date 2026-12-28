@@ -241,9 +241,9 @@ Offline-capable built-in viewer and search for `ghostex.dev/docs`, with one-key 
 
 ## Ghostex AI
 
-Always-on meta-agent (formerly Main Hub / Chief of Staff) pinned at the top of the sidebar, one per computer, overseeing all sessions, projects, and connected computers.
+Always-on meta-agent (formerly Main Hub / Chief of Staff) one row at the top of the sidebar that you click to talk to it, overseeing all sessions, projects, and connected computers.
 
-- **Open / enable**: Always on in the Home Space (collapse its header to tuck away). Show across all Spaces in **Settings > Agents > Home folder > Show Ghostex AI on all Spaces** (Power User Flag, `chiefShowOnAllSpaces`).
+- **Open / enable**: Always on in the Home Space. With several computers the row is your main computer's (**Settings > Sync**). The Ghostex AI of your other computers is in the pill above the chat box: click it and pick a computer. Right-click the row for New Chat, Change Agent and **Earlier Chats** (every past chat with it from all connected computers, closed ones too). Agents it starts are in the project they work in, or in **Chats**. Show across all Spaces in **Settings > Agents > Home folder > Show Ghostex AI on all Spaces** (Power User Flag, `chiefShowOnAllSpaces`).
 - **Key capabilities**: Reads/messages any session, answers other agents' approvals/questions, routes project work to project coordinators and remote work to that computer's Ghostex AI, runs onboarding and diagnostics from logs/settings, drafts redacted GitHub bug reports (`ghostex feedback brief`), and designs custom themes (`ghostex chief design-theme`). Protects `~/.ssh`, `~/.aws`, `~/.gnupg`, keychains, and browser profiles (`homeSecretFolders`).
 - **CLI & settings**: `ghostex chief status|guide|new-chat|set-agent|handoff|send|design-theme|theme-artist`. Settings: `chiefShowOnAllSpaces`, `homeSecretFolders`.
 - **Gotchas**:
@@ -253,11 +253,11 @@ Always-on meta-agent (formerly Main Hub / Chief of Staff) pinned at the top of t
 
 ---
 
-## No project (chats without a project)
+## Chats (chats without a project)
 
-Sidebar bucket for ad-hoc chats, terminals, and coordinators outside any repository.
+The sidebar's list of chats, terminals and coordinators that belong to no project, Ghostex Help chats included (called **No project** up to 15.0).
 
-- **Open / enable**: In the sidebar while it holds a session. Start one with **No project** above a new chat's box. Change its default folder (blank = `~`) in **Settings > Projects > Global settings > No project chats start in** (`noProjectChatsFolder`).
+- **Open / enable**: In the sidebar while it holds a session; it can be folded, not hidden. Start one with **No project** above a new chat's box. Change its default folder (blank = `~`) in **Settings > Projects > Global settings > No project chats start in** (`noProjectChatsFolder`).
 - **Key capabilities**: Runs with home secret-folder protections and no Git/worktrees. Move any chat into a real project with **More > Move to Project** (or the project pill above the chat box) keeping full history and offering **Undo** (old refs keep routing).
 - **CLI & settings**: `ghostex create-agent <agent> --no-project`, `ghostex create-session --no-project`, `ghostex move-session-to-project <sel> --to <project> [--if-idle]`. Setting: `noProjectChatsFolder`.
 - **Gotchas**: Moving a chat does not copy files on disk, stops a working agent unless `--if-idle`, and works only on the same computer (use Move a chat to another computer for cross-machine moves).

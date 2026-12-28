@@ -28,6 +28,10 @@
 //! the same in Ghostex Flow as in Classic. It replaces the 2026-12-25 pill of Flow alone, which
 //! named the computer because the branch was gone from it.
 
+//!
+//! CDXC:Chief 2026-12-28 DECISION:
+//! User (Q3465), of one Ghostex AI row for all computers: "should show me the ghostex ai of other machines so i swithc in pill above chat box basically that's best way". On a Ghostex AI chat the pill ends in the computer's icon and a chevron while another connected computer has a Ghostex AI, and its details start with those computers: a click opens that one's Ghostex AI, or starts it. The other computers' chats of now are no longer in Earlier Chats. The phone's: apps/mobile/app/src/chat/native/cards/WherePill.tsx.
+
 use super::{appearance::ChatAppearance, cursor::ChatCursor as _, state::NativeChatView};
 use crate::app::native_sidebar::tooltips::CardInk;
 use crate::app::window::native_modal_kit::ComputerGlyph;
@@ -111,6 +115,9 @@ struct Measured {
     branch: Option<f32>,
     /// The branch half opens the branch list, so it ends in a chevron.
     switchable: bool,
+    /// The place half switches between the computers' Ghostex AI, so it ends in the computer's icon
+    /// and a chevron.
+    switches_computer: bool,
 }
 
 /// The texts' widths at `tier` for the strip's fit: each measured width (a pixel over) under its
@@ -136,6 +143,9 @@ fn pill_width(measured: &Measured, tier: WhereTier) -> f32 {
     let mut width = 2.0 * BORDER + PAD + ICON + PAD;
     if project > 0.0 {
         width += GAP + project;
+    }
+    if measured.switches_computer {
+        width += GAP + ICON + GAP + CHEVRON;
     }
     if let Some(branch) = branch {
         width += HAIRLINE + PAD + ICON + PAD;
@@ -179,6 +189,16 @@ fn here(pill: &Value) -> bool {
         pill["machine"]["kind"].as_str(),
         Some("cloudBox" | "box" | "remote")
     ) && crate::app::gx_chat::session_directory::mark_this_computer()
+}
+
+/// The computers a Ghostex AI chat's pill switches between; none on any other chat, nor on one that
+/// can still move, whose header picks its computer.
+fn ghostex_ai_computers(pill: &Value) -> Vec<(String, String)> {
+    if pill["mainHub"] == true && pill["movable"] != true {
+        crate::app::gx_chat::session_directory::ghostex_ai_computers()
+    } else {
+        Vec::new()
+    }
 }
 
 fn branch_icon(pill: &Value) -> String {
@@ -370,6 +390,7 @@ impl NativeChatView {
             project: width(&text(&pill, "project")),
             branch: pill["branch"].as_str().map(width),
             switchable: pill["branchMenu"].is_object(),
+            switches_computer: !ghostex_ai_computers(pill).is_empty(),
         };
         Some(WhereTier::ALL.map(|tier| pill_width(&measured, tier)))
     }
@@ -464,6 +485,21 @@ impl NativeChatView {
             ))
             .when(project_w > 0.0, |half| {
                 half.child(label(project.clone(), project_w, p.foreground))
+            })
+            .when(!ghostex_ai_computers(&pill).is_empty(), |half| {
+                half.child(machine_icon(&pill).element_in(
+                    ICON * s,
+                    s,
+                    p.card_muted,
+                    super::fonts::CHAT_MONO,
+                ))
+                .child(
+                    svg()
+                        .path(icon_path("chevron-down"))
+                        .size(px(CHEVRON * s))
+                        .flex_shrink_0()
+                        .text_color(p.card_muted),
+                )
             });
         let right = branch.clone().zip(branch_w).map(|(branch, branch_w)| {
             let name = branch.clone();
@@ -650,9 +686,16 @@ impl NativeChatView {
     pub(super) fn where_menu_height(&self) -> Option<f32> {
         let pill = self.where_pill()?;
         let rows = pill["card"]["rows"].as_array().map_or(0, Vec::len) as f32;
+        let computers = ghostex_ai_computers(pill).len() as f32;
+        let computers = if computers > 0.0 {
+            computers * ROW_HEIGHT + 2.0 * ROWS_PAD_Y + HAIRLINE
+        } else {
+            0.0
+        };
         Some(
             super::chat_pills::MENU_HEADER_HEIGHT
                 + super::chat_pills::MENU_SECTION_GAP
+                + computers
                 + rows * ROW_HEIGHT
                 + 2.0 * ROWS_PAD_Y,
         )
@@ -798,6 +841,83 @@ impl NativeChatView {
             .child(list(true, text(&pill["card"], "subtitle")))
     }
 
+    /// The details' first rows on a Ghostex AI chat: each computer's Ghostex AI, a check on the one
+    /// this chat is.
+    fn ghostex_ai_rows(
+        &self,
+        pill: &Value,
+        ink: CardInk,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Div> {
+        let computers = ghostex_ai_computers(pill);
+        if computers.is_empty() {
+            return None;
+        }
+        let s = p.scale;
+        let wash = p.foreground.opacity(0.06);
+        let here = self.config.machine_id.clone();
+        let rows = computers.into_iter().map(|(machine, name)| {
+            let on = machine == here;
+            div()
+                .id(gpui::ElementId::Name(
+                    format!("where-pill-ghostex-ai-{machine}").into(),
+                ))
+                .role(gpui::Role::Button)
+                .aria_label(format!("Ghostex AI on {name}"))
+                .h(px(ROW_HEIGHT * s))
+                .flex()
+                .items_center()
+                .gap(px(8.0 * s))
+                .px(px(2.0 * s))
+                .rounded(px(6.0 * s))
+                .text_size(px(12.5 * s))
+                .chat_cursor_pointer()
+                .hover(move |style| style.bg(wash))
+                .child(
+                    crate::app::gx_chat::session_directory::place_icon(&machine).element_in(
+                        14.0 * s,
+                        s,
+                        ink.secondary,
+                        super::fonts::CHAT_MONO,
+                    ),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(ink.foreground)
+                        .child(name),
+                )
+                .when(on, |row| {
+                    row.child(
+                        svg()
+                            .path(icon_path("check"))
+                            .size(px(14.0 * s))
+                            .flex_shrink_0()
+                            .text_color(ink.secondary),
+                    )
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.close_pill_menu(cx);
+                    // On this computer it leads from an earlier chat back to the one of now.
+                    this.host("openGhostexAi", json!({ "machineId": machine }), cx);
+                }))
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .py(px(ROWS_PAD_Y * s))
+                .px(px(2.0 * s))
+                .border_b(px(HAIRLINE))
+                .border_color(ink.hairline)
+                .children(rows),
+        )
+    }
+
     /// CDXC:SessionChat 2026-11-18 DECISION:
     /// User: "remove the buttons at the bottom, instead make clicking on different values there copy
     /// them also make folder have 2 buttons next to it for copy path and open folder". The details
@@ -842,6 +962,7 @@ impl NativeChatView {
             key.to_sidebar_group_id()
         };
         let copied = self.where_copied.clone();
+        let computers = self.ghostex_ai_rows(&pill, ink, p, cx);
         let rows = pill["card"]["rows"].as_array().cloned().unwrap_or_default();
         let rows = div()
             .flex()
@@ -927,7 +1048,12 @@ impl NativeChatView {
                                 }
                             }))
                     }))
-            }))
+            }));
+        let rows = div()
+            .flex()
+            .flex_col()
+            .children(computers)
+            .child(rows)
             .into_any_element();
         Some(super::chat_pills::pill_menu_column(
             "chat-where-pill-menu",

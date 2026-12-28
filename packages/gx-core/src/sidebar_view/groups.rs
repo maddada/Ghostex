@@ -270,17 +270,28 @@ pub(crate) fn build_group(
             .row
             .key
             .as_ref()
-            .filter(|_| session.row.folds_threads())
+            .filter(|_| session.row.folds_threads() || session.row.is_chief)
             .and_then(|key| thread_tallies.get(key))
         {
             session.nesting.threads = *tally;
+            // Ghostex AI's workers stand in other groups and hide their own dots, so its row says
+            // what they need, as `nest_threads` does for a coordinator with its threads under it.
+            if session.row.is_chief {
+                let mut dots = session
+                    .row
+                    .crew_working_dot(tally.working > 0, tally.needs_you)
+                    .unwrap_or_default();
+                dots.approval |= tally.needs_you && tally.approval == 0;
+                session.nesting.team_status = dots;
+            }
         }
         session.thread_of = thread_drawn_apart(&session.row, &session.nesting, coordinator_titles);
     }
     let summary = group_summary(&sessions);
     let collapsed = match &plan.lane {
         Some((_, open)) => !open,
-        None => ui.collapse.collapsed_groups.contains(&plan.group_id),
+        // Ghostex AI is one row, with nothing to fold.
+        None => !is_home && ui.collapse.collapsed_groups.contains(&plan.group_id),
     };
     let core =
         GroupCore {

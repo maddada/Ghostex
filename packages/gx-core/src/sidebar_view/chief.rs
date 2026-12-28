@@ -100,6 +100,8 @@ pub(crate) fn home_headers(
                 .as_ref()
                 .map(|remote| MachineId::Remote(remote.machine_id.clone()))
                 .unwrap_or(MachineId::Local);
+            // With computers combined the one row is the main computer's.
+            let machine = ghostex_ai_machine(store, inputs, focus, &machine);
             let machine_id = machine.remote_id().unwrap_or(LOCAL_MACHINE_ID).to_string();
             let machine_label = machine_label(inputs, &machine_id);
             HomeHeaderView {
@@ -307,7 +309,8 @@ pub(crate) fn lift_into_home(plans: &mut [super::groups::GroupPlan], focus: &mut
 /// User (Q5286 note, Q5287 B): "main hub needs to be renamed to Ghostex AI and it should show
 /// each machine's agent separate in a row", each row reading the computer's name only. So the
 /// Ghostex AI rows are no longer folded under a "+N": every computer's row shows, this
-/// computer's first. Supersedes the 2026-11-24 Part 1 option A fold for these rows.
+/// computer's first. Supersedes the 2026-11-24 Part 1 option A fold for these rows. Superseded for
+/// Ghostex AI by [`one_ghostex_ai_row`] (2026-12-28); the Unified sidebar's list still orders them.
 ///
 /// CDXC:Chief 2026-11-29 DECISION:
 /// User (from the phone, approved on a Live page): "Pls make auto pilot sessions show like
@@ -445,9 +448,9 @@ fn order_machine_kind(
     }
 }
 
-/// Each computer's Ghostex AI row and Autopilot supervisor row in the home entry reads that
-/// computer's name (Q5287 B, and the 2026-11-29 decision at [`order_home_machine_rows`]):
-/// "MacBook Pro", "Hetzner" under the Ghostex AI header. The row keeps what it is in its tooltip.
+/// Each computer's Autopilot supervisor row reads that computer's name (the 2026-11-29 decision at
+/// [`order_home_machine_rows`]), and Ghostex AI's row "Ghostex AI" whatever its chat is called. The
+/// tooltip says what the row is and on which computer.
 pub(crate) fn name_home_chief_rows(plans: &mut [super::groups::GroupPlan], inputs: &SidebarInputs) {
     for plan in plans.iter_mut().filter(|plan| {
         plan.kind == super::groups::GroupKind::Project
@@ -481,14 +484,20 @@ pub(crate) fn name_home_chief_rows(plans: &mut [super::groups::GroupPlan], input
             let machine_id = row_machine_id(&row.row);
             let full_name = machine_label(inputs, &machine_id);
             // Its short name; the full name stays in the tooltip.
-            let label = machine_short_label(inputs, &machine_id, &full_name);
+            let label = if row.row.is_chief {
+                CHIEF_TITLE.to_string()
+            } else {
+                machine_short_label(inputs, &machine_id, &full_name)
+            };
+            // Ghostex AI is one row with its own icon; Autopilot's rows read their computers.
+            let by_computer = !row.row.is_chief;
             let what = if row.row.is_chief {
                 CHIEF_TITLE
             } else {
                 AUTOPILOT_SUPERVISOR_TITLE
             };
             let tooltip = format!("{what} on {full_name}");
-            if row.row.named_by_computer
+            if row.row.named_by_computer == by_computer
                 && row.row.display_title == label
                 && row.row.title_tooltip == tooltip
             {
@@ -497,9 +506,163 @@ pub(crate) fn name_home_chief_rows(plans: &mut [super::groups::GroupPlan], input
             let mut named = (*row.row).clone();
             named.title_tooltip = tooltip;
             named.display_title = label;
-            named.named_by_computer = true;
+            named.named_by_computer = by_computer;
             row.row = std::sync::Arc::new(named);
         }
+    }
+}
+
+/// The computer whose Ghostex AI the row of `home`'s group is: with the computers combined the main
+/// computer (Settings > Sync, `PresentationProject::main_computer_id`) while it is connected and has
+/// a Ghostex AI, else `home` itself; and the one whose Ghostex AI is open while it is.
+fn ghostex_ai_machine(
+    store: &PresentationStore,
+    inputs: &SidebarInputs,
+    focus: &FocusKey,
+    home: &MachineId,
+) -> MachineId {
+    if !inputs.host.merge_machines || inputs.settings.separate_by_machine {
+        return home.clone();
+    }
+    // Another computer's Ghostex AI, opened from the pill above the chat box, is the row while it
+    // is the open chat, so the open chat always has a row.
+    let opened = store.machines().find(|(_, entry)| {
+        entry.loaded().is_some_and(|loaded| {
+            loaded.server_sessions().any(|session| {
+                session.is_chief
+                    && focus.focused_session_id.as_deref() == Some(session.session_id.as_str())
+            })
+        })
+    });
+    if let Some((machine, _)) = opened {
+        return machine.clone();
+    }
+    let homes = |machine: &MachineId| {
+        store
+            .machine(machine)
+            .and_then(|entry| entry.loaded())
+            .and_then(|loaded| loaded.projects().iter().find(|project| project.is_home))
+    };
+    let Some(main) = homes(&MachineId::Local).and_then(|home| home.main_computer_id.as_deref())
+    else {
+        return home.clone();
+    };
+    store
+        .machines()
+        .filter(|(machine, _)| match machine.remote_id() {
+            None => true,
+            Some(id) => inputs.host.machine(id).is_some_and(|tab| {
+                tab.fed && !tab.this_computer && tab.state == super::MACHINE_STATE_CONNECTED
+            }),
+        })
+        .find(|(machine, entry)| {
+            homes(machine).is_some()
+                && entry
+                    .loaded()
+                    .is_some_and(|loaded| loaded.server_id == main)
+        })
+        .map_or_else(|| home.clone(), |(machine, _)| machine.clone())
+}
+
+/// Leaves Ghostex AI's group its one row and puts every other chat of it in Chats, the group of the
+/// chats without a project.
+///
+/// CDXC:Chief 2026-12-28 DECISION:
+/// User (Q3448, picked "B. Ghostex AI is one row, and there is one list"): "Ghostex AI becomes a single row you click to talk to it. It has no list under it. All chats without a project are in Chats." It keeps two answers of 2026-12-24: "Ghostex AI is always exactly one row" with its workers "in the project they work in" (Q84), and the other computers' chats under Earlier Chats (Q83). So with computers combined the row is the main computer's ([`ghostex_ai_machine`]); the other computers' Ghostex AI open from the pill above the chat box (Q3465, apps/desktop native_chat/where_pill.rs) and are the row while they are open; sleeping earlier chats are in the row's Earlier Chats (apps/desktop native_sidebar/chief.rs); an earlier chat that is awake or open is in Chats, so nothing that runs is out of sight. Supersedes a row per computer (Q5287 B, 2026-11-27), the "Sessions" of Ghostex Help under Ghostex AI, and Ghostex AI's threads under its row (2026-12-01 in thread_fold.rs). The Unified sidebar and Autopilot's own list are as before. A computer from before No project has no Chats, so its chats stay under the row.
+/// SEE-ALSO: apps/mobile/app/src/components/sessions/drawerModel.ts (the phone's twin).
+pub(crate) fn one_ghostex_ai_row(
+    plans: &mut [super::groups::GroupPlan],
+    focus: &mut FocusKey,
+    store: &PresentationStore,
+    inputs: &SidebarInputs,
+) {
+    let is_project =
+        |plan: &super::groups::GroupPlan| plan.kind == super::groups::GroupKind::Project;
+    let machine_of = |plan: &super::groups::GroupPlan| {
+        plan.remote_machine
+            .as_ref()
+            .map_or(MachineId::Local, |remote| {
+                MachineId::Remote(remote.machine_id.clone())
+            })
+    };
+    let is_chats = |plan: &super::groups::GroupPlan| {
+        is_project(plan)
+            && plan
+                .project
+                .as_ref()
+                .is_some_and(|project| project.is_no_project)
+    };
+    for plan in plans.iter_mut().filter(|plan| is_chats(plan)) {
+        plan.title = crate::CHATS_NAME.to_string();
+    }
+    for home in 0..plans.len() {
+        if !is_project(&plans[home])
+            || !plans[home]
+                .project
+                .as_ref()
+                .is_some_and(|project| project.is_home)
+        {
+            continue;
+        }
+        let own = machine_of(&plans[home]);
+        let shown = ghostex_ai_machine(store, inputs, focus, &own);
+        let combined = inputs.host.merge_machines && !inputs.settings.separate_by_machine;
+        let chats = plans
+            .iter()
+            .position(|plan| is_chats(plan) && machine_of(plan) == own)
+            .or_else(|| combined.then(|| plans.iter().position(is_chats)).flatten());
+        let shown_id = shown.remote_id().unwrap_or(LOCAL_MACHINE_ID);
+        let mut kept = Vec::new();
+        let mut moved = Vec::new();
+        let mut rows = std::mem::take(&mut plans[home].rows);
+        let mut left_groups = vec![plans[home].group_id.clone()];
+        // `lift_into_home` brings only this computer's help chats; another computer's stood in a
+        // group of their own.
+        for index in 0..plans.len() {
+            let helps = combined
+                && chats.is_some()
+                && index != home
+                && is_project(&plans[index])
+                && plans[index]
+                    .project
+                    .as_ref()
+                    .is_some_and(|project| project.is_help_home && !project.is_home);
+            if helps && !plans[index].rows.is_empty() {
+                left_groups.push(plans[index].group_id.clone());
+                rows.extend(std::mem::take(&mut plans[index].rows));
+            }
+        }
+        for row in rows {
+            if row.row.is_chief {
+                if row_machine_id(&row.row) == shown_id {
+                    kept.push(row);
+                }
+            } else if row.row.is_earlier_chief
+                && row.row.lifecycle_state == "sleeping"
+                && row.row.key.as_ref().map(|key| key.session_id.as_str())
+                    != focus.focused_session_id.as_deref()
+            {
+                continue;
+            } else if chats.is_some() {
+                moved.push(row);
+            } else {
+                kept.push(row);
+            }
+        }
+        plans[home].rows = kept;
+        let Some(chats) = chats else { continue };
+        let focus_moves = focus
+            .active_group_id
+            .as_ref()
+            .is_some_and(|active| left_groups.contains(active))
+            && moved.iter().any(|row| {
+                row.row.key.as_ref().map(|key| key.session_id.as_str())
+                    == focus.focused_session_id.as_deref()
+            });
+        if focus_moves {
+            focus.active_group_id = Some(plans[chats].group_id.clone());
+        }
+        plans[chats].rows.extend(moved);
     }
 }
 

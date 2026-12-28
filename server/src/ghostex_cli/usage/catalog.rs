@@ -820,7 +820,7 @@ pub fn usage_all() -> String {
         ),
         format_help_command(
             "shown-command open <id> | link-session <selector> ...",
-            "Stage a shown command in No project or link a session via raw flags",
+            "Stage a shown command in Chats or link a session via raw flags",
         ),
         format_help_command(
             "editor-daemon <ensure|status|warm|shutdown>",
