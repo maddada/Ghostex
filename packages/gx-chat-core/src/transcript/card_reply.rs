@@ -6,7 +6,7 @@
 //! The user replied to the status "Mic fix is ready" (S12, W34, from thread "Mic fix"): ship it
 //! The user replied to your suggestion "The list is cut off" (Bug): later
 //! The user said Do it to a thread's suggestion "Clean up old logs": <detail>
-//! The user queued a suggestion for you to do.\n\n"Clean up old logs" (Bug, S14)\n\n<detail>
+//! The user queued a suggestion for you to do.\n\n"Clean up old logs" (Bug, S14)\n\n<detail>[\n\nThe user's comment on this suggestion:\n<words>]
 //! The user approved S12 "Mic fix is ready" (W34). Go ahead: …
 //! W34 Q56: Option B
 //! The user replied about "Remove the helper?" (Q56, from thread "Clean up", their answer was "Yes"): why
@@ -242,28 +242,72 @@ fn queued_item(line: &str) -> Option<PageChange> {
         .then(|| reply("suggestion", id.to_string(), title, "Queued", true))
 }
 
-/// The suggestions the user queued, which go to the agent as one message.
+/// The user's comment on a queued suggestion, after everything else `about` it says.
+fn queued_comment(about: &str) -> &str {
+    let start = format!("\n\n{}\n", suggestion_types::COMMENT_LINE);
+    about
+        .split_once(&start)
+        .map_or("", |(_, words)| js_trim(words))
+}
+
+/// Whether `text` hands the agent queued suggestions: their words are not the user's, and the agent
+/// needs them, so a message like this is edited whole.
+pub(crate) fn is_queued(text: &str) -> bool {
+    read_queued(js_trim(text)).is_some()
+}
+
+/// The suggestions the user queued, which go to the agent as one message. A comment is the user's
+/// own words, which stand where "Queued" does without one.
 fn read_queued(text: &str) -> Option<PageChange> {
     if let Some(rest) = text.strip_prefix(QUEUED_ONE) {
-        return queued_item(rest.split_once("\n\n")?.1.lines().next()?);
+        let about = rest.split_once("\n\n")?.1;
+        let mut item = queued_item(about.lines().next()?)?;
+        say(&mut item, queued_comment(about));
+        return Some(item);
     }
     let (count, rest) = text.strip_prefix(QUEUED)?.split_once(QUEUED_SEVERAL)?;
     let count: usize = count.parse().ok()?;
     // A suggestion's own words can have headings too, so only the next number counts.
     let mut items: Vec<PageChange> = Vec::new();
-    for line in rest.lines() {
+    let mut starts: Vec<usize> = Vec::new();
+    let mut at = 0;
+    for line in rest.split_inclusive('\n') {
         let next = format!("## {}. ", items.len() + 1);
-        items.extend(line.strip_prefix(&next).and_then(queued_item));
+        let item = line.trim_end().strip_prefix(&next).and_then(queued_item);
+        if let Some(item) = item {
+            items.push(item);
+            starts.push(at);
+        }
+        at += line.len();
     }
     if items.is_empty() || items.len() != count {
         return None;
     }
+    let comments: Vec<String> = (items.iter().enumerate())
+        .filter_map(|(index, item)| {
+            let end = starts.get(index + 1).copied().unwrap_or(rest.len());
+            let words = queued_comment(&rest[starts[index]..end]);
+            (!words.is_empty()).then(|| format!("{}: {words}", item.title))
+        })
+        .collect();
     let title = format!("{count} suggestions");
     let mut several = reply("several", String::new(), &title, "Queued", true);
+    say(&mut several, &comments.join("\n\n"));
     if let Some(reply) = several.reply.as_mut() {
         reply.items = items;
     }
     Some(several)
+}
+
+/// Puts what the user wrote in place of the button they pressed, when they wrote anything.
+fn say(change: &mut PageChange, words: &str) {
+    if words.is_empty() {
+        return;
+    }
+    change.note = words.to_string();
+    if let Some(reply) = change.reply.as_mut() {
+        reply.pressed = false;
+    }
 }
 
 /// One approved item as the message names it: `S12 "title"[ (…)]` or `the Live page "title" (…)`.

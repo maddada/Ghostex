@@ -643,7 +643,7 @@ pub fn note_rows(
         // does not, and its card keeps Seen.
         let answerable = takes(state, &note, "answerable");
         let suggestion = if answerable {
-            suggestion_actions(state, id, &key, title, &seen_command)
+            suggestion_actions(state, &note, &key, title, &seen_command)
         } else {
             Value::Null
         };
@@ -775,11 +775,12 @@ fn found_by(note: &Value) -> String {
 /// everywhere not this new one!!". Supersedes the 2026-12-07 box inside the card.
 fn suggestion_actions(
     state: &ChatState,
-    id: &str,
+    note: &Value,
     key: &str,
     title: &str,
     seen_command: &Value,
 ) -> Value {
+    let id = text(note, "id");
     let answer = |answer: &str| json!({ "type": "inboxStatuses", "op": "answer", "id": id, "answer": answer });
     json!({
         "notNow": { "label": suggestion_types::DISMISS, "command": seen_command },
@@ -795,6 +796,8 @@ fn suggestion_actions(
             // It waits with the others, so the card shows the next one.
             "queues": super::suggestion_queue::queues(state),
         },
+        // Queue it with the user's words, beside it (`suggestion_queue::comment`).
+        "comment": super::suggestion_queue::comment(state, note, key, title),
     })
 }
 
@@ -812,7 +815,7 @@ fn reply_of(id: &str, key: &str, title: &str) -> Value {
     })
 }
 
-/// A suggestion's Queue it (`answer: "do"`) or Reply (`answer: "reply"` with its `text`): the card goes
+/// A suggestion's Queue it (`answer: "do"`, with the user's comment as its `text`) or Reply (`answer: "reply"` with its `text`): the card goes
 /// at once, as a Seen does, and gxserver queues it or sends the agent the words
 /// (`/api/coordinatorBoard {op: "do" | "reply", item: "S3", text}`, server/src/session_needs_you/
 /// suggestion_answers.rs), retrying on its own; a refusal comes back as a toast.
@@ -894,7 +897,9 @@ pub(super) fn answer_suggestion(
             key,
             previous_answer,
             previous_version,
-            reply_text: (op != "do").then(|| words.clone()),
+            // A comment goes back in the box it was written in.
+            reply_text: (op != "do" || !words.is_empty()).then(|| words.clone()),
+            queued: op == "do",
         },
     );
     (!waits).then(|| note_call(request_id, params))

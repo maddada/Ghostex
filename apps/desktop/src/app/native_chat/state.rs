@@ -1841,7 +1841,8 @@ impl NativeChatView {
         if action["type"] == "inboxCatchUp"
             && let Some(words) = action["typed"].as_str()
         {
-            self.reopen_undone_reply(action["row"].as_str().unwrap_or_default(), words, cx);
+            let row = action["row"].as_str().unwrap_or_default();
+            self.reopen_undone_reply(row, action["draft"].as_str(), words, cx);
         }
         // Sent from an answered card or the history window (recent_panel.rs): it closes, or the
         // notice with Undo would show behind it.

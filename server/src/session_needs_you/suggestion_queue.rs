@@ -43,6 +43,7 @@ const IN_CHAT_BOX: &str = "In the chat box";
 /// How much one message says about its suggestions, all together and at most for one.
 const MAX_MESSAGE_CHARS: usize = 30_000;
 const MAX_ONE_CHARS: usize = 4_000;
+const MIN_ONE_CHARS: usize = 500;
 /// How the message starts, with one and with several.
 const ONE_QUEUED: &str = "The user queued a suggestion for you to do.";
 const SEVERAL_QUEUED: &str = " suggestions for you to do. ";
@@ -53,14 +54,25 @@ type Chat<'a> = (&'a str, &'a str);
 
 /// The message with all of `notes`, for the agent of chat `owner`.
 fn message(notes: &[&StatusNote], owner: &str, coordinator: bool) -> String {
-    let most = (MAX_MESSAGE_CHARS / notes.len().max(1)).min(MAX_ONE_CHARS);
+    // The user's own comments always go whole; the suggestions share what is left.
+    let comments: usize = notes.iter().map(|note| note.comment.chars().count()).sum();
+    let most = (MAX_MESSAGE_CHARS.saturating_sub(comments) / notes.len().max(1))
+        .clamp(MIN_ONE_CHARS, MAX_ONE_CHARS);
     let one = |note: &StatusNote| {
         let detail: String = note.whole_detail().chars().take(most).collect();
         let mut words = about(note);
         if !detail.is_empty() {
             words.push_str(&format!("\n\n{detail}"));
         }
-        words + &found_by(note, owner)
+        words.push_str(&found_by(note, owner));
+        if !note.comment.is_empty() {
+            words.push_str(&format!(
+                "\n\n{}\n{}",
+                suggestion_types::COMMENT_LINE,
+                note.comment
+            ));
+        }
+        words
     };
     if let [note] = notes {
         let item = if coordinator {
@@ -197,6 +209,7 @@ fn entry_of(notes: &[&StatusNote]) -> Entry {
                 id: note.id.clone(),
                 title: note.plain_title().to_string(),
                 suggestion_type: note.suggestion_type.clone(),
+                comment: note.comment.clone(),
             })
             .collect(),
     }
@@ -351,5 +364,52 @@ pub(super) fn resume(paths: &GxserverPaths, server_id: &str) {
         if let Ok(session) = session_of(&repository, &project_id, &session_id) {
             let _ = store::write(&db, &project_id, &session_id, &NeedsYouRecord::of(&session));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ghostex_gx_chat_core::transcript::card_reply;
+
+    fn queued(id: &str, title: &str, detail: &str, comment: &str) -> StatusNote {
+        StatusNote {
+            id: id.into(),
+            title: title.into(),
+            detail: detail.into(),
+            comment: comment.into(),
+            ..StatusNote::default()
+        }
+    }
+
+    /// Words the user wrote to go with a suggestion reach the agent whole and beside their own
+    /// suggestion, also next to very long ones, and the chat shows them back as the user's words.
+    #[test]
+    fn a_comment_goes_whole_with_its_suggestion() {
+        let long = "Only on the timetable page. ".repeat(900);
+        let long = long.trim();
+        let detail = "The table is wide. ".repeat(500);
+        let first = queued("S1", "Shorten the table", &detail, long);
+        let second = queued("S2", "Say when a ferry is late", &detail, "");
+        let third = queued(
+            "S3",
+            "Fix the clock",
+            "",
+            "Use the harbor's time.\n\nNot mine.",
+        );
+
+        let one = message(&[&first], "", false);
+        assert!(one.ends_with(&format!("{}\n{long}", suggestion_types::COMMENT_LINE)));
+        assert_eq!(card_reply::read(&one).expect("one suggestion").note, long);
+
+        let all = message(&[&first, &second, &third], "", false);
+        assert!(all.contains(long));
+        let shown = card_reply::read(&all).expect("three suggestions").note;
+        assert_eq!(
+            shown,
+            format!(
+                "Shorten the table: {long}\n\nFix the clock: Use the harbor's time.\n\nNot mine."
+            )
+        );
     }
 }

@@ -434,6 +434,8 @@ pub enum PendingBoardChange {
         previous_answer: Option<String>,
         previous_version: Option<String>,
         reply_text: Option<String>,
+        /// Queue it, with a comment when `reply_text` is there.
+        queued: bool,
     },
     /// Reply or Change my answer from Recent (`extras::recent_menu`).
     RecentReply {

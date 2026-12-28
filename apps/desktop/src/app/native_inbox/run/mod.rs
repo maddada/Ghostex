@@ -77,6 +77,8 @@ const ANSWER_KEYS: [&str; 4] = [
 ];
 
 pub(in crate::app::native_inbox) struct ReplyBox {
+    /// Whether its words are a reply or go with a suggestion into the queue.
+    write: InboxWrite,
     input: Entity<TextareaState>,
     _events: Subscription,
 }
@@ -96,8 +98,8 @@ pub(in crate::app::native_inbox) struct RunView {
     secret: Option<secret::SecretBox>,
     /// The fields of the requests that were closed without an answer, with what was typed in them.
     secrets_aside: Vec<secret::SecretBox>,
-    /// The words of a reply that was put aside, by its item.
-    drafts: HashMap<String, String>,
+    /// The words of a reply or comment that was put aside, by its item.
+    drafts: HashMap<(String, InboxWrite), String>,
     /// The answers ticked where several can be.
     ticks: BTreeSet<usize>,
     snooze_button: MenuOwner,
@@ -393,7 +395,7 @@ impl InboxPage {
             return;
         }
         match write {
-            InboxWrite::Reply => self.open_run_reply(&on, window, cx),
+            InboxWrite::Reply | InboxWrite::Comment => self.open_run_reply(&on, write, window, cx),
             InboxWrite::Change => self.ask_for_change(text(&row, "title"), cx),
         }
     }
@@ -625,20 +627,26 @@ impl InboxPage {
         let Some((on, row)) = self.run_item(&run) else {
             return;
         };
-        let mut command = row["reply"]["command"].clone();
+        let write = (self.run_view.reply.as_ref()).map_or(InboxWrite::Reply, |reply| reply.write);
+        let mut command = match write {
+            InboxWrite::Comment => row["comment"]["command"].clone(),
+            _ => row["reply"]["command"].clone(),
+        };
         // Before the words are put away, or they would go nowhere.
         if !command.is_object() || self.too_soon() {
             return;
         }
         let words = if extra.0 == "picks" {
-            "Answered"
+            "Answered".to_string()
+        } else if write == InboxWrite::Comment {
+            crate::app::gx_store::queued_in(&row)
         } else {
-            "Replied"
+            "Replied".to_string()
         };
         command[extra.0] = extra.1;
-        self.run_view.drafts.remove(&on.0);
+        self.run_view.drafts.remove(&(on.0.clone(), write));
         self.run_view.reply = None;
-        self.run_answer(on, InboxMark::Answered, words.into(), command, cx);
+        self.run_answer(on, InboxMark::Answered, words, command, cx);
     }
 
     /// The keys of the page while a run is on. Whether it took this one.
@@ -780,7 +788,7 @@ impl InboxPage {
             return false;
         }
         if bound("catchUpReply", keys) && secret::takes_reply(&row) {
-            self.open_run_reply(&on, window, cx);
+            self.open_run_reply(&on, InboxWrite::Reply, window, cx);
             return true;
         }
         let link = text(&row["link"], "url");
@@ -797,7 +805,7 @@ impl InboxPage {
             .position(|id| bound(id, keys))
             .or(number.filter(|number| *number > 4).map(|number| number - 1));
         if let Some(place) = place {
-            return self.pick_run_answer(on, &row, place, cx);
+            return self.pick_run_answer(on, &row, place, window, cx);
         }
         if keys.key == "enter" && on_page && !self.run_view.ticks.is_empty() {
             self.send_run_ticks(&row, cx);
@@ -812,6 +820,7 @@ impl InboxPage {
         on: InboxStepId,
         row: &Value,
         place: usize,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         if row["choices"].get(place).is_some() {
@@ -822,6 +831,12 @@ impl InboxPage {
             return true;
         }
         let answers = bar::run_item_answers(row);
+        if (answers.get(place)).is_some_and(|answer| answer["comments"] == true) {
+            if !self.too_soon() {
+                self.open_run_reply(&on, InboxWrite::Comment, window, cx);
+            }
+            return true;
+        }
         let Some(answer) = (answers.get(place)).filter(|answer| answer["command"].is_object())
         else {
             return false;

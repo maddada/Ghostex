@@ -428,7 +428,8 @@ pub fn reply_command(state: &ChatState, context: &ChatContext, sent: &Value) -> 
         .flatten()
         .filter_map(Value::as_str)
         .collect();
-    if id.is_empty() || (words.is_empty() && picks.is_empty()) {
+    let comment = sent["comment"] == true;
+    if id.is_empty() || (words.is_empty() && picks.is_empty() && !comment) {
         return None;
     }
     if let Some((_, prompt)) = open_prompt(state).filter(|(own, _)| own == id) {
@@ -453,7 +454,9 @@ pub fn reply_command(state: &ChatState, context: &ChatContext, sent: &Value) -> 
         command["picks"] = json!(picks);
         return Some(command);
     }
-    let reply = if row["reply"].is_object() {
+    let reply = if comment {
+        &row["suggestion"]["comment"]
+    } else if row["reply"].is_object() {
         &row["reply"]
     } else {
         &row["suggestion"]["reply"]
@@ -738,7 +741,21 @@ fn finished(state: &ChatState, row: &Value) -> Value {
     with_sender(out, row)
 }
 
-/// A suggestion: Queue it or Dismiss, and Reply, as its card in the chat has them. One from a gxserver
+/// The words of a suggestion's Comment + queue: [`REPLY`] with `comment`, which `reply_command` turns
+/// into the row's own.
+fn comment_of(id: &str, comment: &Value) -> Value {
+    if !comment.is_object() {
+        return Value::Null;
+    }
+    json!({
+        "label": comment["label"],
+        "hint": comment["hint"],
+        "words": comment["words"],
+        "command": { "type": REPLY, "id": id, "comment": true },
+    })
+}
+
+/// A suggestion: Queue it, with a comment or without, or Dismiss, and Reply, as its card in the chat has them. One from a gxserver
 /// that takes no answer to it has only its Seen.
 fn suggestion(state: &ChatState, row: &Value) -> Value {
     let id = status_id(row);
@@ -769,6 +786,8 @@ fn suggestion(state: &ChatState, row: &Value) -> Value {
         "unread": true,
         "page": page_of(row),
         "answers": answers,
+        // Beside Queue it. Apart from the answers, which an older client presses as they are.
+        "comment": comment_of(id, &own["comment"]),
         "read": row["seen"],
         "body": body_of(row),
         "why": why::asked(state, row),

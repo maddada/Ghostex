@@ -200,6 +200,8 @@ pub(super) fn ask(
         // Its answers, numbered, for the list right above the bar; `null` for one that is
         // answered in its own content (a page, a form, a pick of several).
         "answers": if gone { Value::Null } else { answers.list },
+        // The box of a suggestion's Comment + queue, which stands after Queue it.
+        "comment": if gone { Value::Null } else { row["comment"].clone() },
         // What a thread asks to be allowed, as its card in the chat says it; its answers are
         // `answers`.
         "approval": approval,

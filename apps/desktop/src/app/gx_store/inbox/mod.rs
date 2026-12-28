@@ -97,8 +97,8 @@ pub(crate) struct HeldInboxAnswer {
     /// What was done, and on the next line what it was done to (`done_words`).
     pub(crate) words: String,
     until: Instant,
-    /// What the reader wrote, when this was a reply.
-    reply: Option<String>,
+    /// What the reader wrote, when this was a reply or a comment, and in which box.
+    reply: Option<(InboxWrite, String)>,
     /// The word of a computer's list that says it can bring these back after their wait too:
     /// `restores` for what was only seen, `restoresClosed` for snoozed and dismissed.
     way_back: Option<&'static str>,
@@ -137,7 +137,7 @@ pub(crate) struct InboxHost {
     asked: Vec<asked::AskedPage>,
     held: Vec<HeldInboxAnswer>,
     /// The words of the replies that were taken back or did not go through, for their boxes.
-    unsent: Vec<(InboxItemRef, String)>,
+    unsent: Vec<(InboxItemRef, (InboxWrite, String))>,
     /// The items whose account this device can't sign in, and the words that say where to.
     sign_in_there: Vec<(InboxItemRef, String)>,
     /// The presses of Snooze all that were undone, for the ones still going out.
@@ -194,7 +194,7 @@ impl InboxHost {
     }
 
     /// Keeps the words of a reply to `item` that nobody got.
-    fn keep_words(&mut self, item: &InboxItemRef, words: String) {
+    fn keep_words(&mut self, item: &InboxItemRef, words: (InboxWrite, String)) {
         self.unsent.retain(|(own, _)| own != item);
         self.unsent.push((item.clone(), words));
     }
@@ -473,7 +473,11 @@ impl GhostexGpuiApp {
                 if answer.command["type"]
                     == ghostex_gx_chat_core::extras::inbox_catch_up::items::REPLY =>
             {
-                answer.command["text"].as_str().map(str::to_string)
+                let write = match answer.command["comment"] == true {
+                    true => InboxWrite::Comment,
+                    false => InboxWrite::Reply,
+                };
+                (answer.command["text"].as_str()).map(|words| (write, words.to_string()))
             }
             _ => None,
         };

@@ -360,6 +360,7 @@ fn settle_one(
             previous_answer,
             previous_version,
             reply_text,
+            queued,
         } => {
             let panels = &mut state.extras.panels;
             match previous_answer {
@@ -379,10 +380,10 @@ fn settle_one(
                 }
             }
             state.core.request_publish();
-            let what = if reply_text.is_some() {
-                "Reply not sent"
-            } else {
+            let what = if queued {
                 "Not queued"
+            } else {
+                "Reply not sent"
             };
             let toast_msg = crate::session::error_card::failure_toast_message(what, &err_msg);
             effects.push(crate::effect::Effect::Toast {
@@ -390,6 +391,10 @@ fn settle_one(
                 message: toast_msg.clone(),
             });
             if let Some(words) = reply_text {
+                let key = match queued {
+                    true => crate::extras::suggestion_queue::comment_key(&key),
+                    false => key,
+                };
                 effects.push(reply_failed(&key, &words, &toast_msg));
             }
             return Some(effects);

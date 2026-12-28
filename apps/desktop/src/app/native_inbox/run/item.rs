@@ -12,7 +12,7 @@ use gpui_component::{ElementExt as _, h_flex, v_flex};
 use serde_json::Value;
 
 use super::ANSWER_KEYS;
-use super::bar::{ANSWERS_FOOT, NoticePlace, run_item_answers};
+use super::bar::{ANSWERS_FOOT, NoticePlace, queue_icon, run_item_answers};
 use super::deck::{GONE, deck_colors, gone_note};
 use super::kind_label;
 use super::parts::{Look, RunButton, key_cap, key_of, tick_box};
@@ -22,7 +22,7 @@ use crate::app::native_chat::low_room::{
     ANSWERS_SHARE, AnswerWords, answer_lines, answers_per_line, key_over, short_answers_per_line,
 };
 use crate::app::native_chat::zoom::chat_scale;
-use crate::app::native_chat::{QUEUE_ICON, RECOMMENDED_STAR_ROOM, recommended_corner_star};
+use crate::app::native_chat::{RECOMMENDED_STAR_ROOM, recommended_corner_star};
 use crate::app::native_inbox::menus::{MenuPlace, item_menu};
 use crate::app::native_inbox::page::InboxPage;
 use crate::app::native_inbox::parts::{
@@ -547,8 +547,8 @@ impl InboxPage {
                 let key = answer_key(place);
                 let on = on.clone();
                 let row = row.clone();
-                let line = if answer["queues"] == true {
-                    self.run_queue_line(place, key, label, p)
+                let line = if let Some(icon) = queue_icon(answer) {
+                    self.run_queue_line(place, key, label, icon, per_line > 1, p)
                 } else {
                     self.run_answer_line(
                         place,
@@ -561,8 +561,8 @@ impl InboxPage {
                         p,
                     )
                 };
-                line.on_click(cx.listener(move |this, _, _, cx| {
-                    this.pick_run_answer(on.clone(), &row, place, cx);
+                line.on_click(cx.listener(move |this, _, window, cx| {
+                    this.pick_run_answer(on.clone(), &row, place, window, cx);
                 }))
                 .into_any_element()
             })
@@ -722,17 +722,22 @@ impl InboxPage {
     }
 
     /// A suggestion's Queue it, where its answer stands: always an icon, its name in the tooltip
-    /// (CDXC:Coordinators 2026-12-26 DECISION, native_chat/suggestion_queue.rs).
+    /// (CDXC:Coordinators 2026-12-26 DECISION, native_chat/suggestion_queue.rs), and Comment +
+    /// queue after it.
     fn run_queue_line(
         &self,
         place: usize,
         key: String,
         label: String,
+        icon: &'static str,
+        // It shares its line with the other.
+        beside: bool,
         p: &ModalPalette,
     ) -> gpui::Stateful<gpui::Div> {
         answer_frame(place, &key, label.clone(), p)
             .justify_center()
-            .child(icon_at(QUEUE_ICON, 18.0, p.foreground))
+            .when(beside, |line| line.flex_1().min_w_0())
+            .child(icon_at(icon, 18.0, p.foreground))
             .tooltip(move |window, cx| {
                 crate::app::screenshot_mode::tooltip(label.clone()).build(window, cx)
             })
