@@ -488,6 +488,7 @@ pub(crate) fn lay_out_group_rows(
         &held,
         &folded_coordinators,
         &ui.collapse.expanded_coordinator_older_threads,
+        &ui.opened_last,
         now_ms,
     );
     super::chief::order_home_machine_rows(&mut sessions, &mut section_by_session, is_home);

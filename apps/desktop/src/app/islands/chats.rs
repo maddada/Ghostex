@@ -411,6 +411,8 @@ impl GhostexGpuiApp {
                 .gx_store_main_chat_of(&key)
                 .or_else(|| self.islands.focused.and_then(opener));
             let key = main.unwrap_or(key);
+            // The one that is there at a start is the user's own.
+            self.islands.opened.get_or_insert_with(|| key.clone());
             // The row of a chat on its way may still be the picked one, also when the user goes back
             // to the chat that was in front before.
             let picked = self.gx_store.core.pending_focus();
