@@ -52,6 +52,7 @@ mod session_link_handoff;
 mod shared_settings;
 mod spawn_without_fork;
 mod support_logs;
+mod svg_fonts;
 mod terminal_chat_claim;
 mod terminal_element;
 mod terminal_environment;

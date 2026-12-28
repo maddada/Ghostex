@@ -10,6 +10,7 @@
 - **Some parts load the first time you use them:** screen sharing, the prompt editor (Ctrl+G, Mac and Windows), the colours in code, diagrams and maths, the notification sounds that aren't a default, and the Mac's video converter. Each is under 10 MB and comes once. You only see a small spinner. If a part doesn't load, a red i says why when you point at it, and a click tries again.
 - **The cursor and selection in the terminal follow your own terminal config** where it says to take the colours of the text under them.
 - **A mistake in a theme file costs only its own line,** not the whole theme, and colours can be written every way Ghostty takes them, names included.
+- **Diagrams show their labels on every Linux computer.** Where the system's standard font isn't installed, as on a plain Ubuntu, the boxes stayed empty. The same goes for text you put on a screenshot, and for tables copied as a picture.
 - **Terminal shaders are gone** (Mac). They were off unless you turned them on.
 - **A few rare picture kinds no longer open in Files:** DDS, EXR, farbfeld, HDR, QOI and TGA.
 - **New pane in Ghostex Flow opens an empty pane at once.** Pick a chat, a terminal, a web page or a view in it. Right-click New pane for the same list as a menu, where you can also pin a view to the top of the pane.
