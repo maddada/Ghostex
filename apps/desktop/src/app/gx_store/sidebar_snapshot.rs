@@ -75,14 +75,13 @@ impl CachedRow {
     fn matches(
         &self,
         group: &GroupView,
-        row: &Arc<ghostex_gx_core::SessionRow>,
         session: &SessionView,
         focus: (bool, bool),
         is_snoozed: bool,
         timer_label: &Option<String>,
         last_interaction_label: &Option<String>,
     ) -> bool {
-        Arc::ptr_eq(&self.row, row)
+        Arc::ptr_eq(&self.row, &session.row)
             && self.is_remote == group.core.remote_machine.is_some()
             && self.is_snoozed == is_snoozed
             && (self.is_focused, self.is_visible) == focus
@@ -1006,7 +1005,6 @@ fn session_element(
     if let Some(cached) = cache.rows.get(&row.sidebar_session_id)
         && cached.matches(
             group,
-            row,
             session,
             focus,
             is_snoozed,

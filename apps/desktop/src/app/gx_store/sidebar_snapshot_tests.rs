@@ -231,6 +231,7 @@ fn cached_snapshot_matches_uncached_after_every_change_kind() {
     inputs.settings.separate_by_machine = false;
     inputs.settings.session_tags_enabled = true;
     inputs.host = SidebarHostInputs {
+        merge_machines: true,
         machines: vec![
             tab(LOCAL_MACHINE_ID, MACHINE_STATE_CONNECTED),
             tab("rem1", MACHINE_STATE_CONNECTED),
