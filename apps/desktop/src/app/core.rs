@@ -887,6 +887,8 @@ pub struct GhostexGpuiApp {
     pub(crate) keyboard_handoff_requested_at: Option<std::time::Instant>,
     /// True while the pending handoff is the one a closing modal asked for, or one that waited for a menu to close, which yields to a text field the user focused in the meantime.
     pub(crate) pending_keyboard_handoff_returns_from_modal: bool,
+    /// The pending handoff was asked for while a dialog was already open.
+    pub(crate) pending_keyboard_handoff_over_dialog: bool,
     /// The composited terminal the keyboard router currently treats as owner, with the native root it was claimed on, so a terminal that stops rendering can be released.
     pub(crate) composited_terminal_keyboard_owner: Option<(usize, GpuiEngineTerminalEventTarget)>,
     pub(crate) agents_terminal_startup_body_slot_geometries:
