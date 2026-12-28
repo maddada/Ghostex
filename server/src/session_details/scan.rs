@@ -5,17 +5,26 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::io::{BufReader, Read, Seek, SeekFrom};
+use std::path::Path;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::Value;
 
 use crate::session_chat::{read_transcript_file_version, TranscriptFileVersion};
 use crate::session_chat_fleet_transcript::timestamp;
+use crate::transcript_incremental::{
+    adaptive_buf_reader_capacity, read_bounded_jsonl_line, BoundedLine, PathSlots, TranscriptSeam,
+};
 
 /// Transcripts kept scanned in memory; the oldest goes first.
-const CACHED_TRANSCRIPTS: usize = 24;
+///
+/// CDXC:SessionDetails 2026-12-28 WHY:
+/// Previously 24; with 50-60 running Claude sessions (swept every 15s by night_cover and every
+/// 60s by native release), pure LRU at 24 hit Belady's anomaly (0% hit rate) and re-read 150-500
+/// MB unchanged transcripts from byte 0 on every pass (W130, Refs #2587). Per-path slots also
+/// serialize concurrent readers so two sweeps never scan the same transcript from byte 0 at once.
+const CACHED_TRANSCRIPTS: usize = 1024;
 /// Finished background commands kept for the panel's fold.
 const FINISHED_KEPT: usize = 20;
 /// A record longer than this is skipped unparsed (Claude's own snapshots of the prompt can be big,
@@ -659,72 +668,91 @@ impl TranscriptFacts {
 struct CacheEntry {
     version: TranscriptFileVersion,
     consumed_to: u64,
-    facts: TranscriptFacts,
-    used: u64,
+    seam: TranscriptSeam,
+    applied_starts: Vec<crate::hookless_activity::ClaudeProcessStart>,
+    facts: Arc<TranscriptFacts>,
+}
+
+type ScanSlot = Arc<Mutex<Option<CacheEntry>>>;
+
+fn scan_slot(path: &Path) -> ScanSlot {
+    static SLOTS: OnceLock<Mutex<PathSlots<Option<CacheEntry>>>> = OnceLock::new();
+    SLOTS
+        .get_or_init(|| Mutex::new(PathSlots::new(CACHED_TRANSCRIPTS)))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .slot(path)
 }
 
 /// The facts of the Claude transcript at `path`, reading only what was appended since the last call.
 /// Blocking.
-pub(super) fn scan_claude_transcript(path: &Path) -> std::io::Result<TranscriptFacts> {
-    static CACHE: OnceLock<Mutex<(u64, HashMap<PathBuf, CacheEntry>)>> = OnceLock::new();
-    let cache = CACHE.get_or_init(Mutex::default);
-    let version = read_transcript_file_version(path)?;
-    let previous = cache
+pub(super) fn scan_claude_transcript(path: &Path) -> std::io::Result<Arc<TranscriptFacts>> {
+    let slot = scan_slot(path);
+    let mut guard = slot
         .lock()
-        .ok()
-        .and_then(|cache| cache.1.get(path).cloned());
-    let mut entry = previous
-        .filter(|entry| {
-            entry.version.identity == version.identity && entry.version.size <= version.size
-        })
-        .unwrap_or_else(|| CacheEntry {
-            version: version.clone(),
-            consumed_to: 0,
-            facts: TranscriptFacts::default(),
-            used: 0,
-        });
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let version = read_transcript_file_version(path)?;
     let starts = path
         .file_stem()
         .and_then(|stem| stem.to_str())
         .map(crate::hookless_activity::read_claude_process_starts)
         .unwrap_or_default();
+    if let Some(entry) = guard.as_ref() {
+        if entry.version == version && entry.applied_starts == starts {
+            return Ok(Arc::clone(&entry.facts));
+        }
+    }
+    let mut file = File::open(path)?;
+    let can_resume = guard.as_ref().is_some_and(|entry| {
+        entry.version.identity == version.identity
+            && entry.consumed_to <= version.size
+            && entry.seam.matches(&file, entry.consumed_to)
+    });
+    let mut entry = if can_resume {
+        guard.as_ref().expect("checked above").clone()
+    } else {
+        CacheEntry {
+            version: version.clone(),
+            consumed_to: 0,
+            seam: TranscriptSeam::default(),
+            applied_starts: Vec::new(),
+            facts: Arc::new(TranscriptFacts::default()),
+        }
+    };
     if entry.consumed_to < version.size {
-        let mut file = File::open(path)?;
+        let remaining = version.size - entry.consumed_to;
         file.seek(SeekFrom::Start(entry.consumed_to))?;
-        let mut reader = BufReader::new(file.take(version.size - entry.consumed_to));
+        let mut reader = BufReader::with_capacity(
+            adaptive_buf_reader_capacity(remaining),
+            file.by_ref().take(remaining),
+        );
+        let facts = Arc::make_mut(&mut entry.facts);
         let mut line = Vec::new();
         loop {
-            line.clear();
-            let read = reader.read_until(b'\n', &mut line)?;
-            if read == 0 || line.last() != Some(&b'\n') {
-                // An unterminated last line is still being written; it is read next time.
-                break;
+            match read_bounded_jsonl_line(&mut reader, &mut line, MAX_RECORD_BYTES)? {
+                BoundedLine::Eof => {
+                    // An unterminated last line is still being written; it is read next time.
+                    break;
+                }
+                BoundedLine::Line { bytes_read } => {
+                    facts.observe(&line, &starts);
+                    entry.consumed_to += bytes_read;
+                }
+                BoundedLine::Oversized { bytes_read } => {
+                    entry.consumed_to += bytes_read;
+                }
             }
-            if read <= MAX_RECORD_BYTES {
-                entry.facts.observe(&line, &starts);
-            }
-            entry.consumed_to += read as u64;
         }
+        entry.seam = TranscriptSeam::capture(&file, entry.consumed_to)?;
     }
-    // Starts after the newest record: the process has written nothing since.
-    entry.facts.apply_process_starts(&starts, i64::MAX);
+    if entry.applied_starts != starts || !can_resume {
+        // Starts after the newest record: the process has written nothing since.
+        Arc::make_mut(&mut entry.facts).apply_process_starts(&starts, i64::MAX);
+        entry.applied_starts = starts;
+    }
     entry.version = version;
-    let facts = entry.facts.clone();
-    if let Ok(mut cache) = cache.lock() {
-        cache.0 += 1;
-        entry.used = cache.0;
-        if cache.1.len() >= CACHED_TRANSCRIPTS && !cache.1.contains_key(path) {
-            if let Some(oldest) = cache
-                .1
-                .iter()
-                .min_by_key(|(_, entry)| entry.used)
-                .map(|(path, _)| path.clone())
-            {
-                cache.1.remove(&oldest);
-            }
-        }
-        cache.1.insert(path.to_path_buf(), entry);
-    }
+    let facts = Arc::clone(&entry.facts);
+    *guard = Some(entry);
     Ok(facts)
 }
 
@@ -779,5 +807,159 @@ mod tests {
             ..resumed
         };
         assert_eq!(unfinished(&lines, &[cleared]), vec!["new", "old"]);
+    }
+
+    fn bump_mtime(path: &Path, secs: u64) {
+        let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+            .unwrap();
+    }
+
+    #[test]
+    fn scan_claude_transcript_caches_over_24_sessions_without_eviction() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut paths = Vec::new();
+        let mut first_arcs = Vec::new();
+        for idx in 0..40usize {
+            let path = dir.path().join(format!("claude-{idx:02}.jsonl"));
+            let line = format!(
+                "{{\"type\":\"attachment\",\"attachment\":{{\"type\":\"skill_listing\",\"isInitial\":true,\"names\":[\"skill-{idx}\"]}}}}\n"
+            );
+            std::fs::write(&path, line).unwrap();
+            let facts = scan_claude_transcript(&path).expect("initial scan");
+            assert!(facts.skills.contains_key(&format!("skill-{idx}")));
+            first_arcs.push(facts);
+            paths.push(path);
+        }
+        // Re-scanning all 40 unchanged transcripts must hit the Arc fast path for every single
+        // one (proving zero LRU eviction and zero file opens/reads).
+        for (idx, path) in paths.iter().enumerate() {
+            let again = scan_claude_transcript(path).expect("cached scan");
+            assert!(
+                Arc::ptr_eq(&first_arcs[idx], &again),
+                "transcript {idx} was evicted or re-read while unchanged"
+            );
+        }
+    }
+
+    #[test]
+    fn scan_claude_transcript_handles_append_partial_utf8_compaction_rewrite_swap_rewind_and_oversized(
+    ) {
+        use std::io::Write;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("lifecycle.jsonl");
+
+        let mcp_add = "{\"type\":\"attachment\",\"attachment\":{\"type\":\"deferred_tools_delta\",\"addedNames\":[\"mcp__srv__tool_a\"]}}\n";
+        std::fs::write(&path, mcp_add).unwrap();
+        bump_mtime(&path, 1_798_400_000);
+        let f1 = scan_claude_transcript(&path).unwrap();
+        assert!(f1
+            .mcp_tools
+            .get("srv")
+            .is_some_and(|tools| tools.contains("tool_a")));
+
+        // 1. Same-size mtime bump with identical bytes keeps cached Arc without re-parsing.
+        bump_mtime(&path, 1_798_400_010);
+        let f1_bumped = scan_claude_transcript(&path).unwrap();
+        assert!(Arc::ptr_eq(&f1, &f1_bumped));
+
+        // 2. Partial UTF-8 line write followed by completion.
+        let skill_line = "{\"type\":\"attachment\",\"attachment\":{\"type\":\"skill_listing\",\"names\":[\"日本語スキル\"]}}\n";
+        let split_at = skill_line.find('日').unwrap() + 1;
+        {
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap();
+            f.write_all(&skill_line.as_bytes()[..split_at]).unwrap();
+        }
+        bump_mtime(&path, 1_798_400_020);
+        let f_partial = scan_claude_transcript(&path).unwrap();
+        assert!(!f_partial.skills.contains_key("日本語スキル"));
+        // Unchanged partial file hits fast path with zero re-reads.
+        let f_partial_again = scan_claude_transcript(&path).unwrap();
+        assert!(Arc::ptr_eq(&f_partial, &f_partial_again));
+        {
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap();
+            f.write_all(&skill_line.as_bytes()[split_at..]).unwrap();
+        }
+        bump_mtime(&path, 1_798_400_030);
+        let f_completed = scan_claude_transcript(&path).unwrap();
+        assert!(f_completed.skills.contains_key("日本語スキル"));
+
+        // 3. Compaction (`compact_boundary`) resets context, then new attachment repopulates it.
+        {
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap();
+            f.write_all(b"{\"type\":\"system\",\"subtype\":\"compact_boundary\"}\n")
+                .unwrap();
+            f.write_all(b"{\"type\":\"attachment\",\"attachment\":{\"type\":\"deferred_tools_delta\",\"addedNames\":[\"mcp__srv__after_compact\"]}}\n")
+                .unwrap();
+        }
+        bump_mtime(&path, 1_798_400_040);
+        let f_compacted = scan_claude_transcript(&path).unwrap();
+        assert!(!f_compacted.skills.contains_key("日本語スキル"));
+        assert!(!f_compacted
+            .mcp_tools
+            .get("srv")
+            .is_some_and(|tools| tools.contains("tool_a")));
+        assert!(f_compacted
+            .mcp_tools
+            .get("srv")
+            .is_some_and(|tools| tools.contains("after_compact")));
+
+        // 4. Oversized (>16 MiB) line is skipped cleanly and subsequent lines still parse.
+        {
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap();
+            f.write_all(b"{\"type\":\"file-history-snapshot\",\"blob\":\"")
+                .unwrap();
+            let block = vec![b'Q'; 64 * 1024];
+            for _ in 0..260 {
+                f.write_all(&block).unwrap();
+            }
+            f.write_all(b"\"}\n").unwrap();
+            f.write_all(b"{\"type\":\"attachment\",\"attachment\":{\"type\":\"skill_listing\",\"names\":[\"after_huge\"]}}\n")
+                .unwrap();
+        }
+        bump_mtime(&path, 1_798_400_050);
+        let f_after_huge = scan_claude_transcript(&path).unwrap();
+        assert!(f_after_huge.skills.contains_key("after_huge"));
+
+        // 5. Rewind (shrink / truncated rewrite).
+        let shrunk = "{\"type\":\"attachment\",\"attachment\":{\"type\":\"skill_listing\",\"names\":[\"rewound_only\"]}}\n";
+        std::fs::write(&path, shrunk).unwrap();
+        bump_mtime(&path, 1_798_400_060);
+        let f_rewound = scan_claude_transcript(&path).unwrap();
+        assert!(f_rewound.skills.contains_key("rewound_only"));
+        assert!(!f_rewound.skills.contains_key("after_huge"));
+        assert!(f_rewound.mcp_tools.is_empty());
+
+        // 6. Same-size in-place rewrite detected by seam check.
+        let rewritten = "{\"type\":\"attachment\",\"attachment\":{\"type\":\"skill_listing\",\"names\":[\"in_place_new\"]}}\n";
+        assert_eq!(rewritten.len(), shrunk.len());
+        std::fs::write(&path, rewritten).unwrap();
+        bump_mtime(&path, 1_798_400_070);
+        let f_rewritten = scan_claude_transcript(&path).unwrap();
+        assert!(f_rewritten.skills.contains_key("in_place_new"));
+        assert!(!f_rewritten.skills.contains_key("rewound_only"));
+
+        // 7. Atomic file swap (inode replacement) even with equal size & mtime.
+        let swapped = "{\"type\":\"attachment\",\"attachment\":{\"type\":\"skill_listing\",\"names\":[\"atomic_swapp\"]}}\n";
+        assert_eq!(swapped.len(), rewritten.len());
+        let tmp = dir.path().join("swap.tmp");
+        std::fs::write(&tmp, swapped).unwrap();
+        bump_mtime(&tmp, 1_798_400_070);
+        std::fs::rename(&tmp, &path).unwrap();
+        let f_swapped = scan_claude_transcript(&path).unwrap();
+        assert!(f_swapped.skills.contains_key("atomic_swapp"));
+        assert!(!f_swapped.skills.contains_key("in_place_new"));
     }
 }

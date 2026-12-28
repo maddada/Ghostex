@@ -1571,19 +1571,41 @@ pub fn read_transcript_file_version(file_path: &Path) -> std::io::Result<Transcr
     })
 }
 
+pub fn read_transcript_file_version_from_file(
+    file: &File,
+) -> std::io::Result<TranscriptFileVersion> {
+    let metadata = file.metadata()?;
+    Ok(TranscriptFileVersion {
+        identity: transcript_file_identity_from_file(file, &metadata)?,
+        size: metadata.len(),
+        mtime_ms: transcript_mtime_ms(&metadata),
+        ctime_ms: transcript_ctime_ms(&metadata),
+    })
+}
+
 #[cfg(unix)]
 fn transcript_file_identity(_file_path: &Path, metadata: &fs::Metadata) -> io::Result<String> {
     Ok(format!("{}:{}", metadata.dev(), metadata.ino()))
 }
 
+#[cfg(unix)]
+fn transcript_file_identity_from_file(_file: &File, metadata: &fs::Metadata) -> io::Result<String> {
+    Ok(format!("{}:{}", metadata.dev(), metadata.ino()))
+}
+
 #[cfg(windows)]
-fn transcript_file_identity(file_path: &Path, _metadata: &fs::Metadata) -> io::Result<String> {
+fn transcript_file_identity(file_path: &Path, metadata: &fs::Metadata) -> io::Result<String> {
+    let file = File::open(file_path)?;
+    transcript_file_identity_from_file(&file, metadata)
+}
+
+#[cfg(windows)]
+fn transcript_file_identity_from_file(file: &File, _metadata: &fs::Metadata) -> io::Result<String> {
     use std::{mem::zeroed, os::windows::io::AsRawHandle};
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
     };
 
-    let file = File::open(file_path)?;
     let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { zeroed() };
     if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
         return Err(io::Error::last_os_error());
