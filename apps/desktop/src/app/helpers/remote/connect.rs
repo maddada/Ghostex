@@ -904,6 +904,8 @@ pub(crate) const GPUI_REMOTE_PACKAGE_INCOMPLETE_MARKER: &str =
     "__ghostex_remote_package_incomplete__";
 pub(crate) const GPUI_REMOTE_PACKAGE_INCOMPLETE_MESSAGE: &str = "The gxserver package for that machine is incomplete: zmx, ghostex or gxserver is missing or does not run, so the machine was left as it was. Update or reinstall Ghostex on this computer, then reconnect.";
 pub(crate) const GPUI_REMOTE_NO_SAVED_PASSWORD_MESSAGE: &str = "The machine refused the login: no SSH password is saved for it, and it accepted no SSH key from this computer. Enter its SSH password in Settings > Devices > this machine. On Windows, that is the account password, not the Windows Hello PIN.";
+/// CDXC:RemoteMachines 2026-12-28 WHY: on the user's MacBook, Keychain refused every saved password because the app had been signed again after it started: Reconnect failed twice, and only an app started after the signing can read them. So starting it again comes first.
+pub(crate) const GPUI_REMOTE_PASSWORD_UNREADABLE_MESSAGE: &str = "Ghostex couldn't read the saved SSH password. Quit Ghostex and open it again; if that doesn't help, save the password again in Settings › Devices › Saved computers.";
 pub(crate) const GPUI_REMOTE_RUNTIME_BROKEN_MESSAGE: &str = "Ghostex on that machine answers, but it can't find its session program (zmx), so new sessions there can't start.";
 
 /// What the saved-password helper prints when ssh runs it after its sign-in window ended
@@ -983,7 +985,7 @@ pub(crate) fn gpui_remote_sanitized_process_failure(
         return "SSH took more than a minute to ask for the password, so Ghostex no longer answered it. The saved password is fine; connect again.".to_string();
     }
     if stderr.contains("saved ssh password") || stderr.contains("ssh password helper") {
-        return "Ghostex couldn't read the saved SSH password on this computer. Quit Ghostex and open it again. If that doesn't help, save the password again in Settings › Devices.".to_string();
+        return GPUI_REMOTE_PASSWORD_UNREADABLE_MESSAGE.to_string();
     }
     if stderr.is_empty() {
         if result.exit_code == 124 {

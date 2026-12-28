@@ -396,6 +396,18 @@ impl GhostexGpuiApp {
                     Some(result.message.as_str()),
                     cx,
                 );
+                // Nothing in the sidebar says it while the computer is reached over its link, and
+                // this one isn't tried again by itself.
+                if automatic && result.message == GPUI_REMOTE_PASSWORD_UNREADABLE_MESSAGE {
+                    let name = gpui_remote_machine_name_from_settings(&remote_machine_id)
+                        .unwrap_or_else(|| "a saved computer".to_string());
+                    self.dispatch_gpui_app_modal_toast(
+                        result.state.toast_level(),
+                        &format!("Can't sign in to {name}"),
+                        result.message.as_str(),
+                        cx,
+                    );
+                }
                 if !automatic {
                     self.dispatch_gpui_app_modal_toast(
                         result.state.toast_level(),
