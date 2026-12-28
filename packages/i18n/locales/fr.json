@@ -4758,6 +4758,7 @@
  "FRI": "VEN",
  "Fade a project in the sidebar when all its sessions are asleep or closed, none is working and none waits on you, so projects you are not using stand apart. A project with no sessions counts as inactive.": "Estompe un projet dans la barre latérale quand toutes ses sessions sont en veille ou fermées, qu'aucune ne travaille et qu'aucune ne vous attend, pour que les projets que vous n'utilisez pas se distinguent. Un projet sans session compte comme inactif.",
  "Fade sleeping sessions in the sidebar so they stand apart from awake ones.": "Estompe les sessions en veille dans la barre latérale pour les distinguer de celles qui sont éveillées.",
+ "Limit": "Limite",
  "Failed": "Échec",
  "Failed to add project.": "Impossible d'ajouter le projet.",
  "Failed to create the folder.": "Impossible de créer le dossier.",

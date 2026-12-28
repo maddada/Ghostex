@@ -4761,6 +4761,7 @@
  "FRI": "FR",
  "Fade a project in the sidebar when all its sessions are asleep or closed, none is working and none waits on you, so projects you are not using stand apart. A project with no sessions counts as inactive.": "Ein Projekt in der Seitenleiste abdunkeln, wenn alle seine Sitzungen schlafen oder geschlossen sind, keine arbeitet und keine auf Sie wartet, damit nicht genutzte Projekte sich abheben. Ein Projekt ohne Sitzungen gilt als inaktiv.",
  "Fade sleeping sessions in the sidebar so they stand apart from awake ones.": "Schlafende Sitzungen in der Seitenleiste abdunkeln, damit sie sich von wachen abheben.",
+ "Limit": "Limit",
  "Failed": "Fehlgeschlagen",
  "Failed to add project.": "Projekt konnte nicht hinzugefügt werden.",
  "Failed to create the folder.": "Der Ordner konnte nicht erstellt werden.",

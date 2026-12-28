@@ -4718,6 +4718,7 @@
  "FRI": "SEX",
  "Fade a project in the sidebar when all its sessions are asleep or closed, none is working and none waits on you, so projects you are not using stand apart. A project with no sessions counts as inactive.": "Esmaece um projeto na barra lateral quando todas as sessões dele estão suspensas ou fechadas, nenhuma está trabalhando e nenhuma espera por você, para os projetos que você não usa se destacarem. Um projeto sem sessões conta como inativo.",
  "Fade sleeping sessions in the sidebar so they stand apart from awake ones.": "Esmaece as sessões suspensas na barra lateral para elas se destacarem das ativas.",
+ "Limit": "Limite",
  "Failed": "Falhou",
  "Failed to add project.": "Falha ao adicionar o projeto.",
  "Failed to create the folder.": "Falha ao criar a pasta.",

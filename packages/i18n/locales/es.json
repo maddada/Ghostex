@@ -4710,6 +4710,7 @@
  "FRI": "VIE",
  "Fade a project in the sidebar when all its sessions are asleep or closed, none is working and none waits on you, so projects you are not using stand apart. A project with no sessions counts as inactive.": "Atenúa un proyecto en la barra lateral cuando todas sus sesiones están suspendidas o cerradas, ninguna trabaja y ninguna te espera, para que los proyectos que no usas se distingan. Un proyecto sin sesiones cuenta como inactivo.",
  "Fade sleeping sessions in the sidebar so they stand apart from awake ones.": "Atenúa las sesiones suspendidas en la barra lateral para que se distingan de las activas.",
+ "Limit": "Límite",
  "Failed": "Falló",
  "Failed to add project.": "No se pudo añadir el proyecto.",
  "Failed to create the folder.": "No se pudo crear la carpeta.",

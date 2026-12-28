@@ -4689,6 +4689,7 @@
  "Fade a project in the sidebar when all its sessions are asleep or closed, none is working and none waits on you, so projects you are not using stand apart. A project with no sessions counts as inactive.": "当项目的所有会话都已休眠或关闭、没有正在工作的会话、也没有等待你的会话时，在侧边栏中淡化该项目，以便区分出你未在使用的项目。没有会话的项目视为不活跃。",
  "Fade sleeping sessions in the sidebar so they stand apart from awake ones.": "在侧边栏中淡化休眠的会话，让它们与未休眠的会话区分开。",
  "Fahrenheit": "华氏度",
+ "Limit": "限额",
  "Failed": "失败",
  "Failed to add project.": "添加项目失败。",
  "Failed to create the folder.": "创建文件夹失败。",

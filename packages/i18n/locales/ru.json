@@ -4705,6 +4705,7 @@
  "FRI": "ПТ",
  "Fade a project in the sidebar when all its sessions are asleep or closed, none is working and none waits on you, so projects you are not using stand apart. A project with no sessions counts as inactive.": "Приглушать проект на боковой панели, когда все его сессии спят или закрыты, ни одна не работает и ни одна не ждёт вас, чтобы неиспользуемые проекты выделялись. Проект без сессий считается неактивным.",
  "Fade sleeping sessions in the sidebar so they stand apart from awake ones.": "Приглушать спящие сессии на боковой панели, чтобы они отличались от бодрствующих.",
+ "Limit": "Лимит",
  "Failed": "Не удалось",
  "Failed to add project.": "Не удалось добавить проект.",
  "Failed to create the folder.": "Не удалось создать папку.",
