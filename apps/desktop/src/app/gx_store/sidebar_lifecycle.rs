@@ -141,7 +141,7 @@ impl GhostexGpuiApp {
                     .get("sessionId")
                     .and_then(Value::as_str)
                     .and_then(SessionKey::parse_sidebar_session_id);
-                let task = self.gx_store_say_going_to_sleep(message, task, cx);
+                let task = self.gx_store_say_sleep_or_wake(message, task, cx);
                 cx.spawn(async move |this, cx| {
                     if task.await == LifecycleAnswer::Failed {
                         let _ = this.update(cx, |this, cx| {
@@ -434,7 +434,21 @@ impl GhostexGpuiApp {
         if let Some(sleep) = close_as_claude_cloud_sleep(&self.gx_store.core, message) {
             return match self.gx_store_start_lifecycle(&sleep, cx) {
                 Some(task) => {
-                    task.detach();
+                    let session = (sleep["sessionId"].as_str())
+                        .and_then(SessionKey::parse_sidebar_session_id);
+                    let task = self.gx_store_say_sleep_or_wake(&sleep, task, cx);
+                    cx.spawn(async move |this, cx| {
+                        if task.await == LifecycleAnswer::Failed {
+                            let _ = this.update(cx, |this, cx| {
+                                this.gx_store_show_lifecycle_failure(
+                                    FailedStep::Sleep,
+                                    session.as_ref(),
+                                    cx,
+                                );
+                            });
+                        }
+                    })
+                    .detach();
                     true
                 }
                 None => false,
