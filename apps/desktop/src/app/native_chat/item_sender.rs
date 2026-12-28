@@ -167,13 +167,15 @@ impl NativeChatView {
     /// Back from the chat an item opened: its card opens again, or its row is highlighted when it has
     /// none (a Live page). Nothing when it left the Inbox meanwhile.
     pub(crate) fn return_to_inbox_item(&mut self, key: &str, cx: &mut Context<Self>) {
-        let rows = self.inbox_rows_shown().0;
-        if let Some(at) = rows.iter().position(|row| row["key"] == key) {
-            if rows[at]["open"].is_object() && !rows[at]["notice"].is_object() {
-                self.board.inbox_focus = Some(at);
-                cx.notify();
-                return;
-            }
+        let rows = self.inbox_rows_shown();
+        let at = (0..rows.len()).find(|at| {
+            let row = rows.get(&self.snapshot, *at);
+            row["key"] == key && row["open"].is_object() && !row["notice"].is_object()
+        });
+        if at.is_some() {
+            self.board.inbox_focus = at;
+            cx.notify();
+            return;
         }
         if self.dock_row_of(key).is_some_and(|row| {
             row["note"] == true || row["readOnly"].is_object() || !row["open"].is_object()
