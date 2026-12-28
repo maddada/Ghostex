@@ -19,6 +19,8 @@ use super::super::super::store::SettingsValues;
 use super::ThemeTab;
 use super::library::LibraryTab;
 use super::mini_window::theme_preview;
+use super::prompt_gallery::gallery_themes;
+use ghostex_settings_catalog::setups;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
@@ -123,10 +125,40 @@ pub(super) fn theme_keys() -> Vec<String> {
     keys
 }
 
-/// The look on screen as a saved theme's settings.
-fn snapshot(values: &SettingsValues) -> Map<String, Value> {
-    theme_keys()
-        .into_iter()
+/// Every setting applying a theme can change: what a saved theme keeps, and what only the built-in
+/// themes set (the active pane's outline, the gap between panes, the chat's text strength), in both
+/// setups. Go back and Undo put all of it back.
+pub(super) fn applied_keys() -> Vec<String> {
+    let mut keys = theme_keys();
+    let named = gallery_themes().into_iter().flat_map(|theme| {
+        let backgrounds = theme
+            .background_changes
+            .values()
+            .filter_map(Value::as_object)
+            .flat_map(|changes| changes.keys().cloned())
+            .collect::<Vec<_>>();
+        theme
+            .changes
+            .keys()
+            .cloned()
+            .chain(backgrounds)
+            .collect::<Vec<_>>()
+    });
+    let twins = setups::SETUP_SPLIT_KEYS
+        .iter()
+        .flat_map(|(dark, light)| [dark.to_string(), light.to_string()]);
+    for key in named.chain(twins) {
+        // `dark.<role>` is part of the theme colours.
+        if !key.contains('.') && !NOT_IN_A_THEME.contains(&key.as_str()) && !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    keys
+}
+
+/// The settings of the look on screen under `keys`.
+fn snapshot(values: &SettingsValues, keys: Vec<String>) -> Map<String, Value> {
+    keys.into_iter()
         .map(|key| {
             let value = values.value(&key);
             (key, value)
@@ -327,7 +359,7 @@ impl ThemeTab {
                     id: format!("theme-{}", now.timestamp_millis()),
                     name,
                     saved_at: now.to_rfc3339(),
-                    settings: snapshot(&values),
+                    settings: snapshot(&values, theme_keys()),
                 });
                 self.forget_look_before_trying(cx);
             }
@@ -375,7 +407,7 @@ impl ThemeTab {
         }
         let kept = json!({
             "savedAt": chrono::Utc::now().to_rfc3339(),
-            "settings": snapshot(&values),
+            "settings": snapshot(&values, applied_keys()),
         });
         self.save(BEFORE_TRYING_KEY, kept, cx);
     }
@@ -386,7 +418,7 @@ impl ThemeTab {
         let Some(kept) = look_before_trying(&values) else {
             return;
         };
-        let keys = theme_keys();
+        let keys = applied_keys();
         let mut patch: Map<String, Value> = kept
             .into_iter()
             .filter(|(key, _)| keys.contains(key))
@@ -408,7 +440,7 @@ impl ThemeTab {
         let values = self.store.read(cx).raw_values();
         let mut themes = saved_themes(&values);
         if let Some(theme) = themes.iter_mut().find(|theme| theme.id == id) {
-            theme.settings = snapshot(&values);
+            theme.settings = snapshot(&values, theme_keys());
             theme.saved_at = chrono::Utc::now().to_rfc3339();
         }
         self.save_saved_themes(&themes, cx);

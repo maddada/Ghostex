@@ -5,9 +5,8 @@
 use super::super::super::store::SettingsValues;
 use super::base_theme::SetupThemes;
 use super::user_themes::{
-    BEFORE_TRYING_KEY, NOT_IN_A_THEME, SAVED_THEMES_KEY, same_value, theme_keys,
+    BEFORE_TRYING_KEY, NOT_IN_A_THEME, SAVED_THEMES_KEY, applied_keys, same_value,
 };
-use ghostex_settings_catalog::setups;
 use serde_json::{Map, Value};
 use std::time::Duration;
 use web_time::Instant;
@@ -52,18 +51,13 @@ pub(super) struct LookUndo {
 
 impl LookUndo {
     pub(super) fn new(seen: SettingsValues) -> Self {
-        // The rows name a setting kept once per setup by its dark key; its light-mode twin is as
-        // much part of the look. So are the pictures and videos picked here, which a saved theme
-        // leaves out.
-        let mut keys = theme_keys();
-        let twins = setups::SETUP_SPLIT_KEYS
-            .iter()
-            .flat_map(|(dark, light)| [*dark, *light]);
+        // The pictures and videos picked here are part of the look too, though a theme leaves them.
+        let mut keys = applied_keys();
         let files = NOT_IN_A_THEME
             .iter()
             .copied()
             .filter(|key| !matches!(*key, SAVED_THEMES_KEY | "popUpSeconds"));
-        for key in twins.chain(files).chain([BEFORE_TRYING_KEY]) {
+        for key in files.chain([BEFORE_TRYING_KEY]) {
             if !keys.iter().any(|known| known == key) {
                 keys.push(key.to_string());
             }

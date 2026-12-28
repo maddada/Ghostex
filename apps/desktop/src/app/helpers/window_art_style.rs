@@ -601,6 +601,25 @@ enum PreviewSlot {
     Ready(Arc<RenderImage>),
 }
 
+/// Frees pictures no longer kept. They are asked for while a window draws, and `drop_image` doesn't
+/// reach that window until it is done.
+fn free_after_drawing(slots: impl Iterator<Item = PreviewSlot>, cx: &mut App) {
+    let images: Vec<Arc<RenderImage>> = slots
+        .filter_map(|slot| match slot {
+            PreviewSlot::Ready(image) => Some(image),
+            PreviewSlot::Pending | PreviewSlot::Failed => None,
+        })
+        .collect();
+    if images.is_empty() {
+        return;
+    }
+    cx.defer(move |cx| {
+        for image in images {
+            cx.drop_image(image, None);
+        }
+    });
+}
+
 /// The style previews asked for, oldest first, by artwork, tone, appearance and dimming.
 static STYLE_PREVIEWS: Mutex<Vec<((ArtKey, u8), PreviewSlot)>> = Mutex::new(Vec::new());
 
@@ -683,11 +702,7 @@ where
         let over = previews.len().saturating_sub(STYLE_PREVIEW_KEEP);
         previews.drain(..over).collect::<Vec<_>>()
     };
-    for (_, slot) in evicted {
-        if let PreviewSlot::Ready(image) = slot {
-            cx.drop_image(image, None);
-        }
-    }
+    free_after_drawing(evicted.into_iter().map(|(_, slot)| slot), cx);
     let bytes = fetch(choice.id, light);
     let background = cx.background_executor().clone();
     cx.spawn(async move |cx| {
@@ -748,11 +763,7 @@ pub(crate) fn styled_thumbnail(
         let over = kept.len().saturating_sub(STYLED_THUMBNAIL_KEEP);
         kept.drain(..over).collect::<Vec<_>>()
     };
-    for (_, slot) in evicted {
-        if let PreviewSlot::Ready(image) = slot {
-            cx.drop_image(image, None);
-        }
-    }
+    free_after_drawing(evicted.into_iter().map(|(_, slot)| slot), cx);
     let bytes = picture.bytes().to_vec();
     let drawing = cx
         .background_executor()
