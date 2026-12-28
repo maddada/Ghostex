@@ -144,6 +144,7 @@ pub(crate) mod onboarding_modal_lifecycle;
 pub(crate) mod onboarding_permissions;
 pub(crate) mod onboarding_wrap_up;
 pub(crate) mod open_outside;
+pub(crate) mod open_outside_notice;
 pub(crate) mod os_integration;
 pub(crate) mod owner_security;
 pub(crate) mod page_annotations;

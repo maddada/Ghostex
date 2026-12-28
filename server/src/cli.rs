@@ -318,7 +318,7 @@ const ENDPOINT_CAPABILITIES: [&str; 35] = [
     // `/api/remoteScreenSwitch`: Remote screen turned on or off from another of your computers
     // (CDXC:RemoteScreen 2026-12-14 in remote_screen/switch.rs); older daemons have no such route.
     "remoteScreenSwitch",
-    // `/api/macPermissions`: what macOS lets Ghostex do on this Mac, for Settings > macOS Permissions
+    // `/api/macPermissions`: what macOS lets Ghostex do on this Mac, for Settings > System > Permissions
     // on another computer and the phone (server/src/mac_permissions.rs); older daemons have no such route.
     ghostex_gx_protocol::mac_permissions::MAC_PERMISSIONS_CAPABILITY,
     // `remoteScreenStateChanged` rides `/api/events?stream=notifications` so phones reuse the

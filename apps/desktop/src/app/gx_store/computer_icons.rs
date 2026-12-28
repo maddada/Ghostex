@@ -271,29 +271,6 @@ pub(super) fn forget_computer_icon_read_failures(machine_id: &str) {
     }
 }
 
-/// This computer's own Linux distribution's logo, for when its gxserver hasn't answered yet.
-fn this_linux_logo() -> Option<&'static str> {
-    if !cfg!(target_os = "linux") {
-        return None;
-    }
-    static LOGO: OnceLock<&'static str> = OnceLock::new();
-    Some(LOGO.get_or_init(|| {
-        let release = std::fs::read_to_string("/etc/os-release")
-            .or_else(|_| std::fs::read_to_string("/usr/lib/os-release"))
-            .unwrap_or_default();
-        ghostex_gx_core::computer_icons::linux_distribution_logo_from_os_release(&release)
-    }))
-}
-
-/// This computer's system as its own build knows it.
-fn this_system() -> &'static str {
-    match std::env::consts::OS {
-        "macos" => "macos",
-        "windows" => "windows",
-        _ => "linux",
-    }
-}
-
 impl GhostexGpuiApp {
     /// That computer's picked icon (`None` for its default) and the drawing it wears unpicked: what
     /// its gxserver answered, else (an older gxserver, or one not read yet) the pick kept on its
@@ -323,18 +300,17 @@ impl GhostexGpuiApp {
             .as_ref()
             .and_then(|facts| facts.logo.clone())
             .or(saved.logo)
-            .or_else(|| local.then(this_linux_logo).flatten().map(str::to_string));
+            .or_else(|| {
+                local
+                    .then(crate::host_name::system_logo)
+                    .flatten()
+                    .map(str::to_string)
+            });
         let kind = facts.as_ref().and_then(|facts| facts.kind.clone());
         let system = facts
             .as_ref()
             .and_then(|facts| facts.platform.clone())
-            .or_else(|| {
-                if local {
-                    Some(this_system().to_string())
-                } else {
-                    systems.get(machine_id).map(|system| system.to_string())
-                }
-            });
+            .or_else(|| systems.get(machine_id).map(|system| system.to_string()));
         let default = ghostex_gx_core::computer_icons::computer_icon_asset(
             None,
             logo.as_deref(),

@@ -592,7 +592,7 @@ fn capture_row(tab: &RemoteTab, t: &RemoteTokens, cx: &mut Context<RemoteTab>) -
     info_row(t, ID, TITLE, help, value)
 }
 
-/// What macOS lets GhostexScreen do, with Open on Settings > macOS Permissions, where it is
+/// What macOS lets GhostexScreen do, with Open on Settings > System > Permissions, where it is
 /// allowed (CDXC:MacPermissions 2026-12-24 in packages/gx-protocol/src/mac_permissions.rs).
 fn mac_permissions_row(
     tab: &RemoteTab,
@@ -601,7 +601,7 @@ fn mac_permissions_row(
     cx: &mut Context<RemoteTab>,
 ) -> AnyElement {
     let missing = permissions.missing_words();
-    let spec = RowSpec::new("macOS permissions");
+    let spec = RowSpec::new("Permissions");
     let (spec, value) = match &missing {
         Some(missing) => (
             spec.hint(format!(
@@ -610,7 +610,9 @@ fn mac_permissions_row(
             "Not allowed",
         ),
         None => (
-            spec.description("GhostexScreen may record the screen and use the mouse and keyboard."),
+            spec.description(
+                "macOS lets GhostexScreen record the screen and use the mouse and keyboard.",
+            ),
             "Allowed",
         ),
     };
@@ -628,7 +630,7 @@ fn mac_permissions_row(
             cx,
         ))
     } else {
-        // A web page of this Mac has no macOS Permissions page; the steps open on the Mac itself.
+        // A web page of this Mac has no Permissions page; the steps open on the Mac itself.
         missing.is_some().then(|| {
             row_button(
                 t,

@@ -49,6 +49,8 @@ pub struct HeartbeatSnapshot {
     pub coordinators: Vec<super::capture::CoordinatorDaily>,
     /// The ids earned so far, those from before the first count included.
     pub achievements_earned: Vec<&'static str>,
+    /// How many of the 9 Getting started + Going further steps are earned (0..=9).
+    pub getting_started_steps_done: usize,
 }
 
 /*
@@ -111,6 +113,14 @@ fn person_properties(snapshot: &HeartbeatSnapshot) -> PropertyValue {
         "project_bucket",
         PropertyValue::Enum(taxonomy::project_bucket(snapshot.project_count)),
     ));
+    person.push((
+        "achievements_earned_count",
+        PropertyValue::Number(snapshot.achievements_earned.len() as f64),
+    ));
+    person.push((
+        "getting_started_steps_done",
+        PropertyValue::Number(snapshot.getting_started_steps_done as f64),
+    ));
     PropertyValue::PersonSet(person)
 }
 
@@ -151,6 +161,14 @@ pub fn heartbeat_properties(snapshot: &HeartbeatSnapshot) -> Vec<(&'static str, 
         (
             "achievements_earned",
             PropertyValue::EnumList(snapshot.achievements_earned.clone()),
+        ),
+        (
+            "achievements_earned_count",
+            PropertyValue::Number(snapshot.achievements_earned.len() as f64),
+        ),
+        (
+            "getting_started_steps_done",
+            PropertyValue::Number(snapshot.getting_started_steps_done as f64),
         ),
         ("default_agent", PropertyValue::Enum(snapshot.default_agent)),
         (

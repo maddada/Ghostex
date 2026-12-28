@@ -75,6 +75,9 @@ impl SessionChatQueueRuntime {
                     &key,
                     held.as_ref().map(|(id, reason)| (*id, reason)),
                     now,
+                    |waited| {
+                        crate::session_chat_slow_start::slow_agent(&project_id, &session_id, waited)
+                    },
                     || (self.composer_reader)(&project_id, &session_id).screen_tail,
                 );
                 if noted.changed {
@@ -125,9 +128,13 @@ impl SessionChatQueueRuntime {
                                 &generated_at,
                             )
                         }) {
-                            let noted = self.note_wait(&key, None, now, || {
-                                (self.composer_reader)(&project_id, &session_id).screen_tail
-                            });
+                            let noted = self.note_wait(
+                                &key,
+                                None,
+                                now,
+                                |_| None,
+                                || (self.composer_reader)(&project_id, &session_id).screen_tail,
+                            );
                             if noted.changed {
                                 to_publish.push((project_id.clone(), session_id.clone()));
                             }
@@ -421,13 +428,16 @@ impl SessionChatQueueRuntime {
     /// Moves the head row's wait clock and puts the words for why it waits on the row (after a
     /// minute), clearing a previous head's. Answers whether the row's words changed, so the
     /// caller republishes the queue, and the bell notification due for a row stuck on the input
-    /// box. A wait for anything but the input box ends that ladder. `screen` is the session's
-    /// cached screen, read only for a stuck row's words.
+    /// box. A wait for anything but the input box ends that ladder. `slow_agent` names the agent
+    /// of a row that has waited this long for its start, once the chat should say it is slow
+    /// (session_chat_slow_start.rs). `screen` is the session's cached screen, read only for a
+    /// stuck row's words.
     fn note_wait(
         &self,
         key: &str,
         held: Option<(&str, &WaitReason)>,
         now: DateTime<Utc>,
+        slow_agent: impl FnOnce(std::time::Duration) -> Option<String>,
         screen: impl FnOnce() -> Vec<String>,
     ) -> NotedWait {
         let mut noted = NotedWait::default();
@@ -457,16 +467,25 @@ impl SessionChatQueueRuntime {
             reason
         };
         let words = HeadWait::observe(&mut gate.head_wait, prompt_id, reason, now);
+        let starting_for = gate
+            .head_wait
+            .as_ref()
+            .filter(|_| matches!(reason, WaitReason::Starting))
+            .and_then(|wait| u64::try_from(wait.kind_waited_ms(now)).ok())
+            .map(std::time::Duration::from_millis);
         let stuck = gate.head_wait.as_mut().and_then(|wait| {
             let minutes = wait.stuck_minutes(reason, now)?;
             Some((minutes, !std::mem::replace(&mut wait.stuck_reported, true)))
         });
         drop(gates);
         let Some((minutes, report)) = stuck else {
-            let wait = words.map(|text| crate::session_chat_queue::QueueWait {
-                text: text.to_string(),
-                label: reason.label().to_string(),
-                send_now: reason.offers_send_now(),
+            let slow_start = starting_for.and_then(slow_agent);
+            let wait = (words.is_some() || slow_start.is_some()).then(|| {
+                crate::session_chat_queue::QueueWait {
+                    words: words.map(|text| (text.to_string(), reason.label().to_string())),
+                    send_now: words.is_some() && reason.offers_send_now(),
+                    slow_start,
+                }
             });
             noted.changed |= crate::session_chat_queue::set_queue_wait_reason(prompt_id, wait);
             return noted;
@@ -488,13 +507,15 @@ impl SessionChatQueueRuntime {
         noted.changed |= crate::session_chat_queue::set_queue_wait_reason(
             prompt_id,
             Some(crate::session_chat_queue::QueueWait {
-                text: if not_running {
-                    format!("The agent has been stopped for {minutes} minutes. Use Full Reload or Sleep and Wake to send this.")
-                } else {
-                    format!("The agent’s input box has been hidden for {minutes} minutes. Clear what’s in the way in Terminal view so Ghostex can send this.")
-                },
-                label: label.to_string(),
-                send_now: false,
+                words: Some((
+                    if not_running {
+                        format!("The agent has been stopped for {minutes} minutes. Use Full Reload or Sleep and Wake to send this.")
+                    } else {
+                        format!("The agent’s input box has been hidden for {minutes} minutes. Clear what’s in the way in Terminal view so Ghostex can send this.")
+                    },
+                    label.to_string(),
+                )),
+                ..crate::session_chat_queue::QueueWait::default()
             }),
         );
         if report {

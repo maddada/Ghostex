@@ -712,7 +712,7 @@ pub(super) fn run_generic(
     let init_result = match transport.call("initialize", init_params, ACP_RPC_TIMEOUT) {
         Ok(res) => res,
         Err(err) => {
-            let exited = child.try_wait().ok().flatten();
+            let exited = super::startup_error::exit_of_failed_start(&mut child, &err);
             let agent_name = super::startup_error::agent_label(spec.family);
             let message = super::startup_error::startup_failure_message(
                 agent_name,

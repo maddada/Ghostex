@@ -207,7 +207,7 @@ impl Scene {
             if i.visible.contains(p) {
                 return Hit::Island {
                     tile: i.tile,
-                    bar: p.y - i.rect.y < HEADER_H * i.scale,
+                    bar: p.y - i.rect.y < self.header * i.scale,
                     whole: i.whole,
                 };
             }

@@ -410,6 +410,10 @@ impl CefBrowser {
 
     pub fn select_all(&self) {}
 
+    pub fn page_load_failed(&self) -> bool {
+        false
+    }
+
     pub fn execute_java_script_in_main_frame(&self, _script: &str) -> bool {
         false
     }
