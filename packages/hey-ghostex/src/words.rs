@@ -374,28 +374,29 @@ pub fn ends_in_cancel(text: &str) -> bool {
         .is_some_and(|word| word.letters == "cancel")
 }
 
-/// The chat on screen that `text` picks, when the user may just as well be going on with the message:
-/// by its whole name, "send it to" that name, or its place in the list. [`chosen`] takes any word of a
-/// name.
+/// The chat that `text` names and nothing else: by its whole name, or "send it to" that name. For when
+/// the user may just as well be going on with the message.
+pub fn names_only<'a>(text: &str, targets: &'a [Target]) -> Option<&'a Target> {
+    called(text, targets).or_else(|| {
+        let said = words(text);
+        let yes = |word: &&Word| matches!(word.letters.as_str(), "yes" | "yeah" | "ok" | "okay");
+        let from = said
+            .iter()
+            .take_while(yes)
+            .last()
+            .map_or(0, |last| last.end);
+        let text = text[from..].trim_start_matches(|char: char| !char.is_alphanumeric());
+        let sent = targets.iter().any(|target| only_addresses(text, target));
+        sent.then(|| named(text, targets)).flatten()
+    })
+}
+
+/// [`names_only`], or a place in the list on screen. [`chosen`] takes any word of a name.
 pub fn answers<'a>(text: &str, targets: &'a [Target]) -> Option<&'a Target> {
-    called(text, targets)
-        .or_else(|| {
-            let said = words(text);
-            let yes =
-                |word: &&Word| matches!(word.letters.as_str(), "yes" | "yeah" | "ok" | "okay");
-            let from = said
-                .iter()
-                .take_while(yes)
-                .last()
-                .map_or(0, |last| last.end);
-            let text = text[from..].trim_start_matches(|char: char| !char.is_alphanumeric());
-            let sent = targets.iter().any(|target| only_addresses(text, target));
-            sent.then(|| named(text, targets)).flatten()
-        })
-        .or_else(|| {
-            let said = heard(text, true);
-            (!said.is_empty()).then(|| place(&said, targets)).flatten()
-        })
+    names_only(text, targets).or_else(|| {
+        let said = heard(text, true);
+        (!said.is_empty()).then(|| place(&said, targets)).flatten()
+    })
 }
 
 /// Whether `text` has a word that means something. Speech to text makes an "um" or a "[noise]" of a
@@ -1308,6 +1309,15 @@ mod tests {
         assert_eq!(id("The Website Coordinator."), Some("1"));
         assert_eq!(id("Yes, send it to the Website Coordinator"), Some("1"));
         assert_eq!(id("The second one"), Some("2"));
+        // While the countdown runs no list is on screen, so a place in it names nothing.
+        let named = |text: &str| names_only(text, &chats).map(|chat| chat.id.as_str());
+        assert_eq!(named("Send it to the Website Coordinator."), Some("1"));
+        assert_eq!(
+            named(after_no("No, send it to the settings page")),
+            Some("2")
+        );
+        assert_eq!(named("The second one"), None);
+        assert_eq!(named("send it to the printer and wait"), None);
         assert!(is_short_answer("Settings") && is_short_answer("the settings page"));
         assert!(!is_short_answer("and the settings") && !is_short_answer("the website needs it"));
     }

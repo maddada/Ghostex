@@ -292,7 +292,7 @@ impl Talk {
                 && !words::wants_change(said)
                 && !words::refuses(said)
                 && words::ending(said) != Ending::Cancel
-                && words::called(said, &self.targets).is_none()
+                && words::names_only(said, &self.targets).is_none()
     }
 
     /// The answer to the picked chat is complete. Words come in pieces, so after "don't" the "send it"

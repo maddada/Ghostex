@@ -641,7 +641,7 @@ impl GhostexGpuiApp {
                 let chosen = |said: &str| {
                     if talk.by_pause && !words::is_short_answer(said) {
                         words::answers(said, targets)
-                            .or_else(|| words::called(said, &talk.targets))
+                            .or_else(|| words::names_only(said, &talk.targets))
                             .cloned()
                     } else {
                         words::chosen(said, targets)
@@ -705,8 +705,8 @@ impl GhostexGpuiApp {
                 let other = answer
                     .filter(|said| full && !refuses(said))
                     .and_then(|said| {
-                        words::called(said, &talk.targets)
-                            .or_else(|| words::called(words::after_no(said), &talk.targets))
+                        words::names_only(said, &talk.targets)
+                            .or_else(|| words::names_only(words::after_no(said), &talk.targets))
                             .filter(|target| target.id != message.target)
                             .cloned()
                     });
