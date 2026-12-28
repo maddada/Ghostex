@@ -21,6 +21,7 @@ pub(crate) struct HintRows(Rc<RefCell<Rows>>);
 struct Rows {
     placed: Vec<PlacedRow>,
     pointed: Option<PlacedRow>,
+    last: Vec<PlacedRow>,
 }
 
 impl HintRows {
@@ -36,6 +37,10 @@ impl HintRows {
 
     /// Called once every row of the frame is laid out. `list` is what shows of them.
     pub(super) fn settle(&self, list: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        static TRY_POINTER: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("TRY_POINTER").is_some());
+        if !*TRY_POINTER {
+            return self.settle_later(list, window, cx);
+        }
         let mut rows = self.0.borrow_mut();
         let pointer = window.mouse_position();
         let mut placed = rows.placed.iter().rev();
@@ -48,5 +53,24 @@ impl HintRows {
                 gpui_component::Root::hide_tooltip(window, cx);
             });
         }
+    }
+
+    fn settle_later(&self, list: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        let now = self.0.borrow().placed.clone();
+        let mut rows = self.0.borrow_mut();
+        let was = std::mem::replace(&mut rows.last, now);
+        let moved: Vec<PlacedRow> = was.into_iter().rev().collect();
+        if moved.iter().rev().eq(rows.last.iter()) {
+            return;
+        }
+        let rows = self.0.clone();
+        window.defer(cx, move |window, cx| {
+            let pointer = window.mouse_position();
+            let gone = list.contains(&pointer)
+                && moved.iter().find(|(_, place)| place.contains(&pointer)).is_some_and(|row| !rows.borrow().last.contains(row));
+            if gone {
+                gpui_component::Root::hide_tooltip(window, cx);
+            }
+        });
     }
 }
