@@ -103,6 +103,17 @@ After a sync always:
   themes, removes `Zenbones Light` (which Settings offers) and adds 385 that
   Settings does not list. Move the package on its own, together with
   `GHOSTTY_THEME_SETTING_OPTIONS`, and drop this patch then.
+- **0011-live-process-environment** — when Ghostty is embedded through the C
+  API, `global.environ()` reads the process environment afresh instead of
+  keeping the slice from init, which the app's own `setenv` can leave pointing
+  at freed memory; `os/open.zig` always passes that environment to `spawn`.
+  Fixes the 11.9.0 macOS crash when a settings change reloaded the terminal
+  config (GitHub #653). Only GhosttyKit runs this code, libghostty-vt does not.
+- **0012-hyperlink-capacity-adds-no-room** — upstream `078c188f0` unchanged:
+  a page's link, style or string storage no longer "grows" to a size that holds
+  no more than before. Without it, narrowing a terminal with about 1,660
+  different links stops the program with `unreachable`. Ships its own tests.
+  Drop it with the first sync that contains the commit.
 
 ## Rebased in the 2026-12-28 sync (libghostty-vt 1.1.0)
 
@@ -118,7 +129,11 @@ After a sync always:
   event, reported every pointer movement. It now keeps the cell while nothing
   changed, which drops repeats as intended, but without `last_mods` it would
   also drop a Ctrl or Cmd press over the same cell.
-- `0010` is new. Every other patch applied unchanged apart from line offsets.
+- `0010` and `0012` are new. Every other patch applied unchanged apart from
+  line offsets.
+- `0011` had been in the tree since 2026-11-18 without a patch file, so this
+  sync first dropped it. Comparing the old tree with its base plus the old
+  series showed no other unrecorded change. Make that comparison before a sync.
 - FFI audit (step 3): every function, constant and struct in
   `apps/desktop/src/ghostty_vt/ffi.rs` has the same signature, value and layout
   in the 1.1.0 headers. New values are additions, and mode 9001
@@ -126,7 +141,8 @@ After a sync always:
   `ghostty.h` did not change.
 - The root `.gitignore` gained exceptions for `dist/`, where upstream added its
   documentation pages.
-- The zmx fork's `build.zig.zon` pins the same commit.
+- The zmx fork's `build.zig.zon` pins the same commit plus `0012`, from the
+  branch `ghostex/vt-1.1.0` of maddada/ghostty.
 
 ## Rebased in the 2026-11-06 sync (Ghostty 1.4.0 and the frozen C ABI)
 

@@ -324,8 +324,19 @@ fn build_wasm(release: bool) -> Res {
         restore_windows_shared_source_links()?;
     }
     let prefix = web.join("target/libghostty-vt-wasm");
-    // Which Ghostty the archive was built from: one from an older pin links, but answers differently.
-    let upstream = fs::read_to_string(root().join(".dependencies/ghostty-patches/UPSTREAM"))?;
+    // Which Ghostty the archive was built from, pin and patches: an older one links, but answers differently.
+    let mut series: Vec<_> = fs::read_dir(root().join(".dependencies/ghostty-patches"))?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<Result<_, _>>()?;
+    series.retain(|path| {
+        path.extension()
+            .is_none_or(|extension| extension == "patch")
+    });
+    series.sort();
+    let mut upstream = String::new();
+    for path in &series {
+        upstream += &fs::read_to_string(path)?;
+    }
     let stamp = prefix.join("UPSTREAM");
     if !prefix.join("lib/libghostty-vt.a").exists()
         || fs::read_to_string(&stamp).ok().as_deref() != Some(upstream.as_str())

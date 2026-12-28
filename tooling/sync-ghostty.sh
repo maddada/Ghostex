@@ -46,6 +46,12 @@ patch_files() {
 	0010-hold-bundled-themes)
 		echo "build.zig.zon"
 		;;
+	0011-live-process-environment)
+		echo "src/global.zig src/os/open.zig"
+		;;
+	0012-hyperlink-capacity-adds-no-room)
+		echo "src/terminal/PageList.zig src/terminal/Screen.zig src/terminal/Terminal.zig"
+		;;
 	*)
 		echo "unknown patch: $1" >&2
 		return 1
@@ -63,6 +69,8 @@ PATCH_NAMES=(
 	0008-embed-custom-shader-msl-api
 	0009-translate-c-windows-cross-libc
 	0010-hold-bundled-themes
+	0011-live-process-environment
+	0012-hyperlink-capacity-adds-no-room
 )
 
 pinned_commit() {
@@ -185,8 +193,9 @@ sync() {
 		--exclude '/macos/GhosttyKit.xcframework/' \
 		"$workdir/tree/" "$GHOSTTY_DIR/"
 
-	sed -i '' -e "s/^commit=.*/commit=$sha/" -e "s/^synced=.*/synced=$(date +%Y-%m-%d)/" \
+	sed -i.bak -e "s/^commit=.*/commit=$sha/" -e "s/^synced=.*/synced=$(date +%Y-%m-%d)/" \
 		"$PATCH_DIR/UPSTREAM"
+	rm "$PATCH_DIR/UPSTREAM.bak"
 
 	cat <<EOF
 
