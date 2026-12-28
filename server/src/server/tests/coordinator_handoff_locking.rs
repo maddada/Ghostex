@@ -1344,3 +1344,363 @@ async fn failed_repoint_page_session_compensates_db_and_never_strands_page() {
         "retry must move linked section onto dest"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn handoff_transfer_does_not_abba_with_concurrent_digest_writes() {
+    let fixture = HandoffFixture::new();
+    fixture.seed_source_work();
+    let source_key = (fixture.project.clone(), fixture.source.clone());
+    let bystander_key = (fixture.project.clone(), fixture.bystander.clone());
+
+    let db = crate::storage::open_gxserver_database(&fixture.state.paths).expect("db");
+    crate::coordinators::record_coordinator_digest(&db, &source_key, "source-handoff-digest-1");
+    crate::coordinators::record_coordinator_digest(&db, &source_key, "source-handoff-digest-2");
+    crate::coordinators::record_coordinator_digest(&db, &bystander_key, "bystander-drop-0");
+    crate::coordinators::record_coordinator_digest(&db, &bystander_key, "bystander-drop-1");
+    drop(db);
+
+    let (status, prepared) = fixture
+        .call_handoff(
+            &fixture.state.auth_token,
+            json!({
+                "op": "prepare",
+                "fromProjectId": fixture.project,
+                "fromSessionId": fixture.source,
+                "title": "Digest Lock Order Target",
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "prepare failed: {prepared}");
+    let handoff_id = prepared["result"]["handoffId"]
+        .as_str()
+        .expect("handoffId")
+        .to_string();
+    let target_session_id = prepared["result"]["target"]["sessionId"]
+        .as_str()
+        .expect("target sessionId")
+        .to_string();
+
+    let storm_ready = Arc::new(Barrier::new(2));
+    let storm_ready_bg = storm_ready.clone();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_bg = stop.clone();
+    let paths_bg = fixture.state.paths.clone();
+    let bystander_bg = bystander_key.clone();
+
+    // Synchronize the concurrent digest writer before starting `/api/roleHandoff` `transfer`,
+    // then continuously exercise `record_coordinator_digest` and `forget_coordinator_digest`
+    // throughout the entire `presentation_write` (`BEGIN IMMEDIATE`) transfer while bounding
+    // live entries below `DIGEST_MAX_LINES` (40). Any ABBA deadlock triggers SQLITE_BUSY and
+    // drops a write, caught structurally below with no wall-clock threshold.
+    let digest_storm = tokio::task::spawn_blocking(move || {
+        let db = crate::storage::open_gxserver_database_with_busy_timeout(
+            &paths_bg,
+            Duration::from_secs(1),
+        )
+        .expect("storm db");
+        storm_ready_bg.wait();
+        let mut expected_present = Vec::new();
+        let mut expected_absent = Vec::new();
+        let mut i = 0usize;
+        while !stop_bg.load(Ordering::Acquire) || i < 6 {
+            let line = format!("storm-digest-{i}");
+            crate::coordinators::record_coordinator_digest(&db, &bystander_bg, &line);
+            expected_present.push(line);
+            if i < 2 {
+                let seeded = format!("bystander-drop-{i}");
+                crate::coordinators::forget_coordinator_digest(
+                    &db,
+                    &bystander_bg,
+                    std::slice::from_ref(&seeded),
+                );
+                expected_absent.push(seeded);
+            } else if expected_present.len() > 16 {
+                let oldest = expected_present.remove(0);
+                crate::coordinators::forget_coordinator_digest(
+                    &db,
+                    &bystander_bg,
+                    std::slice::from_ref(&oldest),
+                );
+                expected_absent.push(oldest);
+            }
+            i += 1;
+            if i >= 6 {
+                std::thread::yield_now();
+            }
+        }
+        (expected_present, expected_absent)
+    });
+
+    tokio::task::spawn_blocking(move || storm_ready.wait())
+        .await
+        .expect("storm ready barrier");
+
+    let (status, transferred) = tokio::time::timeout(
+        Duration::from_secs(30),
+        fixture.call_handoff(
+            &fixture.state.auth_token,
+            json!({
+                "op": "transfer",
+                "handoffId": handoff_id,
+            }),
+        ),
+    )
+    .await
+    .expect("handoff transfer with concurrent digest writes must not deadlock");
+    stop.store(true, Ordering::Release);
+    let (expected_present, expected_absent) =
+        tokio::time::timeout(Duration::from_secs(30), digest_storm)
+            .await
+            .expect("digest storm must finish promptly")
+            .expect("digest storm join");
+
+    assert_eq!(status, StatusCode::OK, "transfer failed: {transferred}");
+    assert_eq!(transferred["result"]["state"], "transferred");
+
+    let verify_db = crate::storage::open_gxserver_database(&fixture.state.paths).expect("verify");
+    let dest_key = (fixture.project.clone(), target_session_id);
+    assert!(
+        crate::coordinators::untold_coordinator_digest(&verify_db, &source_key).is_empty(),
+        "source digest lines must be drained after transfer"
+    );
+    let dest_lines = crate::coordinators::untold_coordinator_digest(&verify_db, &dest_key);
+    assert!(dest_lines.contains(&"source-handoff-digest-1".to_string()));
+    assert!(dest_lines.contains(&"source-handoff-digest-2".to_string()));
+
+    let bystander_lines =
+        crate::coordinators::untold_coordinator_digest(&verify_db, &bystander_key);
+    assert!(
+        !expected_present.is_empty(),
+        "expected concurrent digest writes during handoff transfer"
+    );
+    for line in &expected_absent {
+        assert!(
+            !bystander_lines.contains(line),
+            "concurrent forget_coordinator_digest for `{line}` was lost to SQLITE_BUSY"
+        );
+    }
+    for line in &expected_present {
+        assert!(
+            bystander_lines.contains(line),
+            "concurrent record_coordinator_digest for `{line}` was lost to SQLITE_BUSY"
+        );
+    }
+}
+
+#[test]
+fn v1_to_v2_upgrade_carries_over_saved_model_and_effort() {
+    let fixture = HandoffFixture::new();
+    let db = crate::storage::open_gxserver_database(&fixture.state.paths).expect("db");
+    let repository = DomainRepository::new(&db, fixture.state.metadata.server_id.as_str());
+
+    // Set a v1 coordinator session pinned to Claude Opus 5.6 (High) via agentModelPin.
+    let v1_session = repository
+        .create_session(
+            json!({
+                "agentId": "claude",
+                "kind": "agent",
+                "projectId": fixture.project,
+                "title": "Scratch Coordinator",
+                "runtimeSettings": {
+                    "agentModelPin": {
+                        "origin": "session",
+                        "model": "claude-opus-5-6",
+                        "effort": "high"
+                    }
+                }
+            })
+            .as_object()
+            .expect("params"),
+            true,
+        )
+        .expect("v1 session")["sessionId"]
+        .as_str()
+        .expect("v1 session id")
+        .to_string();
+    insert_coordinator(&db, &fixture.project, &v1_session, "Scratch goal", "")
+        .expect("insert v1 coordinator");
+    stamp_coordinator(
+        &db,
+        &(fixture.project.clone(), v1_session.clone()),
+        CoordinatorVersion::V1,
+    )
+    .expect("stamp v1");
+
+    let (result, _followup) = crate::coordinators::execute_v1_to_v2_conversion(
+        &fixture.state,
+        &db,
+        &repository,
+        &(fixture.project.clone(), v1_session.clone()),
+        &crate::coordinators::UpgradeOptions {
+            import_work: false,
+            no_page: true,
+            no_note: true,
+            ..Default::default()
+        },
+        false,
+    )
+    .expect("upgrade v1 -> v2");
+
+    let new_sid = result["newSessionId"].as_str().expect("newSessionId");
+    let new_session = repository
+        .get_session(&fixture.project, new_sid)
+        .expect("get new session")
+        .expect("new session exists");
+    assert_eq!(
+        new_session["runtimeSettings"]["agentModelPin"]["origin"].as_str(),
+        Some("session"),
+        "upgraded v2 coordinator must explicitly pin the carried model rather than falling back to default"
+    );
+    assert_eq!(
+        new_session["runtimeSettings"]["agentModelPin"]["model"].as_str(),
+        Some("claude-opus-5-6"),
+        "upgraded v2 coordinator must carry over the v1 coordinator's Opus model"
+    );
+    assert_eq!(
+        new_session["runtimeSettings"]["agentModelPin"]["effort"].as_str(),
+        Some("high"),
+        "upgraded v2 coordinator must carry over the v1 coordinator's High effort"
+    );
+}
+
+#[test]
+fn coordinator_import_reports_skipped_and_moved_scheduled_reminders() {
+    let fixture = HandoffFixture::new();
+    let db = crate::storage::open_gxserver_database(&fixture.state.paths).expect("db");
+    let repository = DomainRepository::new(&db, fixture.state.metadata.server_id.as_str());
+
+    let dest = repository
+        .create_session(
+            json!({
+                "agentId": "claude",
+                "kind": "agent",
+                "projectId": fixture.project,
+                "title": "V2 Replacement",
+            })
+            .as_object()
+            .expect("params"),
+            true,
+        )
+        .expect("dest session")["sessionId"]
+        .as_str()
+        .expect("dest sessionId")
+        .to_string();
+    insert_coordinator(&db, &fixture.project, &dest, "", "").expect("insert dest coordinator");
+    stamp_coordinator(
+        &db,
+        &(fixture.project.clone(), dest.clone()),
+        CoordinatorVersion::V2,
+    )
+    .expect("stamp dest v2");
+
+    // Seed a pending scheduled reminder on the source coordinator.
+    let now = now_iso();
+    db.execute(
+        "INSERT INTO agent_reminders \
+         (reminderId, number, projectId, sessionId, agentId, agentSessionId, setBy, message, dueAt, status, createdAt, updatedAt) \
+         VALUES ('rem-test-2798', 42, ?1, ?2, 'claude', 'old-agent-sid', 'Source Coordinator', 'Check release status', '2026-12-31T12:00:00Z', 'pending', ?3, ?3)",
+        rusqlite::params![fixture.project, fixture.source, now],
+    )
+    .expect("insert pending reminder");
+
+    // Seed a queued chat prompt on source too.
+    crate::session_chat_queue::enqueue_session_chat_prompt(
+        &db,
+        &fixture.project,
+        &fixture.source,
+        "Queued follow-up",
+        false,
+    )
+    .expect("enqueue prompt");
+
+    // 1. When a coordinator imports by itself (`transfer_pending: false`), the reminder and
+    //    queued prompt stay on the source coordinator AND are explicitly listed as skipped.
+    let non_owner_opts = ImportOptions {
+        transfer_pending: false,
+        no_page: true,
+        no_note: true,
+        ..Default::default()
+    };
+    let (non_owner_result, _, _) = run_coordinator_import(
+        &fixture.state,
+        &db,
+        &repository,
+        &(fixture.project.clone(), fixture.source.clone()),
+        &(fixture.project.clone(), dest.clone()),
+        &non_owner_opts,
+    )
+    .expect("run non-owner coordinator import");
+
+    assert_eq!(non_owner_result["counts"]["scheduledReminders"], 0);
+    assert_eq!(non_owner_result["counts"]["skippedScheduledReminders"], 1);
+    let skipped_rems = non_owner_result["skippedScheduledReminders"]
+        .as_array()
+        .expect("skippedScheduledReminders array");
+    assert_eq!(skipped_rems.len(), 1);
+    assert_eq!(skipped_rems[0]["tag"], "rem-42");
+
+    let skipped = non_owner_result["receipt"]["skipped"]
+        .as_array()
+        .expect("receipt.skipped array");
+    assert!(
+        skipped.iter().any(|row| row["kind"] == "scheduledReminder"
+            && row["id"] == "rem-42"
+            && row["reason"] == "requiresOwnerOrUpgrade"),
+        "skipped reminder must be recorded in receipt.skipped: {skipped:?}"
+    );
+    assert!(
+        skipped
+            .iter()
+            .any(|row| row["kind"] == "queuedPrompt" && row["reason"] == "requiresOwnerOrUpgrade"),
+        "skipped queued prompt must be recorded in receipt.skipped: {skipped:?}"
+    );
+
+    let owner_before: String = db
+        .query_row(
+            "SELECT sessionId FROM agent_reminders WHERE reminderId = 'rem-test-2798'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("read reminder owner");
+    assert_eq!(owner_before, fixture.source);
+
+    // 2. When the owner or local upgrade runs the import (`transfer_pending: true`), the
+    //    reminder moves cleanly onto `dest`, drops the stale source agentSessionId, and is
+    //    reported in `scheduledReminders`.
+    let owner_opts = ImportOptions {
+        transfer_pending: true,
+        no_page: true,
+        no_note: true,
+        ..Default::default()
+    };
+    let (owner_result, _, _) = run_coordinator_import(
+        &fixture.state,
+        &db,
+        &repository,
+        &(fixture.project.clone(), fixture.source.clone()),
+        &(fixture.project.clone(), dest.clone()),
+        &owner_opts,
+    )
+    .expect("run owner coordinator import");
+
+    assert_eq!(owner_result["counts"]["scheduledReminders"], 1);
+    let moved_rems = owner_result["scheduledReminders"]
+        .as_array()
+        .expect("scheduledReminders array");
+    assert_eq!(moved_rems.len(), 1);
+    assert_eq!(moved_rems[0]["tag"], "rem-42");
+    assert_eq!(moved_rems[0]["message"], "Check release status");
+
+    let (owner_after, owner_agent_sid): (String, Option<String>) = db
+        .query_row(
+            "SELECT sessionId, agentSessionId FROM agent_reminders WHERE reminderId = 'rem-test-2798'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("read moved reminder");
+    assert_eq!(owner_after, dest);
+    assert_eq!(
+        owner_agent_sid, None,
+        "moved reminder must not keep stale source agentSessionId"
+    );
+}

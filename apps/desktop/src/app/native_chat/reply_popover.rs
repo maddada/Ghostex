@@ -263,6 +263,9 @@ pub(super) struct QuestionReply {
     /// Said instead of sending or keeping words that hold a key, which a secret request's private
     /// field is for.
     refuse_keys: Option<String>,
+    /// The Inbox row it was opened on: its words wait behind the row's Undo (gx-chat-core
+    /// extras/inbox_undo.rs).
+    undoable: Option<String>,
     /// What its box calls it: a page's or form's title, a question's words (gx-chat-core
     /// `reply_name`), never its tags; empty when the opener has no name for it.
     ///
@@ -592,6 +595,37 @@ impl NativeChatView {
                 view.update(cx, |chat, cx| chat.append_prompt(&words, cx));
             }
         });
+    }
+
+    /// Undo of words that still waited: they are the draft again, and the box they were written in
+    /// opens with them where it was.
+    pub(super) fn reopen_undone_reply(&mut self, row: &str, words: &str, cx: &mut Context<Self>) {
+        self.keep_session_reply(words, cx);
+        let Some((handle, command)) = self.reply_popover.last.clone().filter(|(_, command)| {
+            command["question"][ghostex_gx_chat_core::extras::inbox_undo::PARAM] == row
+        }) else {
+            return;
+        };
+        let view = cx.entity();
+        cx.defer(move |cx| {
+            // Its window may be closed by now; the words are kept either way.
+            let _ = handle.update(cx, |_, window, cx| {
+                view.update(cx, |chat, cx| chat.open_reply_popover(&command, window, cx));
+            });
+        });
+    }
+
+    /// Sends the words of a Reply, with the mark of the Inbox row it was opened on.
+    fn send_reply(
+        &mut self,
+        question: &QuestionReply,
+        mut command: serde_json::Value,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(row) = &question.undoable {
+            command[ghostex_gx_chat_core::extras::inbox_undo::PARAM] = serde_json::json!(row);
+        }
+        self.invoke(command, cx);
     }
 
     /// A row's place in `KEPT_REPLIES`: the same question in another session is another row.
@@ -1003,7 +1037,7 @@ impl NativeChatView {
                     ReplyAction::Send => {
                         let mut command = command.clone();
                         command["text"] = serde_json::json!(reply);
-                        self.invoke(command, cx);
+                        self.send_reply(question, command, cx);
                     }
                     ReplyAction::AddToPrompt => self.append_prompt(reply, cx),
                 }
@@ -1018,7 +1052,8 @@ impl NativeChatView {
                     format!("{to}: {reply}")
                 };
                 match action {
-                    ReplyAction::Send => self.invoke(
+                    ReplyAction::Send => self.send_reply(
+                        question,
                         serde_json::json!({
                             "type": "questionsReply",
                             "id": id,
@@ -1042,7 +1077,8 @@ impl NativeChatView {
                     format!("{item} {}", question.tag)
                 };
                 match action {
-                    ReplyAction::Send => self.invoke(
+                    ReplyAction::Send => self.send_reply(
+                        question,
                         serde_json::json!({
                             "type": "coordinatorBoardAnswer",
                             "op": "reply",
@@ -1059,7 +1095,8 @@ impl NativeChatView {
                 return;
             }
             match action {
-                ReplyAction::Send => self.invoke(
+                ReplyAction::Send => self.send_reply(
+                    question,
                     serde_json::json!({"type":"inlineAnswerText","form":question.form,"tag":question.tag,"text":reply}),
                     cx,
                 ),
@@ -1118,6 +1155,9 @@ pub(super) fn question_reply_of(command: &Value) -> Option<QuestionReply> {
             send_label: command["question"]["sendLabel"].as_str().map(str::to_owned),
             hint: command["question"]["hint"].as_str().map(str::to_owned),
             refuse_keys: command["question"]["refuseKeys"]
+                .as_str()
+                .map(str::to_owned),
+            undoable: command["question"][ghostex_gx_chat_core::extras::inbox_undo::PARAM]
                 .as_str()
                 .map(str::to_owned),
             name: command["question"]["name"]
@@ -2044,7 +2084,13 @@ impl ReplyPopover {
 
     /// The paperclip: pictures or files picked are saved into the field as pasted ones are.
     fn pick_files(&mut self, cx: &mut Context<Self>) {
+        use crate::app::helpers::file_dialog::*;
+
         self.picking = true;
+        let _ = self.chat.update(cx, |chat, cx| {
+            chat.reply_popover.attach_error = None;
+            cx.notify();
+        });
         let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
             directories: false,
@@ -2052,29 +2098,47 @@ impl ReplyPopover {
             prompt: None,
         });
         let input = self.input.clone();
-        cx.spawn(async move |popover, cx| {
-            let picked = paths
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .flatten()
-                .unwrap_or_default();
-            let _ = popover.update(cx, |popover, cx| {
-                popover.picking = false;
-                let chat = popover.chat.clone();
-                cx.defer(move |cx| {
-                    let Some(main) = chat.upgrade().and_then(|chat| chat.read(cx).main_window)
-                    else {
-                        return;
-                    };
-                    let _ = main.update(cx, |_, window, cx| {
-                        let _ = chat.update(cx, |chat, cx| {
-                            chat.attach_reply_paths(picked, input, window, cx)
+        cx.spawn(
+            async move |popover, cx| match await_file_dialog(paths).await {
+                FileDialogOutcome::Picked(picked) => {
+                    let _ = popover.update(cx, |popover, cx| {
+                        popover.picking = false;
+                        let chat = popover.chat.clone();
+                        cx.defer(move |cx| {
+                            let Some(main) =
+                                chat.upgrade().and_then(|chat| chat.read(cx).main_window)
+                            else {
+                                return;
+                            };
+                            let _ = main.update(cx, |_, window, cx| {
+                                let _ = chat.update(cx, |chat, cx| {
+                                    chat.attach_reply_paths(picked, input, window, cx)
+                                });
+                            });
                         });
                     });
-                });
-            });
-        })
+                }
+                FileDialogOutcome::Cancelled => {
+                    let _ = popover.update(cx, |popover, _| {
+                        popover.picking = false;
+                    });
+                }
+                FileDialogOutcome::Unavailable(reason) => {
+                    log_file_dialog_unavailable("replyPopover.pickFiles", &reason);
+                    let _ = popover.update(cx, |popover, cx| {
+                        popover.picking = false;
+                        let _ = popover.chat.update(cx, |chat, cx| {
+                            chat.reply_popover.attach_error = Some(file_dialog_unavailable_line(
+                                FileDialogKind::File,
+                                Some("Paste a picture or file instead."),
+                            ));
+                            cx.notify();
+                        });
+                        cx.notify();
+                    });
+                }
+            },
+        )
         .detach();
     }
 

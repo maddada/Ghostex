@@ -14,12 +14,15 @@
 //! - Q2374 "The agent that made the page" starts a worker when a note asks for one; there is no
 //!   "Start a worker" button.
 //! - Shown on that page and agreed with it: 5 seconds of Unsend on a single card (cards sent within
-//!   them go together) while Submit still goes out at once, Submit sends only what was not sent
+//!   them go together), Submit sends only what was not sent
 //!   yet, the first press counts across devices, Change tells the agent what is different, no
 //!   second confirmation, and the Inbox keeps one row for the page.
 //! - User, on taking a sent message back: "call the undo send feature "unsend" so you can unsend a
 //!   message please everywhere 1 name. "unsend"". A sent card's button says Unsend for the same
 //!   reason, never Undo (gx-chat-core composer/unsend.rs is the chat's).
+//!
+//! CDXC:LivePages 2026-12-28 DECISION:
+//! User: "If I have 5 seconds' undo, I should see a toast for 5 seconds so I can undo what I just did on a live page or on something like this." A card waits as long as Unsend is set to (Settings > Chat), not always five seconds, and not at all while that is off. Submit waits too (held.rs).
 //!
 //! CDXC:LivePages 2026-12-23 WHY:
 //! The message has a tag of its own, never `<ghostex-page-answers>`: every app and gxserver up to
@@ -28,7 +31,7 @@
 //! because plain words like "Q2310: merge" settle the question they name (`said_in`).
 //!
 //! CDXC:LivePages 2026-12-23 SEE-ALSO:
-//! kit/send_one.js (the button and the folded line; its `ONE_HOLD` is `UNSEND_WINDOW_MS`), packages/gx-chat-core/src/transcript/page_card.rs
+//! kit/send_one.js (the button and the folded line), packages/gx-chat-core/src/transcript/page_card.rs
 //! (reads the message), packages/find/src/scan/prompt_text.rs, coordinators/brief.rs
 //! (`CONTROL_MARKERS`), ghostex_cli/page.rs (`ghostex page card`), ghostex_cli/visual_guide.md and
 //! coordinators/playbook_chapters.md (what the agent does with one card).
@@ -63,8 +66,6 @@ pub const REPORT_VISUAL_PAGE_CARD_ENDPOINT: &str = "/api/reportVisualPageCard";
 /// The fewest questions a page asks for its cards to get "Send this one" (kit/send_one.js has the
 /// same number).
 pub(super) const MIN_QUESTIONS: usize = 5;
-/// How long a card waits for Unsend before it goes to the agent.
-const UNSEND_WINDOW_MS: i64 = 5_000;
 /// How often one card can be changed after it was sent: a page's script reaches this route without
 /// a token, so it must not be able to type to the agent without end.
 const MAX_CHANGES: u32 = 20;
@@ -571,6 +572,7 @@ fn hold(
     change: bool,
     server_id: &str,
     taken: Option<&Value>,
+    unsend_ms: i64,
 ) -> Result<Option<String>, Refusal> {
     let mut cards = cards_in(record);
     let taken = super::taken::Taken::read(taken, record);
@@ -655,7 +657,7 @@ fn hold(
     write_cards(record, &cards);
     let mut job = Delivery::new(String::new(), true);
     job.held = true;
-    job.next_at = now + unsend_window_ms();
+    job.next_at = now + unsend_ms;
     record["answerDeliveries"][&batch] = json!(job);
     rebuild_batch(record, id, &batch, questions.len(), server_id);
     let message = record["answerDeliveries"][&batch]["message"]
@@ -667,12 +669,13 @@ fn hold(
     Ok(Some(batch))
 }
 
-fn unsend_window_ms() -> i64 {
-    std::env::var("GXSERVER_TEST_CARD_UNSEND_MS")
-        .ok()
-        .and_then(|value| value.trim().parse::<i64>().ok())
-        .filter(|ms| *ms > 0)
-        .unwrap_or(UNSEND_WINDOW_MS)
+/// How long a card waits for Unsend before it goes to the agent: Settings > Chat > Unsend, five
+/// seconds while that is off.
+pub(super) fn unsend_ms(paths: &crate::paths::GxserverPaths) -> i64 {
+    let settings = crate::session_chat_catch_up::read_settings_arc(paths);
+    let nothing_set = Map::new();
+    let settings = settings.as_object().unwrap_or(&nothing_set);
+    ghostex_gx_chat_core::composer::unsend::answer_wait_from_settings(settings) as i64
 }
 
 /// Takes `keys` back while they are held: a new card is open again, a changed one is what the agent
@@ -796,6 +799,7 @@ pub(crate) async fn submit_http(
                             op == "change",
                             server_id,
                             body.get("taken"),
+                            unsend_ms(&worker.paths),
                         )
                     }
                     Some("unsend") => {
@@ -1541,6 +1545,7 @@ mod tests {
             false,
             SERVER,
             None,
+            5_000,
         )
         .ok()
         .flatten()

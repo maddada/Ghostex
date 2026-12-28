@@ -59,23 +59,29 @@ pub(super) fn detect_claude_missing_login(
 /// The card for an agent whose start command ended before the agent came up, when `screen_text`
 /// is back at a shell prompt. Only the screen half: the session's process tree and its missing
 /// conversation, which make it a start failure, are checked by session_chat_start_failure.rs.
-pub fn agent_start_failure_notice(screen_text: &str) -> Option<SessionChatTerminalNotice> {
+/// `message_waits` is asked only once the screen shows a failed start.
+pub fn agent_start_failure_notice(
+    screen_text: &str,
+    message_waits: impl FnOnce() -> bool,
+) -> Option<SessionChatTerminalNotice> {
     let screen = NoticeScreen::new(screen_text);
     if !screen.ends_with_any_shell_prompt() {
         return None;
     }
     let screen_tail = screen.screen_tail();
     let error_lines = start_failure_error_lines(screen_text);
+    let message_waits = message_waits();
     Some(
         SessionChatTerminalNotice::new(
             SESSION_CHAT_NOTICE_AGENT_EXITED,
             SessionChatTerminalNoticeSeverity::Error,
             SessionChatTerminalNoticeSource::Screen,
-            "The agent couldn't start",
+            stopped_title("The agent"),
         )
         .with_input_blocking(true)
-        .with_detail(START_FAILURE_DETAIL)
+        .with_detail(stopped_detail(error_lines.is_some(), message_waits))
         .with_error_lines(error_lines)
+        .with_other_agent()
         .with_screen_tail(screen_tail)
         .with_actions(vec![
             SessionChatTerminalNoticeAction {
@@ -120,9 +126,33 @@ pub fn agent_exited_again_notice(
     ])
 }
 
-/// What a failed start's card says; its error lines sit behind the card's Details toggle.
-pub const START_FAILURE_DETAIL: &str =
-    "It stopped with an error. Fix it and try again; messages you send wait until it starts.";
+/// The title of the card of an agent that closed while it was starting.
+pub(crate) fn stopped_title(agent_name: &str) -> String {
+    format!("{agent_name} stopped right away")
+}
+
+/// What that card says. `details`: the card has the agent's own words behind Details.
+/// `message_waits`: a message the user sent is held for this agent.
+///
+/// CDXC:SessionChat 2026-12-28 DECISION:
+/// User, on the page "When a chat can't start" (Q3256 B, "Plain words, error behind Details"): "Claude stopped right away" / "It closed with an error before it could answer. Details shows what it said. Your message goes out when it starts." The error itself stays off the card (the rule of 2026-11-03), and the words are only for an agent that did stop: one that never answered has "Claude didn't answer" (acp/startup_error.rs).
+pub(crate) fn stopped_detail(details: bool, message_waits: bool) -> String {
+    let mut words = "It closed with an error before it could answer.".to_string();
+    if details {
+        words.push_str(" Details shows what it said.");
+    }
+    words.push_str(waiting_words(message_waits));
+    words
+}
+
+/// What happens to the user's messages while the agent of a failed start's card is not there.
+pub(crate) fn waiting_words(message_waits: bool) -> &'static str {
+    if message_waits {
+        " Your message goes out when it starts."
+    } else {
+        " Messages you send wait until it starts."
+    }
+}
 
 /// How a card names a saved account, the way Settings > Accounts lists it: the name the user gave
 /// it, else its email, else "Account N". With Hide account emails on, an email (alone or inside
@@ -567,7 +597,7 @@ mod tests {
     fn cursor_refusing_its_launch_model_is_a_failed_start_that_says_why() {
         let screen = include_str!("../../tests/fixtures/cursor-unknown-model-start-failure.txt");
         assert!(classify_session_chat_terminal_notice(Some("cursor"), screen).is_none());
-        let notice = agent_start_failure_notice(screen).expect("a failed start");
+        let notice = agent_start_failure_notice(screen, || false).expect("a failed start");
         assert!(notice.start_failed());
         let lines = notice.error_lines.expect("the agent's words");
         assert!(
@@ -591,7 +621,7 @@ mod tests {
             "~/dev/scratch \u{276f}                                         \u{2714}  10:42:07",
             "madda@mac scratch % ",
         ] {
-            let notice = agent_start_failure_notice(&format!("{error}{prompt}\n"))
+            let notice = agent_start_failure_notice(&format!("{error}{prompt}\n"), || false)
                 .unwrap_or_else(|| panic!("no failed start under {prompt:?}"));
             assert!(notice
                 .error_lines
@@ -603,7 +633,7 @@ mod tests {
             "  New Agent \u{b7} Auto Balance \u{b7} 0 used",
         ] {
             assert!(
-                agent_start_failure_notice(&format!("{error}{row}\n")).is_none(),
+                agent_start_failure_notice(&format!("{error}{row}\n"), || false).is_none(),
                 "{row}"
             );
         }
@@ -613,6 +643,7 @@ mod tests {
     fn short_error_lines_are_shown_as_they_are() {
         let notice = agent_start_failure_notice(
             "PS C:\\Users\\me> cswap run 3 --share-history -- claude\n--share-history is not supported on Windows yet\nPS C:\\Users\\me>",
+            || false,
         )
         .expect("a failed start");
         assert_eq!(
@@ -658,6 +689,7 @@ mod missing_command_tests {
     fn a_missing_agent_card_offers_install_or_says_where_it_is() {
         let base = agent_start_failure_notice(
             "$ env DSH_TUI_NO_LAUNCHPAD=1 dsh-tui\nenv: dsh-tui: No such file or directory\nuser@mac ~ % ",
+            || false,
         )
         .expect("a failed start");
         let missing =

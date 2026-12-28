@@ -232,7 +232,7 @@ MEMBERS="$(unsquashfs -o "$OFFSET" -lc "$APPIMAGE" | sed 's|^squashfs-root||')"
 for required in /AppRun /.ghostex-appimage /ghostex.desktop /ghostex.png /.DirIcon \
 	"/usr/share/metainfo/$APPSTREAM_ID.metainfo.xml" \
 	/opt/ghostex/Ghostex /opt/ghostex/ghostex-gpui-runtime /opt/ghostex/gxserver/bin/gxserver \
-	/opt/ghostex/gxserver/bin/ghostex /opt/ghostex/gxserver/bin/ghostex-screen \
+	/opt/ghostex/gxserver/bin/ghostex /opt/ghostex/gxserver/bin/ghostex-mcp \
 	/opt/ghostex/resources/on-demand-resources.json \
 	/opt/ghostex/gxserver/skills/ghostex/SKILL.md /opt/ghostex/libxkbcommon-x11.so.0; do
 	grep -qxF "$required" <<<"$MEMBERS" || {
@@ -258,5 +258,6 @@ grep -q "^SHA-1: $(sha1sum "$APPIMAGE" | awk '{ print $1 }')$" "$ZSYNC" || {
 	exit 1
 }
 
+release_gpui_assert_size_budget "$APPIMAGE"
 release_gpui_write_manifest "$OUTPUT" "linux-appimage-$LINUX_ARCH" "$VERSION" "$APPIMAGE" "$ZSYNC"
 printf 'Built Linux %s AppImage in %s\n' "$LINUX_ARCH" "$OUTPUT"

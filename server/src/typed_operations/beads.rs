@@ -41,6 +41,7 @@ pub(crate) async fn run_beads_action(
 /// One Beads action as one bd process, with no workspace lock or cache: the path every action
 /// took before the Beads view, kept for the cases the workspace cache does not cover (no bd, no
 /// workspace) and called by it under the workspace lock.
+#[crate::one_copy]
 pub(crate) async fn run_beads_action_direct(
     action: &str,
     params: &Map<String, Value>,
@@ -400,6 +401,7 @@ pub(crate) enum BeadsWorkspace {
 
 /// CDXC:ProjectBoard 2026-11-10 WHY:
 /// A `.beads` folder is not a Beads workspace: `~/.beads` holds only bd's machine id, and an empty folder or one with only `issues.jsonl` has no workspace either, while a worktree or a subfolder with no `.beads` of its own can belong to one through bd's walk-up and `.beads/redirect`. So bd decides, through `bd where --json`. The home folder's `~/.beads` never counts, because counting it made the commit check skip every pre-commit hook in repositories under the home folder.
+#[crate::one_copy]
 pub(crate) async fn resolve_beads_workspace(
     cwd: &str,
     bd_executable_path: &str,
@@ -555,6 +557,7 @@ enum BdHooksUse {
     },
 }
 
+#[crate::one_copy]
 async fn repository_bd_hooks_use(
     context: &TypedOperationContext,
     bd: Option<&str>,
@@ -732,6 +735,7 @@ fn git_found_no_repository_above(folder: &Path, stderr: &str) -> Result<bool, St
 }
 
 /// A git probe whose start failure or timeout is an error, never an answer.
+#[crate::one_copy]
 async fn run_tracked_probe(
     context: &TypedOperationContext,
     cwd: &str,

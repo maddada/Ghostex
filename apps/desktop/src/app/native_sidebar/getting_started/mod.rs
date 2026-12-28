@@ -15,6 +15,7 @@
 //! github_star.rs), or the window is low, this one is a line until it is pressed.
 
 mod card;
+mod remove;
 mod ring;
 mod state;
 mod steps;

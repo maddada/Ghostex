@@ -1740,7 +1740,12 @@ impl AccountsTab {
                     .text_size(px(13.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(hsla(p.foreground))
-                    .child(ghostex_i18n::tr("Remove this hub?")),
+                    .child(super::super::machine_picker::question_naming(
+                        "Remove this hub?",
+                        "from",
+                        super::super::machine_picker::changed_computer(self.store.read(cx))
+                            .as_deref(),
+                    )),
             )
             .child(muted(p, "Sessions already on it keep their folder and conversations, but can't reach the hub once its key is gone. The hub and its accounts are not touched."))
             .child(h_flex().gap(px(8.0)).child(confirm).child(cancel))

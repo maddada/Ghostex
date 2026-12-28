@@ -114,6 +114,10 @@ impl GhostexGpuiApp {
                 .on_hover(|on, _, _| with_shown(|shown| shown.held = *on))
                 .on_click(cx.listener(move |app, _, _, cx| {
                     cx.stop_propagation();
+                    crate::app::helpers::telemetry::record_gpui_achievement_action_telemetry(
+                        "notice_clicked",
+                        Some(&id),
+                    );
                     with_shown(|shown| *shown = Shown::default());
                     app.show_achievements_page(Some(id.clone()), cx);
                     cx.refresh_windows();

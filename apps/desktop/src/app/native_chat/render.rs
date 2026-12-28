@@ -1,5 +1,6 @@
 use super::edit_shortcuts::ChatEditMenuActions as _;
 use super::keyboard::ComposerInputActions as _;
+use super::transcript_stage::{StagePart, TranscriptStage};
 use super::{appearance::ChatAppearance, indicator_overlay, state::NativeChatView};
 use gpui::StatefulInteractiveElement as _;
 use gpui::prelude::FluentBuilder as _;
@@ -9,114 +10,62 @@ use gpui::{
 };
 use serde_json::json;
 
-/// Under window glass the box's stack is see-through, so the rows are cut at its top edge for the
-/// frame it takes them to follow a box that just grew.
-struct TranscriptGlassClip {
-    child: gpui::AnyElement,
-    composer_outer_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
-    active: bool,
+/// `art_reading_panel` for a pane whose chat is not there yet (session_chat_skeleton.rs).
+pub(crate) fn art_reading_panel_before_chat(p: &ChatAppearance) -> Option<gpui::AnyElement> {
+    let solid = crate::app::helpers::art_reading_wash()?;
+    let column = (768.0 + 2.0 * READING_MARGIN) * p.scale;
+    Some(reading_panel(column, solid, p.scale))
 }
 
-impl gpui::IntoElement for TranscriptGlassClip {
-    type Element = Self;
-    fn into_element(self) -> Self::Element {
-        self
-    }
+/// What a chat lies on, without one: its colour in an opaque window, and its calm panel where an
+/// artwork is behind it. `zoom` times its size, as a chat in Flow's overview is.
+///
+/// CDXC:Islands 2026-12-28 DECISION:
+/// User, of a project in Flow with nothing open: "the actual background of it has to be just like the chat one. It can't be different from chat, please." So it is drawn here, with the chat's own colours and panel, and lies in the same card (`IslandsStage::card`).
+#[cfg(not(ghostex_web))]
+pub(crate) fn chat_ground(zoom: f32, window: &Window) -> gpui::Div {
+    let p = ChatAppearance::current(&serde_json::Value::Null);
+    let solid = crate::app::helpers::art_reading_wash();
+    let column = p.transcript_column_cap(window.viewport_size().width.as_f32());
+    let column = column + 2.0 * READING_MARGIN * p.scale;
+    div()
+        .absolute()
+        .size_full()
+        .when(!crate::app::helpers::window_glass_active_in(window), |it| {
+            it.bg(p.background)
+        })
+        .children(solid.map(|solid| reading_panel(column * zoom, solid, p.scale * zoom)))
 }
 
-impl gpui::Element for TranscriptGlassClip {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<gpui::ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _id: Option<&gpui::GlobalElementId>,
-        _inspector_id: Option<&gpui::InspectorElementId>,
-        window: &mut Window,
-        cx: &mut gpui::App,
-    ) -> (gpui::LayoutId, Self::RequestLayoutState) {
-        (self.child.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _id: Option<&gpui::GlobalElementId>,
-        _inspector_id: Option<&gpui::InspectorElementId>,
-        _bounds: gpui::Bounds<gpui::Pixels>,
-        _request_layout: &mut Self::RequestLayoutState,
-        window: &mut Window,
-        cx: &mut gpui::App,
-    ) -> Self::PrepaintState {
-        self.child.prepaint(window, cx);
-    }
-
-    fn paint(
-        &mut self,
-        _id: Option<&gpui::GlobalElementId>,
-        _inspector_id: Option<&gpui::InspectorElementId>,
-        bounds: gpui::Bounds<gpui::Pixels>,
-        _request_layout: &mut Self::RequestLayoutState,
-        _prepaint: &mut Self::PrepaintState,
-        window: &mut Window,
-        cx: &mut gpui::App,
-    ) {
-        self.paint_transcript(bounds, window, cx);
-    }
+fn reading_panel(column: f32, solid: gpui::Hsla, s: f32) -> gpui::AnyElement {
+    const FADE: f32 = 160.0;
+    let clear = solid.opacity(0.0);
+    let fade = |angle: f32| {
+        div()
+            .flex_shrink_0()
+            .w(px(FADE * s))
+            .h_full()
+            .bg(gpui::linear_gradient(
+                angle,
+                gpui::linear_color_stop(clear, 0.0),
+                gpui::linear_color_stop(solid, 1.0),
+            ))
+    };
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .justify_center()
+        .child(fade(90.0))
+        .child(div().flex_shrink_0().w(px(column)).h_full().bg(solid))
+        .child(fade(270.0))
+        .into_any_element()
 }
 
-impl TranscriptGlassClip {
-    fn paint_transcript(
-        &mut self,
-        bounds: gpui::Bounds<gpui::Pixels>,
-        window: &mut Window,
-        cx: &mut gpui::App,
-    ) {
-        if !self.active {
-            self.child.paint(window, cx);
-            return;
-        }
-        let composer = self.composer_outer_bounds.get();
-        if composer.size.height <= px(0.0) {
-            self.child.paint(window, cx);
-            return;
-        }
-        let clip_bottom = composer.top().clamp(bounds.top(), bounds.bottom());
-        if clip_bottom >= bounds.bottom() - px(0.5) {
-            self.child.paint(window, cx);
-            return;
-        }
-        let clipped_height = clip_bottom - bounds.top();
-        if clipped_height <= px(0.5) {
-            return;
-        }
-        let clipped_bounds = gpui::Bounds {
-            origin: bounds.origin,
-            size: gpui::size(bounds.size.width, clipped_height),
-        };
-        let radius: gpui::AbsoluteLength = px(0.01).into();
-        let clip_style = gpui::Style {
-            overflow: gpui::Point::new(gpui::Overflow::Hidden, gpui::Overflow::Hidden),
-            corner_radii: gpui::Corners {
-                top_left: radius,
-                top_right: radius,
-                bottom_right: radius,
-                bottom_left: radius,
-            },
-            ..Default::default()
-        };
-        clip_style.paint(clipped_bounds, window, cx, |window, cx| {
-            self.child.paint(window, cx);
-        });
-    }
-}
+/// How far the chat's calm panel reaches past its text on each side.
+const READING_MARGIN: f32 = 40.0;
 
 impl NativeChatView {
     /// Takes this frame's window width, which a Transcript width percentage is a share of. The
@@ -144,44 +93,17 @@ impl NativeChatView {
     /// CDXC:Theming 2026-11-25 DECISION:
     /// User, of the ASCII artwork showing through behind the chat's text and tables: "it is looking quite good actually ... do something to improve the visibility of this chat window". The chat keeps the artwork around it and draws its reading column on a panel of the theme's work area colour that fades out at its sides: 70% over a 160-point fade, after "the fede in the middle make it a little reansparent" (82%, then 60%) and "a litttle more fade for the chat".
     pub(super) fn art_reading_panel(&self, p: &ChatAppearance) -> Option<gpui::AnyElement> {
-        const FADE: f32 = 160.0;
         let panel = self.art_reading_column(p);
         self.art_panel.set(panel);
         let (column, solid) = panel?;
-        let s = p.scale;
-        let clear = solid.opacity(0.0);
-        let fade = |angle: f32| {
-            div()
-                .flex_shrink_0()
-                .w(px(FADE * s))
-                .h_full()
-                .bg(gpui::linear_gradient(
-                    angle,
-                    gpui::linear_color_stop(clear, 0.0),
-                    gpui::linear_color_stop(solid, 1.0),
-                ))
-        };
-        Some(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .flex()
-                .justify_center()
-                .child(fade(90.0))
-                .child(div().flex_shrink_0().w(px(column)).h_full().bg(solid))
-                .child(fade(270.0))
-                .into_any_element(),
-        )
+        Some(reading_panel(column, solid, p.scale))
     }
 
     /// How wide that panel is without its faded sides, and its colour.
     fn art_reading_column(&self, p: &ChatAppearance) -> Option<(f32, gpui::Hsla)> {
-        const MARGIN: f32 = 40.0;
         let solid = crate::app::helpers::art_reading_wash()?;
         let pane = self.bounds.get().size.width.as_f32();
-        let column = self.transcript_column_cap(p).min(pane) + 2.0 * MARGIN * p.scale;
+        let column = self.transcript_column_cap(p).min(pane) + 2.0 * READING_MARGIN * p.scale;
         Some((column, solid))
     }
 
@@ -355,6 +277,7 @@ impl Render for NativeChatView {
             self.refresh_minimized_pages(cx);
         }
         self.note_drawn_in(window, cx);
+        self.note_catch_up_window(window);
         self.settle_catch_up_keys(window, cx);
         self.note_relayed_answers(window, cx);
         if self.maximized_window.is_none() {
@@ -365,6 +288,7 @@ impl Render for NativeChatView {
         self.sync_catch_up_find(window, cx);
         super::card_deck::CardDeck::sync_catch_up_look(self, window, cx);
         self.sync_chat_zoom();
+        self.sync_drawings();
         let p = ChatAppearance::current_with_glass(
             &self.snapshot,
             crate::app::helpers::window_glass_active_for(self.main_window),
@@ -416,18 +340,12 @@ impl Render for NativeChatView {
         });
         let rows = self.list.item_count();
         // Overlay `ComposerHost` over full-height `TranscriptHost` in all window modes (opaque,
-        // and window glass, with or without artwork, via paint-time clipping in
-        // `TranscriptGlassClip`). That keeps `TranscriptHost`'s bounds, content mask and list
-        // position stable while only the box changes.
-        //
-        // CDXC:SessionChat 2026-12-27 WHY: overlaid, the rows end where the box began in the frame before. The first rows come together with the box's row of pills and its cards, so they were drawn that much too low, behind the box, and moved up a frame later. In their first frame the box therefore takes its own place under them, laid out with them.
-        let can_overlay = !covered
-            && !maximized
-            && rows > 0
-            && self.rows_drawn
-            && self.composer_outer_height.get() > 0.0;
-        self.rows_drawn = rows > 0 && !covered;
+        // and window glass, with or without artwork). That keeps `TranscriptHost`'s bounds,
+        // content mask and list position stable while only the box changes
+        // (transcript_stage.rs lays both out).
+        let can_overlay = !covered && !maximized && rows > 0;
         self.composer_overlay_active = can_overlay;
+        self.first_rows = !std::mem::replace(&mut self.rows_drawn, rows > 0 && !covered);
         crate::app::helpers::indicator_animation::render_indicator_frames_animation_only(
             cx.entity_id(),
         );
@@ -457,16 +375,16 @@ impl Render for NativeChatView {
             overlay.set(indicator_overlay::WORKING_TRACK, None);
             overlay.set(indicator_overlay::SEND_TIP, None);
         }
-        let composer = if !covered {
+        let composer: StagePart = if !covered {
             self.render_composer_host(animation_only, &p, glass, window, cx)
         } else if maximized {
-            div().h(px(148.0 * s)).into_any_element()
+            Box::new(move || div().h(px(148.0 * s)).into_any_element())
         } else {
-            div().into_any_element()
+            Box::new(|| div().into_any_element())
         };
         let (body, sibling_composer) = if covered {
             overlay.set(indicator_overlay::ROW_MOTION, None);
-            (None, Some(composer))
+            (None, Some(composer()))
         } else {
             let content = transcript;
             // The ↓ button floats in the pane; it moved there from a frosted window of its own
@@ -479,26 +397,31 @@ impl Render for NativeChatView {
             let in_place = |key: &'static str, layer: Option<indicator_overlay::Layer>| {
                 let layer = layer.filter(|_| !rows_in_place);
                 overlay.set(key, layer.clone().filter(|_| lift_rows));
-                layer.filter(|_| !lift_rows).map(|layer| layer())
+                layer.filter(|_| !lift_rows)
             };
             let row_motion = in_place(indicator_overlay::ROW_MOTION, self.row_motion_layer());
             if can_overlay {
-                let transcript_box = div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .w_full()
-                    .mb(px(self.transcript_overlay_margin_bottom()))
-                    .child(content)
-                    // The running tool calls' shimmer and spinner, over their rows (row_motion.rs).
-                    .children(row_motion);
-                let clipped_transcript = TranscriptGlassClip {
-                    child: transcript_box.into_any_element(),
-                    composer_outer_bounds: self.composer_outer_bounds.clone(),
-                    active: glass,
+                let rows_and_stack = TranscriptStage {
+                    rows: Box::new(move |stack_height| {
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .flex()
+                            .flex_col()
+                            .size_full()
+                            .pb(px(stack_height))
+                            .child(content())
+                            // The running tool calls' shimmer and spinner, over their rows
+                            // (row_motion.rs).
+                            .children(row_motion.as_ref().map(|layer| layer()))
+                            .into_any_element()
+                    }),
+                    stack: composer,
+                    stack_height: self.composer_outer_height.clone(),
+                    rows_end: self.rows_end.clone(),
+                    stack_room: self.stack_room.clone(),
+                    place_rows: self.place_unseen_reply(),
                 };
                 let stage = div()
                     .id("chat-transcript")
@@ -511,9 +434,10 @@ impl Render for NativeChatView {
                     .min_w_0()
                     .min_h_0()
                     .w_full()
-                    .child(clipped_transcript)
-                    .child(composer)
+                    .child(self.stack_room.measure(self.header_over_chat()))
+                    .child(rows_and_stack)
                     .child(self.transcript_scrollbar())
+                    .children(self.last_picture_cover())
                     .into_any_element();
                 (Some(stage), None)
             } else {
@@ -526,15 +450,28 @@ impl Render for NativeChatView {
                     .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .min_h_0()
+                    .min_h(px(self.header_over_chat()))
                     .w_full()
-                    .child(content)
+                    .child(self.stack_room.measure(self.header_over_chat()))
+                    .child(content())
                     // The running tool calls' shimmer and spinner, over their rows (row_motion.rs).
-                    .children(row_motion)
+                    .children(row_motion.map(|layer| layer()))
                     .child(self.render_jump_down_host())
                     .into_any_element();
-                (Some(stage), Some(composer))
+                (Some(stage), Some(composer()))
             }
+        };
+        // A chat that did not start has nothing to read but why.
+        let body = match self.start_failure.clone().filter(|_| !covered) {
+            Some(card) => Some(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(card)
+                    .into_any_element(),
+            ),
+            None => body,
         };
         let bounds = self.bounds.clone();
         let picker_chat = cx.weak_entity();

@@ -1,6 +1,8 @@
 //! gxserver HTTP server unit tests, grouped by what they cover. Shared fixtures
 //! (`test_app_state`, git helpers, RPC helpers) live in `helpers.rs`.
 mod account_login_thread;
+mod acp_channel_state_cache;
+mod acp_cpu_bench;
 mod agent_controls;
 mod agent_default_model_saves;
 mod approval_cards;
@@ -16,11 +18,13 @@ mod coordinator_panel_switches;
 mod draft_worktree_routes;
 mod easy_connect_addresses_routes;
 mod event_streams;
+mod executor_phone_approval;
 mod failure_episodes;
 mod file_link_routes;
 mod freefall_remote_routes;
 mod headless_settings_routes;
 pub(crate) mod helpers;
+mod hook_ingest_locking;
 mod inbox_after_start;
 mod limit_carry_on;
 mod limit_hold;
@@ -33,6 +37,7 @@ mod notification_failures;
 mod omp_screen_approval;
 mod omp_subagent_viewer;
 mod omp_waits;
+mod presentation_snapshot_cache;
 mod project_chat;
 mod project_directories;
 mod protocol_and_routes;
@@ -42,16 +47,22 @@ mod queued_messages;
 mod remote_thread_stall;
 mod renderer_and_titles;
 mod session_chat_agent_gone;
+mod sessions_list_stream;
 mod settings_sync_appearance;
+mod settings_sync_follow_main;
+mod settings_sync_new_app;
 mod settings_sync_not_deleted;
 mod settings_sync_session_tags;
 mod settings_sync_space_places;
+mod settings_sync_unsend;
 mod slept_while_waiting;
 mod ssh_pairing_easy_connect;
 mod stall_subagent_output;
+mod theme_save;
 mod tracker_sign_in_gate;
 mod unattended_chat;
 mod voice_remote_sessions;
+mod work_item_number_race;
 #[cfg(unix)]
 mod work_mode_pass;
 mod worktree_projects;
@@ -61,3 +72,10 @@ mod zmx_and_sidecars;
 use helpers::*;
 
 use super::*;
+
+static PRESENTATION_OVERLAY_TEST_LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> =
+    std::sync::OnceLock::new();
+
+pub(super) fn presentation_overlay_test_lock() -> &'static tokio::sync::Mutex<()> {
+    PRESENTATION_OVERLAY_TEST_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}

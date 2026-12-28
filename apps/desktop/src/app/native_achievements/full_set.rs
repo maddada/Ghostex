@@ -65,6 +65,10 @@ impl AchievementsPage {
     fn post_on_x(&mut self, cx: &mut Context<Self>) {
         // X takes no picture from a link, so it goes along on the clipboard.
         self.prize.posting = self.copy_prize(cx);
+        crate::app::helpers::telemetry::record_gpui_achievement_action_telemetry(
+            "share_post_x",
+            None,
+        );
         crate::app::helpers::gpui_open_external_url(&post_on_x_url(), cx);
         cx.notify();
     }
@@ -81,6 +85,10 @@ impl AchievementsPage {
         let (Some(picture), Some(app)) = (self.prize.picture.clone(), self.app.upgrade()) else {
             return;
         };
+        crate::app::helpers::telemetry::record_gpui_achievement_action_telemetry(
+            "share_save_picture",
+            None,
+        );
         let folder = crate::app::visual_page_pdf::page_export_folder();
         let picked = cx.prompt_for_new_path(&folder, Some("ghostex-badges.png"));
         cx.spawn(async move |_, cx| {
@@ -132,7 +140,13 @@ impl AchievementsPage {
             None,
             ModalButtonTone::Neutral,
             waiting,
-            |page: &mut Self, _, cx| _ = page.copy_prize(cx),
+            |page: &mut Self, _, cx| {
+                crate::app::helpers::telemetry::record_gpui_achievement_action_telemetry(
+                    "share_copy_picture",
+                    None,
+                );
+                let _ = page.copy_prize(cx);
+            },
             cx,
         );
         let line = |text: &'static str| {

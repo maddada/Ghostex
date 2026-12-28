@@ -25,13 +25,13 @@ pub(crate) fn terminal(platform: Platform) -> Section {
     }
     settings.extend([
         row("terminalFontFamily", "Monospace font", "Font family for terminals, code in the Files view, diffs, code blocks and tool output in chat. Pick an installed monospace font, or type a Ghostty font-family name, then press Apply."),
-        row("terminalFontSize", "Terminal font size", "The terminal text size in points. It follows Interface > Size & Zoom > Scale until you change it here, which turns on Scale areas separately and leaves the sidebar, chat and Files at the size they have. Cmd+= and Cmd+- in a terminal change it for that terminal only until it restarts. Default: 13."),
+        row("terminalFontSize", "Terminal font size", "The terminal text size in points. It follows General > Scale until you change it here, which turns on Scale areas separately and leaves the sidebar, chat and Files at the size they have. Cmd+= and Cmd+- in a terminal change it for that terminal only until it restarts. Default: 13."),
         row("terminalCursorStyle", "Cursor style", "Choose the cursor shape.").options(&[opt("Line", "bar"), opt("Block", "block"), opt("Underline", "underline")]),
     ]);
     section("terminal", "Terminal", settings)
 }
 
-/// The terminal's colours and background (from Themes) and its shaders (from Extensions).
+/// The terminal's colours and background (from Themes).
 pub(crate) fn terminal_colours() -> Section {
     let rows = vec![
         row("terminalColorScheme", "Terminal theme", "Follow the app theme by default, or override terminals with Light, Dark, or System.").options(SESSION_CHAT_THEME_OPTIONS),
@@ -44,8 +44,6 @@ pub(crate) fn terminal_colours() -> Section {
         row("terminalBackgroundOpacity", "Terminal background opacity (%)", "How much of the work area's glass tint terminals keep while transparency is on (Interface > Themes > Transparency). 100% matches the rest of the work area; lower shows more of what is behind the window. Off while transparency is off."),
         row("terminalBackgroundImage", "Terminal background image", "Absolute path to an image drawn behind terminal panes."),
         row("terminalBackgroundImageOpacity", "Background image opacity", "Blend the background image toward the terminal background color."),
-        // CDXC:Extensions 2026-12-27 WHY: a switch of Settings > Extensions > Experimental until the terminal's look became one page (CDXC:Settings 2026-12-27 at [`terminal`]). macOS only (availability.rs), off by default, same key.
-        row("terminalShadersEnabled", "Terminal shaders", "Apply the shaders from Ghostex's terminal config in order. They draw the background too, so Terminal background is hidden while this is on. Tested on Apple Silicon, not yet on Intel Macs. Turn off to restore ordinary rendering in the same sessions. Off by default."),
     ];
     section("terminalColours", "Colors", rows)
 }
@@ -164,7 +162,7 @@ pub(crate) fn terminal_behavior(platform: Platform) -> Section {
             row(
                 "terminalScrollbar",
                 "Scrollbar",
-                "System shows the terminal's scrollbar the way Interface > Window & Layout > Scrollbars says; Never hides it.",
+                "System shows the terminal's scrollbar the way General > Power User Flags > Scrollbars says; Never hides it.",
             )
             .options(GHOSTTY_SCROLLBAR_OPTIONS),
             row("clickToWakeSleepingSessions", "Keep sleeping tabs asleep until clicked", "Select sleeping pane tabs without waking them until the empty pane is clicked."),

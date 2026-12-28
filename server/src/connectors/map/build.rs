@@ -60,6 +60,8 @@ struct Column {
     config_dir: Option<PathBuf>,
     /// A saved Claude login (its `id` is the account's), which the Claude logins helper can open.
     saved_login: bool,
+    /// The account's identity, for what Ghostex signed it in to.
+    identity: String,
 }
 
 impl Column {
@@ -111,6 +113,7 @@ fn claude_columns(
             settings: claude_settings(&file),
             config_dir: None,
             saved_login: false,
+            identity: String::new(),
         }];
     }
     logins
@@ -140,6 +143,7 @@ fn claude_columns(
                 settings,
                 config_dir,
                 saved_login: true,
+                identity: account.identity.clone(),
             }
         })
         .collect()
@@ -259,6 +263,24 @@ fn workspace_map(
                 .or_insert_with(|| service_name(&server.service, &server.name));
         }
     }
+    // The accounts signed in to this workspace's Slack (connectors/claude_slack/).
+    let on_slack: BTreeSet<&str> = columns
+        .iter()
+        .filter(|column| {
+            column.saved_login
+                && super::super::claude_slack::signed_in(
+                    &state.paths,
+                    workspace_id,
+                    &column.identity,
+                )
+        })
+        .map(|column| column.id.as_str())
+        .collect();
+    if !on_slack.is_empty() {
+        services
+            .entry("slack".to_string())
+            .or_insert_with(|| service_name("slack", "Slack"));
+    }
     let mut rows = Vec::new();
     for (key, service_label) in &services {
         let hub_service = hub.get(key);
@@ -273,6 +295,9 @@ fn workspace_map(
             }
             if column.own_services().contains(key) {
                 ways.push("own");
+            }
+            if key == "slack" && on_slack.contains(column.id.as_str()) {
+                ways.push("signedIn");
             }
             cells.insert(column.id.clone(), json!({ "ways": ways }));
         }
@@ -418,6 +443,7 @@ pub(crate) fn read_connectors_map(
                 settings: Some(settings.clone()),
                 config_dir: None,
                 saved_login: false,
+                identity: String::new(),
             }));
             workspace_map(state, &workspace.id, &workspace.name, &columns, &executor)
         })

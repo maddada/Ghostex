@@ -42,9 +42,10 @@ impl GhostexGpuiApp {
             .host
             .get_or_insert_with(|| cx.new(|cx| NativeSidebarHost::new(&app, cx)))
             .clone();
-        gpui::AnyView::from(host)
+        let sidebar = gpui::AnyView::from(host)
             .cached(gpui::StyleRefinement::default().size_full())
-            .into_any_element()
+            .into_any_element();
+        self.under_native_drop_line(sidebar, cx)
     }
 
     /// Repaints only the cached sidebar host view when the sidebar is docked, avoiding a full

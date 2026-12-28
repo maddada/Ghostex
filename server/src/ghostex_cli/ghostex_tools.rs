@@ -1,5 +1,5 @@
 //! `ghostex tools`: what each project's chats may always run through Ghostex's own tools, and
-//! taking it back. `ghostex tools mcp` is the tool server itself (ghostex_tools_mcp.rs), which
+//! taking it back. `ghostex tools mcp` is the tool server itself (server/agent-tools/src/tools.rs), which
 //! Ghostex starts with a Native chat's agent.
 
 use serde_json::{json, Value};
@@ -30,7 +30,15 @@ pub(super) fn run(args: &[String]) -> CliResult<()> {
         return Ok(());
     }
     if verb == Some("mcp") {
-        return super::ghostex_tools_mcp::run();
+        let cli = super::launchers::running_program()?;
+        super::launchers::become_agent_tools(&[
+            "tools".as_ref(),
+            "mcp".as_ref(),
+            "--cli".as_ref(),
+            cli.as_os_str(),
+        ]);
+        ghostex_agent_tools::tools::run(cli);
+        return Ok(());
     }
     let mut params = json!({});
     if let Some(project) = parsed.flags.text("projectId") {

@@ -43,6 +43,9 @@ fn move_request(project_id: &str, mode: DraftWorktreeMode, text: &str) -> DraftM
         text: text.to_string(),
         image_paths: Vec::new(),
         repos: None,
+        holds_first: false,
+        draft_version: None,
+        first_row: None,
     }
 }
 

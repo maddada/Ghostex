@@ -26,7 +26,38 @@ impl GhostexGpuiApp {
         IN_FLOATING_REVEAL.with(|flag| flag.set(true));
         let sidebar = self.render_native_sidebar(window, cx);
         IN_FLOATING_REVEAL.with(|flag| flag.set(false));
-        sidebar
+        self.under_native_drop_line(sidebar, cx)
+    }
+
+    /// Whether the docked sidebar slides open or shut in this frame.
+    pub(crate) fn docked_sidebar_sliding(&self) -> bool {
+        #[cfg(not(ghostex_web))]
+        return self.panel_motion.sidebar.frame().animating;
+        #[cfg(ghostex_web)]
+        return false;
+    }
+
+    /// Whether the sidebar being drawn is the docked one, with its top row in the window's corner
+    /// and the frame's gutter at its right.
+    ///
+    /// CDXC:Sidebar 2026-12-27 DECISION:
+    /// User: "when i close or expand the sidebar i'm seeing the + new session button and the buttons below it shift up/down by 1 px". A closing sidebar counts as collapsed from its first frame, and it was drawn then as the floating sidebar, whose top row has another height at any zoom but 100% and whose rows end elsewhere. It stays the docked one until it is out of sight.
+    pub(crate) fn sidebar_laid_out_docked(&self) -> bool {
+        !self.sidebar_layout_collapsed()
+            || (self.docked_sidebar_sliding() && !IN_FLOATING_REVEAL.with(std::cell::Cell::get))
+            || self.floating_sidebar_drawn_docked()
+    }
+
+    /// How much lower than at rest the docked sidebar's rows start in this frame, its top row
+    /// being `top_row` high: while it is pinned they come up from where the floating one had them.
+    pub(super) fn native_sidebar_rows_drop(&self, top_row: f32) -> f32 {
+        #[cfg(not(ghostex_web))]
+        return self.pinned_sidebar_rows_drop(top_row);
+        #[cfg(ghostex_web)]
+        {
+            let _ = top_row;
+            0.0
+        }
     }
 
     pub(crate) fn render_native_sidebar(
@@ -88,6 +119,7 @@ impl GhostexGpuiApp {
         let header_hover = self.native_sidebar.header_hover.clone();
         let hint_rows = self.native_sidebar.hint_rows.clone();
         hint_rows.begin_frame();
+        self.native_sidebar.drop_lines.begin_frame();
         let list_scroll = self.native_sidebar.scroll.clone();
         let (space_offset, space_opacity) = self.native_sidebar.space_gesture.presentation();
         let appearance = SidebarAppearance::from_hud(&snapshot.hud, window);
@@ -106,10 +138,10 @@ impl GhostexGpuiApp {
         let new_session_button = super::new_session_row::new_session_button_shown(&snapshot.hud);
         let unified_header = unified.as_ref().map(|unified| {
             let space_row = self.render_native_sidebar_space_row(&snapshot, &appearance, false, cx);
-            let row_gap = self.native_sidebar_space_row_gap();
             v_flex()
                 .w_full()
                 .flex_shrink_0()
+                .child(gap(super::selectors::SIDEBAR_TOP_FIRST_GAP))
                 .when(new_session_button, |header| {
                     header
                         .child(self.render_native_sidebar_new_session_row(&appearance, window, cx))
@@ -118,11 +150,12 @@ impl GhostexGpuiApp {
                 .child(self.render_native_sidebar_inbox_row(&appearance, cx))
                 .child(gap(super::selectors::SIDEBAR_TOP_ROW_GAP))
                 .child(self.render_native_unified_header(unified, &appearance, window, cx))
-                .children(
-                    space_row
-                        .into_iter()
-                        .flat_map(|row| [gap(row_gap).into_any_element(), row]),
-                )
+                .children(space_row.into_iter().flat_map(|row| {
+                    [
+                        gap(super::selectors::SIDEBAR_SPACES_ROW_GAP).into_any_element(),
+                        row,
+                    ]
+                }))
                 .children(self.render_space_panel_here(&appearance, window, cx))
                 // CDXC:Chief 2026-11-08 DECISION: User (Q1922): Main Hub shows in the Unified sidebar too, under its header, drawn as in the Project sidebar (native_sidebar/chief.rs); its block lines up with the Unified group headers' box.
                 .child(gap(super::selectors::SIDEBAR_TOP_LIST_GAP))
@@ -392,6 +425,7 @@ impl GhostexGpuiApp {
                                 .track_scroll(&self.native_sidebar.scroll)
                                 .on_scroll(cx.listener(|app, _, _, cx| {
                                     app.native_sidebar.scroll_animation = None;
+                                    app.native_sidebar.opened.scrolled_by_hand();
                                     app.native_sidebar_scroll_wheel_moved(cx);
                                 }))
                                 .on_mouse_down(
@@ -403,6 +437,7 @@ impl GhostexGpuiApp {
                                 .child(
                                     v_flex()
                                         // Every block but the trailing ungroup drop zone, which is empty list space.
+                                        // (The end the list scrolls to for what was opened is a block of no height.)
                                         .on_children_prepainted(move |bounds, _, cx| {
                                             blocks_view.update(cx, |app, _| {
                                                 app.native_sidebar.space_gesture.set_list_blocks(
@@ -580,6 +615,11 @@ impl GhostexGpuiApp {
                                                 )
                                             },
                                         )
+                                        .child(
+                                            self.native_sidebar
+                                                .opened
+                                                .content_end(&self.native_sidebar.scroll),
+                                        )
                                         // The Unified list's cards drag only onto the panes: there
                                         // the zone would move a session into the classic list's last
                                         // project.
@@ -640,6 +680,15 @@ impl GhostexGpuiApp {
                         track_pointer_presence(presence_view, hitbox, window);
                         header_hover.track(header_view, window);
                         hint_rows.settle(list_scroll.bounds(), window, cx);
+                        wheel_view.update(cx, |app, _| app.aim_native_sidebar_drag_again(window));
+                        let view = wheel_view.clone();
+                        window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, _, cx| {
+                            if phase == gpui::DispatchPhase::Capture && cx.has_active_drag() {
+                                view.update(cx, |app, cx| {
+                                    app.note_drag_over_native_sidebar(event.position, cx)
+                                });
+                            }
+                        });
                         let view = wheel_view.clone();
                         window.on_mouse_event(
                             move |event: &gpui::ScrollEvent, phase, window, cx| {

@@ -107,7 +107,7 @@ pub(super) fn status_of<'a>(rows: impl Iterator<Item = &'a SessionView>) -> Fold
     for row in rows.map(|session| &session.row) {
         let mut own = FoldedStatus::default();
         if row.is_worker() {
-            own.approval = row.needs_user_only;
+            own.approval = row.worker_needs_you();
             own.working = row.worker_is_working();
         } else {
             own.add(row);

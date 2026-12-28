@@ -447,18 +447,99 @@ fn record_path(gxserver_state_dir: &Path, id: &str) -> PathBuf {
     visual_pages_dir(gxserver_state_dir).join(format!("{id}.json"))
 }
 
+struct CachedSamePage {
+    len: u64,
+    modified_a: Option<SystemTime>,
+    modified_b: Option<SystemTime>,
+    used: u64,
+    same: bool,
+}
+
+#[derive(Default)]
+struct SamePageCache {
+    entries: HashMap<(PathBuf, PathBuf), CachedSamePage>,
+    clock: u64,
+}
+
+const SAME_PAGE_CACHE_LIMIT: usize = 1024;
+
+fn same_page_cache() -> &'static Mutex<SamePageCache> {
+    static CACHE: OnceLock<Mutex<SamePageCache>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
 /// Whether two stored pages hold the very same HTML.
 pub(crate) fn same_page_content(gxserver_state_dir: &Path, a: &str, b: &str) -> bool {
-    let len = |id: &str| {
-        is_page_id(id)
-            .then(|| fs::metadata(visual_pages_dir(gxserver_state_dir).join(format!("{id}.html"))))
-            .and_then(Result::ok)
-            .map(|meta| meta.len())
+    if !is_page_id(a) || !is_page_id(b) {
+        return false;
+    }
+    let dir = visual_pages_dir(gxserver_state_dir);
+    let path_a = dir.join(format!("{a}.html"));
+    if a.eq_ignore_ascii_case(b) {
+        return fs::metadata(&path_a).is_ok();
+    }
+    let path_b = dir.join(format!("{b}.html"));
+    let (Ok(meta_a), Ok(meta_b)) = (fs::metadata(&path_a), fs::metadata(&path_b)) else {
+        return false;
     };
-    // The sizes first: only a likely copy is read.
-    len(a).is_some_and(|size| len(b) == Some(size))
-        && read_page(gxserver_state_dir, a)
-            .is_some_and(|page| read_page(gxserver_state_dir, b) == Some(page))
+    let len = meta_a.len();
+    if meta_b.len() != len {
+        return false;
+    }
+    let (key, modified_a, modified_b) = if path_a <= path_b {
+        (
+            (path_a, path_b),
+            meta_a.modified().ok(),
+            meta_b.modified().ok(),
+        )
+    } else {
+        (
+            (path_b, path_a),
+            meta_b.modified().ok(),
+            meta_a.modified().ok(),
+        )
+    };
+    if let Ok(mut cache) = same_page_cache().lock() {
+        cache.clock += 1;
+        let clock = cache.clock;
+        if let Some(entry) = cache.entries.get_mut(&key) {
+            if entry.len == len && entry.modified_a == modified_a && entry.modified_b == modified_b
+            {
+                entry.used = clock;
+                return entry.same;
+            }
+        }
+    }
+    // Read after the stat: a file replaced in between is newer than the stamp kept with it, so the
+    // next call compares it again rather than keeping an old result.
+    let same = fs::read(&key.0)
+        .ok()
+        .is_some_and(|page| fs::read(&key.1).ok() == Some(page));
+    if let Ok(mut cache) = same_page_cache().lock() {
+        cache.clock += 1;
+        let used = cache.clock;
+        if cache.entries.len() >= SAME_PAGE_CACHE_LIMIT && !cache.entries.contains_key(&key) {
+            if let Some(oldest) = cache
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.used)
+                .map(|(k, _)| k.clone())
+            {
+                cache.entries.remove(&oldest);
+            }
+        }
+        cache.entries.insert(
+            key,
+            CachedSamePage {
+                len,
+                modified_a,
+                modified_b,
+                used,
+                same,
+            },
+        );
+    }
+    same
 }
 
 /// Whether a page with this id is stored here, checked before a route that takes a body reads it.

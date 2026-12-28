@@ -10,7 +10,8 @@
 # gets a new tag instead of colliding with the published one.
 #
 # Usage: tooling/tailcat/build-component.sh --platform <linux-x64|linux-arm64> --binary <tailcat> --out <dir>
-# Prints the component version. Writes <dir>/tailcat-<version>-<platform>.tar.gz and its .sha256.
+# Prints the component version. Writes <dir>/tailcat-<version>-<platform>.tar.xz (or .tar.gz,
+# component-archive-name.mjs) and its .sha256.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -58,7 +59,7 @@ fi
 
 binary_sha="$(sha256sum "$binary" | awk '{print $1}')"
 component_version="$tailcat_version-${binary_sha:0:12}"
-archive_name="tailcat-$component_version-$platform.tar.gz"
+archive_name="$(node "$root/tooling/release-gpui/component-archive-name.mjs" tailcat "$component_version" "$platform")"
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/ghostex-tailcat-component.XXXXXX")"
 trap 'rm -rf "$work"' EXIT

@@ -10,28 +10,48 @@ fn front_matter(text: &str) -> Option<Vec<&str>> {
     if lines.next()?.trim() != "---" {
         return None;
     }
-    let body: Vec<&str> = lines.take_while(|line| line.trim() != "---").collect();
+    let body: Vec<&str> = lines.take_while(|line| line.trim_end() != "---").collect();
     Some(body)
 }
 
-/// The value of `key:` in the front matter, with a folded (`>-`, `|`) value joined into one line.
+/// The value of `key:` in the front matter. One that runs over several lines, folded (`>-`, `|`) or
+/// not, is joined into one.
 pub(crate) fn value(text: &str, key: &str) -> Option<String> {
     let lines = front_matter(text)?;
     let prefix = format!("{key}:");
     let index = lines.iter().position(|line| line.starts_with(&prefix))?;
     let first = lines[index][prefix.len()..].trim();
-    let value = if matches!(first, ">" | ">-" | "|" | "|-" | ">+" | "|+") {
-        lines[index + 1..]
-            .iter()
-            .take_while(|line| line.starts_with(' ') || line.starts_with('\t') || line.is_empty())
-            .map(|line| line.trim())
-            .filter(|line| !line.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ")
-    } else {
-        first.trim_matches(['"', '\'']).to_string()
-    };
+    let folded = matches!(first, ">" | ">-" | "|" | "|-" | ">+" | "|+");
+    // Between quotes and in folded text a line may start with `#`; anywhere else it is a comment.
+    let comments = !folded && !first.starts_with(['"', '\'']);
+    let value = lines[index + 1..]
+        .iter()
+        .take_while(|line| line.starts_with(' ') || line.starts_with('\t') || line.is_empty())
+        .map(|line| line.trim())
+        .filter(|line| !(comments && line.starts_with('#')));
+    let value = std::iter::once(if folded { "" } else { first })
+        .chain(value)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let value = if folded { value } else { unquoted(value) };
     (!value.is_empty()).then_some(value)
+}
+
+/// `value` without the quotes around it.
+fn unquoted(value: String) -> String {
+    let inside = |quote: char| {
+        value
+            .strip_prefix(quote)
+            .and_then(|rest| rest.strip_suffix(quote))
+    };
+    if let Some(inside) = inside('"') {
+        return inside.replace("\\\"", "\"");
+    }
+    if let Some(inside) = inside('\'') {
+        return inside.replace("''", "'");
+    }
+    value
 }
 
 /// A skill's `name:` and `description:`, read from its SKILL.md.
@@ -54,8 +74,8 @@ pub(crate) fn manual_only(text: &str) -> bool {
 pub(crate) fn with_manual_only(text: &str, manual: bool) -> String {
     let key = "disable-model-invocation:";
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
-    let has_front_matter = lines.first().is_some_and(|line| line.trim() == "---")
-        && lines.iter().skip(1).any(|line| line.trim() == "---");
+    let has_front_matter = lines.first().is_some_and(|line| line.trim_end() == "---")
+        && lines.iter().skip(1).any(|line| line.trim_end() == "---");
     if !has_front_matter {
         if !manual {
             return text.to_string();
@@ -67,7 +87,7 @@ pub(crate) fn with_manual_only(text: &str, manual: bool) -> String {
     let end = lines
         .iter()
         .skip(1)
-        .position(|line| line.trim() == "---")
+        .position(|line| line.trim_end() == "---")
         .map(|offset| offset + 1)
         .unwrap_or(lines.len());
     let existing = (1..end).find(|&index| lines[index].starts_with(key));

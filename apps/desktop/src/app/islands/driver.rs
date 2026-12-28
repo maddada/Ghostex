@@ -37,13 +37,7 @@ impl Driver {
 
     fn advance(&mut self, refresh: f64) {
         let real = self.start.elapsed().as_secs_f64();
-        let next = self.clock + refresh;
-        self.clock = if (real - next).abs() > refresh * 3.0 {
-            real
-        } else {
-            // Never back, and slowly toward the real time, so steps stay even.
-            (next + (real - next) * 0.1).max(self.clock)
-        };
+        self.clock = crate::app::panel_motion::even_time(self.clock, real, refresh);
     }
 }
 
@@ -81,6 +75,9 @@ impl IslandsStage {
             .refresh_interval(cx)
             .map_or(1.0 / 120.0, |refresh| refresh.as_secs_f64());
         self.driver.advance(refresh);
+        if self.scene.dragging() {
+            self.note_tab_spots();
+        }
         self.driver.moving = self.scene.tick(self.driver.clock);
         if self.driver.moving {
             self.wake(window, cx);

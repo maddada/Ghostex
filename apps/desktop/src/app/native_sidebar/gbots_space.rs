@@ -445,7 +445,12 @@ impl GhostexGpuiApp {
             None => (ghostex_i18n::tr("Say hi").to_string(), None),
         };
         let time = at.map(time_label).unwrap_or_default();
-        let tooltip = row_tooltip(&look);
+        let unread_line = (unread > 0)
+            .then(|| ghostex_gx_protocol::plural(unread as usize, "unread chat", "unread chats"));
+        let mut tooltip = row_tooltip(&look);
+        if let Some(line) = &unread_line {
+            tooltip.push_str(&format!("\n{line}"));
+        }
         let stop_key = format!("gbot:{}", group.group_id);
         let fold_id = group.group_id.clone();
         let bot_id = look.bot_id.clone();
@@ -516,18 +521,12 @@ impl GhostexGpuiApp {
                     })
                     .when(unread > 0, |row| {
                         row.child(
+                            // The blue dot of every other row (CDXC:Sessions 2026-12-28 in
+                            // decorations.rs); the tooltip has the count.
                             div()
-                                .min_w(px(17.0 * scale))
-                                .h(px(17.0 * scale))
-                                .px(px(5.0 * scale))
+                                .size(px(7.0 * scale))
                                 .rounded_full()
-                                .bg(gpui::rgb(0x3b82f6))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_size(px(11.0 * scale))
-                                .text_color(gpui::white())
-                                .child(unread.to_string()),
+                                .bg(gpui::rgb(super::status::ATTENTION_COLOR)),
                         )
                     })
                     // Its other chats: a small count that folds them under the row.
@@ -578,6 +577,7 @@ impl GhostexGpuiApp {
             .on_prepaint(super::menus::record_menu_owner(&owner))
             .role(gpui::Role::Button)
             .aria_label(look.name.clone())
+            .when_some(unread_line, |row, line| row.aria_description(line))
             .w_full()
             .min_h(px(52.0 * scale))
             .px(px(8.0 * scale))

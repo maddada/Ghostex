@@ -1,3 +1,5 @@
+#[path = "../../app/app_zoom.rs"]
+pub(crate) mod app_zoom;
 pub(crate) mod native_chat {
     /// The picture measuring of `native_chat/image_viewer/render.rs`; the real file needs the chat.
     pub(crate) mod image_viewer {
@@ -43,6 +45,8 @@ pub(crate) mod native_chat {
         }
     }
 }
+#[path = "drawings.rs"]
+pub(crate) mod drawings;
 #[path = "helpers.rs"]
 pub(crate) mod helpers;
 #[path = "native_docs.rs"]
@@ -52,8 +56,13 @@ pub(crate) mod window;
 
 /// The link menu (app/link_menu.rs), which the preview leaves out.
 pub(crate) mod link_menu {
-    pub(crate) fn text_view_link_menu()
-    -> impl Fn(&str, gpui::Modifiers, &mut gpui::Window, &mut gpui::App) + Send + Sync + 'static
+    pub(crate) fn open_link(url: &str, _computer: Option<String>, cx: &mut gpui::App) {
+        cx.open_url(url);
+    }
+
+    pub(crate) fn text_view_link_menu(
+        _computer: Option<String>,
+    ) -> impl Fn(&str, gpui::Modifiers, &mut gpui::Window, &mut gpui::App) + Send + Sync + 'static
     {
         |_, _, _, _| {}
     }

@@ -15,9 +15,10 @@ use std::rc::Rc;
 use ghostex_gx_core::InboxRun;
 use gpui::{
     AnyElement, App, Bounds, ContentMask, Element, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, Pixels, Point, ScrollHandle, SharedString, Styled as _, Window, div,
-    point, px, size,
+    IntoElement, LayoutId, ParentElement as _, Pixels, Point, ScrollHandle, SharedString,
+    Styled as _, Window, div, point, px, size,
 };
+use gpui_component::ElementExt as _;
 use web_time::Instant;
 
 use super::parts::at;
@@ -66,6 +67,8 @@ struct Places {
     /// Where each list's rows were last drawn, from the top left of its content, which scrolling
     /// moves without drawing the rows again.
     drawn: [HashMap<SharedString, Point<Pixels>>; 2],
+    /// The rows drawn as one, equally tall and under each other.
+    drawn_lines: [Vec<Lines>; 2],
     /// Where each row was on screen when this way began.
     from: HashMap<SharedString, Point<Pixels>>,
     /// Where each row of the list that comes ends up, for the copy that goes to follow it there.
@@ -78,6 +81,12 @@ struct Places {
     scrolled: Pixels,
     /// The rows of which the first one found keeps its place on screen, by scrolling the list.
     hold: Vec<SharedString>,
+}
+
+struct Lines {
+    names: Rc<[SharedString]>,
+    first: Point<Pixels>,
+    step: Pixels,
 }
 
 /// One frame of the move.
@@ -262,8 +271,15 @@ impl Places {
             let scroll = scrolls[side as usize];
             let content = scroll.bounds().origin + scroll.offset();
             let drawn = std::mem::take(&mut self.drawn[side as usize]);
+            let lines = std::mem::take(&mut self.drawn_lines[side as usize]);
+            let lines = lines.iter().flat_map(|lines| {
+                (lines.names.iter().enumerate()).map(|(at, name)| {
+                    let down = point(px(0.0), lines.step * at);
+                    (name.clone(), lines.first + down)
+                })
+            });
             self.from
-                .extend(drawn.into_iter().map(|(name, at)| (name, content + at)));
+                .extend((drawn.into_iter().chain(lines)).map(|(name, at)| (name, content + at)));
         }
         self.landing.clear();
         self.hold.clear();
@@ -278,6 +294,7 @@ impl Places {
 
     fn start_frame(&mut self) {
         self.drawn.iter_mut().for_each(HashMap::clear);
+        self.drawn_lines.iter_mut().for_each(Vec::clear);
     }
 }
 
@@ -316,6 +333,37 @@ impl Rows {
             point(at(title.0), at(title.1)),
             child.into_any_element(),
         )
+    }
+
+    /// Whether the lists are on their way, each row to a place of its own.
+    pub(super) fn moving(&self) -> bool {
+        self.way.is_some()
+    }
+
+    /// Equally tall rows called `names` under each other, while the lists are at rest. `title` is
+    /// as in [`Rows::row`].
+    pub(super) fn lines(
+        &self,
+        names: Rc<[SharedString]>,
+        title: (f32, f32),
+        child: AnyElement,
+    ) -> AnyElement {
+        let (places, side) = (self.places.clone(), self.side as usize);
+        let title = point(at(title.0), at(title.1));
+        div()
+            .w_full()
+            .on_prepaint(move |bounds, _, _| {
+                let mut places = places.borrow_mut();
+                let first = bounds.origin + title - places.content;
+                let step = bounds.size.height / names.len().max(1) as f32;
+                places.drawn_lines[side].push(Lines {
+                    names: names.clone(),
+                    first,
+                    step,
+                });
+            })
+            .child(child)
+            .into_any_element()
     }
 
     fn wrap(

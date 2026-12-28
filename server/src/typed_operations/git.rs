@@ -10,6 +10,7 @@ use super::values::{
 };
 use super::worktree::parse_git_branch_list;
 
+#[crate::one_copy]
 pub(crate) async fn run_git_action(
     params: &Map<String, Value>,
     context: &TypedOperationContext,

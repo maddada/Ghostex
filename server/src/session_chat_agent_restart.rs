@@ -30,6 +30,7 @@ fn invalid(message: impl Into<String>) -> DomainStateError {
 
 /// Restarts the agent of a session whose agent has exited to the shell. The screen is read again first: a
 /// card left over from before the agent came back must not restart a running conversation.
+#[crate::one_copy]
 pub(crate) async fn restart(
     state: &AppState,
     params: &Map<String, Value>,
@@ -148,6 +149,9 @@ pub(crate) async fn restart(
         Some(crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN_TERMINAL) => {
             return crate::session_chat_agent_sign_in::sign_in_in_terminal(state, params).await
         }
+        Some(crate::session_chat_slow_start::ACTION_RETRY_SLOW_START) => {
+            return crate::session_chat_slow_start::retry(state, params).await
+        }
         Some(crate::agent_cli::opencode::ACTION_INSTALL) => {
             return install_opencode2(state, params).await
         }
@@ -175,6 +179,12 @@ pub(crate) async fn restart(
         Some(crate::hookless_activity::ACTION_RESTART_FOR_HOOK) => {
             return crate::hookless_activity::answer_fallback_notice(state, params).await
         }
+        Some(crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_REWIND_LAST_MESSAGE) => {
+            return crate::session_chat_rewind::rewind_last_message_for_input_rejected(
+                state, params,
+            )
+            .await
+        }
         _ => {}
     }
     if let Some(answer) = crate::agents::restart_failed_draft_switch(state, params).await {
@@ -182,9 +192,10 @@ pub(crate) async fn restart(
     }
     let start_fresh = params.get("actionId").and_then(Value::as_str)
         == Some(crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_START_FRESH);
+    let app = state;
     let state = state.clone();
     let params = params.clone();
-    tokio::task::spawn_blocking(move || {
+    let (project_id, session_id) = tokio::task::spawn_blocking(move || {
         let target = resolve_session_chat_send_target(&state, &params, "restartAgent")?;
         let db =
             open_gxserver_database(&state.paths).map_err(|error| invalid(error.to_string()))?;
@@ -241,10 +252,12 @@ pub(crate) async fn restart(
             &repository,
             &target.project_id,
             &target.session_id,
-        )
+        )?;
+        Ok((target.project_id, target.session_id))
     })
     .await
-    .map_err(|error| invalid(error.to_string()))?
+    .map_err(|error| invalid(error.to_string()))??;
+    crate::session_chat_send_failure::resend_after_start(app, &project_id, &session_id).await
 }
 
 /// Whether a Native chat's agent stands on an error only a restart gets it past: it could not come
@@ -293,6 +306,7 @@ async fn install_opencode2(
 /// (`agent_command_missing_notice`): installs the CLI the screen named with the method Settings >
 /// Agents would pick, in the background, then restarts the session. The job shows on the Agents page
 /// like any other install.
+#[crate::one_copy]
 async fn install_agent_cli(
     state: &AppState,
     params: &Map<String, Value>,
@@ -372,6 +386,7 @@ async fn restart_on_opencode2(
 /// Sign in on the card of an agent that could not start because its account has no saved login
 /// (session_chat_notice/start_failure.rs): types `ghostex account-login claude --account <slot>`
 /// into the shell the failed start left, then restarts the agent once that login finishes.
+#[crate::one_copy]
 async fn sign_in(state: &AppState, params: &Map<String, Value>) -> Result<(), DomainStateError> {
     let target = resolve_session_chat_send_target(state, params, "signInAccount")?;
     let screen = crate::session_chat_send::capture_session_terminal_text(&target.zmx_name)
@@ -476,6 +491,7 @@ fn claim_start_retry(project_id: &str, session_id: &str) -> bool {
 /// CDXC:SessionChat 2026-10-14 DECISION:
 /// User: a chat message queued for a session whose agent cannot start must not sit "queued" forever with no explanation; "failures time can fix retry on their own; a missing login can't, so it must be shown, never silently retried forever". While a session holds a message the user sent (a startup send) and its daemon is up but no input box appears, the queue scheduler calls this on the startup send's wake backoff (every 10 s, settling at every 60 s). An agent that exited to the shell is restarted on its own conversation (at most once in ten minutes, `restart_agent_for_send`). An agent that could not start because its account has no saved login shows its card (session_chat_notice/start_failure.rs) and is restarted only when that can now work: the login was saved meanwhile (Settings > Accounts, the card's Sign in, or `ghostex account-login`), or the wake may move the session to an account that works (accounts/wake_account.rs). The message stays held through all of it and goes out once the input box appears.
 /// SEE-ALSO: session_chat_send_wake.rs (`wake_session_holding_startup_send` calls this), session_chat_queue_runtime/scheduler.rs.
+#[crate::one_copy]
 pub(crate) async fn heal_failed_start(
     state: &AppState,
     project_id: &str,
@@ -571,7 +587,8 @@ pub(crate) async fn heal_failed_start(
         // message fails with that error and Retry, which starts the agent again and sends it.
         if refusal == crate::session_chat_queue_runtime::RESTART_NOTHING_TO_RESUME {
             if let Some(failed) = crate::acp::startup_error::get(project_id, session_id) {
-                if !failed.is_auth {
+                // Its own card says the message waits, and Try again sends it.
+                if !failed.is_auth && !crate::acp::startup_error::keeps_message(&failed) {
                     return Some(crate::acp::startup_error::failed_start_reason(&failed));
                 }
             }
@@ -661,6 +678,7 @@ fn wake_moves_account(state: &AppState, project_id: &str, session_id: &str) -> b
 /// doing in that turn is lost. The wake may move the session to a working account when its own
 /// cannot start (accounts/wake_account.rs).
 /// SEE-ALSO: server/src/accounts/cli.rs (the user's decision behind the CLI verbs).
+#[crate::one_copy]
 pub(crate) async fn reload(
     state: &AppState,
     params: &Map<String, Value>,
@@ -716,6 +734,7 @@ pub(crate) fn note_agent_restarted(state: &AppState, project_id: &str, session_i
     )();
 }
 
+#[crate::one_copy]
 async fn read_session(
     state: &AppState,
     project_id: &str,
@@ -788,6 +807,7 @@ pub(crate) fn session_agent_is_live(
 /// CDXC:AgentProviders 2026-10-14 DECISION:
 /// User (Q74): only restart when there is a conversation to resume and the session is still running; never wake a session the user put to sleep or closed while the update ran. Both are read again on every check, right before the restart.
 /// CDXC:Updates 2026-11-05 WHY: Codex's "Update now" (session_chat_codex_update.rs) and Settings > Updates (updates/install.rs, the user's Q1363 "restart when idle") restart sessions onto a new CLI the same way, so the loop lives here.
+#[crate::one_copy]
 pub(crate) async fn restart_when_idle(
     state: &AppState,
     project_id: &str,

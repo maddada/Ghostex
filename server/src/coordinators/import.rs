@@ -28,7 +28,8 @@ use super::coming_pages::transfer_open_coming_pages;
 use super::digest::record_coordinator_digest;
 use super::handoff::{
     find_imported_item, find_orphaned_started_threads, handoff_item_fingerprint,
-    record_imported_item, transfer_supplementary_handoff_state, ReceiptEntry, TransferReceipt,
+    record_imported_item, record_skipped_pending_deliveries, transfer_scheduled_reminders,
+    transfer_supplementary_handoff_state, ReceiptEntry, TransferReceipt,
 };
 use super::panel::refresh_coordinator_panels;
 use super::read_grants::clear_read_grants;
@@ -43,7 +44,8 @@ use super::state::{
 use super::thread_shelves::keep_thread_under_coordinator;
 use super::v2_rollout::is_coordinator_v2;
 use super::work::{
-    list_work_items, next_item_number, write_work_item, WorkEvent, WorkItem, WorkThread,
+    after_work_items_committed, insert_new_work_item_in_tx, list_work_items, next_item_number,
+    write_work_item_row, WorkEvent, WorkItem, WorkThread,
 };
 use super::work_requests::{list_archived_items, transfer_items_with_exclusions, TransferTagState};
 use crate::domain::{DomainRepository, DomainStateError};
@@ -405,6 +407,7 @@ impl ImportPostCommit {
             return;
         }
         super::remote_threads::note_remote_threads_written();
+        after_work_items_committed(db, &[&self.source_key, &self.dest_key]);
         crate::server::session_change_committed(
             state,
             repository,
@@ -732,7 +735,7 @@ pub(crate) fn run_coordinator_import_in_transaction(
                 closed.waits.clear();
                 closed.now = reason.clone();
                 closed.record("auto-close", format!("Skipped on import: {reason}"), &now);
-                let _ = write_work_item(db, source_key, &closed);
+                let _ = write_work_item_row(db, source_key, &closed);
             }
         }
     }
@@ -795,11 +798,15 @@ pub(crate) fn run_coordinator_import_in_transaction(
             .max()
             .unwrap_or(0);
         for req in unlinked_user_requests(db, source_key, &source_all_items) {
-            next += 1;
-            let target = format!("{dest_ref}:R{next}");
-            if !options.dry_run {
-                db.execute("INSERT INTO coordinator_user_requests(coordinatorProjectId,coordinatorSessionId,requestNumber,text,createdAt,skippedReason) VALUES(?1,?2,?3,?4,?5,'')",
-                    params![dest_key.0,dest_key.1,next,req.text,req.created_at]).map_err(sql_error)?;
+            next = if !options.dry_run {
+                let assigned = super::work_requests::insert_new_user_request(
+                    db,
+                    dest_key,
+                    &req.text,
+                    &req.created_at,
+                    next + 1,
+                )?;
+                let target = format!("{dest_ref}:R{assigned}");
                 skip_user_request(
                     db,
                     source_key,
@@ -807,7 +814,11 @@ pub(crate) fn run_coordinator_import_in_transaction(
                     &format!("Transferred to {target}"),
                     &now,
                 )?;
-            }
+                assigned
+            } else {
+                next + 1
+            };
+            let target = format!("{dest_ref}:R{next}");
             moved_requests.push(ReceiptEntry {
                 kind: "userRequest".into(),
                 id: req.reference(),
@@ -1327,12 +1338,9 @@ pub(crate) fn run_coordinator_import_in_transaction(
             continue;
         }
         existing_open_titles.insert(norm);
-        let num = next_later_num;
-        next_later_num += 1;
-        let w_ref = format!("W{num}");
-        if !options.dry_run {
-            let item = WorkItem {
-                number: num,
+        let w_ref = if !options.dry_run {
+            let mut item = WorkItem {
+                number: 0,
                 title: plan.title.clone(),
                 status: "later".to_string(),
                 // CDXC:Coordinators 2026-12-12 DECISION (Q1104 `separate-reminders`):
@@ -1357,7 +1365,8 @@ pub(crate) fn run_coordinator_import_in_transaction(
                 updated_at: now.clone(),
                 ..WorkItem::default()
             };
-            write_work_item(db, dest_key, &item)?;
+            let num = insert_new_work_item_in_tx(db, dest_key, &mut item)?;
+            let w_ref = format!("W{num}");
             record_imported_item(
                 db,
                 source_key,
@@ -1367,7 +1376,12 @@ pub(crate) fn run_coordinator_import_in_transaction(
                 &w_ref,
                 options.handoff_id.as_deref(),
             )?;
-        }
+            w_ref
+        } else {
+            let num = next_later_num;
+            next_later_num += 1;
+            format!("W{num}")
+        };
         let row = json!({
             "to": w_ref,
             "title": plan.title,
@@ -1391,10 +1405,27 @@ pub(crate) fn run_coordinator_import_in_transaction(
         }
     }
 
-    // 7b. Transfer scheduled reminders, armed delayed sends, queued prompts, pending passive
-    //     digests, held `--with-next` notes, and explicitly selected owner-approved notes.
-    let extra = if options.transfer_pending {
-        transfer_supplementary_handoff_state(
+    // 7b. Transfer pending scheduled self-reminders, armed delayed sends, queued prompts, pending
+    //     passive digests, held `--with-next` notes, and explicitly selected owner-approved notes
+    //     when permitted (`options.transfer_pending`). When not permitted, keep pending reminders
+    //     and deliveries on the source coordinator and list every skipped item in `receipt.skipped`
+    //     so nothing is ever left behind silently (GitHub #2798).
+    let (moved_scheduled_reminders, skipped_scheduled_reminders, extra) = if options
+        .transfer_pending
+    {
+        let scheduled = transfer_scheduled_reminders(
+            db,
+            &dest_session,
+            source_key,
+            dest_key,
+            &dest_ref,
+            options,
+        )?;
+        receipt.moved.extend(scheduled.receipt_entries.moved);
+        receipt
+            .already_owned
+            .extend(scheduled.receipt_entries.already_owned);
+        let extra = transfer_supplementary_handoff_state(
             db,
             &source_coord,
             source_key,
@@ -1402,9 +1433,11 @@ pub(crate) fn run_coordinator_import_in_transaction(
             &source_ref,
             &dest_ref,
             options,
-        )?
+        )?;
+        (scheduled.moved_rows, Vec::new(), extra)
     } else {
-        Default::default()
+        let skipped = record_skipped_pending_deliveries(db, source_key, &source_ref, &mut receipt)?;
+        (Vec::new(), skipped, Default::default())
     };
     if extra.queued_suggestions_moved {
         let record = |key: &SessionKey| {
@@ -1645,7 +1678,7 @@ pub(crate) fn run_coordinator_import_in_transaction(
         + moved_suggestions.len()
         + moved_reminders.len()
         + moved_statuses.len()
-        + extra.scheduled_reminders_moved
+        + moved_scheduled_reminders.len()
         + extra.delayed_sends_moved
         + extra.queued_prompts_moved
         + extra.digest_lines_moved
@@ -1664,7 +1697,8 @@ pub(crate) fn run_coordinator_import_in_transaction(
         "suggestions": moved_suggestions.len(),
         "reminders": moved_reminders.len(),
         "statuses": moved_statuses.len(),
-        "scheduledReminders": extra.scheduled_reminders_moved,
+        "scheduledReminders": moved_scheduled_reminders.len(),
+        "skippedScheduledReminders": skipped_scheduled_reminders.len(),
         "delayedSends": extra.delayed_sends_moved,
         "queuedPrompts": extra.queued_prompts_moved,
         "digestLines": extra.digest_lines_moved,
@@ -1748,6 +1782,8 @@ pub(crate) fn run_coordinator_import_in_transaction(
                             &moved_coming_pages,
                             &moved_suggestions,
                             &moved_reminders,
+                            &moved_scheduled_reminders,
+                            &skipped_scheduled_reminders,
                             &moved_statuses,
                             &skipped_sleeping_threads,
                             left_resolved_or_closed_count,
@@ -1827,9 +1863,9 @@ pub(crate) fn run_coordinator_import_in_transaction(
         if !moved_reminders.is_empty() {
             parts.push(plural(moved_reminders.len(), "reminder"));
         }
-        if extra.scheduled_reminders_moved > 0 {
+        if !moved_scheduled_reminders.is_empty() {
             parts.push(plural(
-                extra.scheduled_reminders_moved,
+                moved_scheduled_reminders.len(),
                 "scheduled reminder",
             ));
         }
@@ -1889,6 +1925,8 @@ pub(crate) fn run_coordinator_import_in_transaction(
         "comingPages": moved_coming_pages,
         "suggestions": moved_suggestions,
         "reminders": moved_reminders,
+        "scheduledReminders": moved_scheduled_reminders,
+        "skippedScheduledReminders": skipped_scheduled_reminders,
         "statuses": moved_statuses,
         "skippedSleepingThreads": skipped_sleeping_threads,
         "skippedAlreadyShippedLater": skipped_shipped_later,

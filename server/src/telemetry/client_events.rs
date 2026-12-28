@@ -21,9 +21,9 @@ use super::{
     capture::{self, ClientPlatform},
     extensions::{self, ExtensionRef},
     taxonomy::{
-        self, EVENT_APP_LAUNCHED, EVENT_CLIENT_CONNECTED, EVENT_EXTENSION_DISABLED,
-        EVENT_EXTENSION_ENABLED, EVENT_FEATURE_USED, EVENT_ONBOARDING_STEP,
-        EVENT_RELIABILITY_ERROR, EVENT_SESSION_MODE_SWITCHED, EVENT_SIDEBAR_LAYOUT_CHANGED,
+        self, EVENT_ACHIEVEMENT_ACTION, EVENT_APP_LAUNCHED, EVENT_CLIENT_CONNECTED,
+        EVENT_EXTENSION_DISABLED, EVENT_EXTENSION_ENABLED, EVENT_FEATURE_USED,
+        EVENT_ONBOARDING_STEP, EVENT_RELIABILITY_ERROR, EVENT_SESSION_MODE_SWITCHED,
         EVENT_SURFACE_OPENED,
     },
 };
@@ -40,6 +40,11 @@ pub fn record_client_event(body: &Value) {
         super::gate::opt_out_until_exit();
         return;
     }
+    // Retired event still sent by older desktop/phone clients: accept and ignore silently so
+    // older builds never break or log rejections.
+    if event == "sidebar_layout.changed" {
+        return;
+    }
     if !taxonomy::is_client_ping_event(event) {
         super::debug_log(format!(
             "recordClientEvent rejected {event}: not a client ping event"
@@ -51,17 +56,21 @@ pub fn record_client_event(body: &Value) {
         EVENT_APP_LAUNCHED => record_app_launched(properties),
         EVENT_SURFACE_OPENED => record_surface_opened(properties),
         EVENT_CLIENT_CONNECTED => record_client_connected(properties),
-        EVENT_SIDEBAR_LAYOUT_CHANGED => {
-            let layout = enum_property(properties, "layout", taxonomy::SIDEBAR_LAYOUTS);
-            let source = enum_property(properties, "source", taxonomy::SIDEBAR_LAYOUT_SOURCES);
-            if let (Some(layout), Some(source)) = (layout, source) {
-                capture::sidebar_layout_changed(layout, source);
-            }
-        }
         EVENT_ONBOARDING_STEP => {
             if let Some(step) = enum_property(properties, "step", taxonomy::ONBOARDING_STEPS) {
+                let raw_client = properties.and_then(|properties| properties.get("client"));
+                let client = match raw_client {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(value)) => {
+                        match taxonomy::match_enum(taxonomy::ONBOARDING_CLIENTS, value) {
+                            Some(client) => Some(client),
+                            None => return,
+                        }
+                    }
+                    _ => return,
+                };
                 let screen = enum_property(properties, "screen", taxonomy::ONBOARDING_SCREENS);
-                capture::onboarding_step(step, screen);
+                capture::onboarding_step(step, screen, client);
             }
         }
         EVENT_RELIABILITY_ERROR => {
@@ -114,6 +123,35 @@ pub fn record_client_event(body: &Value) {
                     capture::feature_used(feature, action, client);
                 }
             }
+        }
+        EVENT_ACHIEVEMENT_ACTION => {
+            let Some(action) = enum_property(
+                properties,
+                "action",
+                crate::achievements::ACHIEVEMENT_ACTIONS,
+            ) else {
+                super::debug_log("recordClientEvent achievement.action has no known action".into());
+                return;
+            };
+            let badge_scoped =
+                crate::achievements::BADGE_SCOPED_ACHIEVEMENT_ACTIONS.contains(&action);
+            let achievement = if badge_scoped {
+                enum_property(
+                    properties,
+                    "achievement",
+                    crate::achievements::ACHIEVEMENT_IDS,
+                )
+            } else {
+                None
+            };
+            if badge_scoped && achievement.is_none() {
+                super::debug_log(
+                    "recordClientEvent achievement.action missing known achievement id".into(),
+                );
+                return;
+            }
+            let client = enum_property(properties, "client", taxonomy::FEATURE_CLIENTS);
+            capture::achievement_action(action, achievement, client);
         }
         EVENT_EXTENSION_ENABLED | EVENT_EXTENSION_DISABLED => {
             record_built_in_extension_toggled(properties, event == EVENT_EXTENSION_ENABLED);
@@ -188,11 +226,6 @@ fn record_app_launched(properties: Option<&Value>) {
         text("linux_desktop").and_then(super::settings_snapshot::linux_desktop),
         text("linux_session").and_then(super::settings_snapshot::linux_session),
     );
-    if let Some(telemetry) = super::queue::handle() {
-        let settings = crate::shared_settings_file::read_shared_settings(telemetry.paths());
-        let modes = capture::resolve_install_session_modes(settings.as_ref());
-        capture::session_mode_state("app_start", "desktop", modes);
-    }
 }
 
 fn record_surface_opened(properties: Option<&Value>) {
@@ -292,11 +325,4 @@ fn record_client_connected(properties: Option<&Value>) {
             app_version: version("client_app_version"),
         },
     );
-    if client == "mobile" {
-        if let Some(telemetry) = super::queue::handle() {
-            let settings = crate::shared_settings_file::read_shared_settings(telemetry.paths());
-            let modes = capture::resolve_install_session_modes(settings.as_ref());
-            capture::session_mode_state_throttled("app_start", "mobile", modes);
-        }
-    }
 }

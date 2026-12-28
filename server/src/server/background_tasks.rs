@@ -289,7 +289,7 @@ pub(crate) fn spawn_agent_metadata_title_sync_task(
             let pass_state = sync_state.clone();
             let pass_revisions = revisions.clone();
             let pass_cache = candidate_cache.clone();
-            let next_interval = tokio::task::spawn_blocking(move || {
+            let next_interval = crate::server::blocking_background(move || {
                 run_agent_metadata_title_sync_pass(&pass_state, &pass_revisions, &pass_cache)
                     .unwrap_or(AGENT_METADATA_TITLE_SYNC_IDLE_INTERVAL)
             })
@@ -486,7 +486,7 @@ pub(crate) fn spawn_session_chat_follower_sync_task(
     tokio::spawn(async move {
         loop {
             let pass_state = sync_state.clone();
-            let _ = tokio::task::spawn_blocking(move || {
+            let _ = crate::server::blocking_background(move || {
                 sync_session_chat_followers_for_all_sessions(&pass_state, "periodic-follower-sync")
             })
             .await;
@@ -526,7 +526,7 @@ pub(crate) fn spawn_session_lifecycle_sweep_task(
     tokio::spawn(async move {
         loop {
             let pass_state = sweep_state.clone();
-            let pass_result = tokio::task::spawn_blocking(move || {
+            let pass_result = crate::server::blocking_background(move || {
                 if let Err(error) = run_session_lifecycle_sweep_once(&pass_state) {
                     log_session_lifecycle_sweep_failure(&pass_state, &error.message);
                 }
@@ -550,8 +550,8 @@ pub(crate) fn spawn_session_lifecycle_sweep_task(
                 }
             })
             .await;
-            if pass_result.is_err() {
-                log_session_lifecycle_sweep_failure(&sweep_state, "sweep task join failed");
+            if pass_result.is_none() {
+                log_session_lifecycle_sweep_failure(&sweep_state, "sweep task panicked");
             }
 
             tokio::select! {

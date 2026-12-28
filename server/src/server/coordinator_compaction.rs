@@ -26,10 +26,20 @@ use crate::session_chat_queue_runtime::SessionChatTranscriptGate;
 /// (also the hard-cap idle wait for Coordinator v2).
 const COORDINATOR_COMPACT_IDLE_MS: i64 = 4_000;
 /// CDXC:Coordinators 2026-12-13 DECISION (Q1116 `idle-opportunistic`):
-/// Between the soft threshold (~175K at the 200K default) and hard cap (~210K), wait for a
-/// natural ~50s quiet pause before compacting a Coordinator v2 so active back-and-forth bursts
-/// are not interrupted mid-conversation.
+/// Until it is [`COORDINATOR_COMPACT_OVERDUE_TOKENS`] over its size, wait for a natural ~50s quiet
+/// pause before compacting a Coordinator v2 so active back-and-forth bursts are not interrupted
+/// mid-conversation.
+///
+/// CDXC:Coordinators 2026-12-28 DECISION:
+/// User, on a coordinator compacted at 175K while Settings said 200K: "why we compact coordinator
+/// at 175k????", who then picked "Yes, at 200K as Settings shows" (Q3305) over compacting like
+/// ordinary chats: a coordinator compacts in a quiet moment from the size in Compact chats above,
+/// never below it. This replaces Q1116's start at 7/8 of that size. It does not wait for the 367K
+/// where Claude compacts an ordinary chat in use, because a coordinator takes many small steps and
+/// each reads the whole chat again.
 const COORDINATOR_COMPACT_OPPORTUNISTIC_IDLE_MS: i64 = 50_000;
+/// How far over its size a Coordinator v2 stops waiting for the ~50s pause and takes a short one.
+const COORDINATOR_COMPACT_OVERDUE_TOKENS: u64 = 10_000;
 /// How long a compacting coordinator must stay idle after compaction before queued reports go out.
 const COMPACT_FINISH_STABILITY_MS: i64 = 4_000;
 /// Grace period after sending `/compact` when no active/compacting state was observed yet.
@@ -45,16 +55,6 @@ fn compact_idle_ms() -> i64 {
 
 fn opportunistic_idle_ms() -> i64 {
     coordinators::test_scaled(COORDINATOR_COMPACT_OPPORTUNISTIC_IDLE_MS).max(400)
-}
-
-/// Soft (opportunistic quiet-pause) and hard (short-pause cap) token thresholds for Coordinator v2.
-/// At the default `min_tokens = 200_000`, this yields `(175_000, 210_000)`.
-pub(crate) fn v2_compaction_thresholds(min_tokens: u64) -> (u64, u64) {
-    let soft = (min_tokens.saturating_mul(7) / 8)
-        .max(100_000)
-        .min(min_tokens);
-    let hard = min_tokens.saturating_add(10_000);
-    (soft, hard)
 }
 
 fn finish_stability_ms() -> i64 {
@@ -445,7 +445,11 @@ impl CoordinatorCompactionTracker {
 
             // Fast path when idle compaction is off: skip disk/statusline/transcript reads unless
             // an outside compaction is active or this coordinator is already tracked as compacting.
-            let compacting_before_refresh = coordinator_is_compacting(&session);
+            // Lazily read ACP `channel_state` at most once per coordinator per tick and reuse it
+            // across compaction and idle checks.
+            let mut acp_state_slot: Option<Option<Value>> = None;
+            let compacting_before_refresh =
+                coordinator_is_compacting(&session, &mut acp_state_slot);
             let active_entry = self.entries.get(key).is_some_and(|entry| {
                 entry.holding || !matches!(entry.phase, CompactPhase::Idle { .. })
             });
@@ -468,7 +472,8 @@ impl CoordinatorCompactionTracker {
 
             // Refresh any lingering screen-owned compacting marker while we are watching a
             // compacting coordinator so completion is noticed even when nobody has its chat open.
-            if matches!(entry.phase, CompactPhase::Compacting { .. })
+            let refreshed_session = matches!(entry.phase, CompactPhase::Compacting { .. });
+            if refreshed_session
                 && crate::session_chat_compacting::session_chat_compacting_detected_at(&session)
                     .is_some()
             {
@@ -476,14 +481,18 @@ impl CoordinatorCompactionTracker {
                     state, &session,
                 );
             }
-            let session = if matches!(entry.phase, CompactPhase::Compacting { .. }) {
+            let session = if refreshed_session {
                 sessions.invalidate(key);
                 sessions.get(key).unwrap_or(session)
             } else {
                 session
             };
 
-            let compacting_now = coordinator_is_compacting(&session);
+            let compacting_now = if refreshed_session {
+                coordinator_is_compacting(&session, &mut acp_state_slot)
+            } else {
+                compacting_before_refresh
+            };
 
             // Never hold while Idle (only Starting and Compacting hold reports).
             if entry.holding && matches!(entry.phase, CompactPhase::Idle { .. }) {
@@ -546,8 +555,15 @@ impl CoordinatorCompactionTracker {
                         continue;
                     }
 
-                    let idle_now =
-                        coordinator_is_idle(db, transcript_gates, key, &session, now_iso);
+                    let idle_now = coordinator_is_idle(
+                        db,
+                        transcript_gates,
+                        key,
+                        &session,
+                        now_iso,
+                        compacting_now,
+                        &mut acp_state_slot,
+                    );
                     let dropped = matches!(
                         (*before_tokens, tokens),
                         (Some(before), Some(after)) if after < before
@@ -571,16 +587,12 @@ impl CoordinatorCompactionTracker {
                             let before = *before_tokens;
                             let queued_count = entry.queued_thread_seqs.len();
                             let is_v2 = coordinators::is_coordinator_v2(db, &key);
-                            let soft_floor = if is_v2 {
-                                v2_compaction_thresholds(session_min_tokens).0
-                            } else {
-                                session_min_tokens
-                            };
                             entry.phase = CompactPhase::Idle {
                                 idle_since: None,
                                 last_compacted_at: Some(now),
                                 worked_since_compaction: false,
-                                dropped_below_threshold: tokens.is_some_and(|t| t < soft_floor),
+                                dropped_below_threshold: tokens
+                                    .is_some_and(|t| t < session_min_tokens),
                                 failed_until: None,
                                 ignore_external_until_cleared: false,
                             };
@@ -643,8 +655,15 @@ impl CoordinatorCompactionTracker {
                         continue;
                     }
 
-                    let idle_now =
-                        coordinator_is_idle(db, transcript_gates, key, &session, now_iso);
+                    let idle_now = coordinator_is_idle(
+                        db,
+                        transcript_gates,
+                        key,
+                        &session,
+                        now_iso,
+                        compacting_now,
+                        &mut acp_state_slot,
+                    );
                     if !idle_now {
                         *idle_since = None;
                         *worked_since_compaction = true;
@@ -673,12 +692,7 @@ impl CoordinatorCompactionTracker {
                         &session,
                     );
                     let is_v2 = coordinators::is_coordinator_v2(db, &key);
-                    let (soft_threshold, hard_threshold) = if is_v2 {
-                        v2_compaction_thresholds(session_min_tokens)
-                    } else {
-                        (session_min_tokens, session_min_tokens)
-                    };
-                    if tokens.is_some_and(|t| t < soft_threshold) {
+                    if tokens.is_some_and(|t| t < session_min_tokens) {
                         *dropped_below_threshold = true;
                     }
                     let persisted_at = persisted_last_compacted_ms(db, key);
@@ -705,7 +719,7 @@ impl CoordinatorCompactionTracker {
                         }
                     };
                     let (Some(command), Some(current_tokens)) =
-                        (command, tokens.filter(|t| *t >= soft_threshold))
+                        (command, tokens.filter(|t| *t >= session_min_tokens))
                     else {
                         *idle_since = None;
                         continue;
@@ -715,18 +729,15 @@ impl CoordinatorCompactionTracker {
                         continue;
                     }
 
-                    let required_idle_ms = if is_v2 && current_tokens < hard_threshold {
+                    let overdue_at =
+                        session_min_tokens.saturating_add(COORDINATOR_COMPACT_OVERDUE_TOKENS);
+                    let required_idle_ms = if is_v2 && current_tokens < overdue_at {
                         opportunistic_idle_ms()
                     } else {
                         compact_idle_ms()
                     };
                     let since = *idle_since.get_or_insert(now);
                     if now - since >= required_idle_ms {
-                        let effective_threshold = if current_tokens >= hard_threshold {
-                            hard_threshold
-                        } else {
-                            soft_threshold
-                        };
                         entry.phase = CompactPhase::Starting {
                             started_at: now,
                             tokens: current_tokens,
@@ -737,7 +748,7 @@ impl CoordinatorCompactionTracker {
                             coordinator: key.clone(),
                             command,
                             tokens: current_tokens,
-                            threshold: effective_threshold,
+                            threshold: session_min_tokens,
                         });
                     }
                 }
@@ -1029,18 +1040,32 @@ pub(super) async fn run_coordinator_compaction(
     }
 }
 
+/// Read the coordinator's ACP channel state at most once per tick, reusing the memoized result.
+fn cached_coordinator_acp_state<'a>(
+    session: &Value,
+    acp_state_slot: &'a mut Option<Option<Value>>,
+) -> Option<&'a Value> {
+    if acp_state_slot.is_none() {
+        let fetched = match (
+            session.get("projectId").and_then(Value::as_str),
+            session.get("sessionId").and_then(Value::as_str),
+        ) {
+            (Some(project_id), Some(session_id)) => {
+                crate::acp::channel::channel_state(project_id, session_id)
+            }
+            _ => None,
+        };
+        *acp_state_slot = Some(fetched);
+    }
+    acp_state_slot.as_ref().and_then(Option::as_ref)
+}
+
 /// Whether the coordinator session is actively compacting right now (CLI screen marker or ACP).
-fn coordinator_is_compacting(session: &Value) -> bool {
+fn coordinator_is_compacting(session: &Value, acp_state_slot: &mut Option<Option<Value>>) -> bool {
     if crate::session_chat_compacting::session_chat_compacting_detected_at(session).is_some() {
         return true;
     }
-    let (Some(project_id), Some(session_id)) = (
-        session.get("projectId").and_then(Value::as_str),
-        session.get("sessionId").and_then(Value::as_str),
-    ) else {
-        return false;
-    };
-    crate::acp::channel::channel_state(project_id, session_id).is_some_and(|acp_state| {
+    cached_coordinator_acp_state(session, acp_state_slot).is_some_and(|acp_state| {
         acp_state.get("compacting").and_then(Value::as_bool) == Some(true)
             || acp_state
                 .pointer("/liveActivity/kind")
@@ -1056,11 +1081,13 @@ fn coordinator_is_idle(
     coordinator: &SessionKey,
     session: &Value,
     now_iso: &str,
+    compacting_now: bool,
+    acp_state_slot: &mut Option<Option<Value>>,
 ) -> bool {
     if effective_lifecycle_state(session) != "running" {
         return false;
     }
-    if coordinator_is_compacting(session) {
+    if compacting_now {
         return false;
     }
     let activity = crate::presentation::presentation_activity(session, now_iso);
@@ -1081,7 +1108,7 @@ fn coordinator_is_idle(
     {
         return false;
     }
-    if crate::acp::channel::channel_state(&coordinator.0, &coordinator.1).is_some_and(|acp_state| {
+    if cached_coordinator_acp_state(session, acp_state_slot).is_some_and(|acp_state| {
         acp_state.get("working").and_then(Value::as_bool) == Some(true)
             || acp_state
                 .pointer("/liveActivity/kind")

@@ -287,6 +287,19 @@ fn capture() -> Option<ProcSnapshot> {
     })
 }
 
+/// Returns the shared Linux `/proc` process-table snapshot only if one is already cached within
+/// `SNAPSHOT_TTL`, without triggering a fresh `/proc` walk when no other subsystem recently
+/// scanned `/proc`.
+pub(crate) fn snapshot_if_fresh() -> Option<Arc<ProcSnapshot>> {
+    let asked_at = Instant::now();
+    cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_ref()
+        .filter(|cached| fresh_enough(cached.captured_at, asked_at))
+        .map(|cached| Arc::clone(&cached.snapshot))
+}
+
 /// Returns the shared Linux `/proc` process-table snapshot if it is within `SNAPSHOT_TTL`, else
 /// refreshes it under a single-flight mutex so concurrent callers reuse one scan.
 pub(crate) fn snapshot_cached() -> Option<Arc<ProcSnapshot>> {

@@ -23,6 +23,7 @@ use crate::app::helpers::agents_hub::agent_hook_status::*;
 use crate::app::helpers::agents_hub::workspace_tab_visuals::*;
 use crate::app::helpers::indicator_animation::*;
 use crate::app::helpers::project::colors::*;
+use crate::app::helpers::window_art::pane_ground;
 use crate::app::helpers::window_glass::*;
 use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 use crate::app::model::browser_tabs::types::*;
@@ -187,7 +188,7 @@ impl GhostexGpuiApp {
                 .min_h_0()
                 .items_center()
                 .justify_center()
-                .bg(glass_clear(gpui_session_chat_background_color()))
+                .bg(pane_ground(gpui_session_chat_background_color()))
                 .child(
                     v_flex()
                         .max_w(px(WORKSPACE_STATE_PLACEHOLDER_MAX_WIDTH))
@@ -321,7 +322,8 @@ impl GhostexGpuiApp {
                         return;
                     }
                     this.focus_agents_pane(pane_id, cx);
-                    if !this.claude_cloud_chat_page_expected(session_id)
+                    if this.start_failure_in_tab(session_id).is_none()
+                        && !this.claude_cloud_chat_page_expected(session_id)
                         && this
                             .native_chat_view_for_shell_session(session_id)
                             .is_none()

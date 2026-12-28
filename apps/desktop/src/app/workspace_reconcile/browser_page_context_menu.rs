@@ -45,7 +45,7 @@ impl GhostexGpuiApp {
         else {
             return;
         };
-        let position = point(origin.x + px(menu.x), origin.y + px(menu.y));
+        let position = origin + menu.place();
         browser_page_gpui_context_menu(menu).show_for_app(cx.entity(), position, window, cx);
     }
 }

@@ -79,6 +79,9 @@ pub(super) fn creating_with_cpu_frames() -> bool {
 ///
 /// CDXC:FocusRouting 2026-12-16 WHY:
 /// User, on Windows: "opening a live page often closes now". Opening a Live page whose card picture is missing or stale makes a hidden browser in the main window to take that picture (`picture_stale_opened_page`). On Windows CEF creates a windowed browser active, so the main window came forward about 0.3s after the Live page window opened; the page window's click-away rule (`close_app_modal_on_click_in_ghostex`) read that as a click in Ghostex and hid the page (logs: the page hidden 120ms after the main window became the foreground window, with no press). `WS_EX_NOACTIVATE` makes CEF create the browser without activating anything. Only background browsers get it: a page the user clicks into must still activate its window.
+///
+/// CDXC:FocusRouting 2026-12-28 WHY:
+/// A page in Catch up is made this way too. Its window took the keyboard while it was made, so Catch up's own keys (Escape, the arrows) went nowhere until a click. CEF takes the style off again once the window shows, so a click in the page still gives it the keyboard.
 pub fn create_without_activating_window<R>(create: impl FnOnce() -> R) -> R {
     let was = CREATING_WITHOUT_ACTIVATION.with(|flag| flag.replace(true));
     let result = create();
@@ -120,6 +123,11 @@ pub struct CefBrowser {
     windowless: bool,
     /// The window's content origin on screen (`set_screen_origin`), for a windowless page.
     screen_origin: Cell<(i32, i32)>,
+    /// The window and its monitor (`set_host_display`), for a windowless page.
+    host_display: Cell<Option<HostDisplay>>,
+    /// The page has not taken its place in `last_bounds` yet, or its monitor changed since
+    /// (`OffscreenView::place`).
+    place_waits: Cell<bool>,
     /// What a windowless page shares with the element that draws it: size, frames, cursor, IME
     /// boxes and drags (offscreen/render_handler.rs). Unused by a windowed page.
     view: Arc<OffscreenView>,
@@ -233,7 +241,7 @@ impl CefBrowser {
             },
             |(bounds, scale_factor)| {
                 let scale = if cfg!(target_os = "macos") {
-                    1.0
+                    crate::app::app_zoom::app_zoom()
                 } else {
                     scale_factor.max(1.0)
                 };
@@ -249,10 +257,11 @@ impl CefBrowser {
         // its size (app/element/page_frame.rs).
         let (view_width, view_height, view_scale) =
             initial_frame.map_or((1, 1, 1.0), |(bounds, scale_factor)| {
+                let (page, scale) = crate::app::app_zoom::page_place(bounds, scale_factor);
                 (
-                    (bounds.size.width.as_f32().round() as i32).max(1),
-                    (bounds.size.height.as_f32().round() as i32).max(1),
-                    scale_factor.max(0.5),
+                    (page.size.width.round() as i32).max(1),
+                    (page.size.height.round() as i32).max(1),
+                    scale.max(0.5),
                 )
             });
         let view = OffscreenView::new(view_width, view_height, view_scale, windowless);
@@ -577,6 +586,8 @@ impl CefBrowser {
             docked_dev_tools,
             windowless,
             screen_origin: Cell::new((0, 0)),
+            host_display: Cell::new(None),
+            place_waits: Cell::new(false),
             view,
             pinch_zoom: !pinch_zoom_disabled,
             find_sink,
@@ -636,7 +647,7 @@ impl CefBrowser {
         self.docked_dev_tools.note_page_frame(bounds, scale_factor);
         {
             let mut last_bounds = self.last_bounds.borrow_mut();
-            if last_bounds.as_ref() == Some(&raw_bounds) {
+            if last_bounds.as_ref() == Some(&raw_bounds) && !self.place_waits.get() {
                 return;
             }
             *last_bounds = Some(raw_bounds);
@@ -646,23 +657,23 @@ impl CefBrowser {
             // page lays out at that size and paints at that scale. `screen_origin` places what CEF
             // shows outside the page (its own menus, the input method's window).
             let screen = self.screen_origin.get();
-            let (resized, rescaled) = self.view.set_geometry(
-                (width.round() as i32).max(1),
-                (height.round() as i32).max(1),
-                scale_factor,
-                (screen.0 + x.round() as i32, screen.1 + y.round() as i32),
+            let (page, page_scale) = crate::app::app_zoom::page_place(bounds, scale_factor);
+            let taken = self.view.place(
+                &self.browser.borrow(),
+                PagePlace {
+                    size: (
+                        page.size.width.round() as i32,
+                        page.size.height.round() as i32,
+                    ),
+                    scale: page_scale,
+                    screen: (
+                        screen.0 + page.origin.x.round() as i32,
+                        screen.1 + page.origin.y.round() as i32,
+                    ),
+                    display: self.host_display.get(),
+                },
             );
-            let browser = self.browser.borrow();
-            let Some(host) = browser.host() else {
-                return;
-            };
-            if rescaled {
-                host.notify_screen_info_changed();
-            }
-            if resized || rescaled {
-                host.was_resized();
-                self.view.frame_rate().note_load_activity(&browser);
-            }
+            self.place_waits.set(!taken);
             return;
         }
 
@@ -725,22 +736,19 @@ impl CefBrowser {
             .map(|host| platform::native_view_ptr(host.window_handle()))
     }
 
-    /// Where the window's content starts on screen, in logical pixels (`set_bounds`; windowless).
-    /// The window and its monitor, for the page's `window.screen` (windowless pages only).
+    /// The window and its monitor, for the page's `window.screen` (windowless pages only). The
+    /// page hears of it with its size, in the `set_bounds` that follows.
     pub fn set_host_display(&self, display: HostDisplay) {
-        if !self.windowless || !self.view.set_display(display) {
-            return;
-        }
-        if let Some(host) = self.browser.borrow().host() {
-            host.notify_screen_info_changed();
+        if self.windowless && self.host_display.replace(Some(display)) != Some(display) {
+            self.place_waits.set(true);
         }
     }
 
+    /// Where the window's content starts on screen, in logical pixels (`set_bounds`; windowless).
     pub fn set_screen_origin(&self, origin: gpui::Point<Pixels>) {
-        let origin = (
-            origin.x.as_f32().round() as i32,
-            origin.y.as_f32().round() as i32,
-        );
+        let dips =
+            |length: Pixels| crate::app::app_zoom::system_points(length.as_f32()).round() as i32;
+        let origin = (dips(origin.x), dips(origin.y));
         if self.screen_origin.replace(origin) != origin {
             *self.last_bounds.borrow_mut() = None;
         }
@@ -1179,6 +1187,11 @@ impl CefBrowser {
         }
     }
 
+    /// Whether it shows Chromium's error page instead of the page.
+    pub fn page_load_failed(&self) -> bool {
+        page_load_failed(self.identifier())
+    }
+
     pub fn execute_java_script_in_main_frame(&self, script: &str) -> bool {
         let browser = self.browser.borrow();
         let Some(frame) = browser.main_frame() else {
@@ -1412,6 +1425,7 @@ impl Drop for CefBrowser {
         self.app_initiated_close.set(true);
         self.docked_dev_tools.page_closing();
         forget_page_keep_awake_probe(self.identifier());
+        forget_page_load_failed(self.identifier());
         forget_claude_cloud_page_probe(self.identifier());
         forget_first_paint_hold(self.identifier());
         forget_page_bridge_wait(self.identifier());

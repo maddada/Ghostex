@@ -8,7 +8,9 @@
 //! packages/shared/gxserver-presentation-sidebar-projection.ts (deleted 2026-10-01)
 //! (`orderGxserverPresentationSidebarProjects`).
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 use ghostex_gx_protocol::PresentationProject;
 use serde_json::Value;
@@ -25,7 +27,7 @@ use ghostex_gx_protocol::{project_ghost_color, project_letter, ProjectIconTile};
 /// What the projection knows about one project beside its daemon row.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ProjectOverlay {
-    pub(crate) icon_data_url: Option<String>,
+    pub(crate) icon_data_url: Option<Arc<str>>,
     /// The letter or icon chosen for it, drawn in place of that picture.
     pub(crate) icon_tile: Option<ProjectIconTile>,
     pub(crate) ghost_color: Option<String>,
@@ -33,6 +35,26 @@ pub(crate) struct ProjectOverlay {
     pub(crate) bot_profile: Option<String>,
     pub(crate) order_index: Option<usize>,
     pub(crate) worktree: Option<WorktreeView>,
+}
+
+impl ProjectOverlay {
+    /// Whether the fields read by `ProjectContextInput` are identical (ignores `order_index` and
+    /// short-circuits identical `Arc<str>` icons via pointer equality).
+    pub(crate) fn same_context(&self, other: &Self) -> bool {
+        same_opt_arc_str(&self.icon_data_url, &other.icon_data_url)
+            && self.icon_tile == other.icon_tile
+            && self.ghost_color == other.ghost_color
+            && self.bot_profile == other.bot_profile
+            && self.worktree == other.worktree
+    }
+}
+
+fn same_opt_arc_str(left: &Option<Arc<str>>, right: &Option<Arc<str>>) -> bool {
+    match (left, right) {
+        (None, None) => true,
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
+        _ => false,
+    }
 }
 
 /// Every project fact the list needs, rebuilt when a project, a domain row, or the manual order
@@ -47,6 +69,9 @@ pub(crate) struct ProjectMeta {
     pub(crate) bot_order: Vec<String>,
     /// GBots' projects (`gbotsBot`), which only Main Hub's GBots section draws (gbots.rs).
     pub(crate) gbot_order: Vec<String>,
+    /// Precomputed count of visible worktrees in `project_order` per raw `parent_project_id`,
+    /// avoiding an O(N^2) scan in `project_context` across hundreds of projects.
+    pub(crate) worktree_counts: HashMap<String, usize>,
     /// How many projects the Projects settings page would list; the empty state reads it.
     pub(crate) project_settings_count: usize,
 }
@@ -54,6 +79,19 @@ pub(crate) struct ProjectMeta {
 impl ProjectMeta {
     pub(crate) fn overlay(&self, project_id: &str) -> Option<&ProjectOverlay> {
         self.overlays.get(project_id)
+    }
+
+    pub(crate) fn worktree_count(&self, owner_id: &str) -> usize {
+        self.worktree_counts.get(owner_id).copied().unwrap_or(0)
+    }
+
+    /// Whether two `ProjectMeta`s give the same context overlay for `project_id`.
+    pub(crate) fn same_project_overlay(&self, other: &Self, project_id: &str) -> bool {
+        match (self.overlay(project_id), other.overlay(project_id)) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.same_context(b),
+            _ => false,
+        }
     }
 
     /// Every project that gets a project group, projects first, then bots, then GBots. Every kind
@@ -95,13 +133,13 @@ fn normalize_project_path(value: Option<&str>) -> Option<String> {
 }
 
 /// `normalizeGpuiPathForProjectComparison`.
-fn path_for_comparison(value: &str) -> String {
+fn path_for_comparison(value: &str) -> Cow<'_, str> {
     let trimmed = js_trim(value);
     let stripped = trimmed.trim_end_matches('/');
     if stripped.is_empty() {
-        trimmed.to_string()
+        Cow::Borrowed(trimmed)
     } else {
-        stripped.to_string()
+        Cow::Borrowed(stripped)
     }
 }
 
@@ -113,6 +151,7 @@ pub fn project_sidebar_icon_data_url(
 ) -> Option<String> {
     chosen_icon_of(machine, project_id)
         .and_then(|chosen| chosen.data_url)
+        .map(|url| url.as_ref().to_string())
         .or_else(|| {
             machine
                 .loaded()?
@@ -132,16 +171,17 @@ pub fn project_sidebar_icon_tile(
 }
 
 /// What the user chose for a project in Edit Project.
+#[derive(Clone)]
 struct ChosenIcon {
-    data_url: Option<String>,
+    data_url: Option<Arc<str>>,
     tile: Option<ProjectIconTile>,
 }
 
 impl ChosenIcon {
     /// `None` while the project is on Automatic.
-    fn of(project: &Value) -> Option<Self> {
+    fn of(machine: &MachinePresentation, project_id: &str, project: &Value) -> Option<Self> {
         let chosen = Self {
-            data_url: project_icon_data_url(project),
+            data_url: machine.domain_project_icon_url(project_id),
             tile: project.get("identityIcon").and_then(ProjectIconTile::read),
         };
         (chosen.data_url.is_some() || chosen.tile.is_some()).then_some(chosen)
@@ -150,8 +190,12 @@ impl ChosenIcon {
     /// The icon chosen for `parent`, as its worktrees' rows draw it.
     ///
     /// CDXC:Icons 2026-12-25 WHY: a worktree has no Edit Project of its own and shares only the logo gxserver finds in the main checkout, so without this it kept that logo after the user chose an icon for its project. The project's choice wins over whatever the worktree's own record holds. The phone does the same in apps/mobile/app/src/contract/mobileSummary/parseSummary.ts.
-    fn for_worktree_of(parent: &Value) -> Option<Self> {
-        let mut chosen = Self::of(parent)?;
+    fn for_worktree_of(
+        machine: &MachinePresentation,
+        parent_id: &str,
+        parent: &Value,
+    ) -> Option<Self> {
+        let mut chosen = Self::of(machine, parent_id, parent)?;
         if let Some(tile) = chosen.tile.as_mut().filter(|tile| tile.icon.is_none()) {
             tile.letter = parent
                 .get("name")
@@ -166,15 +210,17 @@ impl ChosenIcon {
 fn chosen_icon_of(machine: &MachinePresentation, project_id: &str) -> Option<ChosenIcon> {
     let project = machine.domain_project(project_id)?;
     string_field(project.get("worktree"), "parentProjectId")
-        .and_then(|parent_id| machine.domain_project(&parent_id))
-        .and_then(ChosenIcon::for_worktree_of)
-        .or_else(|| ChosenIcon::of(project))
+        .and_then(|parent_id| {
+            let parent = machine.domain_project(&parent_id)?;
+            ChosenIcon::for_worktree_of(machine, &parent_id, parent)
+        })
+        .or_else(|| ChosenIcon::of(machine, project_id, project))
 }
 
 /// `gpuiPresentationProjectIconDataUrl`: the user's attached image, else the stored data URL. A
 /// typed image icon whose data URL does not validate is no icon at all, and the legacy field is
 /// read instead (`normalizeWorkspaceProjectIcon` returns nothing for it).
-fn project_icon_data_url(project: &Value) -> Option<String> {
+pub(crate) fn extract_project_icon_data_url(project: &Value) -> Option<&str> {
     let identity_icon = project.get("identityIcon")?;
     let icon = identity_icon.get("icon");
     if icon
@@ -187,14 +233,13 @@ fn project_icon_data_url(project: &Value) -> Option<String> {
             .and_then(Value::as_str)
             .filter(|value| is_project_icon_data_url(value))
         {
-            return Some(data_url.to_string());
+            return Some(data_url);
         }
     }
     identity_icon
         .get("iconDataUrl")
         .and_then(Value::as_str)
         .filter(|value| is_project_icon_data_url(value))
-        .map(str::to_string)
 }
 
 /// `normalizeWorkspaceProjectIconDataUrl`: `^data:image\/(?:png|svg\+xml);base64,`.
@@ -224,15 +269,17 @@ struct ParentCandidate<'a> {
 /// its parent path, when one is registered.
 fn resolve_worktree_parent(
     worktree: Option<WorktreeView>,
-    candidates_by_path: &HashMap<String, Vec<ParentCandidate<'_>>>,
+    candidates_by_path: &HashMap<Cow<'_, str>, Vec<ParentCandidate<'_>>>,
 ) -> Option<WorktreeView> {
     let worktree = worktree?;
     let parent_path = path_for_comparison(&worktree.parent_project_path);
-    let canonical = candidates_by_path.get(&parent_path).and_then(|bucket| {
-        bucket
-            .iter()
-            .find(|candidate| candidate.project_id != worktree.parent_project_id)
-    });
+    let canonical = candidates_by_path
+        .get(parent_path.as_ref())
+        .and_then(|bucket| {
+            bucket
+                .iter()
+                .find(|candidate| candidate.project_id != worktree.parent_project_id)
+        });
     let Some(canonical) = canonical else {
         return Some(worktree);
     };
@@ -254,31 +301,12 @@ fn resolve_worktree_parent(
     })
 }
 
-/// Builds every project fact of one machine.
-///
-/// `parked_project_ids` are the projects the daemon keeps as Recent Projects. They are normally
-/// out of the presentation already, but the list is the authoritative one, so a project that is
-/// still in a snapshot while it is being parked is hidden here too.
-pub(crate) fn build_project_meta(
-    machine: &MachinePresentation,
-    project_order: &[String],
-    parked_project_ids: &BTreeSet<String>,
-) -> ProjectMeta {
-    let mut meta = ProjectMeta {
-        hidden_project_ids: parked_project_ids.clone(),
-        ..ProjectMeta::default()
-    };
-    let Some(loaded) = machine.loaded() else {
-        return meta;
-    };
-    let order_index: BTreeMap<&str, usize> = project_order
-        .iter()
-        .enumerate()
-        .map(|(index, project_id)| (project_id.as_str(), index))
-        .collect();
-    let domain_projects: Vec<(&String, &Value)> = machine.domain_projects.iter().collect();
-    let mut candidates_by_path: HashMap<String, Vec<ParentCandidate<'_>>> =
-        HashMap::with_capacity(loaded.projects().len() + domain_projects.len());
+fn build_parent_candidates<'a>(
+    loaded: &'a crate::presentation_store::LoadedPresentation,
+    machine: &'a MachinePresentation,
+) -> HashMap<Cow<'a, str>, Vec<ParentCandidate<'a>>> {
+    let mut candidates_by_path: HashMap<Cow<'a, str>, Vec<ParentCandidate<'a>>> =
+        HashMap::with_capacity(loaded.projects().len() + machine.domain_projects.len());
     for project in loaded.projects() {
         if string_field(project.worktree.as_ref(), "parentProjectId").is_some() {
             continue;
@@ -295,7 +323,7 @@ pub(crate) fn build_project_meta(
                 path: Some(path),
             });
     }
-    for (project_id, project) in &domain_projects {
+    for (project_id, project) in &machine.domain_projects {
         if string_field(project.get("worktree"), "parentProjectId").is_some() {
             continue;
         }
@@ -315,20 +343,108 @@ pub(crate) fn build_project_meta(
                 path: Some(path),
             });
     }
+    candidates_by_path
+}
 
-    for (project_id, project) in &domain_projects {
-        let worktree = resolve_worktree_parent(
-            normalize_worktree(project.get("worktree")),
-            &candidates_by_path,
-        );
+/// Computes the overlay for a single project without building overlays or ordering for all other
+/// projects on the machine (`active_project_context.rs`).
+pub(crate) fn project_overlay_for(
+    machine: &MachinePresentation,
+    project_id: &str,
+) -> Option<ProjectOverlay> {
+    let loaded = machine.loaded()?;
+    let domain = machine.domain_project(project_id);
+    let presented = loaded.project(project_id);
+    let domain_wt = domain.and_then(|project| normalize_worktree(project.get("worktree")));
+    let loaded_wt = presented.and_then(|project| normalize_worktree(project.worktree.as_ref()));
+    let raw_wt = loaded_wt.or(domain_wt);
+    let worktree = if raw_wt.is_some() {
+        let candidates = build_parent_candidates(loaded, machine);
+        resolve_worktree_parent(raw_wt, &candidates)
+    } else {
+        None
+    };
+    let mut overlay = ProjectOverlay {
+        icon_data_url: domain.and_then(|_| machine.domain_project_icon_url(project_id)),
+        icon_tile: domain
+            .and_then(|project| project.get("identityIcon"))
+            .and_then(ProjectIconTile::read),
+        ghost_color: domain
+            .and_then(|project| project.get("identityIcon"))
+            .and_then(project_ghost_color),
+        bot_profile: presented.and_then(|project| project.bot_profile.clone()),
+        order_index: None,
+        worktree,
+    };
+    if let Some(worktree) = overlay.worktree.as_ref() {
+        if let Some(chosen) = machine
+            .domain_project(&worktree.parent_project_id)
+            .and_then(|parent| {
+                ChosenIcon::for_worktree_of(machine, &worktree.parent_project_id, parent)
+            })
+        {
+            overlay.icon_data_url = chosen.data_url;
+            overlay.icon_tile = chosen.tile;
+        }
+    }
+    let has_any = overlay.icon_data_url.is_some()
+        || overlay.icon_tile.is_some()
+        || overlay.ghost_color.is_some()
+        || overlay.bot_profile.is_some()
+        || overlay.worktree.is_some();
+    has_any.then_some(overlay)
+}
+
+/// Builds every project fact of one machine.
+///
+/// `parked_project_ids` are the projects the daemon keeps as Recent Projects. They are normally
+/// out of the presentation already, but the list is the authoritative one, so a project that is
+/// still in a snapshot while it is being parked is hidden here too.
+pub(crate) fn build_project_meta(
+    machine: &MachinePresentation,
+    project_order: &[String],
+    parked_project_ids: &BTreeSet<String>,
+) -> ProjectMeta {
+    let mut meta = ProjectMeta {
+        hidden_project_ids: parked_project_ids.clone(),
+        ..ProjectMeta::default()
+    };
+    let Some(loaded) = machine.loaded() else {
+        return meta;
+    };
+    let order_index: HashMap<&str, usize> = project_order
+        .iter()
+        .enumerate()
+        .map(|(index, project_id)| (project_id.as_str(), index))
+        .collect();
+    let has_any_worktree = loaded.projects().iter().any(|p| p.worktree.is_some())
+        || machine
+            .domain_projects
+            .values()
+            .any(|p| p.get("worktree").is_some_and(|w| !w.is_null()));
+    let candidates_by_path = if has_any_worktree {
+        build_parent_candidates(loaded, machine)
+    } else {
+        HashMap::new()
+    };
+
+    for (project_id, project) in &machine.domain_projects {
+        let worktree = if has_any_worktree {
+            resolve_worktree_parent(
+                normalize_worktree(project.get("worktree")),
+                &candidates_by_path,
+            )
+        } else {
+            None
+        };
         if boolean_field(Some(project), "isRecentProject") == Some(true) {
-            meta.hidden_project_ids.insert((*project_id).clone());
+            meta.hidden_project_ids.insert(project_id.clone());
         }
         merge_overlay(
             &mut meta.overlays,
             project_id,
             ProjectOverlayPatch {
-                icon_data_url: project_icon_data_url(project),
+                icon_data_url: machine.domain_project_icon_url(project_id),
                 icon_tile: project.get("identityIcon").and_then(ProjectIconTile::read),
                 ghost_color: project.get("identityIcon").and_then(project_ghost_color),
                 order_index: order_index.get(project_id.as_str()).copied(),
@@ -344,10 +460,14 @@ pub(crate) fn build_project_meta(
             meta.hidden_project_ids.insert(project.project_id.clone());
         }
         let index = order_index.get(project.project_id.as_str()).copied();
-        let worktree = resolve_worktree_parent(
-            normalize_worktree(project.worktree.as_ref()),
-            &candidates_by_path,
-        );
+        let worktree = if has_any_worktree {
+            resolve_worktree_parent(
+                normalize_worktree(project.worktree.as_ref()),
+                &candidates_by_path,
+            )
+        } else {
+            None
+        };
         // CDXC:Bots 2026-09-26 WHY:
         // A bot is an ordinary gxserver project flagged in `launchSettings` (`isBot`, `botProfile`), so no schema migration and no `systemKind` value is needed.
         // The presentation row carries the profile (`botProfile`), which every client holds from its first frame.
@@ -366,15 +486,30 @@ pub(crate) fn build_project_meta(
         }
     }
 
-    for overlay in meta.overlays.values_mut() {
-        let chosen = overlay
-            .worktree
-            .as_ref()
-            .and_then(|worktree| machine.domain_project(&worktree.parent_project_id))
-            .and_then(ChosenIcon::for_worktree_of);
-        if let Some(chosen) = chosen {
-            overlay.icon_data_url = chosen.data_url;
-            overlay.icon_tile = chosen.tile;
+    if has_any_worktree {
+        // Cache parent chosen icons per parent_project_id so hundreds of worktrees share the
+        // parent's `Arc<str>` icon without re-reading JSON or copying base64 strings.
+        let mut parent_chosen: HashMap<&str, Option<ChosenIcon>> = HashMap::new();
+        for overlay in meta.overlays.values_mut() {
+            let Some(parent_id) = overlay
+                .worktree
+                .as_ref()
+                .map(|worktree| worktree.parent_project_id.as_str())
+            else {
+                continue;
+            };
+            let chosen = parent_chosen
+                .entry(parent_id)
+                .or_insert_with(|| {
+                    machine
+                        .domain_project(parent_id)
+                        .and_then(|parent| ChosenIcon::for_worktree_of(machine, parent_id, parent))
+                })
+                .clone();
+            if let Some(chosen) = chosen {
+                overlay.icon_data_url = chosen.data_url;
+                overlay.icon_tile = chosen.tile;
+            }
         }
     }
 
@@ -397,6 +532,17 @@ pub(crate) fn build_project_meta(
     meta.gbot_order = super::gbots::order_gbot_projects(gbots);
     let project_order = order_sidebar_projects(projects.into_iter(), &meta);
     let bot_order = order_sidebar_projects(bots.into_iter(), &meta);
+    let mut worktree_counts: HashMap<String, usize> = HashMap::new();
+    for project_id in &project_order {
+        if let Some(parent_id) = meta
+            .overlay(project_id)
+            .and_then(|overlay| overlay.worktree.as_ref())
+            .map(|worktree| worktree.parent_project_id.as_str())
+        {
+            *worktree_counts.entry(parent_id.to_string()).or_insert(0) += 1;
+        }
+    }
+    meta.worktree_counts = worktree_counts;
     meta.project_order = project_order;
     meta.bot_order = bot_order;
     meta.project_settings_count = project_settings_count(machine);
@@ -436,7 +582,7 @@ fn merge_overlay(
 
 #[derive(Default)]
 struct ProjectOverlayPatch {
-    icon_data_url: Option<String>,
+    icon_data_url: Option<Arc<str>>,
     icon_tile: Option<ProjectIconTile>,
     ghost_color: Option<String>,
     bot_profile: Option<String>,

@@ -301,6 +301,7 @@ pub(crate) async fn handle_event_socket(
 }
 
 /// `only` keeps the socket to one chat: a Ghostex Collab guest's stream.
+#[crate::one_copy]
 pub(crate) async fn handle_event_socket_scoped(
     socket: WebSocket,
     state: Arc<AppState>,
@@ -713,10 +714,12 @@ pub(crate) async fn handle_event_client_message(
                 let state = state.clone();
                 tokio::spawn(async move { crate::freefall::on_renderer_connected(&state).await });
             }
-            crate::server::blocking_section(|| {
+            let snap_state = state.clone();
+            let snap_tx = outbound_tx.clone();
+            crate::server::blocking_section(move || {
                 send_presentation_snapshot_for_subscription(
-                    state,
-                    outbound_tx,
+                    &snap_state,
+                    &snap_tx,
                     &parsed,
                     socket_icon_refs,
                 )

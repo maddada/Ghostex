@@ -129,6 +129,77 @@ impl MenuHost {
         })
     }
 
+    /// The remote launcher that [`Self::for_group`] substitutes for `group_id`, or `None` when
+    /// `group_id` is local (or its remote computer has not published a launcher HUD yet).
+    pub fn remote_launcher_for_group(&self, group_id: &str) -> Option<&MachineLauncher> {
+        let project = ProjectKey::parse_sidebar_group_id(group_id)?;
+        let machine_id = project.machine.remote_id()?;
+        self.remote_launchers.get(machine_id)
+    }
+
+    /// Whether every field that affects shared project menus and header actions matches `other`.
+    /// Excludes `remote_launchers` (checked per-group via [`Self::remote_launcher_for_group`]) and
+    /// fields read only by the sidebar's More / section menus (`keep_awake_*`,
+    /// `machine_connected`, `app_lifecycle`, `menu_panels`, `gx_air_offered`).
+    ///
+    /// Exhaustive destructuring ensures any new field added to [`MenuHost`] must be classified.
+    pub fn eq_group_shared(&self, other: &Self) -> bool {
+        let Self {
+            agents,
+            default_agent_id,
+            remote_launchers: _,
+            agent_choices,
+            global_commands,
+            project_commands,
+            keep_awake_supported: _,
+            keep_awake_minutes: _,
+            machine_connected: _,
+            open_targets,
+            app_lifecycle: _,
+            menu_panels: _,
+            agentbox_locations,
+            gx_air_offered: _,
+            browser_view_tab_hidden,
+        } = self;
+        *agents == other.agents
+            && *default_agent_id == other.default_agent_id
+            && *agent_choices == other.agent_choices
+            && *global_commands == other.global_commands
+            && *project_commands == other.project_commands
+            && *open_targets == other.open_targets
+            && *agentbox_locations == other.agentbox_locations
+            && *browser_view_tab_hidden == other.browser_view_tab_hidden
+    }
+
+    /// Whether every field read by the sidebar's More menu matches `other`.
+    ///
+    /// Exhaustive destructuring ensures any new field added to [`MenuHost`] must be classified.
+    pub fn eq_more_menu(&self, other: &Self) -> bool {
+        let Self {
+            agents: _,
+            default_agent_id: _,
+            remote_launchers: _,
+            agent_choices: _,
+            global_commands: _,
+            project_commands: _,
+            keep_awake_supported,
+            keep_awake_minutes,
+            machine_connected,
+            open_targets: _,
+            app_lifecycle,
+            menu_panels,
+            agentbox_locations: _,
+            gx_air_offered,
+            browser_view_tab_hidden: _,
+        } = self;
+        *keep_awake_supported == other.keep_awake_supported
+            && *keep_awake_minutes == other.keep_awake_minutes
+            && *machine_connected == other.machine_connected
+            && *app_lifecycle == other.app_lifecycle
+            && *menu_panels == other.menu_panels
+            && *gx_air_offered == other.gx_air_offered
+    }
+
     /// The agent a launch at `place` starts: its remembered agent while that agent is still offered,
     /// else the one picked last anywhere, else [`Self::fallback_agent`].
     pub fn primary_agent_at(&self, place: &super::AgentChoicePlace) -> Option<&LauncherAgent> {

@@ -67,6 +67,7 @@ export const SPARKLE_FEED_URL = 'https://raw.githubusercontent.com/maddada/Ghost
  * cannot silently escape the fingerprint.
  */
 export const IGNORED_FOR_RELEASE = Object.freeze([
+  { path: '.agents', why: 'Links to the ai/ rule files for Antigravity; agent instructions only.' },
   { path: '.beads', why: 'Project board database; never compiled into an artifact.' },
   { path: '.cargo', why: 'Local dev profile settings; release builds use their own profiles.' },
   { path: '.claude', why: 'Agent skills for repo maintainers (the release procedure); dev tooling only.' },
@@ -84,6 +85,10 @@ export const IGNORED_FOR_RELEASE = Object.freeze([
   { path: 'CHANGELOG.md', why: 'Release notes source; metadata only (§4.11 rule 8).' },
   { path: 'CLAUDE.md', why: 'Agent instructions; metadata only.' },
   { path: 'CONTRIBUTING.md', why: 'Contributor guide; metadata only.' },
+  {
+    path: 'bunfig.toml',
+    why: 'Only sets how old a version must be for bun add and update; frozen release installs ignore it.',
+  },
   { path: 'deny.toml', why: 'cargo-deny policy for the Dependency checks workflow; changes no artifact.' },
   { path: 'docs', why: 'Design and implementation documentation; never compiled into a release artifact.' },
   { path: 'LICENSE', why: 'Metadata only.' },
@@ -93,6 +98,10 @@ export const IGNORED_FOR_RELEASE = Object.freeze([
   { path: 'claude-code-codex-keybindings.json', why: 'Developer keybindings; not packaged.' },
   { path: 'favicon.png', why: 'Web asset for local tooling; not packaged by any release job.' },
   { path: 'apps/history-cli', why: 'Local history CLI; not packaged by any release job.' },
+  {
+    path: 'apps/mac-installer',
+    why: 'Small Mac installer; its own workflow builds it from a release that is already out.',
+  },
   {
     path: '.dependencies/ghostty-patches',
     why: 'Source-sync overlay only; release jobs compile the already-patched tracked ghostty tree.',
@@ -150,6 +159,13 @@ const DESKTOP_APP_PATHSPECS = Object.freeze([
   { pathspec: ':(exclude)packages/settings-catalog/target' },
   { pathspec: 'server/**' },
   { pathspec: ':(exclude)server/target' },
+  /* The tray / menu bar helper beside gxserver (apps/tray-helper), shipped on macOS, Windows and Linux. */
+  { pathspec: 'apps/tray-helper/**' },
+  { pathspec: ':(exclude)apps/tray-helper/target' },
+  /* The parts that download on first use: the list and how the apps fetch one, and what each is built from. */
+  { pathspec: 'packages/first-use/**' },
+  { pathspec: ':(exclude)packages/first-use/target' },
+  { pathspec: 'tooling/first-use-parts/**' },
   { pathspec: 'packages/shared/**' },
   { pathspec: 'packages/core-ui/**' },
   { pathspec: 'packages/components/**' },
@@ -191,6 +207,32 @@ const DESKTOP_APP_PATHSPECS = Object.freeze([
   { pathspec: 'tsconfig.json' },
 ]);
 
+/*
+ * What the first-use parts are built from (`BUILD` in tooling/first-use-parts/parts.mjs): a package
+ * seals each part's version, which comes from these files.
+ */
+const FIRST_USE_PART_PATHSPECS = Object.freeze([
+  { pathspec: 'apps/screen-helper/**' },
+  { pathspec: ':(exclude)apps/screen-helper/target' },
+  { pathspec: 'tooling/build-screen-helper.sh' },
+  { pathspec: 'tooling/build-screen-helper.ps1' },
+  { pathspec: 'packages/video-convert/**' },
+  { pathspec: ':(exclude)packages/video-convert/target' },
+  { pathspec: 'tooling/code-grammars-common/**' },
+  { pathspec: ':(exclude)tooling/code-grammars-common/target' },
+  { pathspec: 'tooling/code-grammars/src/check.rs' },
+  { pathspec: 'tooling/diagrams-maths/**' },
+  { pathspec: ':(exclude)tooling/diagrams-maths/target' },
+]);
+
+/* The Ctrl+G editor's part, on macOS and Windows. Its page also takes files DESKTOP_APP_PATHSPECS lists. */
+const PROMPT_EDITOR_PATHSPECS = Object.freeze([
+  { pathspec: 'apps/editor/**' },
+  { pathspec: ':(exclude)apps/editor/desktop/target' },
+  { pathspec: 'packages/editor-client/src/**' },
+  { pathspec: 'packages/client-storage/**' },
+]);
+
 /* Inputs shared by both gxserver Linux architectures. */
 const GXSERVER_PATHSPECS = Object.freeze([
   { pathspec: 'server/**' },
@@ -200,6 +242,8 @@ const GXSERVER_PATHSPECS = Object.freeze([
   { pathspec: ':(exclude)packages/find/target' },
   { pathspec: 'packages/settings-catalog/**' },
   { pathspec: ':(exclude)packages/settings-catalog/target' },
+  { pathspec: 'packages/first-use/**' },
+  { pathspec: ':(exclude)packages/first-use/target' },
   /* The chat core's Files and links rules, which `readSessionFilesLinks` runs. */
   { pathspec: 'packages/gx-chat-core/**' },
   { pathspec: ':(exclude)packages/gx-chat-core/target' },
@@ -208,6 +252,9 @@ const GXSERVER_PATHSPECS = Object.freeze([
   { pathspec: 'packages/gx-protocol/**' },
   { pathspec: ':(exclude)packages/gx-protocol/target' },
   { pathspec: '.dependencies/zmx' },
+  /* server/package-remote-linux.mjs builds and bundles bin/ghostex-tray beside gxserver. */
+  { pathspec: 'apps/tray-helper/**' },
+  { pathspec: ':(exclude)apps/tray-helper/target' },
   /* server/package-remote-linux.mjs stages the bundled skills catalog into the package. */
   { pathspec: 'skills/**' },
   { pathspec: 'tooling/build-remote-gxserver-linux-release.sh' },
@@ -238,7 +285,7 @@ function windowsOptionalArtifacts(version, arch) {
 
 function gxserverProduct(arch) {
   return {
-    artifacts: () => [`gxserver-linux-${arch}.tar.gz`],
+    artifacts: () => [`gxserver-linux-${arch}.tar.gz`, `gxserver-linux-${arch}.tar.xz`],
     composedFrom: [],
     id: `gxserver-linux-${arch}`,
     kind: 'product',
@@ -310,10 +357,7 @@ function linuxDesktopProduct(format, arch = 'x64') {
       { pathspec: 'media/sounds/**' },
       { pathspec: 'tooling/release-gpui/build-watchdog.mjs' },
       { pathspec: 'tooling/release-gpui/linux-stage.sh' },
-      /* The remote screen helper beside gxserver (apps/screen-helper). */
-      { pathspec: 'apps/screen-helper/**' },
-      { pathspec: ':(exclude)apps/screen-helper/target' },
-      { pathspec: 'tooling/build-screen-helper.sh' },
+      ...FIRST_USE_PART_PATHSPECS,
       { pathspec: `tooling/release-gpui/linux-${format}.sh` },
       ...(format === 'appimage'
         ? [
@@ -353,10 +397,8 @@ function windowsProduct(arch) {
       ...DESKTOP_APP_PATHSPECS,
       { pathspec: 'media/sounds/**' },
       { pathspec: 'tooling/release-gpui/windows.ps1' },
-      /* The remote screen helper beside gxserver (apps/screen-helper). */
-      { pathspec: 'apps/screen-helper/**' },
-      { pathspec: ':(exclude)apps/screen-helper/target' },
-      { pathspec: 'tooling/build-screen-helper.ps1' },
+      ...FIRST_USE_PART_PATHSPECS,
+      ...PROMPT_EDITOR_PATHSPECS,
       { pathspec: 'tooling/release-gpui/windows-build-watchdog.ps1' },
       { pathspec: 'tooling/release-gpui/vpk-signpath-hook.ps1' },
       { pathspec: 'tooling/release-gpui/certum-sign.ps1' },
@@ -420,13 +462,14 @@ const COMPOSED_NODES = {
   cef: {
     /*
      * §4.3: the component identity is CEF_VERSION, which is a pure function of
-     * the pinned cef-rs checkout. Fingerprinting the gitlink keeps planning
+     * the pinned cef-rs checkout, plus the suffix in cef-distribution.json, which
+     * also names the build it is packed from. Fingerprinting both keeps planning
      * offline and submodule-checkout free while tracking the identity exactly.
      */
     composedFrom: [],
     id: 'cef',
     kind: 'component',
-    pathspecs: [{ pathspec: '.dependencies/cef-rs' }],
+    pathspecs: [{ pathspec: '.dependencies/cef-rs' }, { pathspec: 'apps/desktop/cef-distribution.json' }],
     values: {},
     versionStamped: false,
   },
@@ -571,21 +614,11 @@ const PRODUCT_LIST = [
        */
       { pathspec: 'media/**' },
       { pathspec: 'skills/**' },
-      /*
-       * The Ctrl+G Monaco prompt editor ships as Contents/Resources/
-       * GhostexEditor.app, built from the Swift package plus the Monaco web
-       * payload. apps/editor/desktop/** is the Linux/Windows wry variant and is
-       * deliberately excluded: it cannot change the macOS artifact.
-       */
-      { pathspec: 'apps/editor/macos/**' },
-      { pathspec: 'apps/editor/web/**' },
-      { pathspec: 'apps/editor/scripts/**' },
+      ...PROMPT_EDITOR_PATHSPECS,
       { pathspec: 'tooling/release-gpui/build-watchdog.mjs' },
       { pathspec: 'tooling/release-gpui/macos.sh' },
-      /* The remote screen helper beside gxserver (apps/screen-helper). */
-      { pathspec: 'apps/screen-helper/**' },
-      { pathspec: ':(exclude)apps/screen-helper/target' },
-      { pathspec: 'tooling/build-screen-helper.sh' },
+      { pathspec: 'tooling/release-gpui/macos-dmg.sh' },
+      ...FIRST_USE_PART_PATHSPECS,
       { pathspec: 'tooling/release-gpui/macos-notary.sh' },
       { pathspec: 'tooling/release-gpui/macos-finalize.sh' },
       { pathspec: 'tooling/release-gpui/macos-prerequisite.sh' },

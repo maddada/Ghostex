@@ -50,6 +50,16 @@ pub struct Frame {
     pub next_wake_ms: Option<u64>,
 }
 
+impl Frame {
+    /// The frame as the JSON object the desktop's view applies.
+    ///
+    /// CDXC:SessionChat 2026-12-26 WHY:
+    /// Lives here rather than beside its caller in the desktop crate because serde's code is generic, so it is compiled in the crate that asks for it. Releases build the desktop crate for size and this crate for speed (`apps/desktop/release-size.toml`), and the whole chat document passes through here on every change.
+    pub fn to_json(&self) -> Value {
+        serde_json::to_value(self).unwrap_or(Value::Null)
+    }
+}
+
 /// A splice against the host's current item list: replace `delete_count` items at `start` with
 /// `items`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

@@ -893,25 +893,6 @@ impl Render for AutopilotTab {
         self.follow_picked_machine(cx);
         let mut blocks: Vec<PageBlock> = Vec::new();
         if !search.tab.is_searching
-            && let Some(picker) = machine_picker::render_machine_picker_described(
-                self,
-                &p,
-                &self.store.clone(),
-                |shown| match shown {
-                    Some(name) => format!(
-                        "Showing Autopilot on {name}. Its switch, sessions and supervisor are {name}'s own."
-                    ),
-                    None => {
-                        "Pick a connected computer to see and change its Autopilot.".to_string()
-                    }
-                },
-                window,
-                cx,
-            )
-        {
-            blocks.push(PageBlock::section("machinePicker", picker));
-        }
-        if !search.tab.is_searching
             && let Some(name) =
                 super::machine_picker::picked_machine_choice(&self.store.clone(), cx)
                     .map(|c| c.name)

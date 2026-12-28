@@ -10,7 +10,7 @@ only this file treats them as HWNDs.
 
 Written without Windows hardware (P2 best-effort bring-up): the pump-state
 machine mirrors apps/desktop/native/macos/GpuiCefAppKitHooks.m semantics 1:1 except
-that SetTimer/KillTimer replace the uncancellable dispatch_after generation
+that timer-queue timers replace the uncancellable dispatch_after generation
 counter. Runtime behavior needs device verification.
 */
 
@@ -20,32 +20,36 @@ use std::ffi::c_void;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     CombineRgn, CreateEllipticRgn, CreateRectRgn, CreateSolidBrush, DCX_CACHE, DeleteObject,
     FillRect, GetDCEx, HBRUSH, HRGN, RGN_AND, RGN_DIFF, RGN_OR, ReleaseDC, SetWindowRgn,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
+use windows_sys::Win32::System::Threading::{
+    CreateTimerQueueTimer, DeleteTimerQueueTimer, GetCurrentProcessId, GetCurrentThreadId,
+    WT_EXECUTEINTIMERTHREAD, WT_EXECUTEONLYONCE,
+};
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, GetFocus, SetFocus};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOT, GWL_EXSTYLE,
     GetAncestor, GetClientRect, GetForegroundWindow, GetParent, GetWindowLongPtrW,
-    GetWindowThreadProcessId, HC_ACTION, HWND_MESSAGE, HWND_TOP, IsChild, IsWindow, KillTimer,
-    LWA_ALPHA, MOUSEHOOKSTRUCT, PostMessageW, RegisterClassW, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes, SetParent, SetTimer,
-    SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow, USER_DEFAULT_SCREEN_DPI,
-    WH_KEYBOARD, WH_MOUSE, WM_APP, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEWHEEL,
-    WM_NCDESTROY, WM_RBUTTONDOWN, WM_SIZE, WM_TIMER, WM_XBUTTONDOWN, WNDCLASSW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    GetWindowThreadProcessId, HC_ACTION, HWND_MESSAGE, HWND_TOP, IsChild, IsWindow, LWA_ALPHA,
+    MOUSEHOOKSTRUCT, PostMessageW, RegisterClassW, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes, SetParent, SetWindowLongPtrW,
+    SetWindowPos, SetWindowsHookExW, ShowWindow, USER_DEFAULT_SCREEN_DPI, WH_KEYBOARD, WH_MOUSE,
+    WM_APP, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_NCDESTROY,
+    WM_RBUTTONDOWN, WM_SIZE, WM_XBUTTONDOWN, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP,
 };
 
 const PUMP_WINDOW_CLASS_NAME: &str = "GhostexGpuiCefMessagePump";
-const PUMP_TIMER_ID: usize = 1;
 /// Private pump-window message: LPARAM carries the CEF-requested delay in ms.
 const WM_GHOSTEX_SCHEDULE_PUMP_WORK: u32 = WM_APP + 0x47;
+/// Private pump-window message: pending pump work is due. WPARAM is the number of its timer.
+const WM_GHOSTEX_PUMP_WORK_DUE: u32 = WM_APP + 0x48;
 /// Matches GhostexGpuiCEFMessagePumpPlaceholderDelayMs in the macOS shim.
 const PUMP_PLACEHOLDER_DELAY_MS: i64 = i32::MAX as i64;
 /// Matches GhostexGpuiCEFMessagePumpImmediateTimerDelayMs in the macOS shim.
@@ -82,6 +86,9 @@ thread_local! {
     /// When the pump's pending one-shot timer is due (main thread).
     static PUMP_TIMER_DUE: std::cell::Cell<Option<std::time::Instant>> =
         const { std::cell::Cell::new(None) };
+    /// That timer and its number, which tells its message from an earlier timer's (main thread).
+    static PUMP_TIMER: std::cell::Cell<(HANDLE, usize)> =
+        const { std::cell::Cell::new((std::ptr::null_mut(), 0)) };
     /// When the current run of back-to-back immediate pump steps began (main thread).
     static PUMP_IMMEDIATE_BURST_START: std::cell::Cell<Option<std::time::Instant>> =
         const { std::cell::Cell::new(None) };
@@ -343,13 +350,8 @@ pub(super) fn invalidate_message_pump() {
     PUMP_INSTALLED.store(false, Ordering::SeqCst);
     PUMP_WORK_PENDING.store(false, Ordering::SeqCst);
     PUMP_DISPATCH_PENDING.store(false, Ordering::SeqCst);
-    let hwnd = pump_hwnd();
-    if !hwnd.is_null() {
-        unsafe {
-            KillTimer(hwnd, PUMP_TIMER_ID);
-        }
-        PUMP_TIMER_DUE.set(None);
-    }
+    stop_pump_timer();
+    PUMP_TIMER_DUE.set(None);
 }
 
 pub(super) fn schedule_message_pump_work(delay_ms: i64) {
@@ -508,6 +510,8 @@ pub(super) fn set_native_view_frame(
     ensure_child_composited_by_dwm(hwnd);
     let scale = unsafe { GetDpiForWindow(hwnd) } as f64 / USER_DEFAULT_SCREEN_DPI as f64;
     let scale = if scale > 0.0 { scale } else { 1.0 };
+    // GPUI's lengths are in points of the app's zoom.
+    let scale = scale * f64::from(crate::app::app_zoom::app_zoom());
     let physical_width = (width * scale).round().max(0.0) as i32;
     let physical_height = (height * scale).round().max(0.0) as i32;
     unsafe {
@@ -551,6 +555,7 @@ pub(super) fn set_native_view_corner_radii(
     // Physical pixels at the window's own DPI, as `set_native_view_frame` places it.
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / USER_DEFAULT_SCREEN_DPI as f32;
     let scale = if scale > 0.0 { scale } else { 1.0 };
+    let scale = scale * crate::app::app_zoom::app_zoom();
     let radii = radii.map(|radius| (radius.max(0.0) * scale).round() as i32);
     let shape = {
         let mut shapes = CORNER_SHAPES
@@ -1062,13 +1067,11 @@ unsafe extern "system" fn pump_window_proc(
                 PUMP_DISPATCH_PENDING.store(false, Ordering::SeqCst);
                 PUMP_PLACEHOLDER_DELAY_MS
             };
-            on_schedule_message_pump_work(hwnd, delay_ms);
+            on_schedule_message_pump_work(delay_ms);
             0
         }
-        WM_TIMER if wparam == PUMP_TIMER_ID => {
-            unsafe {
-                KillTimer(hwnd, PUMP_TIMER_ID);
-            }
+        WM_GHOSTEX_PUMP_WORK_DUE if wparam == PUMP_TIMER.get().1 => {
+            stop_pump_timer();
             PUMP_TIMER_DUE.set(None);
             if PUMP_INSTALLED.load(Ordering::SeqCst) && PUMP_WORK_PENDING.load(Ordering::SeqCst) {
                 PUMP_WORK_PENDING.store(false, Ordering::SeqCst);
@@ -1101,7 +1104,7 @@ fn pump_max_timer_delay_ms() -> i64 {
 
 /// CDXC:CefRuntime 2026-12-12 WHY:
 /// Immediate work (`delay_ms <= 0`) used to wait for an 8 ms `SetTimer`, which Windows rounds up to its timer tick (about 15.6 ms) and delivers only once paint and input are done. Windowless pages run their whole frame loop through this pump (each external BeginFrame and each frame Chromium hands back is a browser-process task on this thread), so pages stayed far below a 240Hz display. Immediate work now runs straight from the posted pump message, as GPUI's own foreground tasks do; after `PUMP_IMMEDIATE_BURST` of back-to-back steps one step takes the timer path so paint and input are not starved.
-fn on_schedule_message_pump_work(hwnd: HWND, delay_ms: i64) {
+fn on_schedule_message_pump_work(delay_ms: i64) {
     if !PUMP_INSTALLED.load(Ordering::SeqCst) {
         return;
     }
@@ -1110,13 +1113,9 @@ fn on_schedule_message_pump_work(hwnd: HWND, delay_ms: i64) {
         return;
     }
 
-    // Unlike dispatch_after on macOS, a pending SetTimer is cancellable, so
-    // the generation counter from the AppKit shim is unnecessary here.
     let pending = PUMP_TIMER_DUE.take();
     PUMP_WORK_PENDING.store(false, Ordering::SeqCst);
-    unsafe {
-        KillTimer(hwnd, PUMP_TIMER_ID);
-    }
+    stop_pump_timer();
 
     if delay_ms > 0 {
         PUMP_IMMEDIATE_BURST_START.set(None);
@@ -1143,8 +1142,56 @@ fn on_schedule_message_pump_work(hwnd: HWND, delay_ms: i64) {
     PUMP_TIMER_DUE.set(Some(due));
     let wait_ms = due.saturating_duration_since(now).as_millis() as u32;
     PUMP_WORK_PENDING.store(true, Ordering::SeqCst);
+    start_pump_timer(wait_ms);
+}
+
+/// Posts `WM_GHOSTEX_PUMP_WORK_DUE` to the pump window in `wait_ms`.
+///
+/// CDXC:CefRuntime 2026-12-28 WHY:
+/// This was a `SetTimer`. Windows hands out WM_TIMER only when nothing waits to be painted, and a page that waits for its first frame, or for one of its new size, keeps the window painting. Where one paint takes longer than a refresh (no graphics card, a busy computer) the timer never came, so Chromium never got to draw that frame: with two web pages in view after a start both stayed black and the app kept several cores busy until its window was minimized. A posted message comes before a paint. The pause after each burst stays, and paint and input run in it.
+fn start_pump_timer(wait_ms: u32) {
+    let number = PUMP_TIMER.get().1.wrapping_add(1);
+    let mut timer: HANDLE = std::ptr::null_mut();
+    // SAFETY: the callback only posts a message, and the number it carries is no pointer.
     unsafe {
-        SetTimer(hwnd, PUMP_TIMER_ID, wait_ms, None);
+        CreateTimerQueueTimer(
+            &mut timer,
+            std::ptr::null_mut(),
+            Some(pump_timer_fired),
+            number as *const c_void,
+            wait_ms,
+            0,
+            WT_EXECUTEINTIMERTHREAD | WT_EXECUTEONLYONCE,
+        );
+    }
+    PUMP_TIMER.set((timer, number));
+}
+
+/// Ends the pending timer. A message it has posted already is told apart by its number.
+fn stop_pump_timer() {
+    let (timer, number) = PUMP_TIMER.get();
+    PUMP_TIMER.set((std::ptr::null_mut(), number.wrapping_add(1)));
+    if !timer.is_null() {
+        // SAFETY: `timer` is from CreateTimerQueueTimer and is given back once.
+        unsafe {
+            DeleteTimerQueueTimer(std::ptr::null_mut(), timer, std::ptr::null_mut());
+        }
+    }
+}
+
+/// Runs on a timer thread.
+unsafe extern "system" fn pump_timer_fired(number: *mut c_void, _: bool) {
+    let hwnd = pump_hwnd();
+    if !hwnd.is_null() {
+        // SAFETY: PostMessageW may be called from any thread.
+        unsafe {
+            PostMessageW(
+                hwnd,
+                WM_GHOSTEX_PUMP_WORK_DUE,
+                number as WPARAM,
+                0 as LPARAM,
+            );
+        }
     }
 }
 

@@ -344,6 +344,7 @@ fn a_form_echo_that_names_no_row_is_left_alone() {
             state: "reconnecting".into(),
             error_message: None,
             wait_reason: None,
+            slow_start: None,
         }),
         text: ANSWERS.into(),
         ..PendingSend::default()

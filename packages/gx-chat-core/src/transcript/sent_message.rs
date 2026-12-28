@@ -1291,19 +1291,6 @@ fn complete(directory: &Names, hosts: &HostDirectory, facts: SentFacts, cards: &
 pub(crate) fn messages_mut(item: &mut TranscriptItem) -> Vec<&mut ProjectedMessage> {
     match item {
         TranscriptItem::Message { message } => vec![message],
-        TranscriptItem::Summary {
-            user,
-            final_message,
-            earlier_replies,
-            work,
-            outcome,
-            ..
-        } => std::iter::once(user)
-            .chain(final_message.iter_mut())
-            .chain(earlier_replies.iter_mut())
-            .chain(work.iter_mut())
-            .chain(outcome.iter_mut())
-            .collect(),
         TranscriptItem::CompletedWork {
             work,
             artifacts,
@@ -1542,22 +1529,9 @@ impl<'a> NameCheck<'a> {
 }
 
 /// [`messages_mut`] read-only.
-fn messages_of(item: &TranscriptItem) -> Vec<&ProjectedMessage> {
+pub(crate) fn messages_of(item: &TranscriptItem) -> Vec<&ProjectedMessage> {
     match item {
         TranscriptItem::Message { message } => vec![message],
-        TranscriptItem::Summary {
-            user,
-            final_message,
-            earlier_replies,
-            work,
-            outcome,
-            ..
-        } => std::iter::once(user)
-            .chain(final_message.iter())
-            .chain(earlier_replies.iter())
-            .chain(work.iter())
-            .chain(outcome.iter())
-            .collect(),
         TranscriptItem::CompletedWork {
             work,
             artifacts,

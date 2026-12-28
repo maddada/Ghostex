@@ -121,6 +121,7 @@ impl GhostexGpuiApp {
             return;
         }
         self.pending_project_view_restore = None;
+        self.view_picker_cards = Default::default();
         // Marked open before the mode change, so a panel that was expanded stays expanded on the
         // picker instead of being closed and reopened (`set_active_mode`).
         self.view_panel_picker_open = true;

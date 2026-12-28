@@ -48,18 +48,28 @@ const CACHE_MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 pub(crate) enum Converter {
     Ffmpeg(&'static Path),
     #[cfg(target_os = "macos")]
-    Native,
+    Native(PathBuf),
 }
 
 impl Converter {
+    /// The converter for a file that needs one. A Mac without ffmpeg downloads its own the first
+    /// time, so this can block for a while: call it off the async threads, and only for a file
+    /// that isn't WebM or Ogg already ([`Converter::here`]).
     pub(crate) fn find() -> Option<Self> {
+        #[cfg(target_os = "macos")]
+        return Self::here().or_else(|| super::native::program().map(Self::Native));
+        #[cfg(not(target_os = "macos"))]
+        Self::here()
+    }
+
+    /// The converter this computer has already.
+    pub(crate) fn here() -> Option<Self> {
         if let Some(path) = super::ffmpeg::ffmpeg() {
             return Some(Self::Ffmpeg(path));
         }
         #[cfg(target_os = "macos")]
-        if super::native::available() {
-            return Some(Self::Native);
-        }
+        return super::native::installed().map(Self::Native);
+        #[cfg(not(target_os = "macos"))]
         None
     }
 
@@ -72,7 +82,7 @@ impl Converter {
         match self {
             Self::Ffmpeg(ffmpeg) => super::ffmpeg::probe(ffmpeg, input),
             #[cfg(target_os = "macos")]
-            Self::Native => super::native::probe(Path::new(input)),
+            Self::Native(program) => super::native::probe(program, Path::new(input)),
         }
     }
 
@@ -80,7 +90,9 @@ impl Converter {
         match self {
             Self::Ffmpeg(ffmpeg) => super::ffmpeg::thumbnail(ffmpeg, input, at, output),
             #[cfg(target_os = "macos")]
-            Self::Native => super::native::thumbnail(Path::new(input), at, output),
+            Self::Native(program) => {
+                super::native::thumbnail(program, Path::new(input), at, output)
+            }
         }
     }
 
@@ -105,7 +117,7 @@ impl Converter {
         let done = match self {
             Self::Ffmpeg(ffmpeg) => super::ffmpeg::convert(ffmpeg, input, &partial, target),
             #[cfg(target_os = "macos")]
-            Self::Native => super::native::convert(input, &partial, target),
+            Self::Native(program) => super::native::convert(program, input, &partial, target),
         };
         if !done || fs::rename(&partial, &output).is_err() {
             let _ = fs::remove_file(&partial);

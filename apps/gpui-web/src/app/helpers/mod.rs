@@ -8,6 +8,8 @@ pub(crate) mod clipboard_read;
 #[allow(dead_code)]
 pub(crate) mod drag_ghost;
 pub(crate) mod even_tabs;
+#[allow(dead_code)]
+pub(crate) mod file_dialog;
 pub(crate) mod floating_glass;
 pub(crate) mod frozen_glass;
 pub(crate) mod indicator_animation;
@@ -49,6 +51,11 @@ pub(crate) mod web;
 /// Settings counts a built-in extension turned on or off (desktop `helpers/telemetry.rs`); the page sends no client telemetry.
 pub(crate) mod telemetry {
     pub(crate) fn record_gpui_built_in_extension_toggled_telemetry(_id: &str, _enabled: bool) {}
+    pub(crate) fn record_gpui_achievement_action_telemetry(
+        _action: &'static str,
+        _achievement: Option<&str>,
+    ) {
+    }
 }
 /// Settings > General's web runtime row (desktop `helpers/web_runtime_removed.rs`): the mark lives on the desktop's disk, which a page cannot read, so the row shows the runtime as installed.
 pub(crate) mod web_runtime_removed {

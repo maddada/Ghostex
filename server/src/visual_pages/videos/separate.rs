@@ -151,7 +151,13 @@ pub(super) fn video(
                 extra.push_str(" data-gx-native=\"1\"");
             }
             extra.push_str(&format!(" data-gx-bytes=\"{total}\""));
-            if let Some(c) = Converter::find() {
+            // Only a file it can add something for is worth fetching the converter.
+            let converter = if mp4 {
+                Converter::find()
+            } else {
+                Converter::here()
+            };
+            if let Some(c) = converter {
                 if let Some(probe) = c.probe(&file.to_string_lossy()) {
                     if mp4 && probe.video_codec.as_deref() == Some("h264") {
                         h264 = Some(url.clone());

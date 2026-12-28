@@ -11,6 +11,7 @@
 #![allow(dead_code)]
 pub(crate) mod air;
 pub(crate) mod catalog;
+pub(crate) mod computer_title;
 pub(crate) mod fields;
 pub(crate) mod model;
 pub(crate) mod off_page;

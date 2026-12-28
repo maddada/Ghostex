@@ -7,7 +7,7 @@
 //! The server starts with every inherited GHOSTEX_*/ZMX_* variable removed: an agent's shell carries its own session's identity and the real server's base URL and token file, which would otherwise reach the CLI and the sessions it starts.
 //! CDXC:Build 2026-11-06 WHY: the agent CLIs' own variables are removed too (`INHERITED_PREFIXES`). A test server started from a Claude thread inherited its `CLAUDE_CONFIG_DIR` (that thread's claude-swap account folder) and `CLAUDECODE`/`CLAUDE_CODE_*`, so every Claude session it started ran on the thread's account folder instead of the plain login; Codex's `CODEX_HOME` and `CODEX_*` sandbox variables would do the same for Codex.
 //! CDXC:Build 2026-11-16 WHY: a thread loaded a test server's variables with `source <(cargo xtask test-server env <name> 2>/dev/null | grep -v '^#')`. macOS /bin/bash 3.2 reads a process substitution given to `source` as empty and reports nothing, so the shell kept its own session's GHOSTEX_* variables (port 58744, its session token) and the Homebrew `ghostex`: `ghostex computer-code --once` put a pending approval on the user's real gxserver, and its security status showed the real owner keys. The test server itself never touched the real `auth/` (its security.json and approval-requests.json are under its GHOSTEX_HOME, `GxserverPaths::auth_dir`). `env` printed the help around the lines, so on a shell that does read it the `ghostex sessions` and `ghostex web` lines ran before the exports, against the real server. `env` now prints only the env lines on stdout and the help on stderr, so `eval "$(cargo xtask test-server env <name>)"` is safe on every shell.
-//! SEE-ALSO: server/src/server/macos_login_recovery.rs (an isolated profile installs no login-recovery agent), AGENTS.md "Test against a throwaway gxserver".
+//! SEE-ALSO: server/src/server/macos_login_recovery.rs (an isolated profile installs no login-recovery agent), ai/testing.md "Throwaway gxserver".
 
 use std::fs;
 use std::net::TcpListener;
@@ -1328,7 +1328,15 @@ fn print_isolation(server: &Server) -> Res {
 fn build_binaries() -> Res {
     println!("Building the debug gxserver and ghostex CLI (server/)...");
     let status = Command::new("cargo")
-        .args(["build", "--bin", "gxserver", "--bin", "ghostex"])
+        .args([
+            "build",
+            "--bin",
+            "gxserver",
+            "--bin",
+            "ghostex",
+            "--bin",
+            "ghostex-mcp",
+        ])
         .current_dir(root().join("server"))
         .stdin(Stdio::null())
         .status()?;
@@ -1371,11 +1379,19 @@ fn prepare_folder(server: &Server, debug: &Path, linked: bool) -> Res {
     prepare_loose_programs(&bin, debug, linked)
 }
 
+/// What `ghostex connectors mcp` and `ghostex tools mcp` turn into (server/agent-tools).
+const AGENT_TOOLS: &str = "ghostex-mcp";
+
 /// Linux and Windows: copies (or, `linked`, links) of the programs beside a `zmx` link. On Linux
 /// `ghostex` is a link to gxserver, as in a package.
 #[cfg(not(target_os = "macos"))]
 fn prepare_loose_programs(bin: &Path, debug: &Path, linked: bool) -> Res {
-    for binary in ["gxserver", "ghostex"] {
+    for binary in ["gxserver", "ghostex", AGENT_TOOLS] {
+        // An older build has none.
+        if binary == AGENT_TOOLS && !debug.join(AGENT_TOOLS).is_file() {
+            let _ = fs::remove_file(bin.join(AGENT_TOOLS));
+            continue;
+        }
         #[cfg(unix)]
         if linked {
             let link = bin.join(binary);
@@ -1493,6 +1509,12 @@ mod test_bundles {
             let staged = bin.join(".ghostex.new");
             fs::copy(&ghostex, &staged)?;
             fs::rename(&staged, bin.join("ghostex"))?;
+        }
+        // A program of its own, not a bundle's, so a copy keeps its signature. An older build has none.
+        let agent_tools = bin.join(super::AGENT_TOOLS);
+        let _ = fs::remove_file(&agent_tools);
+        if debug.join(super::AGENT_TOOLS).is_file() {
+            fs::copy(debug.join(super::AGENT_TOOLS), &agent_tools)?;
         }
         // An older release's gxserver reported the build identity of the package it ran from;
         // its copy runs from this one now, so the identity comes along.

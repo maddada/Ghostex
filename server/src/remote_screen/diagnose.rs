@@ -183,7 +183,7 @@ pub(crate) fn from_helper_log(log: &str, mac: MacContext) -> Vec<Problem> {
             NEEDS_ACCESSIBILITY,
             false,
             format!("You can watch {name} but not control it."),
-            format!("On {name}, drag GhostexScreen into {input_row} in the floating guide. Reopen it in Ghostex there: Settings > macOS Permissions, Allow beside Remote screen."),
+            format!("On {name}, drag GhostexScreen into {input_row} in the floating guide. Reopen it in Ghostex there: Settings > System > Permissions, Allow beside Remote screen."),
         );
     }
     if has("Neither WAYLAND_DISPLAY nor DISPLAY is set") || has("X connect:") {
@@ -336,6 +336,37 @@ pub(crate) fn helper_missing() -> Problem {
         title: words::HELPER_MISSING_TITLE.to_string(),
         steps: words::HELPER_MISSING_STEPS.to_string(),
         details: String::new(),
+        tries: Vec::new(),
+        picture_format: None,
+    }
+}
+
+/// The screen helper is on its way to this computer (its first use).
+pub(crate) fn helper_downloading() -> Problem {
+    Problem {
+        code: "remoteScreenHelperDownloading",
+        blocking: true,
+        title: words::HELPER_DOWNLOADING_TITLE.to_string(),
+        steps: words::HELPER_DOWNLOADING_STEPS.to_string(),
+        details: String::new(),
+        tries: Vec::new(),
+        picture_format: None,
+    }
+}
+
+/// The screen helper's download failed; gxserver keeps trying, and the next start tries at once.
+pub(crate) fn helper_not_downloaded(failure: &ghostex_first_use::Failure) -> Problem {
+    use ghostex_first_use::DownloadFailureReason as Reason;
+    Problem {
+        code: "remoteScreenHelperNotDownloaded",
+        blocking: true,
+        title: words::HELPER_NOT_DOWNLOADED_TITLE.to_string(),
+        steps: match failure.reason {
+            Reason::Offline | Reason::Blocked => words::HELPER_NOT_DOWNLOADED_NETWORK_STEPS,
+            Reason::Server | Reason::Checksum | Reason::Other => words::HELPER_NOT_DOWNLOADED_STEPS,
+        }
+        .to_string(),
+        details: format!("{} ({})", failure.detail, failure.reason.code()),
         tries: Vec::new(),
         picture_format: None,
     }

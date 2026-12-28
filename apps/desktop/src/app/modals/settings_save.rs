@@ -422,6 +422,7 @@ impl GhostexGpuiApp {
             }
         }
         refresh_gpui_visual_settings(settings_snapshot);
+        crate::app::interface_scale_zoom::sync_app_zoom(cx);
         apply_gpui_component_theme(cx);
         crate::ui_fonts::apply_fonts(settings_snapshot.object(), cx);
         self.native_kanban_notify_appearance(cx);

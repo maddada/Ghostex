@@ -49,6 +49,20 @@ impl Engine<'_> {
             .is_some_and(|primary| primary.server_id == self.server_id)
     }
 
+    /// A settings row that no computer chose yet for everyone: another computer only filled it in
+    /// from its own (`seed_hlc`) before the main computer wrote its value.
+    ///
+    /// CDXC:SettingsSync 2026-12-28 WHY: with the main computer off, a switch turned on elsewhere made every other computer take the settings of whichever one synced first, then the main computer's once it was back. They keep their own until it writes. Shortcuts are left out: a main computer on another system never writes this system's.
+    pub(super) fn waits_for_main(&self, entry: &SyncEntry) -> bool {
+        self.primary()
+            .is_some_and(|primary| entry.origin != primary.server_id)
+            && !self.is_primary()
+            && entry.origin != self.server_id
+            && ghostex_gx_core::settings_sync::is_seed_hlc(&entry.hlc)
+            && ghostex_gx_core::settings_sync::setting_of_sync_key(&entry.key).is_some()
+            && !matches!(key_category(&entry.key), ALWAYS_CATEGORY | "keybindings")
+    }
+
     /// Keeps only the incoming entries that sync here, deciding by the primary and the shared
     /// switches as they will be once this merge is done, so a primary picked elsewhere brings
     /// what follows it in the same exchange.
@@ -89,10 +103,16 @@ impl Engine<'_> {
             return;
         }
         // The settings that always sync keep today's rules (and an edit not yet exported here).
-        self.store
-            .value_baselines
-            .retain(|prefix, _| prefix == ALWAYS_CATEGORY);
+        let prefixes: Vec<String> = self.store.value_baselines.keys().cloned().collect();
+        for prefix in prefixes {
+            if prefix != ALWAYS_CATEGORY {
+                self.forget_baseline(&prefix);
+            }
+        }
         self.store.primary_taken = pick;
+        if let Some(copy) = &mut self.store.follow_backup {
+            copy.closed = true;
+        }
     }
 
     /// Whether `export_values` takes category `prefix` over instead of seeding it: on the primary,

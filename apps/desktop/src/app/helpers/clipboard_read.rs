@@ -1,6 +1,8 @@
 //! Clipboard reads for paste that never block the UI thread, and the slow-read diagnostic.
 //!
 //! CDXC:Clipboard 2026-10-11 DECISION: User: Ctrl+V sometimes froze the sidebar and the chat on Windows; every Windows paste path reads the clipboard in the background, and a read slower than 200 ms is logged with the formats involved under the Chat diagnostic logs area, only while that area is on. Windows' `GetClipboardData` waits for the source app to render a format it published on demand (Office pictures, Remote Desktop, screenshot tools), up to the system's 30 second timeout when that app is busy, so a read on the UI thread froze every window. Text fields read through GPUI Kit's `Paste` (gpui-base `InputBaseState::paste`), which already reads in the background; only the app's own reads come here. The log names entry kinds and sizes, never clipboard contents.
+//!
+//! CDXC:Clipboard 2026-12-28 WHY: On Linux, `LinuxPlatform` did not override `read_from_clipboard_async` (or `read_from_primary_async`), so pastes blocked the UI thread inside X11/Wayland selection reads — deadlocking against Ghostex's in-process CEF browser (up to 64s when X11 probed all 16 formats on timeout) and freezing on hung, huge, or dying external clipboard owners. `gpui_linux` now runs X11 and Wayland clipboard/primary reads and outgoing sends off the UI thread with bounded timeouts and a 64 MiB cap, and the remaining desktop callers (`terminal_element.rs` middle-click primary paste, `hermes.rs`, `native_viewer.rs`) read asynchronously too.
 
 use std::future::Future;
 use std::time::Duration;

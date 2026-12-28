@@ -29,7 +29,7 @@ pub(crate) const SIDEBAR_TOP_ROW_BUTTON_MIN_WIDTH: f32 = 19.0;
 /// size every row at the top of the sidebar shares (28 high, corner 7).
 ///
 /// CDXC:Sidebar 2026-11-11 DECISION:
-/// User (sidebar top page, Q2420 A, Q2421, Q2422, Q2426): keep the four rows at the top of the sidebar but tidy them: one button height and one corner radius for every row (28 high, radius 7), even spacing, and every row on the same left and right edges (8pt in). Search stays in the top row and Add project moves up beside it, to its right ("i dont like new project shown like button without bg there fam add it to the top row instead please to the right of search"); the bell and the menu stay. When the sidebar is narrow, words give way before controls do.
+/// User (sidebar top page, Q2420 A, Q2421, Q2422, Q2426): keep the four rows at the top of the sidebar but tidy them: one button height and one corner radius for every row (28 high, radius 7), and every row on the same left and right edges (8pt in). Search stays in the top row and Add project moves up beside it, to its right ("i dont like new project shown like button without bg there fam add it to the top row instead please to the right of search"); the bell and the menu stay. When the sidebar is narrow, words give way before controls do. The spacing and the Spaces' height are the ones the user picked on 2026-12-28 (space_tabs.rs).
 /// SEE-ALSO: native_sidebar/new_session_row.rs, selectors.rs, machines.rs, bots.rs, unified/header.rs and notification_feed/mod.rs (the bell), which share these sizes.
 pub(crate) const SIDEBAR_TOP_ROW_BUTTON_WIDTH: f32 = 30.0;
 pub(crate) const SIDEBAR_TOP_ROW_BUTTON_HEIGHT: f32 = 28.0;
@@ -82,7 +82,7 @@ impl GhostexGpuiApp {
     #[cfg(not(ghostex_web))]
     pub(crate) fn docked_top_row_has_room_for_back_forward(&self) -> bool {
         let snapshot = self.native_sidebar.snapshot.as_ref();
-        let Some(snapshot) = snapshot.filter(|_| !self.sidebar_layout_collapsed()) else {
+        let Some(snapshot) = snapshot.filter(|_| self.sidebar_laid_out_docked()) else {
             return false;
         };
         let scale = SidebarAppearance::scale_of(&snapshot.hud);
@@ -101,7 +101,7 @@ impl GhostexGpuiApp {
     /// zoomed: the window's, not the sidebar's); nothing for the floating sidebar, a card of its
     /// own. The web build draws the same frame (apps/gpui-web/src/shell.rs).
     pub(crate) fn native_sidebar_right_gutter(&self) -> f32 {
-        if !self.sidebar_layout_collapsed() {
+        if self.sidebar_laid_out_docked() {
             WORK_AREA_FRAME_MARGIN
         } else {
             0.0
@@ -259,7 +259,7 @@ impl GhostexGpuiApp {
         appearance: &SidebarAppearance,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let owns_window_corner = !self.sidebar_layout_collapsed();
+        let owns_window_corner = self.sidebar_laid_out_docked();
         self.render_native_sidebar_row(appearance, owns_window_corner, cx)
     }
 
@@ -273,11 +273,6 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let scale = appearance.scale;
-        let snapshot = self
-            .native_sidebar
-            .snapshot
-            .as_ref()
-            .expect("navigation follows a snapshot");
         /*
         CDXC:Sidebar 2026-09-20 DECISION:
         User: with the titlebar row deleted, the sidebar's Search row is what sits in the window's
@@ -432,11 +427,19 @@ impl GhostexGpuiApp {
             } else {
                 (35.0 * scale, 5.0 * scale, 3.0 * scale)
             };
+        let rows_drop = match owns_window_corner {
+            true => self.native_sidebar_rows_drop(row_height),
+            false => {
+                #[cfg(not(ghostex_web))]
+                self.floating_reveal.top_row.set(row_height);
+                0.0
+            }
+        };
         // Flow's Back and Forward start the docked row (app/islands/back_forward.rs).
         #[cfg(not(ghostex_web))]
         let back_forward = (owns_window_corner
-            && self.flow_back_forward_place()
-                == Some(crate::app::islands::back_forward::BackForwardPlace::Sidebar))
+            && self.flow_back_forward_on()
+            && self.docked_top_row_has_room_for_back_forward())
         .then(|| self.render_back_forward_buttons(scale, cx));
         #[cfg(ghostex_web)]
         let back_forward: Option<AnyElement> = None;
@@ -469,17 +472,10 @@ impl GhostexGpuiApp {
         };
         let gap = fit.gap * scale;
         let add_project = fit.add_project;
-        // The menu as a press on its button opens it: without Add Project while that button is in
-        // the row, and without the panels that are switched off (`native_sidebar_more_menu_now`).
-        let more_menu_now = self.native_sidebar_more_menu_now(
-            &snapshot.more_menu,
-            add_project,
-            snapshot.commands_shortcut.as_deref(),
-            cx,
-        );
         h_flex()
             .w_full()
             .h(px(row_height))
+            .mt(px(rows_drop))
             .pt(px(top_padding))
             .pb(px(bottom_padding))
             .px(px(5.0 * scale))
@@ -582,7 +578,23 @@ impl GhostexGpuiApp {
                 row.child(self.render_sidebar_notification_bell(appearance, true, cx))
             })
             .map(|row| {
-                let more_menu_now_keyboard = more_menu_now.clone();
+                // The menu as a press on its button opens it: without Add Project while that button
+                // is in the row, and without the panels that are switched off
+                // (`native_sidebar_more_menu_now`). Read at the press: it copies the whole menu.
+                let more_menu = {
+                    let view = cx.entity();
+                    move |cx: &gpui::App| {
+                        let app = view.read(cx);
+                        let snapshot = app.native_sidebar.snapshot.as_ref()?;
+                        Some(app.native_sidebar_more_menu_now(
+                            &snapshot.more_menu,
+                            add_project,
+                            snapshot.commands_shortcut.as_deref(),
+                            cx,
+                        ))
+                    }
+                };
+                let more_menu_keyboard = more_menu.clone();
                 let more_open = self
                     .native_sidebar
                     .menu
@@ -620,12 +632,15 @@ impl GhostexGpuiApp {
                             move |event: &gpui::MouseDownEvent, window, cx| {
                                 window.prevent_default();
                                 cx.stop_propagation();
+                                let Some(items) = more_menu(cx) else {
+                                    return;
+                                };
                                 let trigger = bounds.get().unwrap_or_else(|| gpui::Bounds {
                                     origin: event.position,
                                     size: gpui::size(gpui::px(1.0), gpui::px(1.0)),
                                 });
                                 Self::toggle_native_sidebar_more_menu(
-                                    &more_menu_now,
+                                    &items,
                                     trigger,
                                     event.position,
                                     scale,
@@ -637,17 +652,18 @@ impl GhostexGpuiApp {
                         // The menu opens on the press; Enter and Space reach it as a click.
                         .on_click({
                             let bounds = self.native_sidebar.more_button_bounds.clone();
-                            let more_menu_now = more_menu_now_keyboard;
                             move |event: &gpui::ClickEvent, window, cx| {
                                 if !event.is_keyboard() {
                                     return;
                                 }
                                 cx.stop_propagation();
-                                let Some(trigger) = bounds.get() else {
+                                let (Some(trigger), Some(items)) =
+                                    (bounds.get(), more_menu_keyboard(cx))
+                                else {
                                     return;
                                 };
                                 Self::toggle_native_sidebar_more_menu(
-                                    &more_menu_now,
+                                    &items,
                                     trigger,
                                     trigger.center(),
                                     scale,

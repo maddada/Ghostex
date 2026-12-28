@@ -469,25 +469,6 @@ pub fn bubble_read_images(items: &mut [TranscriptItem], seen: &SeenPictures) {
     for item in items.iter_mut() {
         match item {
             TranscriptItem::Message { message } => mark_seen(message, seen),
-            TranscriptItem::Summary {
-                user,
-                final_message,
-                earlier_replies,
-                work,
-                outcome,
-                cards,
-                read_images,
-                ..
-            } => {
-                std::iter::once(user)
-                    .chain(final_message.iter_mut())
-                    .chain(earlier_replies.iter_mut())
-                    .chain(work.iter_mut())
-                    .chain(outcome.iter_mut())
-                    .chain(cards.iter_mut())
-                    .for_each(|message| mark_seen(message, seen));
-                *read_images = turn_read_images(work.iter().map(|row| row.as_ref()), &[]);
-            }
             TranscriptItem::CompletedWork {
                 work,
                 artifacts,

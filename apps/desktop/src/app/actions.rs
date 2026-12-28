@@ -628,7 +628,7 @@ pub(crate) struct CreateBrowserProfile {
     pub(crate) pane_id: u64,
 }
 
-/// A Profile menu's Modify… row: Settings > Browser Profiles (app/browser_profile_settings.rs).
+/// A Profile menu's Modify… row: Settings > Browser > Browser Profiles (app/browser_profile_settings.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
 #[action(namespace = ghostex_gpui, no_json)]
 pub(crate) struct ModifyBrowserProfiles;

@@ -59,6 +59,8 @@ pub(crate) struct RowSpec {
     /// The control takes its own full-width line under the label.
     pub(crate) wide: bool,
     pub(crate) badge: Option<SharedString>,
+    /// Set by [`setting_row`]: the row isn't changed where the page's title says.
+    pub(crate) elsewhere: Option<super::super::computer_title::Elsewhere>,
     /// Muted text after the label (`labelAddon`: the Theme colour row's colour name).
     pub(crate) readout: Option<SharedString>,
     /// The setting differs from its default: the asterisk shows and resets it.
@@ -539,6 +541,10 @@ pub(crate) fn setting_row<V: SettingsPage>(
     let control = control.into();
     let id = id.into();
     let from_primary = super::primary_line::followed_marker(&id, cx);
+    let mut spec = spec;
+    if from_primary.is_none() {
+        spec.elsewhere = super::super::computer_title::row_elsewhere(&id, cx);
+    }
     setting_row_bound(
         p,
         id,
@@ -577,6 +583,33 @@ pub(crate) fn editor_switch_row(
         control.toggle,
         None,
     )
+}
+
+/// A small icon beside a row's label that explains itself in its tooltip.
+fn label_marker(
+    p: &SettingsPalette,
+    id: String,
+    icon: &'static str,
+    tooltip: SharedString,
+) -> AnyElement {
+    placed_tooltip(
+        div()
+            .id(ElementId::Name(id.into()))
+            .flex_shrink_0()
+            .ml(px(2.0))
+            .size(px(16.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(settings_icon(icon, 13.0, p.muted)),
+        tr_text(tooltip),
+        ManagedTooltipPlacement::Below,
+        6.0,
+        None,
+        false,
+        true,
+    )
+    .into_any_element()
 }
 
 fn setting_row_bound(
@@ -671,6 +704,15 @@ fn setting_row_bound(
             .into_any_element(),
         );
     }
+    // Changed somewhere else than the page's title says: an icon too, so it never breaks a label.
+    if let Some(elsewhere) = spec.elsewhere {
+        label_line = label_line.child(label_marker(
+            p,
+            format!("{id}-elsewhere"),
+            elsewhere.icon,
+            elsewhere.tooltip.into(),
+        ));
+    }
     if let Some(tooltip) = tooltip {
         label_line = label_line.child(label_action_button(
             p,
@@ -684,30 +726,12 @@ fn setting_row_bound(
     }
     // CDXC:SettingsSync 2026-12-19 DECISION: User (Live page Q1977, Q1978, "please let's not show the same text 10 times"): a setting that follows the main computer shows a small computer icon beside its label, with "From <main>" in its tooltip, and the page says it once in a banner above (fields/primary_line.rs `followed_banner`). Supersedes the 2026-12-05 decision (Q487) that put a "From <primary>" line under every such row.
     if let Some(marker) = from_primary {
-        label_line = label_line.child(
-            placed_tooltip(
-                div()
-                    .id(ElementId::Name(format!("{id}-from-main").into()))
-                    .flex_shrink_0()
-                    .ml(px(2.0))
-                    .size(px(16.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(settings_icon(
-                        "modals/settings/device-desktop.svg",
-                        13.0,
-                        p.muted,
-                    )),
-                tr_text(marker.tooltip),
-                ManagedTooltipPlacement::Below,
-                6.0,
-                None,
-                false,
-                true,
-            )
-            .into_any_element(),
-        );
+        label_line = label_line.child(label_marker(
+            p,
+            format!("{id}-from-main"),
+            "modals/settings/device-desktop.svg",
+            marker.tooltip,
+        ));
     }
     // CDXC:Settings 2026-12-08 DECISION: the user picked mockups that show a hint on the row itself
     // (a switched-off title agent; what Use VS Code settings linked), a second exception to the

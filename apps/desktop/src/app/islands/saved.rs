@@ -1,4 +1,4 @@
-//! The strip in the window's saved layout: which of the sidebar's lanes have something open, which
+//! The strip in the window's saved layout: which of the sidebar's lanes are in it, empty ones too, which
 //! sessions, as a chat or as a terminal, and which pages, where and how wide, and which lane was in
 //! view.
 
@@ -306,6 +306,11 @@ impl Contents {
     }
 }
 
+/// A lane the user emptied, which stays. A Ghostex from before leaves one without islands out.
+const EMPTY: &str = "empty";
+/// The projects of such a strip, so that it goes when they were deleted while Ghostex was closed.
+const EMPTY_OF: &str = "emptyProjects";
+
 /// How a session open as a terminal is marked, and a page or view pane. A chat has no mark, as in
 /// the first build, which had nothing else.
 const TERMINAL: &str = "terminal";
@@ -334,6 +339,11 @@ fn content_from(saved: &Value) -> Option<(What, ContentKind)> {
                 .get("mode")
                 .and_then(Value::as_str)
                 .and_then(mode_from_slug);
+            // Before 15.0.0 Flow opened a side chat as this view, which stayed empty and doesn't
+            // say which side chat it was.
+            if mode == Some(TitlebarMode::SideChat) {
+                return None;
+            }
             let project = saved.get("project").and_then(Value::as_str);
             let project = project.map(str::to_string);
             let view = ViewKey { id, mode, project };
@@ -494,7 +504,16 @@ pub(super) fn lanes_from(saved: &Value, contents: &mut Contents, book: &mut Lane
         if let Some(flow) = from.get("lane").and_then(Value::as_str) {
             book.is(id, flow);
         }
-        if !lane.is_empty() {
+        if lane.kept {
+            let of = list(from, EMPTY_OF).iter().filter_map(Value::as_str);
+            let of: Vec<_> = of
+                .filter_map(ProjectKey::parse_workspace_project_id)
+                .collect();
+            if !of.is_empty() {
+                book.of.insert(id, of);
+            }
+        }
+        if !lane.is_empty() || lane.kept {
             lanes.push(lane);
         }
     }
@@ -563,6 +582,7 @@ fn lane_from(id: LaneId, from: &Value, contents: &mut Contents, open: &mut Vec<C
     let mut lane = Lane {
         name: name.unwrap_or_default().to_string(),
         ungrouped: from.get("ungrouped") == Some(&Value::Bool(true)),
+        kept: columns.is_empty() && from.get(EMPTY) == Some(&Value::Bool(true)),
         columns,
         focus: Focus {
             col: index(from, "focusedColumn"),
@@ -585,8 +605,8 @@ pub(super) struct Strip<'a> {
 
 pub(super) fn to_json(now: &Strip) -> Value {
     let lanes = now.lanes;
-    let open = lanes.all().filter(|lane| !lane.is_empty());
-    let saved = open.map(|lane| lane_to(lane, now)).collect::<Vec<_>>();
+    let there = lanes.all().filter(|lane| !lane.is_empty() || lane.kept);
+    let saved = there.map(|lane| lane_to(lane, now)).collect::<Vec<_>>();
     json!({
         "on": now.on,
         "inView": lanes.current().map(|lane| lane.id.0),
@@ -621,7 +641,7 @@ fn lane_to(lane: &Lane, now: &Strip) -> Value {
             saved
         })
         .collect::<Vec<_>>();
-    json!({
+    let mut saved = json!({
         "id": lane.id.0,
         "lane": now.book.flow(lane.id),
         "ungrouped": lane.ungrouped,
@@ -630,7 +650,15 @@ fn lane_to(lane: &Lane, now: &Strip) -> Value {
         "focusedIsland": lane.focus.tile,
         "scroll": lane.scroll,
         "columns": columns,
-    })
+    });
+    if lane.is_empty() {
+        saved[EMPTY] = true.into();
+        if let Some(of) = now.book.of.get(&lane.id) {
+            let of = of.iter().map(ProjectKey::to_workspace_project_id);
+            saved[EMPTY_OF] = of.collect::<Vec<_>>().into();
+        }
+    }
+    saved
 }
 
 #[cfg(test)]

@@ -206,6 +206,16 @@ impl GhostexGpuiApp {
         };
         let Some(target) = self.gpui_remote_gxserver_request_target(&reference.remote_machine_id)
         else {
+            if message.action == GpuiSidebarNativeProjectPathAction::OpenRemoteProjectTerminal {
+                let start = crate::app::gx_store::Start::remote_terminal(
+                    &reference.remote_machine_id,
+                    &reference.project_id,
+                )
+                .asked_from(self.gx_store_asked_from());
+                // It says that the computer isn't connected.
+                self.gx_store_native_start_failed(start, &String::new().into(), cx);
+                return;
+            }
             self.dispatch_gpui_workspace_action_toast(
                 "warning",
                 "Remote action unavailable",
@@ -261,6 +271,11 @@ impl GhostexGpuiApp {
                     );
                     return;
                 };
+                let start = crate::app::gx_store::Start::remote_terminal(
+                    &reference.remote_machine_id,
+                    &reference.project_id,
+                )
+                .asked_from(self.gx_store_asked_from());
                 let remote_machine_id = reference.remote_machine_id.clone();
                 let background = cx.background_executor().clone();
                 cx.spawn(async move |this, cx| {
@@ -299,12 +314,9 @@ impl GhostexGpuiApp {
                                 &remote_machine_id,
                             );
                         }
-                        Err(message) => this.dispatch_gpui_workspace_action_toast(
-                            "warning",
-                            "Remote terminal unavailable",
-                            message.as_str(),
-                            cx,
-                        ),
+                        Err(message) => {
+                            this.gx_store_native_start_failed(start, &message.into(), cx);
+                        }
                     });
                 })
                 .detach();

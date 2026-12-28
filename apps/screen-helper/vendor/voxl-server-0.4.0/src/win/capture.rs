@@ -1,12 +1,19 @@
-//! Screen capture with DXGI Desktop Duplication. A capture thread takes each new
-//! desktop image with the rectangles that changed (dirty and moved areas), copies just
-//! those into a BGRA frame in memory and wakes the video thread, which runs the same
-//! damage bookkeeping as XDamage: nothing is converted or encoded while the screen is
-//! still, and x264 skips the macroblocks that didn't change. Duplication leaves the
-//! cursor out, so clients draw it themselves (see desktop.rs).
+//! Screen capture with DXGI Desktop Duplication and an automatic GDI (`BitBlt`) fallback. A
+//! capture thread takes each new desktop image with the rectangles that changed (dirty and moved
+//! areas under DXGI, or 64x64 changed tiles under GDI), copies just those into a BGRA frame in
+//! memory and wakes the video thread, which runs the same damage bookkeeping as XDamage: nothing
+//! is converted or encoded while the screen is still, and x264 skips the macroblocks that didn't
+//! change. Both modes leave the cursor out, so clients draw it themselves (see desktop.rs).
+//!
+//! CDXC:RemoteScreen 2026-12-28 WHY: DXGI Desktop Duplication fails on virtual machines, headless
+//! virtual displays, Basic Display Adapter drivers, and some Remote Desktop transitions. Keeping
+//! DXGI as the primary path and falling back to persistent GDI `BitBlt` keeps Remote screen
+//! working on those PCs without hurting normal GPU-accelerated desktops.
 
+use super::gdi_capture::{self, GdiSurface};
 use super::Geometry;
 use crate::hub::{Waitable, Wake};
+use crate::tile_diff::diff_and_copy_bgra_tiles;
 use parking_lot::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -63,6 +70,8 @@ struct Shared {
     /// Changed areas as (x0, y0, x1, y1) since the last pump.
     rects: Vec<(u32, u32, u32, u32)>,
     frames: u64,
+    /// Updated virtual-desktop origin when a monitor moves without changing size.
+    origin: Option<(i32, i32)>,
     /// The display changed size or went away: capture must be set up again.
     rebuild: bool,
 }
@@ -70,6 +79,7 @@ struct Shared {
 pub struct Capturer {
     pub width: u32,
     pub height: u32,
+    kind: CaptureKind,
     geometry: Geometry,
     shared: Arc<Mutex<Shared>>,
     wake: Arc<Wake>,
@@ -98,12 +108,15 @@ struct Dup {
     ctx: ID3D11DeviceContext,
     dup: IDXGIOutputDuplication,
     staging: ID3D11Texture2D,
+    left: i32,
+    top: i32,
     width: u32,
     height: u32,
 }
 
 fn open_dup() -> Result<Dup, String> {
     let out = super::output().ok_or("no display attached to the desktop")?;
+    let out_rect = out.rect();
     let mut device: Option<ID3D11Device> = None;
     let mut ctx: Option<ID3D11DeviceContext> = None;
     unsafe {
@@ -157,6 +170,8 @@ fn open_dup() -> Result<Dup, String> {
         ctx,
         dup,
         staging: staging.ok_or("no staging texture")?,
+        left: out_rect.left,
+        top: out_rect.top,
         width,
         height,
     })
@@ -260,8 +275,122 @@ fn copy_rects(
     Ok(())
 }
 
+/// How many 100 ms retries DXGI gets after access loss before trying GDI fallback
+/// (~2 s, long enough for UAC prompts and quick mode switches to recover on DXGI).
+const DXGI_REOPEN_RETRIES: u32 = 20;
+
+/// Target capture cadence while running on the GDI fallback (~60 Hz).
+const GDI_FRAME_INTERVAL: Duration = Duration::from_millis(16);
+
+/// How often an automatic GDI fallback probes DXGI so a temporary lock screen or UAC prompt
+/// switches back to fast DXGI once the normal desktop returns.
+const DXGI_RECOVERY_PROBE: Duration = Duration::from_secs(5);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CaptureKind {
+    Dxgi,
+    Gdi,
+}
+
+enum GdiExit {
+    Stop,
+    Rebuild,
+    BackToDxgi(Dup),
+}
+
+/// Captures frames on the GDI `BitBlt` fallback until `stop`, a display resize, or (when
+/// `probe_dxgi` is true) DXGI Desktop Duplication becomes available again.
+fn gdi_capture_loop(
+    mut gdi: GdiSurface,
+    shared: &Arc<Mutex<Shared>>,
+    wake: &Arc<Wake>,
+    stop: &Arc<AtomicBool>,
+    probe_dxgi: bool,
+) -> GdiExit {
+    let debug = std::env::var("VOXL_DEBUG_DAMAGE").is_ok();
+    let mut first = true;
+    let mut last_geom_check = Instant::now();
+    let mut last_dxgi_probe = Instant::now();
+    let mut logged_err = false;
+    while !stop.load(Ordering::Relaxed) {
+        let tick = Instant::now();
+        if last_geom_check.elapsed() >= Duration::from_secs(1) {
+            last_geom_check = Instant::now();
+            if let Ok(r) = gdi_capture::display_rect() {
+                let (w, h) = ((r.right - r.left) as u32, (r.bottom - r.top) as u32);
+                if (w, h) != (gdi.width, gdi.height) {
+                    shared.lock().rebuild = true;
+                    wake.signal();
+                    return GdiExit::Rebuild;
+                }
+                if (r.left, r.top) != (gdi.left, gdi.top) {
+                    gdi.left = r.left;
+                    gdi.top = r.top;
+                    let _ = gdi.refresh_screen_dc();
+                    shared.lock().origin = Some((r.left, r.top));
+                    wake.signal();
+                }
+            }
+        }
+        if probe_dxgi && last_dxgi_probe.elapsed() >= DXGI_RECOVERY_PROBE {
+            last_dxgi_probe = Instant::now();
+            super::follow_input_desktop();
+            if let Ok(d) = open_dup() {
+                if (d.width, d.height) == (gdi.width, gdi.height) {
+                    log::info!("DXGI Desktop Duplication recovered; switching back from GDI");
+                    return GdiExit::BackToDxgi(d);
+                }
+                drop(d);
+                shared.lock().rebuild = true;
+                wake.signal();
+                return GdiExit::Rebuild;
+            }
+        }
+        let (gw, gh) = (gdi.width, gdi.height);
+        match gdi.grab() {
+            Ok(pixels) => {
+                logged_err = false;
+                let rects = {
+                    let mut s = shared.lock();
+                    let rects = diff_and_copy_bgra_tiles(pixels, &mut s.buf, gw, gh, first);
+                    if !rects.is_empty() {
+                        s.rects.extend_from_slice(&rects);
+                        s.frames += 1;
+                    }
+                    rects
+                };
+                if !rects.is_empty() {
+                    if debug {
+                        log::info!("gdi frame dirty {} rect(s)", rects.len());
+                    }
+                    first = false;
+                    wake.signal();
+                }
+            }
+            Err(e) => {
+                if !logged_err {
+                    log::warn!("GDI capture interrupted ({e}); refreshing screen DC");
+                    logged_err = true;
+                }
+                if let Err(re) = gdi.refresh_screen_dc() {
+                    log::debug!("GDI DC refresh: {re}");
+                }
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+        }
+        let elapsed = tick.elapsed();
+        if elapsed < GDI_FRAME_INTERVAL {
+            std::thread::sleep(GDI_FRAME_INTERVAL - elapsed);
+        }
+    }
+    GdiExit::Stop
+}
+
 /// Takes desktop images until `stop`; reopens duplication when Windows takes it away
-/// (desktop switch, UAC prompt, mode change).
+/// (desktop switch, UAC prompt, mode change), falls back to GDI if DXGI stays unavailable
+/// (probing `BitBlt` first so an inactive secure desktop does not lock the session into GDI),
+/// and switches back to DXGI automatically once it recovers.
 fn capture_thread(mut d: Dup, shared: Arc<Mutex<Shared>>, wake: Arc<Wake>, stop: Arc<AtomicBool>) {
     let debug = std::env::var("VOXL_DEBUG_DAMAGE").is_ok();
     let full = vec![(0, 0, d.width, d.height)];
@@ -274,23 +403,61 @@ fn capture_thread(mut d: Dup, shared: Arc<Mutex<Shared>>, wake: Arc<Wake>, stop:
             Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => continue,
             Err(e) => {
                 // Access lost (or a broken device): open it again, at the same size or
-                // have the pipeline rebuilt.
+                // have the pipeline rebuilt. If DXGI remains unavailable, fall back to GDI.
                 log::info!("desktop duplication interrupted ({e}); reopening");
                 // DXGI won't duplicate an output twice: release the old one first.
                 drop(image);
                 drop(d);
+                let mut tries = 0u32;
+                let mut gdi_warned = false;
                 loop {
                     if stop.load(Ordering::Relaxed) {
                         return;
                     }
                     std::thread::sleep(Duration::from_millis(100));
+                    if stop.load(Ordering::Relaxed) {
+                        return;
+                    }
                     super::follow_input_desktop();
                     match open_dup() {
                         Ok(n) => {
                             d = n;
                             break;
                         }
-                        Err(e) => log::debug!("reopening capture: {e}"),
+                        Err(err) => {
+                            log::debug!("reopening capture: {err}");
+                            tries = tries.saturating_add(1);
+                            if tries >= DXGI_REOPEN_RETRIES {
+                                // Only switch to GDI if a real `BitBlt` succeeds (a secure
+                                // desktop / lock screen rejects `BitBlt` too, so stay in the
+                                // reopen loop instead of killing the helper on transient outages).
+                                if let Ok(mut gdi) = GdiSurface::open() {
+                                    if gdi.grab().is_ok() {
+                                        if (gdi.width, gdi.height) != (full[0].2, full[0].3) {
+                                            shared.lock().rebuild = true;
+                                            wake.signal();
+                                            return;
+                                        }
+                                        log::warn!(
+                                            "DXGI Desktop Duplication stayed unavailable ({err}); switching to GDI screen capture"
+                                        );
+                                        match gdi_capture_loop(gdi, &shared, &wake, &stop, true) {
+                                            GdiExit::BackToDxgi(recovered) => {
+                                                d = recovered;
+                                                break;
+                                            }
+                                            GdiExit::Stop | GdiExit::Rebuild => return,
+                                        }
+                                    }
+                                }
+                                if !gdi_warned {
+                                    log::info!(
+                                        "capture waiting for desktop ({err}); GDI not ready either"
+                                    );
+                                    gdi_warned = true;
+                                }
+                            }
+                        }
                     }
                 }
                 if (d.width, d.height) != (full[0].2, full[0].3) {
@@ -342,39 +509,76 @@ impl Capturer {
             buf: Vec::new(),
             rects: Vec::new(),
             frames: 0,
+            origin: None,
             rebuild: false,
         }));
-        // D3D objects stay on the thread that made them; it reports the size back.
-        let (tx, rx) = std::sync::mpsc::channel::<Result<(u32, u32), String>>();
+        // D3D/GDI objects stay on the thread that made them; it reports origin, size, and backend.
+        let force_gdi = std::env::var("VOXL_WIN_CAPTURE").as_deref() == Ok("gdi");
+        let (tx, rx) =
+            std::sync::mpsc::channel::<Result<(i32, i32, u32, u32, CaptureKind), String>>();
         let thread = {
             let (shared, wake, stop) = (shared.clone(), wake.clone(), stop.clone());
             std::thread::Builder::new()
                 .name("capture".into())
                 .spawn(move || {
                     super::follow_input_desktop();
-                    match open_dup() {
+                    let dxgi = if force_gdi {
+                        Err("forced GDI via VOXL_WIN_CAPTURE=gdi".to_string())
+                    } else {
+                        open_dup()
+                    };
+                    match dxgi {
                         Ok(d) => {
                             shared.lock().buf = vec![0; d.width as usize * d.height as usize * 4];
-                            let _ = tx.send(Ok((d.width, d.height)));
+                            let _ = tx.send(Ok((d.left, d.top, d.width, d.height, CaptureKind::Dxgi)));
                             capture_thread(d, shared, wake, stop);
                         }
-                        Err(e) => {
-                            let _ = tx.send(Err(e));
+                        Err(dxgi_err) => {
+                            if force_gdi {
+                                log::info!("using GDI screen capture ({dxgi_err})");
+                            } else {
+                                log::warn!(
+                                    "DXGI Desktop Duplication unavailable ({dxgi_err}); falling back to GDI screen capture"
+                                );
+                            }
+                            match GdiSurface::open() {
+                                Ok(gdi) => {
+                                    shared.lock().buf =
+                                        vec![0; gdi.width as usize * gdi.height as usize * 4];
+                                    let _ = tx.send(Ok((
+                                        gdi.left,
+                                        gdi.top,
+                                        gdi.width,
+                                        gdi.height,
+                                        CaptureKind::Gdi,
+                                    )));
+                                    match gdi_capture_loop(gdi, &shared, &wake, &stop, !force_gdi) {
+                                        GdiExit::BackToDxgi(d) => {
+                                            capture_thread(d, shared, wake, stop);
+                                        }
+                                        GdiExit::Stop | GdiExit::Rebuild => {}
+                                    }
+                                }
+                                Err(gdi_err) => {
+                                    let _ = tx.send(Err(format!(
+                                        "{dxgi_err}; GDI fallback also failed: {gdi_err}"
+                                    )));
+                                }
+                            }
                         }
                     }
                 })
                 .map_err(|e| e.to_string())?
         };
-        let (width, height) = rx
+        let (left, top, width, height, kind) = rx
             .recv_timeout(Duration::from_secs(10))
             .map_err(|_| "timed out starting capture".to_string())??;
-        let r = super::output().map(|o| o.rect()).unwrap_or_default();
         // x264 wants even sizes; the odd last row or column is left out. A display with
         // more pixels than --max-capture-pixels streams as a smaller copy.
         let (stream_width, stream_height) = super::stream_size(width, height);
         let geometry = Geometry {
-            left: r.left,
-            top: r.top,
+            left,
+            top,
             width,
             height,
             stream_width,
@@ -386,6 +590,7 @@ impl Capturer {
         let mut me = Capturer {
             width,
             height,
+            kind,
             geometry,
             shared,
             wake,
@@ -412,14 +617,18 @@ impl Capturer {
         }
         me.pump()?;
         me.grab(me.full())?;
+        let backend_label = match kind {
+            CaptureKind::Dxgi => "DXGI Desktop Duplication",
+            CaptureKind::Gdi => "GDI fallback",
+        };
         if is_scaled {
             log::info!(
-                "capturing with DXGI Desktop Duplication at {}x{}, streaming {width}x{height}",
+                "capturing with {backend_label} at {}x{}, streaming {width}x{height}",
                 geometry.width,
                 geometry.height
             );
         } else {
-            log::info!("capturing with DXGI Desktop Duplication at {width}x{height}");
+            log::info!("capturing with {backend_label} at {width}x{height}");
         }
         Ok(me)
     }
@@ -431,18 +640,31 @@ impl Capturer {
     /// Take changed areas that arrived since the last call.
     pub fn pump(&mut self) -> Result<(), String> {
         self.wake.drain();
-        let rects = {
+        let (rects, origin) = {
             let mut s = self.shared.lock();
             if s.rebuild {
                 self.rebuild = true;
             }
-            std::mem::take(&mut s.rects)
+            (std::mem::take(&mut s.rects), s.origin.take())
         };
+        if let Some((left, top)) = origin {
+            if (left, top) != (self.geometry.left, self.geometry.top) {
+                self.geometry.left = left;
+                self.geometry.top = top;
+                *super::GEOMETRY.lock() = Some(self.geometry);
+            }
+        }
         self.add_damage(rects);
         if self.last_check.elapsed() >= Duration::from_secs(1) {
             self.last_check = Instant::now();
-            // The display moved on the virtual desktop (another display arranged).
-            if let Some(r) = super::output().map(|o| o.rect()) {
+            // The display moved on the virtual desktop (another display arranged). Keep using
+            // DXGI's own output list when started on DXGI so a transient output drop does not
+            // cut short DXGI's reopen loop.
+            let rect = match self.kind {
+                CaptureKind::Dxgi => super::output().map(|o| o.rect()),
+                CaptureKind::Gdi => gdi_capture::display_rect().ok(),
+            };
+            if let Some(r) = rect {
                 let (w, h) = ((r.right - r.left) as u32, (r.bottom - r.top) as u32);
                 if (w, h) != (self.geometry.width, self.geometry.height) {
                     log::info!("display changed; restarting capture");
@@ -490,7 +712,12 @@ impl Capturer {
         let (sw, sh) = (self.width as u64, self.height as u64);
         let down = |v: u32, s: u64, g: u64| ((v as u64 * s) / g).saturating_sub(1) as u32;
         let up = |v: u32, s: u64, g: u64| ((v as u64 * s).div_ceil(g) + 1).min(s) as u32;
-        (down(x0, sw, gw), down(y0, sh, gh), up(x1, sw, gw), up(y1, sh, gh))
+        (
+            down(x0, sw, gw),
+            down(y0, sh, gh),
+            up(x1, sw, gw),
+            up(y1, sh, gh),
+        )
     }
 
     /// Take accumulated damage as a row band.
@@ -581,14 +808,7 @@ impl Capturer {
             Some(scaled) => (scaled.as_slice(), self.width as usize * 4),
             None => (self.frame.as_slice(), self.geometry.width as usize * 4),
         };
-        crate::convert::convert_band(
-            src,
-            stride,
-            dst,
-            y0,
-            y1.min(self.height as usize),
-            threads,
-        );
+        crate::convert::convert_band(src, stride, dst, y0, y1.min(self.height as usize), threads);
     }
 
     /// The current frame as packed BGRX (`width * 4` bytes per row), for screenshots.

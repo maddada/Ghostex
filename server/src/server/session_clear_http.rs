@@ -196,8 +196,11 @@ fn busy_refusal(
     if crate::session_chat_options::cached_session_chat_terminal_notice(
         state, project_id, session_id,
     )
-    .is_some_and(|notice| notice.blocks_queued_delivery() && !is_delivery_verdict(&notice))
-    {
+    .is_some_and(|notice| {
+        notice.blocks_queued_delivery()
+            && !is_delivery_verdict(&notice)
+            && notice.kind != crate::session_chat_notice::SESSION_CHAT_NOTICE_INPUT_REJECTED
+    }) {
         return Some("A question or notice is open in its chat. Answer or close it first.".into());
     }
     None
@@ -703,16 +706,19 @@ pub(crate) async fn handle_clear_session_http(
     body: &Value,
 ) -> super::RoutedResponse {
     let kind = ConversationCommand::of_endpoint(&endpoint_path);
-    let prepared = super::http_dispatch::blocking_section(|| {
-        let params = crate::domain::read_domain_rpc_params(body)?;
-        let db = crate::storage::open_gxserver_database(&state.paths).map_err(|error| {
+    let clear_state = state.clone();
+    let clear_caller = caller.clone();
+    let clear_body = body.clone();
+    let prepared = super::http_dispatch::blocking_section(move || {
+        let params = crate::domain::read_domain_rpc_params(&clear_body)?;
+        let db = crate::storage::open_gxserver_database(&clear_state.paths).map_err(|error| {
             DomainStateError {
                 code: "internalError",
                 message: format!("SQLite gxserver state error: {error}"),
             }
         })?;
-        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-        prepare_clear(kind, state, caller, &db, &repository, &params)
+        let repository = DomainRepository::new(&db, clear_state.metadata.server_id.as_str());
+        prepare_clear(kind, &clear_state, &clear_caller, &db, &repository, &params)
     })
     .await;
     let outcome = match prepared {

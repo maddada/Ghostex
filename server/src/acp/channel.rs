@@ -6,7 +6,8 @@
 //! commands without dropping the agent turn or pending approval requests.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
@@ -80,10 +81,10 @@ pub(crate) fn verify_channel_secret(
     provided: Option<&str>,
 ) -> bool {
     use subtle::ConstantTimeEq as _;
-    let Some(expected) = channel_secret_for_session(auth_token, project_id, session_id) else {
+    let Some(provided) = provided.map(str::trim).filter(|s| !s.is_empty()) else {
         return false;
     };
-    let Some(provided) = provided.map(str::trim).filter(|s| !s.is_empty()) else {
+    let Some(expected) = channel_secret_for_session(auth_token, project_id, session_id) else {
         return false;
     };
     expected.len() == provided.len() && bool::from(expected.as_bytes().ct_eq(provided.as_bytes()))
@@ -193,6 +194,7 @@ pub(crate) async fn request(
     request_while(project_id, session_id, kind, params, timeout, None).await
 }
 
+#[crate::one_copy]
 async fn request_while(
     project_id: &str,
     session_id: &str,
@@ -210,9 +212,148 @@ async fn request_while(
 }
 
 const SESSION_TITLE_CACHE_TTL: Duration = Duration::from_secs(2);
+/// Short TTL for steady-state `acp::channel::channel_state` polls. Every ACP state, turn,
+/// question, approval, option, mode, or lifecycle transition eagerly calls
+/// [`invalidate_channel_state`] so real status changes are visible with 0 ms extra delay while
+/// steady-state background loops share one probe and coalesce concurrent misses via single-flight.
+/// Chosen at 1.5s so the 1,850ms post-action redetect probe in `SESSION_CHAT_OPTION_REDETECT_DELAYS_MS`
+/// still refreshes past the TTL.
+const CHANNEL_STATE_CACHE_TTL: Duration = Duration::from_millis(1_500);
+const CHANNEL_STATE_CACHE_CAPACITY: usize = 512;
 
 static SESSION_TITLE_CACHE: LazyLock<Mutex<HashMap<(String, String), (Instant, Option<String>)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+
+struct CachedChannelState {
+    fetched_at: Instant,
+    value: Value,
+}
+
+struct InFlightStateProbe {
+    done: Mutex<Option<Option<Value>>>,
+    cvar: Condvar,
+}
+
+impl InFlightStateProbe {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            done: Mutex::new(None),
+            cvar: Condvar::new(),
+        })
+    }
+
+    fn complete(&self, result: Option<Value>) {
+        let mut done = self.done.lock().unwrap_or_else(|p| p.into_inner());
+        if done.is_none() {
+            *done = Some(result);
+            self.cvar.notify_all();
+        }
+    }
+
+    fn wait(&self) -> Option<Value> {
+        let mut done = self.done.lock().unwrap_or_else(|p| p.into_inner());
+        while done.is_none() {
+            done = self.cvar.wait(done).unwrap_or_else(|p| p.into_inner());
+        }
+        done.clone().flatten()
+    }
+}
+
+static CHANNEL_STATE_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+fn next_channel_state_generation() -> u64 {
+    CHANNEL_STATE_GENERATION.fetch_add(1, Ordering::Relaxed)
+}
+
+struct ChannelStateSlot {
+    /// Monotonically incremented from a global counter on every creation, invalidation, or fresh
+    /// probe so an older in-flight probe started before a status transition (even across cache
+    /// pruning and re-insertion) can neither populate the cache nor serve post-transition callers.
+    generation: u64,
+    cached: Option<CachedChannelState>,
+    in_flight: Option<Arc<InFlightStateProbe>>,
+}
+
+impl Default for ChannelStateSlot {
+    fn default() -> Self {
+        Self {
+            generation: next_channel_state_generation(),
+            cached: None,
+            in_flight: None,
+        }
+    }
+}
+
+static CHANNEL_STATE_CACHE: LazyLock<Mutex<HashMap<(String, String), ChannelStateSlot>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn lock_state_cache() -> std::sync::MutexGuard<'static, HashMap<(String, String), ChannelStateSlot>>
+{
+    CHANNEL_STATE_CACHE
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+}
+
+fn prune_channel_state_cache(cache: &mut HashMap<(String, String), ChannelStateSlot>) {
+    if cache.len() < CHANNEL_STATE_CACHE_CAPACITY {
+        return;
+    }
+    cache.retain(|_, slot| {
+        slot.in_flight.is_some()
+            || slot
+                .cached
+                .as_ref()
+                .is_some_and(|entry| entry.fetched_at.elapsed() < CHANNEL_STATE_CACHE_TTL)
+    });
+    if cache.len() >= CHANNEL_STATE_CACHE_CAPACITY {
+        if let Some(oldest_key) = cache
+            .iter()
+            .filter(|(_, slot)| slot.in_flight.is_none())
+            .min_by_key(|(_, slot)| slot.cached.as_ref().map(|entry| entry.fetched_at))
+            .map(|(key, _)| key.clone())
+        {
+            cache.remove(&oldest_key);
+        }
+    }
+}
+
+/// Immediately invalidate any cached or in-flight `channel_state` snapshot for
+/// `(project_id, session_id)` so the next caller probes fresh host state with 0 ms extra delay.
+pub(crate) fn invalidate_channel_state(project_id: &str, session_id: &str) {
+    let mut cache = lock_state_cache();
+    if let Some(slot) = cache.get_mut(&(project_id.to_string(), session_id.to_string())) {
+        slot.generation = next_channel_state_generation();
+        slot.cached = None;
+        slot.in_flight = None;
+    }
+}
+
+struct StateProbeGuard {
+    key: (String, String),
+    probe: Arc<InFlightStateProbe>,
+    completed: bool,
+}
+
+impl Drop for StateProbeGuard {
+    fn drop(&mut self) {
+        if self.completed {
+            return;
+        }
+        {
+            let mut cache = lock_state_cache();
+            if let Some(slot) = cache.get_mut(&self.key) {
+                if slot
+                    .in_flight
+                    .as_ref()
+                    .is_some_and(|active| Arc::ptr_eq(active, &self.probe))
+                {
+                    slot.in_flight = None;
+                }
+            }
+        }
+        self.probe.complete(None);
+    }
+}
 
 fn extract_state_session_title(state: &Value) -> Option<String> {
     state
@@ -237,19 +378,93 @@ fn record_session_title(project_id: &str, session_id: &str, state: &Value) -> Op
     title
 }
 
-/// Blocking state probe used by `session_chat_options::detection`.
+fn channel_state_with_options(
+    project_id: &str,
+    session_id: &str,
+    bypass_cache: bool,
+    timeout: Duration,
+) -> Option<Value> {
+    if live(project_id, session_id, "state").is_none() {
+        invalidate_channel_state(project_id, session_id);
+        return None;
+    }
+    let key = (project_id.to_string(), session_id.to_string());
+    let (my_generation, probe) = {
+        let mut cache = lock_state_cache();
+        if !bypass_cache {
+            if let Some(slot) = cache.get(&key) {
+                if let Some(entry) = slot.cached.as_ref() {
+                    if entry.fetched_at.elapsed() < CHANNEL_STATE_CACHE_TTL {
+                        return Some(entry.value.clone());
+                    }
+                }
+                if let Some(active) = slot.in_flight.as_ref() {
+                    let active = Arc::clone(active);
+                    drop(cache);
+                    return active.wait();
+                }
+            }
+        }
+        if !cache.contains_key(&key) {
+            prune_channel_state_cache(&mut cache);
+        }
+        let slot = cache.entry(key.clone()).or_default();
+        if bypass_cache {
+            slot.generation = next_channel_state_generation();
+            slot.cached = None;
+        }
+        let probe = InFlightStateProbe::new();
+        slot.in_flight = Some(Arc::clone(&probe));
+        (slot.generation, probe)
+    };
+
+    let mut guard = StateProbeGuard {
+        key: key.clone(),
+        probe: Arc::clone(&probe),
+        completed: false,
+    };
+    let result =
+        crate::pi_chat_channel::request(project_id, session_id, "state", json!({}), timeout).ok();
+    if let Some(ref state) = result {
+        let _ = record_session_title(project_id, session_id, state);
+    }
+    {
+        let mut cache = lock_state_cache();
+        if let Some(slot) = cache.get_mut(&key) {
+            if slot
+                .in_flight
+                .as_ref()
+                .is_some_and(|active| Arc::ptr_eq(active, &probe))
+            {
+                slot.in_flight = None;
+            }
+            if slot.generation == my_generation {
+                if let Some(ref state) = result {
+                    slot.cached = Some(CachedChannelState {
+                        fetched_at: Instant::now(),
+                        value: state.clone(),
+                    });
+                }
+            }
+        }
+    }
+    probe.complete(result.clone());
+    guard.completed = true;
+    result
+}
+
+/// Blocking state probe used by `session_chat_options::detection` and background status loops.
+/// Served from a short-TTL cache with single-flight coalescing; eagerly invalidated on every ACP
+/// status, turn, approval, question, option, mode, and lifecycle change.
 pub(crate) fn channel_state(project_id: &str, session_id: &str) -> Option<Value> {
-    live(project_id, session_id, "state")?;
-    let state = crate::pi_chat_channel::request(
-        project_id,
-        session_id,
-        "state",
-        json!({}),
-        Duration::from_secs(3),
-    )
-    .ok()?;
-    let _ = record_session_title(project_id, session_id, &state);
-    Some(state)
+    channel_state_with_options(project_id, session_id, false, Duration::from_secs(3))
+}
+
+/// Blocking state probe that bypasses any cached snapshot and queries the live host directly,
+/// writing the fresh result back into the cache for subsequent callers. Used on security-critical
+/// approval checks, lost-report reconciliation, and account-switch verification.
+pub(crate) fn channel_state_fresh(project_id: &str, session_id: &str) -> Option<Value> {
+    channel_state_with_options(project_id, session_id, true, Duration::from_secs(3))
 }
 
 /// Read the latest `sessionTitle` reported by a live Native host, probing `state` at most once
@@ -297,6 +512,7 @@ pub(crate) fn cached_session_title(project_id: &str, session_id: &str) -> Option
 }
 
 /// Send a user prompt (text + optional image file paths) to an ACP session.
+#[crate::one_copy]
 pub(crate) async fn send(
     paths: &crate::paths::GxserverPaths,
     target: &SessionChatSendTarget,
@@ -400,6 +616,7 @@ pub(crate) async fn send_while(
 /// Steer a running Non-CLI turn (for example delivering an async question answer to Codex via
 /// `turn/steer`), falling back to `send(..., interrupt: true)` if the host does not advertise
 /// `"steer"`.
+#[crate::one_copy]
 pub(crate) async fn steer(
     paths: &crate::paths::GxserverPaths,
     target: &SessionChatSendTarget,
@@ -547,6 +764,7 @@ pub(crate) async fn answer_permission(
 }
 
 /// Answer a pending interactive question prompt on an ACP/Non-CLI session.
+#[crate::one_copy]
 pub(crate) async fn answer_question(
     project_id: &str,
     session_id: &str,
@@ -607,6 +825,7 @@ pub(crate) async fn stage_question(
 /// Change model/effort on a live ACP session, for the agent `family` the pick was made for.
 ///
 /// CDXC:Drafts 2026-11-30 WHY: A new chat switched to another agent keeps the old agent's Native host connected for about 0.3 s after `switchDraftAgent` answers, and a model picked for the new agent reached that old host and was counted as applied (a Cursor model set on Claude, and saved as Cursor's default). A pick whose family is not the connected host's waits as if no host were connected, so it stays pending until the right host is up.
+#[crate::one_copy]
 pub(crate) async fn set_model(
     project_id: &str,
     session_id: &str,
@@ -752,6 +971,7 @@ pub(crate) async fn set_agent(
 
 /// Persist the remembered ACP approval level on the session's `runtimeSettings` in `state.db`,
 /// with `picked` recording whether the user chose it (`acpApprovalLevelPicked`).
+#[crate::one_copy]
 pub(crate) async fn persist_approval_level(
     state: &AppState,
     project_id: &str,
@@ -806,26 +1026,27 @@ pub(crate) async fn persist_approval_level(
     .map_err(|error| DomainStateError {
         code: "internalError",
         message: format!("Could not save Native approval level: {error}"),
-    })?
+    })??;
+    invalidate_channel_state(project_id, session_id);
+    Ok(())
 }
 
 /// Read the session's current ACP approval level (live channel first, then persisted SQLite value,
 /// failing closed to `Ask` when unknown).
+#[crate::one_copy]
 pub(crate) async fn current_approval_level(
     state: &AppState,
     project_id: &str,
     session_id: &str,
 ) -> super::AcpApprovalLevel {
     if live(project_id, session_id, "state").is_some() {
-        if let Some(level) = request(
-            project_id,
-            session_id,
-            "state",
-            json!({}),
-            Duration::from_secs(5),
-        )
+        let (pid, sid) = (project_id.to_string(), session_id.to_string());
+        if let Some(level) = tokio::task::spawn_blocking(move || {
+            channel_state_with_options(&pid, &sid, true, Duration::from_secs(5))
+        })
         .await
         .ok()
+        .flatten()
         .and_then(|snap| {
             snap.get("approvalLevel")
                 .or_else(|| snap.get("mode"))
@@ -984,6 +1205,7 @@ async fn reconcile_live_host_mode_inner(
     let Some((updated_session, family)) = updated else {
         return false;
     };
+    invalidate_channel_state(project_id, session_id);
     super::pending_switch::cancel(project_id, session_id);
     state.event_hub.broadcast(json!({
         "type": "sessionUpdated",
@@ -1024,15 +1246,13 @@ pub(crate) fn reconcile_live_host_activity(
         if live(&project_id, &session_id, "state").is_none() {
             return;
         }
-        let Ok(snap) = request(
-            &project_id,
-            &session_id,
-            "state",
-            json!({}),
-            Duration::from_secs(5),
-        )
+        let (probe_pid, probe_sid) = (project_id.clone(), session_id.clone());
+        let Some(snap) = tokio::task::spawn_blocking(move || {
+            channel_state_with_options(&probe_pid, &probe_sid, true, Duration::from_secs(5))
+        })
         .await
-        else {
+        .ok()
+        .flatten() else {
             return;
         };
         let detected_family = snap
@@ -2018,6 +2238,7 @@ pub(crate) fn session_explicitly_terminal(session: &Value) -> bool {
 /// A coordinator's active threads run in their own sessions and their reports queue, so they never
 /// block switching a coordinator between turns. Also requires `can_start_on_its_conversation` so
 /// cycling never discards an unwritten or uncaptured history.
+#[crate::one_copy]
 pub(crate) async fn check_session_safe_to_switch_now(
     state: &AppState,
     project_id: &str,
@@ -2497,6 +2718,7 @@ struct PriorSwitchFields {
 /// and cycling the provider. Rolls back exact prior fields, attempts a best-effort Terminal
 /// re-wake if `/api/wakeSession` failed after `/api/sleepSession`, and always broadcasts
 /// `sessionUpdated` so no client is left with stale state.
+#[crate::one_copy]
 pub(crate) async fn execute_switch_to_acp(
     state: &AppState,
     project_id: &str,

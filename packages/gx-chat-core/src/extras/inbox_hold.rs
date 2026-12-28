@@ -15,6 +15,8 @@
 //! and web) and apps/mobile/app/src/chat/native/cards/inboxHold.ts (the phone, the same rule in
 //! TypeScript, since its core answers over a bridge and a touch needs the answer at once).
 
+use std::collections::{HashMap, HashSet};
+
 use serde_json::Value;
 
 /// A row's key, "" for a row without one (never held back).
@@ -24,47 +26,55 @@ fn key(row: &Value) -> &str {
 
 /// The keys of `rows`, in order: what a renderer holds when the pointer arrives, and again when
 /// the pill is clicked.
-pub fn held_keys(rows: &[Value]) -> Vec<String> {
-    rows.iter()
+pub fn held_keys<'a>(rows: impl IntoIterator<Item = &'a Value>) -> Vec<String> {
+    rows.into_iter()
         .map(key)
         .filter(|key| !key.is_empty())
         .map(str::to_string)
         .collect()
 }
 
-/// The rows to draw while `held` is held: the live rows it knows, in its order (so a row that moved
-/// up or down keeps its place), and how many live rows it does not know yet (the pill's count).
-/// A row without a key always shows, after the held ones.
-pub fn hold_rows(held: &[String], live: &[Value]) -> (Vec<Value>, usize) {
-    let mut shown: Vec<Value> = held
-        .iter()
-        .filter_map(|held| live.iter().find(|row| key(row) == held))
-        .cloned()
-        .collect();
+/// The rows to draw while `held` is held, by their places in `live`: the live rows it knows, in its
+/// order (so a row that moved up or down keeps its place), and how many live rows it does not know
+/// yet (the pill's count). A row without a key always shows, after the held ones.
+pub fn held_places<'a>(
+    held: &[String],
+    live: impl IntoIterator<Item = &'a Value>,
+) -> (Vec<usize>, usize) {
+    let known: HashSet<&str> = held.iter().map(String::as_str).collect();
+    let mut place_of: HashMap<&str, usize> = HashMap::new();
+    let mut unnamed = Vec::new();
     let mut waiting = 0;
-    for row in live {
-        let key = key(row);
-        if key.is_empty() {
-            shown.push(row.clone());
-        } else if !held.iter().any(|held| held == key) {
-            waiting += 1;
+    for (place, row) in live.into_iter().enumerate() {
+        match key(row) {
+            "" => unnamed.push(place),
+            key if known.contains(key) => {
+                place_of.entry(key).or_insert(place);
+            }
+            _ => waiting += 1,
         }
     }
+    let mut shown: Vec<usize> = (held.iter())
+        .filter_map(|held| place_of.get(held.as_str()).copied())
+        .collect();
+    shown.extend(unnamed);
     (shown, waiting)
 }
 
 /// A Statuses section's bulk presses (Queue all, Dismiss all, Clear all, Approve all) reach only the
-/// rows it draws (`section["rows"]`): one that waits behind the pill stays.
-pub fn only_drawn(section: &mut Value) {
-    for (ids, field) in [("statusIds", "statusId"), ("pageIds", "pageId")] {
-        let drawn: Vec<Value> = (section["rows"].as_array().into_iter().flatten())
-            .map(|row| row[field].clone())
-            .collect();
+/// rows it draws (`drawn`): one that waits behind the pill stays.
+pub fn only_drawn<'a>(section: &mut Value, drawn: impl IntoIterator<Item = &'a Value>) {
+    let (mut statuses, mut pages) = (HashSet::new(), HashSet::new());
+    for row in drawn {
+        statuses.extend(row["statusId"].as_str());
+        pages.extend(row["pageId"].as_str());
+    }
+    for (ids, drawn) in [("statusIds", statuses), ("pageIds", pages)] {
         for all in ["queueAll", "markAllRead"] {
             let named = (section.get_mut(all))
                 .and_then(|all| all.get_mut("command")?.get_mut(ids)?.as_array_mut());
             if let Some(named) = named {
-                named.retain(|id| drawn.contains(id));
+                named.retain(|id| id.as_str().is_some_and(|id| drawn.contains(id)));
             }
         }
     }

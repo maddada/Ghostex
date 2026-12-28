@@ -115,6 +115,8 @@ pub(crate) enum GpuiAppModalKind {
     /// "Paste potentially unsafe text?" for terminal paste protection (terminal_input/paste_and_shortcuts.rs).
     TerminalPasteConfirm,
     CloseSessionsConfirm,
+    /// "Remove Getting started?" (native_sidebar/getting_started/remove.rs).
+    RemoveGettingStarted,
     /// "Start a new chat with Main Hub?" before New Chat or Change Agent
     /// (native_sidebar/chief.rs).
     ChiefNewChat,
@@ -197,6 +199,7 @@ impl GpuiAppModalKind {
             "customLink" => Some(Self::CustomLink),
             "terminalPasteConfirm" => Some(Self::TerminalPasteConfirm),
             "closeSessionsConfirm" => Some(Self::CloseSessionsConfirm),
+            "removeGettingStarted" => Some(Self::RemoveGettingStarted),
             "chiefNewChat" => Some(Self::ChiefNewChat),
             _ => None,
         }
@@ -268,75 +271,81 @@ impl GpuiAppModalKind {
             Self::CustomLink => "customLink",
             Self::TerminalPasteConfirm => "terminalPasteConfirm",
             Self::CloseSessionsConfirm => "closeSessionsConfirm",
+            Self::RemoveGettingStarted => "removeGettingStarted",
             Self::ChiefNewChat => "chiefNewChat",
         }
     }
 
+    /// What the taskbar and the like call its window (window/window_name.rs). A Live page takes its
+    /// page's title once it draws.
     pub(crate) fn window_title(self) -> &'static str {
         match self {
-            Self::BrowserHistory => "Ghostex Browser History",
-            Self::AddProject => "Ghostex Add Project",
-            Self::AgentHooksRequired => "Ghostex Install Required Hooks",
-            Self::SecurityUpgrade => "Ghostex Pair Your Devices Again",
-            Self::EasyConnectHelperNotice => "Ghostex Easy Connect Is More Secure",
-            Self::MainComputer => "Ghostex Pick Your Main Computer",
-            Self::Settings => "Ghostex Settings",
-            Self::Docs => "Ghostex Docs",
-            Self::ThemeEditor => "Ghostex Floating Editor",
-            Self::Hotkeys => "Ghostex Hotkeys",
-            Self::MissingProjectFolder => "Ghostex Project Folder Missing",
+            Self::BrowserHistory => "Browser History",
+            Self::AddProject => "Add Project",
+            Self::AgentHooksRequired => "Install Required Hooks",
+            Self::SecurityUpgrade => "Pair Your Devices Again",
+            Self::EasyConnectHelperNotice => "Easy Connect Is More Secure",
+            Self::MainComputer => "Pick Your Main Computer",
+            Self::Settings => "Settings",
+            Self::Docs => "Docs",
+            Self::ThemeEditor => "Floating Editor",
+            Self::Hotkeys => "Hotkeys",
+            Self::MissingProjectFolder => "Project Folder Missing",
             Self::CommandPalette
             | Self::PreviousSessions
             | Self::RecentProjects
             | Self::StashedPrompts
             | Self::QuickAccess
-            | Self::QuickAccessFiles => "Ghostex Quick Access",
-            Self::FindPrompts => "Ghostex Search by Prompt",
-            Self::AgentsHub => "Ghostex Agents Hub",
-            Self::DelayedSend => "Ghostex Session Automations",
-            Self::RenameSession => "Ghostex Rename Session",
-            Self::SessionNote => "Ghostex Session Note",
-            Self::ExportTranscriptResult => "Ghostex Export",
-            Self::ConfigureAgents => "Ghostex Configure Agents",
-            Self::ConfigureActions => "Ghostex Actions",
-            Self::OpenTargets => "Ghostex Open Targets",
+            | Self::QuickAccessFiles => "Quick Access",
+            Self::FindPrompts => "Search by Prompt",
+            Self::AgentsHub => "Agents Hub",
+            Self::DelayedSend => "Session Automations",
+            Self::RenameSession => "Rename Session",
+            Self::SessionNote => "Session Note",
+            Self::ExportTranscriptResult => "Export",
+            Self::ConfigureAgents => "Configure Agents",
+            Self::ConfigureActions => "Actions",
+            Self::OpenTargets => "Open Targets",
             Self::Onboarding => "Welcome to Ghostex",
-            Self::RemoteGxserverInstall => "Ghostex Remote Setup",
+            Self::RemoteGxserverInstall => "Remote Setup",
             Self::RemoteSetup => "Connect a device",
-            Self::Worktree => "Ghostex Add Worktree",
-            Self::DeleteWorktree => "Ghostex Delete Worktree",
-            Self::RenameWorktree => "Ghostex Rename Worktree",
-            Self::EditProject => "Ghostex Edit Project",
+            Self::Worktree => "Add Worktree",
+            Self::DeleteWorktree => "Delete Worktree",
+            Self::RenameWorktree => "Rename Worktree",
+            Self::EditProject => "Edit Project",
             Self::NameAndFace => "Name and face",
             Self::AirSearch => "Search",
-            Self::SidebarSpaceEditor => "Ghostex Space",
-            Self::MermaidDiagram | Self::MarkdownTable | Self::VisualPage => "",
-            Self::Extension(_) => "Ghostex Extension",
-            Self::UpdateAvailable => "Ghostex Update",
-            Self::NewCoordinator => "Ghostex New Coordinator",
-            Self::NewGbot => "Ghostex New GBot",
-            Self::NewBot => "Ghostex New Bot",
-            Self::NativeModeIntro => "Ghostex Native Mode",
+            Self::SidebarSpaceEditor => "Space",
+            Self::MermaidDiagram => "Diagram",
+            Self::MarkdownTable => "Table",
+            Self::VisualPage => "Live page",
+            Self::Extension(_) => "Extension",
+            Self::UpdateAvailable => "Update",
+            Self::NewCoordinator => "New Coordinator",
+            Self::NewGbot => "New GBot",
+            Self::NewBot => "New Bot",
+            Self::NativeModeIntro => "Native Mode",
             Self::FlowHello => "Ghostex Flow",
-            Self::HexSetup => "Ghostex Dictation",
+            Self::HexSetup => "Dictation",
             Self::HeyGhostexSetup => "Hey Ghostex",
             Self::GhostexWay => "How Ghostex works",
             Self::CoordinatorsV2Intro => "Meet Coordinators v2",
-            Self::GbotSettings => "Ghostex GBot Settings",
-            Self::GbotTeam => "Ghostex GBots Team",
-            Self::MakeCoordinator => "Ghostex Make Coordinator",
-            Self::CoordinatorDetails => "Ghostex Coordinator",
-            Self::Feedback => "Ghostex Send Bug / Feedback",
-            Self::ImportChats => "Ghostex Import Chats",
-            Self::CrashReport => "Ghostex Crash Report",
-            Self::CreateLinearTicket => "Ghostex Create Linear Ticket",
-            Self::WorkLinkPicker => "Ghostex Link Session",
-            Self::AddSessionLink => "Ghostex Add a Link",
-            Self::AgentUpdatePassword => "Ghostex Password",
-            Self::CustomLink => "Ghostex Add Link",
-            Self::TerminalPasteConfirm => "Ghostex Paste",
-            Self::CloseSessionsConfirm => "Ghostex Close",
-            Self::ChiefNewChat => "Ghostex New Chat",
+            Self::GbotSettings => "GBot Settings",
+            Self::GbotTeam => "GBots Team",
+            Self::MakeCoordinator => "Make Coordinator",
+            Self::CoordinatorDetails => "Coordinator",
+            Self::Feedback => "Send Bug / Feedback",
+            Self::ImportChats => "Import Chats",
+            Self::CrashReport => "Crash Report",
+            Self::CreateLinearTicket => "Create Linear Ticket",
+            Self::WorkLinkPicker => "Link Session",
+            Self::AddSessionLink => "Add a Link",
+            Self::AgentUpdatePassword => "Password",
+            Self::CustomLink => "Add Link",
+            Self::TerminalPasteConfirm => "Paste",
+            Self::CloseSessionsConfirm => "Close",
+            Self::RemoveGettingStarted => "Getting started",
+            Self::ChiefNewChat => "New Chat",
         }
     }
 
@@ -596,6 +605,10 @@ impl GpuiAppModalKind {
                 px(crate::app::window::CLOSE_SESSIONS_CONFIRM_MODAL_WIDTH),
                 px(crate::app::window::CLOSE_SESSIONS_CONFIRM_MODAL_INITIAL_HEIGHT),
             ),
+            Self::RemoveGettingStarted => size(
+                px(crate::app::window::remove_getting_started_modal::REMOVE_GETTING_STARTED_MODAL_WIDTH),
+                px(crate::app::window::remove_getting_started_modal::REMOVE_GETTING_STARTED_MODAL_INITIAL_HEIGHT),
+            ),
             Self::ChiefNewChat => size(
                 px(crate::app::window::CHIEF_NEW_CHAT_MODAL_WIDTH),
                 px(crate::app::window::CHIEF_NEW_CHAT_MODAL_INITIAL_HEIGHT),
@@ -751,6 +764,7 @@ impl GpuiAppModalKind {
             | Self::CoordinatorsV2Intro
             | Self::TerminalPasteConfirm
             | Self::CloseSessionsConfirm
+            | Self::RemoveGettingStarted
             | Self::EditProject
             | Self::NameAndFace
             | Self::AirSearch

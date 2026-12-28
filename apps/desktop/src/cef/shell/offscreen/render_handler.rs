@@ -26,11 +26,16 @@ struct ViewGeometry {
 /// The text input state Chromium reports, for the input method's candidate window.
 #[derive(Clone, Debug, Default)]
 pub struct OffscreenImeState {
-    /// Each composed character's box, in DIPs inside the page.
+    /// Document UTF-16 range of the active composition, when Chromium reported one.
+    pub composition_range: Option<std::ops::Range<usize>>,
+    /// Each composed character's box (indexed from `composition_range.start`), in DIPs inside the
+    /// page.
     pub character_bounds: Vec<Rect>,
+    /// Document UTF-16 selection range and whether it is reversed, from `on_text_selection_changed`.
+    pub selection_range: Option<(std::ops::Range<usize>, bool)>,
     /// The caret or selection box when nothing is being composed, in DIPs inside the page.
     pub selection_bounds: Option<Rect>,
-    /// The caret as the page itself says (page_caret.rs, Linux only), in DIPs inside the page.
+    /// The caret as the page itself says (page_caret.rs), in DIPs inside the page.
     pub caret: Option<Rect>,
 }
 
@@ -52,10 +57,13 @@ pub struct OffscreenView {
     /// The text of the page's own tooltip under the pointer (`title="…"`).
     tooltip: Mutex<Option<String>>,
     ime: Mutex<OffscreenImeState>,
+    ime_bounds_changed: AtomicBool,
     caret: PageCaret,
     drag: Mutex<Option<OffscreenDrag>>,
     rate: PageFrameRate,
     display: Mutex<Option<HostDisplay>>,
+    /// The size in device pixels Chromium was last told and has not painted yet (`place`).
+    unpainted: Mutex<Option<(i32, i32)>>,
     /// The page was made to hand over GPU frames (`accelerated_paint`).
     gpu_frames: AtomicBool,
 }
@@ -66,6 +74,35 @@ pub struct HostDisplay {
     pub window: (i32, i32, i32, i32),
     pub screen: (i32, i32, i32, i32),
     pub work_area: (i32, i32, i32, i32),
+}
+
+/// Where a windowless page stands and how large it is, for `OffscreenView::place`.
+#[derive(Clone, Copy, Debug)]
+pub struct PagePlace {
+    /// The page's size in DIPs (GPUI logical pixels).
+    pub size: (i32, i32),
+    /// The window's scale (device pixels per DIP).
+    pub scale: f32,
+    /// The page's top-left corner on screen, in DIPs.
+    pub screen: (i32, i32),
+    /// The window and its monitor, when the caller knows them.
+    pub display: Option<HostDisplay>,
+}
+
+fn rect_eq(a: &Rect, b: &Rect) -> bool {
+    a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height
+}
+
+fn opt_rect_eq(a: Option<&Rect>, b: Option<&Rect>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => rect_eq(a, b),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+fn rects_eq(a: &[Rect], b: &[Rect]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| rect_eq(a, b))
 }
 
 fn cef_rect((x, y, width, height): (i32, i32, i32, i32)) -> Rect {
@@ -92,26 +129,14 @@ impl OffscreenView {
             cursor: Mutex::new(gpui::CursorStyle::Arrow),
             tooltip: Mutex::new(None),
             ime: Mutex::default(),
+            ime_bounds_changed: AtomicBool::new(false),
             caret: PageCaret::default(),
             drag: Mutex::new(None),
             rate: PageFrameRate::new(driven),
             display: Mutex::new(None),
+            unpainted: Mutex::new(None),
             gpu_frames: AtomicBool::new(false),
         })
-    }
-
-    /// Records the window and monitor the page is shown on; returns whether they changed (the
-    /// caller then tells Chromium: `notify_screen_info_changed`).
-    pub fn set_display(&self, display: HostDisplay) -> bool {
-        let mut current = self
-            .display
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        if *current == Some(display) {
-            return false;
-        }
-        *current = Some(display);
-        true
     }
 
     fn display(&self) -> Option<HostDisplay> {
@@ -149,30 +174,82 @@ impl OffscreenView {
         (geometry.screen_x, geometry.screen_y)
     }
 
-    /// Records a new size (DIPs), scale and screen position; returns whether the size and whether
-    /// the scale changed (the caller tells Chromium: `was_resized`, `notify_screen_info_changed`).
-    pub fn set_geometry(
-        &self,
-        width: i32,
-        height: i32,
-        scale: f32,
-        screen: (i32, i32),
-    ) -> (bool, bool) {
-        let mut geometry = self
-            .geometry
+    /// Gives the page its size, scale, position and monitor, and tells Chromium what changed.
+    /// False when the page keeps its old place for now; the caller asks again on its next paint
+    /// (the frame that is waited for wakes the element).
+    ///
+    /// CDXC:CefRuntime 2026-12-28 WHY:
+    /// CEF takes one size at a time and then waits for a frame of exactly that many pixels (`hold_resize_` in its render_widget_host_view_osr.cc). A new scale told during that wait reaches the renderer at once, so the awaited frame never comes and every later resize waits behind it for good: after a change of Windows' display size, or a move to a monitor with another scale, a page kept its old size until it was reloaded. So the monitor, the size and the scale are told together, never the monitor first with the old scale, and a new scale waits until the size told before was painted.
+    pub fn place(&self, browser: &cef::Browser, place: PagePlace) -> bool {
+        let scale = if place.scale > 0.0 { place.scale } else { 1.0 };
+        let (width, height) = (place.size.0.max(1), place.size.1.max(1));
+        let before = self.geometry();
+        let resized = (before.width, before.height) != (width, height);
+        let rescaled = (before.scale - scale).abs() > f32::EPSILON;
+        let mut unpainted = self
+            .unpainted
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        let scale = if scale > 0.0 { scale } else { 1.0 };
-        let resized = geometry.width != width.max(1) || geometry.height != height.max(1);
-        let rescaled = (geometry.scale - scale).abs() > f32::EPSILON;
-        *geometry = ViewGeometry {
-            width: width.max(1),
-            height: height.max(1),
+        if rescaled && unpainted.is_some() {
+            return false;
+        }
+        *self
+            .geometry
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = ViewGeometry {
+            width,
+            height,
             scale,
-            screen_x: screen.0,
-            screen_y: screen.1,
+            screen_x: place.screen.0,
+            screen_y: place.screen.1,
         };
-        (resized, rescaled)
+        let known = self.display();
+        let display = place.display.or(known);
+        *self
+            .display
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = display;
+        let moved = display != known;
+        // CEF waits for a frame after another monitor too, not after a move on the same one.
+        let monitor = |display: Option<HostDisplay>| display.map(|it| (it.screen, it.work_area));
+        let other_monitor = monitor(display) != monitor(known);
+        if !resized && !rescaled && !moved {
+            return true;
+        }
+        let Some(host) = cef::ImplBrowser::host(browser) else {
+            return true;
+        };
+        if resized || rescaled || other_monitor {
+            // As CEF counts them (`gfx::ScaleToCeiledSize`).
+            let pixels = |dips: i32| (dips as f32 * scale).ceil() as i32;
+            *unpainted = Some((pixels(width), pixels(height)));
+        }
+        // Chromium may ask the handler for the new values during these calls.
+        drop(unpainted);
+        if rescaled || moved {
+            cef::ImplBrowserHost::notify_screen_info_changed(&host);
+        }
+        if resized || rescaled {
+            cef::ImplBrowserHost::was_resized(&host);
+            self.rate.note_load_activity(browser);
+        } else if other_monitor {
+            cef::ImplBrowserHost::invalidate(&host, PaintElementType::VIEW);
+        }
+        true
+    }
+
+    /// Chromium painted a frame of `width` by `height` device pixels.
+    fn note_painted(&self, type_: &PaintElementType, width: i32, height: i32) {
+        if *type_ != PaintElementType::VIEW {
+            return;
+        }
+        let mut unpainted = self
+            .unpainted
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if *unpainted == Some((width, height)) {
+            *unpainted = None;
+        }
     }
 
     pub fn cursor(&self) -> gpui::CursorStyle {
@@ -233,11 +310,39 @@ impl OffscreenView {
         self.caret.ask(browser, self);
     }
 
-    pub(super) fn set_caret(&self, caret: Option<Rect>) {
-        self.ime
+    pub(super) fn has_composition_bounds(&self) -> bool {
+        !self
+            .ime
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
-            .caret = caret;
+            .character_bounds
+            .is_empty()
+    }
+
+    /// True once after Chromium reports updated composition character boxes or caret bounds, so
+    /// the host can call `Window::invalidate_character_coordinates`.
+    pub fn take_ime_bounds_changed(&self) -> bool {
+        self.ime_bounds_changed.swap(false, Ordering::AcqRel)
+    }
+
+    fn mark_ime_bounds_changed(&self) {
+        self.ime_bounds_changed.store(true, Ordering::Release);
+        self.frames.wake();
+    }
+
+    pub(super) fn set_caret(&self, caret: Option<Rect>) {
+        let should_notify = {
+            let mut ime = self.ime.lock().unwrap_or_else(|poison| poison.into_inner());
+            if opt_rect_eq(ime.caret.as_ref(), caret.as_ref()) {
+                false
+            } else {
+                ime.caret = caret;
+                ime.character_bounds.is_empty() && ime.caret.is_some()
+            }
+        };
+        if should_notify {
+            self.mark_ime_bounds_changed();
+        }
     }
 
     /// The drag the page is running, if any (the element moves and drops it).
@@ -401,6 +506,7 @@ wrap_render_handler! {
             let source =
                 unsafe { std::slice::from_raw_parts(buffer, width as usize * height as usize * 4) };
             self.view.rate.note_cef_paint(false);
+            self.view.note_painted(&type_, width, height);
             self.view
                 .frames
                 .push_cpu_paint(type_, dirty_rects, source, width as u32, height as u32);
@@ -415,6 +521,8 @@ wrap_render_handler! {
         ) {
             if let (Some(hook), Some(info)) = (accelerated_paint_hook(), info) {
                 self.view.rate.note_cef_paint(true);
+                let painted = &info.extra.coded_size;
+                self.view.note_painted(&type_, painted.width, painted.height);
                 hook(&self.view.frames, type_, dirty_rects, info);
             }
         }
@@ -459,26 +567,51 @@ wrap_render_handler! {
         fn on_ime_composition_range_changed(
             &self,
             _browser: Option<&mut cef::Browser>,
-            _selected_range: Option<&cef::Range>,
+            selected_range: Option<&cef::Range>,
             character_bounds: Option<&[Rect]>,
         ) {
-            let mut ime = self.view.ime.lock().unwrap_or_else(|poison| poison.into_inner());
-            ime.character_bounds = character_bounds.map(<[Rect]>::to_vec).unwrap_or_default();
+            let changed = {
+                let mut ime = self.view.ime.lock().unwrap_or_else(|poison| poison.into_inner());
+                let range = selected_range
+                    .filter(|range| range.from != u32::MAX && range.to != u32::MAX)
+                    .map(|range| {
+                        (range.from.min(range.to) as usize)..(range.from.max(range.to) as usize)
+                    });
+                let bounds = character_bounds.map(<[Rect]>::to_vec).unwrap_or_default();
+                let changed =
+                    ime.composition_range != range || !rects_eq(&ime.character_bounds, &bounds);
+                ime.composition_range = range;
+                ime.character_bounds = bounds;
+                changed
+            };
+            if changed {
+                self.view.mark_ime_bounds_changed();
+            }
         }
 
         fn on_text_selection_changed(
             &self,
             _browser: Option<&mut cef::Browser>,
             _selected_text: Option<&CefString>,
-            _selected_range: Option<&cef::Range>,
+            selected_range: Option<&cef::Range>,
         ) {
             // Chromium reports the caret's box only through the composition range; a new selection
             // ends a composition, so its boxes no longer apply.
             let mut ime = self.view.ime.lock().unwrap_or_else(|poison| poison.into_inner());
+            ime.selection_range = selected_range
+                .filter(|range| range.from != u32::MAX && range.to != u32::MAX)
+                .map(|range| {
+                    let reversed = range.from > range.to;
+                    (
+                        (range.from.min(range.to) as usize)..(range.from.max(range.to) as usize),
+                        reversed,
+                    )
+                });
             if let Some(last) = ime.character_bounds.last().cloned() {
                 ime.selection_bounds = Some(last);
             }
             ime.character_bounds.clear();
+            ime.composition_range = None;
         }
     }
 }

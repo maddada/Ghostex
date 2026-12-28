@@ -1,9 +1,8 @@
-//! The rail's Interface pages (packages/core-ui/settings-modal/tabs/theme.tsx (deleted 2026-10-01) and theme-simple-controls.tsx (deleted 2026-10-01)):
-//! Themes (Themes, Colours, Glass, Chat colours, Fine-tune colours), Text & Fonts, Size & Zoom and
-//! Window & Layout, one view drawing the page it was made for. Settings > Terminal's font, size,
-//! colour, text and Commands pane rows are drawn by this view too (terminal_page.rs). Each page's rows are
-//! one General catalog section (`theming`, `textFonts`, `sizeZoom`, `windowLayout`), so the same
-//! search finds them.
+//! Settings > Themes (packages/core-ui/settings-modal/tabs/theme.tsx (deleted 2026-10-01) and theme-simple-controls.tsx (deleted 2026-10-01)):
+//! Themes, Colours, Glass, Chat colours and Fine-tune colours, the General catalog section `theming`,
+//! so the same search finds its rows. Settings > Terminal's font, size, colour, text and Commands
+//! pane rows (terminal_page.rs) and Settings > General's font, size, window and panel rows
+//! (general_page.rs) are drawn by this view too.
 //!
 //! CDXC:Theming 2026-10-16 DECISION:
 //! User: "doesn't look so good … can we please make this look nicer? … don't copy everything", then picked direction A (Calm rows) of the mockups in docs/2026-10-16/theme-page. Supersedes the 2026-09-25 layout. The Theme page's rows carry an icon tile (this page only; other pages keep their rows). Appearance is three preview cards (System, Light, Dark). Each group is one card whose rare rows fold under a More row: Colours (Dark mode colour and Light mode colour as two rows of squares, Colourfulness; More: the sidebar and work area set apart, the active pane outline), Transparency (one Off / Dark only / Always control replacing Enable transparency and Use transparency, Strength, Blur, Behind the glass with its pictures or Live gallery; More: picture position, Live speed and brightness, play only when plugged in, the four tints, menu blur) and Chat and terminal (the two themes; More: the terminal palettes), then Related on General. The three-way choices keep the existing row control ("same as what we have now dont change this") and Blur stays as it was ("dont change this"). Custom colour is a "+" square after the squares that opens the Pick Color dialog right at it; no rows open under the colour row (2026-10-17, User: "very bad to have the same colors twice here why??? pls fix no need for these 2 rows that appear when i click on the + option in the colors pls"). The custom colour's depth has no control of its own: Colourfulness sets it (2026-10-17, the user's pick: "Remove it: Colourfulness alone sets how deep the custom colour is"). The squares are "smaller and simpler": 20px, one flat colour, today's ring drawn thinner. A search hit inside a group's More opens it. The page itself is split into four since 2026-11-18 (CDXC:Settings in model.rs): Appearance and the presets lead Themes, the active pane outline moved to Window & Layout, the terminal palettes show without a More row, Theme colours is Fine-tune colours with every row under its More row, and Related on General is gone (its two links sat in Size & Zoom and Terminal colours until 2026-11-19, when the settings they opened moved onto these pages: CDXC:Settings in the settings catalog's general/theme.rs).
@@ -18,6 +17,7 @@ mod controls;
 mod customize;
 mod font;
 pub(crate) mod gallery;
+mod general_page;
 mod interface_scale;
 mod library;
 pub(crate) mod mini_window;
@@ -35,7 +35,7 @@ mod terminal_text;
 pub(crate) mod transparency;
 mod user_themes;
 
-pub(crate) use terminal_page::terminal_rows_view;
+pub(crate) use terminal_page::look_rows_view;
 
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::{SettingOption, module, settings_catalog};
@@ -81,7 +81,7 @@ pub(super) enum MoreGroup {
     Colours,
     Transparency,
     ThemeColours,
-    /// Size & Zoom's More size options: Scale areas separately and what it shows.
+    /// General's More size options: Scale areas separately and what it shows.
     Size,
 }
 
@@ -130,15 +130,13 @@ thread_local! {
     static REMEMBERED_MORE_OPEN: Cell<[bool; 4]> = const { Cell::new([false; 4]) };
 }
 
-/// One of the rail's Interface pages (Themes, Text & Fonts, Size & Zoom, Window & Layout): the same
-/// view, drawing the groups of page `page` (CDXC:Settings 2026-11-18 in model.rs).
+/// The Themes page.
 pub(crate) fn theme_tab_view(
     store: &Entity<SettingsStore>,
-    page: SettingsTabId,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
-    cx.new(|cx| ThemeTab::new(store.clone(), page, window, cx))
+    cx.new(|cx| ThemeTab::new(store.clone(), SettingsTabId::Theme, window, cx))
         .into()
 }
 
@@ -155,7 +153,7 @@ const COLOURFULNESS_ROW_SIDE_BY_SIDE: f32 = 640.0;
 
 pub(crate) struct ThemeTab {
     pub(super) store: Entity<SettingsStore>,
-    /// Which Interface page this view draws, or Terminal for the rows it draws there.
+    /// The page this view draws: Themes, or Terminal or General for the rows it draws there.
     page: SettingsTabId,
     fields: FieldStates,
     /// Which appearance the Colourfulness preview shows while Appearance is System (the window's
@@ -164,7 +162,7 @@ pub(crate) struct ThemeTab {
     /// `splitAreas`: More colour options sets the sidebar and work area apart.
     split_areas: bool,
     more_open: [bool; 4],
-    /// Whether the last drawing of Size & Zoom had the areas sized apart (interface_scale.rs).
+    /// Whether the last drawing of General's size rows had the areas sized apart (interface_scale.rs).
     areas_were_separate: bool,
     /// Customize this look's groups that are open (customize.rs).
     folds: [bool; customize::FOLD_COUNT],
@@ -285,9 +283,6 @@ impl ThemeTab {
             }
             // From gxserver's copy: the applied line and Applied need it before the tab opens.
             page.load_community(false, cx);
-        }
-        // The preview binary's `theme-*` states are the Interface pages'.
-        if page.page != SettingsTabId::Terminal {
             page.apply_preview_state(window, cx);
         }
         page
@@ -443,9 +438,9 @@ pub(super) struct ThemeCx {
     /// This pass draws the page's Power User Flags (the fold at its bottom) instead of its body
     /// (CDXC:Settings 2026-11-27 in search.rs).
     pub(super) flags_pass: bool,
-    /// The rows are Settings > Terminal's (terminal_page.rs), whose other rows have no icon tile and
-    /// keep the modified asterisk in the gutter.
-    pub(super) on_terminal_page: bool,
+    /// The rows are Settings > Terminal's or General's (terminal_page.rs, general_page.rs), whose
+    /// other rows have no icon tile and keep the modified asterisk in the gutter.
+    pub(super) plain_rows: bool,
     /// The anchors the page body drew, so a section the fold repeats is titled "More … settings".
     shown_above_fold: Vec<String>,
     /// `hud.windowGlassBlockedBySystem`: the system's own transparency switch keeps the window opaque.
@@ -482,7 +477,7 @@ impl ThemeCx {
         let spec = RowSpec::new(label.to_string())
             .description(description.to_string())
             .keyed(&self.values, key);
-        if self.on_terminal_page {
+        if self.plain_rows {
             spec
         } else {
             spec.marker_after_label()
@@ -638,7 +633,7 @@ impl ThemeTab {
             rows.push(bool_segmented_key(
                 &p,
                 "closeButtonsOnRight",
-                t.spec_plain(
+                t.spec(
                     "closeButtonsOnRight",
                     "Close buttons",
                     "Where the X that closes dialogs and pop-up messages sits. Left (the default) is where macOS puts a window's close button.",
@@ -651,14 +646,7 @@ impl ThemeTab {
         if t.visible(panels::SCROLLBARS_KEY) {
             rows.push(self.scrollbars_row(t, cx));
         }
-        settings_section(
-            &p,
-            t.section_title("windowFrame", "Window frame"),
-            None,
-            None,
-            rows,
-        )
-        .map(IntoElement::into_any_element)
+        settings_section(&p, "Window frame", None, None, rows).map(IntoElement::into_any_element)
     }
 
     /// Ghostex uses: Dark, Light or Auto, the setup the app shows (`sidebarTheme`).
@@ -987,7 +975,7 @@ impl ThemeTab {
         rows
     }
 
-    /// Window & Layout's Panes: the active pane outline and its colour (in More colour options
+    /// Panes, in General's Power User Flags: the active pane outline and its colour (in More colour options
     /// until 2026-11-18).
     fn panes_section(
         &mut self,
@@ -1003,7 +991,7 @@ impl ThemeTab {
                 self,
                 &p,
                 "showActivePaneOutline",
-                t.spec_plain(
+                t.spec(
                     "showActivePaneOutline",
                     "Show active pane outline",
                     "Show an outline around the currently focused pane.",
@@ -1017,7 +1005,7 @@ impl ThemeTab {
                 self,
                 &p,
                 "workspaceActivePaneBorderColor",
-                t.spec_plain(
+                t.spec(
                     "workspaceActivePaneBorderColor",
                     "Active pane outline colour",
                     "Color of the outline around the currently focused pane.",
@@ -1114,7 +1102,7 @@ impl ThemeTab {
             self,
             &p,
             key,
-            if t.on_terminal_page {
+            if t.plain_rows {
                 t.spec(key, label, description)
             } else {
                 t.spec(key, label, description).icon(icon)
@@ -1130,16 +1118,8 @@ impl ThemeTab {
     }
 }
 
-/// The catalog section an Interface page renders (CDXC:Settings 2026-11-18 in the settings
-/// catalog's general/theme.rs).
-fn page_section(page: SettingsTabId) -> &'static str {
-    match page {
-        SettingsTabId::TextFonts => "textFonts",
-        SettingsTabId::SizeZoom => "sizeZoom",
-        SettingsTabId::WindowLayout => "windowLayout",
-        _ => "theming",
-    }
-}
+/// The catalog section of the Themes page.
+const SECTION: &str = "theming";
 
 impl Render for ThemeTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1150,19 +1130,13 @@ impl Render for ThemeTab {
                 hud.get("appIconPickerUnavailable").and_then(Value::as_bool) != Some(true);
             // `rowVisible(settingsSearch[section], key)` for this page's catalog section, looked up
             // once per render.
-            let section_id = page_section(self.page);
             let theming_keys: HashMap<String, bool> = settings_catalog()
-                .general_section(section_id)
+                .general_section(SECTION)
                 .map(|section| {
                     section
                         .settings
                         .iter()
-                        .map(|row| {
-                            (
-                                row.key.clone(),
-                                store.theme_row_visible(section_id, &row.key),
-                            )
-                        })
+                        .map(|row| (row.key.clone(), store.theme_row_visible(SECTION, &row.key)))
                         .collect()
                 })
                 .unwrap_or_default();
@@ -1196,7 +1170,7 @@ impl Render for ThemeTab {
                         == Some(true),
                     native_picker,
                     flags_pass: false,
-                    on_terminal_page: false,
+                    plain_rows: false,
                     shown_above_fold: Vec::new(),
                 },
                 matching,
@@ -1205,59 +1179,31 @@ impl Render for ThemeTab {
         let p = t.p;
         let tab = self.page;
         let mut blocks: Vec<PageBlock> = Vec::new();
-        match tab {
-            SettingsTabId::TextFonts => {
-                let (fonts, text) = self.font_sections(&t, window, cx);
-                blocks.extend(fonts.map(|section| PageBlock::section("fonts", section)));
-                blocks.extend(text.map(|section| PageBlock::section("text", section)));
-            }
-            SettingsTabId::SizeZoom => {
-                blocks.extend(
-                    self.interface_scale_section(&t, window, cx)
-                        .map(|section| PageBlock::section("size", section)),
-                );
-                blocks.extend(
-                    self.panel_sizes_section(&t, window, cx)
-                        .map(|section| PageBlock::section("panelSizes", section)),
-                );
-            }
-            SettingsTabId::WindowLayout => {
-                blocks.extend(
-                    self.window_frame_section(&t, cx)
-                        .map(|section| PageBlock::section("windowFrame", section)),
-                );
-                blocks.extend(
-                    self.panes_section(&t, window, cx)
-                        .map(|section| PageBlock::section("panes", section)),
-                );
-                blocks.extend(
-                    self.panels_section(&t, window, cx)
-                        .map(|section| PageBlock::section("panels", section)),
-                );
-            }
-            _ => {
-                // The 2026-12-06 redesign's order: the AI card, Ghostex uses (CDXC:Theming
-                // 2026-12-03), Themes (the setup on show: the library), Artwork, then Customize
-                // this look's folded groups (customize.rs).
-                blocks.extend(
-                    self.ai_section(&t, cx)
-                        .map(|section| PageBlock::section("designTheme", section)),
-                );
-                blocks.extend(
-                    self.appearance_section(&t, cx)
-                        .map(|section| PageBlock::section("appearance", section)),
-                );
-                blocks.extend(
-                    self.themes_section(&t, window, cx)
-                        .map(|section| PageBlock::section("themes", section)),
-                );
-                blocks.extend(
-                    self.artwork_section(&t, window, cx)
-                        .map(|section| PageBlock::section("artwork", section)),
-                );
-                blocks.extend(self.customize_blocks(&t, window, cx));
-            }
-        }
+        // The 2026-12-06 redesign's order: the AI card, Ghostex uses (CDXC:Theming
+        // 2026-12-03), Themes (the setup on show: the library), Artwork, then Customize
+        // this look's folded groups (customize.rs).
+        blocks.extend(
+            self.ai_section(&t, cx)
+                .map(|section| PageBlock::section("designTheme", section)),
+        );
+        blocks.extend(
+            self.appearance_section(&t, cx)
+                .map(|section| PageBlock::section("appearance", section)),
+        );
+        blocks.extend(
+            self.themes_section(&t, window, cx)
+                .map(|section| PageBlock::section("themes", section)),
+        );
+        blocks.extend(
+            self.artwork_section(&t, window, cx)
+                .map(|section| PageBlock::section("artwork", section)),
+        );
+        blocks.extend(self.customize_blocks(&t, window, cx));
+        // A search shows it here; while browsing it is in the fold below.
+        blocks.extend(
+            self.pop_ups_section(&t, window, cx)
+                .map(|section| PageBlock::section("popUps", section)),
+        );
         // The Power User Flags of this page, in the fold at its bottom (CDXC:Settings 2026-11-27 in
         // search.rs). Only the sections that hold a flag are drawn again.
         if !t.searching {
@@ -1273,53 +1219,28 @@ impl Render for ThemeTab {
                 ..t.clone()
             };
             let mut flag_blocks: Vec<PageBlock> = Vec::new();
-            match tab {
-                SettingsTabId::TextFonts => {
-                    let (_, text) = self.font_sections(&flags, window, cx);
-                    flag_blocks.extend(text.map(|section| PageBlock::section("text", section)));
-                }
-                SettingsTabId::SizeZoom => {
-                    flag_blocks.extend(
-                        self.panel_sizes_section(&flags, window, cx)
-                            .map(|section| PageBlock::section("panelSizes", section)),
-                    );
-                }
-                SettingsTabId::WindowLayout => {
-                    flag_blocks.extend(
-                        self.window_frame_section(&flags, cx)
-                            .map(|section| PageBlock::section("windowFrameFlags", section)),
-                    );
-                    flag_blocks.extend(
-                        self.panes_section(&flags, window, cx)
-                            .map(|section| PageBlock::section("panesFlags", section)),
-                    );
-                    flag_blocks.extend(
-                        self.panels_section(&flags, window, cx)
-                            .map(|section| PageBlock::section("panelsFlags", section)),
-                    );
-                }
-                SettingsTabId::Theme => {
-                    flag_blocks.extend(
-                        self.menu_blur_section(&flags, window, cx)
-                            .map(|section| PageBlock::section("menuBlur", section)),
-                    );
-                    if let Some(body) = self.theme_colours_section(&flags, window, cx) {
-                        flag_blocks.extend(
-                            super::super::fields::settings_section(
-                                &p,
-                                "Fine-tune colours",
-                                body.note,
-                                None,
-                                body.rows,
-                            )
-                            .map(|section| {
-                                PageBlock::section("themeColoursFlags", section.into_any_element())
-                            }),
-                        );
-                    }
-                }
-                _ => {}
+            flag_blocks.extend(
+                self.menu_blur_section(&flags, window, cx)
+                    .map(|section| PageBlock::section("menuBlur", section)),
+            );
+            if let Some(body) = self.theme_colours_section(&flags, window, cx) {
+                flag_blocks.extend(
+                    super::super::fields::settings_section(
+                        &p,
+                        "Fine-tune colours",
+                        body.note,
+                        None,
+                        body.rows,
+                    )
+                    .map(|section| {
+                        PageBlock::section("themeColoursFlags", section.into_any_element())
+                    }),
+                );
             }
+            flag_blocks.extend(
+                self.pop_ups_section(&flags, window, cx)
+                    .map(|section| PageBlock::section("popUps", section)),
+            );
             super::super::fields::push_power_user_flags(
                 &self.store,
                 &p,

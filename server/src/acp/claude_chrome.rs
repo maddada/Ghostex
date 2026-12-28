@@ -18,17 +18,15 @@
 //! sessions in a box or brought in from outside (external, Claude cloud), which cannot reach this
 //! computer's Chrome or do not run Ghostex's command.
 
-use std::collections::HashMap;
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
-use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime};
+use std::sync::LazyLock;
+use std::time::Duration;
 
 use serde_json::{Map, Value};
 
 use crate::accounts::claude_resets::ClaudeSlot;
 use crate::domain::DomainStateError;
+use crate::managed_tools::probe_cache::{ProbeOutcome, ProgramProbeCache};
 
 use super::spec::AcpLaunchProfile;
 
@@ -68,11 +66,8 @@ pub(crate) struct LeanTextJobSupport {
     pub(crate) disable_slash_commands: bool,
 }
 
-type HelpCacheKey = PathBuf;
-type HelpCacheEntry = (Option<SystemTime>, u64, ChromeFlags);
-
-static CLAUDE_CHROME_HELP_CACHE: OnceLock<Mutex<HashMap<HelpCacheKey, HelpCacheEntry>>> =
-    OnceLock::new();
+static CLAUDE_CHROME_HELP_CACHE: LazyLock<ProgramProbeCache<PathBuf, ChromeFlags>> =
+    LazyLock::new(ProgramProbeCache::new);
 
 /// Whether a create request explicitly asked to connect Chrome (accepted, changes nothing: the
 /// setting decides).
@@ -363,39 +358,16 @@ pub(crate) fn claude_cli_lean_text_job_support(prog_hint: Option<&str>) -> LeanT
     }
 }
 
-/// The Chrome flags `claude --help` lists (cached per binary path, mtime, and size). None when
-/// Claude is not found or does not answer.
+/// The Chrome flags `claude --help` lists (cached per binary path, mtime, and size). Failed or
+/// timed-out probes back off briefly instead of pinning empty flags for good.
 fn claude_cli_chrome_flags(prog_hint: Option<&str>) -> ChromeFlags {
     let Some(executable) = resolve_claude_executable_for_probe(prog_hint) else {
         return ChromeFlags::default();
     };
-    let meta = std::fs::metadata(&executable).ok();
-    let stamp = meta
-        .as_ref()
-        .map(|m| (m.modified().ok(), m.len()))
-        .unwrap_or((None, 0));
-
-    if let Ok(cache) = CLAUDE_CHROME_HELP_CACHE
-        .get_or_init(Default::default)
-        .lock()
-    {
-        if let Some(&(cached_mtime, cached_len, flags)) = cache.get(&executable) {
-            if stamp.0.is_some() && cached_mtime == stamp.0 && cached_len == stamp.1 {
-                return flags;
-            }
-        }
-    }
-
-    let flags = probe_help_chrome_flags(&executable);
-    if stamp.0.is_some() {
-        if let Ok(mut cache) = CLAUDE_CHROME_HELP_CACHE
-            .get_or_init(Default::default)
-            .lock()
-        {
-            cache.insert(executable, (stamp.0, stamp.1, flags));
-        }
-    }
-    flags
+    CLAUDE_CHROME_HELP_CACHE
+        .get_or_probe_file(&executable, || probe_help_chrome_flags(&executable))
+        .value
+        .unwrap_or_default()
 }
 
 fn resolve_claude_executable_for_probe(prog_hint: Option<&str>) -> Option<PathBuf> {
@@ -423,52 +395,29 @@ fn resolve_claude_executable_for_probe(prog_hint: Option<&str>) -> Option<PathBu
 }
 
 /// What the installed `claude` prints for `arg`, or `None` when it fails or does not answer.
+///
+/// CDXC:AgentProviders 2026-12-28 WHY:
+/// `claude` can be a small script that starts the real one. Ending only the script at the time limit left what it had started holding its output open, and reading that output to its end held a new chat for as long as the stuck program lived: 14 min 40 s, measured with a stand-in. `output_within` ends everything the command started and never reads past the limit.
 fn claude_cli_answer(executable: &Path, arg: &str) -> Option<String> {
-    let mut cmd = crate::platform::process::background_command(executable);
-    cmd.arg(arg)
-        .env_remove("CLAUDECODE")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let mut child = cmd.spawn().ok()?;
-    let stdout = child.stdout.take();
-    let reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut out) = stdout {
-            let _ = out.read_to_end(&mut buf);
-        }
-        buf
-    });
-    let deadline = Instant::now() + HELP_PROBE_TIMEOUT;
-    let ok = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status.success(),
-            Ok(None) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            Ok(None) | Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break false;
-            }
-        }
-    };
-    let bytes = reader.join().unwrap_or_default();
-    ok.then(|| String::from_utf8_lossy(&bytes).into_owned())
+    let mut command = crate::platform::process::background_command(executable);
+    command.arg(arg).env_remove("CLAUDECODE");
+    crate::managed_tools::run::output_within(command, HELP_PROBE_TIMEOUT)
+        .ok()
+        .filter(|answer| answer.status.success())
+        .map(|answer| answer.stdout)
 }
 
-fn probe_help_chrome_flags(executable: &Path) -> ChromeFlags {
+fn probe_help_chrome_flags(executable: &Path) -> ProbeOutcome<ChromeFlags> {
     let Some(help) = claude_cli_answer(executable, "--help") else {
-        return ChromeFlags::default();
+        return ProbeOutcome::Failed(None);
     };
-    let hook_modules =
-        claude_cli_answer(executable, "--version").is_some_and(|text| takes_hook_modules(&text));
+    let version = claude_cli_answer(executable, "--version");
     let lists = |flag: &str| {
         help.split_whitespace().any(|token| {
             token.trim_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-') == flag
         })
     };
-    ChromeFlags {
+    let flags = ChromeFlags {
         chrome: lists("--chrome"),
         no_chrome: lists("--no-chrome"),
         prompt_suggestions: lists("--prompt-suggestions"),
@@ -476,7 +425,14 @@ fn probe_help_chrome_flags(executable: &Path) -> ChromeFlags {
         setting_sources: lists("--setting-sources"),
         strict_mcp_config: lists("--strict-mcp-config"),
         disable_slash_commands: lists("--disable-slash-commands"),
-        hook_modules,
+        hook_modules: version.as_deref().is_some_and(takes_hook_modules),
+    };
+    if version.is_some() {
+        ProbeOutcome::Good(flags)
+    } else {
+        // `--help` answered, so keep its flags now and during the short retry pause, then try
+        // again to read `--version` for hooks-module support.
+        ProbeOutcome::Failed(Some(flags))
     }
 }
 
