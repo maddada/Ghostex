@@ -106,6 +106,10 @@ fn sound_path(block: &ChatBlock) -> Option<&str> {
     }
 }
 
+fn on_share(path: Option<&str>) -> bool {
+    path.is_some_and(sound_file::is_on_share)
+}
+
 /// Whether `first` still waits for the file `second` already has.
 fn knows_less(first: &ChatBlock, second: &ChatBlock) -> bool {
     let waits = |block: &ChatBlock| matches!(block, ChatBlock::SoundRef { state: Some(_), .. });
@@ -129,7 +133,7 @@ pub(crate) fn message_sounds(
                 length_ms,
                 state,
                 failure,
-            } => Some(json!({
+            } if !on_share(path.as_deref()) => Some(json!({
                 "path": path,
                 "name": name,
                 "lengthMs": length_ms,
@@ -147,6 +151,7 @@ pub(crate) fn message_sounds(
         let Some(path) = reference["path"]
             .as_str()
             .filter(|path| reference["kind"] != "comment" && sound_file::is_sound_path(path))
+            .filter(|path| !on_share(Some(path)))
         else {
             continue;
         };

@@ -45,6 +45,17 @@ pub fn is_sound_path(path: &str) -> bool {
     mime_for_path(path).is_some()
 }
 
+/// Whether `path` is on a network share (`\\server\share`, `//server/share`).
+///
+/// CDXC:Security 2026-12-29 WHY: Windows signs in to a share as soon as anything there is looked at,
+/// so a message could send this account's sign-in to any server by naming a sound on it. Such a
+/// path stays a link and gets no player, whose length is read without a press.
+pub fn is_on_share(path: &str) -> bool {
+    let mut start = path.bytes().take(2);
+    let slash = |byte: Option<u8>| matches!(byte, Some(b'/' | b'\\'));
+    slash(start.next()) && slash(start.next())
+}
+
 /// The extension a sound of this media type is saved under.
 pub fn extension_for_mime(mime: &str) -> Option<&'static str> {
     let mime = mime.split(';').next().unwrap_or_default().trim();

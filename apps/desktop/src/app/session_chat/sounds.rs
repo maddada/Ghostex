@@ -63,6 +63,9 @@ impl GhostexGpuiApp {
         let Ok(path) = gpui_chat_file_url_path(path.trim()) else {
             return Task::ready(Err(SoundFailure::Gone));
         };
+        if ghostex_gx_protocol::sound_file::is_on_share(&path) {
+            return Task::ready(Err(SoundFailure::Gone));
+        }
         let executor = cx.background_executor().clone();
         let Some(key) = self.remote_chat_file_key(session_id) else {
             let context = self.session_chat_file_resolution_context(session_id).ok();

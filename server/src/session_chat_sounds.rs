@@ -269,6 +269,9 @@ fn local_path(uri: &str) -> Option<PathBuf> {
         [b'/', drive, b':', ..] if drive.is_ascii_alphabetic() => &path[1..],
         _ => &path,
     };
+    if sound_file::is_on_share(path) {
+        return None;
+    }
     let path = PathBuf::from(path);
     (path.is_absolute() && sound_file::is_sound_path(&path.to_string_lossy())).then_some(path)
 }
