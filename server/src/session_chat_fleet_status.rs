@@ -235,10 +235,17 @@ fn refresh_fleet_status(
             let mut filtered_sessions = Vec::new();
             let mut candidate_names = Vec::new();
             for session in all_running.iter() {
-                if matches!(
-                    session_chat_option_agent(session_chat_agent_for_session(session).as_deref()),
-                    Some(SessionChatOptionAgent::Claude | SessionChatOptionAgent::Codex)
-                ) {
+                // Native ACP sessions resolve their child process via `acp::channel::channel_state`
+                // (`session_chat_fleet_process::native_host_child`) and never run an interactive
+                // TUI inside `zmx`, so skip priming `zmx` `/proc` process identities for them.
+                if !crate::acp::session_is_acp(session)
+                    && matches!(
+                        session_chat_option_agent(
+                            session_chat_agent_for_session(session).as_deref()
+                        ),
+                        Some(SessionChatOptionAgent::Claude | SessionChatOptionAgent::Codex)
+                    )
+                {
                     if let Some(name) = session.get("zmxName").and_then(serde_json::Value::as_str) {
                         candidate_names.push(name.to_string());
                     }
@@ -316,8 +323,9 @@ fn refresh_fleet_status(
         ) else {
             continue;
         };
+        let is_acp = crate::acp::session_is_acp(session);
         let key = crate::server::session_observer_key(project_id, session_id);
-        if option_agent == Some(SessionChatOptionAgent::Claude) {
+        if option_agent == Some(SessionChatOptionAgent::Claude) && !is_acp {
             live_claude_keys.insert(key.clone());
         }
         if state
@@ -335,9 +343,11 @@ fn refresh_fleet_status(
         }
         // This daemon-wide observer reads evidence only. The full chat detector
         // can dismiss a Claude diff panel, which belongs to the user's open chat.
-        // Back off 512-row captures on idle Claude sessions (not working, no active fleet or
-        // monitor) from 5s to 25s while keeping 5s for working or active fleet/monitor sessions.
-        let capture = if option_agent == Some(SessionChatOptionAgent::Claude) {
+        // Native ACP Claude sessions have no interactive TUI footer in their `zmx` PTY (only
+        // static host logs), so skip 512-row PTY captures for them altogether. For Terminal
+        // Claude sessions, back off idle captures (not working, no active fleet or monitor)
+        // from 5s to 25s while keeping 5s for working or active fleet/monitor sessions.
+        let capture = if option_agent == Some(SessionChatOptionAgent::Claude) && !is_acp {
             let is_working =
                 crate::presentation::presentation_activity(session, &now_iso) == "working";
             let has_fleet =
@@ -388,7 +398,8 @@ fn refresh_fleet_status(
             return;
         }
         let previous_fleet =
-            if option_agent == Some(SessionChatOptionAgent::Claude) && capture.is_none() {
+            if option_agent == Some(SessionChatOptionAgent::Claude) && !is_acp && capture.is_none()
+            {
                 state
                     .session_chat_option_cache
                     .lock()
@@ -401,7 +412,7 @@ fn refresh_fleet_status(
             Some(capture) => crate::session_chat_fleet_progress::ScreenObservation::Observed(Some(
                 capture.text.as_str(),
             )),
-            None if option_agent == Some(SessionChatOptionAgent::Claude) => {
+            None if option_agent == Some(SessionChatOptionAgent::Claude) && !is_acp => {
                 crate::session_chat_fleet_progress::ScreenObservation::Skipped {
                     previous: previous_fleet.as_ref().map(|fleet| fleet.agents.as_slice()),
                 }
@@ -426,6 +437,7 @@ fn refresh_fleet_status(
         }
         let observation = match option_agent {
             Some(SessionChatOptionAgent::Codex) => Some(None),
+            Some(SessionChatOptionAgent::Claude) if is_acp => Some(None),
             Some(SessionChatOptionAgent::Claude) => capture.map(|capture| {
                 // Claude Code counts background shells only in its mode line now (CDXC:SessionStatus
                 // 2026-11-06 on `claude_footer_background_activity`).
@@ -485,4 +497,11 @@ fn refresh_fleet_status(
     loop_state
         .idle_claude_captures
         .retain(|key, _| live_claude_keys.contains(key));
+}
+
+#[cfg(test)]
+pub(crate) fn refresh_fleet_status_once_for_test(state: &AppState) {
+    let (_tx, rx) = tokio::sync::broadcast::channel(1);
+    let mut loop_state = FleetStatusLoopState::new();
+    refresh_fleet_status(state, &rx, &mut loop_state);
 }

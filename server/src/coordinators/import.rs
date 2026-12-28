@@ -43,7 +43,8 @@ use super::state::{
 use super::thread_shelves::keep_thread_under_coordinator;
 use super::v2_rollout::is_coordinator_v2;
 use super::work::{
-    list_work_items, next_item_number, write_work_item, WorkEvent, WorkItem, WorkThread,
+    after_work_items_committed, insert_new_work_item_in_tx, list_work_items, next_item_number,
+    write_work_item_row, WorkEvent, WorkItem, WorkThread,
 };
 use super::work_requests::{list_archived_items, transfer_items_with_exclusions, TransferTagState};
 use crate::domain::{DomainRepository, DomainStateError};
@@ -405,6 +406,7 @@ impl ImportPostCommit {
             return;
         }
         super::remote_threads::note_remote_threads_written();
+        after_work_items_committed(db, &[&self.source_key, &self.dest_key]);
         crate::server::session_change_committed(
             state,
             repository,
@@ -732,7 +734,7 @@ pub(crate) fn run_coordinator_import_in_transaction(
                 closed.waits.clear();
                 closed.now = reason.clone();
                 closed.record("auto-close", format!("Skipped on import: {reason}"), &now);
-                let _ = write_work_item(db, source_key, &closed);
+                let _ = write_work_item_row(db, source_key, &closed);
             }
         }
     }
@@ -795,11 +797,15 @@ pub(crate) fn run_coordinator_import_in_transaction(
             .max()
             .unwrap_or(0);
         for req in unlinked_user_requests(db, source_key, &source_all_items) {
-            next += 1;
-            let target = format!("{dest_ref}:R{next}");
-            if !options.dry_run {
-                db.execute("INSERT INTO coordinator_user_requests(coordinatorProjectId,coordinatorSessionId,requestNumber,text,createdAt,skippedReason) VALUES(?1,?2,?3,?4,?5,'')",
-                    params![dest_key.0,dest_key.1,next,req.text,req.created_at]).map_err(sql_error)?;
+            next = if !options.dry_run {
+                let assigned = super::work_requests::insert_new_user_request(
+                    db,
+                    dest_key,
+                    &req.text,
+                    &req.created_at,
+                    next + 1,
+                )?;
+                let target = format!("{dest_ref}:R{assigned}");
                 skip_user_request(
                     db,
                     source_key,
@@ -807,7 +813,11 @@ pub(crate) fn run_coordinator_import_in_transaction(
                     &format!("Transferred to {target}"),
                     &now,
                 )?;
-            }
+                assigned
+            } else {
+                next + 1
+            };
+            let target = format!("{dest_ref}:R{next}");
             moved_requests.push(ReceiptEntry {
                 kind: "userRequest".into(),
                 id: req.reference(),
@@ -1327,12 +1337,9 @@ pub(crate) fn run_coordinator_import_in_transaction(
             continue;
         }
         existing_open_titles.insert(norm);
-        let num = next_later_num;
-        next_later_num += 1;
-        let w_ref = format!("W{num}");
-        if !options.dry_run {
-            let item = WorkItem {
-                number: num,
+        let w_ref = if !options.dry_run {
+            let mut item = WorkItem {
+                number: 0,
                 title: plan.title.clone(),
                 status: "later".to_string(),
                 // CDXC:Coordinators 2026-12-12 DECISION (Q1104 `separate-reminders`):
@@ -1357,7 +1364,8 @@ pub(crate) fn run_coordinator_import_in_transaction(
                 updated_at: now.clone(),
                 ..WorkItem::default()
             };
-            write_work_item(db, dest_key, &item)?;
+            let num = insert_new_work_item_in_tx(db, dest_key, &mut item)?;
+            let w_ref = format!("W{num}");
             record_imported_item(
                 db,
                 source_key,
@@ -1367,7 +1375,12 @@ pub(crate) fn run_coordinator_import_in_transaction(
                 &w_ref,
                 options.handoff_id.as_deref(),
             )?;
-        }
+            w_ref
+        } else {
+            let num = next_later_num;
+            next_later_num += 1;
+            format!("W{num}")
+        };
         let row = json!({
             "to": w_ref,
             "title": plan.title,

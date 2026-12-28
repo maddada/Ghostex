@@ -452,6 +452,16 @@ impl Render for GpuiTitlebarPopupWindow {
                     this.forward_to_main_window(Box::new(action), cx);
                 }),
             )
+            // On Linux a dropdown's own window has the keyboard, so the zoom keys come here.
+            .on_action(cx.listener(|this, _: &ZoomInFocusedSurface, _window, cx| {
+                this.forward_to_main_window(Box::new(ZoomInFocusedSurface), cx);
+            }))
+            .on_action(cx.listener(|this, _: &ZoomOutFocusedSurface, _window, cx| {
+                this.forward_to_main_window(Box::new(ZoomOutFocusedSurface), cx);
+            }))
+            .on_action(cx.listener(|this, _: &ResetFocusedSurfaceZoom, _window, cx| {
+                this.forward_to_main_window(Box::new(ResetFocusedSurfaceZoom), cx);
+            }))
             .on_action(cx.listener(|this, _: &UseOlderPageDrawing, _window, cx| {
                 this.forward_to_main_window(Box::new(UseOlderPageDrawing), cx);
             }))
@@ -782,6 +792,8 @@ pub(crate) enum GpuiTitlebarReadingPanelState {
         list_state: gpui::ListState,
         /// Flattened row descriptors rendered on demand by `list_state`.
         rows: Vec<NotificationListRow>,
+        /// The zoom `list_state` measured the rows at.
+        drawn_scale: f32,
     },
 }
 
@@ -858,6 +870,7 @@ impl GpuiTitlebarReadingPanel {
 
 impl Render for GpuiTitlebarReadingPanel {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        self.sync_notifications_zoom();
         let content = match self.state {
             GpuiTitlebarReadingPanelState::Resources { .. } => {
                 self.render_resources(cx).into_any_element()

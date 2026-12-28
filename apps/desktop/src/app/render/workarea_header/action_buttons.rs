@@ -161,6 +161,7 @@ impl GhostexGpuiApp {
         &self,
         spec: WorkareaHeaderSplitButton,
         compact: bool,
+        scale: f32,
         primary: WorkareaHeaderPress,
         menu: WorkareaHeaderPress,
         window: &mut Window,
@@ -174,6 +175,8 @@ impl GhostexGpuiApp {
         and GPUI delivers its normal mouse handlers. This is button-local
         ownership, not an overlay or synthetic event route.
         */
+        let at_scale = |length: f32| px(length * scale);
+        let segment_radius = px(TITLEBAR_SPLIT_BUTTON_RADIUS * scale - 1.0);
         let kind = spec.kind;
         let open = self.titlebar_popup_menu_open(kind);
         let icon_color = if open {
@@ -203,15 +206,13 @@ impl GhostexGpuiApp {
             .h_full()
             .items_center()
             .justify_center()
-            .gap(px(6.0))
-            .pl(px(if compact { 9.0 } else { 10.0 }))
-            .pr(px(if compact { 7.0 } else { 9.0 }))
-            .rounded_l(titlebar_split_button_segment_radius(
-                TITLEBAR_CONTROL_HEIGHT,
-            ))
+            .gap(at_scale(6.0))
+            .pl(at_scale(if compact { 9.0 } else { 10.0 }))
+            .pr(at_scale(if compact { 7.0 } else { 9.0 }))
+            .rounded_l(segment_radius)
             .when(cfg!(target_os = "windows"), |this| this.occlude())
             .text_color(icon_color)
-            .text_size(px(12.5))
+            .text_size(at_scale(12.5))
             .cursor_default()
             .hover(move |this| {
                 this.bg(titlebar_split_button_hover_color())
@@ -250,7 +251,7 @@ impl GhostexGpuiApp {
                                 paint_titlebar_git_busy_spinner(bounds, window);
                             },
                         )
-                        .size(px(15.0)),
+                        .size(at_scale(15.0)),
                     )
                 } else if spec.hide_icon && !compact {
                     this
@@ -259,10 +260,14 @@ impl GhostexGpuiApp {
                         div()
                             .flex()
                             .flex_shrink_0()
-                            .size(px(HEADER_ICON_BOX))
+                            .size(at_scale(HEADER_ICON_BOX))
                             .items_center()
                             .justify_center()
-                            .child(titlebar_svg_icon(spec.icon, spec.icon_size, icon_color)),
+                            .child(titlebar_svg_icon(
+                                spec.icon,
+                                spec.icon_size * scale,
+                                icon_color,
+                            )),
                     )
                 }
             })
@@ -283,11 +288,9 @@ impl GhostexGpuiApp {
             .h_full()
             .items_center()
             .justify_center()
-            .pl(px(5.0))
-            .pr(px(6.0))
-            .rounded_r(titlebar_split_button_segment_radius(
-                TITLEBAR_CONTROL_HEIGHT,
-            ))
+            .pl(at_scale(5.0))
+            .pr(at_scale(6.0))
+            .rounded_r(segment_radius)
             .when(cfg!(target_os = "windows"), |this| this.occlude())
             .cursor_default()
             .when(open, |this| this.bg(titlebar_split_button_open_color()))
@@ -316,14 +319,15 @@ impl GhostexGpuiApp {
             )
             .child(titlebar_svg_icon(
                 TITLEBAR_ICON_CHEVRON_DOWN,
-                12.0,
+                12.0 * scale,
                 icon_color,
             ));
 
-        titlebar_split_button_frame(h_flex().id(spec.id), TITLEBAR_CONTROL_HEIGHT)
+        titlebar_split_button_frame(h_flex().id(spec.id), TITLEBAR_CONTROL_HEIGHT * scale)
+            .rounded(at_scale(TITLEBAR_SPLIT_BUTTON_RADIUS))
             .relative()
             .flex_shrink_0()
-            .ml(px(4.0))
+            .ml(at_scale(4.0))
             .items_center()
             .overflow_hidden()
             .when(spec.dimmed, |this| this.opacity(0.5))
@@ -366,10 +370,11 @@ impl GhostexGpuiApp {
     }
 
     /// Start, Open and Commit, for the header and for a pane's bar in Ghostex Flow
-    /// (islands/bar_buttons.rs). `drawn` leaves out those it is not true for.
+    /// (islands/bar_buttons.rs), `scale` times as big. `drawn` leaves out those it is not true for.
     pub(crate) fn render_project_buttons(
         &self,
         compact: bool,
+        scale: f32,
         drawn: impl Fn(HeaderSlot) -> bool,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
@@ -434,6 +439,7 @@ impl GhostexGpuiApp {
                     hide_icon: false,
                 },
                 compact,
+                scale,
                 run_quick_action,
                 toggle_quick_actions_menu,
                 window,
@@ -455,6 +461,7 @@ impl GhostexGpuiApp {
                     hide_icon: false,
                 },
                 compact,
+                scale,
                 open_active_open_target,
                 toggle_open_targets_menu,
                 window,
@@ -475,7 +482,7 @@ impl GhostexGpuiApp {
                             .titlebar_git_menu_state
                             .as_ref()
                             .is_some_and(|state| state.is_busy),
-                        rich_label: git_summary.render(),
+                        rich_label: git_summary.render(scale),
                         tooltip: git_summary
                             .tooltip()
                             .map(SharedString::from)
@@ -483,6 +490,7 @@ impl GhostexGpuiApp {
                         hide_icon: git_summary.shows_arrows(),
                     },
                     compact,
+                    scale,
                     toggle_git_menu,
                     toggle_git_menu,
                     window,
@@ -523,7 +531,7 @@ impl GhostexGpuiApp {
         divider, arrow) with a gap between them again. Supersedes the shared outline of
         2026-11-19 (Q4196 C); the pins, the ⋯ menu and the one icon size from that change stay.
         */
-        let segments = self.render_project_buttons(compact, drawn, window, cx);
+        let segments = self.render_project_buttons(compact, 1.0, drawn, window, cx);
         let buttons = h_flex()
             .flex_shrink_0()
             .h(px(TITLEBAR_CONTROL_HEIGHT))
@@ -551,7 +559,7 @@ impl GhostexGpuiApp {
                 crate::app::voice_agent::voice_agent_on()
                     && shown(HeaderControl::Voice)
                     && drawn(HeaderSlot::Voice),
-                |this| this.child(self.render_workarea_header_voice_button(cx)),
+                |this| this.child(self.render_workarea_header_voice_button(1.0, cx)),
             )
             .children(segments);
         // The pinned controls and the two panel toggles never scroll out of reach: only the split buttons

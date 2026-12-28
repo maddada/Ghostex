@@ -23,13 +23,14 @@ impl GhostexGpuiApp {
         &self,
         cx: &mut gpui::Context<Self>,
     ) -> Option<AnyElement> {
-        self.render_session_details_button(self.session_details_target_session()?, cx)
+        self.render_session_details_button(self.session_details_target_session()?, 1.0, cx)
     }
 
-    /// The button for the chat of `session`, which is the one in front.
+    /// The button for the chat of `session`, which is the one in front, `scale` times as big.
     pub(crate) fn render_session_details_button(
         &self,
         session: TerminalSessionId,
+        scale: f32,
         cx: &mut gpui::Context<Self>,
     ) -> Option<AnyElement> {
         let chat = self.native_chat_view_for_shell_session(session)?;
@@ -63,10 +64,10 @@ impl GhostexGpuiApp {
                 .flex()
                 .flex_shrink_0()
                 .items_center()
-                .gap(px(5.0))
-                .h(px(TITLEBAR_CONTROL_HEIGHT))
-                .px(px(TITLEBAR_BUTTON_HORIZONTAL_PADDING))
-                .rounded(px(TITLEBAR_BUTTON_RADIUS))
+                .gap(px(5.0 * scale))
+                .h(px(TITLEBAR_CONTROL_HEIGHT * scale))
+                .px(px(TITLEBAR_BUTTON_HORIZONTAL_PADDING * scale))
+                .rounded(px(TITLEBAR_BUTTON_RADIUS * scale))
                 .cursor_default()
                 .when(cfg!(target_os = "windows"), |this| this.occlude())
                 .when(open, |this| this.bg(titlebar_button_hover_color()))
@@ -75,17 +76,17 @@ impl GhostexGpuiApp {
                     div()
                         .flex()
                         .flex_shrink_0()
-                        .size(px(super::header_pins::HEADER_ICON_BOX))
+                        .size(px(super::header_pins::HEADER_ICON_BOX * scale))
                         .items_center()
                         .justify_center()
                         .child(session_details_ring(
                             percent.unwrap_or(0.0) as f32,
                             text.opacity(0.18),
                             text,
-                            14.0,
+                            14.0 * scale,
                         )),
                 )
-                .child(session_details_ring_label(label, text))
+                .child(session_details_ring_label(label, text, scale))
                 .tooltip(move |window, cx| {
                     crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
                 })
