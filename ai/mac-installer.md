@@ -2,7 +2,7 @@
 
 `apps/mac-installer` builds "Install Ghostex.app". Its disk image holds Ghostex packed far tighter than a disk image can (one xz file, `Ghostex.tar.xz`), and a double-click unpacks it into Applications and opens it. It needs no internet and leaves nothing of itself behind.
 
-**It joins a release only after its own test.** The user said "Yes, build and test it" (2026-12-26), and on 2026-12-27 that 14.4.0 may offer it once the test has passed, which agents run: "do test on mac14 please i dont want to test aything manually im tired u handle it". No release waits for it.
+**It joins a release only after its own test.** The user said "Yes, build and test it" (2026-12-26), and on 2026-12-27 that the next release (15.0.0) may offer it once the test has passed, which agents run: "do test on mac14 please i dont want to test aything manually im tired u handle it". No release waits for it.
 
 Measured on the published 14.2.0 app: 99.4 MB as today's disk image, 68.2 MB packed. Unpacking took 2.4 to 3.1 s and 333 MiB of memory on a Linux cloud box, packing 3 min 18 s and 3.5 GiB.
 
@@ -36,7 +36,7 @@ Start this only when the whole release is out and its run has finished: a releas
 2. **Read the reports and pictures** on that run. They cover a real download (macOS's question, and Apple's servers out of reach), installing over an open Ghostex while a program runs in one of its terminals, an account that can't change Applications, a permission given to the release before it, signing, both approvals, the installed files and how long it takes.
 3. **Do the update test with this file**, below.
 4. **Publish, only after step 3 passed with this very file.** That is the user's one condition, and the form has a box for it: without it the run stops. `bun run release:verify -- <version>` has to pass first: a release whose Windows part still waits for a re-run is not finished. Then start the same workflow again with the version, that run's id, the SHA-256 and the box ticked. It adds the one file and its download link and proves that every other file is unchanged. It refuses when the release's Mac app was replaced after the build. Run `release:verify` once more afterwards.
-5. **What the public reads.** Until the installer is on the page, the Mac download is the normal disk image (about 80 MB for 14.4.0), so no release note, post or page says 55 MB before that.
+5. **What the public reads.** Until the installer is on the page, the Mac download is the normal disk image (about 80 MB for 15.0.0), so no release note, post or page says 55 MB before that.
 6. **Website** (`maddada-com`), once: `src/routes/download/$platform.tsx` and the docs page `ghostex-docs/docs/install.mdx`, when the first release has the file.
 
 If a check fails, the release stays as it is, without the installer. To replace the Mac app of a release that already has the installer, delete the installer from its page first (`gh release delete-asset`), because it holds the old app; the replacement refuses to run otherwise.
