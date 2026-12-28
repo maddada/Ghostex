@@ -634,13 +634,12 @@ impl InboxPage {
                     p,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    let (machine, project_id) = (machine.clone(), project_id.clone());
+                    let muted = ghostex_gx_core::ProjectKey {
+                        machine: machine.clone(),
+                        project_id: project_id.clone(),
+                    };
                     this.with_app(cx, move |app, cx| {
-                        app.gx_store_choose_inbox_project(
-                            machine,
-                            json!({ "op": "mute", "projectId": project_id, "muted": false }),
-                            cx,
-                        )
+                        app.gx_store_mute_project(muted, false, cx)
                     });
                 }))
             }))
@@ -650,11 +649,13 @@ impl InboxPage {
     fn render_muted_space(
         &self,
         list: &InboxList,
+        machine: &ghostex_gx_core::MachineId,
         space: &serde_json::Value,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let space_id = text(space, "spaceId").to_string();
+        let machine_id = machine.remote_id().map(str::to_string);
         let members = space["projectIds"].as_array().map_or(0, Vec::len);
         let waits: usize = (list.projects.iter())
             .filter(|project| {
@@ -684,12 +685,14 @@ impl InboxPage {
                     p,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    let space_id = space_id.clone();
+                    let command = json!({
+                        "type": "setSpaceMuted",
+                        "machineId": machine_id,
+                        "spaceId": space_id,
+                        "muted": false,
+                    });
                     this.with_app(cx, move |app, cx| {
-                        app.gx_store_run_mute(
-                            &json!({ "type": "setSpaceMuted", "spaceId": space_id, "muted": false }),
-                            cx,
-                        );
+                        app.gx_store_run_mute(&command, cx);
                     });
                 }))
             }))
@@ -753,8 +756,8 @@ impl InboxPage {
                 })),
             );
             if self.muted_open {
-                for (_, space) in spaces {
-                    column = column.child(self.render_muted_space(&list, space, p, cx));
+                for (machine, space) in spaces {
+                    column = column.child(self.render_muted_space(&list, machine, space, p, cx));
                 }
                 for project in muted {
                     column = column.child(self.render_muted(project, p, cx));

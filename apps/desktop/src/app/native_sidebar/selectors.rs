@@ -482,7 +482,7 @@ impl GhostexGpuiApp {
             space.logo.as_deref(),
             project.as_ref(),
             color,
-            if space.muted && super::muted::mute_look().dim {
+            if space.muted {
                 super::muted::MUTED_OPACITY
             } else if has_status {
                 0.8
@@ -522,7 +522,7 @@ impl GhostexGpuiApp {
             .cursor_pointer()
             // A hidden Space, drawn while Show Hidden is on (gx-core `SpaceView::hidden`).
             .when(space.hidden, |row| row.opacity(0.4))
-            .when(space.muted && super::muted::mute_look().bell, |row| {
+            .when(space.muted, |row| {
                 row.child(
                     div()
                         .absolute()

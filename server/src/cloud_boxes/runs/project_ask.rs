@@ -3,7 +3,7 @@
 //! command that asked has ended meanwhile.
 //!
 //! CDXC:CloudBoxes 2026-12-26 DECISION:
-//! User, of the "Raise the cloud box limit?" card: "This card has to be in my inbox […] But it has to be a blocker so I can notice it, and it gets a notification on my phone." Their words were about this kind of card, so a project's first box asks the same way (server/src/owner_asks/). It isn't about one day, so unlike the limit's it doesn't end at midnight.
+//! User, of the "Raise the cloud box limit?" card: "This card has to be in my inbox […] But it has to be a blocker so I can notice it, and it gets a notification on my phone." Their words were about this kind of card, so a project's first box asks the same way (server/src/owner_asks/). It isn't about one day, so unlike the limit's it doesn't end at midnight. A muted project's asks reach nobody (CDXC:Mute in server/src/inbox_list/mutes.rs).
 
 use ghostex_gx_protocol::approval::ApprovalRequest;
 use serde_json::json;

@@ -2,7 +2,7 @@
 //! goes to its gxserver's Inbox choices, a Space's into this computer's Spaces document, written
 //! like Hide Space's (space_hide.rs).
 
-use ghostex_gx_core::{MachineId, SpacesDocument, plan_space_muted};
+use ghostex_gx_core::{MachineId, ProjectKey, SpacesDocument, plan_space_muted};
 use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
@@ -14,6 +14,28 @@ impl GhostexGpuiApp {
         self.gx_store_space_hidden(space_id)?;
         let document = self.gx_store.spaces.sync.document();
         document.state.spaces.get(space_id).map(|space| space.muted)
+    }
+
+    /// Mutes or unmutes a project on every computer that has it: a mute is kept by each gxserver, and
+    /// the sidebar shows the copies as one project. A copy whose computer is away keeps its own.
+    pub(crate) fn gx_store_mute_project(
+        &mut self,
+        project: ProjectKey,
+        muted: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let copies: Vec<ProjectKey> = (self.gx_store.sidebar_list.view())
+            .project_copies(&project.to_sidebar_group_id())
+            .into_iter()
+            .flatten()
+            .filter(|copy| copy.connected)
+            .filter_map(|copy| ProjectKey::parse_sidebar_group_id(&copy.group_id))
+            .filter(|copy| *copy != project)
+            .collect();
+        for copy in std::iter::once(project).chain(copies) {
+            let params = json!({ "op": "mute", "projectId": copy.project_id, "muted": muted });
+            self.gx_store_choose_inbox_project(copy.machine, params, cx);
+        }
     }
 
     /// Answers `setProjectMuted` and `setSpaceMuted`. Returns `true` when the command is one.
@@ -29,9 +51,10 @@ impl GhostexGpuiApp {
         let muted = message["muted"] == true;
         match message["type"].as_str() {
             Some("setProjectMuted") => {
-                let params =
-                    json!({ "op": "mute", "projectId": message["projectId"], "muted": muted });
-                self.gx_store_choose_inbox_project(MachineId::Local, params, cx);
+                let group = message["groupId"].as_str().unwrap_or_default();
+                if let Some(project) = ProjectKey::parse_sidebar_group_id(group) {
+                    self.gx_store_mute_project(project, muted, cx);
+                }
                 true
             }
             Some("setSpaceMuted") => {
@@ -39,6 +62,14 @@ impl GhostexGpuiApp {
                 let space_id = message["spaceId"].as_str().unwrap_or_default();
                 if let Some(document) = plan_space_muted(&held, space_id, muted) {
                     self.gx_document_edit::<SpacesDocument>(document, cx);
+                } else if let Some(id) = message["machineId"].as_str() {
+                    // A Space only that computer has (the Inbox lists every computer's).
+                    let params = json!({ "op": "muteSpace", "spaceId": space_id, "muted": muted });
+                    self.gx_store_choose_inbox_project(
+                        MachineId::Remote(id.to_string()),
+                        params,
+                        cx,
+                    );
                 }
                 true
             }

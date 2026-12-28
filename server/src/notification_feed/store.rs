@@ -371,6 +371,18 @@ pub(crate) fn notification_session_id(db: &Connection, id: &str) -> DomainResult
     .map_err(sql_error)
 }
 
+/// Marks every row of a project read, also a pushed back one: it was unmuted (inbox_list/mutes.rs).
+pub(crate) fn mark_project_notifications_read(
+    db: &Connection,
+    project_id: &str,
+) -> DomainResult<usize> {
+    db.execute(
+        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1), deferredAt = NULL WHERE projectId = ?2 AND readAt IS NULL",
+        params![now_iso(), project_id],
+    )
+    .map_err(sql_error)
+}
+
 /// Mark the session's unread rows read. Automatic activity transitions preserve deferred rows; explicit acknowledgement includes them.
 pub(crate) fn mark_session_notifications_read(
     db: &Connection,
@@ -893,7 +905,7 @@ pub(crate) fn read_notification_feed_item(
 /// `nextUnreadDeferredAt` rides with the jump target when that row was pushed back: a desktop that shows remote computers in its bell merges every daemon's jump target into one order, and ranks deferred targets last the way this query does within one machine.
 ///
 /// CDXC:Notifications 2026-11-02 DECISION:
-/// User: "when we have permissions request. it has to stay shown in notifications until it's answered ... we're marking it as read even if not dealt with, this is wrong" and "show red on the notifications to indicate this pls". An open approval is unread in the feed even if focus, a screen read or Mark all read wrote readAt. Dismiss and Clear all preserve its row. When the agent answers it, the stored read state applies again.
+/// User: "when we have permissions request. it has to stay shown in notifications until it's answered ... we're marking it as read even if not dealt with, this is wrong" and "show red on the notifications to indicate this pls". An open approval is unread in the feed even if focus, a screen read or Mark all read wrote readAt. Dismiss and Clear all preserve its row. When the agent answers it, the stored read state applies again. In a muted project it is left out like the rest (CDXC:Mute in inbox_list/mutes.rs).
 pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Value> {
     drop_orphaned_notification_feed_rows(db)?;
     prune_notification_feed(db)?;
@@ -947,6 +959,15 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
     let mut unseen_count = 0usize;
     let mut next_unread: Option<(String, Option<String>)> = None;
     let mut quiet_rows = std::collections::HashSet::new();
+    // CDXC:Mute 2026-12-28 WHY:
+    // A muted project's rows count nowhere, but they are still sent, read and with `muted`, and the apps leave them out of the bell. A row that went away and came back would be new to a phone, which would then notify of an old request on every unmute; and apps that predate mute show it as read.
+    let muted_projects: std::collections::HashSet<String> = DomainRepository::new(db, "")
+        .with_project_metadata(|projects| {
+            (crate::inbox_list::muted_ids(projects).into_iter())
+                .map(str::to_string)
+                .collect()
+        })?;
+    let mut muted_rows = std::collections::HashMap::new();
     for (id, project, session, read_at, deferred_at, seen_at, kind) in rows {
         let approval = match approvals.get(&session) {
             Some(approval) => *approval,
@@ -960,6 +981,10 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
             && newest_by_session
                 .get(&session)
                 .is_some_and(|newest| newest == &id);
+        if muted_projects.contains(&project) {
+            muted_rows.insert(id, approval_row);
+            continue;
+        }
         if approval_row || (read_at.is_none() && kind == NOTIFICATION_FEED_KIND_NEEDS_INPUT) {
             let quiet = match snoozed.get(&session) {
                 Some(quiet) => *quiet,
@@ -987,6 +1012,15 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
         }
     }
     for item in &mut items {
+        if let Some(approval) = item["id"].as_str().and_then(|id| muted_rows.get(id)) {
+            item["read"] = Value::Bool(true);
+            item["seen"] = Value::Bool(true);
+            item["muted"] = Value::Bool(true);
+            if *approval {
+                item["awaitingApproval"] = Value::Bool(true);
+            }
+            continue;
+        }
         // Stored as it was, so it is unread again when the snooze ends.
         if item["id"]
             .as_str()

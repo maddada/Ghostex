@@ -117,6 +117,10 @@ pub struct PresentationCapabilities {
     /// Without it such a computer still draws Recent until its app has numbered them.
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub manual_session_order: bool,
+    /// A muted project's dots go there too (server/src/inbox_list/mutes.rs). An older daemon's mute
+    /// reaches its Inbox alone, so the sidebar offers none for it.
+    #[serde(default, deserialize_with = "crate::de::null_as_default")]
+    pub mutes: bool,
 }
 
 /// One synthetic group per project today (`<projectId>:active`). User-made groups live in

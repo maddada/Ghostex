@@ -26,6 +26,8 @@ pub struct ProjectMenuInput<'a> {
     pub spaces: Option<&'a SpacesState>,
     /// The project ids the user hid from the list.
     pub hidden_group: bool,
+    /// Its computer can mute it (`PresentationCapabilities::mutes`).
+    pub mutes: bool,
     pub open_targets: &'a [MenuOpenTarget],
     /// This computer's workspaces and the one the project is in; `None` for a remote machine's
     /// project or a daemon without workspaces.
@@ -364,13 +366,10 @@ impl ProjectPlaces<'_, '_> {
                 })
                 .into_iter()
                 .collect(),
-            "mute" if !bot && !group.is_stale => vec![entry_row(
+            "mute" if !bot && !group.is_stale && input.mutes => vec![entry_row(
                 "mute",
                 project.muted,
-                command(message::set_project_muted(
-                    &project.project_id,
-                    !project.muted,
-                )),
+                command(message::set_project_muted(group_id, !project.muted)),
             )],
             "hide" => vec![entry_row(
                 "hide",

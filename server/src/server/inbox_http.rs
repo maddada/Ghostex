@@ -189,15 +189,25 @@ pub(crate) fn publish_mutes(state: &AppState) {
         return;
     };
     let repository = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
-    for project_id in inbox_list::refresh_mutes(&db, &state.paths) {
+    let changed = inbox_list::refresh_mutes(&db, &state.paths);
+    if changed.is_empty() {
+        return;
+    }
+    for project_id in &changed {
+        // What came while it was muted is old news: in the bell already read, and never told again.
+        if inbox_list::mute_of(project_id, None) == (false, false) {
+            let _ =
+                crate::notification_feed::store::mark_project_notifications_read(&db, project_id);
+        }
         let _ = crate::server::schedule_presentation_project_delta(
             state,
             &db,
             &repository,
-            &project_id,
+            project_id,
             "projectUpdated",
         );
     }
+    crate::notification_feed::broadcast_notification_feed_changed(state);
     inbox_list::hurry();
 }
 

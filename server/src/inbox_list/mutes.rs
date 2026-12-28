@@ -2,6 +2,12 @@
 //! everything that would tell the user about a project: its row (`muted`, `mutedBySpace`), the
 //! Inbox, notifications and pushes. A project is in at most one Space, itself or through its group,
 //! and a worktree goes with its main project.
+//!
+//! CDXC:Mute 2026-12-28 DECISION:
+//! User: "i actully want to mute projects and spaces and unmute them. when muted we dont show any notifications from them, and we hide the dots in the sidebar and hide them from places where we show pending work / this is the same mute we have in inbox now basically so they are related pls". On the page they picked: nothing at all comes through, which wins, inside muted projects only, over the red dot that always notifies (packages/gx-core/src/alert_rule.rs), the permission request that stays in Notifications (notification_feed/store.rs) and the limit card that reaches the phone (cloud_boxes/runs/project_ask.rs); and muted until unmuted, without a time. A project in a muted Space can't be unmuted alone.
+//!
+//! CDXC:Mute 2026-12-28 WHY:
+//! A mute changes what is told, never what is true: a muted chat's row keeps `awaitingApproval`, its question and its stuck state, because they also keep it from being slept or closed. Clients read `muted` on the project's row. `muted` on the session's row also turns off `alerts` and the red dot's alert (presentation/attention_alerts.rs), so apps that predate mute stay silent too.
 
 use std::collections::BTreeSet;
 use std::sync::RwLock;
@@ -56,6 +62,21 @@ pub(crate) fn refresh_mutes(db: &Connection, paths: &GxserverPaths) -> Vec<Strin
             next.by_space.extend(members);
         }
     }
+    // The worktrees there are now; one made later goes with its parent in `mute_of`.
+    let repository = crate::domain::DomainRepository::new(db, "");
+    let _ = repository.with_project_metadata(|projects| {
+        for project in projects {
+            let parent = project["worktree"]["parentProjectId"].as_str();
+            let (Some(id), Some(parent)) = (project["projectId"].as_str(), parent) else {
+                continue;
+            };
+            for set in [&mut next.own, &mut next.by_space] {
+                if set.contains(parent) {
+                    set.insert(id.to_string());
+                }
+            }
+        }
+    });
     let Ok(mut now) = NOW.write() else {
         return Vec::new();
     };
@@ -67,6 +88,40 @@ pub(crate) fn refresh_mutes(db: &Connection, paths: &GxserverPaths) -> Vec<Strin
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
+}
+
+/// Whether this computer's `project` (its stored row) is muted, by itself or by its Space.
+pub(crate) fn is_muted(project: &Value) -> bool {
+    let id = project["projectId"].as_str().unwrap_or_default();
+    mute_of(id, project["worktree"]["parentProjectId"].as_str()) != (false, false)
+}
+
+/// The muted ones of `projects`, this computer's stored rows.
+pub(crate) fn muted_ids(projects: &[Value]) -> Vec<&str> {
+    let any = (NOW.read().ok())
+        .is_some_and(|now| (now.as_ref()).is_some_and(|now| *now != Mutes::default()));
+    if !any {
+        return Vec::new();
+    }
+    (projects.iter().filter(|project| is_muted(project)))
+        .filter_map(|project| project["projectId"].as_str())
+        .collect()
+}
+
+/// The projects of another computer's `/api/listProjects` answer, the ones its `mutedProjectIds`
+/// names marked with `muted`: their stored rows know nothing of mutes. A computer that predates
+/// mute names none.
+pub(crate) fn take_marked_projects(mut answer: Value) -> Option<Vec<Value>> {
+    let Value::Array(mut projects) = answer.get_mut("projects")?.take() else {
+        return None;
+    };
+    let muted: BTreeSet<String> = ids(&answer["mutedProjectIds"]).collect();
+    for project in &mut projects {
+        if (project["projectId"].as_str()).is_some_and(|id| muted.contains(id)) {
+            project["muted"] = Value::Bool(true);
+        }
+    }
+    Some(projects)
 }
 
 /// Whether the project is muted (by itself, by its Space). `parent` is a worktree's main project.

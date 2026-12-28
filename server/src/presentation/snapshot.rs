@@ -1561,6 +1561,9 @@ pub fn presentation_capabilities(sidebar_v2_selected: bool) -> Value {
         SEE-ALSO: apps/mobile/app/src/settingsSync/sidebarOrganization.ts (`takesProjectSessionOrder`).
         */
         "projectSessionOrder": true,
+        // Mutes hide dots here and a Space can be muted (inbox_list/mutes.rs): a phone offers neither
+        // Mute for an older computer.
+        "mutes": true,
         /*
         CDXC:Spaces 2026-08-27:
         `spaces` promises `/api/readSidebarSpaces` and `/api/updateSidebarSpaces`

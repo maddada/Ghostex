@@ -69,7 +69,7 @@ fn publish_sidebar_spaces_switch(
         code: "internalError",
         message: format!("SQLite gxserver state error: {error}"),
     })?;
-    let _event_sequence = lock_presentation_event_sequence(state)?;
+    let event_sequence = lock_presentation_event_sequence(state)?;
     let spaces = crate::sidebar_spaces::read_sidebar_spaces(&db)?;
     let revision = increment_presentation_revision(&db)?;
     state.event_hub.broadcast(json!({
@@ -80,5 +80,8 @@ fn publish_sidebar_spaces_switch(
         "sidebarSpacesEnabled": enabled,
         "type": "sidebarSpacesChanged",
     }));
+    drop(event_sequence);
+    // A muted Space mutes only while there are Spaces.
+    super::inbox_http::publish_mutes(state);
     Ok(())
 }

@@ -251,6 +251,7 @@ pub(super) async fn route_workspaces_http(
                             queue_workspace_projects(events, repository, &changed)?;
                             Ok((workspaces, workspace_id))
                         })?;
+                    crate::server::inbox_http::publish_mutes(&handler_state);
                     let _ = store_linear_api_key(
                         &handler_state.paths,
                         LinearKeyScope::Workspace(&workspace_id),
@@ -406,6 +407,8 @@ pub(super) async fn route_workspaces_http(
                 },
             )
             .await;
+            // It left the Spaces of the workspace it was in, a muted one among them.
+            crate::server::inbox_http::publish_mutes(&state);
             spawn_work_mode_refresh(&state);
             response
         }

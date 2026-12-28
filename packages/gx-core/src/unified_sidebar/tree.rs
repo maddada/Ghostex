@@ -126,7 +126,7 @@ impl UnifiedCrew {
 /// A session that needs the user: approval, stuck, a question, waiting on them, or failed.
 /// A resolved thread (`done`) is finished and never lifts or marks its coordinator.
 pub(super) fn needs_you(row: &SessionRow) -> bool {
-    if row.thread_state.as_deref() == Some("done") {
+    if row.thread_state.as_deref() == Some("done") || row.muted {
         return false;
     }
     row.awaiting_approval
@@ -489,6 +489,7 @@ fn approvals_below(row: &UnifiedRow) -> u16 {
         .map(|child| {
             let own = u16::from(
                 child.session.row.thread_state.as_deref() != Some("done")
+                    && !child.session.row.muted
                     && child.session.row.awaiting_approval,
             );
             own + approvals_below(child)

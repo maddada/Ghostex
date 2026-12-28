@@ -585,6 +585,18 @@ mod icon_source_tests {
         json!({ "order": ["work"], "spaces": { "work": space } })
     }
 
+    #[test]
+    fn an_older_clients_write_keeps_a_space_muted_and_false_unmutes_it() {
+        let muted = document(json!({ "muted": true }));
+        let after = |write: Value| {
+            let carried = carry_space_workspace_ids(&write, &muted);
+            let state = normalize_sidebar_spaces_state(&carried, &json!({}));
+            state["spaces"]["work"]["muted"] == true
+        };
+        assert!(after(document(json!({ "name": "Renamed" }))));
+        assert!(!after(document(json!({ "muted": false }))));
+    }
+
     fn stored(write: &Value, previous: &Value) -> Value {
         let carried = carry_space_workspace_ids(write, previous);
         let state = normalize_sidebar_spaces_state(&carried, &json!({}));
