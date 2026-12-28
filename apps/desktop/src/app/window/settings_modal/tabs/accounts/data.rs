@@ -318,9 +318,37 @@ impl Account {
             .map(str::to_string)
     }
 
-    /// The sign-in ended and the account's long-lasting token took over ("night cover", gxserver's
+    /// The wizard gave the account a one-year sign-in, and nobody signs in here any more
+    /// (gxserver's `oneYear`): "Sign-in ends 28 Dec 2027".
+    fn signed_in_for_a_year(&self) -> Option<String> {
+        let year = &self.raw["oneYear"];
+        if !self.goes_without_sign_in() {
+            return None;
+        }
+        let Some(ends) = year["endsAt"]
+            .as_str()
+            .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        else {
+            return Some("One-year sign-in".to_string());
+        };
+        let day = ends.with_timezone(&chrono::Local).format("%-d %b %Y");
+        Some(format!("Sign-in ends {day}"))
+    }
+
+    fn goes_without_sign_in(&self) -> bool {
+        matches!(
+            self.raw["oneYear"]["use"].as_str(),
+            Some("now" | "atTheEnd")
+        )
+    }
+
+    /// The sign-in ended and the account's one-year token took over ("night cover", gxserver's
     /// `longToken.nightCover`): since when, as "27 Dec, 03:12". Its status stays ready meanwhile.
+    /// `None` where that is how the account is meant to be signed in.
     pub(crate) fn on_token_since(&self) -> Option<String> {
+        if self.goes_without_sign_in() {
+            return None;
+        }
         let since = self.raw["longToken"]["nightCover"]["since"].as_str()?;
         let since = chrono::DateTime::parse_from_rfc3339(since).ok()?;
         Some(
@@ -346,10 +374,13 @@ impl Account {
         if self.needs_sign_in() || self.user_disabled() || self.on_token_since().is_some() {
             return None;
         }
+        if let Some(year) = self.signed_in_for_a_year() {
+            return Some(year);
+        }
         let ends = chrono::DateTime::parse_from_rfc3339(self.raw["signInEndsAt"].as_str()?).ok()?;
         if !self.sign_in_ends_soon() {
-            let day = ends.with_timezone(&chrono::Local);
-            return Some(format!("Sign-in ends {}", day.format("%-d %b")));
+            let day = ends.with_timezone(&chrono::Local).format("%-d %b");
+            return Some(format!("Sign-in ends {day}"));
         }
         Some(
             match (ends.with_timezone(&chrono::Utc) - chrono::Utc::now()).num_days() {

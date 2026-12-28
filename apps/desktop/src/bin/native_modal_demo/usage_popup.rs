@@ -6,7 +6,8 @@
 //! (new Claude sessions start on a CLIProxyAPI hub, so there is no Computers bar) or `codex` (a
 //! Codex account signed out on one other computer) or `resets` (every computer signed in, the
 //! week used up, and a Fable-only reset beside an all-usage one, GitHub #1656: click "2 available"
-//! for the list). Clicks print what the app would run.
+//! for the list), `one-year` or `one-year-old` (this computer runs on a one-year token and another
+//! one read the usage, now or 3 hours ago). Clicks print what the app would run.
 use gpui::{AppContext as _, Entity};
 use serde_json::{Value, json};
 
@@ -225,6 +226,19 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut gpui::App) {
             {"id": "grant_fable", "expiresAt": at(2), "clears": ["seven_day_overage_included"], "scope": "Fable"},
             {"id": "grant_all", "expiresAt": at(5), "clears": ["five_hour", "seven_day", "seven_day_overage_included"]},
         ]);
+    }
+    if state.starts_with("one-year") {
+        let old = state == "one-year-old";
+        let read_at = chrono::Utc::now() - chrono::Duration::minutes(if old { 180 } else { 2 });
+        account["longToken"] = json!({ "endsAt": null, "endsSoon": false, "from": null });
+        account["readingFrom"] = json!("MacBook Pro 16");
+        account["usageUpdatedAt"] = json!(read_at.to_rfc3339());
+        account["usageStale"] = json!(old);
+        for (window, used) in [42, 61, 12].into_iter().enumerate() {
+            account["usage"][window]["usedPercent"] = json!(used);
+        }
+        account["signInComputers"] = json!([]);
+        account["resetCredits"] = Value::Null;
     }
     let height = account_usage::estimated_height(&account);
     let (window, _) = super::open_modal_window(

@@ -180,6 +180,37 @@ impl AccountsTab {
                 self.cliproxy_card_collapsed = false;
             }
             // Set up a hub's wizard: step 1 with each answer picked, then each step 2.
+            // Sign in to Claude once a year: the card, then the wizard's screens. What they say
+            // comes from the preview's gxserver answer (native_modal_demo/settings_year.rs).
+            state if state.starts_with("accounts-year") => {
+                use super::year_state::Step;
+                let step = match state {
+                    "accounts-year-offer"
+                    | "accounts-year-on"
+                    | "accounts-year-ends"
+                    | "accounts-year-paused" => None,
+                    "accounts-year-added" => {
+                        self.pane = Some(Pane::Added("claude-1".into()));
+                        None
+                    }
+                    "accounts-year-choose" | "accounts-year-choose-one" => Some(Step::Choose),
+                    "accounts-year-back" => Some(Step::GoBack),
+                    "accounts-year-lost" | "accounts-year-lost-checked" => Some(Step::Lost),
+                    state if state.starts_with("accounts-year-done") => Some(Step::Done),
+                    _ => Some(Step::Approve),
+                };
+                if let Some(step) = step {
+                    self.year.show(step);
+                    self.pane = Some(Pane::YearSignIn);
+                    if state == "accounts-year-done-open" {
+                        self.year.open = Some("claude-1".into());
+                    }
+                    if state == "accounts-year-lost-checked" {
+                        self.year.lost = Some("macbook".into());
+                        self.year.taken_out.insert("macbook".into());
+                    }
+                }
+            }
             "accounts-hub-wizard" => self.pane = Some(Pane::HubWizard),
             "accounts-hub-wizard-have" => {
                 self.pane = Some(Pane::HubWizard);

@@ -37,7 +37,7 @@ use gpui::{
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use serde_json::{Value, json};
 
-mod answers;
+pub(super) mod answers;
 mod bar;
 mod deck;
 mod keys;
@@ -46,7 +46,6 @@ pub(crate) mod look;
 pub(crate) mod low_room;
 pub(crate) mod seats;
 mod size;
-mod solo;
 
 pub(super) use keys::CatchUpKeys;
 pub(super) use look::CatchUpLook;
@@ -108,8 +107,13 @@ fn page_head(meta: String, why: Option<AnyElement>, p: &ChatAppearance) -> AnyEl
 }
 
 impl NativeChatView {
+    /// The open run, or `Null`. A notice on its own card (`solo`) is notice_card.rs's.
     pub(super) fn inbox_catch_up(&self) -> &Value {
-        &self.snapshot["workDock"]["catchUp"]
+        static NOTHING: Value = Value::Null;
+        match &self.snapshot["workDock"]["catchUp"] {
+            value if value["solo"] == true => &NOTHING,
+            value => value,
+        }
     }
 
     /// The Inbox bar's Catch up button: ▶ and how many things it goes through ("▶ 4"), a quiet
@@ -407,8 +411,6 @@ impl NativeChatView {
         }
         let command = match (phase.as_str(), keys.key.as_str()) {
             (_, "escape") => value["close"].clone(),
-            // It has its answers on it, so Enter opens nothing.
-            ("ask", "enter") if value["solo"] == true => return true,
             ("status" | "ask", "enter") => {
                 self.catch_up_pop_out(cx);
                 return true;
@@ -577,14 +579,6 @@ impl NativeChatView {
         };
         let low = low_room::is_low(window_width / s, window_height / s);
         self.look_mut().low = low;
-        if value["solo"] == true {
-            return Some(self.notice_overlay(
-                &value,
-                gpui::size(px(window_width), px(window_height)),
-                p,
-                cx,
-            ));
-        }
         let margin = if low {
             low_room::LOW_MARGIN
         } else {
@@ -689,7 +683,7 @@ impl NativeChatView {
             .as_ref()
             .filter(|(row, ..)| row["kind"] == "secret")
             .and_then(|(row, from, age, ..)| {
-                let card = self.secret_request_row(row, None, p, cx)?;
+                let card = self.secret_request_row(row, p, cx)?;
                 Some(catch_up_row_card(
                     row,
                     from,
@@ -716,7 +710,13 @@ impl NativeChatView {
             let approval = self.catch_up_approval(&item["approval"], p, cx);
             let why = self.catch_up_why(&item["why"], false, p, cx);
             let notice = self.catch_up_gone_notice(&item["gone"], p, cx);
-            let head = answers::approval_head(&item["approval"], p).unwrap_or(parts.head);
+            let head = answers::approval_head(
+                &item["approval"],
+                super::dock_row_card::CATCH_UP_TITLE_SIZE,
+                super::dock_row_card::CATCH_UP_TITLE_LINE,
+                p,
+            )
+            .unwrap_or(parts.head);
             let content = catch_up_row_card(
                 &row,
                 &from,
