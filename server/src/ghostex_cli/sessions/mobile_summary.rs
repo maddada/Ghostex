@@ -1069,11 +1069,12 @@ fn to_mobile_session_summary(session: &Value) -> Value {
     insert_non_null(&mut map, "cloudBox", s("cloudBox"));
     /*
      * CDXC:SessionChat 2026-08-21-b:
-     * The phone's session-row queue badge reads these two. This compactor is a
+     * The dot of waiting messages on the phone's session row reads the first. This compactor is a
      * SECOND whitelist after `to_cli_session`'s: forwarding them there only is
      * not enough, because everything not named here is dropped again before the
-     * summary reaches the phone. `queuedPromptCount` includes `failed` rows and
-     * `queuedPromptFailedCount` turns the badge red; both absent means no badge.
+     * summary reaches the phone. `queuedPromptCount` includes `failed` rows; absent
+     * means no dot. Phones before 2026-12-28 draw a badge with the number, which
+     * `queuedPromptFailedCount` turns red.
      */
     insert_js(
         &mut map,

@@ -21,10 +21,14 @@
 //!
 //! CDXC:Collab 2026-11-08 DECISION:
 //! User (#495): sharing, Send mode and approving a guest's message need the owner's signed approval. The app's own call shows Touch ID at once (`approve_own_call` in gx_rpc's transport); if that is declined the request can still be approved on the phone, which the popover waits for. No read returns a link or a code: they come only with an approved Create link (or Show), and the app keeps them in memory for this run, never on disk.
+//!
+//! CDXC:Collab 2026-12-28 WHY:
+//! A new link is copied as it appears, with "Link copied", as the Share link popover does since the user asked for it there (CDXC:Sharing 2026-12-28 DECISION in share_link_popover.rs). The code is never copied by itself: guests need both, and it should reach them another way than the link.
 //! SEE-ALSO: apps/desktop/src/app/render/workarea_header/share_button.rs (the button), apps/desktop/src/app/window/settings_modal/tabs/collab.rs (Settings > Shared Chats).
 
 use std::rc::Rc;
 
+use super::share_link_popover::{NEW_LINK_COPIED_FOR, copy_and_check};
 use super::share_popover_view::{
     self as view, Lifetime, MODES, SHARE_POPOVER_WIDTH, ShareAction, ShareModel, Stage,
 };
@@ -308,12 +312,27 @@ impl CollabSharePanel {
 
     fn copy(&mut self, what: &'static str, text: String, cx: &mut gpui::Context<Self>) {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        self.flash_copied(what, Duration::from_millis(1600), cx);
+    }
+
+    /// Copies a link that was just made, and says so only when it is in the clipboard.
+    fn copy_new_link(&mut self, link: String, cx: &mut gpui::Context<Self>) {
+        let copied = copy_and_check(link, cx);
+        cx.spawn(async move |this, cx| {
+            if copied.await {
+                let _ = this.update(cx, |panel, cx| {
+                    panel.flash_copied("link", NEW_LINK_COPIED_FOR, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn flash_copied(&mut self, what: &'static str, time: Duration, cx: &mut gpui::Context<Self>) {
         self.copied = Some(what);
         cx.notify();
         cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(1600))
-                .await;
+            cx.background_executor().timer(time).await;
             let _ = this.update(cx, |panel, cx| {
                 if panel.copied == Some(what) {
                     panel.copied = None;
@@ -462,6 +481,9 @@ impl CollabSharePanel {
                     Some((Waiting::Create, "Create the link")),
                     move |panel, value, cx| {
                         Self::keep_secrets(&value);
+                        if let Some(link) = value["share"]["link"].as_str() {
+                            panel.copy_new_link(link.to_string(), cx);
+                        }
                         // Send was picked before the link existed: it is turned on now, with its
                         // own approval (never a default).
                         if send && let Some(share_id) = value["share"]["shareId"].as_str() {

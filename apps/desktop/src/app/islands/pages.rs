@@ -470,7 +470,7 @@ impl GhostexGpuiApp {
     }
 
     /// CDXC:Browser 2026-12-26 DECISION:
-    /// User, of a link in Flow's browser that wants a new window: "it's openning new pane automatically, it should open new tab and switch to that tab instead please". So a page a page opens is a tab in the same pane, right behind it, in front only where it went in front before; a Cmd or middle click still leaves it in the background. This supersedes the pane beside it. Pages from chats, and from views that are no web page, still open beside what they came from.
+    /// User, of a link in Flow's browser that wants a new window: "it's openning new pane automatically, it should open new tab and switch to that tab instead please". So a page a page opens is a tab in the same pane, right behind it, in front only where it went in front before; a Cmd or middle click still leaves it in the background. This supersedes the pane beside it. A chat's links: `near_open_browser` in page_links.rs. Pages from views that are no web page still open beside what they came from.
     fn island_page_popups(
         &self,
         page: &PageKey,

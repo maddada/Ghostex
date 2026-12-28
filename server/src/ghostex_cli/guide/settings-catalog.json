@@ -19678,7 +19678,7 @@
     {
       "id": "openBrowserPane",
       "title": "Open Browser Pane",
-      "description": "Open a browser tab beside the focused tab.",
+      "description": "Open a browser tab beside the focused tab. In Ghostex Flow it adds an empty tab where the pane has a +, and opens a web page in a new pane beside a chat.",
       "defaultKey": "cmd+t",
       "retiredDefaultKeys": [
         "ctrl+shift+b",

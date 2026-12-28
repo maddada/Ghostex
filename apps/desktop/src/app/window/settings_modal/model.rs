@@ -959,9 +959,9 @@ impl SettingsOpenRequest {
         self.drawn_by_app || self.air
     }
 
-    /// `initialTab` as the React modal saw it (Chat, the old `settings` page, when nothing named one).
+    /// The page asked for, or General, the start page of Settings.
     pub(crate) fn requested_tab(&self) -> SettingsTabId {
-        self.initial_tab.unwrap_or(SettingsTabId::Chat)
+        self.initial_tab.unwrap_or(SettingsTabId::Experience)
     }
 }
 
