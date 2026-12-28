@@ -135,6 +135,22 @@ impl GpuiAgentsHubModalWindow {
         }
     }
 
+    /// Picks the first thing in the list on screen when nothing is and there is room to show it
+    /// beside it: once the library or the Hub's width is known, and when what was picked is gone.
+    pub(crate) fn pick_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.columns_on() {
+            return;
+        }
+        let first = self
+            .library
+            .as_ref()
+            .filter(|_| self.current_view().has_list())
+            .and_then(|library| self.first_in_part(library, self.current_view()));
+        if let Some(first) = first {
+            self.push_view(first, window, cx);
+        }
+    }
+
     /// A click on one of the strip's icons: the search was about what was on screen, so it ends.
     pub(crate) fn pick_part(&mut self, part: HubView, window: &mut Window, cx: &mut Context<Self>) {
         if !self.query.is_empty() && !self.editor_dirty() {
@@ -556,6 +572,7 @@ impl GpuiAgentsHubModalWindow {
                         }
                         if *this.current_view() == HubView::Skill(name.clone()) {
                             this.close_views(this.views.len() - 1, window, cx);
+                            this.pick_first(window, cx);
                         }
                     }
                     Err(error) => {

@@ -496,18 +496,7 @@ impl GpuiAgentsHubModalWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let library = self.library.clone().unwrap_or_default();
-        let current = self.current_view().clone();
         let columns = self.columns_on();
-        if columns && current.has_list() && self.columns.width > 0.0 {
-            // Something is always picked while there is room to show it.
-            if let Some(first) = self.first_in_part(&library, &current) {
-                cx.defer_in(window, move |this, window, cx| {
-                    if *this.current_view() == current {
-                        this.push_view(first, window, cx);
-                    }
-                });
-            }
-        }
         let known = self.columns.width;
         let entity = cx.weak_entity();
         let measure = canvas(
@@ -526,6 +515,7 @@ impl GpuiAgentsHubModalWindow {
                             {
                                 this.focus_handle.focus(window, cx);
                             }
+                            this.pick_first(window, cx);
                             cx.notify();
                         });
                     });

@@ -735,6 +735,7 @@ impl GpuiAgentsHubModalWindow {
                         this.library = Some(answer);
                         this.library_error = None;
                         this.open_pending_skill(window, cx);
+                        this.pick_first(window, cx);
                     }
                     Err(error) => this.library_error = Some(error),
                 }
