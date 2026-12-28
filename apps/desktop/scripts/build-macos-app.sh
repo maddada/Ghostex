@@ -1748,9 +1748,13 @@ else
 	rm -f "$APP_INFO_PLIST_TMP"
 fi
 
+# CDXC:Browser 2026-12-28 WHY: CEF's fifth helper, "Helper (Alerts)", is left out on purpose. Chromium only uses
+# it to show page notifications, which Ghostex relays itself, and macOS lists it as a second app under System
+# Settings > Notifications for as long as the bundle holds it, also after its last use. SEE-ALSO: the
+# NativeNotifications switch in apps/desktop/src/cef/macos.rs.
+rm -rf "$APP_PATH/Contents/Frameworks/$APP_NAME Helper (Alerts).app"
 helper_names=(
 	"$APP_NAME Helper"
-	"$APP_NAME Helper (Alerts)"
 	"$APP_NAME Helper (GPU)"
 	"$APP_NAME Helper (Plugin)"
 	"$APP_NAME Helper (Renderer)"

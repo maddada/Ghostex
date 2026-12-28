@@ -10,6 +10,8 @@
 //! default. with button like 3 dots next to it to "disable undo""; and "even interrupt and send
 //! should have this undo thing please", so the agent is stopped only when the wait is over. The
 //! default is 5 seconds since 2026-12-24 ("looks great make it 5s by default"), 3 before that.
+//! Since 2026-12-28 a new user starts with it off, and whoever has it on is asked once whether to
+//! keep it (packages/settings-catalog/src/unsend.rs).
 //!
 //! CDXC:SessionChat 2026-12-24 DECISION:
 //! User: "clicking on the timer itself, like hovering on it, should show an up arrow, and if you
