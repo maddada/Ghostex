@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 use ghostex_hey_ghostex::words;
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, Keystroke, Pixels, ScrollHandle,
-    Subscription, Task, WeakEntity, Window, WindowBackgroundAppearance, div, point, px, size,
+    App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, Keystroke, Pixels, Point,
+    ScrollHandle, Subscription, Task, WeakEntity, Window, WindowBackgroundAppearance, div, point,
+    px, size,
 };
 use gpui_component::input::{
     IndentInline, InlineToken, InputContent, InputEvent, Position, TextareaState,
@@ -408,8 +409,27 @@ impl GhostexGpuiApp {
         });
     }
 
+    /// The mouse moved over the card, or left it.
+    pub(super) fn hey_ghostex_card_pointed(&mut self, at: Option<Point<Pixels>>) {
+        if let Some(talk) = self.hey_ghostex.talk.as_mut() {
+            talk.point(at);
+        }
+    }
+
+    /// A press on the tools or the card: nothing goes by itself just now, and a list the user works
+    /// in stays until they answer.
+    pub(super) fn hey_ghostex_touched(&mut self) {
+        if let Some(talk) = self.hey_ghostex.talk.as_mut() {
+            talk.touch();
+            if matches!(talk.stage, Stage::Choosing { .. }) {
+                talk.by_itself = None;
+            }
+        }
+    }
+
     /// A click anywhere on the card while it asks where the message goes.
     pub(super) fn hey_ghostex_card_pressed(&mut self, cx: &mut Context<Self>) {
+        self.hey_ghostex_touched();
         let asks = self
             .hey_ghostex
             .talk
@@ -430,6 +450,7 @@ impl GhostexGpuiApp {
     }
 
     fn hey_ghostex_key(&mut self, stroke: &Keystroke, cx: &mut Context<Self>) {
+        self.hey_ghostex_touched();
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
@@ -702,6 +723,8 @@ impl CardView {
             .as_ref()
             .and_then(|scene| scene.count)
             .filter(|_| here);
+        let sends = self.scene.as_ref().and_then(|scene| scene.sends);
+        let sends = sends.filter(|_| here);
         let passed = now.duration_since(self.drawn).as_secs_f32();
         let dt = if self.rested {
             0.0
@@ -709,7 +732,7 @@ impl CardView {
             passed.min(if here { LONGEST_STEP } else { LAST_STEP })
         };
         self.drawn = now;
-        let next = self.motion.step(dt, count, level, still, now);
+        let next = self.motion.step(dt, count, sends, level, still, now);
         self.rested = next == Next::Nothing;
         self.soon = None;
         match next {

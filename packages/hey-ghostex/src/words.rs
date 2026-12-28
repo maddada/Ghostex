@@ -280,11 +280,14 @@ pub fn goes_ahead(text: &str) -> bool {
         })
 }
 
-/// Whether `text` says that the chat the message is about to go to is the wrong one, and nothing else.
+/// Whether `text` says not to send the message, or not to the chat that is picked, and nothing else.
 pub fn wants_change(text: &str) -> bool {
-    const NO: [&str; 6] = ["change", "wrong", "no", "stop", "wait", "undo"];
-    const WITH: [&str; 8] = [
-        "it", "that", "the", "one", "chat", "thats", "this", "please",
+    const NO: [&str; 10] = [
+        "change", "wrong", "no", "nope", "not", "dont", "stop", "hold", "wait", "undo",
+    ];
+    const WITH: [&str; 15] = [
+        "it", "that", "the", "one", "chat", "thats", "this", "there", "please", "do", "send",
+        "yet", "now", "on", "a",
     ];
     let said = words(text);
     said.iter().any(|word| NO.contains(&word.letters.as_str()))
@@ -292,6 +295,61 @@ pub fn wants_change(text: &str) -> bool {
             let word = word.letters.as_str();
             NO.contains(&word) || WITH.contains(&word)
         })
+}
+
+/// Whether a [`wants_change`] only holds the message back: its chat may be the right one.
+pub fn only_waits(text: &str) -> bool {
+    let said = words(text);
+    let has = |some: &[&str]| {
+        said.iter()
+            .any(|word| some.contains(&word.letters.as_str()))
+    };
+    wants_change(text)
+        && has(&["wait", "stop", "hold", "dont", "yet"])
+        && !has(&["change", "wrong", "undo", "one", "chat"])
+}
+
+/// What follows a "no" or "wait" at the start of `text`: "No, the Website Coordinator."
+pub fn after_no(text: &str) -> &str {
+    let words = words(text);
+    let no = |word: &&Word| matches!(word.letters.as_str(), "no" | "nope" | "wait" | "not");
+    match words.iter().take_while(no).last() {
+        Some(last) => text[last.end..].trim_start_matches(|char: char| !char.is_alphanumeric()),
+        None => text,
+    }
+}
+
+/// `text` without its first `count` words, which were answered already.
+pub fn after_words(text: &str, count: usize) -> &str {
+    match count.checked_sub(1) {
+        None => text,
+        Some(last) => words(text).get(last).map_or("", |word| {
+            text[word.end..].trim_start_matches(|char: char| !char.is_alphanumeric())
+        }),
+    }
+}
+
+/// Whether `text` has a word that means something. Speech to text makes an "um" or a "[noise]" of a
+/// cough or a chair, and those send nothing by themselves.
+pub fn says_something(text: &str) -> bool {
+    const NOTHING: [&str; 14] = [
+        "um", "uh", "uhm", "hm", "hmm", "mm", "mhm", "mmhmm", "ah", "eh", "er", "oh", "huh", "ugh",
+    ];
+    let mut inside = 0_i32;
+    let spoken: String = text
+        .chars()
+        .filter(|char| {
+            inside += match char {
+                '[' | '(' => 1,
+                ']' | ')' => -1,
+                _ => 0,
+            };
+            inside <= 0
+        })
+        .collect();
+    words(&spoken)
+        .iter()
+        .any(|word| !NOTHING.contains(&word.letters.as_str()))
 }
 
 /// How many words at the end say "send it" to what "over" ended: "…over. Send it."
@@ -1087,5 +1145,83 @@ pub fn chosen<'a>(text: &str, targets: &'a [Target]) -> Option<&'a Target> {
     match (hits.next(), hits.next()) {
         (Some(only), None) => targets.get(only),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What is said to the picked chat: a "send it" that isn't one would send to the wrong chat.
+    #[test]
+    fn yes_and_no_to_the_picked_chat() {
+        for yes in [
+            "Send it.",
+            "Sent it",
+            "Send",
+            "Yes, send it.",
+            "Over.",
+            "Okay",
+        ] {
+            assert!(goes_ahead(yes) && !wants_change(yes), "{yes}");
+        }
+        for no in [
+            "No.",
+            "Wait",
+            "Don't send it",
+            "Do not send it yet.",
+            "Not that one",
+            "Hold on",
+            "No, wait",
+        ] {
+            assert!(wants_change(no) && !goes_ahead(no), "{no}");
+        }
+        for neither in [
+            "",
+            "Send it to the website",
+            "and the footer is broken too",
+            "I will send it tomorrow",
+        ] {
+            assert!(!goes_ahead(neither) && !wants_change(neither), "{neither}");
+        }
+        for hold in [
+            "Wait.",
+            "No, wait",
+            "Don't send it",
+            "Do not send it yet.",
+            "Hold on",
+        ] {
+            assert!(only_waits(hold), "{hold}");
+        }
+        for other in ["No.", "Not that one", "Stop, wrong chat", "Change"] {
+            assert!(wants_change(other) && !only_waits(other), "{other}");
+        }
+        assert_eq!(
+            after_no("No, wait, the Website Coordinator"),
+            "the Website Coordinator"
+        );
+        assert_eq!(after_words("No. Send it.", 1), "Send it.");
+        assert_eq!(after_words("No.", 1), "");
+    }
+
+    #[test]
+    fn noise_says_nothing() {
+        for noise in ["", "...", "Um.", "Uh, hmm.", "[BLANK_AUDIO]", "(coughs) uh"] {
+            assert!(!says_something(noise), "{noise}");
+        }
+        assert!(says_something("Um, fix the toast"));
+    }
+
+    /// Only the last word ends a message, so these words in the middle of it are text.
+    #[test]
+    fn command_words_inside_a_message_are_text() {
+        for text in [
+            "Send it to the printer and wait for the result",
+            "Move it over there",
+            "The button says cancel",
+            "Say no when it asks",
+        ] {
+            assert_eq!(ending(text), Ending::Open, "{text}");
+        }
     }
 }

@@ -133,6 +133,7 @@ impl GhostexGpuiApp {
             return;
         };
         talk.words = text;
+        talk.touch();
         talk.changed = Instant::now();
         self.redraw_hey_ghostex(cx);
     }
@@ -146,6 +147,7 @@ impl GhostexGpuiApp {
         else {
             return;
         };
+        talk.touch();
         if let Some(recording) = talk.recording.take() {
             let began = talk.began;
             let before = talk.typed.clone().unwrap_or_default();
@@ -232,6 +234,7 @@ impl GhostexGpuiApp {
                 talk.recording = Some(recording);
                 talk.sound_began = now;
                 (talk.changed, talk.written, talk.loud) = (now, now, now);
+                talk.touched = now;
                 talk.heard_to = Default::default();
             }
             Err(problem) => {

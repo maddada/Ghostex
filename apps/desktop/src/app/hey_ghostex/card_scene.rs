@@ -139,6 +139,8 @@ pub(super) struct Scene {
     pub(super) mark: Mark,
     /// When the message goes out, and how long the whole countdown is.
     pub(super) count: Option<(Instant, Duration)>,
+    /// When the main button presses itself, while its last seconds are counted in it.
+    pub(super) sends: Option<Instant>,
     /// Above the title.
     pub(super) label: Option<String>,
     pub(super) title: Title,
@@ -186,6 +188,7 @@ impl Scene {
             list: None,
             mark: Mark::Ghostex,
             count: None,
+            sends: None,
             label: None,
             title: Title::Finding,
             beside: None,
@@ -204,8 +207,13 @@ impl Scene {
                 }
             }
             Stage::Finishing { .. } => {
-                let due = talk.due.unwrap_or_else(Instant::now);
-                Self::saying(talk, quiet).counting(talk, talk.goes_at(due))
+                // After a pause the seconds begin once the chat is known: until then the ring turns.
+                let at = match talk.due {
+                    _ if talk.by_pause => talk.began,
+                    Some(due) => talk.goes_at(due),
+                    None => talk.goes_at(Instant::now()),
+                };
+                Self::saying(talk, quiet).counting(talk, at)
             }
             Stage::Choosing {
                 targets,
@@ -213,7 +221,14 @@ impl Scene {
                 why,
                 ..
             } => {
-                let how = if talk.recording.is_some() {
+                let sends = talk.by_itself.and_then(|wait| wait.at());
+                let how = if sends.is_some() && talk.recording.is_some() {
+                    "Say \u{201c}no\u{201d} to stop it, or another chat\u{2019}s name."
+                } else if sends.is_some() && app.hey_ghostex.card.keyboard {
+                    "Click another one, or press Esc to stop it."
+                } else if sends.is_some() {
+                    "Click another one to change it."
+                } else if talk.recording.is_some() {
                     "Say a name or a number, or click one."
                 } else if app.hey_ghostex.card.keyboard {
                     "Click one, or press Enter."
@@ -225,7 +240,13 @@ impl Scene {
                         "{} will be told to drop it. {how}",
                         masked_string(from.title.clone())
                     ),
-                    Why::Back => format!("Nothing was sent. {how}"),
+                    Why::Held { went_on: true } => {
+                        format!(
+                            "Nothing was sent, and what you said since isn\u{2019}t in it. {how}"
+                        )
+                    }
+                    Why::Back | Why::Held { .. } => format!("Nothing was sent. {how}"),
+                    Why::Unsure if sends.is_some() => format!("This is my guess. {how}"),
                     Why::Unsure => format!("Who is this for? {how}"),
                     Why::Again => how.to_string(),
                 };
@@ -255,13 +276,14 @@ impl Scene {
                     title: target.map_or(Title::Finding, |target| {
                         chat(talk, &target.id, &target.title)
                     }),
+                    sends,
                     main: Some(Main::SendIt),
                     ..quiet
                 }
             }
             Stage::Going { message, at } => Self {
                 mark: Mark::Countdown,
-                count: Some((*at, talk.wait)),
+                count: Some((*at, talk.count_of_going())),
                 label: Some("Going to".to_string()),
                 title: chat(talk, &message.target, &message.title),
                 beside: Some(Beside::Change),
@@ -299,7 +321,17 @@ impl Scene {
     }
 
     fn saying(talk: &Talk, quiet: Self) -> Self {
-        let hint = if talk.no_pen {
+        // The microphone is on, and the pause is about to end the message.
+        let sends = talk.by_itself.and_then(|pause| pause.at());
+        let sends = sends.filter(|_| talk.recording.is_some());
+        let pauses = talk.by_itself.is_some();
+        let hint = if sends.is_some() {
+            "Keep talking to add more"
+        } else if pauses && talk.no_pen {
+            "Say \u{201c}over\u{201d} or stop talking to send. No drawing on this screen"
+        } else if pauses {
+            "Say \u{201c}over\u{201d} or stop talking to send"
+        } else if talk.no_pen {
             "Say \u{201c}over\u{201d} to send. No drawing on this screen"
         } else {
             "Say \u{201c}over\u{201d} to send"
@@ -352,6 +384,7 @@ impl Scene {
                 None => Title::Hint(hint.to_string()),
             },
             beside: talk.has_open_picture().then_some(Beside::NextPicture),
+            sends,
             main: Some(Main::Send),
             ..quiet
         }
@@ -364,6 +397,7 @@ impl Scene {
             mark: Mark::Countdown,
             count: Some((at, talk.wait)),
             tools: None,
+            sends: None,
             beside: None,
             main: Some(Main::SendNow),
             ..self
@@ -377,7 +411,7 @@ impl Scene {
                 ..counting
             },
             // The list comes next.
-            Some(Picked::Ask(_)) => Self {
+            Some(Picked::Ask { .. }) => Self {
                 title: Title::Note {
                     title: "Then you pick a chat".to_string(),
                     detail: "Keep talking to add more".to_string(),

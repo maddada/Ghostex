@@ -10,13 +10,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use ghostex_hey_ghostex::by_itself::ByItself;
 use ghostex_hey_ghostex::{guess, words};
 use gpui::{AppContext as _, Context, RenderImage, Task};
 use serde_json::{Value, json};
 
 use super::chats::MOST_LISTED;
 use super::floating::Redraw;
-use super::state::{Last, Outgoing, Picked, Stage, Why};
+use super::state::{Last, Outgoing, Pick, Picked, Stage, Why};
 use super::{card, flow, picture};
 use crate::GhostexGpuiApp;
 use crate::app::ghostex_capture::platform;
@@ -133,6 +134,30 @@ impl GhostexGpuiApp {
         self.hey_ghostex.saved.waiting = None;
         self.hey_ghostex.saved.save();
         self.ask_where_hey_ghostex_goes(message, why, cx);
+    }
+
+    /// The user said to wait, or went on talking, while the message was about to go without a word. Its
+    /// chat wasn't wrong, so it stays the one that is picked.
+    pub(super) fn keep_hey_ghostex_back(&mut self, went_on: bool, cx: &mut Context<Self>) {
+        let Some(talk) = self.hey_ghostex.talk.as_mut() else {
+            return;
+        };
+        let Stage::Going { message, .. } = &talk.stage else {
+            return;
+        };
+        let mut message = message.clone();
+        talk.pick = Some(Pick {
+            words: message.text.clone(),
+            drawings: talk.drawings.len(),
+            answer: Some(Picked::Ask {
+                guess: Some(std::mem::take(&mut message.target)),
+                likely: false,
+            }),
+            _asking: Task::ready(()),
+        });
+        self.hey_ghostex.saved.waiting = None;
+        self.hey_ghostex.saved.save();
+        self.ask_where_hey_ghostex_goes(message, Why::Held { went_on }, cx);
     }
 
     /// Move on the toast of a message that was sent early.
@@ -253,12 +278,13 @@ impl GhostexGpuiApp {
         let keyboard = self.hey_ghostex.card.keyboard && self.hey_ghostex.talk.is_some();
         let talk = self.hey_ghostex.talk.as_ref();
         let typed = talk.and_then(|talk| talk.typed.clone());
-        let (on_screen, likely) = match self.hey_ghostex.talk.as_mut() {
+        let by_pause = talk.is_some_and(|talk| talk.by_pause);
+        let (on_screen, (asked, likely)) = match self.hey_ghostex.talk.as_mut() {
             Some(talk) => (
                 talk.on_screen.take(),
                 match talk.pick.take().and_then(|pick| pick.answer) {
-                    Some(Picked::Ask(likely)) => likely,
-                    _ => None,
+                    Some(Picked::Ask { guess, likely }) => (guess, likely),
+                    _ => (None, false),
                 },
             ),
             None => Default::default(),
@@ -271,6 +297,7 @@ impl GhostexGpuiApp {
         };
         talk.on_screen = on_screen.or(talk.on_screen.take());
         talk.typed = typed;
+        talk.by_pause = by_pause;
         let began = talk.began;
         let had_it = match &why {
             Why::Moving(from) => Some(from.target.clone()),
@@ -292,16 +319,20 @@ impl GhostexGpuiApp {
             );
         }
         // What the words are about, when the small model said so in time; nobody waits for it.
-        let likely = targets
+        let asked = targets
             .iter()
-            .position(|target| Some(&target.id) == likely.as_ref());
+            .position(|target| Some(&target.id) == asked.as_ref());
         let guess = guess::guess(&message.text, &targets, &used, talk.on_screen.as_deref());
         // Change: it was the wrong one, so another one is picked.
         let picked = guess
-            .map(|guess| likely.filter(|_| !guess.sure).unwrap_or(guess.index))
+            .map(|guess| asked.filter(|_| !guess.sure).unwrap_or(guess.index))
             .filter(|index| targets[*index].id != message.target)
             .or_else(|| targets.iter().position(|other| other.id != message.target))
             .unwrap_or(0);
+        // CDXC:HeyGhostex 2026-12-28 DECISION: User, of the list with a chat picked: "if I don't say anything, just send it to the one you picked automatically". Only where the words or the small model speak for that chat. With no more to go by than which one was used last, it asks, and so it does for a message the user took back.
+        let clear = matches!(why, Why::Unsure)
+            && (likely && asked.is_some() || guess.is_some_and(|guess| guess.sure));
+        talk.by_itself = ByItself::new(talk.picked_wait).filter(|_| clear);
         // On top, where it can't be missed.
         targets[..=picked].rotate_right(1);
         let (text, pictures) = (message.text.clone(), message.pictures.clone());

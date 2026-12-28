@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use futures::StreamExt as _;
 use futures::future::{Either, select};
+use ghostex_hey_ghostex::by_itself::{ByItself, STILL_TALKING};
 use ghostex_hey_ghostex::words::{self, Ending};
 use ghostex_hey_ghostex::{Heard, SURE};
 use gpui::{AppContext as _, Context, Task};
@@ -28,10 +29,15 @@ use crate::app::voice_agent::{microphones, recorder};
 use crate::shared_settings;
 
 const TICK: Duration = Duration::from_millis(100);
-/// A voice heard this recently may be saying more.
-const STILL_TALKING: Duration = Duration::from_millis(700);
 /// The user's answer to "Who is this for?" is complete.
 const CHOICE_PAUSE: Duration = Duration::from_millis(600);
+/// Words that answer nothing are forgotten after this long, so the next ones count on their own.
+const ANSWER_OVER: Duration = Duration::from_secs(2);
+/// A message that a pause ended isn't sent while a voice may still say "no". When its words don't
+/// come for this long, the user is asked.
+const NO_ANSWER: Duration = Duration::from_secs(10);
+/// An answer to a message that a pause ended has no more words than this.
+const LONGEST_ANSWER: usize = 8;
 /// How long the microphone waits for that answer; the buttons stay.
 const CHOICE_BY_VOICE: Duration = Duration::from_secs(60);
 /// "Cancel" on its own, then this long.
@@ -44,8 +50,8 @@ const BACK_PAUSE: Duration = Duration::from_millis(1500);
 const NOTHING_SAID: Duration = Duration::from_secs(6);
 /// A noise, but no words, for this long.
 const NO_WORDS: Duration = Duration::from_secs(25);
-/// Neither a word nor a drawing for this long: the user went away without saying "over". Nothing is
-/// sent without it, or the Send button.
+/// Neither a word nor a drawing for this long, and no pause ended the message (by_itself.rs): the
+/// user went away. Nothing is sent.
 const FORGOTTEN: Duration = Duration::from_secs(120);
 /// Longer than anything said in one go.
 const LONGEST: Duration = Duration::from_secs(10 * 60);
@@ -60,6 +66,8 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(25);
 const HEX_IS_SLOW: Duration = Duration::from_millis(500);
 const TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(120);
 const NOTE_FOR: Duration = Duration::from_secs(6);
+/// After a pause nobody waits for the message to go, so the small model has at least this long.
+const FIND_CHAT: Duration = Duration::from_secs(5);
 
 impl GhostexGpuiApp {
     /// Called once the app entity exists, in the window that leads.
@@ -405,6 +413,13 @@ impl GhostexGpuiApp {
             words: String::new(),
             began: now,
             wait: send::wait(),
+            picked_wait: send::picked_wait(),
+            by_itself: ByItself::new(send::pause()),
+            by_pause: false,
+            touched: now,
+            pointed: false,
+            mouse: None,
+            answered: 0,
             due: None,
             going_to: None,
             at_once: false,
@@ -500,6 +515,9 @@ impl GhostexGpuiApp {
             if news {
                 talk.words = said;
                 talk.written = now;
+                if let Some(by_itself) = &mut talk.by_itself {
+                    by_itself.again();
+                }
                 // CDXC:HeyGhostex 2026-12-26 WHY: the countdown began when Hex had written the last word, so on a busy computer a message went out 8 to 10 seconds after it was spoken instead of 5. Hex says how far into the sound it was when it wrote them, silence included: a new word was spoken after the sound it had before, and not after the last sound of a voice.
                 talk.changed = match talk.stage {
                     Stage::Talking if !heard.until.is_zero() => {
@@ -541,6 +559,9 @@ impl GhostexGpuiApp {
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
+        let pause_is_over = matches!(talk.stage, Stage::Talking) && talk.pause_is_over(now);
+        let picked_is_over =
+            matches!(talk.stage, Stage::Choosing { .. }) && talk.picked_is_over(now);
         match &talk.stage {
             Stage::Talking => {
                 let nothing =
@@ -599,6 +620,15 @@ impl GhostexGpuiApp {
                         self.end_hey_ghostex_talk(cx);
                         self.hey_ghostex_note("I stopped listening", detail, cx);
                     }
+                    Ending::Open if pause_is_over => {
+                        talk.by_pause = true;
+                        self.finish_hey_ghostex_talk(now, cx);
+                    }
+                    // Its chat is there by the time the pause is over.
+                    Ending::Open if talk.by_itself.is_some_and(|pause| pause.at().is_some()) => {
+                        let said = talk.words.clone();
+                        self.pick_hey_ghostex_target(&said, cx);
+                    }
                     Ending::Open if quiet >= LOOK_AHEAD && talk.wants_a_look() => {
                         let said = talk.words.clone();
                         talk.looks_ahead += 1;
@@ -614,31 +644,50 @@ impl GhostexGpuiApp {
             Stage::Choosing { since, .. }
                 if talk.recording.is_some() && now - *since >= CHOICE_BY_VOICE =>
             {
+                // A "no" would not be heard any more.
+                talk.by_itself = None;
                 self.stop_hey_ghostex_choice(cx);
             }
             Stage::Choosing {
                 targets, picked, ..
             } => {
-                if words::ending(&talk.words) == Ending::Cancel && quiet >= CANCEL_PAUSE {
+                let picked = *picked;
+                let said = words::after_words(&talk.words, talk.answered);
+                // After a pause the user may only be going on, and most names are words like others.
+                let answers = !talk.by_pause || words::count(said) <= LONGEST_ANSWER;
+                let chosen = |said: &str| {
+                    if !answers {
+                        return None;
+                    }
+                    words::chosen(said, targets)
+                        .or_else(|| words::called(said, &talk.targets))
+                        .or_else(|| words::named(said, &talk.targets))
+                        .cloned()
+                };
+                if words::ending(said) == Ending::Cancel && quiet >= CANCEL_PAUSE {
                     self.cancel_hey_ghostex(cx);
-                } else if quiet < CHOICE_PAUSE {
-                } else if words::goes_ahead(&talk.words) {
-                    let picked = *picked;
+                } else if !said.is_empty() && quiet < CHOICE_PAUSE {
+                    // Perhaps there is more to come.
+                } else if words::goes_ahead(said) {
                     self.confirm_hey_ghostex(picked, cx);
-                } else if let Some(target) = words::chosen(&talk.words, targets)
-                    .or_else(|| words::called(&talk.words, &talk.targets))
-                    .or_else(|| words::named(&talk.words, &talk.targets))
-                    .cloned()
+                } else if let Some(target) = chosen(said).or_else(|| chosen(words::after_no(said)))
                 {
                     self.choose_hey_ghostex_target(target, true, cx);
+                } else if words::says_something(said) {
+                    // "No", or something else that is no yes: from now on the user is asked.
+                    talk.by_itself = None;
+                    if words::wants_change(said) || quiet >= ANSWER_OVER {
+                        talk.answered = words::count(&talk.words);
+                    }
+                } else if picked_is_over {
+                    self.confirm_hey_ghostex(picked, cx);
+                } else if talk
+                    .by_itself
+                    .and_then(|wait| wait.at())
+                    .is_some_and(|at| now >= at + NO_ANSWER)
+                {
+                    talk.by_itself = None;
                 }
-            }
-            // Not while a word may be "change".
-            Stage::Going { at, .. }
-                if now >= *at
-                    && (now - talk.loud >= STILL_TALKING || now - *at >= send::HEAR_OUT) =>
-            {
-                self.send_hey_ghostex_now(false, cx)
             }
             Stage::Going { .. }
                 if words::after_name_as(&talk.words, &self.hey_ghostex.saved.like, true)
@@ -646,19 +695,41 @@ impl GhostexGpuiApp {
             {
                 return self.hey_ghostex_named_again(cx);
             }
-            Stage::Going { message, .. } if quiet >= CHOICE_PAUSE && !talk.words.is_empty() => {
-                if words::ending(&talk.words) == Ending::Cancel {
+            Stage::Going { message, at } => {
+                let (at, by_pause) = (*at, talk.by_pause);
+                let said = Some(talk.words.as_str()).filter(|said| !said.is_empty());
+                let answer = said.filter(|_| quiet >= CHOICE_PAUSE);
+                let other = answer.and_then(|said| {
+                    words::called(said, &talk.targets)
+                        .or_else(|| words::called(words::after_no(said), &talk.targets))
+                        .filter(|target| target.id != message.target)
+                        .cloned()
+                });
+                // Not while a word may be "change".
+                let heard_out =
+                    talk.sound().silent_to(at, now) && (said.is_none() || answer.is_some());
+                let waited = now.saturating_duration_since(at);
+                if answer.is_some_and(|said| words::ending(said) == Ending::Cancel) {
                     self.cancel_hey_ghostex(cx);
-                } else if words::wants_change(&talk.words) {
+                } else if answer.is_some_and(words::only_waits) {
+                    self.keep_hey_ghostex_back(false, cx);
+                } else if answer.is_some_and(words::wants_change) {
                     self.undo_hey_ghostex(cx);
-                } else if words::goes_ahead(&talk.words) {
+                } else if answer.is_some_and(words::goes_ahead) {
                     self.send_hey_ghostex_now(true, cx);
-                } else if let Some(target) = words::called(&talk.words, &talk.targets)
-                    .filter(|target| target.id != message.target)
-                    .cloned()
-                {
+                } else if let Some(target) = other {
                     self.undo_hey_ghostex(cx);
                     self.choose_hey_ghostex_target(target, false, cx);
+                } else if by_pause && answer.is_some_and(words::says_something) {
+                    // Nobody said "over", so whoever goes on talking may not be done.
+                    self.keep_hey_ghostex_back(true, cx);
+                } else if by_pause && talk.pointed {
+                    talk.count_again();
+                } else if by_pause && waited >= NO_ANSWER {
+                    self.keep_hey_ghostex_back(false, cx);
+                } else if now >= at && (heard_out || !by_pause && waited >= send::HEAR_OUT) {
+                    // Sent without a word: Ghostex offers the way back, as after "send it".
+                    self.send_hey_ghostex_now(by_pause, cx);
                 }
             }
             Stage::Note { until, .. } if now >= *until => self.end_hey_ghostex_talk(cx),
@@ -783,7 +854,13 @@ impl GhostexGpuiApp {
             return;
         };
         talk.stage = Stage::Finishing { message: None };
-        talk.due = Some(done + talk.wait);
+        talk.due = Some(
+            done + talk.wait.max(if talk.by_pause {
+                FIND_CHAT
+            } else {
+                Duration::ZERO
+            }),
+        );
         let live = talk.words.clone();
         let began = talk.began;
         // Asked while the final words are written down, unless "over" asked already.
@@ -827,14 +904,15 @@ impl GhostexGpuiApp {
     pub(super) fn listen_for_hey_ghostex_choice(&mut self) {
         // Who types turned no microphone on.
         let talk = self.hey_ghostex.talk.as_ref();
-        if talk.is_some_and(|talk| talk.typed.is_some()) {
-            return;
-        }
-        let recording = self.record_hey_ghostex();
+        let listens = talk.is_some_and(|talk| talk.typed.is_none() || talk.by_pause);
+        let recording = listens.then(|| self.record_hey_ghostex()).flatten();
         if let Some(talk) = self.hey_ghostex.talk.as_mut() {
+            let now = Instant::now();
+            // What was typed is the message, and no answer.
             talk.words = String::new();
-            talk.changed = Instant::now();
-            talk.written = talk.changed;
+            (talk.changed, talk.written, talk.touched) = (now, now, now);
+            (talk.sound_began, talk.heard_to) = (now, Duration::ZERO);
+            (talk.answered, talk.pointed, talk.mouse) = (0, false, None);
             talk.recording = recording;
         }
     }

@@ -5,9 +5,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use ghostex_hey_ghostex::by_itself::{ByItself, Sound};
 use ghostex_hey_ghostex::guess::Used;
 use ghostex_hey_ghostex::words::{self, Ending, Target};
-use gpui::{Entity, Task};
+use gpui::{Entity, Pixels, Point, Task, px};
 use serde::{Deserialize, Serialize};
 
 use super::back::{Held, Shown};
@@ -86,6 +87,21 @@ pub(super) struct Talk {
     pub(super) began: Instant,
     /// How long a message can be undone (`send::wait`), as the setting was when the talk began.
     pub(super) wait: Duration,
+    /// How long the chat that is picked waits for a "no", as the setting was; zero for a "send it".
+    pub(super) picked_wait: Duration,
+    /// What goes on without a word now: the end of the message after a pause, or sending it to the
+    /// chat that is picked.
+    pub(super) by_itself: Option<ByItself>,
+    /// A pause ended the message, and not "over", Enter or a click.
+    pub(super) by_pause: bool,
+    /// When the user last typed, drew or pressed something.
+    pub(super) touched: Instant,
+    /// The mouse moved over the card while the message waits there to be sent.
+    pub(super) pointed: bool,
+    /// Where the mouse was seen over the card first: it may only rest where the card came up.
+    pub(super) mouse: Option<Point<Pixels>>,
+    /// How many of the words said to the picked chat were answered.
+    pub(super) answered: usize,
     /// When the message goes out, once the user is done talking.
     pub(super) due: Option<Instant>,
     /// The chat the card says it goes to, by its id, and since when.
@@ -213,6 +229,96 @@ impl Talk {
         }
     }
 
+    /// What by_itself.rs goes by.
+    pub(super) fn sound(&self) -> Sound {
+        Sound {
+            word: self.changed,
+            loud: self.loud,
+            written: self.sound_began + self.heard_to,
+        }
+    }
+
+    /// The pause that ends a message without "over" is over. It begins with the first word, and again
+    /// with every other one, and with everything the user types, draws or presses.
+    pub(super) fn pause_is_over(&mut self, now: Instant) -> bool {
+        if self.stroke.is_some() || self.opening_pen {
+            self.touched = now;
+        }
+        let typed = self.typed.as_deref().unwrap_or_default().trim_end();
+        let said = self.words.strip_prefix(typed).unwrap_or_default();
+        let open = words::says_something(said) && self.ending() == Ending::Open;
+        let drawn = self.drawings.last().map(|last| last.drawn);
+        let since = self.changed.max(self.touched);
+        let since = drawn.map_or(since, |drawn| since.max(drawn));
+        let sound = self.sound();
+        let Some(pause) = &mut self.by_itself else {
+            return false;
+        };
+        if !open {
+            pause.again();
+            return false;
+        }
+        pause.over(&sound, since, now)
+    }
+
+    /// The chat that is picked had its time for a "no".
+    pub(super) fn picked_is_over(&mut self, now: Instant) -> bool {
+        let since = self.changed.max(self.touched);
+        let sound = self.sound();
+        let pointed = self.pointed;
+        let Some(wait) = &mut self.by_itself else {
+            return false;
+        };
+        if pointed {
+            wait.again();
+            return false;
+        }
+        wait.over_all_seen(&sound, since, now)
+    }
+
+    /// The mouse is over the card, at `at`, or no more.
+    pub(super) fn point(&mut self, at: Option<Point<Pixels>>) {
+        if !matches!(self.stage, Stage::Choosing { .. } | Stage::Going { .. }) {
+            return;
+        }
+        let Some(at) = at else {
+            if std::mem::replace(&mut self.pointed, false) {
+                self.touch();
+            }
+            return;
+        };
+        let from = *self.mouse.get_or_insert(at);
+        let moved = (at.x - from.x).abs().max((at.y - from.y).abs()) > px(3.0);
+        self.pointed |= moved;
+    }
+
+    /// How long the countdown of a message on its way is.
+    pub(super) fn count_of_going(&self) -> Duration {
+        // Without that wait nothing goes by itself (`go_on_with_hey_ghostex`).
+        if self.by_pause && !self.picked_wait.is_zero() {
+            self.picked_wait
+        } else {
+            self.wait
+        }
+    }
+
+    /// A message that goes without a word has its whole time again.
+    pub(super) fn count_again(&mut self) {
+        let whole = self.count_of_going();
+        if let (true, Stage::Going { at, .. }) = (self.by_pause, &mut self.stage) {
+            *at = Instant::now() + whole;
+        }
+    }
+
+    /// The user is at it: whatever would go by itself waits again.
+    pub(super) fn touch(&mut self) {
+        self.touched = Instant::now();
+        self.count_again();
+        if let Some(by_itself) = &mut self.by_itself {
+            by_itself.again();
+        }
+    }
+
     /// How long nothing was said. The last words are written about a second after they were spoken;
     /// a room that is quiet by then counts from the end of the voice.
     pub(super) fn quiet(&self, now: Instant) -> Duration {
@@ -273,8 +379,12 @@ impl Pick {
 #[derive(Clone)]
 pub(super) enum Picked {
     One(Target),
-    /// The user has to say which. The chat the small model would take, by its id.
-    Ask(Option<String>),
+    /// The user has to say which. `guess` is the chat the small model would take, by its id, and
+    /// `likely` that the words speak for it more than for any other.
+    Ask {
+        guess: Option<String>,
+        likely: bool,
+    },
 }
 
 pub(super) enum Stage {
@@ -322,6 +432,9 @@ pub(super) enum Why {
     Unsure,
     /// It was undone, or never sent.
     Back,
+    /// It was about to go by itself, and the user spoke. `went_on`: with something else than an
+    /// answer, which isn't in the message.
+    Held { went_on: bool },
     /// It is an old one, from Past recordings.
     Again,
     /// The wrong chat has it: the message as that one got it.

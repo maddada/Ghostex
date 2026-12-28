@@ -44,6 +44,8 @@ const ICON: f32 = 28.0;
 const DIVIDER: f32 = 23.0;
 const MAIN: f32 = 92.0;
 const BETWEEN: f32 = 6.0;
+/// The place of the seconds in the main button.
+const SECONDS: f32 = 15.0;
 /// The strip with the tools: its buttons, what is around them, and its gap to the card.
 const TOOL: f32 = 50.0;
 const STRIP_PAD: f32 = 3.0;
@@ -167,6 +169,9 @@ pub(super) struct Motion {
     /// would dim the ones that are there.
     parts: [Spring; 3],
     main_here: Spring,
+    /// The seconds in the main button, and how much of their place is there.
+    seconds: Swap<u32>,
+    counts: Spring,
     /// How much of the strip is there, and which of its buttons is on.
     strip: Spring,
     tool: Spring,
@@ -205,6 +210,8 @@ impl Default for Motion {
             main: Swap::default(),
             parts: std::array::from_fn(|_| Spring::unit(0.0, fades())),
             main_here: Spring::unit(0.0, fades()),
+            seconds: Swap::default(),
+            counts: Spring::unit(0.0, fades()),
             strip: Spring::unit(0.0, fades()),
             tool: length(),
             tools: None,
@@ -357,10 +364,18 @@ impl Motion {
         &mut self,
         dt: f32,
         count: Option<(Instant, Duration)>,
+        sends: Option<Instant>,
         level: Option<f32>,
         still: bool,
         now: Instant,
     ) -> Next {
+        if let Some(at) = sends {
+            let left = at.saturating_duration_since(now).as_secs_f32();
+            self.seconds.show(Some((left.ceil() as u32).max(1)), still);
+        }
+        // The number goes with its place.
+        let counts = f32::from(sends.is_some());
+        send(&mut self.counts, counts, fades(), still);
         let mut moving = false;
         for spring in [
             &mut self.shown,
@@ -372,6 +387,7 @@ impl Motion {
             &mut self.divider,
             &mut self.picked,
             &mut self.main_here,
+            &mut self.counts,
             &mut self.strip,
             &mut self.tool,
             &mut self.waiting,
@@ -409,6 +425,7 @@ impl Motion {
         let layers = self.waits.step(dt)
             | self.mark.step(dt)
             | self.number.step(dt)
+            | self.seconds.step(dt)
             | self.label.step(dt)
             | self.title.step(dt)
             | self.beside.step(dt)
@@ -1005,6 +1022,7 @@ impl Card<'_> {
             ),
         };
         let (back, layers) = self.surface(px(STRIP_RADIUS), glass, see_through, shown);
+        let pressed = self.owner.clone();
         Some(
             div()
                 .id("hey-ghostex-strip")
@@ -1015,7 +1033,10 @@ impl Card<'_> {
                 .h(frame.size.height)
                 .occlude()
                 .cursor_default()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    cx.stop_propagation();
+                    let _ = pressed.update(cx, |app, _| app.hey_ghostex_touched());
+                })
                 .child(back)
                 .child(
                     div()
@@ -1100,6 +1121,29 @@ impl Card<'_> {
         })
     }
 
+    /// The last seconds before the main button presses itself, behind its label.
+    fn seconds(&self) -> Div {
+        let shown = self.motion.counts.value.clamp(0.0, 1.0);
+        let numbers = self.motion.seconds.layers().map(|(number, shown, _)| {
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_end()
+                .opacity(shown)
+                .child(number.to_string())
+        });
+        div()
+            .relative()
+            .flex_none()
+            .h_full()
+            .w(px(SECONDS * shown))
+            .overflow_hidden()
+            .opacity(shown * 0.7)
+            .children(numbers)
+    }
+
     fn main_button(&self) -> Option<Div> {
         let here = self.motion.main_here.value.clamp(0.0, 1.0);
         if here < GONE {
@@ -1120,6 +1164,7 @@ impl Card<'_> {
                 .justify_center()
                 .opacity(shown)
                 .child(main.label())
+                .child(self.seconds())
         });
         let works = self.works && self.motion.main_here.target > 0.0;
         let card = Card { works, ..*self };
@@ -1381,6 +1426,7 @@ impl Card<'_> {
             )
             .child(self.row(scene));
         let pressed = self.owner.clone();
+        let (over, left) = (self.owner.clone(), self.owner.clone());
         let card = div()
             .id("hey-ghostex-card")
             .absolute()
@@ -1395,6 +1441,15 @@ impl Card<'_> {
                 cx.stop_propagation();
                 // A click on the list is for the keys too.
                 let _ = pressed.update(cx, |app, cx| app.hey_ghostex_card_pressed(cx));
+            })
+            .on_mouse_move(move |event, _, cx| {
+                let at = Some(event.position);
+                let _ = over.update(cx, |app, _| app.hey_ghostex_card_pointed(at));
+            })
+            .on_hover(move |here, _, cx| {
+                if !here {
+                    let _ = left.update(cx, |app, _| app.hey_ghostex_card_pointed(None));
+                }
             })
             .child(back)
             .child(front);
