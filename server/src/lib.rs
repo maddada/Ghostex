@@ -423,6 +423,7 @@ mod test_home;
 pub(crate) mod theme;
 pub(crate) mod ticks;
 pub mod toolchain;
+pub(crate) mod transcript_incremental;
 pub(crate) mod tray;
 pub mod typed_operations;
 pub(crate) mod updates;
