@@ -875,7 +875,12 @@ impl GhostexGpuiApp {
                     if let Some(link) = link
                         .filter(|link| crate::app::link_menu::link_opens_in_default_browser(link))
                     {
-                        menu = crate::app::link_menu::with_link_rows(menu, &link).separator();
+                        let computer = app.upgrade().and_then(|app| {
+                            app.read(cx).remote_project_for_terminal_target(target)
+                        });
+                        let computer = computer.map(|project| project.remote_machine_id);
+                        menu = crate::app::link_menu::with_link_rows(menu, &link, computer)
+                            .separator();
                     }
                     let mut menu = menu
                         .menu_with_disabled(
