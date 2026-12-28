@@ -9,7 +9,7 @@ use super::super::super::fields::{
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_gxserver_rpc;
 use super::super::accounts::token_paste::{TOKEN_PASTE_TIMEOUT, TokenPaste};
-use super::rows::{Line, Row, RowIcon, plain_title, row_info};
+use super::rows::{Line, Row, RowIcon, failed_row, plain_title, row_info};
 use super::{CloudBoxesTab, info_row};
 use ghostex_gx_protocol::cloud_box::{AgentLoginsResult, CloudAgentLogin, CloudAgentLoginState};
 use gpui::{
@@ -117,15 +117,15 @@ impl CloudBoxesTab {
         }
         let mut rows: Vec<AnyElement> = Vec::new();
         match (self.cloud.logins.clone(), self.cloud.logins_error.clone()) {
-            (_, Some(error)) => rows.push(info_row(
+            (_, Some(error)) => rows.push(failed_row(
                 p,
                 "cloud-logins-error",
-                Some(ListItemStatus::Warning),
                 ICON_KEY,
                 "Accounts",
-                format!("Ghostex could not read your accounts: {error}"),
-                Some(format!("Ghostex could not read your accounts: {error}")),
-                Vec::new(),
+                ghostex_i18n::tr_args(
+                    "Ghostex could not read your accounts: {error}",
+                    &[("error", &error)],
+                ),
             )),
             (None, None) => rows.push(info_row(
                 p,

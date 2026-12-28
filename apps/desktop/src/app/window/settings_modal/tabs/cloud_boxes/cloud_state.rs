@@ -40,6 +40,7 @@ pub(super) enum ConnectForm {
 pub(super) struct CloudState {
     pub(super) providers: Option<Vec<CloudProvider>>,
     pub(super) providers_error: Option<String>,
+    pub(super) limit_error: Option<String>,
     pub(super) spend: Option<CloudSpend>,
     pub(super) spend_error: Option<String>,
     pub(super) boxes: Option<Vec<CloudBox>>,

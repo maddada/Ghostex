@@ -3296,6 +3296,8 @@
  "Ghostex could not reach its server on this computer.",
  "Ghostex could not read the services: {error}",
  "Ghostex could not read this month's costs: {error}",
+ "Ghostex could not read today's costs: {error}",
+ "Ghostex could not read your accounts: {error}",
  "Ghostex could not read your badges. Open this page again.",
  "Ghostex could not read your boxes: {error}",
  "Ghostex could not take over the mouse and keyboard on that computer. Copy the fix steps and give them to your agent.",

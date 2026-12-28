@@ -10,8 +10,8 @@ use super::super::super::fields::{
 use super::super::super::palette::SettingsPalette;
 use super::cloud_state::ConnectForm;
 use super::model::status_summary;
-use super::rows::{Line, Row, RowIcon, plain_title, price_block, row_info};
-use super::{CloudBoxesTab, homepage_link, info_row};
+use super::rows::{Line, Row, RowIcon, failed_row, plain_title, price_block, row_info};
+use super::{CloudBoxesTab, homepage_link};
 use ghostex_gx_protocol::cloud_box::{
     CloudConnectMethod, CloudProvider, CloudProviderConnectionState, CloudProviderId,
     ConnectResult, ProvidersResult,
@@ -111,15 +111,12 @@ impl CloudBoxesTab {
                 "Ghostex could not read the services: {error}",
                 &[("error", error)],
             );
-            rows.push(info_row(
+            rows.push(failed_row(
                 p,
                 "cloud-providers-error",
-                Some(ListItemStatus::Warning),
                 ICON_CLOUD,
                 "Services",
-                error.clone(),
-                Some(error),
-                Vec::new(),
+                error,
             ));
         }
         let mut rest = Vec::new();
@@ -131,7 +128,11 @@ impl CloudBoxesTab {
                 "agentbox" => "agentboxStatus",
                 _ => "cloudBoxesInstabox",
             };
-            if !show(key) && !prices {
+            // The row above says that nothing could be read about them.
+            let unread = id != "agentbox"
+                && self.cloud.providers_error.is_some()
+                && self.cloud.provider(id).is_none();
+            if unread || (!show(key) && !prices) {
                 continue;
             }
             let on = pick || groups.on.contains(&id);

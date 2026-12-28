@@ -8,10 +8,10 @@ use super::super::super::fields::{
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::post_store_message;
+use super::CloudBoxesTab;
 use super::cloud_prices::an_hour;
 use super::cloud_spend::usd;
-use super::rows::{Line, Row, RowIcon, plain_title, row_info};
-use super::{CloudBoxesTab, info_row};
+use super::rows::{Line, Row, RowIcon, failed_row, plain_title, row_info};
 use crate::app::screenshot_mode::{masked_string, screenshot_mode_on};
 use ghostex_gx_core::SessionKey;
 use ghostex_gx_protocol::cloud_box::{
@@ -277,16 +277,7 @@ impl CloudBoxesTab {
                 "Ghostex could not read your boxes: {error}",
                 &[("error", error)],
             );
-            rows.push(info_row(
-                p,
-                "cloud-boxes-error",
-                Some(ListItemStatus::Warning),
-                ICON_BOX,
-                "Boxes",
-                error.clone(),
-                Some(error),
-                Vec::new(),
-            ));
+            rows.push(failed_row(p, "cloud-boxes-error", ICON_BOX, "Boxes", error));
         }
         let read = self.cloud.boxes.is_some();
         let mut boxes: Vec<AnyBox> = (self.cloud.boxes.iter().flatten().cloned())

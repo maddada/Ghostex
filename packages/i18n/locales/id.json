@@ -10296,5 +10296,7 @@
  "of $": "dari $",
  "then $": "lalu $",
  "a day": "per hari",
- "a month": "per bulan"
+ "a month": "per bulan",
+ "Ghostex could not read today's costs: {error}": "Ghostex tidak dapat membaca biaya hari ini: {error}",
+ "Ghostex could not read your accounts: {error}": "Ghostex tidak dapat membaca akun Anda: {error}"
 }

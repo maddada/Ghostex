@@ -10303,5 +10303,7 @@
  "of $": "/ $",
  "then $": "之后 $",
  "a day": "每天",
- "a month": "每月"
+ "a month": "每月",
+ "Ghostex could not read today's costs: {error}": "Ghostex 无法读取今日费用：{error}",
+ "Ghostex could not read your accounts: {error}": "Ghostex 无法读取你的账户：{error}"
 }

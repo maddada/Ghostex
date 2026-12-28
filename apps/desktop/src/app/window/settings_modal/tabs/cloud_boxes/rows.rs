@@ -6,6 +6,7 @@ use super::super::super::fields::{
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::agents::logos::agent_logo;
+use crate::app::window::native_modal_kit::tr_text;
 use gpui::{
     AnyElement, ElementId, HighlightStyle, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, Styled as _, StyledText, div, px,
@@ -125,6 +126,25 @@ impl Row<'_> {
             ))
             .into_any_element()
     }
+}
+
+/// The row that says what could not be read, above what is known.
+pub(super) fn failed_row(
+    p: &SettingsPalette,
+    id: &str,
+    icon: &'static str,
+    title: &'static str,
+    error: String,
+) -> AnyElement {
+    Row {
+        id,
+        icon: RowIcon::Plain(icon),
+        title: tr_text(title).into_any_element(),
+        info: None,
+        line: Line::new(ListItemStatus::Warning, error),
+        controls: Vec::new(),
+    }
+    .render(p)
 }
 
 fn row_group(id: &str) -> SharedString {

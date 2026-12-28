@@ -10301,5 +10301,7 @@
  "of $": "/ $",
  "then $": "その後 $",
  "a day": "/ 日",
- "a month": "/ 月"
+ "a month": "/ 月",
+ "Ghostex could not read today's costs: {error}": "Ghostex は今日の費用を読み込めませんでした: {error}",
+ "Ghostex could not read your accounts: {error}": "Ghostex はアカウントを読み込めませんでした: {error}"
 }

@@ -97,10 +97,12 @@ impl CloudBoxesTab {
         self.cloud_read::<DailyLimit>(
             "runLimit",
             json!({}),
-            |cloud, result| {
-                if let Ok(limit) = result {
+            |cloud, result| match result {
+                Ok(limit) => {
                     cloud.limit = Some(limit);
+                    cloud.limit_error = None;
                 }
+                Err(error) => cloud.limit_error = Some(error),
             },
             cx,
         );
@@ -297,8 +299,18 @@ impl CloudBoxesTab {
                 window,
                 cx,
             ));
+        } else if let Some(error) = &self.cloud.limit_error {
+            line = ghostex_i18n::tr_args(
+                "Ghostex could not read today's costs: {error}",
+                &[("error", error)],
+            );
         } else {
-            controls = controls.child(ghostex_i18n::tr("Reading…"));
+            controls = controls.child(
+                div()
+                    .text_size(px(13.0))
+                    .text_color(hsla(p.muted))
+                    .child(ghostex_i18n::tr("Reading…")),
+            );
         }
         cost_row(
             p,

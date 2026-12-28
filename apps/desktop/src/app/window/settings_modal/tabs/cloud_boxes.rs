@@ -843,6 +843,16 @@ impl Render for CloudBoxesTab {
             blocks.extend(element.map(|element| PageBlock::section(id, element)));
         }
         // CDXC:CloudBoxes 2026-11-02 DECISION: the user put today's agentbox providers (Docker, your SSH server, Hetzner, Vercel, Daytona, E2B, DigitalOcean) under Advanced (Q997 "advanced"): they keep working unchanged in the fold, and a search still shows their matching rows in place.
+        // A deep link to a section the fold holds opens it.
+        let linked = self.store.update(cx, |store, _| {
+            let tracker = store.tracker(SettingsTabId::CloudBoxes);
+            tracker.borrow().pending_scroll.clone()
+        });
+        if linked.is_some_and(|section| ADVANCED_SECTIONS.contains(&section.as_str())) {
+            self.store.update(cx, |store, _| {
+                store.open_advanced_fold(SettingsTabId::CloudBoxes)
+            });
+        }
         let advanced_open = search.tab.is_searching
             || self
                 .store
@@ -884,6 +894,16 @@ impl Render for CloudBoxesTab {
             .into_any_element()
     }
 }
+
+/// The groups of the Advanced fold, in the order [`CloudBoxesTab::push_advanced`] draws them.
+const ADVANCED_SECTIONS: [&str; 6] = [
+    "overview",
+    "providers",
+    "agentSignIn",
+    "newThreads",
+    "boxes",
+    "howTo",
+];
 
 impl CloudBoxesTab {
     /// The groups of the Advanced fold.

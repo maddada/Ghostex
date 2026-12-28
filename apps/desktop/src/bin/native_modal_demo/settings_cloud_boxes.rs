@@ -4,7 +4,7 @@
 //!
 //! States: `cloud-boxes` (the page), `cloud-boxes-add-server` (the Add Server form open),
 //! `cloud-boxes-missing` (agentbox not installed), `cloud-boxes-error` (gxserver has no
-//! `/api/agentbox`), `cloud-boxes-loading` (status never answers), `cloud-boxes-windows`
+//! `/api/agentbox` and no `/api/cloudBoxes`), `cloud-boxes-loading` (status never answers), `cloud-boxes-windows`
 //! (`supported: false`), `cloud-boxes-offline` (no gxserver).
 //!
 //! The Cloud Boxes part (`/api/cloudBoxes`): Instabox and Agent 37 connected, Boat not, this month
@@ -12,7 +12,7 @@
 //! accounts. `cloud-boxes-not-connected` has no service and no box, `cloud-boxes-cap-warning` is
 //! past 80% of the monthly limit, `cloud-boxes-cap-reached` at it with a refused key,
 //! `cloud-boxes-day-reached` past a daily limit that was raised, `cloud-boxes-many` has twelve
-//! boxes, `cloud-boxes-prices` the price pop-up open.
+//! boxes, `cloud-boxes-prices` the price pop-up open, `cloud-boxes-advanced` the Advanced fold open.
 use serde_json::{Value, json};
 
 pub(super) fn owns(state: &str) -> bool {
@@ -30,7 +30,18 @@ pub(super) fn story_settings(state: &str, settings: &mut serde_json::Map<String,
 }
 
 pub(super) fn open_message(state: &str) -> Option<Value> {
-    owns(state).then(|| json!({ "initialTab": "cloudBoxes" }))
+    owns(state).then(|| {
+        let mut message = json!({ "initialTab": "cloudBoxes" });
+        // `GHOSTEX_NATIVE_MODAL_DEMO_QUERY` opens the page with that Settings search.
+        let query = super::super::env("GHOSTEX_NATIVE_MODAL_DEMO_QUERY");
+        if !query.is_empty() {
+            message["initialSearchQuery"] = json!(query);
+        }
+        if state == "cloud-boxes-advanced" {
+            message["initialSection"] = json!("providers");
+        }
+        message
+    })
 }
 
 pub(super) fn gxserver_rpc_available(state: &str) -> bool {
@@ -91,7 +102,12 @@ pub(super) fn rpc(
     params: &Value,
 ) -> Option<Option<Result<Value, String>>> {
     if path == "/api/cloudBoxes" {
-        return owns(state).then(|| Some(cloud_rpc(state, params)));
+        return owns(state).then(|| match state {
+            "cloud-boxes-error" => Some(Err(
+                "gxserver does not know /api/cloudBoxes yet.".to_string()
+            )),
+            _ => Some(cloud_rpc(state, params)),
+        });
     }
     if path != "/api/agentbox" {
         return None;

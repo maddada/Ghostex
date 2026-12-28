@@ -10298,5 +10298,7 @@
  "of $": "de $",
  "then $": "luego $",
  "a day": "al día",
- "a month": "al mes"
+ "a month": "al mes",
+ "Ghostex could not read today's costs: {error}": "Ghostex no pudo leer los costes de hoy: {error}",
+ "Ghostex could not read your accounts: {error}": "Ghostex no pudo leer tus cuentas: {error}"
 }
