@@ -46,9 +46,9 @@ pub struct QuietViewSettings {
     /// Every other chat starts in it too (`chatQuietViewChats`, on since 2026-11-13).
     #[serde(default = "on")]
     pub chats: bool,
-    /// The running turn's newest stretch shows open (`chatQuietViewExpandLast`, on since
-    /// 2026-11-13), until the agent stops ([`last_stays_open`]).
-    #[serde(default = "on")]
+    /// The running turn's newest stretch shows open (`chatQuietViewExpandLast`, off since
+    /// 2026-12-28, [`running_words`]), until the agent stops ([`last_stays_open`]).
+    #[serde(default)]
     pub expand_last: bool,
     /// Calm Quiet View (`chatQuietViewCalm`): the running turn stays one shut
     /// line that counts its time, and every line names only its reports.
@@ -68,7 +68,7 @@ impl Default for QuietViewSettings {
         Self {
             coordinators: true,
             chats: true,
-            expand_last: true,
+            expand_last: false,
             calm: false,
         }
     }
@@ -328,6 +328,10 @@ pub struct QuietStretch {
     /// The turn still runs: the line counts up.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub running: bool,
+    /// How many tool calls the running line holds so far, "8 calls": drawn small and muted at the
+    /// right end of the shut line, where its words never push it out ([`running_words`]).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub calls: String,
     /// Calm Quiet View's running line: when the turn began (ms since the epoch); the renderers
     /// draw "Working · 1m 12s" from it, counting up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1558,6 +1562,9 @@ fn stretches<'a>(
                 inner_ctx,
             );
             words(&mut line, counts, inputs, context);
+            if line.running && !inputs.calm {
+                running_words(&mut line, &all_items);
+            }
             line
         })
         .collect();
@@ -1670,6 +1677,13 @@ fn plural(count: usize, one: &str, many: &str) -> String {
 /// The line's words and time.
 fn words(line: &mut QuietStretch, counts: Counts, inputs: &Inputs, context: &ChatContext) {
     let (first_at, last_at, reports) = (counts.first_at, counts.last_at, counts.reports);
+    if line.running && !inputs.calm {
+        // At the line's right end, so its words leave them out.
+        let calls = counts.tools + counts.held.iter().map(|(_, calls)| calls).sum::<usize>();
+        if calls > 0 {
+            line.calls = plural(calls, "call", "calls");
+        }
+    }
     count_words(line, counts, inputs);
     if reports > 0 && !line.running {
         line.time = time_range(first_at, last_at, context);
@@ -1679,8 +1693,13 @@ fn words(line: &mut QuietStretch, counts: Counts, inputs: &Inputs, context: &Cha
 /// The line's words: what it holds, in counts.
 fn count_words(line: &mut QuietStretch, counts: Counts, inputs: &Inputs) {
     let tools = counts.tools + counts.held.iter().map(|(_, calls)| calls).sum::<usize>();
-    // Calm Quiet View names only reports: the rest stays inside the line.
-    let tools = if inputs.calm { 0 } else { tools };
+    // Calm Quiet View names only reports: the rest stays inside the line. A running line says its
+    // calls at its right end (`QuietStretch::calls`).
+    let tools = if inputs.calm || line.running {
+        0
+    } else {
+        tools
+    };
     let mut parts: Vec<String> = Vec::new();
     if counts.reports > 0 {
         parts.push(if inputs.coordinator {
@@ -1730,7 +1749,7 @@ fn count_words(line: &mut QuietStretch, counts: Counts, inputs: &Inputs) {
         if joined.is_empty() {
             "Working".to_string()
         } else {
-            format!("Working \u{b7} {joined} so far")
+            format!("Working \u{b7} {joined}")
         }
     } else if counts.reports == 0 && counts.worked.is_some() {
         let lead = if let Some(heading) = counts.previous_turn {
@@ -1749,6 +1768,46 @@ fn count_words(line: &mut QuietStretch, counts: Counts, inputs: &Inputs) {
     } else {
         joined
     };
+}
+
+/// The longest thought a running line carries. The renderers cut it to the width there is; this
+/// only keeps an agent that thinks in one long paragraph from sending all of it at every step.
+const THOUGHT_MOST: usize = 240;
+
+/// The running line's words: "Working \u{b7} " and the agent's newest thought, on one line. Until it
+/// had one, the reports and messages it counted stand there ([`count_words`]).
+///
+/// CDXC:SessionChat 2026-12-28 DECISION:
+/// User, picking Q3332 A on the page "The working section while an agent runs", "One line that says what the agent is thinking": "put the number of calls so far on the right but subtle ... make sure we take care of long thinking lines case". So while the agent works the turn is one shut line, "Working" and its newest thought, and the number of calls so far stands at the right end in the small muted type (`QuietStretch::calls`). A long thought is cut with an ellipsis before the number: the line never wraps and never pushes the number out. A click opens every step, and what waits on the user stays in view under it. Expand the last turn in Quiet View now starts off and still shows every step for whoever turns it on. Supersedes the 2026-11-29 option A line that counts up ("Working \u{b7} 3 reports \u{b7} 1 message sent \u{b7} 3 tool calls so far") and Q2776's (2026-11-13) "on". Calm Quiet View keeps its own line.
+fn running_words(line: &mut QuietStretch, items: &[&TranscriptItem]) {
+    if let Some(thought) = newest_thought(&items[line.start..line.end]) {
+        line.text = format!("Working \u{b7} {thought}");
+    }
+}
+
+/// The newest thought of the turn that is running, as its own row's line says it: the finished
+/// lines of the one being written, else the one before it. A turn before this one has none to give.
+fn newest_thought(items: &[&TranscriptItem]) -> Option<String> {
+    for item in items.iter().rev() {
+        let TranscriptItem::Message { message } = item else {
+            return None;
+        };
+        if message["role"] == "user" {
+            return None;
+        }
+        let thought = ["thinkingCard", "thinkingRow"].iter().find_map(|field| {
+            message[*field]["preview"]
+                .as_str()
+                .filter(|line| !line.trim().is_empty())
+        });
+        // A live thought with no finished line yet has a `thinkingRow` cut mid-word.
+        let writing =
+            message["thinkingCard"]["live"] == true && message["thinkingCard"]["preview"] == "";
+        if let Some(thought) = thought.filter(|_| !writing) {
+            return Some(clip(thought, THOUGHT_MOST));
+        }
+    }
+    None
 }
 
 /// "1:08 AM", or "1:08 to 1:09 AM" when the line spans two times.

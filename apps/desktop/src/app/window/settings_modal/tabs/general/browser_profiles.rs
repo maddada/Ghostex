@@ -1,51 +1,41 @@
-//! Settings › Browser Profiles: the Browser's profiles of the window that opened Settings, each
-//! renamed, given an icon or deleted (CDXC:Browser 2026-12-06 DECISION at `BrowserProfileModel`
+//! Browser Profiles, the last group of Settings > Browser (a page of its own until 2026-12-28,
+//! CDXC:Settings in packages/settings-catalog/src/layout.rs): the Browser's profiles of the window
+//! that opened Settings, each renamed, given an icon or deleted (CDXC:Browser 2026-12-06 DECISION at `BrowserProfileModel`
 //! in apps/desktop/src/app/model/browser_profiles.rs). The app keeps the profiles and answers every
 //! `browserProfiles` message with the list as it is now (app/browser_profile_settings.rs); this
-//! page only draws it. The rows are the catalog's
-//! (`packages/settings-catalog/src/pages/browser_profiles.rs`).
-use super::super::super::native_modal_kit::*;
-use super::super::fields::searchable_list::SearchableList;
-use super::super::fields::{
+//! view only draws it. The rows are the catalog's
+//! (`packages/settings-catalog/src/general/browser.rs`).
+use super::super::super::super::native_modal_kit::*;
+use super::super::super::fields::searchable_list::SearchableList;
+use super::super::super::fields::{
     ButtonVariant, FieldStates, NoIconChoice, NoIconMark, SettingsDialogSpec, SettingsPage,
     card_inset, command_icon_dropdown, command_icon_glyph, dialog_footer, is_command_icon,
     settings_button, settings_dialog, settings_icon, settings_icon_button, settings_list_item,
     settings_section, settings_text_input,
 };
-use super::super::model::SettingsTabId;
-use super::super::page::{PageBlock, settings_page};
-use super::super::palette::SettingsPalette;
-use super::super::rail::{rail_pages, render_no_matches};
-use super::super::store::{SettingsStore, post_store_message};
+use super::super::super::page::PageBlock;
+use super::super::super::palette::SettingsPalette;
+use super::super::super::store::{SettingsStore, post_store_message};
+use super::GeneralCx;
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, IntoElement,
+    ParentElement as _, SharedString, Styled as _, Window, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 
-/// `.settings-page-width grid gap-6 px-5 py-5`: 20px above the first section on top of its own 12px.
-const PAGE_TOP_PADDING: f32 = 20.0;
 const ICON_TRASH: &str = "modals/settings/trash.svg";
 const ICON_PENCIL: &str = "modals/settings/pencil.svg";
 /// What a profile without a picked icon wears in the Profile menu (`BROWSER_ICON_USER_CIRCLE`).
 const ICON_PERSON: &str = "titlebar/user-circle.svg";
+const SECTION: &str = "browserProfiles";
 const PROFILES: &str = "browserProfilesList";
 const DELETE: &str = "browserProfileDelete";
 /// The icon dropdown's width: the trigger and the menu under it.
 const ICON_DROPDOWN_WIDTH: f32 = 240.0;
 /// The longest name a profile keeps (`BROWSER_PROFILE_NAME_MAX_CHARS`).
 const NAME_MAX_CHARS: usize = 40;
-
-pub(crate) fn browser_profiles_tab_view(
-    store: &Entity<SettingsStore>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyView {
-    cx.new(|cx| BrowserProfilesTab::new(store.clone(), window, cx))
-        .into()
-}
 
 /// One profile as the app sends it (`browserProfiles`).
 #[derive(Clone)]
@@ -59,7 +49,7 @@ struct ProfileRow {
     used_by: Vec<String>,
 }
 
-pub(crate) struct BrowserProfilesTab {
+pub(crate) struct BrowserProfiles {
     store: Entity<SettingsStore>,
     fields: FieldStates,
     /// The profile whose name and icon are open for editing.
@@ -73,20 +63,13 @@ pub(crate) struct BrowserProfilesTab {
     preview_applied: bool,
 }
 
-impl SettingsPage for BrowserProfilesTab {
+impl SettingsPage for BrowserProfiles {
     fn settings_store(&self) -> &Entity<SettingsStore> {
         &self.store
     }
 
     fn field_states(&mut self) -> &mut FieldStates {
         &mut self.fields
-    }
-}
-
-impl super::HoldsUnsavedInput for BrowserProfilesTab {
-    /// A name is being typed, or Delete is waiting for its answer.
-    fn holds_unsaved_input(&self, _cx: &App) -> bool {
-        self.editing.is_some() || self.confirming_delete.is_some()
     }
 }
 
@@ -98,8 +81,17 @@ fn text(value: &Value, key: &str) -> String {
         .to_string()
 }
 
-impl BrowserProfilesTab {
-    fn new(store: Entity<SettingsStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+impl BrowserProfiles {
+    /// A name is being typed, or Delete is waiting for its answer.
+    pub(super) fn holds_unsaved_input(&self) -> bool {
+        self.editing.is_some() || self.confirming_delete.is_some()
+    }
+
+    pub(super) fn new(
+        store: Entity<SettingsStore>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
         let name = cx.new(|cx| InputState::new(window, cx));
         cx.subscribe_in(
@@ -475,88 +467,70 @@ impl BrowserProfilesTab {
     }
 }
 
-fn icon_picker(page: &mut BrowserProfilesTab) -> &mut SearchableList {
+fn icon_picker(page: &mut BrowserProfiles) -> &mut SearchableList {
     &mut page.icon_picker
 }
 
-impl Render for BrowserProfilesTab {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (p, search, matching) = {
-            let store = self.store.read(cx);
-            let matching: Vec<SettingsTabId> = if store.is_searching() {
-                rail_pages(store).into_iter().map(|page| page.tab).collect()
-            } else {
-                Vec::new()
-            };
-            (
-                store.palette(),
-                store.tab_search(SettingsTabId::BrowserProfiles),
-                matching,
-            )
-        };
+impl BrowserProfiles {
+    /// The group in the page's list; none in the Power User Flags pass, which has no profile row.
+    pub(super) fn section(
+        &mut self,
+        g: &GeneralCx,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<PageBlock> {
+        if g.search.is_fold_pass() || !(g.visible(SECTION, PROFILES) || g.visible(SECTION, DELETE))
+        {
+            return None;
+        }
+        let p = g.p;
         let profiles = self.profiles(cx);
         if let Some(profiles) = &profiles {
             self.apply_preview_state(profiles, window, cx);
         }
-        let mut blocks = Vec::new();
-        if search.row_visible("profiles", PROFILES) || search.row_visible("profiles", DELETE) {
-            let mut rows = Vec::new();
-            match &profiles {
-                None => rows.push(card_inset(
-                    div()
-                        .text_size(px(13.0))
-                        .text_color(hsla(p.muted))
-                        // The web page has no Browser view, so no profiles ever come.
-                        .child(if cfg!(ghostex_web) {
-                            ghostex_i18n::tr("Browser profiles are in the Ghostex app. Open Settings there to change them.")
-                        } else {
-                            ghostex_i18n::tr("Reading your Browser profiles…")
-                        }),
-                )),
-                Some(profiles) => {
-                    for profile in profiles {
-                        rows.push(self.profile_row(&p, profile, cx));
-                        if self.editing == Some(profile.id) {
-                            rows.push(self.editor(&p, profile, window, cx));
-                        }
+        let mut rows = Vec::new();
+        match &profiles {
+            None => rows.push(card_inset(
+                div()
+                    .text_size(px(13.0))
+                    .text_color(hsla(p.muted))
+                    // The web page has no Browser view, so no profiles ever come.
+                    .child(if cfg!(ghostex_web) {
+                        ghostex_i18n::tr("Browser profiles are in the Ghostex app. Open Settings there to change them.")
+                    } else {
+                        ghostex_i18n::tr("Reading your Browser profiles…")
+                    }),
+            )),
+            Some(profiles) => {
+                for profile in profiles {
+                    rows.push(self.profile_row(&p, profile, cx));
+                    if self.editing == Some(profile.id) {
+                        rows.push(self.editor(&p, profile, window, cx));
                     }
                 }
             }
-            if let Some(section) = settings_section(
-                &p,
-                "",
-                Some(
-                    "Each profile keeps its own cookies, sign-ins and history. Pick one for a page from the Browser toolbar's Profile menu."
-                        .into(),
-                ),
-                None,
-                rows,
-            ) {
-                let mut block = PageBlock::section("profiles", section);
-                block.margin_top += PAGE_TOP_PADDING;
-                blocks.push(block);
-            }
         }
-        if search.tab.is_searching && !search.tab.has_visible() {
-            let store = self.store.clone();
-            blocks.push(PageBlock::plain(render_no_matches(
-                &p,
-                SettingsTabId::BrowserProfiles,
-                &matching,
-                move |tab, _window, cx| store.update(cx, |store, cx| store.set_active_tab(tab, cx)),
-            )));
-        }
-        let dialog =
-            self.render_delete_dialog(&p, profiles.as_deref().unwrap_or_default(), window, cx);
-        div()
-            .size_full()
-            .child(settings_page(
-                &self.store,
-                SettingsTabId::BrowserProfiles,
-                &p,
-                blocks,
-                cx,
-            ))
-            .children(dialog)
+        settings_section(
+            &p,
+            "Browser Profiles",
+            Some(
+                "Each profile keeps its own cookies, sign-ins and history. Pick one for a page from the Browser toolbar's Profile menu."
+                    .into(),
+            ),
+            None,
+            rows,
+        )
+        .map(|section| PageBlock::section(SECTION, section))
+    }
+
+    /// Delete's question, over the whole page.
+    pub(super) fn dialog(
+        &mut self,
+        p: &SettingsPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let profiles = self.profiles(cx).unwrap_or_default();
+        self.render_delete_dialog(p, &profiles, window, cx)
     }
 }

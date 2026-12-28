@@ -201,7 +201,7 @@ phase_build_server() {
 	(
 		cd "$gxserver_root"
 		GHOSTEX_GPUI_MARKETING_VERSION="$VERSION" \
-			"$cargo_bin" build --release --bin gxserver --manifest-path "$gxserver_root/Cargo.toml" --target aarch64-apple-darwin --config "$gxserver_root/release-size.toml" ${CARGO_TIMINGS_ARGS[@]+"${CARGO_TIMINGS_ARGS[@]}"}
+			"$cargo_bin" build --release --bin gxserver --bin ghostex-mcp --manifest-path "$gxserver_root/Cargo.toml" --target aarch64-apple-darwin --config "$gxserver_root/release-size.toml" ${CARGO_TIMINGS_ARGS[@]+"${CARGO_TIMINGS_ARGS[@]}"}
 	)
 }
 
@@ -228,6 +228,7 @@ phase_stage_runtime() {
 			"$PREPARED_WEB/bin/zmx" \
 			"$PREPARED_WEB/on-demand-resources.json" \
 			"$PREPARED_WEB/gxserver/bin/gxserver" \
+			"$PREPARED_WEB/gxserver/bin/ghostex-mcp" \
 			"$REPO_ROOT/apps/desktop/runtime/macos/CLI/ghostex" \
 			"$REPO_ROOT/build/on-demand-components/components.json" \
 			"$REPO_ROOT/build/on-demand-assets/$VERSION/gxserver-linux-x64.tar.gz" \
@@ -463,8 +464,13 @@ phase_sign_app() {
 
 phase_publish_components() {
 	COMPONENT_MANIFEST="$REPO_ROOT/build/on-demand-components/components.json"
+	COMPONENT_PUBLISH_MODE=()
+	if [[ "${GHOSTEX_RELEASE_BUILD_ONLY:-0}" == "1" ]]; then
+		COMPONENT_PUBLISH_MODE=(--metadata-only)
+	fi
 	# Both are optional components: the bundle ships without them (the app loads the CEF framework
-	# at run time) and downloads one only when the user installs it, so each must be published.
+	# at run time) and downloads one only when the user installs it, so each must be published
+	# (or recorded metadata-only in a build-only run, which uploads the sealed archive as a run artifact).
 	for component in code-server cef; do
 		component_version="$(COMPONENT="$component" node -e '
 const fs = require("fs");
@@ -475,6 +481,7 @@ process.stdout.write(version);
 ' "$COMPONENT_MANIFEST")"
 		PUBLISH_ARGS=(
 			node "$REPO_ROOT/tooling/release-gpui/publish-component.mjs"
+			${COMPONENT_PUBLISH_MODE[@]+"${COMPONENT_PUBLISH_MODE[@]}"}
 			--component "$component"
 			--version "$component_version"
 			--asset-dir "$REPO_ROOT/build/on-demand-components/assets"

@@ -30,7 +30,6 @@ pub(crate) mod select;
 pub(crate) mod shell;
 pub(crate) mod side_list;
 pub(crate) mod side_list_choice;
-pub(crate) mod sideways_room;
 pub(crate) mod skinned;
 pub(crate) mod strip_wheel;
 pub(crate) mod words;

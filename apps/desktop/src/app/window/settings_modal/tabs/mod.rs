@@ -10,7 +10,6 @@ pub(crate) mod background_model;
 pub(crate) mod beads;
 mod boosts;
 pub(crate) mod broadcast_mode;
-pub(crate) mod browser_profiles;
 pub(crate) mod cloud_boxes;
 pub(crate) mod collab;
 pub(crate) mod connectors;
@@ -77,9 +76,6 @@ pub(crate) fn settings_tab_view(
         | SettingsTabId::PowerSleep => cx
             .new(|cx| general::GeneralTab::new(store.clone(), tab, window, cx))
             .into(),
-        SettingsTabId::BrowserProfiles => {
-            browser_profiles::browser_profiles_tab_view(store, window, cx)
-        }
         SettingsTabId::Updates => updates::updates_tab_view(store, cx),
         SettingsTabId::Remote
         | SettingsTabId::DevicesPairing
@@ -104,10 +100,7 @@ pub(crate) fn settings_tab_view(
         SettingsTabId::GrokBot => grok_bot::grok_bot_tab_view(store, window, cx),
         SettingsTabId::CloudBoxes => cloud_boxes::cloud_boxes_tab_view(store, window, cx),
         SettingsTabId::Hotkeys => hotkeys::hotkeys_tab_view(store, cx),
-        SettingsTabId::Theme
-        | SettingsTabId::TextFonts
-        | SettingsTabId::SizeZoom
-        | SettingsTabId::WindowLayout => theme::theme_tab_view(store, tab, window, cx),
+        SettingsTabId::Theme => theme::theme_tab_view(store, window, cx),
         SettingsTabId::BroadcastMode => broadcast_mode::broadcast_mode_tab_view(store, cx),
         SettingsTabId::Flow => flow::flow_tab_view(store, cx),
         SettingsTabId::OpenTargets => open_targets::open_targets_tab_view(store, window, cx),
@@ -175,5 +168,5 @@ pub(crate) fn settings_tab_holds_unsaved_input(view: &AnyView, cx: &App) -> bool
         || holds::<secrets::SecretsTab>(view, cx)
         || holds::<grok_bot::GrokBotTab>(view, cx)
         || holds::<permissions::PermissionsTab>(view, cx)
-        || holds::<browser_profiles::BrowserProfilesTab>(view, cx)
+        || holds::<general::GeneralTab>(view, cx)
 }

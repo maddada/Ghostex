@@ -123,6 +123,14 @@ pub(crate) struct ResourceChild {
     pub(crate) swap_mb: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) safe_to_clean: Option<bool>,
+    /// Shown by the CONNECTORS rows too, so a client that has those leaves it out here.
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    pub(crate) connector: bool,
+    /// The chat a connector row's child stands for.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub(crate) owner_project_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub(crate) owner_session_id: Option<String>,
 }
 
 /// Kind of a Resources panel row.
@@ -165,6 +173,9 @@ pub(crate) struct ResourceRow {
     pub(crate) cpu: Option<f64>,
     pub(crate) memory_mb: f64,
     pub(crate) swap_mb: f64,
+    /// The part of `memory_mb` the CONNECTORS rows show (connectors.rs).
+    #[serde(default)]
+    pub(crate) connectors_mb: f64,
     pub(crate) pids: Vec<u32>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub(crate) members: Vec<ProcessMember>,
@@ -207,6 +218,9 @@ pub(crate) struct AuditProcess {
 pub(crate) struct ResourcesSnapshot {
     pub(crate) machine: MachineResourcesSummary,
     pub(crate) rows: Vec<ResourceRow>,
+    /// One row per connector; their processes are in the agent rows as well (connectors.rs).
+    #[serde(default)]
+    pub(crate) connectors: Vec<ResourceRow>,
     pub(crate) processes: Vec<AuditProcess>,
 }
 

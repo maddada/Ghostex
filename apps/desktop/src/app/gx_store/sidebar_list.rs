@@ -528,6 +528,10 @@ impl GhostexGpuiApp {
         self.gx_store_notification_feeds_store_changed(cx);
         self.gx_store_inbox_store_changed(cx);
         self.gx_store_quick_access_store_changed(true, cx);
+        // Compute before `std::mem::take(&mut last_inputs)` replaces `last_inputs` with Default;
+        // otherwise every desktop update compared against `SidebarSettings::default()` and saw
+        // `settings_moved == true`.
+        let settings_moved = self.gx_store.sidebar_list.last_inputs.settings != settings;
         let mut inputs = std::mem::take(&mut self.gx_store.sidebar_list.last_inputs);
         let unavailable = self.gx_store.sidebar_list.unavailable;
         let machine_tabs = self.gx_store_window_machine_tabs(&inputs);
@@ -545,7 +549,6 @@ impl GhostexGpuiApp {
         );
         inputs.host.start_failure = self.gx_store.sidebar_list.start_failure.clone();
         self.gx_store_indicators_changed(&changes, &inputs, cx);
-        let settings_moved = self.gx_store.sidebar_list.last_inputs.settings != inputs.settings;
         let last_update = LastUpdate {
             changes_empty: changes.is_empty(),
             sessions_changed: changes.sessions_changed.len(),
@@ -690,13 +693,25 @@ impl GhostexGpuiApp {
         self.gx_store_replay_held_sidebar_reveal(cx);
         // A new session in Drafts opens it; this may rebuild the list, re-entering here once.
         self.gx_store_open_arrived_drafts(cx);
-        let carry_moved = self
-            .gx_store
-            .sidebar_list
-            .installed_carry
-            .map(|(key, _)| key)
-            != Some(self.gx_store_sidebar_carry_key());
-        if !changed && !carry_moved {
+        let carry_moved = self.gx_store.sidebar_list.installed_carry
+            != Some((
+                self.gx_store_sidebar_carry_key(),
+                self.gx_store.menu_host.generation(),
+            ));
+        // CDXC:Sidebar 2026-12-28 WHY:
+        // Some store and settings changes alter only the built menus without changing `SidebarView`
+        // itself — for example adding or renaming an unused custom tag ("Show only tagged" and
+        // "Tag Sessions"), adding or removing a Cloud Box with no drawn sessions ("Cloud Box
+        // Sessions"), editing a collection/Space/workspace outside the active view, changing a
+        // menu-only setting, or reloading a machine whose capabilities changed. Skipping install
+        // when `changed` is false left those menus stale until an unrelated sidebar update arrived.
+        let menu_inputs_moved = changes.side_state.custom_session_tags
+            || changes.side_state.project_collections
+            || changes.side_state.spaces
+            || changes.cloud_boxes_changed
+            || !changes.machines_reloaded.is_empty()
+            || settings_moved;
+        if !changed && !carry_moved && !menu_inputs_moved {
             return;
         }
         if !changed {
