@@ -1,4 +1,4 @@
-//! The tabs in the bar of an island that holds several.
+//! The tabs in the bar of an island that holds several, or one that is not a chat (`adds_tabs`).
 
 use ghostex_islands_core::metrics::{HEADER_H, RADIUS as ISLAND_RADIUS};
 use ghostex_islands_core::{Action, DragSource, Hit, Phase, TabId, TabSpot, Tile, TileId};
@@ -37,6 +37,8 @@ const ICON: f32 = 13.0;
 const GAP: f32 = 6.0;
 /// The place of the dot, and of the close button instead of it under the pointer.
 const CLOSE: f32 = 16.0;
+/// The least of a tab: its icon.
+const LEAST: f32 = 2.0 * PAD + ICON;
 /// Between two tabs.
 pub(super) const BETWEEN: f32 = WORKAREA_VIEW_TAB_GAP;
 /// About three letters and the "…". A title that is longer and has less room than this is left out.
@@ -94,7 +96,8 @@ impl IslandsStage {
             (drawn.strip.clone(), drawn.scroll.clone())
         };
         let width = strip.held_width();
-        let width = width.unwrap_or_else(|| even_tab_width(room, count));
+        // One is never wider than the room for all, or the + would be over its end.
+        let width = width.unwrap_or_else(|| even_tab_width(room, count).min(room.max(LEAST)));
         strip.drew(width);
         let tabs = (0..count).filter_map(|i| self.tab(tile, i, width, window, cx));
         let tabs = tabs.collect::<Vec<_>>();
@@ -169,8 +172,9 @@ impl IslandsStage {
         };
         let bars = self.bars.borrow();
         let scroll = &bars.get(&tile)?.scroll;
-        let several = self.scene.lanes.tile(tile)?.tabs.len() > 1;
-        (several && scroll.max_offset().x > px(0.0) && scroll.bounds().contains(&position))
+        let island = self.scene.lanes.tile(tile)?;
+        let tabs = island.tabs.len() > 1 || self.adds_tabs(island);
+        (tabs && scroll.max_offset().x > px(0.0) && scroll.bounds().contains(&position))
             .then(|| (tile, scroll.clone()))
     }
 
@@ -238,9 +242,15 @@ impl IslandsStage {
         let (island, tab) = (tile.id, tile.tabs.get(i)?);
         let (id, active, last) = (tab.id, i == tile.active, i + 1 == tile.tabs.len());
         let face = self.face(tab.content.id)?;
-        let closes = !self.scene.away_from_lane();
+        // The pane's own X closes a tab on its own.
+        let alone = tile.tabs.len() == 1;
+        let closes = !alone && !self.scene.away_from_lane();
+        let end_room = match alone && face.dot.is_none() {
+            true => 0.0,
+            false => GAP + CLOSE,
+        };
         let heard = sound(face).map_or(0.0, |_| GAP + SPEAKER);
-        let room = width - PAD - ICON - GAP - heard - GAP - CLOSE - END;
+        let room = width - PAD - ICON - GAP - heard - end_room - END;
         let whole = text_width(&face.title, TEXT, window);
         let cut = (whole > room).then(|| face.title.clone());
         let speaker = self.speaker(tab.content.id, face, cx);
@@ -352,7 +362,7 @@ impl IslandsStage {
                 false => div().flex_1(),
             })
             .children(speaker)
-            .child(end);
+            .when(end_room > 0.0, |tab| tab.child(end));
         Some(tab.into_any_element())
     }
 }

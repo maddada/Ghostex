@@ -360,6 +360,15 @@ impl IslandsStage {
     ) {
         match what {
             DragSource::Tab(tile, tab) => {
+                // A tab on its own stands where a title would, and does what that does.
+                let tiles = &self.scene.lanes;
+                let alone = tiles.tile(tile).is_some_and(|tile| tile.tabs.len() == 1);
+                if alone && event.click_count == 2 {
+                    if !self.click_closed {
+                        self.act(Action::ToggleFill, cx);
+                    }
+                    return;
+                }
                 self.act(Action::SelectTab(tile, tab), cx);
             }
             DragSource::Tile(_) if event.click_count == 2 => {
