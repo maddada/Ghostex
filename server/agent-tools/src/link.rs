@@ -11,6 +11,7 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
 use ghostex_gx_protocol::{server_starting_retry_after_value, GXSERVER_PRODUCT};
+use ghostex_paths::{loopback_connect, loopback_owner};
 use serde_json::{json, Value};
 
 pub const PROTOCOL_VERSION: u64 = 1;
@@ -18,6 +19,7 @@ const PROTOCOL_HEADER: &str = "x-gxserver-protocol-version";
 /// The call gxserver ends with its caller, so it is never marked for joining.
 const CALL_WITH_CALLER: &str = "/api/callGhostexTool";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a tool call waits for a gxserver that isn't listening: a restart takes a few seconds.
 const RESTART_WAIT: Duration = Duration::from_secs(15);
 const RESTART_POLL: Duration = Duration::from_millis(250);
@@ -44,9 +46,8 @@ impl fmt::Display for CallError {
 pub struct Link {
     project_id: Option<String>,
     session_id: Option<String>,
-    /// `127.0.0.1:58744`; `None` outside a Ghostex session.
-    authority: Option<String>,
-    base_url: String,
+    /// This computer's gxserver, `127.0.0.1` and its port; `None` outside a Ghostex session.
+    server: Option<(String, u16)>,
     token: String,
 }
 
@@ -75,29 +76,28 @@ fn session_from_env() -> (Option<String>, Option<String>) {
     (None, None)
 }
 
-/// `host:port` of a plain `http://` address, `None` for any other.
-fn authority_of(base_url: &str) -> Option<String> {
+/// The host and port of a plain `http://` address on this computer, `None` for any other: the
+/// token never leaves it.
+fn server_of(base_url: &str) -> Option<(String, u16)> {
     let rest = base_url.strip_prefix("http://")?;
-    let authority = rest.split('/').next()?;
-    let (host, port) = authority.rsplit_once(':')?;
-    (!host.is_empty() && port.parse::<u16>().is_ok()).then(|| authority.to_string())
+    let (host, port) = rest.split('/').next()?.rsplit_once(':')?;
+    loopback_owner::is_loopback_host(host).then_some((host.to_string(), port.parse().ok()?))
 }
 
 impl Link {
     /// This chat's link, from the variables Ghostex starts a session with. Without the session's
     /// own token there is none: the owner's token file is never read here, because it may do more
-    /// than the chat may.
+    /// than the chat may. The CLI looks up a session's newer token when gxserver refuses the one it
+    /// holds; this process doesn't, because it ends with its agent, whose restart is what makes a
+    /// new token, and the file that has them holds every chat's.
     pub fn from_env() -> Link {
         let (project_id, session_id) = session_from_env();
-        let base_url = read_env("GHOSTEX_GXSERVER_BASE_URL")
-            .map(|url| url.trim_end_matches('/').to_string())
-            .unwrap_or_default();
         let token = read_env("GHOSTEX_SESSION_TOKEN").filter(|token| token.starts_with("gxs_"));
+        let base_url = read_env("GHOSTEX_GXSERVER_BASE_URL").filter(|_| token.is_some());
         Link {
             project_id,
             session_id,
-            authority: token.as_ref().and_then(|_| authority_of(&base_url)),
-            base_url,
+            server: base_url.and_then(|url| server_of(&url)),
             token: token.unwrap_or_default(),
         }
     }
@@ -105,12 +105,20 @@ impl Link {
     /// `path`'s `result` for `params`, which get this chat's project and session. For callers with
     /// retries of their own: a gxserver that isn't listening is an error at once.
     pub fn post(&self, path: &str, params: Value, timeout: Duration) -> Result<Value, CallError> {
-        self.send(path, params, timeout, Duration::ZERO)
+        self.send(path, params, timeout, Duration::ZERO, &|| false)
     }
 
     /// [`Link::post`] for a tool call: waits out a gxserver restart before it sends anything.
-    pub fn call(&self, path: &str, params: Value, timeout: Duration) -> Result<Value, CallError> {
-        self.send(path, params, timeout, RESTART_WAIT)
+    /// `cancelled` is asked before every attempt: the cancellation of a call that wasn't sent yet
+    /// can't reach gxserver either, and the call must not run once it is back.
+    pub fn call(
+        &self,
+        path: &str,
+        params: Value,
+        timeout: Duration,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Value, CallError> {
+        self.send(path, params, timeout, RESTART_WAIT, cancelled)
     }
 
     fn send(
@@ -119,8 +127,9 @@ impl Link {
         mut params: Value,
         timeout: Duration,
         restart_wait: Duration,
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<Value, CallError> {
-        let Some(authority) = &self.authority else {
+        let Some((host, port)) = &self.server else {
             return Err(CallError::Refused(
                 "These tools only work inside a Ghostex chat.".to_string(),
             ));
@@ -139,21 +148,28 @@ impl Link {
         let restarted_by = deadline.min(Instant::now() + restart_wait);
         let mut pause = RESTART_POLL;
         loop {
-            let mut stream = match connect(authority) {
-                Ok(stream) => stream,
+            let connected = connect(host, *port)?;
+            if cancelled() {
+                return Err(CallError::Refused(CANCELLED.to_string()));
+            }
+            let Some(mut stream) = connected else {
                 // Nothing was sent, so waiting for the restart and sending then is safe.
-                Err(_) if Instant::now() + pause < restarted_by => {
+                if Instant::now() + pause < restarted_by {
                     std::thread::sleep(pause);
                     pause = (pause * 2).min(RESTART_POLL_LONGEST);
                     continue;
                 }
-                Err(_) => return Err(CallError::Unreachable(NOT_RUNNING.to_string())),
+                return Err(CallError::Unreachable(NOT_RUNNING.to_string()));
             };
-            // The token goes only to a listener of this account (ghostex_paths::loopback_owner).
-            ghostex_paths::loopback_owner::check_url(&self.base_url)
-                .map_err(|error| CallError::Unreachable(error.to_string()))?;
             let (status, answer) = self
-                .exchange(&mut stream, authority, path, &request_id, &body, deadline)
+                .exchange(
+                    &mut stream,
+                    (host, *port),
+                    path,
+                    &request_id,
+                    &body,
+                    deadline,
+                )
                 .map_err(|error| CallError::Unreachable(cut_off_text(&error)))?;
             let answer: Value = serde_json::from_slice(&answer).unwrap_or(Value::Null);
             if status == 503 {
@@ -171,15 +187,14 @@ impl Link {
     fn exchange(
         &self,
         stream: &mut TcpStream,
-        authority: &str,
+        (host, port): (&str, u16),
         path: &str,
         request_id: &str,
         body: &str,
         deadline: Instant,
     ) -> std::io::Result<(u16, Vec<u8>)> {
-        stream.set_nodelay(true)?;
         let mut head = format!(
-            "POST {path} HTTP/1.1\r\nhost: {authority}\r\nauthorization: Bearer {}\r\n\
+            "POST {path} HTTP/1.1\r\nhost: {host}:{port}\r\nauthorization: Bearer {}\r\n\
              content-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\
              x-request-id: {request_id}\r\n{PROTOCOL_HEADER}: {PROTOCOL_VERSION}\r\n",
             self.token,
@@ -196,24 +211,45 @@ impl Link {
             head.push_str(&format!("x-ghostex-caller-session: {session}\r\n"));
         }
         head.push_str("\r\n");
-        stream.set_write_timeout(Some(Duration::from_secs(30)))?;
         stream.write_all(head.as_bytes())?;
         stream.write_all(body.as_bytes())?;
         read_answer(stream, deadline)
     }
 }
 
-fn connect(authority: &str) -> std::io::Result<TcpStream> {
-    let mut last = None;
-    for address in authority.to_socket_addrs()? {
-        match TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) {
-            Ok(stream) => return Ok(stream),
-            Err(error) => last = Some(error),
-        }
-    }
-    Err(last.unwrap_or_else(|| std::io::ErrorKind::AddrNotAvailable.into()))
+/// A connection to this account's gxserver, which may get the token; `None` when it isn't running.
+fn connect(host: &str, port: u16) -> Result<Option<TcpStream>, CallError> {
+    let foreign =
+        |error: loopback_owner::ForeignListener| CallError::Unreachable(error.to_string());
+    loopback_owner::check_host_port(host, port).map_err(foreign)?;
+    let Ok(stream) = open(host, port) else {
+        return Ok(None);
+    };
+    Ok(loopback_owner::listener_is_ours(host, port)
+        .map_err(foreign)?
+        .then_some(stream))
 }
 
+/// Connects past the guard against a connection to itself, which would keep gxserver from taking
+/// its port back (ghostex_paths::loopback_connect).
+fn open(host: &str, port: u16) -> std::io::Result<TcpStream> {
+    let mut last = std::io::ErrorKind::AddrNotAvailable.into();
+    for address in format!("{host}:{port}").to_socket_addrs()? {
+        let opened =
+            loopback_connect::connect_timeout(&address, CONNECT_TIMEOUT).and_then(|stream| {
+                stream.set_nodelay(true)?;
+                stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
+                Ok(stream)
+            });
+        match opened {
+            Ok(stream) => return Ok(stream),
+            Err(error) => last = error,
+        }
+    }
+    Err(last)
+}
+
+const CANCELLED: &str = "It was cancelled before it started, so it didn't run.";
 const NOT_RUNNING: &str =
     "Ghostex isn't running right now, so this didn't run. Try again in a moment.";
 
@@ -310,7 +346,13 @@ impl Answer<'_> {
             if left.is_zero() {
                 return Err(std::io::ErrorKind::TimedOut.into());
             }
-            self.stream.set_read_timeout(Some(left))?;
+            match self.stream.set_read_timeout(Some(left)) {
+                // macOS refuses it once the other end is gone; what it sent can still be read.
+                Err(error)
+                    if cfg!(target_os = "macos")
+                        && error.kind() == std::io::ErrorKind::InvalidInput => {}
+                set => set?,
+            }
             match self.stream.read(&mut chunk) {
                 Ok(0) => return Ok(false),
                 Ok(count) => {
@@ -425,16 +467,29 @@ mod tests {
     }
 
     #[test]
-    fn only_plain_http_addresses_are_used() {
+    fn the_token_only_goes_to_plain_http_on_this_computer() {
+        let server = |host: &str| Some((host.to_string(), 58744));
+        assert_eq!(server_of("http://127.0.0.1:58744"), server("127.0.0.1"));
+        assert_eq!(server_of("http://[::1]:58744/"), server("[::1]"));
+        assert_eq!(server_of("https://127.0.0.1:58744"), None);
+        assert_eq!(server_of("http://127.0.0.1"), None);
+        assert_eq!(server_of("http://example.com:58744"), None);
+        assert_eq!(server_of("http://127.0.0.1@example.com:58744"), None);
+    }
+
+    /// Another account that took the port while gxserver was down can accept a connection and stop
+    /// listening before it is looked up.
+    #[test]
+    fn a_connection_whose_listener_is_gone_gets_no_token() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let client = connect("127.0.0.1", port).unwrap().expect("our own");
+        let (_accepted, _) = listener.accept().unwrap();
+        drop(listener);
+        assert!(client.peer_addr().is_ok(), "still connected");
         assert_eq!(
-            authority_of("http://127.0.0.1:58744"),
-            Some("127.0.0.1:58744".to_string())
+            loopback_owner::listener_is_ours("127.0.0.1", port),
+            Ok(false)
         );
-        assert_eq!(
-            authority_of("http://[::1]:58744/"),
-            Some("[::1]:58744".to_string())
-        );
-        assert_eq!(authority_of("https://127.0.0.1:58744"), None);
-        assert_eq!(authority_of("http://example.com"), None);
     }
 }

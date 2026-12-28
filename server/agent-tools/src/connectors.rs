@@ -216,6 +216,10 @@ impl Server {
             "/api/callConnectorAgentTool",
             json!({ "tool": name, "arguments": arguments, "callId": call_id }),
             TOOL_CALL_TIMEOUT,
+            &|| {
+                let calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
+                calls.get(request_key) != Some(&call_id)
+            },
         );
         self.calls
             .lock()

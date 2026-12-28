@@ -137,6 +137,11 @@ impl Server {
                 "callId": call_id,
             }),
             CALL_TIMEOUT,
+            &|| {
+                self.calls()
+                    .get(request_key)
+                    .is_none_or(|call| call.cancelled)
+            },
         );
         let result = match answer {
             Ok(answer) => match (&answer["run"]["args"], answer["refused"].as_str()) {

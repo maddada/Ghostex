@@ -1,5 +1,6 @@
 //! `ghostex-mcp connectors mcp` and `ghostex-mcp tools mcp --cli <ghostex>`: the arguments
-//! `ghostex` takes for the same servers, so either program fits the same launch.
+//! `ghostex` takes for the same servers. A `ghostex` of another version may start this program
+//! while an update replaces them, so these arguments stay accepted.
 
 use std::path::PathBuf;
 use std::process::ExitCode;

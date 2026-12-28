@@ -141,6 +141,9 @@ enum Owner {
     SshLogin,
     /// Nothing listens.
     Nobody,
+    /// Linux: neither the kernel nor /proc says who listens (a sandbox that forbids both).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    Unknown,
 }
 
 /// The pid last found listening on each port, checked first next time. Never a verdict.
@@ -160,6 +163,15 @@ pub fn check_url(url: &str) -> Result<(), ForeignListener> {
 
 /// Refuses when `host` is a loopback address and another account listens on `port`.
 pub fn check_host_port(host: &str, port: u16) -> Result<(), ForeignListener> {
+    check(host, port, false).map(|_| ())
+}
+
+/// For a client connected to `host`:`port`, right before it sends the token: `false` when nobody
+/// listens there any more, so the connection is not known to be this account's.
+///
+/// CDXC:Security 2026-12-28 WHY:
+/// `check_host_port` lets "nobody listens" pass, because the request then fails on its own. It doesn't when the client is already connected: while gxserver is down, another account can take the port, accept the connection and close its listener, and the token would go down that open connection. A client that waits for gxserver to come back asks before it connects and again here.
+pub fn listener_is_ours(host: &str, port: u16) -> Result<bool, ForeignListener> {
     check(host, port, false)
 }
 
@@ -186,12 +198,13 @@ pub fn check_ssh_way_back_url(url: &str) -> Result<(), ForeignListener> {
     let Some((host, port)) = url_host_port(url) else {
         return Ok(());
     };
-    check(&host, port, true)
+    check(&host, port, true).map(|_| ())
 }
 
-fn check(host: &str, port: u16, accept_ssh_login: bool) -> Result<(), ForeignListener> {
+/// Whether anyone listens, when it is no other account.
+fn check(host: &str, port: u16, accept_ssh_login: bool) -> Result<bool, ForeignListener> {
     if !is_loopback_host(host) {
-        return Ok(());
+        return Ok(true);
     }
     let known = known_pids()
         .lock()
@@ -205,8 +218,9 @@ fn check(host: &str, port: u16, accept_ssh_login: bool) -> Result<(), ForeignLis
         };
     }
     let listener = match owner {
-        Owner::Ours(_) | Owner::Nobody => return Ok(()),
-        Owner::SshLogin if accept_ssh_login => return Ok(()),
+        Owner::Ours(_) | Owner::Unknown => return Ok(true),
+        Owner::Nobody => return Ok(false),
+        Owner::SshLogin if accept_ssh_login => return Ok(true),
         Owner::SshLogin => Listener::SshLogin,
         Owner::Hidden => Listener::Hidden,
         Owner::Other if runs_as_root(port) => Listener::RootService,
@@ -247,7 +261,7 @@ fn url_host_port(url: &str) -> Option<(String, u16)> {
     Some((host.to_string(), port.parse().ok()?))
 }
 
-fn is_loopback_host(host: &str) -> bool {
+pub fn is_loopback_host(host: &str) -> bool {
     let host = host.trim_start_matches('[').trim_end_matches(']');
     host.eq_ignore_ascii_case("localhost")
         || host
@@ -329,11 +343,12 @@ fn listener_owner(port: u16, _known_pid: Option<u32>, _accept_ssh_login: bool) -
     if let Some(listeners) = netlink::tcp_listeners() {
         return owner_among_listeners(listeners, port, uid);
     }
-    let mut owner = Owner::Nobody;
+    let mut owner = Owner::Unknown;
     for table in ["/proc/net/tcp", "/proc/net/tcp6"] {
         match std::fs::read_to_string(table).map(|text| owner_in_proc_net_tcp(&text, port, uid)) {
             Ok(Owner::Other) => return Owner::Other,
             Ok(Owner::Ours(pid)) => owner = Owner::Ours(pid),
+            Ok(_) if owner == Owner::Unknown => owner = Owner::Nobody,
             _ => {}
         }
     }
