@@ -124,6 +124,8 @@ pub(crate) struct IslandsStage {
     pub(super) click_closed: bool,
     /// The last swipe or turn of the wheel was for a bar's tabs.
     pub(super) tabs_scrolled: bool,
+    /// The last swipe has ended and what still comes of it coasts.
+    pub(super) fingers_left: bool,
     /// The sidebar's row that is over the strip.
     pub(super) carried: Option<Carried>,
     /// The Escape being handled let go of something, which is all it does.
@@ -196,6 +198,7 @@ impl IslandsStage {
             middle_closed_tab: None,
             click_closed: false,
             tabs_scrolled: false,
+            fingers_left: false,
             carried: None,
             escape_used: false,
             origin: gpui::Point::default(),
