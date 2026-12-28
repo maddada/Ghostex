@@ -262,6 +262,8 @@ impl GhostexGpuiApp {
             project_id: project.project_id.clone(),
             session_id: session_id.clone(),
         };
+        #[cfg(not(ghostex_web))]
+        let terminal = kind == SessionKind::Terminal;
         let row = build_pending_presentation_session(
             &project.project_id,
             &session_id,
@@ -297,7 +299,12 @@ impl GhostexGpuiApp {
             self.gx_store.unified_sidebar.note_new_session(&key);
         }
         #[cfg(not(ghostex_web))]
-        self.gx_store_flow_chat_made();
+        {
+            self.gx_store_flow_chat_made();
+            if focus {
+                self.islands_pick_has_row(&key, terminal, cx);
+            }
+        }
         self.gx_store.sidebar_list.note_changes(&output.changes);
         self.gx_store_update_sidebar_list(cx);
         Some(key)
@@ -360,6 +367,8 @@ impl GhostexGpuiApp {
             return Landed::Closed;
         }
         #[cfg(not(ghostex_web))]
+        self.islands_pick_was_made(pending, real, cx);
+        #[cfg(not(ghostex_web))]
         let landed = self.failed_start_was_made(pending, real, cx);
         let output = self.gx_store.core.handle(
             Event::Intent(Intent::PromotePendingSession {
@@ -385,6 +394,8 @@ impl GhostexGpuiApp {
         pending: Option<&SessionKey>,
         cx: &mut gpui::Context<Self>,
     ) {
+        #[cfg(not(ghostex_web))]
+        self.islands_pick_ended(pending, cx);
         let Some(pending) = pending else {
             return;
         };
@@ -430,6 +441,8 @@ impl GhostexGpuiApp {
             self.close_failed_start(pending, cx);
             return;
         }
+        #[cfg(not(ghostex_web))]
+        self.islands_pick_ended(Some(pending), cx);
         if let Some(entry) = self
             .gx_store
             .create
