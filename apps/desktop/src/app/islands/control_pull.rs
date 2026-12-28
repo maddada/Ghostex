@@ -106,7 +106,7 @@ struct Places {
 impl Places {
     fn note(&self, cx: &App) {
         let frame = self.stage.read(cx).scene.frame();
-        let of = |r: islands_core::Rect| json!([r.x, r.y, r.w, r.h]);
+        let of = |r: ghostex_islands_core::Rect| json!([r.x, r.y, r.w, r.h]);
         self.seen.borrow_mut().push(json!({
             "ms": ms(self.start.elapsed()),
             "islands": frame.islands.iter().map(|i| json!([format!("{:?}", i.tile), of(i.rect), i.opacity])).collect::<Vec<_>>(),
