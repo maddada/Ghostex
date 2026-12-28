@@ -22,10 +22,13 @@ pub(crate) fn value(text: &str, key: &str) -> Option<String> {
     let index = lines.iter().position(|line| line.starts_with(&prefix))?;
     let first = lines[index][prefix.len()..].trim();
     let folded = matches!(first, ">" | ">-" | "|" | "|-" | ">+" | "|+");
+    // Between quotes and in folded text a line may start with `#`; anywhere else it is a comment.
+    let comments = !folded && !first.starts_with(['"', '\'']);
     let value = lines[index + 1..]
         .iter()
         .take_while(|line| line.starts_with(' ') || line.starts_with('\t') || line.is_empty())
-        .map(|line| line.trim());
+        .map(|line| line.trim())
+        .filter(|line| !(comments && line.starts_with('#')));
     let value = std::iter::once(if folded { "" } else { first })
         .chain(value)
         .filter(|line| !line.is_empty())

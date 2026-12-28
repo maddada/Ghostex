@@ -61,16 +61,18 @@ fn text_box(hp: &HubPalette, id: impl Into<SharedString>, text: &str, height: f3
 
 /// A SKILL.md without its front matter: the review already shows the name and what it's for.
 pub(crate) fn skill_body(content: &str) -> &str {
-    let Some(rest) = content.strip_prefix("---") else {
+    let mut lines = content.split_inclusive('\n');
+    let Some(first) = lines.next().filter(|line| line.trim() == "---") else {
         return content;
     };
-    match rest.find("\n---") {
-        Some(end) => {
-            let after = &rest[end + 4..];
-            after.trim_start_matches(['\r', '\n'])
+    let mut end = first.len();
+    for line in lines {
+        end += line.len();
+        if line.trim() == "---" {
+            return content[end..].trim_start_matches(['\r', '\n']);
         }
-        None => content,
     }
+    content
 }
 
 fn buttons(children: Vec<AnyElement>) -> AnyElement {
