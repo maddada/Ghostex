@@ -351,6 +351,24 @@ pub(crate) fn gpui_copy_named_to_clipboard(
     crate::app::window::copied_indicator::show_copied_name_indicator(name, cx);
 }
 
+/// The same for the path of a file or folder: the notice names the other computer it is on
+/// (CDXC:RemoteMachines 2026-12-28 in packages/gx-core/src/copy_path.rs).
+pub(crate) fn gpui_copy_path_to_clipboard(
+    path: String,
+    computer: Option<&str>,
+    cx: &mut gpui::App,
+) {
+    let item = gpui::ClipboardItem::new_string(path);
+    match ghostex_gx_core::copy_path::copied_path_notice(computer) {
+        Some(notice) => {
+            cx.write_to_clipboard(item);
+            gpui_play_copy_sound();
+            crate::app::window::copied_indicator::show_copied_notice(notice, cx);
+        }
+        None => gpui_copy_to_clipboard(item, cx),
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) fn gpui_request_macos_notification_permission()
 -> GpuiMacOSNotificationAuthorizationStatus {

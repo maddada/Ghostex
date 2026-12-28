@@ -106,7 +106,12 @@ impl GhostexGpuiApp {
             computers.insert(
                 machine_id.clone(),
                 SessionComputer {
-                    name: gpui_remote_machine_name_from_settings(&machine_id)
+                    // As its sidebar tab shows it, so two computers of one name are told apart here too.
+                    name: self
+                        .coordinator_remote_computer_name(&ghostex_gx_core::MachineId::Remote(
+                            machine_id.clone(),
+                        ))
+                        .or_else(|| gpui_remote_machine_name_from_settings(&machine_id))
                         .unwrap_or_else(|| machine_id.clone()),
                     remote: true,
                     session_only: false,

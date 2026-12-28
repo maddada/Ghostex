@@ -158,12 +158,12 @@ impl GhostexGpuiApp {
         };
         let ok = result.get("ok").and_then(serde_json::Value::as_bool) == Some(true);
         let can_reveal = result.get("canReveal").and_then(serde_json::Value::as_bool) == Some(true);
-        let (path, error) = (text("path"), text("error"));
+        let (path, error, computer) = (text("path"), text("error"), text("computer"));
         self.update_native_app_modal(
             GpuiAppModalKind::ExportTranscriptResult,
             cx,
             |modal: &mut GpuiExportTranscriptModalWindow, _window, cx| {
-                modal.receive_result(ok, path, can_reveal, error, cx);
+                modal.receive_result(ok, path, can_reveal, computer, error, cx);
             },
         )
         .is_some()

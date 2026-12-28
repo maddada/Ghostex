@@ -967,6 +967,12 @@ impl GhostexGpuiApp {
             self.locate_session_chat_file(session_id, path, cx);
             return;
         }
+        if action == "downloadFile" {
+            if let Some(path) = message.get("path").and_then(serde_json::Value::as_str) {
+                self.download_session_chat_file(session_id, path, cx);
+            }
+            return;
+        }
         if action == "openInBrowser" {
             let Some(path) = message.get("path").and_then(serde_json::Value::as_str) else {
                 return;
