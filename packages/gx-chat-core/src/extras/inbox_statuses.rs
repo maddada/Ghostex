@@ -227,6 +227,11 @@ pub fn mark_note_approved(
     settle_note(state, id, true, true, request_id)
 }
 
+pub(crate) fn title_of(state: &ChatState, id: &str) -> Option<String> {
+    let note = (notes(state).into_iter()).find(|note| text(note, "id").eq_ignore_ascii_case(id))?;
+    Some(text(&note, "title").to_string())
+}
+
 /// Whether every one of these statuses is a suggestion.
 pub(crate) fn all_suggestions(state: &ChatState, ids: &[String]) -> bool {
     let notes = notes(state);
@@ -367,6 +372,21 @@ pub(super) fn notes(state: &ChatState) -> Vec<Value> {
         .and_then(|value| value["statuses"].as_array())
         .cloned()
         .unwrap_or_default()
+}
+
+/// The id a note's open row is snoozed under (`row_snooze`).
+pub(super) fn snooze_id(note: &Value) -> String {
+    let title = match kind_of_note(note) {
+        "suggestion" => {
+            suggestion_types::plain_title(text(note, "title"), text(note, "suggestionType"))
+        }
+        _ => text(note, "title"),
+    };
+    super::row_snooze::id_of(&json!({
+        "key": note_key(text(note, "id")),
+        "title": title,
+        "raisedAt": text(note, "raisedAt"),
+    }))
 }
 
 /// A note's kind; an older gxserver tells a suggestion by its title alone.

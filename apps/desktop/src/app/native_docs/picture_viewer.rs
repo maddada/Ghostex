@@ -144,7 +144,7 @@ impl GhostexGpuiApp {
                         move |window, cx| {
                             crate::app::window::popup_frame::strip_gpui_popup_window_frame(window);
                             if glass {
-                                crate::app::helpers::apply_frosted_menu_blur(window);
+                                crate::app::helpers::apply_frosted_dialog_blur(window);
                             }
                             crate::app::window::attach_gpui_app_modal_window_to_main_window(
                                 window, parent,
@@ -350,6 +350,8 @@ impl DocsPictureViewer {
 impl Render for DocsPictureViewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = ChatAppearance::current(&serde_json::Value::Null);
+        use crate::app::window::window_name::{file_name, name_window};
+        name_window(window, file_name(&self.path), cx);
         if window.focused(cx).is_none() {
             self.focus.focus(window, cx);
         }

@@ -365,6 +365,11 @@ pub struct ChatContext {
     /// How the user's region writes dates and times ([`ClockFormat`]).
     #[serde(default)]
     pub clock_format: ClockFormat,
+    /// How long an answer from the Inbox, Catch up or a notice waits behind its Undo, from the
+    /// Unsend setting (`composer::unsend::wait_from_settings`): 0 while Unsend is off. `None` from a
+    /// host that shows no Undo, where nothing ever waits.
+    #[serde(default)]
+    pub undo_ms: Option<u64>,
 }
 
 impl ChatContext {
@@ -383,7 +388,15 @@ impl ChatContext {
             formatted_times: Vec::new(),
             clock_reads: Vec::new(),
             clock_format: ClockFormat::default(),
+            undo_ms: None,
         }
+    }
+
+    /// The same context with how long an answer can be undone.
+    #[must_use]
+    pub fn with_undo_ms(mut self, undo_ms: u64) -> Self {
+        self.undo_ms = Some(undo_ms);
+        self
     }
 
     /// The same context with the user's date and clock format.

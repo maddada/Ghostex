@@ -1,5 +1,6 @@
 use super::drag::SidebarDropTarget;
 use super::drag_source::SidebarDragSource;
+use super::drop_lines::LineRow;
 use super::project_tile::{ProjectMark, project_icon_element};
 use super::{appearance::SidebarAppearance, drag::SidebarDrag, model::NativeSidebarGroup};
 use crate::{
@@ -145,6 +146,7 @@ impl GhostexGpuiApp {
             && !group.holds_active_session_group
             && group.summary["inactive"].as_bool() == Some(true)
             && hud["settings"]["dimInactiveProjects"].as_bool() == Some(true);
+        let muted = group.summary["muted"] == true;
         let (drag_kind, drags_as) = match &lane {
             Some(lane) => ("session", lane.lead.clone()),
             None => ("group", id.clone()),
@@ -513,25 +515,32 @@ impl GhostexGpuiApp {
                 })
             })
             .when(dim_inactive, |row| row.opacity(0.5))
+            .when(muted && !hovered && !dim_inactive, |row| {
+                row.opacity(super::muted::MUTED_OPACITY)
+            })
             .when(collapsed_active, |row| {
                 row.bg(appearance.selected)
                     .child(super::decorations::selected_outline(appearance))
             })
-            .when(self.native_sidebar_group_drop_target(&id), |row| {
-                super::sections::section_drop_highlight(row, scale)
+            .when(cx.has_active_drag(), |row| {
+                let header = LineRow::Header {
+                    group: id.clone(),
+                    pinned,
+                };
+                row.child(self.native_sidebar.drop_lines.note(header, scale, 0.0, 0.0))
             })
             .child(title)
+            .when(muted && !hovered, |row| {
+                row.child(super::muted::crossed_bell(13.0 * scale, appearance.muted))
+            })
             .when_some(bot_status, |row, status| {
                 row.child(super::bots::bot_status_dot(status, appearance))
             })
             .when(!hovered && bot_status.is_none(), |row| {
                 // The status dots' ring is the fill the header sits on (status.rs
-                // `session_row_ring`): the sidebar, a collapsed active project's selection or a
-                // drop target's blue.
+                // `session_row_ring`): the sidebar or a collapsed active project's selection.
                 let base = titlebar_background();
-                let ring = if self.native_sidebar_group_drop_target(&id) {
-                    base.blend(rgb(0x60a5fa).opacity(0.18).into())
-                } else if collapsed_active {
+                let ring = if collapsed_active {
                     base.blend(appearance.selected)
                 } else {
                     base

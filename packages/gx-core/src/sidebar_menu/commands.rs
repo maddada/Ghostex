@@ -577,6 +577,16 @@ pub(crate) mod message {
 
     /// Advanced > Autopilot: puts the project (and its worktrees) in Autopilot or takes it out
     /// (`/api/autopilot` `setProject`, server/src/server/autopilot_http.rs).
+    /// The host mutes every copy of the project the group is one of, on each computer.
+    pub(crate) fn set_project_muted(group_id: &str, muted: bool) -> Value {
+        json!({ "type": "setProjectMuted", "groupId": group_id, "muted": muted })
+    }
+
+    /// `machine_id` is the other computer whose Space it is; the host looks here first.
+    pub(crate) fn set_space_muted(space_id: &str, machine_id: Option<&str>, muted: bool) -> Value {
+        json!({ "type": "setSpaceMuted", "spaceId": space_id, "machineId": machine_id, "muted": muted })
+    }
+
     pub(crate) fn set_project_autopilot(project_id: &str, on: bool) -> Value {
         json!({ "type": "setProjectAutopilot", "projectId": project_id, "on": on })
     }

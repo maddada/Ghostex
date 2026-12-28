@@ -189,6 +189,21 @@ impl ImageViewerWindow {
     }
 }
 
+/// What the picture's window is called: its file, else what the message calls it.
+fn picture_name(image: &Value) -> String {
+    let path = [text(image, "copyPath"), text(image, "path")]
+        .into_iter()
+        .find(|path| !path.is_empty() && !path.starts_with("data:"));
+    let named = path
+        .map(|path| crate::app::window::window_name::file_name(&path).to_string())
+        .into_iter()
+        .chain([text(image, "label"), text(image, "alt")]);
+    named
+        .into_iter()
+        .find(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| "Picture".to_string())
+}
+
 impl Render for ImageViewerWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let snapshot = self.chat.read(cx).snapshot.clone();
@@ -211,6 +226,7 @@ impl Render for ImageViewerWindow {
         else {
             return div().size_full().into_any_element();
         };
+        crate::app::window::window_name::name_window(window, &picture_name(&image), cx);
         // The overlay owns the window's keyboard: without a focused element Escape would reach
         // nothing, which is how a viewer can look stuck open.
         if window.focused(cx).is_none() {

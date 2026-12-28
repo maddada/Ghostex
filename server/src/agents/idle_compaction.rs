@@ -6,12 +6,12 @@
 //! GitHub #892 ("Can we get the auto compaction settings that are working for Claude Code also for the other agents? Antigravity, Copilot, OpenCode, and Grok could all use it"), which the user answered: "For Claude Code, Ghostex switches on Claude's own idle compaction. We'll do the same for Antigravity, Copilot, OpenCode and Grok, for each one that can compact a chat".
 //! User (Q281, shipping the three switches, 2026-11-30): "i want this for native chats not just terminal based". A chat is compacted on either interface: a Native chat takes the command through its channel, a Terminal-based one has it typed into its terminal app (OpenCode's through OpenCode's own service).
 //! CDXC:AgentProviders 2026-11-30 WHY:
-//! Claude Code compacts an idle chat itself and Ghostex only sets that feature (claude_idle_compaction.rs). None of these CLIs has one (checked on agy 1.5.20, opencode 2.4.2, grok 1.0.92 and Copilot CLI 1.0.117, in their help, bundled docs and public docs: each compacts only on its command or when its context window fills), so here Ghostex sends the agent's own compact command: `/compact` to Antigravity and Grok (their terminal app and their Native interface both run it), and to OpenCode, where Ghostex turns it into OpenCode's compact request. Each agent's row in Settings > Agents has a Compact idle chats switch, on by default as Claude's is, and the size is the one Compact idle chats above every agent shares (server/src/carry_on_compaction.rs, Q3239).
-//! Copilot has a `/compact` too but gets no switch: Ghostex has no reading of a Copilot chat's size (its footer names only the model and mode, and its session log records token counts only around Copilot's own compactions), so "at or above Compact idle chats above" cannot be decided for it.
+//! Claude Code compacts an idle chat itself and Ghostex only sets that feature (claude_idle_compaction.rs). None of these CLIs has one (checked on agy 1.5.20, opencode 2.4.2, grok 1.0.92 and Copilot CLI 1.0.117, in their help, bundled docs and public docs: each compacts only on its command or when its context window fills), so here Ghostex sends the agent's own compact command: `/compact` to Antigravity and Grok (their terminal app and their Native interface both run it), and to OpenCode, where Ghostex turns it into OpenCode's compact request. Each agent's row in Settings > Agents has a Compact idle chats switch, on by default as Claude's is, and the size is the one Compact chats above every agent shares (server/src/carry_on_compaction.rs, Q3239).
+//! Copilot has a `/compact` too but gets no switch: Ghostex has no reading of a Copilot chat's size (its footer names only the model and mode, and its session log records token counts only around Copilot's own compactions), so "at or above Compact chats above" cannot be decided for it.
 //! A chat is compacted once it has been idle 25 minutes and not after 30, counted from the end of its last turn (`IdleClock`). No provider behind these agents publishes one prompt cache life, and Ghostex already counts 30 minutes for agents other than Claude (packages/gx-chat-core/src/composer/compact_prompt.rs), so the compaction starts while that cache is still counted warm and reads the conversation at the cached price. After 30 minutes it would re-read the whole chat at full price for a user who may not come back, which is the cost the feature exists to avoid; Claude Code likewise never compacts an idle chat once its cache is gone.
-//! A chat is compacted once per size reading: the send leaves `idleCompactionSentAt` on the session, and it comes off when the size reads below Compact idle chats above again. Antigravity's size comes from its last model step, so it still reads large after the compaction until the next message; without the mark the chat would be compacted again every time it sat idle.
+//! A chat is compacted once per size reading: the send leaves `idleCompactionSentAt` on the session, and it comes off when the size reads below Compact chats above again. Antigravity's size comes from its last model step, so it still reads large after the compaction until the next message; without the mark the chat would be compacted again every time it sat idle.
 //! CDXC:AgentProviders 2026-12-16 WHY:
-//! GitHub #1697: Claude Code's own idle compaction never ran in a Native Claude chat (0 of 165 idle gaps above the size over three weeks, against 37 of 76 while the same chats were Terminal-based; in 139 of 147 the same Claude process was still there after the gap). A Native chat runs Claude Code in stream-json print mode (acp/driver_claude/), and Claude arms its idle timer only in its interactive app. So Ghostex compacts a Native Claude chat itself, under the same Claude Code switch and size (`claudeIdleCompaction`, `claudeCodeIdleCompactAbove`), and only on a 1-hour prompt cache as Claude would: due 52 minutes after its last turn ended and not after 58, so the compaction reads the conversation while the cache is still warm. A Terminal-based Claude chat keeps Claude Code's own timer. Coordinators and leads follow the same rules (the user's 2026-12-28 decision in server/src/server/coordinator_compaction.rs).
+//! GitHub #1697: Claude Code's own idle compaction never ran in a Native Claude chat (0 of 165 idle gaps above the size over three weeks, against 37 of 76 while the same chats were Terminal-based; in 139 of 147 the same Claude process was still there after the gap). A Native chat runs Claude Code in stream-json print mode (acp/driver_claude/), and Claude arms its idle timer only in its interactive app. So Ghostex compacts a Native Claude chat itself, under the same Claude Code switch and size (`claudeIdleCompaction`, `claudeCodeIdleCompactAbove`), and only on a 1-hour prompt cache as Claude would: due 52 minutes after its last turn ended and not after 58, so the compaction reads the conversation while the cache is still warm. A Terminal-based Claude chat keeps Claude Code's own timer, and a coordinator keeps its own compaction (server/src/server/coordinator_compaction.rs).
 //! SEE-ALSO: packages/settings-catalog/src/data/defaults.rs (the three keys), apps/desktop/src/app/window/settings_modal/tabs/agents/idle_compaction.rs (the rows), server/src/zmx/endpoint.rs and server/src/server/session_auto_sleep_sweep.rs (automatic sleeps wait for it).
 
 use std::collections::HashSet;
@@ -102,7 +102,7 @@ impl IdleCompactAgent {
         }
     }
 
-    /// Its own Compact idle chats above, when it has one set.
+    /// Its own Compact chats above, when it has one set.
     fn size_setting(self) -> &'static str {
         match self {
             Self::Antigravity => "antigravityIdleCompactAbove",
@@ -147,7 +147,7 @@ pub(crate) struct IdleCompactionSettings {
     min_tokens: [u64; 4],
 }
 
-/// The settings keys of every agent's own Compact idle chats above, Claude Code's first.
+/// The settings keys of every agent's own Compact chats above, Claude Code's first.
 pub(crate) const OWN_SIZE_SETTINGS: [&str; 4] = [
     super::claude_idle_compaction::OWN_IDLE_COMPACT_MIN_TOKENS_SETTING,
     "antigravityIdleCompactAbove",
@@ -155,11 +155,11 @@ pub(crate) const OWN_SIZE_SETTINGS: [&str; 4] = [
     "grokIdleCompactAbove",
 ];
 
-/// An agent's own Compact idle chats above from a settings file's value: `None` for Inherit, a missing
+/// An agent's own Compact chats above from a settings file's value: `None` for Inherit, a missing
 /// key or anything that is not a size, which all follow the shared setting.
 ///
 /// CDXC:AgentProviders 2026-11-30 DECISION:
-/// User (Q290, on Compact idle chats above shown in each agent's row): "it's not clear that this setting is global fam / if it's global has to be somewhere else in the same page / i think we need to do "inherit (200k)" for example by default and then you can change it for each agent if u want". So the shared size sits under Defaults on Settings > Agents, and each agent that compacts idle chats (Claude Code, Antigravity, OpenCode, Grok Build) has its own Compact idle chats above in its row, Inherit by default and showing the shared value. An agent's own size sets when its idle chats are compacted; offering to compact before sending and compacting before carrying a session on keep the shared size. The keys are new and optional (`claudeCodeIdleCompactAbove`, `antigravityIdleCompactAbove`, `opencodeIdleCompactAbove`, `grokIdleCompactAbove`): an older Ghostex or phone that does not know them keeps the shared size for everything.
+/// User (Q290, on Compact chats above shown in each agent's row): "it's not clear that this setting is global fam / if it's global has to be somewhere else in the same page / i think we need to do "inherit (200k)" for example by default and then you can change it for each agent if u want". So the shared size sits under Defaults on Settings > Agents, and each agent that compacts idle chats (Claude Code, Antigravity, OpenCode, Grok Build) has its own Compact chats above in its row, Inherit by default and showing the shared value. An agent's own size sets when its idle chats are compacted; offering to compact before sending and compacting before carrying a session on keep the shared size. The keys are new and optional (`claudeCodeIdleCompactAbove`, `antigravityIdleCompactAbove`, `opencodeIdleCompactAbove`, `grokIdleCompactAbove`): an older Ghostex or phone that does not know them keeps the shared size for everything.
 pub(crate) fn own_min_tokens(settings: Option<&Value>, key: &str) -> Option<u64> {
     match settings?.get(key)? {
         Value::String(text) => text.trim().parse::<u64>().ok(),

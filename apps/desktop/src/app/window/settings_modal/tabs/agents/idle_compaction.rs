@@ -1,11 +1,11 @@
 //! The Context group of Antigravity's, OpenCode's and Grok Build's row panels in Settings > Agents:
-//! Compact idle chats and, while it is on, the agent's own Compact idle chats above. gxserver sends the
+//! Compact idle chats and, while it is on, the agent's own Compact chats above. gxserver sends the
 //! agent's compact command to a long chat that has sat idle (server/src/agents/idle_compaction.rs,
 //! where the user's decisions are). A custom agent that works like one of them follows that agent's
 //! settings and has no rows of its own.
 //!
 //! CDXC:AgentProviders 2026-11-30 DECISION:
-//! User (Q290): "it's not clear that this setting is global fam / if it's global has to be somewhere else in the same page / i think we need to do "inherit (200k)" for example by default and then you can change it for each agent if u want". The shared Compact idle chats above is a row of the page's Defaults card (config.rs), where the page's other every-agent choices are, and each agent that compacts idle chats (Claude Code in claude_context.rs, and the three here) has its own Compact idle chats above whose first choice is Inherit with the shared value beside it, "Inherit (200K)". It is hidden while that agent's Compact idle chats is off (AGENTS.md, Q3107). Supersedes the size living only in Claude Code's panel (Q3239).
+//! User (Q290): "it's not clear that this setting is global fam / if it's global has to be somewhere else in the same page / i think we need to do "inherit (200k)" for example by default and then you can change it for each agent if u want". The shared Compact chats above is a row of the page's Defaults card (config.rs), where the page's other every-agent choices are, and each agent that compacts idle chats (Claude Code in claude_context.rs, and the three here) has its own Compact chats above whose first choice is Inherit with the shared value beside it, "Inherit (200K)". It is hidden while that agent's Compact idle chats is off (AGENTS.md, Q3107). Supersedes the size living only in Claude Code's panel (Q3239).
 //! CDXC:AgentProviders 2026-11-30 SEE-ALSO: the search rows in packages/settings-catalog/src/pages/agents.rs, which open the agent's panel when a search finds one of its rows (`search_opens`).
 
 use super::super::super::catalog::{module, settings_catalog};
@@ -36,22 +36,22 @@ const ROWS: [IdleCompactionRow; 3] = [
         agent_id: "antigravity",
         key: "antigravityIdleCompaction",
         size_key: "antigravityIdleCompactAbove",
-        description: "A long Antigravity chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact idle chats above. Auto Sleep waits for it.",
-        size_description: "The size at and above which Ghostex compacts an idle Antigravity chat. Inherit follows Compact idle chats above under Defaults.",
+        description: "A long Antigravity chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.",
+        size_description: "The size at and above which Ghostex compacts an idle Antigravity chat. Inherit follows Compact chats above under Defaults.",
     },
     IdleCompactionRow {
         agent_id: "opencode",
         key: "opencodeIdleCompaction",
         size_key: "opencodeIdleCompactAbove",
-        description: "A long OpenCode chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact idle chats above. Auto Sleep waits for it.",
-        size_description: "The size at and above which Ghostex compacts an idle OpenCode chat. Inherit follows Compact idle chats above under Defaults.",
+        description: "A long OpenCode chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.",
+        size_description: "The size at and above which Ghostex compacts an idle OpenCode chat. Inherit follows Compact chats above under Defaults.",
     },
     IdleCompactionRow {
         agent_id: "grok",
         key: "grokIdleCompaction",
         size_key: "grokIdleCompactAbove",
-        description: "A long Grok Build chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact idle chats above. Auto Sleep waits for it.",
-        size_description: "The size at and above which Ghostex compacts an idle Grok Build chat. Inherit follows Compact idle chats above under Defaults.",
+        description: "A long Grok Build chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.",
+        size_description: "The size at and above which Ghostex compacts an idle Grok Build chat. Inherit follows Compact chats above under Defaults.",
     },
 ];
 
@@ -111,7 +111,7 @@ impl AgentsTab {
         rows
     }
 
-    /// An agent's own Compact idle chats above: Inherit, named with the shared size it follows, then
+    /// An agent's own Compact chats above: Inherit, named with the shared size it follows, then
     /// the sizes. Drawn under the agent's Compact idle chats switch while that is on.
     pub(super) fn agent_compact_above_row(
         &mut self,
@@ -158,7 +158,7 @@ impl AgentsTab {
         setting_row(
             p,
             SharedString::from(format!("agent-compact-above-row-{agent_id}")),
-            RowSpec::new("Compact idle chats above")
+            RowSpec::new("Compact chats above")
                 .description(description)
                 .dependent()
                 .keyed(&values, size_key),

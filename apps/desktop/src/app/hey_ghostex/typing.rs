@@ -29,6 +29,16 @@ pub(super) fn joined(before: &str, said: &str) -> String {
     }
 }
 
+/// The final words of what was said after `before`, without the name.
+///
+/// CDXC:HeyGhostex 2026-12-28 WHY: the live words hide the name, but it came back with the final ones for who clicked the microphone and said it out of habit. Nothing heard the name here, so only a sure one goes: `words::without_name` would also take "He goes to".
+pub(super) fn joined_final(before: &str, said: &str, like: &[String]) -> String {
+    match words::after_name_as(said.trim(), like, false) {
+        Some(rest) => joined(before, &words::sentence(rest)),
+        None => joined(before, said),
+    }
+}
+
 impl Talk {
     /// What was drawn while the microphone was on has its number in the text from now on.
     fn type_drawings(&mut self) {
@@ -110,7 +120,6 @@ impl GhostexGpuiApp {
             return self.give_hey_ghostex_keyboard(cx);
         }
         let front = front_window::describe();
-        self.hey_ghostex.early = None;
         self.hold_hey_ghostex_message(cx);
         self.close_hey_ghostex_talk(cx);
         self.start_hey_ghostex_stage(Stage::Talking, front, cx);
@@ -122,7 +131,7 @@ impl GhostexGpuiApp {
             talk.words = unsent;
         }
         self.hey_ghostex.card.keyboard = true;
-        self.hey_ghostex_pen(cx);
+        self.show_hey_ghostex_card(cx);
         self.redraw_hey_ghostex(cx);
     }
 
@@ -133,6 +142,7 @@ impl GhostexGpuiApp {
             return;
         };
         talk.words = text;
+        talk.touch();
         talk.changed = Instant::now();
         self.redraw_hey_ghostex(cx);
     }
@@ -146,6 +156,7 @@ impl GhostexGpuiApp {
         else {
             return;
         };
+        talk.touch();
         if let Some(recording) = talk.recording.take() {
             let began = talk.began;
             let before = talk.typed.clone().unwrap_or_default();
@@ -175,7 +186,7 @@ impl GhostexGpuiApp {
                     };
                     // The final words are better, unless the user changed the others by now.
                     if let Some(text) = written.text.filter(|_| talk.words == live) {
-                        talk.words = joined(&before, &text);
+                        talk.words = joined_final(&before, &text, &app.hey_ghostex.saved.like);
                     }
                     talk.type_drawings();
                     app.redraw_hey_ghostex(cx);
@@ -232,6 +243,7 @@ impl GhostexGpuiApp {
                 talk.recording = Some(recording);
                 talk.sound_began = now;
                 (talk.changed, talk.written, talk.loud) = (now, now, now);
+                (talk.touched, talk.spoken) = (now, now);
                 talk.heard_to = Default::default();
             }
             Err(problem) => {
@@ -257,11 +269,15 @@ impl GhostexGpuiApp {
         }
         talk.words_were_typed = true;
         talk.stage = Stage::Finishing { message: None };
-        talk.due = Some(Instant::now() + talk.wait);
-        if !text.is_empty() {
+        talk.due = Some(Instant::now() + super::flow::FIND_CHAT);
+        if text.is_empty() {
+            // It was for words that are gone.
+            talk.pick = None;
+        } else {
             self.pick_hey_ghostex_target(&text, cx);
         }
         self.leave_hey_ghostex_screens(cx);
+        self.hey_ghostex_tools_leave_keys(cx);
         self.compose_hey_ghostex(text, None, cx);
         self.redraw_hey_ghostex(cx);
     }
@@ -279,7 +295,7 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Where the words so far would go, once the user stops typing for a moment.
+    /// Asks where the words so far would go, once the user stops typing for a moment.
     pub(super) fn look_ahead_of_typing(&mut self, cx: &mut Context<Self>) {
         let talk = self.hey_ghostex.talk.as_mut();
         let Some(talk) = talk.filter(|talk| {

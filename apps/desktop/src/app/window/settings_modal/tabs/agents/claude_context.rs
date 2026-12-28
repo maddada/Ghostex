@@ -1,5 +1,5 @@
 //! The Context group of Claude Code's row panel in Settings > Agents: Compact idle chats
-//! automatically, Claude Code's own Compact idle chats above (Inherit follows the shared size
+//! automatically, Claude Code's own Compact chats above (Inherit follows the shared size
 //! under Defaults), Compact workers before giving them more work and Use a 1-hour prompt
 //! cache.
 //! gxserver hands them to each Claude launch and resume (server/src/agents/claude_idle_compaction.rs,
@@ -14,7 +14,7 @@ use super::AgentsTab;
 use gpui::{AnyElement, Context, Window};
 
 const IDLE_COMPACTION: &str = "claudeIdleCompaction";
-/// Claude Code's own Compact idle chats above (idle_compaction.rs `agent_compact_above_row`).
+/// Claude Code's own Compact chats above (idle_compaction.rs `agent_compact_above_row`).
 const OWN_MIN_TOKENS: &str = "claudeCodeIdleCompactAbove";
 const ONE_HOUR_CACHE: &str = "claudeOneHourPromptCache";
 /// CDXC:Coordinators 2026-11-15 DECISION in server/src/carry_on_compaction.rs: on by default.
@@ -178,7 +178,7 @@ impl AgentsTab {
                 p,
                 CLAUDE_AGENT_ID,
                 OWN_MIN_TOKENS,
-                "The size at and above which Claude Code compacts an idle chat. Inherit follows Compact idle chats above under Defaults. Applies to Claude sessions started or resumed after you change it.",
+                "The size at and above which Claude Code compacts an idle chat. Inherit follows Compact chats above under Defaults. Applies to Claude sessions started or resumed after you change it.",
                 window,
                 cx,
             ));
@@ -189,7 +189,7 @@ impl AgentsTab {
             p,
             COMPACT_WORKERS,
             RowSpec::new("Compact workers before giving them more work")
-                .description("When a worker thread has been idle for a while, Ghostex compacts it before its coordinator sends it something new. This saves usage. Your own messages never wait.\n\nOnly workers as big as Compact idle chats above, under Defaults, are compacted.")
+                .description("When a worker thread has been idle for a while, Ghostex compacts it before its coordinator sends it something new. This saves usage. Your own messages never wait.\n\nOnly workers as big as Compact chats above, under Defaults, are compacted.")
                 .keyed(&values, COMPACT_WORKERS),
             values.bool(COMPACT_WORKERS),
             cx,

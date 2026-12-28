@@ -117,6 +117,17 @@ pub(crate) fn is_port_shared(port: u16) -> bool {
         .contains(&port)
 }
 
+/// This computer's ports that have a Share Link right now, `None` when its gxserver doesn't say.
+pub(crate) async fn ports_with_share_links() -> Option<HashSet<u16>> {
+    let state = gx_rpc(None, "/api/sharing", json!({ "op": "read" })).await;
+    let ports = state.ok()?["shares"]
+        .as_array()?
+        .iter()
+        .filter_map(|share| u16::try_from(share["port"].as_u64()?).ok())
+        .collect();
+    Some(ports)
+}
+
 /// Refreshes the in-memory active shares cache from local gxserver in the background.
 pub(crate) fn refresh_active_shares_cache(cx: &mut App) {
     {
@@ -208,6 +219,7 @@ pub(crate) fn open_share_link_popover(
         // Linux already show the card's corners.
         #[cfg(all(target_os = "windows", not(ghostex_web)))]
         super::popup_frame::round_popup_window(window, px(popup_menu_frame().radius), true);
+        crate::app::helpers::glass_behind_menu(window);
         cx.new(|cx| ShareLinkPopoverWindow::new(target, remote, window, cx))
     });
 }
@@ -413,6 +425,7 @@ impl ShareLinkPopoverWindow {
                 created_at_ms: chrono::Utc::now().timestamp_millis(),
                 attempts: 0,
                 failure: None,
+                waits: None,
             },
             cx,
         );

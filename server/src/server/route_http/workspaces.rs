@@ -251,6 +251,7 @@ pub(super) async fn route_workspaces_http(
                             queue_workspace_projects(events, repository, &changed)?;
                             Ok((workspaces, workspace_id))
                         })?;
+                    crate::server::inbox_http::publish_mutes(&handler_state);
                     let _ = store_linear_api_key(
                         &handler_state.paths,
                         LinearKeyScope::Workspace(&workspace_id),
@@ -374,7 +375,7 @@ pub(super) async fn route_workspaces_http(
                 request_id,
                 body_json,
                 move |repository, db, params, _| {
-                    presentation_write(&handler_state, db, |events| {
+                    let moved = presentation_write(&handler_state, db, |events| {
                         let project_id = match required_text(params, "projectId") {
                             Ok(project_id) => project_id,
                             // `ghostex workspace move-project` names the project by id, name or folder.
@@ -402,7 +403,10 @@ pub(super) async fn route_workspaces_http(
                             "workspaceId": workspace_id,
                             "movedProjectIds": changed,
                         }))
-                    })
+                    })?;
+                    // It left the Spaces of the workspace it was in, a muted one among them.
+                    crate::server::inbox_http::publish_mutes(&handler_state);
+                    Ok(moved)
                 },
             )
             .await;

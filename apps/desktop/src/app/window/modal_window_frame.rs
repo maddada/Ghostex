@@ -242,9 +242,9 @@ impl Render for ModalWindowFrame {
         // `apply_frosted_menu_blur`).
         #[cfg(all(target_os = "macos", not(ghostex_web)))]
         if self.on_card {
-            crate::app::helpers::apply_card_blur(window, self.palette.light);
+            crate::app::helpers::apply_card_blur(window);
         } else {
-            crate::app::helpers::apply_frosted_menu_blur(window);
+            crate::app::helpers::apply_frosted_dialog_blur(window);
         }
         let show_close = (self.shows_corner_close)(cx);
         // CDXC:AppModal 2026-11-26 WHY:

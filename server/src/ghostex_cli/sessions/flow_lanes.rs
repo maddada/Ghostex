@@ -10,13 +10,18 @@ use serde_json::{json, Map, Value};
 
 use crate::flow_lanes::{list_from_sidebars, ComputerSidebar};
 use crate::ghostex_cli::args::Flags;
-use crate::ghostex_cli::rpc::{call_gxserver_rpc, ghostex_home};
+use crate::ghostex_cli::rpc::call_gxserver_rpc;
 
 use super::now_ms;
 
 /// Adds the lanes to `summary`. A gxserver that can't say them leaves it as it was, and the phone
 /// lists Classic's projects.
-pub(super) fn insert_flow_lanes(summary: &mut Map<String, Value>, settings: &Value, flags: &Flags) {
+pub(super) fn insert_flow_lanes_at(
+    summary: &mut Map<String, Value>,
+    settings: &Value,
+    flags: &Flags,
+    client_storage: &std::path::Path,
+) {
     let Ok(answer) = call_gxserver_rpc("/api/readFlowLanes", &json!({}), flags) else {
         return;
     };
@@ -31,17 +36,37 @@ pub(super) fn insert_flow_lanes(summary: &mut Map<String, Value>, settings: &Val
         return;
     };
     let document = FlowDocument::from_wire(lanes);
-    let list = list_from_sidebars(
+    apply_flow_lanes_from_snapshot(
+        summary,
         &document,
+        server_id,
+        snapshot,
+        settings,
+        client_storage,
+    );
+}
+
+/// Applies Ghostex Flow lanes onto `summary` from an already-loaded `FlowDocument` and
+/// `PresentationSnapshot`, shared by the CLI and gxserver's in-process `sessionsList` stream.
+pub(crate) fn apply_flow_lanes_from_snapshot(
+    summary: &mut Map<String, Value>,
+    document: &FlowDocument,
+    server_id: &str,
+    snapshot: PresentationSnapshot,
+    settings: &Value,
+    client_storage: &std::path::Path,
+) {
+    let list = list_from_sidebars(
+        document,
         vec![ComputerSidebar {
             server_id: server_id.to_string(),
             snapshot,
         }],
         settings,
-        &ghostex_home().join("client-storage.sqlite3"),
+        client_storage,
         now_ms(),
     );
-    let phone = list.for_phone(&document, server_id);
+    let phone = list.for_phone(document, server_id);
     let sessions = summary.get_mut("sessions").and_then(Value::as_array_mut);
     for session in sessions.into_iter().flatten() {
         let id = |key: &str| session.get(key).and_then(Value::as_str);

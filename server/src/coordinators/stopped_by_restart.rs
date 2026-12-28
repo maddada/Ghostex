@@ -15,7 +15,7 @@
 //! is gone when gxserver starts: "Leave them out" (Q67, 2026-11-16, after a card woke four threads
 //! that had already reported): "Only list threads that were working when the computer shut down.
 //! Finished ones just stay idle." This supersedes the 2026-11-14 rule (Q3237 "Above a size") that
-//! showed the Compact first checkbox only when a thread was at or above Compact idle chats above: the
+//! showed the Compact first checkbox only when a thread was at or above Compact chats above: the
 //! user picked "Always show the checkbox" (Q66): "Offer it whenever a listed thread can be
 //! compacted, ticked only for the ones above the limit.", then "A tick per thread" (Q68): the card
 //! has one checkbox per listed thread whose agent has a compact command, named "<thread> (312K)" (W541),

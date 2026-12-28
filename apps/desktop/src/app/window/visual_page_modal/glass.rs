@@ -713,8 +713,8 @@ fn desktop_picture_path(point: Point<Pixels>) -> Option<std::path::PathBuf> {
     let mut out = [0u8; 4096];
     let length = unsafe {
         GhostexGpuiDesktopPicturePath(
-            f32::from(point.x) as f64,
-            f32::from(point.y) as f64,
+            crate::app::app_zoom::system_points(f32::from(point.x)),
+            crate::app::app_zoom::system_points(f32::from(point.y)),
             out.as_mut_ptr().cast(),
             out.len(),
         )
@@ -773,9 +773,11 @@ fn captured_desktop(display: Bounds<Pixels>, source: &str, cx: &App) -> Option<V
         cx.background_executor()
             .spawn(async move {
                 let center = display.center();
-                let jpeg =
-                    screen_capture_jpeg(f32::from(center.x) as f64, f32::from(center.y) as f64)
-                        .and_then(|capture| screen_shaped_jpeg(&capture, display.size));
+                let jpeg = screen_capture_jpeg(
+                    crate::app::app_zoom::system_points(f32::from(center.x)),
+                    crate::app::app_zoom::system_points(f32::from(center.y)),
+                )
+                .and_then(|capture| screen_shaped_jpeg(&capture, display.size));
                 let picture = jpeg.map(|jpeg| softened(&jpeg, f32::from(display.size.width)));
                 if let Ok(mut capture) = CAPTURE.lock() {
                     if let Some(picture) = picture {
@@ -1246,9 +1248,10 @@ d.style.setProperty(\"--gx-glass-picture\",'url(\"data:image/jpeg;base64,{pictur
 }
 
 /// Chromium's page zoom factor for a CEF zoom level (each step is 1.2 times the last, the factor
-/// the browser toolbar shows as a percentage).
+/// the browser toolbar shows as a percentage), in the window's points: a page does not grow with
+/// the app's zoom.
 pub(crate) fn page_zoom_factor(zoom_level: f64) -> f32 {
-    let factor = 1.2_f64.powf(zoom_level) as f32;
+    let factor = 1.2_f64.powf(zoom_level) as f32 / crate::app::app_zoom::app_zoom();
     if factor.is_finite() && factor > 0.0 {
         factor
     } else {

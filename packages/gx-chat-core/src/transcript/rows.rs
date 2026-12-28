@@ -80,25 +80,25 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
     // can arrive after the boot (`transcript/quiet_view.rs`).
     crate::transcript::quiet_view::sync(state);
     crate::session::working::track_quiet_card(state);
-    let holds_open = crate::session::working::quiet_holds_turn_open(state);
-    let live = crate::session::working::transcript_working(state) || holds_open;
-    // A turn held open has not settled, whatever a working blip before its card recorded, so
-    // answering the card does not draw it as finished until its next row.
-    if holds_open {
+    // A turn that waits on the user has not settled, in any look and whatever a working blip before
+    // its card recorded, so answering the card does not draw it as finished until its next row: a
+    // long command allowed on the card would run under a folded "6 tool calls".
+    if crate::session::working::turn_waits_on_user(state) {
         state.transcript_view.fold_settled_at = None;
+    } else {
+        let working = crate::session::working::transcript_working(state);
+        crate::transcript::turns::sticky_transcript_working(
+            &state.messages.composed,
+            working,
+            &mut state.transcript_view.fold_settled_at,
+        );
     }
-    crate::transcript::turns::sticky_transcript_working(
-        &state.messages.composed,
-        live,
-        &mut state.transcript_view.fold_settled_at,
-    );
     let inputs = ProjectionInputs {
         composed: Vec::new(),
         composition_identity: state.messages.compose_generation,
         working: crate::transcript::foreign::is_working(state),
         hides_running: crate::session::working::hides_running_response(state),
         quiet_finished_before: crate::session::working::quiet_finished_before(state),
-        summary: state.transcript_view.summary_mode,
         detail_revision: state.transcript_view.detail_revision,
         backfill_revision: state.transcript_view.backfill_revision,
         queue: (*state.session.queue_prompts).clone(),

@@ -19,8 +19,12 @@
 //! (`gx_store_place_local_workspace_session`).
 
 use std::time::Duration;
+
+use ghostex_gx_core::SessionKey;
 use web_time::Instant;
 
+use super::super::gx_rpc;
+use super::AskedFrom;
 use crate::GhostexGpuiApp;
 use crate::app::model::{
     GpuiLocalWorkspaceSessionKey, GpuiPreferredAgentInterface,
@@ -38,9 +42,106 @@ pub(crate) struct CreatedAttaches {
     entries: Vec<(GpuiLocalWorkspaceSessionKey, Instant)>,
 }
 
+fn created_message(
+    project_id: &str,
+    session_id: &str,
+    keep_view: bool,
+    preferred_interface: Option<&str>,
+) -> GpuiSidebarWorkspaceTerminalFocusMessage {
+    GpuiSidebarWorkspaceTerminalFocusMessage {
+        force_remount: false,
+        placement_target_session_id: None,
+        preferred_interface: preferred_interface
+            .and_then(GpuiPreferredAgentInterface::from_str)
+            .unwrap_or_default(),
+        project_id: project_id.to_string(),
+        session_id: session_id.to_string(),
+        startup_restore: false,
+        keep_view,
+        wake_sleeping: false,
+        keep_sleeping: false,
+    }
+}
+
 impl GhostexGpuiApp {
+    /// Opens a session that was just made, here or on another computer, for a user who is still
+    /// where they `asked` for it (asked_from.rs). Every create opens through this. `false` when they
+    /// went elsewhere: then it waits in the sidebar.
+    pub(crate) fn gx_store_open_created_session(
+        &mut self,
+        asked: &AskedFrom,
+        session: &SessionKey,
+        keep_view: bool,
+        preferred_interface: Option<&str>,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        if !self.gx_store_still_where_asked(asked, session) {
+            self.gx_store_leave_created_session(session, preferred_interface, cx);
+            return false;
+        }
+        self.gx_store_opens_where_asked(asked, session);
+        if session.machine.is_local() {
+            self.gx_store_focus_created_session(
+                &session.project_id,
+                &session.session_id,
+                keep_view,
+                preferred_interface,
+                cx,
+            );
+        } else {
+            let payload = ghostex_gx_core::open_created_remote_session_terminal(
+                &session.to_sidebar_session_id(),
+                keep_view,
+                preferred_interface,
+            );
+            self.receive_sidebar_native_project_path_action_payload(&payload.to_string(), cx);
+        }
+        true
+    }
+
+    /// The same question for Windows, whose create opens its session itself.
+    #[cfg(target_os = "windows")]
+    pub(crate) fn gx_store_created_session_opens(
+        &mut self,
+        asked: &AskedFrom,
+        key: &GpuiLocalWorkspaceSessionKey,
+    ) -> bool {
+        let session = SessionKey::local(&key.project_id, &key.session_id);
+        let opens = self.gx_store_still_where_asked(asked, &session);
+        if opens {
+            self.gx_store_opens_where_asked(asked, &session);
+        }
+        opens
+    }
+
+    /// What opening it would have done besides showing it.
+    fn gx_store_leave_created_session(
+        &mut self,
+        session: &SessionKey,
+        preferred_interface: Option<&str>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        // Its terminal starts as it opens, and it may have been made to run a command.
+        if preferred_interface != Some("chat") {
+            let machine_id = session.machine.remote_id();
+            let target = machine_id.and_then(|id| self.gpui_remote_gxserver_request_target(id));
+            if machine_id.is_some() && target.is_none() {
+                return;
+            }
+            let params =
+                ghostex_gx_core::start_provider_params(&session.project_id, &session.session_id);
+            cx.spawn(async move |_, _| {
+                if let Err(error) = gx_rpc(target, "/api/startSessionProvider", params).await {
+                    log::warn!("starting a new session in the background failed: {error:?}");
+                }
+            })
+            .detach();
+        }
+    }
+
     /// `focusLocalWorkspaceSession(projectId, sessionId, { keepView, preferredInterface })` for a
-    /// session a create just made.
+    /// session a create just made. Without the question whether the user is still there, which its
+    /// callers know: a dialog was in front until now, or it is the chat they are on.
     pub(crate) fn gx_store_focus_created_session(
         &mut self,
         project_id: &str,
@@ -81,27 +182,12 @@ impl GhostexGpuiApp {
         // session always comes to the front (CDXC:Extensions 2026-10-28 in
         // app/claude_web/takeover.rs).
         self.note_opened_session(crate::app::claude_web::OpenedSession::Created, cx);
-        let message = GpuiSidebarWorkspaceTerminalFocusMessage {
-            force_remount: false,
-            placement_target_session_id: None,
-            preferred_interface: preferred_interface
-                .and_then(GpuiPreferredAgentInterface::from_str)
-                .unwrap_or_default(),
-            project_id: project_id.to_string(),
-            session_id: session_id.to_string(),
-            startup_restore: false,
-            keep_view,
-            wake_sleeping: false,
-            keep_sleeping: false,
-        };
+        let message = created_message(project_id, session_id, keep_view, preferred_interface);
         let key = GpuiLocalWorkspaceSessionKey::from(&message);
-        let attaches = &mut self.gx_store.create.created_attaches.entries;
-        attaches.retain(|(held, at)| *held != key && at.elapsed() < CREATED_ATTACH_WINDOW);
-        attaches.push((key.clone(), Instant::now()));
+        self.note_created_attach(key.clone());
         self.gx_store.create.counters.created_focuses += 1;
         // A launch staged an instant composer for this project; the created session takes it over,
         // exactly as the runtime's focus post did on arrival.
-        self.adopt_agent_launch_placeholder(&message, cx);
         self.gx_store_take_created_session(&key, cx);
         self.help_chat_timing_session_step(
             project_id,
@@ -157,6 +243,23 @@ impl GhostexGpuiApp {
             ghostex_gx_core::SessionKey::local(key.project_id.as_str(), key.session_id.as_str());
         self.gx_store.unified_sidebar.note_new_session(&session);
         self.gx_store_select_opened_session(&session, cx);
+    }
+
+    fn note_created_attach(&mut self, key: GpuiLocalWorkspaceSessionKey) {
+        let attaches = &mut self.gx_store.create.created_attaches.entries;
+        attaches.retain(|(held, at)| *held != key && at.elapsed() < CREATED_ATTACH_WINDOW);
+        attaches.push((key, Instant::now()));
+    }
+
+    /// The same for one that goes on in the place of a start that failed before.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn gx_store_note_created_attach(&mut self, session: &ghostex_gx_core::SessionKey) {
+        if session.machine.is_local() {
+            self.note_created_attach(GpuiLocalWorkspaceSessionKey {
+                project_id: session.project_id.clone(),
+                session_id: session.session_id.clone(),
+            });
+        }
     }
 
     /// Whether this attach belongs to a session a create here just made.

@@ -2,7 +2,7 @@
 //! the agent for Ghostex's own prompts, Quick tasks
 //! model with the exact command in its info tooltip, Custom Title Command, Remember the agent you
 //! pick; CDXC:Settings 2026-12-09 in packages/settings-catalog/src/pages/agents.rs) and the
-//! Defaults card below the agents (Lean Codex workers, Compact idle chats above). Agent approvals, Never stop for approvals
+//! Defaults card below the agents (Lean Codex workers, Compact chats above). Agent approvals, Never stop for approvals
 //! and Trust project folders automatically moved to Settings > Permissions on 2026-12-06
 //! (CDXC:Permissions in packages/settings-catalog/src/permission_level.rs).
 use super::super::super::super::native_modal_kit::tr_text;
@@ -316,9 +316,9 @@ impl AgentsTab {
                 self,
                 p,
                 COMPACT_CHATS_ABOVE,
-                RowSpec::new("Compact idle chats above")
+                RowSpec::new("Compact chats above")
                     .description(
-                        "An idle chat this big or bigger is compacted, for every agent, and coordinators are no exception. Ghostex also compacts a chat this big before it carries on after a restart or a usage-limit reset. A chat in use goes on until its agent compacts it by itself, for Claude at about 367K in a 1M chat. An agent's row can set its own size; Inherit there follows this one.",
+                        "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one. A coordinator this big is compacted at its next quiet moment, without a long idle wait.",
                     )
                     .keyed(&values, COMPACT_CHATS_ABOVE),
                 Some(reset_key::<Self>(COMPACT_CHATS_ABOVE)),

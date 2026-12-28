@@ -304,8 +304,7 @@ impl NativeAutomateView {
         let window = cx
             .open_window(options, move |window, cx| {
                 crate::app::window::popup_frame::frame_app_modal_window(window, window_border);
-                window.set_window_title("");
-                crate::app::helpers::apply_frosted_menu_blur(window);
+                crate::app::helpers::apply_frosted_dialog_blur(window);
                 crate::app::window_activation::activate_window_if_frontmost(
                     window,
                     cx,

@@ -183,7 +183,7 @@
     {
       "key": "chatUnsend",
       "title": "Unsend",
-      "subtitle": "Every message you send waits a few seconds before the agent gets it, so you can unsend it. Press Esc or Ctrl+Z (Cmd+Z on a Mac), or the arrow beside the message, to get it back in the chat box. Answers to an agent's question go right away. Your phone follows this switch.",
+      "subtitle": "Every message you send waits a few seconds before the agent gets it, so you can unsend it. Press Esc or Ctrl+Z (Cmd+Z on a Mac), or the arrow beside the message, to get it back in the chat box. Answers from your Inbox, Catch up and Live pages wait too, with an Undo button. A question you answer in its own chat goes right away. Your phone follows this switch.",
       "tab": "chat",
       "tabTitle": "Chat",
       "section": "chat",
@@ -195,7 +195,7 @@
     {
       "key": "chatUnsendSeconds",
       "title": "Unsend for",
-      "subtitle": "How many seconds a message waits before the agent gets it, from 1 to 60.",
+      "subtitle": "How many seconds a message or an answer waits before the agent gets it, from 1 to 60.",
       "tab": "chat",
       "tabTitle": "Chat",
       "section": "chat",
@@ -721,7 +721,7 @@
     {
       "key": "chatQuietViewExpandLast",
       "title": "Expand the last turn in Quiet View",
-      "subtitle": "Show the work after the newest reply, or the turn that is running, open instead of as one line. It folds once a newer reply comes.",
+      "subtitle": "While the agent works, show the turn that is running open instead of as one line. It folds as soon as the agent stops.",
       "tab": "chatTranscript",
       "tabTitle": "Chat Transcript",
       "section": "chatTranscript",
@@ -7220,7 +7220,7 @@
     {
       "key": "showAppIconUnreadBadge",
       "title": "Unread count on app icon",
-      "subtitle": "Show the unread notification count on the app icon in the Dock or taskbar. Needs the Notifications bell, off by default (Settings > Extensions).",
+      "subtitle": "Show the number of notifications that need you on the app icon in the Dock or taskbar. Needs the Notifications bell, off by default (Settings > Extensions).",
       "tab": "notifications",
       "tabTitle": "Notifications",
       "section": "sounds",
@@ -10216,7 +10216,7 @@
     {
       "key": "interfaceScalePercent",
       "title": "Scale (%)",
-      "subtitle": "Scale the sidebar, every chat, files open in the Files view and the terminal text together, from 70% to 200%. The header, tabs, menus and dialogs keep their size. Cmd+= and Cmd+- (Ctrl on Windows and Linux) change it from anywhere, and Cmd+0 sets 100%. Default: 100%.",
+      "subtitle": "Scale the sidebar, every chat, files open in the Files view and the terminal text together, from 70% to 200%. Menus, dialogs, panels and headers follow it. Web pages keep their own zoom. Cmd+= and Cmd+- (Ctrl on Windows and Linux) change it from anywhere, and Cmd+0 sets 100%. Default: 100%.",
       "tab": "sizeZoom",
       "tabTitle": "Size & Zoom",
       "group": "appearance",
@@ -10263,7 +10263,7 @@
     {
       "key": "sessionChatZoomPercent",
       "title": "Chat zoom (%)",
-      "subtitle": "Scale every desktop chat, including messages and the prompt composer, from 70% to 200% in 5% steps, when Scale areas separately is on. Cmd+= and Cmd+- in a chat change it too, and Cmd+0 sets 100%. Default: 100%.",
+      "subtitle": "Scale every desktop chat, including messages and the prompt composer, from 70% to 200% in 5% steps, when Scale areas separately is on. The top bar of Flow's panes and the notifications list follow it. Cmd+= and Cmd+- in a chat change it too, and Cmd+0 sets 100%. Default: 100%.",
       "tab": "sizeZoom",
       "tabTitle": "Size & Zoom",
       "group": "appearance",
@@ -10548,7 +10548,7 @@
     {
       "key": "updatesUpdateAll",
       "title": "Update all",
-      "subtitle": "Updates everything the shown machine lists that has an update (Update all machines, beside the machine picker, updates every connected machine): the agents you use, Claude Swap and Codex Swap, Fast Computer Use, SpaceO, the tools Ghostex installed, extensions, remote machines, the VS Code view and the Chromium runtime. Ghostex itself updates last and restarts once; your agents keep running, and each agent whose CLI changed restarts into the same chat once it finishes its turn.",
+      "subtitle": "Updates everything the shown machine lists that has an update (Update all computers, at the top, updates every connected computer): the agents you use, Claude Swap and Codex Swap, Fast Computer Use, SpaceO, the tools Ghostex installed, extensions, remote machines, the VS Code view and the Chromium runtime. Ghostex itself updates last and restarts once; your agents keep running, and each agent whose CLI changed restarts into the same chat once it finishes its turn.",
       "tab": "updates",
       "tabTitle": "Updates",
       "section": "updates",
@@ -11116,6 +11116,7 @@
       "type": "json",
       "default": [
         "flow",
+        "allPanes",
         "search",
         "heyGhostex",
         "allAutomations",
@@ -11142,6 +11143,7 @@
       "type": "json",
       "default": [
         "flow",
+        "allPanes",
         "search",
         "settings"
       ],
@@ -12773,8 +12775,8 @@
     },
     {
       "key": "claudeCodeIdleCompactAbove",
-      "title": "Compact idle Claude Code chats above",
-      "subtitle": "The size at and above which Claude Code compacts an idle chat. Inherit follows Compact idle chats above under Defaults. In Claude Code's row, shown while its Compact idle chats is on. Applies to Claude sessions started or resumed after you change it.",
+      "title": "Compact Claude Code chats above",
+      "subtitle": "The size at and above which Claude Code compacts an idle chat. Inherit follows Compact chats above under Defaults. In Claude Code's row, shown while its Compact idle chats is on. Applies to Claude sessions started or resumed after you change it.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -12812,7 +12814,7 @@
     {
       "key": "compactWorkersBeforeReturn",
       "title": "Compact workers before giving them more work",
-      "subtitle": "When a worker thread has been idle for a while, Ghostex compacts it before its coordinator sends it something new. This saves usage. Your own messages never wait.\n\nOnly workers as big as Compact idle chats above, under Defaults, are compacted.",
+      "subtitle": "When a worker thread has been idle for a while, Ghostex compacts it before its coordinator sends it something new. This saves usage. Your own messages never wait.\n\nOnly workers as big as Compact chats above, under Defaults, are compacted.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -12912,7 +12914,7 @@
     {
       "key": "antigravityIdleCompaction",
       "title": "Compact idle Antigravity chats automatically",
-      "subtitle": "A long Antigravity chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact idle chats above. Auto Sleep waits for it.",
+      "subtitle": "A long Antigravity chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -12924,8 +12926,8 @@
     },
     {
       "key": "antigravityIdleCompactAbove",
-      "title": "Compact idle Antigravity chats above",
-      "subtitle": "The size at and above which Ghostex compacts an idle Antigravity chat. Inherit follows Compact idle chats above under Defaults. In Antigravity's row, shown while its Compact idle chats is on.",
+      "title": "Compact Antigravity chats above",
+      "subtitle": "The size at and above which Ghostex compacts an idle Antigravity chat. Inherit follows Compact chats above under Defaults. In Antigravity's row, shown while its Compact idle chats is on.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -12964,7 +12966,7 @@
     {
       "key": "opencodeIdleCompaction",
       "title": "Compact idle OpenCode chats automatically",
-      "subtitle": "A long OpenCode chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact idle chats above. Auto Sleep waits for it.",
+      "subtitle": "A long OpenCode chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -12976,8 +12978,8 @@
     },
     {
       "key": "opencodeIdleCompactAbove",
-      "title": "Compact idle OpenCode chats above",
-      "subtitle": "The size at and above which Ghostex compacts an idle OpenCode chat. Inherit follows Compact idle chats above under Defaults. In OpenCode's row, shown while its Compact idle chats is on.",
+      "title": "Compact OpenCode chats above",
+      "subtitle": "The size at and above which Ghostex compacts an idle OpenCode chat. Inherit follows Compact chats above under Defaults. In OpenCode's row, shown while its Compact idle chats is on.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -13016,7 +13018,7 @@
     {
       "key": "grokIdleCompaction",
       "title": "Compact idle Grok Build chats automatically",
-      "subtitle": "A long Grok Build chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact idle chats above. Auto Sleep waits for it.",
+      "subtitle": "A long Grok Build chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -13028,8 +13030,8 @@
     },
     {
       "key": "grokIdleCompactAbove",
-      "title": "Compact idle Grok Build chats above",
-      "subtitle": "The size at and above which Ghostex compacts an idle Grok Build chat. Inherit follows Compact idle chats above under Defaults. In Grok Build's row, shown while its Compact idle chats is on.",
+      "title": "Compact Grok Build chats above",
+      "subtitle": "The size at and above which Ghostex compacts an idle Grok Build chat. Inherit follows Compact chats above under Defaults. In Grok Build's row, shown while its Compact idle chats is on.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -13175,8 +13177,8 @@
     },
     {
       "key": "claudeIdleCompactAbove",
-      "title": "Compact idle chats above",
-      "subtitle": "An idle chat this big or bigger is compacted, for every agent, and coordinators are no exception. Ghostex also compacts a chat this big before it carries on after a restart or a usage-limit reset. A chat in use goes on until its agent compacts it by itself, for Claude at about 367K in a 1M chat. An agent's row can set its own size; Inherit there follows this one.",
+      "title": "Compact chats above",
+      "subtitle": "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one. A coordinator this big is compacted at its next quiet moment, without a long idle wait.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "config",
@@ -14560,6 +14562,18 @@
       "agentWritable": true
     },
     {
+      "key": "issuesViewTabHidden",
+      "title": "Hide Issues view",
+      "subtitle": "Stop offering the Issues view, which shows once Linear, Jira or GitHub is connected. Tickets stay linked to your chats.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "viewOrder",
+      "sectionTitle": "Views",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
       "key": "docsViewTabHidden",
       "title": "Hide Files view",
       "subtitle": "Stop offering the Files view, so it is missing from the view panel tab strip, its + menu and the view picker.",
@@ -15034,7 +15048,7 @@
     {
       "key": "notifications",
       "title": "Notifications",
-      "subtitle": "A bell in the sidebar's top row that lists what your agents finished or need from you, with its unread count on the app icon. Off by default.",
+      "subtitle": "A bell in the sidebar's top row that lists what your agents finished or need from you. Its number, also on the app icon, counts only what needs you. Off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15189,6 +15203,17 @@
       "key": "canvas",
       "title": "Canvas",
       "subtitle": "Hide the built-in drawing board. Its drawings stay in each project's .ghostex/drawings folder.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "issues",
+      "title": "Issues",
+      "subtitle": "Stop offering the Issues view, which shows once Linear, Jira or GitHub is connected. Tickets stay linked to your chats.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -17216,6 +17241,18 @@
       "agentWritable": true
     },
     {
+      "key": "syncEverythingElse",
+      "title": "Everything else",
+      "subtitle": "Keep the settings no switch above covers the same on your computers: how chats look and behave, the sidebar's look, sessions, the terminal, the browser, the voice agent and which extensions are on. Agent permissions, power and startup, storage clean-up, folders, programs, the microphone and other things of one computer stay on each. On for new installs, and once you have a main computer Ghostex shows what would change on the others before turning it on.",
+      "tab": "sync",
+      "tabTitle": "Sync",
+      "section": "whatSyncs",
+      "sectionTitle": "What syncs",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
       "key": "syncComputerList",
       "title": "Computers that sync",
       "subtitle": "Every computer connected to this one (Remote machines, Easy Connect, Tailscale) joins. Remove one to stop syncing with it; Add back lets it sync again.",
@@ -17917,7 +17954,7 @@
     {
       "key": "heyGhostexEnabled",
       "title": "Listen for “Hey Ghostex”",
-      "subtitle": "Say the name in any app, talk, point at things on the screen with arrows and boxes, and end with “over”. It goes to the right coordinator, with your pictures. Your microphone stays on, and only this computer listens.",
+      "subtitle": "Say the name in any app, talk, point at things on the screen with arrows and boxes, and end with “over” or just stop talking. It goes to the right coordinator, with your pictures. Your microphone stays on, and only this computer listens.",
       "tab": "dictation",
       "tabTitle": "Dictation",
       "section": "heyGhostex",
@@ -17948,6 +17985,58 @@
       "sectionTitle": "Hey Ghostex",
       "type": "string",
       "default": "cmd+ctrl+d",
+      "agentWritable": true
+    },
+    {
+      "key": "heyGhostexSendAfterPause",
+      "title": "Send after a pause",
+      "subtitle": "When you stop talking for this long, your message is done, as if you had said “over”. Every word starts the time again, and so does typing, drawing or a click on the card. The Send button counts down the last three seconds. Off: only “over” or the Send button ends it.",
+      "tab": "dictation",
+      "tabTitle": "Dictation",
+      "section": "heyGhostex",
+      "sectionTitle": "Hey Ghostex",
+      "type": "enum",
+      "default": "7",
+      "options": [
+        {
+          "label": "Off",
+          "value": "off"
+        },
+        {
+          "label": "5 s",
+          "value": "5"
+        },
+        {
+          "label": "7 s",
+          "value": "7"
+        },
+        {
+          "label": "10 s",
+          "value": "10"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "heyGhostexSendToPicked",
+      "title": "Send to the picked chat",
+      "subtitle": "Ghostex picks the chat, and without a word from you the message goes there after this long. Say “send it” to send it at once, “no” or “wait” to stop it, or another chat’s name. It never goes by itself when nothing you said points to a chat. Off: it waits for “send it”, unless you said “over” and the chat is clear.",
+      "tab": "dictation",
+      "tabTitle": "Dictation",
+      "section": "heyGhostex",
+      "sectionTitle": "Hey Ghostex",
+      "type": "enum",
+      "default": "5",
+      "options": [
+        {
+          "label": "Off",
+          "value": "off"
+        },
+        {
+          "label": "5 s",
+          "value": "5"
+        }
+      ],
       "agentWritable": true
     },
     {

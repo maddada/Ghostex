@@ -351,6 +351,7 @@ impl NativeChatView {
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
+                    this.note_dock_opening();
                     if !this.expanded.remove(&toggle_key) {
                         this.expanded.insert(toggle_key.clone());
                     }

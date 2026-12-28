@@ -154,7 +154,7 @@ impl GhostexGpuiApp {
                 .as_deref()
                 .and_then(crate::app::helpers::default_browser_page_url)
         {
-            gpui_open_external_url(&page, cx);
+            self.open_link_outside(&page, sr.machine_id.as_deref(), cx);
             return true;
         }
         if let Some(remote_machine_id) = sr.machine_id.as_deref() {

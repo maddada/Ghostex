@@ -60,6 +60,9 @@ pub(crate) struct CoordinatorBoardView {
     pub(in crate::app::native_chat) answers_open: String,
     /// The dock's rows' scroll position.
     pub(in crate::app::native_chat) dock_scroll: gpui::ScrollHandle,
+    /// Scrolls the dock's rows, and Catch up's list, to what was opened in them.
+    pub(in crate::app::native_chat) dock_opened: crate::opened_into_view::OpenedIntoView,
+    pub(in crate::app::native_chat) catch_up_list_opened: crate::opened_into_view::OpenedIntoView,
     /// When each approval row was first drawn, by row key: its answers take no click for
     /// `APPROVAL_ARM_MS` after it appears (work_actions.rs `approval_armed`).
     pub(in crate::app::native_chat) approval_seen:

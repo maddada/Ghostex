@@ -58,6 +58,48 @@ fn page_id_param(body: &Value) -> Result<String, DomainStateError> {
         .ok_or_else(|| DomainStateError::bad_request("This call requires pageId."))
 }
 
+/// The chat that sent a page: the worker a coordinator's chat got it from (`fromThread`), with what
+/// opens its chat, else the chat that published it.
+fn page_sender(state: &AppState, record: &Value, project: &str, session: &str) -> Option<Value> {
+    let said = |session: &Value| {
+        (
+            crate::coordinators::session_title_of(session),
+            text(session, "agentId").to_string(),
+        )
+    };
+    let from = &record["fromThread"];
+    let (from_project, from_session) = (text(from, "projectId"), text(from, "sessionId"));
+    if from_project.is_empty() || from_session.is_empty() {
+        let (title, agent) = said(&crate::switch_requests::lookup_session(
+            state, project, session,
+        )?);
+        return Some(json!({ "title": title, "agent": agent }));
+    }
+    let server = text(from, "globalRef")
+        .split(':')
+        .next()
+        .unwrap_or_default();
+    let elsewhere = !server.is_empty() && server != state.metadata.server_id.as_str();
+    let (title, agent) = (!elsewhere)
+        .then(|| crate::switch_requests::lookup_session(state, from_project, from_session))
+        .flatten()
+        .map_or_else(
+            || (text(from, "title").to_string(), String::new()),
+            |found| said(&found),
+        );
+    Some(json!({
+        "title": title,
+        "agent": agent,
+        "serverId": if elsewhere { server } else { "" },
+        "projectId": from_project,
+        "sessionId": from_session,
+    }))
+}
+
+fn text<'a>(value: &'a Value, name: &str) -> &'a str {
+    value[name].as_str().unwrap_or_default()
+}
+
 /// `/api/readVisualPageSource` `{pageId}`: `{pageId, refreshable, changed, questionsLeft}`.
 /// `refreshable` says the page knows its file and the file is there; `changed` that the file
 /// changed since the page was published or last refreshed; `questionsLeft` that a question on it
@@ -149,6 +191,11 @@ pub(crate) fn handle_read_http(
             answered,
         )
     });
+    // Who sent the page, for the page window's bar (added 2026-12-28).
+    let sender = project_id
+        .as_deref()
+        .zip(session_id.as_deref())
+        .and_then(|(project, session)| page_sender(state, record.as_deref()?, project, session));
     let mut answer = json!({
         "pageId": id,
         "refreshable": source.is_some(),
@@ -170,6 +217,7 @@ pub(crate) fn handle_read_http(
         "questionsSent": record.as_deref().filter(|_| !answered).map_or(0, super::cards::sent_count),
         "projectId": project_id,
         "sessionId": session_id,
+        "sender": sender,
         "starred": starred,
         "createdAtMs": created_at_ms,
         "seenOnly": seen_only,

@@ -118,6 +118,7 @@ pub(super) fn supervise(
         sessions,
         &mut memory.coordinator_transcript_gates,
         &memory.in_flight,
+        &memory.retry,
         offline,
         now,
         &now_iso,

@@ -6,6 +6,8 @@
 // An urgent security fix the user agreed to goes in package-age-exceptions.json beside this file:
 //   { "registry": "npm", "package": "ws", "version": "8.23.4", "reason": "…", "until": "2026-12-28" }
 // ("registry" is "crates.io" or "npm"; "until" is the last day, UTC, on which the entry counts).
+// Cargo and Bun refuse a young version themselves (.cargo/config.toml, bunfig.toml), so take it by hand
+// with the commands in HOW_TO_TAKE_ONE.
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -19,6 +21,11 @@ import { readFileSync } from 'node:fs';
 const MIN_AGE_DAYS = 10;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const EXCEPTIONS_FILE = 'tooling/package-age-exceptions.json';
+const HOW_TO_TAKE_ONE = [
+  'With the entry in place, take that one version by hand, in the folder of its lockfile:',
+  '  CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update -p <package> --precise <version>',
+  '  bun add <package>@<version> --minimum-release-age=0',
+].join('\n');
 const CRATES_IO = new Set(['registry+https://github.com/rust-lang/crates.io-index', 'sparse+https://index.crates.io/']);
 
 const problems = [];
@@ -179,7 +186,7 @@ console.log(`${added.length} package versions are new compared with ${base}.`);
 if (problems.length) {
   for (const problem of problems.sort()) console.error(`::error::${problem}`);
   console.error(
-    `Take an older version, or run this check again once the version is ${MIN_AGE_DAYS} days old. Only an urgent security fix the user agreed to goes in ${EXCEPTIONS_FILE}.`
+    `Take an older version, or run this check again once the version is ${MIN_AGE_DAYS} days old. Only an urgent security fix the user agreed to goes in ${EXCEPTIONS_FILE}. ${HOW_TO_TAKE_ONE}`
   );
   process.exit(1);
 }

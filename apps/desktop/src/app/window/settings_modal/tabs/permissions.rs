@@ -634,7 +634,10 @@ impl PermissionsTab {
             .child(settings_section_heading(
                 p,
                 "Default level",
-                Some("How every agent on this computer asks before acting. Pairing, Easy Connect, Collab and private secret cards always ask.".into()),
+                Some(match &self.machine_name {
+                    Some(name) => ghostex_i18n::tr_args("How every agent on {computer} asks before acting. Pairing, Easy Connect, Collab and private secret cards always ask.", &[("computer", name.as_str())]).into(),
+                    None => "How every agent on this computer asks before acting. Pairing, Easy Connect, Collab and private secret cards always ask.".into(),
+                }),
                 custom.then(|| custom_note(p)),
             ))
             .child(
@@ -1294,7 +1297,16 @@ impl PermissionsTab {
         let focus = self.confirm_focus.clone();
         Some(settings_dialog(
             p,
-            SettingsDialogSpec::new("permissions-skip", "Turn on Skip permissions?")
+            SettingsDialogSpec::new(
+                "permissions-skip",
+                machine_picker::question_naming(
+                    "Turn on Skip permissions?",
+                    "on",
+                    machine_picker::changed_computer(self.store.read(cx))
+                        .filter(|_| matches!(target, SkipFor::Computer))
+                        .as_deref(),
+                ),
+            )
                 .width(460.0)
                 .spacing(20.0, 16.0)
                 .description(
@@ -1416,28 +1428,6 @@ impl Render for PermissionsTab {
             let result = search.section(section);
             !result.is_searching || result.has_visible()
         };
-        let mut picker = None;
-        if !search.tab.is_searching {
-            picker = machine_picker::render_machine_picker_described(
-                self,
-                &p,
-                &self.store.clone(),
-                |shown| match shown {
-                    Some(name) => format!(
-                        "Showing how agents on {name} ask before acting. You can lower {name}'s level from here; raise it on {name} or its paired phone."
-                    ),
-                    None => "Pick a connected computer to see and change how its agents ask."
-                        .to_string(),
-                },
-                window,
-                cx,
-            );
-        }
-        if let Some(picker) = picker {
-            let mut block = PageBlock::section("machinePicker", picker);
-            block.margin_top += 20.0;
-            blocks.push(block);
-        }
         let remote = self.machine.is_some();
         if remote && self.remote_values.is_none() && self.error.is_none() {
             blocks.push(PageBlock::plain(static_note(
@@ -1481,7 +1471,7 @@ impl Render for PermissionsTab {
             let name = self.machine_name.clone().unwrap_or_default();
             blocks.push(PageBlock::plain(static_note(
                 &p,
-                format!("Project overrides, GBots, Allowed folders, approvals and the Activity log name {name}'s own projects and folders, so they are changed in Settings on {name}."),
+                format!("You can lower {name}'s level from here; raise it on {name} or its paired phone. Project overrides, GBots, Allowed folders, approvals and the Activity log name {name}'s own projects and folders, so they are changed in Settings on {name}."),
                 false,
             )));
         }

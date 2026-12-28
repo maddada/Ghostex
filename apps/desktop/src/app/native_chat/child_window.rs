@@ -341,10 +341,10 @@ pub(crate) fn move_child_window(
             GhostexGpuiSetChildWindowContentFrame(
                 view,
                 parent,
-                f64::from(frame.origin.x.as_f32()),
-                f64::from(frame.origin.y.as_f32()),
-                f64::from(frame.size.width.as_f32()),
-                f64::from(frame.size.height.as_f32()),
+                crate::app::app_zoom::system_points(frame.origin.x.as_f32()),
+                crate::app::app_zoom::system_points(frame.origin.y.as_f32()),
+                crate::app::app_zoom::system_points(frame.size.width.as_f32()),
+                crate::app::app_zoom::system_points(frame.size.height.as_f32()),
             );
         }
     })
@@ -459,15 +459,16 @@ pub(super) fn pane_dialog_blur_region(glass: bool, radius: Pixels) -> Option<gpu
         return None;
     }
     thread_local! {
-        static APPLIED: std::cell::RefCell<std::collections::HashMap<gpui::WindowId, Bounds<Pixels>>> =
+        static APPLIED: std::cell::RefCell<std::collections::HashMap<gpui::WindowId, (Bounds<Pixels>, f32)>> =
             Default::default();
     }
     Some(
         gpui::canvas(
             move |bounds, window, _| {
                 let id = window.window_handle().window_id();
+                let region = (bounds, window.zoom());
                 let changed =
-                    APPLIED.with(|applied| applied.borrow_mut().insert(id, bounds) != Some(bounds));
+                    APPLIED.with(|applied| applied.borrow_mut().insert(id, region) != Some(region));
                 if changed {
                     window.set_background_blur_region(vec![(bounds, radius)]);
                 }
@@ -485,7 +486,7 @@ pub(super) fn pane_dialog_blur_region(glass: bool, radius: Pixels) -> Option<gpu
 /// Gives a pane dialog's blurred window the frosted menus' blur (see `pane_dialog_window_background`).
 pub(super) fn prepare_pane_dialog_window(window: &gpui::Window, glass: bool) {
     if glass {
-        crate::app::helpers::apply_frosted_menu_blur(window);
+        crate::app::helpers::apply_frosted_dialog_blur(window);
     }
 }
 

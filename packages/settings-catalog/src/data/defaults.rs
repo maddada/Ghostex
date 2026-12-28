@@ -176,6 +176,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("docsViewTabHidden", J::Bool(false)),
     ("changesViewTabHidden", J::Bool(false)),
     ("terminalViewTabHidden", J::Bool(false)),
+    ("issuesViewTabHidden", J::Bool(false)),
     ("storybookViewTabHidden", J::Bool(false)),
     ("canvasViewTabHidden", J::Bool(false)),
     // Saved on for a new install only, with Storybook, Jira and Canvas off (new_views.rs).
@@ -616,6 +617,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
         "sidebarRailPins",
         J::Arr(&[
             J::Str("flow"),
+            J::Str("allPanes"),
             J::Str("search"),
             J::Str("heyGhostex"),
             J::Str("allAutomations"),
@@ -633,7 +635,12 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:Sidebar 2026-12-22 SEE-ALSO: gx-core sidebar_rail.rs (`RAIL_DEFAULT_KEPT`, the same list): the rail's icons that stay in view while the others are tucked away.
     (
         "sidebarRailKept",
-        J::Arr(&[J::Str("flow"), J::Str("search"), J::Str("settings")]),
+        J::Arr(&[
+            J::Str("flow"),
+            J::Str("allPanes"),
+            J::Str("search"),
+            J::Str("settings"),
+        ]),
     ),
     // CDXC:Sidebar 2026-12-27 SEE-ALSO: gx-core sidebar_rail_off.rs: what the x in the rail's ⋯ menu turned off, by key. Per computer, like the pins.
     ("sidebarRailOff", J::Obj(&[])),
@@ -684,6 +691,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("syncKeybindings", J::Bool(false)),
     ("syncCoordinator", J::Bool(false)),
     ("syncAutopilot", J::Bool(false)),
+    ("syncEverythingElse", J::Bool(false)),
     ("projectSwitchKeepAliveMinutes", J::Num(10.0)),
     ("sidebarSpaceFollowActiveSession", J::Bool(true)),
     // CDXC:Spaces 2026-11-12 DECISION in packages/settings-catalog/src/spaces.rs: Active projects is on by default.
@@ -756,7 +764,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("antigravityIdleCompaction", J::Bool(true)),
     ("opencodeIdleCompaction", J::Bool(true)),
     ("grokIdleCompaction", J::Bool(true)),
-    // CDXC:AgentProviders 2026-11-30 SEE-ALSO: each agent's own Compact idle chats above for its idle compaction; "inherit" (and a missing key) follows `claudeIdleCompactAbove`, the size every agent shares (server/src/agents/idle_compaction.rs, where the user's decision is).
+    // CDXC:AgentProviders 2026-11-30 SEE-ALSO: each agent's own Compact chats above for its idle compaction; "inherit" (and a missing key) follows `claudeIdleCompactAbove`, the size every agent shares (server/src/agents/idle_compaction.rs, where the user's decision is).
     ("claudeCodeIdleCompactAbove", J::Str("inherit")),
     ("antigravityIdleCompactAbove", J::Str("inherit")),
     ("opencodeIdleCompactAbove", J::Str("inherit")),
@@ -812,6 +820,14 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     (
         "heyGhostexShortcut",
         J::Str(crate::help::HEY_GHOSTEX_SHORTCUT),
+    ),
+    (
+        crate::help::HEY_GHOSTEX_PAUSE.0,
+        J::Str(crate::help::HEY_GHOSTEX_PAUSE.1),
+    ),
+    (
+        crate::help::HEY_GHOSTEX_PICKED_WAIT.0,
+        J::Str(crate::help::HEY_GHOSTEX_PICKED_WAIT.1),
     ),
     // Read aloud's Voice (empty is the system voice) and Speed, on Settings > Chat. Auto-read has no
     // saved value: CDXC:VoiceMode 2026-10-21 DECISION in packages/gx-chat-core/src/read_aloud/events.rs.

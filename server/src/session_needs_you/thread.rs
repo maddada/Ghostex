@@ -325,6 +325,33 @@ pub(crate) fn thread_ask_of(
     })
 }
 
+/// Sends `message` to the chat of `key`, which it wakes. Returns whether it opened a closed thread
+/// again.
+pub(super) fn tell(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    key: &SessionKey,
+    message: &str,
+) -> Result<bool, DomainStateError> {
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let reopen_plan = crate::coordinators::prepare_reopen(db, repository, key, now_ms, |_| true)
+        .ok()
+        .flatten();
+    // CDXC:Coordinators 2026-12-24 WHY: a closed session's queued rows wait until someone opens it
+    // (scheduler.rs `not_running_head`), so the answer to a worker that closed would never arrive.
+    // Held as a startup send, it wakes the session.
+    let wakes = repository
+        .get_session(&key.0, &key.1)?
+        .is_some_and(|session| {
+            crate::presentation::effective_lifecycle_state(&session) != "running"
+        });
+    crate::session_chat_queue::enqueue_session_chat_prompt(db, &key.0, &key.1, message, wakes)?;
+    Ok(reopen_plan.is_some_and(|plan| {
+        crate::coordinators::apply_reopen(db, repository, &plan, Some((message, None, now_ms)))
+            .unwrap_or(false)
+    }))
+}
+
 /// After the answer request went through: routes the user's answer directly to the worker thread
 /// that asked (`"Q61: Done"`) without waking its coordinator, reopening the thread when it was
 /// already resolved (matching Live page answers in `visual_pages/delivery.rs`), and recording a
@@ -338,7 +365,7 @@ pub(crate) fn forward_answer(
     ask: &ThreadAsk,
     params: &Map<String, Value>,
 ) -> Option<(SessionKey, bool)> {
-    let record = crate::coordinators::read_thread(db, &ask.thread.0, &ask.thread.1)
+    crate::coordinators::read_thread(db, &ask.thread.0, &ask.thread.1)
         .ok()
         .flatten()?;
     // A deleted session or cleaned-up worktree cannot take messages; fall back to the coordinator
@@ -366,31 +393,8 @@ pub(crate) fn forward_answer(
     if answer.is_empty() {
         return None;
     }
-    let now_ms = chrono::Utc::now().timestamp_millis();
-    let reopen_plan = if record.is_resolved() {
-        crate::coordinators::prepare_reopen(db, repository, &ask.thread, now_ms, |_| true)
-            .ok()
-            .flatten()
-    } else {
-        None
-    };
     let message = format!("{}: {answer}", ask.tag);
-    // CDXC:Coordinators 2026-12-24 WHY: a closed session's queued rows wait until someone opens it
-    // (scheduler.rs `not_running_head`), so the answer to a worker that closed would never arrive.
-    // Held as a startup send, it wakes the session.
-    let wakes = crate::presentation::effective_lifecycle_state(&session) != "running";
-    crate::session_chat_queue::enqueue_session_chat_prompt(
-        db,
-        &ask.thread.0,
-        &ask.thread.1,
-        &message,
-        wakes,
-    )
-    .ok()?;
-    let reopened = reopen_plan.is_some_and(|plan| {
-        crate::coordinators::apply_reopen(db, repository, &plan, Some((&message, None, now_ms)))
-            .unwrap_or(false)
-    });
+    let reopened = tell(db, repository, &ask.thread, &message).ok()?;
     crate::coordinators::record_forwarded_ask_echo(
         &ask.coordinator,
         &ask.item_ref,

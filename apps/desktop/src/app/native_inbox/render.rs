@@ -634,13 +634,58 @@ impl InboxPage {
                     p,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    let (machine, project_id) = (machine.clone(), project_id.clone());
+                    let muted = ghostex_gx_core::ProjectKey {
+                        machine: machine.clone(),
+                        project_id: project_id.clone(),
+                    };
                     this.with_app(cx, move |app, cx| {
-                        app.gx_store_choose_inbox_project(
-                            machine,
-                            json!({ "op": "mute", "projectId": project_id, "muted": false }),
-                            cx,
-                        )
+                        app.gx_store_mute_project(muted, false, cx)
+                    });
+                }))
+            }))
+            .into_any_element()
+    }
+
+    fn render_muted_space(
+        &self,
+        list: &InboxList,
+        space: &ghostex_gx_core::MutedSpace,
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let space_id = space.space_id.clone();
+        let machine_id = space.machine.remote_id().map(str::to_string);
+        let members = space.projects.len();
+        let waits = space.pending_pings(list);
+        let projects = format!("{members} project{}", if members == 1 { "" } else { "s" });
+        let note = match waits {
+            0 => projects,
+            1 => format!("{projects}, 1 ping, not counted"),
+            waits => format!("{projects}, {waits} pings, not counted"),
+        };
+        let key = format!("muted-space:{space_id}");
+        let at_rest = self.at_rest(&key, cx);
+        self.rests(foot_row(&key), &key, cx)
+            .child(icon_at("titlebar/stack.svg", 15.0, p.muted))
+            .child(foot_title(masked_string(space.name.clone()), p))
+            .child(foot_note(note, p))
+            .children((!at_rest).then(|| {
+                small_button(
+                    SharedString::from(format!("inbox-unmute-space-{space_id}")),
+                    None,
+                    "Unmute",
+                    false,
+                    p,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let command = json!({
+                        "type": "setSpaceMuted",
+                        "machineId": machine_id,
+                        "spaceId": space_id,
+                        "muted": false,
+                    });
+                    this.with_app(cx, move |app, cx| {
+                        app.gx_store_run_mute(&command, cx);
                     });
                 }))
             }))
@@ -651,7 +696,8 @@ impl InboxPage {
         let list = self.list(cx);
         let snoozed: Vec<_> = list.snoozed().collect();
         let muted: Vec<_> = list.muted().collect();
-        if snoozed.is_empty() && muted.is_empty() {
+        let spaces = &list.muted_spaces;
+        if snoozed.is_empty() && muted.is_empty() && spaces.is_empty() {
             return None;
         }
         let mut column = v_flex().w_full().py(at(8.0));
@@ -685,16 +731,16 @@ impl InboxPage {
                 }
             }
         }
-        if !muted.is_empty() {
+        if !muted.is_empty() || !spaces.is_empty() {
             column = column.child(
                 fold_line(
                     "inbox-muted",
                     p,
                     6.0,
-                    "titlebar/volume-off.svg",
+                    "titlebar/bell-off.svg",
                     p.muted,
-                    "Muted projects".to_string(),
-                    Some(muted.len()),
+                    "Muted".to_string(),
+                    Some(muted.len() + spaces.len()),
                     self.muted_open,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -703,6 +749,9 @@ impl InboxPage {
                 })),
             );
             if self.muted_open {
+                for space in spaces {
+                    column = column.child(self.render_muted_space(&list, space, p, cx));
+                }
                 for project in muted {
                     column = column.child(self.render_muted(project, p, cx));
                 }
@@ -722,7 +771,7 @@ impl InboxPage {
         let (what, title, can) = {
             let app = app.read(cx);
             let (held, can) = app.gx_store.inbox.held()?;
-            let (what, title) = held.words.split_once(": ").unwrap_or((&held.words, ""));
+            let (what, title) = held.words.split_once('\n').unwrap_or((&held.words, ""));
             (what.to_string(), title.to_string(), can)
         };
         let undo = can.then(|| {

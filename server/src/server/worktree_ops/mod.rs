@@ -4,6 +4,7 @@ pub mod chosen_branch;
 pub mod common;
 pub mod delete;
 pub mod draft_cloud_box;
+pub(crate) mod draft_move_messages;
 pub mod draft_move_steps;
 pub mod draft_worktree;
 pub mod folder_branch;

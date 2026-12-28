@@ -14,10 +14,10 @@ use ghostex_settings_catalog::J;
 
 /// Whether Claude compacts an idle chat before its prompt cache expires (Claude's `idleCompaction`).
 pub(crate) const IDLE_COMPACTION_SETTING: &str = "claudeIdleCompaction";
-/// Compact idle chats above, the size every agent shares: the smallest conversation an idle compaction
+/// Compact chats above, the size every agent shares: the smallest conversation an idle compaction
 /// takes unless the agent has its own, and the size Ghostex compacts before carrying on at.
 pub(crate) const IDLE_COMPACT_MIN_TOKENS_SETTING: &str = "claudeIdleCompactAbove";
-/// Claude Code's own Compact idle chats above for its idle compaction
+/// Claude Code's own Compact chats above for its idle compaction
 /// (`CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`); Inherit or missing follows the shared size
 /// (CDXC:AgentProviders 2026-11-30 DECISION in idle_compaction.rs).
 pub(crate) const OWN_IDLE_COMPACT_MIN_TOKENS_SETTING: &str = "claudeCodeIdleCompactAbove";
@@ -159,7 +159,7 @@ pub(crate) fn compact_before_sending_above(settings: Option<&Value>) -> String {
 /// Chat, which changes them on a computer through `updateSettingsPatch` like any settings write
 /// (apps/mobile/app/src/screens/settings/AgentCompactionRows.tsx). It also carries
 /// `antigravityIdleCompaction`, `opencodeIdleCompaction` and `grokIdleCompaction`, each
-/// agent's own Compact idle chats above, and Claude Code's Suggested prompts (`promptSuggestions`).
+/// agent's own Compact chats above, and Claude Code's Suggested prompts (`promptSuggestions`).
 /// `paysByToken`, `terminalChatOpen` and `hookFreeTerminalChatOpen` say which rows Settings shows
 /// (claude_rows_shown.rs); a client that predates them shows them all.
 pub(crate) fn read_endpoint_value(paths: &crate::paths::GxserverPaths, server_id: &str) -> Value {
@@ -185,7 +185,7 @@ pub(crate) fn read_endpoint_value(paths: &crate::paths::GxserverPaths, server_id
     for (key, on) in others.switches() {
         value[key] = json!(on);
     }
-    // Each agent's own Compact idle chats above, under its settings key: a size, or "inherit" for the
+    // Each agent's own Compact chats above, under its settings key: a size, or "inherit" for the
     // shared one (CDXC:AgentProviders 2026-11-30 DECISION in idle_compaction.rs). A computer whose
     // Ghostex predates them returns none, and the phone shows no per-agent size for it.
     let settings =
@@ -208,7 +208,7 @@ pub(crate) fn read_endpoint_value(paths: &crate::paths::GxserverPaths, server_id
 /// after `autoSleepAgentIdleMinutes` (e.g. 10 min), killing the process before Claude's built-in
 /// `idleCompaction` timer could run at ~54 minutes (90% of the 1-hour cache). When a Claude
 /// session qualifies for built-in idle compaction (idle compaction on, last measured context at or
-/// above Compact idle chats above, warm 1-hour prompt cache that has not yet expired), Auto Sleep
+/// above Compact chats above, warm 1-hour prompt cache that has not yet expired), Auto Sleep
 /// defers sleeping it until idle compaction completes (which clears or shrinks measured context)
 /// or the 1-hour cache window ends (`expiresAt`, bounded by `MAX_IDLE_COMPACT_WAIT_MS`), so the
 /// session never stays awake forever. Sessions that do not qualify (below threshold, already
