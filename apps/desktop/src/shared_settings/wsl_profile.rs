@@ -10,29 +10,28 @@ fn profile_file() -> std::path::PathBuf {
         .join("wsl-settings-profile-v1")
 }
 
-/// At the start, before the user can choose WSL in the setup or in Settings: later the settings
-/// can't say anymore whether this app used WSL before.
-pub fn decide_wsl_profile_once() {
-    let file = profile_file();
-    if !matches!(file.try_exists(), Ok(false)) {
-        return;
-    }
-    let used_wsl_before = shared_sidebar_settings_snapshot()
-        .object()
-        .get("windowsTerminalBackend")
-        .and_then(serde_json::Value::as_str)
-        == Some("wsl");
-    let spaces_started_off =
-        std::fs::read_to_string(ghostex_storage_paths().native_mode_fresh_default_marker_file())
+/// At every start, before the user can choose WSL in the setup or in Settings: the id stays, and the
+/// app is new until its first setup is done.
+pub fn decide_wsl_profile() {
+    let paths = ghostex_storage_paths();
+    let saved = std::fs::read_to_string(profile_file()).unwrap_or_default();
+    let id = WindowsAppProfile::parse(&saved)
+        .map_or_else(|| uuid::Uuid::new_v4().to_string(), |profile| profile.id);
+    let profile = WindowsAppProfile {
+        id,
+        new: super::dark_look_default::setup_in_progress(
+            &paths.state_dir,
+            &paths.gxserver_state_dir().join("state.db"),
+        ),
+        spaces_started_off: std::fs::read_to_string(paths.native_mode_fresh_default_marker_file())
             .is_ok_and(|marker| {
                 marker.trim() == ghostex_paths::settings_file::SPACES_OPT_IN_INSTALL
-            });
-    let profile = WindowsAppProfile {
-        id: uuid::Uuid::new_v4().to_string(),
-        used_wsl_before,
-        spaces_started_off,
-    };
-    if let Err(error) = std::fs::write(&file, profile.to_string()) {
+            }),
+    }
+    .to_string();
+    if profile != saved
+        && let Err(error) = std::fs::write(profile_file(), profile)
+    {
         log::warn!("Could not save this app's id for WSL: {error}");
     }
 }

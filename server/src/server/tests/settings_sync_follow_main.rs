@@ -89,7 +89,7 @@ impl Computer {
     }
 
     /// The desktop app: saves every patch the server hands it, as the real one does.
-    async fn app_saves(&mut self) {
+    pub(super) async fn app_saves(&mut self) {
         while let Ok(Some(event)) = timeout(Duration::from_millis(400), self.app.recv()).await {
             let command = &event["command"];
             if command["action"] != json!("updateSettingsPatch") {

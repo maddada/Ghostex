@@ -12,8 +12,9 @@ pub const PROFILE_KEY: &str = "windowsAppProfile";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WindowsAppProfile {
     pub id: String,
-    /// This app already used WSL before it had an id, so the file it replaces is its own.
-    pub used_wsl_before: bool,
+    /// Its first setup isn't finished, so nothing in its settings file is the user's choice yet. An
+    /// app in use for longer says what its user wants, also when it moves to WSL later.
+    pub new: bool,
     /// Spaces are off because this app was a new install, not because the user turned them off.
     pub spaces_started_off: bool,
 }
@@ -25,7 +26,7 @@ impl WindowsAppProfile {
         let marks: Vec<&str> = parts.collect();
         Some(Self {
             id,
-            used_wsl_before: marks.contains(&USED_WSL),
+            new: marks.contains(&NEW),
             spaces_started_off: marks.contains(&SPACES_OFF),
         })
     }
@@ -34,8 +35,8 @@ impl WindowsAppProfile {
 impl std::fmt::Display for WindowsAppProfile {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.id)?;
-        if self.used_wsl_before {
-            write!(f, " {USED_WSL}")?;
+        if self.new {
+            write!(f, " {NEW}")?;
         }
         if self.spaces_started_off {
             write!(f, " {SPACES_OFF}")?;
@@ -44,5 +45,5 @@ impl std::fmt::Display for WindowsAppProfile {
     }
 }
 
-const USED_WSL: &str = "used-wsl-before";
+const NEW: &str = "new";
 const SPACES_OFF: &str = "spaces-started-off";
