@@ -8,6 +8,9 @@
 ### 💬 Chat
 
 - **New chats open even when an agent's command hangs.** Ghostex asks Claude, Codex, Pi and OpenCode what they can do before it starts them, and a command that never answered held up every new chat. It now waits three seconds at most, remembers the answer, and ends a command that hangs.
+### 🌊 Ghostex Flow
+
+- **What you type right after New session goes to the new chat.** Its pane is there from the click or the key on and keeps your letters until the chat has started, also when an agent is slow or another chat's worktree fails meanwhile. Before, the first letters landed in the chat you came from.
 
 ## 15.0.0 - 2026-12-28
 
