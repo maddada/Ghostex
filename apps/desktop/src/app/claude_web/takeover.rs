@@ -457,6 +457,14 @@ impl GhostexGpuiApp {
         {
             return false;
         }
+        if page == TakeoverPage::Achievements
+            && self.takeover_page_on() != Some(TakeoverPage::Achievements)
+        {
+            crate::app::helpers::record_gpui_surface_opened_telemetry(
+                crate::app::helpers::GpuiTelemetrySurface::Achievements,
+                cx.background_executor(),
+            );
+        }
         if self.islands_on() {
             return self.islands_show_takeover(page, cx);
         }

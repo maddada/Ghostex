@@ -1,7 +1,5 @@
 # Ghostex Help must stay true to the product
 
-Referenced from `AGENTS.md` ("Ghostex Help must stay true to the product"). Full text, moved here verbatim on 2026-09-18.
-
 `server/src/ghostex_cli/guide/` (`ghostex guide`) and `server/src/ghostex_cli/help_guide.md` (`ghostex help guide`, how a Ghostex Help session answers) are what an agent reads when a user asks "how do I…" or "change X for me" inside Ghostex (`ghostex guide`, `ghostex settings`, the titlebar Help button). A wrong or missing answer there is a customer-facing bug, so the guide is part of the feature, not documentation you fill in later.
 
 **The test for whether your change belongs in the guide:** would a customer plausibly ask about it, or ask an agent to set it up? If yes, the guide must be able to answer. If it is an internal mechanism, a refactor, a fix that restores documented behaviour, or a detail nobody would ask about, leave the guide alone.
@@ -12,7 +10,7 @@ Update in the same commit when you:
 - Add or change something a user does on purpose: a way to start or control agents, sessions, chats, worktrees, the board, automations, remote or mobile access, notifications, or the browser and editor.
 - Add or change a `ghostex` CLI verb that users or agents run by hand.
 - Change how one of the seven Help sample questions is answered (they are listed at the end of `server/src/ghostex_cli/guide/features.md`).
-- Add, rename, or retire a setting, an option value, a default, or a hotkey. This part is generated: run `cargo xtask help-generate` and commit the output (`cargo xtask typecheck` fails when it is stale).
+- Add, rename, or retire a setting, an option value, a default, or a hotkey. This part is generated: run `cargo xtask help-generate` (and `cargo xtask generate-mobile-settings-search-words` for the phone's copy of the search words) and commit the output (`cargo xtask typecheck` fails when it is stale).
 
 Where it goes:
 
@@ -24,8 +22,11 @@ Where it goes:
 
 Do not add: implementation details, file paths, internal state, debugging and diagnostics rows, or anything a customer would never ask about. When in doubt, write the one sentence a support person would say and stop.
 
-The gxserver binary embeds the reference files with `include_str!`, so `ghostex guide` always prints the docs matching the installed CLI (the `ghostex-help` skill that also carried them was retired on 2026-11-20).
+The gxserver binary embeds the reference files with `include_str!`, so `ghostex guide` always prints the docs matching the installed CLI.
 
 ## Website docs (ghostex.dev/docs) stay current too
 
-The public docs live in the website repo, the sibling checkout `maddada-com` (`/Users/madda/dev/_active/maddada-com` on the Mac, `/home/madda/dev/maddada-com` on the Linux PC; GitHub `maddada/maddada-com`), one MDX page per feature under `ghostex-docs/docs/<section>/` (basics, workflows, views, anywhere, skills, customize). When a user-visible feature lands or changes (a new view, setting, menu path, CLI verb users run, or a feature leaving or entering beta), update its docs page in the same piece of work; add a page only for a genuinely new feature area. Keep pages short, plain and organized: what it is, how to use it, the commands, and nothing internal; edit or trim the existing page rather than appending. Check claims against `guide/features.md`. Commit and push in that repo, then deploy with `vp run deploy` (it builds the docs into `public/docs`); confirm the page loads at `https://ghostex.dev/docs/<section>/<page>`.
+The public docs are one MDX page per feature under `ghostex-docs/docs/<section>/` in the website's repository, `maddada/maddada-com`. When something a user sees lands, changes, or enters or leaves beta, update its page in the same piece of work; add a page only for a new feature area.
+
+- **It waits for the release:** open a draft pull request there and say its number in your report. The release that has the feature merges it and puts it live (the ghostex-release skill, "Website docs").
+- Keep pages short and plain: what it is, how to use it, the commands, nothing internal. Edit the page instead of adding to its end, and check claims against `guide/features.md`.

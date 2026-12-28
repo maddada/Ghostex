@@ -11,9 +11,20 @@
 //!
 //! CDXC:AppModal 2026-12-24 DECISION:
 //! User, of a toast above the Inbox: "I see it flicker between this position and this position at the bottom center of the app. We need it to stay above the inbox and not flicker between two positions." A mark belongs to the view that drew it and lasts until that view draws again: Ghostex Flow's strip is a cached view, so in a frame that reuses it no chat marks itself, and marks cleared by every frame of the window sent the toast to the bottom centre for that frame. A stack also stays above the chat it first sat above while that chat is drawn, when the focus goes elsewhere too; only a toast that came from another chat moves it.
+//!
+//! CDXC:AppModal 2026-12-28 WHY:
+//! S696 (Q3224): when Windowless web views is off, any toast that overlaps a windowed web page
+//! (Live page in Catch up/Inbox, Browser tab, Files preview) triggers `page_cover()` and swaps the
+//! entire page for a frozen still picture for up to 10 seconds, hiding reloads and blocking clicks.
+//! Because `ToastPlacement` prepaints at deferred priority 24 (after all views and Catch up at
+//! priority 2 have recorded `window.occlude_native_region`), we dodge `window.native_occlusions()`
+//! into clear space before calling `prepaint_at`, keeping the page live and clickable. When no
+//! clear spot fits in the window (a full-bleed page), clicking or scrolling on the covered page
+//! outside the toast immediately dismisses the overlapping toast so the page uncovers at once.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use gpui::{AvailableSpace, EntityId, WindowId};
 
@@ -27,6 +38,13 @@ const ANCHOR_GAP: f32 = 12.0;
 const EDGE_MARGIN: f32 = 8.0;
 /// The narrowest a notice beside the sidebar gets: its dot, a few letters and a whole Undo.
 const BESIDE_MIN_WIDTH: f32 = 160.0;
+/// The narrowest a main toast gets when dodging into a side column beside a windowed web page.
+const MAIN_MIN_WIDTH: f32 = 240.0;
+/// Preferred breathing room when nudging a toast clear of a windowed web page.
+const OCCLUSION_GAP: f32 = 4.0;
+/// Minimum clearance from a windowed web page so floating-point rounding never leaves a 1px
+/// intersection that triggers `page_cover::covered`.
+const OCCLUSION_CLEARANCE: f32 = 1.0;
 
 thread_local! {
     /// Each sidebar row's frame as the sidebar last laid it out, by window and `sidebarSessionId`.
@@ -161,6 +179,263 @@ pub(crate) struct ToastPlacement {
     pub(crate) chats: Vec<gpui::Entity<NativeChatView>>,
 }
 
+struct PaintedToastStack {
+    element: AnyElement,
+    mask: Option<Bounds<Pixels>>,
+    bounds: Bounds<Pixels>,
+}
+
+/// A toast stack that could not fit clear of a windowed web page: clicking or scrolling on the
+/// covered page outside the toast dismisses these toasts so the page uncovers immediately.
+struct ToastCoveringPage {
+    app: gpui::WeakEntity<GhostexGpuiApp>,
+    toast_ids: Vec<String>,
+    overlapped_regions: Vec<Bounds<Pixels>>,
+}
+
+struct PrepaintedToasts {
+    stacks: Vec<PaintedToastStack>,
+    covering: Vec<ToastCoveringPage>,
+}
+
+fn inset_viewport(area: Bounds<Pixels>, margin: Pixels) -> Bounds<Pixels> {
+    let left = area.left() + margin;
+    let top = area.top() + margin;
+    let right = (area.right() - margin).max(left);
+    let bottom = (area.bottom() - margin).max(top);
+    Bounds::from_corners(gpui::point(left, top), gpui::point(right, bottom))
+}
+
+fn strictly_intersects(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
+    let overlap = a.intersect(&b);
+    overlap.size.width > Pixels::ZERO && overlap.size.height > Pixels::ZERO
+}
+
+fn overlaps_any(bounds: Bounds<Pixels>, regions: &[Bounds<Pixels>]) -> bool {
+    regions
+        .iter()
+        .any(|region| strictly_intersects(bounds, *region))
+}
+
+fn fits_inside(bounds: Bounds<Pixels>, viewport: Bounds<Pixels>) -> bool {
+    bounds.left() >= viewport.left()
+        && bounds.top() >= viewport.top()
+        && bounds.right() <= viewport.right()
+        && bounds.bottom() <= viewport.bottom()
+}
+
+fn dist_sq(a: gpui::Point<Pixels>, b: gpui::Point<Pixels>) -> f32 {
+    let dx = (a.x - b.x).as_f32();
+    let dy = (a.y - b.y).as_f32();
+    dx * dx + dy * dy
+}
+
+fn clamp_origin(
+    origin: gpui::Point<Pixels>,
+    size: gpui::Size<Pixels>,
+    viewport: Bounds<Pixels>,
+) -> gpui::Point<Pixels> {
+    let max_x = (viewport.right() - size.width).max(viewport.left());
+    let max_y = (viewport.bottom() - size.height).max(viewport.top());
+    gpui::point(
+        origin.x.clamp(viewport.left(), max_x),
+        origin.y.clamp(viewport.top(), max_y),
+    )
+}
+
+/// Every occluded region plus, when several are on screen (e.g. a page and docked DevTools), their
+/// combined perimeter so edge shifts clear the whole group in one step.
+fn edge_regions(occlusions: &[Bounds<Pixels>]) -> Vec<Bounds<Pixels>> {
+    let mut regions = occlusions.to_vec();
+    if let Some((first, rest)) = occlusions.split_first()
+        && !rest.is_empty()
+    {
+        let union = rest.iter().fold(*first, |acc, r| acc.union(r));
+        regions.push(union);
+    }
+    regions
+}
+
+/// Moves `preferred` (size `size`) clear of `occlusions` without jumping to the top of the window
+/// (below, left, or right first), returning `None` when none of those fit at this size.
+fn dodge_main_non_top(
+    preferred: gpui::Point<Pixels>,
+    size: gpui::Size<Pixels>,
+    viewport: Bounds<Pixels>,
+    occlusions: &[Bounds<Pixels>],
+) -> Option<gpui::Point<Pixels>> {
+    let clamped = clamp_origin(preferred, size, viewport);
+    let edges = edge_regions(occlusions);
+    for gap in [px(OCCLUSION_GAP), px(OCCLUSION_CLEARANCE)] {
+        let mut best: Option<(f32, gpui::Point<Pixels>)> = None;
+        for region in &edges {
+            let candidates = [
+                gpui::point(clamped.x, region.bottom() + gap),
+                gpui::point(region.left() - gap - size.width, clamped.y),
+                gpui::point(region.right() + gap, clamped.y),
+            ];
+            for candidate in candidates {
+                let bounds = Bounds::new(candidate, size);
+                if fits_inside(bounds, viewport) && !overlaps_any(bounds, occlusions) {
+                    let score = dist_sq(candidate, preferred);
+                    if best.is_none_or(|(best_score, _)| score < best_score) {
+                        best = Some((score, candidate));
+                    }
+                }
+            }
+        }
+        if let Some((_, origin)) = best {
+            return Some(origin);
+        }
+    }
+    None
+}
+
+/// Moves `preferred` above `occlusions` when bottom, left, and right are all blocked (e.g. a
+/// collapsed sidebar beside a full-width Browser tab).
+fn dodge_main_above(
+    preferred: gpui::Point<Pixels>,
+    size: gpui::Size<Pixels>,
+    viewport: Bounds<Pixels>,
+    occlusions: &[Bounds<Pixels>],
+) -> Option<gpui::Point<Pixels>> {
+    let clamped = clamp_origin(preferred, size, viewport);
+    let edges = edge_regions(occlusions);
+    for gap in [px(OCCLUSION_GAP), px(OCCLUSION_CLEARANCE)] {
+        let mut best: Option<(f32, gpui::Point<Pixels>)> = None;
+        for region in &edges {
+            let candidate = gpui::point(clamped.x, region.top() - gap - size.height);
+            let bounds = Bounds::new(candidate, size);
+            if fits_inside(bounds, viewport) && !overlaps_any(bounds, occlusions) {
+                let score = dist_sq(candidate, preferred);
+                if best.is_none_or(|(best_score, _)| score < best_score) {
+                    best = Some((score, candidate));
+                }
+            }
+        }
+        if let Some((_, origin)) = best {
+            return Some(origin);
+        }
+    }
+    None
+}
+
+/// Side strip beside `occlusions` that can hold a narrowed toast stack (`width >= min_stack_width`)
+/// on the left or right of the window. Returns `(is_left, clear_width, anchor_edge, gap)`.
+fn narrow_side_strip(
+    preferred: gpui::Point<Pixels>,
+    preferred_height: Pixels,
+    min_stack_width: Pixels,
+    viewport: Bounds<Pixels>,
+    occlusions: &[Bounds<Pixels>],
+) -> Option<(bool, Pixels, Pixels, Pixels)> {
+    let band = Bounds::from_corners(
+        gpui::point(
+            viewport.left(),
+            (preferred.y).clamp(viewport.top(), viewport.bottom()),
+        ),
+        gpui::point(
+            viewport.right(),
+            (preferred.y + preferred_height).clamp(viewport.top(), viewport.bottom()),
+        ),
+    );
+    let mut min_left: Option<Pixels> = None;
+    let mut max_right: Option<Pixels> = None;
+    for region in occlusions {
+        if strictly_intersects(*region, band) {
+            min_left = Some(min_left.map_or(region.left(), |cur| cur.min(region.left())));
+            max_right = Some(max_right.map_or(region.right(), |cur| cur.max(region.right())));
+        }
+    }
+    for gap in [px(OCCLUSION_GAP), px(OCCLUSION_CLEARANCE)] {
+        let left_opt = min_left
+            .map(|left| (left - gap - viewport.left(), left))
+            .filter(|(room, _)| *room >= min_stack_width);
+        let right_opt = max_right
+            .map(|right| (viewport.right() - (right + gap), right))
+            .filter(|(room, _)| *room >= min_stack_width);
+        match (left_opt, right_opt) {
+            (Some((l_room, l_edge)), Some((r_room, r_edge))) => {
+                // Prefer the closer side, breaking ties by wider room.
+                let l_dist = (preferred.x - (l_edge - gap - l_room)).abs();
+                let r_dist = ((r_edge + gap) - preferred.x).abs();
+                if l_dist <= r_dist {
+                    return Some((true, l_room, l_edge, gap));
+                }
+                return Some((false, r_room, r_edge, gap));
+            }
+            (Some((room, edge)), None) => return Some((true, room, edge, gap)),
+            (None, Some((room, edge))) => return Some((false, room, edge, gap)),
+            (None, None) => {}
+        }
+    }
+    None
+}
+
+/// Shifts a `beside` toast vertically clear of `occlusions` and `avoid_main` while keeping its
+/// horizontal anchor outside the sidebar (`x = preferred.x`).
+fn dodge_beside_vertical(
+    preferred: gpui::Point<Pixels>,
+    size: gpui::Size<Pixels>,
+    viewport: Bounds<Pixels>,
+    occlusions: &[Bounds<Pixels>],
+    avoid_main: Option<Bounds<Pixels>>,
+) -> Option<gpui::Point<Pixels>> {
+    let edges = edge_regions(occlusions);
+    for gap in [px(OCCLUSION_GAP), px(OCCLUSION_CLEARANCE)] {
+        let mut best: Option<(f32, gpui::Point<Pixels>)> = None;
+        for region in &edges {
+            let candidates = [
+                gpui::point(preferred.x, region.bottom() + gap),
+                gpui::point(preferred.x, region.top() - gap - size.height),
+            ];
+            for candidate in candidates {
+                let bounds = Bounds::new(candidate, size);
+                let hits_main = avoid_main.is_some_and(|main| strictly_intersects(bounds, main));
+                if fits_inside(bounds, viewport) && !overlaps_any(bounds, occlusions) && !hits_main
+                {
+                    let score = dist_sq(candidate, preferred);
+                    if best.is_none_or(|(best_score, _)| score < best_score) {
+                        best = Some((score, candidate));
+                    }
+                }
+            }
+        }
+        if let Some((_, origin)) = best {
+            return Some(origin);
+        }
+    }
+    None
+}
+
+fn dismiss_toasts_at_page_point(
+    position: gpui::Point<Pixels>,
+    covering: &[ToastCoveringPage],
+    stack_bounds: &[Bounds<Pixels>],
+    cx: &mut App,
+) {
+    if stack_bounds.iter().any(|bounds| bounds.contains(&position)) {
+        return;
+    }
+    for entry in covering {
+        if entry
+            .overlapped_regions
+            .iter()
+            .any(|region| region.contains(&position))
+        {
+            let app = entry.app.clone();
+            let toast_ids = entry.toast_ids.clone();
+            cx.defer(move |cx| {
+                let _ = app.update(cx, |app, cx| {
+                    for id in &toast_ids {
+                        app.remove_gpui_app_toast(id, cx);
+                    }
+                });
+            });
+        }
+    }
+}
+
 impl ToastPlacement {
     pub(crate) fn into_overlay(self) -> Option<AnyElement> {
         if self.main.is_none() && self.beside.is_none() {
@@ -170,11 +445,44 @@ impl ToastPlacement {
             gpui::deferred(
                 canvas(
                     move |area, window, cx| self.prepaint(area, window, cx),
-                    |_, stacks, window, cx| {
-                        for (mut stack, mask) in stacks {
+                    |_, prepainted, window, cx| {
+                        let mut all_stack_bounds = Vec::with_capacity(prepainted.stacks.len());
+                        for stack in prepainted.stacks {
+                            all_stack_bounds.push(stack.bounds);
                             // Without a mask of its own a stack keeps the window's.
-                            let mask = mask.map(|bounds| gpui::ContentMask { bounds });
-                            window.with_content_mask(mask, |window| stack.paint(window, cx));
+                            let mask = stack.mask.map(|bounds| gpui::ContentMask { bounds });
+                            let mut element = stack.element;
+                            window.with_content_mask(mask, |window| element.paint(window, cx));
+                        }
+                        if !prepainted.covering.is_empty() {
+                            let covering = Rc::new(prepainted.covering);
+                            let stack_bounds = Rc::new(all_stack_bounds);
+                            let covering_click = covering.clone();
+                            let bounds_click = stack_bounds.clone();
+                            window.on_mouse_event(
+                                move |event: &gpui::MouseDownEvent, phase, _, cx| {
+                                    if phase.bubble() {
+                                        dismiss_toasts_at_page_point(
+                                            event.position,
+                                            &covering_click,
+                                            &bounds_click,
+                                            cx,
+                                        );
+                                    }
+                                },
+                            );
+                            window.on_mouse_event(
+                                move |event: &gpui::ScrollEvent, phase, _, cx| {
+                                    if phase.bubble() {
+                                        dismiss_toasts_at_page_point(
+                                            event.position,
+                                            &covering,
+                                            &stack_bounds,
+                                            cx,
+                                        );
+                                    }
+                                },
+                            );
                         }
                     },
                 )
@@ -190,13 +498,9 @@ impl ToastPlacement {
         )
     }
 
-    /// The stacks to paint, each with the part of the window it may paint in when not all of it.
-    fn prepaint(
-        self,
-        area: Bounds<Pixels>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Vec<(AnyElement, Option<Bounds<Pixels>>)> {
+    /// The stacks to paint, each with the part of the window it may paint in when not all of it,
+    /// plus any stack that still overlaps a windowed web page (dismissed on click/scroll there).
+    fn prepaint(self, area: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> PrepaintedToasts {
         let outset = px(GPUI_APP_TOAST_CLOSE_OUTSET);
         // The × hangs over the card's left corner on macOS, so a stack's cards start one outset in.
         let card_shift = if super::super::round_close_button::close_buttons_on_left() {
@@ -205,6 +509,8 @@ impl ToastPlacement {
             px(0.0)
         };
         let margin = px(EDGE_MARGIN);
+        let viewport = inset_viewport(area, margin);
+        let occlusions = window.native_occlusions().to_vec();
         let controls = self.main.as_ref().and_then(|main| {
             let stack = main.read(cx);
             let above = stack.above.get();
@@ -239,7 +545,7 @@ impl ToastPlacement {
         // As wide as the chat box allows, up to the usual width, never narrower than 240px.
         let card_width = card_width
             .min(px(GPUI_APP_TOAST_WIDTH))
-            .max(px(240.0))
+            .max(px(MAIN_MIN_WIDTH))
             .min(area.size.width - margin * 2.0 - outset);
         let centred_x = |stack_width: Pixels| {
             (centre_x - (stack_width - outset) / 2.0 - card_shift)
@@ -247,13 +553,65 @@ impl ToastPlacement {
                 .min(area.right() - margin - stack_width)
         };
         let mut stacks = Vec::new();
+        let mut covering = Vec::new();
         let mut main_bounds = None;
         if let Some(main) = self.main {
-            let (mut stack, size) = Self::laid_out(main, card_width, window, cx);
-            let origin = gpui::point(centred_x(size.width), bottom - size.height);
+            let (mut stack, mut size) = Self::laid_out(main.clone(), card_width, window, cx);
+            let preferred = gpui::point(centred_x(size.width), bottom - size.height);
+            let mut origin = preferred;
+            if !occlusions.is_empty() && overlaps_any(Bounds { origin, size }, &occlusions) {
+                if let Some(dodged) = dodge_main_non_top(preferred, size, viewport, &occlusions) {
+                    origin = dodged;
+                } else {
+                    let mut placed = false;
+                    let min_stack_width = px(MAIN_MIN_WIDTH) + outset;
+                    if let Some((is_left, room, edge_x, gap)) = narrow_side_strip(
+                        preferred,
+                        size.height,
+                        min_stack_width,
+                        viewport,
+                        &occlusions,
+                    ) {
+                        let narrow_card = (room - outset).min(card_width).max(px(MAIN_MIN_WIDTH));
+                        let (narrow_stack, narrow_size) =
+                            Self::laid_out(main.clone(), narrow_card, window, cx);
+                        let narrow_x = if is_left {
+                            edge_x - gap - narrow_size.width
+                        } else {
+                            edge_x + gap
+                        };
+                        let narrow_y = clamp_origin(
+                            gpui::point(narrow_x, bottom - narrow_size.height),
+                            narrow_size,
+                            viewport,
+                        )
+                        .y;
+                        let candidate = gpui::point(narrow_x, narrow_y);
+                        let bounds = Bounds::new(candidate, narrow_size);
+                        if fits_inside(bounds, viewport) && !overlaps_any(bounds, &occlusions) {
+                            stack = narrow_stack;
+                            size = narrow_size;
+                            origin = candidate;
+                            placed = true;
+                        }
+                    }
+                    if !placed
+                        && let Some(dodged) =
+                            dodge_main_above(preferred, size, viewport, &occlusions)
+                    {
+                        origin = dodged;
+                    }
+                }
+            }
             stack.prepaint_at(origin, window, cx);
-            main_bounds = Some(Bounds { origin, size });
-            stacks.push((stack, None));
+            let bounds = Bounds { origin, size };
+            Self::note_covering(&main, bounds, &occlusions, &mut covering, cx);
+            main_bounds = Some(bounds);
+            stacks.push(PaintedToastStack {
+                element: stack,
+                mask: None,
+                bounds,
+            });
         }
         if let Some(beside) = self.beside {
             let edge = area.left() + px(beside.edge);
@@ -262,7 +620,8 @@ impl ToastPlacement {
                 title_width(&beside.view, window, cx).clamp(usual, px(beside.widest).max(usual));
             let width = beside_width(area, edge, wanted);
             let middle = beside.row_middle(window);
-            let (mut stack, size) = Self::laid_out(beside.view, width, window, cx);
+            let view = beside.view;
+            let (mut stack, mut size) = Self::laid_out(view.clone(), width, window, cx);
             let mut origin = beside_origin(area, edge, middle, size, card_shift);
             // Never over the chat's own toasts.
             if let Some(main) = main_bounds
@@ -270,12 +629,97 @@ impl ToastPlacement {
             {
                 origin.y = (main.top() - size.height).max(area.top() + margin);
             }
-            stack.prepaint_at(origin, window, cx);
-            // The card's shadow ends where the sidebar does.
+            // The card's shadow ends where the sidebar does, unless a full-height web page forced
+            // the notice into the sidebar itself.
             let outside = Bounds::from_corners(gpui::point(edge, area.top()), area.bottom_right());
-            stacks.push((stack, Some(outside)));
+            let mut mask = Some(outside);
+            if !occlusions.is_empty() && overlaps_any(Bounds { origin, size }, &occlusions) {
+                if let Some(dodged) =
+                    dodge_beside_vertical(origin, size, viewport, &occlusions, main_bounds)
+                {
+                    origin = dodged;
+                } else {
+                    let min_stack_width = px(BESIDE_MIN_WIDTH) + outset;
+                    if let Some((is_left, room, edge_x, gap)) = narrow_side_strip(
+                        origin,
+                        size.height,
+                        min_stack_width,
+                        viewport,
+                        &occlusions,
+                    ) {
+                        let narrow_card = (room - outset).min(width).max(px(BESIDE_MIN_WIDTH));
+                        let (narrow_stack, narrow_size) =
+                            Self::laid_out(view.clone(), narrow_card, window, cx);
+                        let narrow_x = if is_left {
+                            edge_x - gap - narrow_size.width
+                        } else {
+                            edge_x + gap
+                        };
+                        let mut narrow_y =
+                            clamp_origin(gpui::point(narrow_x, origin.y), narrow_size, viewport).y;
+                        let mut candidate = gpui::point(narrow_x, narrow_y);
+                        if let Some(main) = main_bounds
+                            && strictly_intersects(Bounds::new(candidate, narrow_size), main)
+                        {
+                            narrow_y = (main.top() - narrow_size.height).max(viewport.top());
+                            candidate = gpui::point(narrow_x, narrow_y);
+                        }
+                        let bounds = Bounds::new(candidate, narrow_size);
+                        let hits_main =
+                            main_bounds.is_some_and(|main| strictly_intersects(bounds, main));
+                        if fits_inside(bounds, viewport)
+                            && !overlaps_any(bounds, &occlusions)
+                            && !hits_main
+                        {
+                            stack = narrow_stack;
+                            size = narrow_size;
+                            origin = candidate;
+                            if is_left {
+                                mask = None;
+                            }
+                        }
+                    }
+                }
+            }
+            stack.prepaint_at(origin, window, cx);
+            let bounds = Bounds { origin, size };
+            Self::note_covering(&view, bounds, &occlusions, &mut covering, cx);
+            stacks.push(PaintedToastStack {
+                element: stack,
+                mask,
+                bounds,
+            });
         }
-        stacks
+        PrepaintedToasts { stacks, covering }
+    }
+
+    /// Records a stack that still overlaps at least one windowed web page so clicking or scrolling
+    /// on the covered page dismisses it immediately instead of leaving the page frozen.
+    fn note_covering(
+        view: &gpui::Entity<GpuiAppToastWindow>,
+        bounds: Bounds<Pixels>,
+        occlusions: &[Bounds<Pixels>],
+        covering: &mut Vec<ToastCoveringPage>,
+        cx: &App,
+    ) {
+        let overlapped_regions: Vec<Bounds<Pixels>> = occlusions
+            .iter()
+            .copied()
+            .filter(|region| strictly_intersects(bounds, *region))
+            .collect();
+        if overlapped_regions.is_empty() {
+            return;
+        }
+        let state = view.read(cx);
+        let toast_ids: Vec<String> = state.toasts.iter().map(|toast| toast.id.clone()).collect();
+        if toast_ids.is_empty() {
+            return;
+        }
+        covering.push(ToastCoveringPage {
+            app: state.app.clone(),
+            toast_ids,
+            overlapped_regions,
+        });
     }
 
     /// `view`'s stack with cards `card_width` wide, laid out at its natural height.
@@ -421,5 +865,110 @@ mod beside_tests {
         assert_eq!(y(Some(-300.0)), EDGE_MARGIN);
         assert_eq!(y(Some(2000.0)), 900.0 - EDGE_MARGIN - 60.0);
         assert_eq!(y(None), 900.0 - GPUI_APP_TOAST_BOTTOM_MARGIN - 60.0);
+    }
+
+    fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+        Bounds::new(gpui::point(px(x), px(y)), gpui::size(px(w), px(h)))
+    }
+
+    #[test]
+    fn main_toast_dodges_below_a_live_page_in_catch_up() {
+        let viewport = inset_viewport(rect(0.0, 0.0, 1650.0, 962.0), px(EDGE_MARGIN));
+        // Live page inside Catch up, with bottom bar + margin below y=800.
+        let live_page = rect(520.0, 80.0, 890.0, 720.0);
+        let size = gpui::size(px(365.0), px(65.0));
+        let preferred = gpui::point(px(700.0), px(740.0));
+        let dodged = dodge_main_non_top(preferred, size, viewport, &[live_page])
+            .expect("fits cleanly below the Live page");
+        assert_eq!(dodged.x, preferred.x);
+        assert_eq!(dodged.y, live_page.bottom() + px(OCCLUSION_GAP));
+        assert!(!overlaps_any(Bounds::new(dodged, size), &[live_page]));
+    }
+
+    #[test]
+    fn main_toast_dodges_left_when_no_room_below_page() {
+        let viewport = inset_viewport(rect(0.0, 0.0, 1650.0, 860.0), px(EDGE_MARGIN));
+        // Live page reaches near the bottom; left list + sidebar sit to its left.
+        let live_page = rect(520.0, 80.0, 890.0, 750.0);
+        let size = gpui::size(px(365.0), px(65.0));
+        let preferred = gpui::point(px(700.0), px(760.0));
+        let dodged = dodge_main_non_top(preferred, size, viewport, &[live_page])
+            .expect("fits cleanly to the left of the Live page");
+        assert_eq!(dodged.x, live_page.left() - px(OCCLUSION_GAP) - size.width);
+        assert!(!overlaps_any(Bounds::new(dodged, size), &[live_page]));
+    }
+
+    #[test]
+    fn main_toast_finds_narrowed_sidebar_strip_beside_browser() {
+        let viewport = inset_viewport(rect(0.0, 0.0, 1650.0, 962.0), px(EDGE_MARGIN));
+        let browser = rect(300.0, 110.0, 1342.0, 844.0);
+        let size = gpui::size(px(365.0), px(65.0));
+        let preferred = gpui::point(px(642.0), px(850.0));
+        assert!(dodge_main_non_top(preferred, size, viewport, &[browser]).is_none());
+        let min_stack = px(MAIN_MIN_WIDTH + GPUI_APP_TOAST_CLOSE_OUTSET);
+        let (is_left, room, edge_x, gap) =
+            narrow_side_strip(preferred, size.height, min_stack, viewport, &[browser])
+                .expect("300px sidebar leaves room for a narrowed toast");
+        assert!(is_left);
+        assert_eq!(edge_x, browser.left());
+        assert_eq!(gap, px(OCCLUSION_GAP));
+        assert!(room >= min_stack);
+    }
+
+    #[test]
+    fn main_toast_moves_above_full_width_browser_when_sidebar_is_collapsed() {
+        let viewport = inset_viewport(rect(0.0, 0.0, 1650.0, 962.0), px(EDGE_MARGIN));
+        let browser = rect(56.0, 110.0, 1586.0, 844.0);
+        let size = gpui::size(px(365.0), px(65.0));
+        let preferred = gpui::point(px(642.0), px(850.0));
+        assert!(dodge_main_non_top(preferred, size, viewport, &[browser]).is_none());
+        let min_stack = px(MAIN_MIN_WIDTH + GPUI_APP_TOAST_CLOSE_OUTSET);
+        assert!(
+            narrow_side_strip(preferred, size.height, min_stack, viewport, &[browser]).is_none()
+        );
+        let above = dodge_main_above(preferred, size, viewport, &[browser])
+            .expect("fits above the Browser tab");
+        assert_eq!(above.y, browser.top() - px(OCCLUSION_GAP) - size.height);
+        assert!(!overlaps_any(Bounds::new(above, size), &[browser]));
+    }
+
+    #[test]
+    fn main_toast_clears_browser_and_docked_devtools_together() {
+        let viewport = inset_viewport(rect(0.0, 0.0, 1650.0, 962.0), px(EDGE_MARGIN));
+        let browser = rect(400.0, 110.0, 700.0, 844.0);
+        let devtools = rect(1100.0, 110.0, 542.0, 844.0);
+        let occlusions = [browser, devtools];
+        let size = gpui::size(px(365.0), px(65.0));
+        let preferred = gpui::point(px(642.0), px(850.0));
+        let dodged = dodge_main_non_top(preferred, size, viewport, &occlusions)
+            .expect("fits to the left of both Browser and DevTools");
+        assert!(!overlaps_any(Bounds::new(dodged, size), &occlusions));
+    }
+
+    #[test]
+    fn beside_toast_shifts_vertically_above_browser_while_staying_outside_sidebar() {
+        let viewport = inset_viewport(rect(0.0, 0.0, 1650.0, 962.0), px(EDGE_MARGIN));
+        let browser = rect(300.0, 110.0, 1342.0, 844.0);
+        let size = gpui::size(px(365.0), px(65.0));
+        let preferred = gpui::point(px(312.0), px(367.0));
+        let dodged = dodge_beside_vertical(preferred, size, viewport, &[browser], None)
+            .expect("fits above the Browser while keeping x outside the sidebar");
+        assert_eq!(dodged.x, preferred.x);
+        assert_eq!(dodged.y, browser.top() - px(OCCLUSION_GAP) - size.height);
+        assert!(!overlaps_any(Bounds::new(dodged, size), &[browser]));
+    }
+
+    #[test]
+    fn full_bleed_page_returns_none_for_dodge_so_click_dismiss_takes_over() {
+        let viewport = inset_viewport(rect(0.0, 0.0, 1000.0, 700.0), px(EDGE_MARGIN));
+        let full_bleed = rect(48.0, 40.0, 944.0, 652.0);
+        let size = gpui::size(px(365.0), px(65.0));
+        let preferred = gpui::point(px(320.0), px(580.0));
+        assert!(dodge_main_non_top(preferred, size, viewport, &[full_bleed]).is_none());
+        assert!(dodge_main_above(preferred, size, viewport, &[full_bleed]).is_none());
+        let min_stack = px(MAIN_MIN_WIDTH + GPUI_APP_TOAST_CLOSE_OUTSET);
+        assert!(
+            narrow_side_strip(preferred, size.height, min_stack, viewport, &[full_bleed]).is_none()
+        );
     }
 }

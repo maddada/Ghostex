@@ -1,4 +1,4 @@
-//! Settings > macOS Permissions with a scripted Mac: Allow and Allow all switch the rows on one
+//! Settings > System > Permissions with a scripted Mac: Allow and Allow all switch the rows on one
 //! after the other, as macOS would once the user did its part in System Settings.
 //!
 //! States: `mac-permissions` (three things missing), `mac-permissions-old` (macOS lists an older

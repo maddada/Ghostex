@@ -102,6 +102,8 @@ struct ReadyArt {
     /// ASCII and Dither surfaces (`window_art_frosted`) and, over every style, the pieces that
     /// float inside the window (`window_art_floating_frost`).
     frosted: Option<Arc<RenderImage>>,
+    /// Whether nothing shows through the artwork: a picture of the user's own may be transparent.
+    solid: bool,
 }
 
 /// The finished artworks kept (least recently drawn first), the one on screen, the ones being made
@@ -281,7 +283,7 @@ fn encode_art_preview(image: &RenderImage, base: u32) -> Option<(Vec<u8>, (u32, 
 /// first (a Picture blurred by [`HALF_SIZE_BLUR`] or more at half size) and drawn in its style
 /// (`stylise_artwork`), with its frosted copy. An artwork is WebP; Your image is any picture format
 /// gxserver accepted (server/src/theme/art.rs), scaled down when huge (`decode_artwork_rgba`).
-type DecodedArtwork = (Arc<RenderImage>, Option<Arc<RenderImage>>);
+type DecodedArtwork = (Arc<RenderImage>, Option<Arc<RenderImage>>, bool);
 
 fn decode_artwork(
     source: &image::RgbaImage,
@@ -323,12 +325,13 @@ fn decode_artwork(
         }
         frost_artwork(&flat)
     });
+    let solid = rgba.pixels().all(|pixel| pixel.0[3] == 255);
     // GPUI RenderImage expects BGRA.
     for pixel in rgba.pixels_mut() {
         pixel.0.swap(0, 2);
     }
     let image = Arc::new(RenderImage::new(vec![image::Frame::new(rgba)]));
-    Some((image, frosted))
+    Some((image, frosted, solid))
 }
 
 /// The frosted copy's blur (in pixels of the half-size copy, so about 15 points on screen for a
@@ -548,7 +551,7 @@ fn on_screen(decoded: &Decoded, key: ArtKey) -> Option<&ReadyArt> {
 /// The artwork to draw for `choice`: its finished artwork when kept; else the artwork already on
 /// screen while this one is made (that starts here, one at a time, and every window redraws when it
 /// is ready), or `None` while the window is solid or when it could not be had.
-fn artwork_image(choice: ArtChoice, cx: &mut App) -> Option<Arc<RenderImage>> {
+fn artwork_image(choice: ArtChoice, cx: &mut App) -> Option<(Arc<RenderImage>, bool)> {
     let key = choice.key();
     let mut decoded = DECODED.lock().ok()?;
     if let Some(at) = decoded.ready.iter().position(|ready| ready.key == key) {
@@ -557,7 +560,10 @@ fn artwork_image(choice: ArtChoice, cx: &mut App) -> Option<Arc<RenderImage>> {
             decoded.ready.push(ready);
         }
         decoded.shown = Some(key);
-        return decoded.ready.last().map(|ready| ready.image.clone());
+        return decoded
+            .ready
+            .last()
+            .map(|ready| (ready.image.clone(), ready.solid));
     }
     if decoded.failed == Some(key) {
         return None;
@@ -571,7 +577,7 @@ fn artwork_image(choice: ArtChoice, cx: &mut App) -> Option<Arc<RenderImage>> {
         decoded.pending.push(key);
         decoded.failed = None;
     }
-    let showing = on_screen(&decoded, key).map(|ready| ready.image.clone());
+    let showing = on_screen(&decoded, key).map(|ready| (ready.image.clone(), ready.solid));
     drop(decoded);
     if start {
         make_artwork(choice, cx);
@@ -711,12 +717,13 @@ fn keep_artwork(key: ArtKey, result: Option<DecodedArtwork>, cx: &mut App) {
                 decoded.failed = Some(key);
                 (Vec::new(), false, None)
             }
-            Some((image, frosted)) => {
+            Some((image, frosted, solid)) => {
                 let preview_image = (current == Some(key)).then(|| image.clone());
                 let entry = ReadyArt {
                     key,
                     image,
                     frosted,
+                    solid,
                 };
                 let fade = decoded.shown.is_none() && current == Some(key);
                 decoded.ready.retain(|ready| ready.key != key);
@@ -917,7 +924,34 @@ pub(crate) fn window_art_backdrop(cx: &mut App) -> Option<AnyElement> {
     };
     let fade = ART_FADE.load(Ordering::Relaxed);
     let dim = f32::from(choice.dim) / 100.0;
-    let picture = image.map(|image| {
+    // CDXC:Theming 2026-12-27 WHY: a solid artwork under a wash of `dim` is the same picture as the
+    // artwork at the rest of its strength over the wash's colour, which leaves out the theme's colour
+    // under it. Each of these layers is as large as the window, and a graphics card at rest needs
+    // two milliseconds for one: with four of them the first 200 ms of any scroll stuttered.
+    if let Some((image, true)) = &image
+        && fade == 0
+    {
+        return Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .overflow_hidden()
+                .bg(wash.opacity(1.0))
+                .child(
+                    img(image.clone())
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .object_fit(ObjectFit::Cover)
+                        .opacity(1.0 - dim),
+                )
+                .into_any_element(),
+        );
+    }
+    let picture = image.map(|(image, _)| {
         let picture = div()
             .absolute()
             .top_0()

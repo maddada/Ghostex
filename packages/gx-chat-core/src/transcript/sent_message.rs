@@ -1542,7 +1542,7 @@ impl<'a> NameCheck<'a> {
 }
 
 /// [`messages_mut`] read-only.
-fn messages_of(item: &TranscriptItem) -> Vec<&ProjectedMessage> {
+pub(crate) fn messages_of(item: &TranscriptItem) -> Vec<&ProjectedMessage> {
     match item {
         TranscriptItem::Message { message } => vec![message],
         TranscriptItem::Summary {

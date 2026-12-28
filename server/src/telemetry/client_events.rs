@@ -21,9 +21,10 @@ use super::{
     capture::{self, ClientPlatform},
     extensions::{self, ExtensionRef},
     taxonomy::{
-        self, EVENT_APP_LAUNCHED, EVENT_CLIENT_CONNECTED, EVENT_EXTENSION_DISABLED,
-        EVENT_EXTENSION_ENABLED, EVENT_FEATURE_USED, EVENT_ONBOARDING_STEP,
-        EVENT_RELIABILITY_ERROR, EVENT_SESSION_MODE_SWITCHED, EVENT_SURFACE_OPENED,
+        self, EVENT_ACHIEVEMENT_ACTION, EVENT_APP_LAUNCHED, EVENT_CLIENT_CONNECTED,
+        EVENT_EXTENSION_DISABLED, EVENT_EXTENSION_ENABLED, EVENT_FEATURE_USED,
+        EVENT_ONBOARDING_STEP, EVENT_RELIABILITY_ERROR, EVENT_SESSION_MODE_SWITCHED,
+        EVENT_SURFACE_OPENED,
     },
 };
 
@@ -122,6 +123,35 @@ pub fn record_client_event(body: &Value) {
                     capture::feature_used(feature, action, client);
                 }
             }
+        }
+        EVENT_ACHIEVEMENT_ACTION => {
+            let Some(action) = enum_property(
+                properties,
+                "action",
+                crate::achievements::ACHIEVEMENT_ACTIONS,
+            ) else {
+                super::debug_log("recordClientEvent achievement.action has no known action".into());
+                return;
+            };
+            let badge_scoped =
+                crate::achievements::BADGE_SCOPED_ACHIEVEMENT_ACTIONS.contains(&action);
+            let achievement = if badge_scoped {
+                enum_property(
+                    properties,
+                    "achievement",
+                    crate::achievements::ACHIEVEMENT_IDS,
+                )
+            } else {
+                None
+            };
+            if badge_scoped && achievement.is_none() {
+                super::debug_log(
+                    "recordClientEvent achievement.action missing known achievement id".into(),
+                );
+                return;
+            }
+            let client = enum_property(properties, "client", taxonomy::FEATURE_CLIENTS);
+            capture::achievement_action(action, achievement, client);
         }
         EVENT_EXTENSION_ENABLED | EVENT_EXTENSION_DISABLED => {
             record_built_in_extension_toggled(properties, event == EVENT_EXTENSION_ENABLED);

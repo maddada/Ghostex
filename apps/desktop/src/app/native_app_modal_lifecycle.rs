@@ -165,6 +165,18 @@ impl GhostexGpuiApp {
                 &frame::PAGE_WINDOW
             };
             let opening = memory.opening_frame(main, window_size, &screens);
+            #[cfg(not(ghostex_web))]
+            let opening = (kind == GpuiAppModalKind::VisualPage)
+                .then(|| {
+                    crate::app::window::visual_page_modal::window_fit::opening_frame(
+                        self.parent_ns_view as usize,
+                        main,
+                        opening,
+                        cx,
+                    )
+                })
+                .flatten()
+                .unwrap_or(opening);
             if frame::opens_off_main_display(opening, &screens) {
                 let (bounds, display) = crate::app::window::popup_frame::place_global(opening, cx);
                 off_main_display = Some(display);

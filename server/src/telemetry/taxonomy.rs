@@ -111,6 +111,7 @@ naming the built-in or official Store id, or `custom`
 travel with `client: mobile`.
 */
 pub const SURFACES: &[&str] = &[
+    "achievements",
     "agents",
     "agents_hub",
     "automate",
@@ -124,6 +125,7 @@ pub const SURFACES: &[&str] = &[
     "extensions_store",
     "find",
     "kanban",
+    "mobile_achievements",
     "mobile_add_project",
     "mobile_approvals",
     "mobile_attention",
@@ -370,6 +372,7 @@ pub const EVENT_COORDINATOR_UPGRADED: &str = "coordinator.upgraded";
 pub const EVENT_COORDINATOR_DAILY: &str = "coordinator.daily";
 /// CDXC:Achievements 2026-12-27 in server/src/achievements/mod.rs.
 pub const EVENT_ACHIEVEMENT_EARNED: &str = "achievement.earned";
+pub const EVENT_ACHIEVEMENT_ACTION: &str = "achievement.action";
 pub const EVENT_GETTING_STARTED: &str = "getting_started.action";
 
 /*
@@ -544,6 +547,8 @@ pub const CLIENT_PING_EVENTS: &[&str] = &[
     EVENT_EXTENSION_DISABLED,
     // Only the `CLIENT_FEATURE_ACTIONS` pairs.
     EVENT_FEATURE_USED,
+    // Achievements UI interactions (badge view, notice click, share/export).
+    EVENT_ACHIEVEMENT_ACTION,
 ];
 
 const MAX_VERSION_LENGTH: usize = 32;
@@ -635,6 +640,7 @@ pub fn is_known_event(event: &str) -> bool {
             | EVENT_COORDINATOR_UPGRADED
             | EVENT_COORDINATOR_DAILY
             | EVENT_ACHIEVEMENT_EARNED
+            | EVENT_ACHIEVEMENT_ACTION
             | EVENT_GETTING_STARTED
     )
 }
@@ -853,18 +859,37 @@ fn event_property_spec(event: &str, key: &str) -> Option<PropertySpec> {
         (EVENT_COORDINATOR_UPGRADED, "kind") => Some(PropertySpec::Enum(COORDINATOR_UPGRADE_KINDS)),
         (EVENT_COORDINATOR_DAILY, "thread_count")
         | (EVENT_COORDINATOR_DAILY, "open_thread_count") => Some(PropertySpec::Number),
-        (EVENT_ACHIEVEMENT_EARNED, "achievement") | (EVENT_GETTING_STARTED, "step") => {
+        (EVENT_ACHIEVEMENT_EARNED, "achievement")
+        | (EVENT_ACHIEVEMENT_ACTION, "achievement")
+        | (EVENT_GETTING_STARTED, "step") => {
             Some(PropertySpec::Enum(crate::achievements::ACHIEVEMENT_IDS))
         }
+        (EVENT_ACHIEVEMENT_EARNED, "tier") | (EVENT_ACHIEVEMENT_ACTION, "tier") => {
+            Some(PropertySpec::Enum(crate::achievements::ACHIEVEMENT_TIERS))
+        }
+        (EVENT_ACHIEVEMENT_EARNED, "group") => {
+            Some(PropertySpec::Enum(crate::achievements::ACHIEVEMENT_GROUPS))
+        }
+        (EVENT_ACHIEVEMENT_EARNED, "is_getting_started") => Some(PropertySpec::Bool),
+        (EVENT_ACHIEVEMENT_ACTION, "action") => {
+            Some(PropertySpec::Enum(crate::achievements::ACHIEVEMENT_ACTIONS))
+        }
+        (EVENT_ACHIEVEMENT_ACTION, "client") => Some(PropertySpec::Enum(FEATURE_CLIENTS)),
         (EVENT_GETTING_STARTED, "action") => Some(PropertySpec::Enum(
             crate::achievements::GETTING_STARTED_ACTIONS,
         )),
-        (EVENT_ACHIEVEMENT_EARNED, "earned_count") | (EVENT_GETTING_STARTED, "earned_count") => {
-            Some(PropertySpec::Number)
-        }
+        (EVENT_GETTING_STARTED, "part") => Some(PropertySpec::Enum(
+            crate::achievements::GETTING_STARTED_PARTS,
+        )),
+        (EVENT_ACHIEVEMENT_EARNED, "earned_count")
+        | (EVENT_ACHIEVEMENT_EARNED, "main_earned_count")
+        | (EVENT_GETTING_STARTED, "earned_count")
+        | (EVENT_GETTING_STARTED, "steps_done") => Some(PropertySpec::Number),
         (EVENT_HEARTBEAT, "achievements_earned") => {
             Some(PropertySpec::EnumList(crate::achievements::ACHIEVEMENT_IDS))
         }
+        (EVENT_HEARTBEAT, "achievements_earned_count")
+        | (EVENT_HEARTBEAT, "getting_started_steps_done") => Some(PropertySpec::Number),
         (EVENT_FEATURE_USED, "feature") => Some(PropertySpec::Enum(FEATURES)),
         (EVENT_FEATURE_USED, "action") => Some(PropertySpec::Enum(FEATURE_ACTIONS)),
         (EVENT_FEATURE_USED, "client") => Some(PropertySpec::Enum(FEATURE_CLIENTS)),
@@ -927,7 +952,9 @@ fn person_property_spec(key: &str) -> Option<PropertySpec> {
         | "session_count"
         | "extension_count"
         | "remote_machine_count"
-        | "days_since_install" => Some(PropertySpec::Number),
+        | "days_since_install"
+        | "achievements_earned_count"
+        | "getting_started_steps_done" => Some(PropertySpec::Number),
         "antigravity_mode" | "claude_mode" | "codex_mode" => {
             Some(PropertySpec::Enum(SESSION_MODES))
         }

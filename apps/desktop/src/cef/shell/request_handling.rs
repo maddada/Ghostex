@@ -473,6 +473,26 @@ wrap_resource_request_handler! {
     }
 }
 
+fn renderer_termination_reason(status: cef::TerminationStatus) -> &'static str {
+    if status == cef::TerminationStatus::ABNORMAL_TERMINATION {
+        "abnormalTermination"
+    } else if status == cef::TerminationStatus::PROCESS_WAS_KILLED {
+        "processKilled"
+    } else if status == cef::TerminationStatus::PROCESS_CRASHED {
+        "processCrashed"
+    } else if status == cef::TerminationStatus::PROCESS_OOM {
+        "outOfMemory"
+    } else if status == cef::TerminationStatus::LAUNCH_FAILED {
+        "launchFailed"
+    } else if status == cef::TerminationStatus::INTEGRITY_FAILURE {
+        "integrityFailure"
+    } else if status == cef::TerminationStatus::EVICTED_FOR_MEMORY {
+        "evictedForMemory"
+    } else {
+        "other"
+    }
+}
+
 wrap_request_handler! {
     pub(crate) struct GhostexGpuiBrowserRequestHandler {
         popup_open_handler: BrowserPopupOpenHandler,
@@ -487,10 +507,16 @@ wrap_request_handler! {
             error_code: c_int,
             _error_string: Option<&CefString>,
         ) {
+            let reason = renderer_termination_reason(status);
             crate::support_logs::append(
                 crate::support_logs::GpuiSupportLog::CrashReports,
                 "gpui.cefSurface.pageCrashed",
                 serde_json::json!({ "status": status.get_raw(), "errorCode": error_code }),
+            );
+            crate::crash_report::record_renderer_helper_crash(
+                reason,
+                status.get_raw() as i32,
+                error_code,
             );
             if let Some(handler) = &self.page_metadata_handler {
                 let out_of_memory = status == cef::TerminationStatus::PROCESS_OOM
@@ -624,6 +650,26 @@ wrap_request_handler! {
     }
 
     impl RequestHandler {
+        fn on_render_process_terminated(
+            &self,
+            _browser: Option<&mut cef::Browser>,
+            status: cef::TerminationStatus,
+            error_code: c_int,
+            _error_string: Option<&CefString>,
+        ) {
+            let reason = renderer_termination_reason(status);
+            crate::support_logs::append(
+                crate::support_logs::GpuiSupportLog::CrashReports,
+                "gpui.cefSurface.pageCrashed",
+                serde_json::json!({ "status": status.get_raw(), "errorCode": error_code }),
+            );
+            crate::crash_report::record_renderer_helper_crash(
+                reason,
+                status.get_raw() as i32,
+                error_code,
+            );
+        }
+
         fn on_before_browse(
             &self,
             browser: Option<&mut cef::Browser>,

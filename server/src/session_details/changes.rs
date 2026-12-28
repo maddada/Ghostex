@@ -183,10 +183,34 @@ fn probe_git_fast(cwd: &str) -> Option<GitChangesSnapshot> {
                 .filter(|branch| !branch.is_empty())
         }
     };
-    let default = read_default_branch_fast(&common_dir).or_else(|| {
-        resolve_default_branch(&|args| run_git_probe_command(cwd, args))
-            .map(|branch| (branch.name, branch.git_ref))
-    });
+    let layout = match crate::session_git_status::git_stamp::probe_repo_layout(cwd_path) {
+        crate::session_git_status::git_stamp::RepoLayoutProbe::Found(layout) => Some(layout),
+        _ => None,
+    };
+    let (default, default_oid) = if let Some(layout) = &layout {
+        match crate::session_git_status::git_stamp::read_default_branch_fast(layout) {
+            crate::session_git_status::git_stamp::FastDefaultBranch::Resolved(Some((
+                branch,
+                oid,
+            ))) => (Some((branch.name, branch.git_ref)), oid),
+            crate::session_git_status::git_stamp::FastDefaultBranch::Resolved(None) => (None, None),
+            crate::session_git_status::git_stamp::FastDefaultBranch::FallbackToGit => (
+                read_default_branch_fast(&common_dir).or_else(|| {
+                    resolve_default_branch(&|args| run_git_probe_command(cwd, args))
+                        .map(|branch| (branch.name, branch.git_ref))
+                }),
+                None,
+            ),
+        }
+    } else {
+        (
+            read_default_branch_fast(&common_dir).or_else(|| {
+                resolve_default_branch(&|args| run_git_probe_command(cwd, args))
+                    .map(|branch| (branch.name, branch.git_ref))
+            }),
+            None,
+        )
+    };
     let default_branch = default.as_ref().map(|(name, _)| name.clone());
     let on_default = match (&branch, &default_branch) {
         (Some(branch), Some(default)) => branch == default,
@@ -195,9 +219,40 @@ fn probe_git_fast(cwd: &str) -> Option<GitChangesSnapshot> {
     };
     let base = match (&default, on_default) {
         (Some((_, git_ref)), false) => {
-            run_git_probe_command(cwd, &["merge-base", git_ref.as_str(), "HEAD"])
-                .map(|value| value.trim().to_string())
-                .filter(|base| !base.is_empty())
+            let head_oid = layout
+                .as_ref()
+                .and_then(|l| crate::session_git_status::git_stamp::read_head_info(l))
+                .and_then(|info| info.oid);
+            match (layout.as_ref(), default_oid.as_deref(), head_oid.as_deref()) {
+                (Some(_), Some(def_oid), Some(h_oid)) if def_oid == h_oid => {
+                    Some("HEAD".to_string())
+                }
+                (Some(layout), Some(def_oid), Some(h_oid)) => {
+                    if let Some(cached) = crate::session_git_status::git_stamp::cached_merge_base(
+                        &layout.common_dir,
+                        def_oid,
+                        h_oid,
+                    ) {
+                        Some(cached)
+                    } else {
+                        let computed = run_git_probe_command(cwd, &["merge-base", def_oid, h_oid])
+                            .map(|value| value.trim().to_string())
+                            .filter(|base| !base.is_empty());
+                        if let Some(mb) = &computed {
+                            crate::session_git_status::git_stamp::remember_merge_base(
+                                &layout.common_dir,
+                                def_oid,
+                                h_oid,
+                                mb.clone(),
+                            );
+                        }
+                        computed
+                    }
+                }
+                _ => run_git_probe_command(cwd, &["merge-base", git_ref.as_str(), "HEAD"])
+                    .map(|value| value.trim().to_string())
+                    .filter(|base| !base.is_empty()),
+            }
         }
         _ => None,
     };
@@ -257,11 +312,12 @@ fn seed_from_sidebar_cache(cwd: &str) {
         .as_deref()
         .and_then(crate::source_control::pull_request::detect_repo_provider_from_remote_url)
         .unwrap_or_default();
+    let cache_key = crate::session_git_status::git_stamp::canonical_path_key(cwd);
     if let (Some(branch), Some(pr)) = (status.branch.clone(), status.pull_request.clone()) {
-        pr_cache().seed_if_empty((cwd.to_string(), branch), Some(pr), Duration::ZERO);
+        pr_cache().seed_if_empty((cache_key.clone(), branch), Some(pr), Duration::ZERO);
     }
     git_cache().seed_if_empty(
-        cwd.to_string(),
+        cache_key,
         Some(GitChangesSnapshot {
             branch: status.branch,
             default_branch,
@@ -285,7 +341,8 @@ fn read_pull_request_nonblocking(
         return None;
     }
     let branch = snapshot.branch.as_deref()?;
-    let key = (cwd.to_string(), branch.to_string());
+    let cache_key = crate::session_git_status::git_stamp::canonical_path_key(cwd);
+    let key = (cache_key, branch.to_string());
     let cwd_owned = cwd.to_string();
     let branch_owned = branch.to_string();
     let provider_kind = snapshot.provider;
@@ -320,8 +377,8 @@ fn format_changes(cwd: &str, snapshot: &GitChangesSnapshot) -> Value {
 ///
 /// CDXC:Git 2026-11-30 WHY:
 /// Issue #876: after a `git switch` in a terminal the chat's branch chip kept the old branch. On Linux nothing watches the folder, so an answer was reused for [`GIT_FRESH_FOR`] whatever HEAD said, and the where pill's read right after the switch got the old branch back. HEAD is one small file, so the reuse checks it first.
-fn branch_moved(cwd: &str) -> bool {
-    let Some(Some(kept)) = git_cache().peek(&cwd.to_string()) else {
+fn branch_moved(cwd: &str, cache_key: &str) -> bool {
+    let Some(Some(kept)) = git_cache().peek(&cache_key.to_string()) else {
         return false;
     };
     resolve_git_dirs(Path::new(cwd))
@@ -335,9 +392,10 @@ fn branch_moved(cwd: &str) -> bool {
 /// background git probe runs.
 pub(super) fn read_changes_progressive(cwd: &str) -> SectionLoad<Option<Value>> {
     seed_from_sidebar_cache(cwd);
+    let cache_key = crate::session_git_status::git_stamp::canonical_path_key(cwd);
     let dirty = folder_watch_dirty(cwd);
     let cwd_owned = cwd.to_string();
-    match git_cache().get_or_start(cwd.to_string(), GIT_FRESH_FOR, dirty, move || {
+    match git_cache().get_or_start(cache_key, GIT_FRESH_FOR, dirty, move || {
         probe_git_fast(&cwd_owned)
     }) {
         SectionLoad::Ready(Some(snapshot)) => {
@@ -353,14 +411,12 @@ pub(super) fn read_changes_progressive(cwd: &str) -> SectionLoad<Option<Value>> 
 /// blocks on `gh pr view`.
 pub(crate) fn read_changes(cwd: &str) -> Option<Value> {
     seed_from_sidebar_cache(cwd);
-    let dirty = folder_watch_dirty(cwd) || branch_moved(cwd);
+    let cache_key = crate::session_git_status::git_stamp::canonical_path_key(cwd);
+    let dirty = folder_watch_dirty(cwd) || branch_moved(cwd, &cache_key);
     let cwd_owned = cwd.to_string();
-    let snapshot = git_cache().get_or_wait(
-        cwd.to_string(),
-        GIT_FRESH_FOR,
-        dirty,
-        GIT_SYNC_WAIT,
-        move || probe_git_fast(&cwd_owned),
-    )??;
+    let snapshot =
+        git_cache().get_or_wait(cache_key, GIT_FRESH_FOR, dirty, GIT_SYNC_WAIT, move || {
+            probe_git_fast(&cwd_owned)
+        })??;
     Some(format_changes(cwd, &snapshot))
 }
