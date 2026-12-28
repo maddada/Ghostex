@@ -255,7 +255,7 @@ impl GhostexGpuiApp {
                 }
                 let panel = &mut app.native_sidebar.checks.mesh;
                 if let Ok(answer) = answer {
-                    panel.shown = Some(answer);
+                    panel.show(answer);
                 }
                 // It stays wanted when it fails, and the page says why.
                 let quiet = crate::app::owner_security::NOT_OWNER_IN_BACKGROUND;

@@ -71,6 +71,15 @@ pub(super) struct Panel {
     pub(super) focus: Option<gpui::FocusHandle>,
 }
 
+impl Panel {
+    /// The mesh as it is `now`. A question about connecting a computer goes once that one is in.
+    pub(super) fn show(&mut self, now: Shown) {
+        let came = matches!(&self.ask, Some(Ask::Add(new, ..)) if now.has(&new.server));
+        self.ask.take_if(|_| came && !self.busy);
+        self.shown = Some(now);
+    }
+}
+
 /// What the page's dialog asks before anything is signed.
 #[derive(Clone)]
 pub(super) enum Ask {
@@ -1251,7 +1260,7 @@ impl GhostexGpuiApp {
                     if !checks.mesh.busy
                         && let Some(fresh) = fresh
                     {
-                        checks.mesh.shown = Some(fresh);
+                        checks.mesh.show(fresh);
                         cx.notify();
                     }
                     if !checks.open {
@@ -1324,10 +1333,7 @@ impl GhostexGpuiApp {
                     Err(error) => panel.notice = error,
                 }
                 if let Ok(answer) = answer {
-                    if matches!(&panel.ask, Some(Ask::Add(new, ..)) if answer.has(&new.server)) {
-                        panel.ask = None;
-                    }
-                    panel.shown = Some(answer);
+                    panel.show(answer);
                 }
                 if removing {
                     app.left_the_group(went, cx);

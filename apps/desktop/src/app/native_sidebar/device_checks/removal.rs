@@ -458,7 +458,7 @@ impl GhostexGpuiApp {
             Some(_) => {}
             None if remove.own_server().is_some()
                 || remove.pairing.is_some()
-                || remove.saved_as().is_some_and(|id| keys.has_proved(id)) =>
+                || remove.saved_as().is_some_and(|id| keys.has_own_key(id)) =>
             {
                 lines.push("If it can open this computer, that ends too.".into())
             }

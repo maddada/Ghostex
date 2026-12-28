@@ -46,6 +46,14 @@ impl ComputerKeys {
             .any(|one| one.machine == machine && !one.keys.is_empty())
     }
 
+    /// It proved a key that no other saved entry has, so removing `machine` ends that key's pairing.
+    pub(crate) fn has_own_key(&self, machine: &str) -> bool {
+        let others = |one: &Proof| one.saved && one.machine != machine;
+        let mine = self.0.iter().filter(|one| one.machine == machine);
+        mine.flat_map(|one| &one.keys)
+            .any(|key| !self.with(key).any(others) && !self.copied(key))
+    }
+
     pub(crate) fn proved(&self, machine: &str, key: &str) -> bool {
         self.with(key).any(|one| one.machine == machine)
     }
@@ -160,6 +168,7 @@ mod tests {
         ]);
         let is = |key, pin, machine, server| keys.is(key, pin, machine, server);
         assert!(is(Some("mac-key"), None, Some("mac"), Some("S1")));
+        assert!(keys.has_own_key("mac") && !keys.has_own_key("older"));
         // A key it made anew since.
         assert!(is(Some("mac-old"), None, Some("mac"), Some("S1")));
         assert!(!is(Some("pc-key"), None, Some("mac"), Some("S1")));
@@ -195,6 +204,7 @@ mod tests {
     fn a_computer_saved_twice_keeps_its_pairing_until_it_is_removed_itself() {
         let twice = known(&[("a", "S1", &["key"], true), ("b", "S1", &["key"], true)]);
         assert!(!twice.is(Some("key"), None, Some("a"), None));
+        assert!(!twice.has_own_key("a"));
         assert!(twice.is(Some("key"), None, Some("a"), Some("S1")));
         assert!(!twice.has_twin("a", "S1") && twice.server_of(Some("key"), None) == Some("S1"));
         // Added again: the entry that proved it is gone.

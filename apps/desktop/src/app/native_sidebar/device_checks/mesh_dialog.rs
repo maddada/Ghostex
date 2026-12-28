@@ -30,10 +30,6 @@ fn words(ask: &Ask, shown: Option<&Shown>, busy: bool) -> Option<Words> {
             .flat_map(|m| m.members())
     };
     Some(match ask {
-        // It came in another way meanwhile, such as by its own Approve.
-        Ask::Add(new, ..) if !busy && shown.is_some_and(|shown| shown.has(&new.server)) => {
-            return None;
-        }
         Ask::Add(new, on, leaves, _) => {
             let others: Vec<String> = members().map(|m| m.member.end.name.clone()).collect();
             let mut line = if new.target.is_none() {
