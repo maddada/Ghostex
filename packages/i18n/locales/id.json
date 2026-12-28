@@ -360,7 +360,7 @@
  "Add a link": "Tambah tautan",
  "Add a project": "Tambah proyek",
  "Add a screenshot of your window if you like, then press Create.": "Tambahkan tangkapan layar jendela Anda jika mau, lalu tekan Buat.",
- "Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy or waiting session, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it.": "Tambahkan tab bintang di awal bilah Space yang mengumpulkan setiap proyek yang sedang Anda kerjakan di semua Space (proyek apa pun dengan sesi sibuk atau menunggu, atau dipakai dalam 8 jam terakhir), sehingga Anda bisa berpindah tanpa mengganti Space. Klik kanan bintang untuk menyembunyikannya.",
+ "Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy session, one that started waiting for you in the last 24 hours, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it.": "Tambahkan tab bintang di awal bilah Space yang mengumpulkan setiap proyek yang sedang Anda kerjakan di semua Space (proyek apa pun dengan sesi sibuk, sesi yang menunggu Anda kurang dari 24 jam, atau dipakai dalam 8 jam terakhir), sehingga Anda bisa berpindah tanpa mengganti Space. Klik kanan bintang untuk menyembunyikannya.",
  "Add a step": "Tambah langkah",
  "Add a terminal or browser action that should be available in every project.": "Tambahkan aksi terminal atau browser yang tersedia di setiap proyek.",
  "Add a terminal or browser action.": "Tambahkan aksi terminal atau browser.",
@@ -10199,5 +10199,8 @@
  "Minimize window": "Minimalkan jendela",
  "Restore window": "Pulihkan jendela",
  "With a pane in view, the X in the window's corner asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.": "Saat sebuah panel terlihat, X di sudut jendela menanyakan apakah yang dimaksud jendela atau hanya panelnya. Alt+F4 dan bilah tugas langsung menutup jendela.",
- "Your chats keep running, and the panes are back when you open Ghostex again.": "Chat Anda tetap berjalan, dan panel muncul lagi saat Anda membuka Ghostex kembali."
+ "Your chats keep running, and the panes are back when you open Ghostex again.": "Chat Anda tetap berjalan, dan panel muncul lagi saat Anda membuka Ghostex kembali.",
+ "Pop-ups": "Pop-up",
+ "Pop-ups stay for": "Pop-up tampil selama",
+ "How many seconds a pop-up message stays before it goes away, from 1 to 60. It stays longer while you point at it. Pop-ups with Undo keep their own time.": "Berapa detik pesan pop-up tampil sebelum hilang, dari 1 sampai 60. Pesan tampil lebih lama selama Anda mengarahkan penunjuk ke sana. Pop-up dengan Urungkan tetap memakai waktunya sendiri."
 }

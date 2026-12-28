@@ -63,6 +63,9 @@ pub(crate) fn theming() -> Section {
             row("windowGlassWorkAreaTintLight", "Work area tint in light mode", "How much of the desktop the work area hides in light mode, set on its own so either area can be the darker one. Lower shows more of your desktop through it."),
             row("sessionChatTheme", "Chat theme", "Follow the app theme by default, or override chat with Light, Dark, or System.").options(SESSION_CHAT_THEME_OPTIONS),
             row("themeRoles", "Theme colours", "Borders, dividers, text, grey text, the accent, links, cards, controls, menus, selected and hovered rows, the focus ring, your messages, the chat box, code blocks and the status colours, each set apart for dark and light mode as an opacity (4%), a step off the window colour (base+4% or base+4%/80%) or a colour (#7dd3fc), with a colour picker and an opacity slider. Your messages, the chat box, cards and the accent come first under More theme colours. Empty keeps the theme's own; Reset puts it back. Agents change them with `ghostex theme set`."),
+            // CDXC:Settings 2026-12-28 DECISION:
+            // User, on GitHub issue #2886: "build it somewhere in interface but bottom of power user flags pls / let him pick time in seconds as he likes like we do for unsend (same look". So it is the last row of the Power User Flags of Interface's first page, with Unsend's seconds field. It sets plain pop-ups only: Undo, Unsend and others with a time of their own keep it (`GpuiAppToast::shown_ms` in the desktop's window/toast.rs), and it is no part of a theme (`NOT_IN_A_THEME` in the desktop's user_themes.rs).
+            row("popUpSeconds", "Pop-ups stay for", "How many seconds a pop-up message stays before it goes away, from 1 to 60. It stays longer while you point at it. Pop-ups with Undo keep their own time."),
     ];
     section("theming", "Themes", rows)
 }
