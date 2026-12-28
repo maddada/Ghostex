@@ -10,12 +10,13 @@ use serde_json::{Map, Value};
 use super::servers::own_server_service;
 
 /// Routes only the user's own app or a paired phone may call.
-const OWNER_ONLY: [&str; 13] = [
+const OWNER_ONLY: [&str; 14] = [
     // Changes what a Claude login loads (claude_logins/add_server.rs).
     super::ADD_SERVER_TO_CLAUDE_LOGIN_ENDPOINT,
     // Slack on a Claude account (claude_slack/api.rs).
     "/api/signInClaudeSlack",
     "/api/finishClaudeSlackSignIn",
+    "/api/cancelClaudeSlackSignIn",
     "/api/signOutClaudeSlack",
     "/api/installExecutorCli",
     "/api/signOutExecutorCli",
@@ -76,9 +77,10 @@ pub(crate) fn refused_for_agents(path: &str, params: &Map<String, Value>) -> Opt
         p if p == super::ADD_SERVER_TO_CLAUDE_LOGIN_ENDPOINT => {
             ("Adding a server to a Claude login is", "map")
         }
-        "/api/signInClaudeSlack" | "/api/finishClaudeSlackSignIn" | "/api/signOutClaudeSlack" => {
-            ("Signing a Claude account in to Slack is", "services")
-        }
+        "/api/signInClaudeSlack"
+        | "/api/finishClaudeSlackSignIn"
+        | "/api/cancelClaudeSlackSignIn"
+        | "/api/signOutClaudeSlack" => ("Signing a Claude account in to Slack is", "services"),
         _ => ("Signing out and cleaning up Executor are", "executor"),
     };
     Some(format!(

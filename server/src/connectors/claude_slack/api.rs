@@ -163,8 +163,15 @@ pub(crate) fn sign_in_claude_slack(
             }
             return Err(failed(error));
         }
+        if run.stopped() {
+            return Ok(json!({
+                "workspaceId": target.workspace,
+                "accountId": target.account.id,
+                "stopped": true,
+            }));
+        }
         if started.elapsed() >= PAGE_WAIT {
-            sign_in::cancel();
+            run.stop();
             return Err(failed(
                 "Claude didn't open Slack's sign-in. Check that this account is signed in under Settings › Accounts, then try again."
                     .to_string(),
@@ -207,13 +214,17 @@ pub(crate) fn finish_claude_slack_sign_in(
     Ok(json!({ "workspaceId": workspace, "accountId": account }))
 }
 
-/// `/api/cancelClaudeSlackSignIn`.
+/// `/api/cancelClaudeSlackSignIn` (`workspaceId`, `accountId`).
 pub(crate) fn cancel_claude_slack_sign_in(
     state: &AppState,
     params: &Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
     let workspace = workspace_param(state, params)?;
-    sign_in::cancel();
+    let account = params
+        .get("accountId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    sign_in::cancel(&workspace, account);
     broadcast_connectors_changed(state, &workspace);
     Ok(json!({ "workspaceId": workspace }))
 }

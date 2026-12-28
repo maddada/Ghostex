@@ -200,6 +200,22 @@ fn standing(workspace: &Value, service: &Service) -> (bool, String) {
     if service.id == "github" && truthy(workspace, "/cli/gh/signedIn") {
         ways.push("the workspace's gh sign-in".to_string());
     }
+    if service.id == "slack" {
+        let accounts: Vec<String> = workspace
+            .pointer("/claudeSlack/accounts")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|account| text(account, "/state") == "signedIn")
+            .map(|account| text(account, "/label").to_string())
+            .collect();
+        if !accounts.is_empty() {
+            ways.push(format!(
+                "Claude accounts signed in to it ({}; other agents don't get it)",
+                accounts.join(", ")
+            ));
+        }
+    }
     let works = !ways.is_empty();
     let mut line = if works {
         format!("connected through {}", ways.join(" and "))

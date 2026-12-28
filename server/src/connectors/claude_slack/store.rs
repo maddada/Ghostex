@@ -123,6 +123,11 @@ pub(super) fn name_server(
     let base = format!("slack-{short}").trim_end_matches('-').to_string();
     let mut chosen = String::new();
     change(paths, |store| {
+        // Another account's sign-in may have named it meanwhile.
+        if let Some(name) = store.names.get(workspace) {
+            chosen = name.clone();
+            return;
+        }
         chosen = (1..)
             .map(|n| {
                 if n == 1 {

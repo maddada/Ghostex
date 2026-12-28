@@ -19,6 +19,8 @@ use super::store::{server_config, CALLBACK_PORT};
 /// Claude's own limit is 5 minutes; this only ends a Claude that hangs.
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(6 * 60);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(45);
+/// Claude's words for a server its settings don't have.
+const NO_SERVER: &str = "No MCP server named";
 const RAW_OUTPUT_LIMIT: usize = 256 * 1024;
 
 /// The sign-in that runs now. Slack answers only on one port, so there is one at a time.
@@ -56,9 +58,9 @@ pub(super) fn running() -> Option<Run> {
     slot().clone()
 }
 
-/// Ends the sign-in that runs, if any.
-pub(super) fn cancel() {
-    if let Some(run) = slot().take() {
+/// Ends this account's sign-in to this workspace's Slack, if it is the one that runs.
+pub(super) fn cancel(workspace: &str, account_id: &str) {
+    if let Some(run) = slot().take_if(|run| run.is(workspace, account_id)) {
         run.cancel.store(true, Ordering::SeqCst);
     }
 }
@@ -78,6 +80,17 @@ pub(super) fn is_return_address(address: &str) -> bool {
 impl Run {
     pub(super) fn is(&self, workspace: &str, account_id: &str) -> bool {
         self.workspace == workspace && self.account_id == account_id
+    }
+
+    /// Whether it was cancelled or another sign-in took its place.
+    pub(super) fn stopped(&self) -> bool {
+        self.cancel.load(Ordering::SeqCst)
+    }
+
+    /// Ends this one, and never one that took its place.
+    pub(super) fn stop(&self) {
+        self.cancel.store(true, Ordering::SeqCst);
+        slot().take_if(|run| Arc::ptr_eq(&run.cancel, &self.cancel));
     }
 
     pub(super) fn paste(&self, address: &str) -> bool {
@@ -134,14 +147,31 @@ pub(super) fn start(
     run
 }
 
-/// Forgets the sign-in in Claude and takes the server out of the folder's settings.
+/// Forgets the sign-in in Claude and takes the server out of the folder's settings. Done only when
+/// Claude says both: a sign-in left behind would keep working in the workspace's chats.
 pub(super) fn sign_out(argv: &[String], folder: &Path, server: &str) -> Result<(), String> {
-    // Either may say there is nothing to forget; the list afterwards decides.
-    let _ = run_claude(argv, folder, &["mcp", "logout", server]);
-    let _ = run_claude(argv, folder, &["mcp", "remove", "-s", "local", server]);
-    let said = run_claude(argv, folder, &["mcp", "get", server])?;
-    if said.contains("Connected") {
+    let forgot = run_claude(argv, folder, &["mcp", "logout", server])?;
+    refused(&forgot)?;
+    let after = run_claude(argv, folder, &["mcp", "get", server])?;
+    let gone = after.contains("Needs authentication") || after.contains(NO_SERVER);
+    // Without a connection Claude can't tell, and its word on the logout counts.
+    let forgotten = forgot.contains("Signed out of") && !after.contains("Connected");
+    if !gone && !forgotten {
         return Err("Claude is still signed in to this Slack. Try again.".to_string());
+    }
+    let _ = run_claude(argv, folder, &["mcp", "remove", "-s", "local", server]);
+    if !run_claude(argv, folder, &["mcp", "get", server])?.contains(NO_SERVER) {
+        return Err("Claude couldn't remove this Slack. Try again.".to_string());
+    }
+    Ok(())
+}
+
+/// Claude Swap's refusal of an account whose own sign-in ended.
+fn refused(said: &str) -> Result<(), String> {
+    if said.contains("failed validation") {
+        return Err(
+            "This Claude account needs a new sign-in first, in Settings › Accounts.".to_string(),
+        );
     }
     Ok(())
 }
@@ -156,12 +186,7 @@ fn add_server(argv: &[String], folder: &Path, server: &str) -> Result<(), String
     if said.contains("Added") || said.contains("already exists") {
         return Ok(());
     }
-    // Claude Swap's refusal of an account whose own sign-in ended.
-    if said.contains("failed validation") {
-        return Err(
-            "This Claude account needs a new sign-in first, in Settings › Accounts.".to_string(),
-        );
-    }
+    refused(&said)?;
     Err(format!("Claude couldn't add Slack: {}", last_line(&said)))
 }
 

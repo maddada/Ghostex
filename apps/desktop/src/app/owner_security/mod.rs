@@ -250,6 +250,7 @@ fn is_door_call(path: &str, params: &Value) -> bool {
         | "/api/addServerToClaudeLogin"
         | "/api/signInClaudeSlack"
         | "/api/finishClaudeSlackSignIn"
+        | "/api/cancelClaudeSlackSignIn"
         | "/api/signOutClaudeSlack"
         | "/api/executorSetup"
         | "/api/installExecutorCli"
