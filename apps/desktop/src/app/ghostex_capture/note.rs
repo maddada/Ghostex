@@ -25,20 +25,25 @@ pub(crate) struct NoteView {
     app: WeakEntity<GhostexGpuiApp>,
     text: SharedString,
     session: SessionKey,
+    /// What Undo takes back (`undo_send.rs`), while it can.
+    undo: Option<String>,
 }
 
 impl GhostexGpuiApp {
+    /// `undo` names what Undo takes back and for how many milliseconds. `false` when there is no button to show it
+    /// under.
     pub(super) fn show_ghostex_capture_note(
         &mut self,
         text: String,
         session: SessionKey,
+        undo: Option<(String, u64)>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let Some(icon) = self.ghostex_capture.icon.as_ref() else {
-            return;
+            return false;
         };
         let Some(screen) = placement::screen_at(icon.frame.center(), cx) else {
-            return;
+            return false;
         };
         let panel = placement::panel_frame(&screen, icon.frame, NOTE_HEIGHT);
         let x = if icon.frame.center().x > screen.visible.center().x {
@@ -54,6 +59,10 @@ impl GhostexGpuiApp {
         App::defer(cx, move |cx| {
             let owner = app.clone();
             let (bounds, display_id) = crate::app::window::popup_frame::place_global(frame, cx);
+            let undo_for = undo.as_ref().map(|(_, ms)| Duration::from_millis(*ms));
+            let slot: std::rc::Rc<std::cell::RefCell<Option<gpui::Entity<NoteView>>>> =
+                Default::default();
+            let slot_in = slot.clone();
             let result = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -72,11 +81,14 @@ impl GhostexGpuiApp {
                 },
                 move |window, cx| {
                     crate::app::window::popup_frame::round_popup_window(window, px(10.0), false);
-                    cx.new(|_| NoteView {
+                    let view = cx.new(|_| NoteView {
                         app: owner,
                         text: text.into(),
                         session,
-                    })
+                        undo: undo.map(|(id, _)| id),
+                    });
+                    *slot_in.borrow_mut() = Some(view.clone());
+                    view
                 },
             );
             let Ok(handle) = result else {
@@ -94,11 +106,22 @@ impl GhostexGpuiApp {
                 platform::prepare_floating_window(native, false);
             }
             cx.spawn(async move |cx| {
-                cx.background_executor().timer(NOTE_HOLD).await;
+                let undo_for = undo_for.unwrap_or_default();
+                cx.background_executor().timer(undo_for).await;
+                // Sent by now: only Open is left.
+                if let Some(view) = slot.borrow_mut().take() {
+                    view.update(cx, |view, cx| {
+                        view.undo = None;
+                        cx.notify();
+                    });
+                }
+                let rest = NOTE_HOLD.saturating_sub(undo_for);
+                cx.background_executor().timer(rest).await;
                 let _ = handle.update(cx, |_, window, _| window.remove_window());
             })
             .detach();
         });
+        true
     }
 }
 
@@ -132,6 +155,23 @@ impl Render for NoteView {
                     .text_color(c.strong)
                     .child(self.text.clone()),
             )
+            .when_some(self.undo.clone(), |note, id| {
+                note.child(
+                    div()
+                        .id("ghostex-capture-sent-undo")
+                        .text_size(px(12.5))
+                        .text_color(c.strong)
+                        .cursor_pointer()
+                        .child("Undo")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if let Some(app) = this.app.upgrade() {
+                                app.update(cx, |app, cx| app.undo_ghostex_capture_send(&id, cx));
+                            }
+                            window.remove_window();
+                        })),
+                )
+                .child(div().w(px(1.0)).h(px(16.0)).bg(c.edge))
+            })
             .child(
                 div()
                     .id("ghostex-capture-sent-open")

@@ -183,7 +183,7 @@
     {
       "key": "chatUnsend",
       "title": "Unsend",
-      "subtitle": "Every message you send waits a few seconds before the agent gets it, so you can unsend it. Press Esc or Ctrl+Z (Cmd+Z on a Mac), or the arrow beside the message, to get it back in the chat box. Answers to an agent's question go right away. Your phone follows this switch.",
+      "subtitle": "Every message you send waits a few seconds before the agent gets it, so you can unsend it. Press Esc or Ctrl+Z (Cmd+Z on a Mac), or the arrow beside the message, to get it back in the chat box. Answers from your Inbox, Catch up and Live pages wait too, with an Undo button. A question you answer in its own chat goes right away. Your phone follows this switch.",
       "tab": "chat",
       "tabTitle": "Chat",
       "section": "chat",
@@ -195,7 +195,7 @@
     {
       "key": "chatUnsendSeconds",
       "title": "Unsend for",
-      "subtitle": "How many seconds a message waits before the agent gets it, from 1 to 60.",
+      "subtitle": "How many seconds a message or an answer waits before the agent gets it, from 1 to 60.",
       "tab": "chat",
       "tabTitle": "Chat",
       "section": "chat",

@@ -72,6 +72,8 @@ pub(super) struct PageView {
     pub(super) surface: Option<Entity<CefSurface>>,
     pub(super) shown: Rc<RefCell<Shown>>,
     pub(super) broadcast: bool,
+    /// The page was sent and taken back, and the browser still shows it as sent.
+    pub(super) again: bool,
     /// What the browser was given of the background behind it.
     pub(super) behind: PageBehind,
     pub(super) _bridge: Option<Task<()>>,
@@ -217,8 +219,13 @@ impl InboxPage {
         let broadcast = crate::app::screenshot_mode::screenshot_mode_on();
         let flipped = std::mem::replace(&mut live.view.broadcast, broadcast) != broadcast;
         let changed = live.view.load != load;
-        if flipped || changed {
+        let again =
+            std::mem::take(&mut live.view.again) && base_of(&live.view.load) == base_of(&load);
+        if flipped || changed || again {
             self.keep_catch_up_backdrop(cx);
+        }
+        if again {
+            CefSurface::hold_until_first_paint(&surface, cx);
         }
         let live = &mut self.run_view.live;
         if changed {
@@ -239,6 +246,9 @@ impl InboxPage {
             if !surface.read(cx).is_visible() {
                 surface.update(cx, |surface, _| surface.set_visible(true));
             }
+        }
+        if again {
+            surface.update(cx, |surface, _| surface.reload());
         }
         if self.look_mut().wants_picture() {
             self.picture_new_page(cx);
@@ -465,6 +475,7 @@ impl InboxPage {
                     machine_id: machine,
                     remote,
                     title,
+                    sent_from: pending_actions::PageSentFrom::InboxRun,
                 };
                 crate::app::page_change_box::take_page_message(self, page, said, cx);
             }
@@ -482,7 +493,14 @@ impl InboxPage {
         // Sending tells the Inbox at once, which this page may be drawing.
         cx.defer(move |cx| {
             pending_actions::enqueue_live_page_hand_off(
-                &said, &id, &url, &body, title, machine, cx,
+                &said,
+                &id,
+                &url,
+                &body,
+                title,
+                machine,
+                pending_actions::PageSentFrom::InboxRun,
+                cx,
             );
         });
     }
@@ -505,6 +523,7 @@ impl InboxPage {
             machine_id,
             remote,
             title: title.to_string(),
+            sent_from: crate::app::pending_actions::PageSentFrom::InboxRun,
         };
         let asks = json!({ "type": "askChanges" });
         crate::app::page_change_box::take_page_message(self, page, &asks, cx);

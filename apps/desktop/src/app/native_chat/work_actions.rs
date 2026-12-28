@@ -535,6 +535,27 @@ impl NativeChatView {
         cx.notify();
     }
 
+    /// An answer to a pick-several ask that was undone has its boxes ticked again (`ticked` on its
+    /// row, gx-chat-core extras/inbox_catch_up/held.rs `picks_given_back`).
+    pub(super) fn take_back_ask_ticks(&mut self, before: &Value) {
+        let rows = |snapshot: &Value| snapshot["workDock"]["rows"].as_array().cloned();
+        let ticked: Vec<Value> = (rows(&self.snapshot).into_iter().flatten())
+            .filter(|row| row["ticked"].is_array())
+            .collect();
+        if ticked.is_empty() {
+            return;
+        }
+        let known = rows(before).unwrap_or_default();
+        for row in ticked {
+            if (known.iter()).any(|old| old["key"] == row["key"] && old["ticked"].is_array()) {
+                continue;
+            }
+            let labels = row["ticked"].as_array().into_iter().flatten();
+            let labels = labels.filter_map(Value::as_str).map(str::to_string);
+            (self.board.ask_picks).insert(text(&row, "key"), labels.collect());
+        }
+    }
+
     /// A pick-several ask's Send: one answer naming every ticked one (`picks`, in the menu's
     /// order), which the chat core records and sends as "W5 Q12: macOS, Windows"
     /// (gx-chat-core extras/coordinator_board/answers.rs `answer`). The ask's pop-up closes as an answer

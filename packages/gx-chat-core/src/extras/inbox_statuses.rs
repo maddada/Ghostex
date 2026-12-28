@@ -227,6 +227,11 @@ pub fn mark_note_approved(
     settle_note(state, id, true, true, request_id)
 }
 
+pub(crate) fn title_of(state: &ChatState, id: &str) -> Option<String> {
+    let note = (notes(state).into_iter()).find(|note| text(note, "id").eq_ignore_ascii_case(id))?;
+    Some(text(&note, "title").to_string())
+}
+
 /// Whether every one of these statuses is a suggestion.
 pub(crate) fn all_suggestions(state: &ChatState, ids: &[String]) -> bool {
     let notes = notes(state);

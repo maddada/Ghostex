@@ -76,11 +76,13 @@ mod cards;
 pub(crate) mod held;
 pub mod items;
 mod looking;
+pub(crate) mod pages;
 mod seats;
 mod solo;
 mod steps;
 mod why;
 
+use held::Place;
 pub(super) use looking::reopens;
 pub use looking::Past;
 pub(crate) use looking::{reopened, taken_back};
@@ -105,6 +107,8 @@ pub enum Took {
     Held,
     /// The answers to a page, taken back to change them (`looking::taken_back`).
     TakenBack,
+    /// A page sent from its card (`pages.rs`).
+    Page,
 }
 
 /// What a run goes through. A client that splits Catch up in two starts it with a `part`
@@ -157,8 +161,13 @@ pub struct CatchUpState {
     pub at: Option<String>,
     /// What was done, newest last; Undo takes the newest back.
     pub steps: Vec<Step>,
-    /// The answer waiting out its Undo.
-    pub held: Option<held::Held>,
+    /// The answers waiting out their Undo, oldest first. Kept when the run closes, like the rest
+    /// down to `cancels` ([`CatchUpState::closed`]).
+    pub held: Vec<held::Held>,
+    /// What Undo gave back with a row, until it is answered again.
+    pub given_back: Vec<held::GivenBack>,
+    /// The Live pages sent from their cards that can still be taken back.
+    pub pages: Vec<pages::SentPage>,
     /// Answers that went out and are not settled yet. Kept when the run closes, like the next one.
     pub sent: Vec<held::Sent>,
     /// The calls that only keep or drop gxserver's copy of a held answer.
@@ -234,7 +243,7 @@ fn ask_rows(rows: &[Value]) -> Vec<&Value> {
 
 /// A status's id in the run: its page's id, or a to-do style status's row key
 /// (`status-note:<id>`).
-fn status_id(row: &Value) -> &str {
+pub(super) fn status_id(row: &Value) -> &str {
     match text(row, "pageId") {
         "" => text(row, "key"),
         page => page,
@@ -423,6 +432,20 @@ impl CatchUpState {
             .iter()
             .find(|(settled, _)| settled == id)
             .map(|(_, how)| how.as_str())
+    }
+
+    /// What is left of it once it closes: the answers still waiting or on their way.
+    fn closed(&mut self) -> Self {
+        let before = std::mem::take(self);
+        Self {
+            held: before.held,
+            given_back: before.given_back,
+            pages: before.pages,
+            sent: before.sent,
+            hold_requests: before.hold_requests,
+            cancels: before.cancels,
+            ..Self::default()
+        }
     }
 
     /// The reader is at `id` now, if the run has it.
@@ -748,7 +771,14 @@ fn drawn(
         ))
         .chain(segments("suggestion", suggestions, suggestions_left))
         .collect();
-    let (undo, done) = steps::values(steps::standing(state), past, context.now_millis());
+    let steps = steps::standing(state);
+    let typed = (steps.last())
+        .filter(|step| step.took == Took::Held)
+        .and_then(|step| {
+            let row = step.ids.first()?;
+            Some((row.as_str(), held::typed_for(state, row)?))
+        });
+    let (undo, done) = steps::values(steps, typed, past, context.now_millis());
     let mut out = json!({
         "title": "Catch up",
         "close": close,
@@ -858,9 +888,11 @@ fn drawn(
         return out;
     }
     let undo_left = if steps::took_many(&run.steps) {
-        Some(super::actions::UNDO_TOAST_MS as u64)
+        Some(super::actions::quiet_undo_ms(context) as u64)
     } else {
-        held::left_ms(state, context.now_millis()).map(|left| left as u64)
+        let now = context.now_millis();
+        let page = (run.pages.last()).map(|sent| (sent.until_ms - now).max(0));
+        (held::left_ms(state, now).into_iter().chain(page).max()).map(|left| left as u64)
     };
     let mut kept_rows = run.kept_rows.clone();
     kept_rows.retain(|kept| {
@@ -1147,16 +1179,38 @@ fn row_of(state: &ChatState, context: &ChatContext, id: &str) -> Option<Value> {
         .or_else(|| started_row(&state.extras.panels.inbox_catch_up, id).cloned())
 }
 
+/// The title of the Inbox row `id`.
+pub(super) fn title_of(state: &ChatState, context: &ChatContext, id: &str) -> Option<String> {
+    row_of(state, context, id).map(|row| text(&row, "title").to_string())
+}
+
+/// Whether the Inbox still lists `id`.
+pub(super) fn is_listed(state: &ChatState, context: &ChatContext, id: &str) -> bool {
+    let (rows, statuses) = inbox(state, context);
+    rows.iter().any(|row| text(row, "key") == id) || statuses.iter().any(|row| status_id(row) == id)
+}
+
 /// An answer pressed or written while Catch up shows its item, from whichever control sent it (the
-/// numbered answers, a Choices menu, the Reply box, a form inside the card): held behind its Undo
-/// instead of going out. `None` for every other command, which runs as usual.
+/// numbered answers, a Choices menu, the Reply box, a form inside the card), or on a row of the
+/// Inbox: held behind its Undo instead of going out. `None` for every other command, which runs as
+/// usual.
 pub fn intercept(
     state: &mut ChatState,
     action: &crate::action::UserAction,
     context: &ChatContext,
 ) -> Option<Vec<Effect>> {
-    let run = &state.extras.panels.inbox_catch_up;
-    if !run.open || run.sending {
+    if state.extras.panels.inbox_catch_up.sending {
+        return None;
+    }
+    in_run(state, action, context).or_else(|| super::inbox_undo::hold(state, context, action))
+}
+
+fn in_run(
+    state: &mut ChatState,
+    action: &crate::action::UserAction,
+    context: &ChatContext,
+) -> Option<Vec<Effect>> {
+    if !state.extras.panels.inbox_catch_up.open {
         return None;
     }
     if !answers::may_answer(&action.kind) {
@@ -1175,7 +1229,7 @@ pub fn intercept(
     if !status {
         let card = answers::approval_id(&row);
         let now_ms = context.now_millis();
-        match &run.shown {
+        match &state.extras.panels.inbox_catch_up.shown {
             Some((shown, at)) if *shown == card => {
                 if now_ms - at < held::SHOWN_GUARD_MS {
                     return Some(Vec::new());
@@ -1189,10 +1243,6 @@ pub fn intercept(
             _ => {}
         }
     }
-    // Opened from its row, a notice is answered as it always was from there: at once, for good.
-    if state.extras.panels.inbox_catch_up.solo {
-        return None;
-    }
     if answers::goes_at_once(&action.kind) {
         // Its question leaves because of that, not because it was answered somewhere else.
         state.extras.panels.inbox_catch_up.acted = true;
@@ -1200,8 +1250,19 @@ pub fn intercept(
     }
     // Words on a finished page answer it: it is read once they went out.
     let read_after = (status && note_status_id(&id).is_none()).then(|| id.clone());
-    let title = text(&row, "title").to_string();
-    held::hold(state, context, &id, &title, "answered", action, read_after)
+    let answer = held::Answer {
+        item: &id,
+        title: text(&row, "title"),
+        how: "answered",
+        action,
+        read_after,
+        from: if state.extras.panels.inbox_catch_up.solo {
+            Place::Notice
+        } else {
+            Place::Run
+        },
+    };
+    held::hold(state, context, answer)
 }
 
 /// Marks finished items read, a page through its Seen and a to-do style status through its own.
@@ -1292,8 +1353,16 @@ pub fn handle(
     if op == "open" {
         return solo::open(state, context, &field("key"));
     }
+    // The toast's Undo, also once Catch up is closed.
+    if op == "undoHeld" {
+        let id = params.get("id").and_then(Value::as_u64).unwrap_or_default();
+        return held::undo_press(state, context, id);
+    }
+    if op == "undoPage" {
+        let reopen = !state.extras.panels.inbox_catch_up.open;
+        return pages::undo(state, context, &field("page"), reopen);
+    }
     if op == "start" {
-        let mut effects = held::flush(state, context);
         let (rows, statuses) = inbox(state, context);
         let part = match field("part").as_str() {
             "main" => Part::Main,
@@ -1321,11 +1390,10 @@ pub fn handle(
         }
         // The hotkey starts it whatever the Inbox holds; there is nothing to show for an empty one.
         if walked.is_empty() && statuses.is_empty() {
-            effects.push(Effect::Toast {
+            return vec![Effect::Toast {
                 level: "info".to_string(),
                 message: "You're all caught up".to_string(),
-            });
-            return effects;
+            }];
         }
         let asks: Vec<String> = walked
             .iter()
@@ -1341,22 +1409,19 @@ pub fn handle(
                     .map(|row| (status_id(&row).to_string(), row)),
             )
             .collect();
-        let before = std::mem::take(&mut state.extras.panels.inbox_catch_up);
-        state.extras.panels.inbox_catch_up = CatchUpState {
+        let run = &mut state.extras.panels.inbox_catch_up;
+        *run = CatchUpState {
             open: true,
             part,
             statuses,
             asks,
             rows: started,
             beside_panel,
-            hears_pages: before.hears_pages,
-            sent: before.sent,
-            hold_requests: before.hold_requests,
-            cancels: before.cancels,
-            ..CatchUpState::default()
+            hears_pages: run.hears_pages,
+            ..run.closed()
         };
         state.core.request_publish();
-        return effects;
+        return Vec::new();
     }
     if !state.extras.panels.inbox_catch_up.open {
         return Vec::new();
@@ -1365,15 +1430,7 @@ pub fn handle(
         state.core.request_publish();
         return Vec::new();
     }
-    // An answer still waiting goes out before the next step, in the order they were given.
-    let mut effects = if matches!(
-        op.as_str(),
-        "close" | "read" | "readAll" | "later" | "askLater" | "pass"
-    ) {
-        held::flush(state, context)
-    } else {
-        Vec::new()
-    };
+    let mut effects = Vec::new();
     // Every step goes on from the run's own card.
     if !matches!(
         op.as_str(),
@@ -1386,13 +1443,8 @@ pub fn handle(
         "back" => {}
         "restore" => effects.extend(looking::restore(state, context, &field("id"))),
         "close" => {
-            let before = std::mem::take(&mut state.extras.panels.inbox_catch_up);
-            state.extras.panels.inbox_catch_up = CatchUpState {
-                sent: before.sent,
-                hold_requests: before.hold_requests,
-                cancels: before.cancels,
-                ..CatchUpState::default()
-            };
+            let run = &mut state.extras.panels.inbox_catch_up;
+            *run = run.closed();
         }
         "top" => {
             let run = &mut state.extras.panels.inbox_catch_up;
@@ -1505,7 +1557,16 @@ pub fn handle(
                         effects.extend(looking::restore(state, context, id));
                     }
                 }
-                Took::Held => effects.extend(held::undo(state)),
+                Took::Held => {
+                    for id in &step.ids {
+                        effects.extend(held::undo_item(state, context, id));
+                    }
+                }
+                Took::Page => {
+                    for id in &step.ids {
+                        effects.extend(pages::undo_item(state, context, id));
+                    }
+                }
                 Took::TakenBack => {
                     for id in &step.ids {
                         let put_back = json!({ "type": "putAnswerBack", "id": id });
@@ -1601,11 +1662,20 @@ pub fn handle(
             let title = row_of(state, context, &key)
                 .map(|row| text(&row, "title").to_string())
                 .unwrap_or_default();
-            if state.extras.panels.inbox_catch_up.solo {
-                return held::run_now(state, &command, context);
-            }
-            if let Some(held) = held::hold(state, context, &key, &title, &how, &command, None) {
+            let solo = state.extras.panels.inbox_catch_up.solo;
+            let answer = held::Answer {
+                item: &key,
+                title: &title,
+                how: &how,
+                action: &command,
+                read_after: None,
+                from: if solo { Place::Notice } else { Place::Run },
+            };
+            if let Some(held) = held::hold(state, context, answer) {
                 return held;
+            }
+            if solo {
+                return held::run_now(state, &command, context);
             }
             let run = &mut state.extras.panels.inbox_catch_up;
             run.stand_at(&key);
