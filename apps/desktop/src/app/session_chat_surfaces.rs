@@ -335,7 +335,7 @@ impl GhostexGpuiApp {
             .is_some_and(Self::gpui_projected_tab_session_is_chat_eligible);
         has_chat_eligible_projection
             && self
-                .gpui_remote_gxserver_request_target(key.remote_machine_id.as_str())
+                .gpui_remote_gxserver_chat_target(key.remote_machine_id.as_str())
                 .is_some()
     }
 
