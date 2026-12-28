@@ -265,7 +265,8 @@ impl GhostexGpuiApp {
         let (handle, native_view) = (drawer.window, drawer.native_view);
         #[cfg(target_os = "linux")]
         {
-            let (_, app) = (slide_away, cx.entity());
+            let _ = slide_away;
+            let app = cx.entity();
             cx.defer(move |cx| keep_drawer_window(handle, native_view, app, cx));
         }
         #[cfg(not(target_os = "linux"))]
