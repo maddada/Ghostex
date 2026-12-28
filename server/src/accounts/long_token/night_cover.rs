@@ -692,7 +692,8 @@ fn forget_replaced(state: &AppState, db: &Connection, id: &str) {
         Ok(Login::SignIn) => {}
         // `cswap switch` put it there again from `~/.claude`.
         Ok(Login::Token(sha))
-            if sent.left && (sha == sent.token_sha256 || is_earlier(id, &sha)) =>
+            if sent.left
+                && (sha == sent.token_sha256 || (!is_covered(id) && is_earlier(id, &sha))) =>
         {
             sent.left = false;
             let _ = held::keep(db, id, Some(sent));
@@ -1619,20 +1620,42 @@ fn keep(
             change_over::adopt(state, db, id, &sha).map(|_| ())
         }
         Some(Login::Token(sha)) if is_earlier(id, &sha) => {
-            let Some(token) = usable_token(state, id) else {
+            if has_own_sign_in(home, &account) {
+                leave_for_sign_in(state, db, id)?;
+                return move_chats(state, db, id, true);
+            }
+            let Some(token) = tokens::cover_token(&state.paths, id)
+                .filter(|token| token.made_at == cover.token_made_at || may_try(id, token))
+            else {
                 return Ok(());
             };
-            if token.made_at != cover.token_made_at
-                && is_right(state, db, &account, &token)? != Some(true)
-            {
+            let works = if token.made_at != cover.token_made_at {
+                is_right(state, db, &account, &token)?.filter(|right| *right)
+            } else if cover.failed {
+                // The chats may have failed on the earlier one.
+                let organization = account.identity.split_once(':').unwrap_or_default().1;
+                crate::cloud_boxes::pasted_token::belongs(state, &token.sealed, organization)
+            } else {
+                Some(true)
+            };
+            let Some(works) = works else {
                 return Ok(());
-            }
+            };
             if let Some(fingerprint) = put_token(state, db, &account, &token)? {
-                change_cover(db, id, |cover| {
-                    cover.token_sha256 = fingerprint;
-                    cover.token_made_at = token.made_at.clone();
-                    cover.token_ends_at = token.ends_at;
+                change(db, |saved| {
+                    if works {
+                        saved.refused.remove(id);
+                    }
+                    if let Some(cover) = saved.covers.get_mut(id) {
+                        cover.token_sha256 = fingerprint;
+                        cover.token_made_at = token.made_at.clone();
+                        cover.token_ends_at = token.ends_at;
+                        cover.failed = !works;
+                    }
                 })?;
+                if works && cover.failed {
+                    login_works(state, db, id)?;
+                }
             }
             Ok(())
         }
