@@ -250,6 +250,7 @@ impl GhostexGpuiApp {
                         title,
                     },
                     remote,
+                    None,
                     cx,
                 );
             }

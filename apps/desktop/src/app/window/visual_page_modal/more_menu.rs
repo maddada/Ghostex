@@ -385,6 +385,7 @@ impl GpuiVisualPageModalWindow {
                             title,
                         },
                         self.remote.clone(),
+                        Some(self.window_handle),
                         cx,
                     );
                 } else {
