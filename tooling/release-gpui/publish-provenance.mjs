@@ -26,6 +26,7 @@
 
 import path from 'node:path';
 
+import { macInstallerName } from './customer-downloads.mjs';
 import { PRODUCT_IDS, productDefinition } from './product-inputs.mjs';
 import {
   buildReleaseProvenance,
@@ -566,7 +567,8 @@ export function verifyPlannedProductCoverage({ liveAssetNames, plan, releaseProv
 export function verifyReleaseProvenanceAgainstAssets({ liveAssets, releaseProvenance, version }) {
   const failures = [];
   const byName = new Map(liveAssets.map((asset) => [asset.name, asset]));
-  const recorded = new Set([releaseProvenanceAssetName(version)]);
+  // The small Mac installer is made after the release, so its record is its own attestation.
+  const recorded = new Set([releaseProvenanceAssetName(version), macInstallerName(version)]);
   for (const record of Object.values(releaseProvenance.products)) {
     for (const artifact of record.artifacts) {
       recorded.add(artifact.name);
