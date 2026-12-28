@@ -317,6 +317,15 @@ fn question_rows_of(
                 if !form {
                     row["pageId"] = json!(asker.id);
                     row["count"] = json!(page_count(state, &asker));
+                    if state
+                        .session
+                        .resource_index
+                        .view()
+                        .page_by_id_ignore_ascii_case(&asker.id)
+                        .is_some_and(|entry| entry.asks_to_merge)
+                    {
+                        row["asksMerge"] = json!(true);
+                    }
                     // The dock's Mark all read clears these (`dock_with`).
                     row["seenOnly"] = json!(asker.seen_only);
                     // Opened, it keeps its row but no longer counts as unseen: the dock's header

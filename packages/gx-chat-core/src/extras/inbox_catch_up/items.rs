@@ -338,6 +338,7 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
         "page": page,
         "answers": if is_approval { answers::with_roles(found.list) } else { found.list },
         "multiple": row["multiple"] == true,
+        "asksMerge": asks_merge(row),
         "choices": choices,
         "urgent": urgent,
         "body": if is_approval { String::new() } else { body_of(row) },
@@ -679,6 +680,11 @@ fn link_of(row: &Value) -> Value {
     json!({ "label": action["label"], "url": url })
 }
 
+/// Whether its row says Merge? (`row_asks`).
+fn asks_merge(row: &Value) -> bool {
+    super::super::row_asks::asks(row) == Some(super::super::row_asks::Asks::Merge)
+}
+
 fn finished(state: &ChatState, row: &Value) -> Value {
     let id = status_id(row);
     let note = note_status_id(id).is_some();
@@ -713,6 +719,9 @@ fn finished(state: &ChatState, row: &Value) -> Value {
             Value::Null
         },
     });
+    if asks_merge(row) {
+        out["asksMerge"] = json!(true);
+    }
     // For review: listed under its own heading by a client that knows it (`inbox_review`); an older
     // one shows it among the finished, with its plain Seen.
     if review.is_object() {

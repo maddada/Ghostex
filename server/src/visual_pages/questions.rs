@@ -89,6 +89,16 @@ pub(crate) fn stored_page_asks(gxserver_state_dir: &Path, id: &str) -> Option<bo
         .map(|(questions, submits)| submits || !questions.is_empty())
 }
 
+/// Whether the stored page `id` offers to merge: a choice of one of its questions says so.
+pub(super) fn stored_page_asks_to_merge(gxserver_state_dir: &Path, id: &str) -> bool {
+    stored_page_questions(gxserver_state_dir, id).is_some_and(|questions| {
+        questions
+            .iter()
+            .flat_map(|question| &question.choices)
+            .any(|choice| ghostex_gx_chat_core::extras::row_asks::merges(&choice.label))
+    })
+}
+
 fn read_stored_page(gxserver_state_dir: &Path, id: &str) -> Option<(Arc<Vec<PageQuestion>>, bool)> {
     if !is_page_id(id) {
         return None;

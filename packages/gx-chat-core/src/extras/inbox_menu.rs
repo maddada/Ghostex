@@ -69,7 +69,7 @@ fn rows_of(row: &Value) -> Vec<Value> {
     let has = |key: &str| row[key].is_object();
     let mut tell = Vec::new();
     if review {
-        tell.push(entry("approve", "Approve"));
+        tell.push(entry("approve", text(&row["review"]["approve"], "label")));
     }
     if has("reply") {
         tell.push(entry("reply", "Reply\u{2026}"));

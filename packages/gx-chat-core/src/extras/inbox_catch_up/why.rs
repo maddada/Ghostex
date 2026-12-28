@@ -69,7 +69,9 @@ pub(super) fn on_card(state: &ChatState, row: &Value, named: &str, item: Item) -
 }
 
 fn from_thread(row: &Value, thread: &str, item: Item) -> String {
-    let (kind, by) = if item == Item::Finished {
+    let (kind, by) = if item == Item::Finished && row["asksMerge"] == true {
+        ("Waits for your yes", "from")
+    } else if item == Item::Finished {
         ("Finished", "by")
     } else if item == Item::Suggestion {
         (suggestion_kind(row), "from")

@@ -4,24 +4,34 @@
 use super::appearance::ChatAppearance;
 use super::state::NativeChatView;
 use ghostex_gx_chat_core::extras::row_asks::{Asks, asks};
-use ghostex_i18n::{tr, tr_args};
+use ghostex_i18n::tr;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
     SharedString, Styled as _, div, px,
 };
 use serde_json::Value;
 
-/// The word a row at rest shows at its right: what it asks, else its time (`age`).
-pub(crate) fn rest_word(row: &Value, age: String) -> String {
-    match asks(row) {
-        Some(Asks::Allow) => tr("Allow?").to_string(),
-        Some(Asks::Secret) => tr("Secret").to_string(),
-        Some(Asks::Choices(count)) => tr_args("{count} choices", &[("count", &count.to_string())]),
-        Some(Asks::ToDo) => tr("To do").to_string(),
-        Some(Asks::Answer) => tr("To answer").to_string(),
-        Some(Asks::Check) => tr("To check").to_string(),
-        None => age,
-    }
+/// The mark of a row that waits for a yes, which stands before its time; `None` for every other row.
+pub(crate) fn rest_mark(row: &Value) -> Option<String> {
+    Some(match asks(row)? {
+        Asks::Allow => tr("Allow?").to_string(),
+        Asks::Secret => tr("Secret").to_string(),
+        Asks::Merge => tr("Merge?").to_string(),
+    })
+}
+
+/// A row's time takes at least this much ("59m"), so the marks before it stand under each other.
+pub(crate) const AGE_WIDTH: f32 = 28.0;
+
+/// [`rest_mark`]'s words, plain like the time after them and in the title's colour.
+pub(crate) fn mark_text(words: String, size: gpui::Pixels, ink: gpui::Hsla) -> AnyElement {
+    div()
+        .flex_shrink_0()
+        .whitespace_nowrap()
+        .text_size(size)
+        .text_color(ink)
+        .child(words)
+        .into_any_element()
 }
 
 /// Whether this screen has a pointer that can rest on something. A touch screen's browser has none:

@@ -5,8 +5,9 @@
 //! to-do's floating card (dock_ask_modal.rs) with Seen in place of Done; under the pointer a row's
 //! time gives way to its Seen check; "N more" shows the rest in place; Mark all read (under the
 //! header's ⋯) clears them all with the Inbox's Undo toast. No right-click menu. The GPUI web build compiles this file too.
-//! Review (gx-chat-core `extras::inbox_review`) is the first of these sections: its rows say why
-//! they are there in a pill and carry one button, Open and then Approve (`dock_review_row`).
+//! Review (gx-chat-core `extras::inbox_review`) is the first of these sections: its rows show
+//! their time, with Merge? before it on work that waits for a yes, and carry one button, Open and
+//! then Approve (`dock_review_row`).
 //!
 //! CDXC:Coordinators 2026-12-06 SEE-ALSO: the user's decision lives in
 //! packages/gx-chat-core/src/extras/inbox_statuses.rs; the phone draws the same section
@@ -591,7 +592,7 @@ impl NativeChatView {
         }
     }
 
-    /// One item to review: its blue mark, its title, "Not merged" on work that isn't, its one button
+    /// One item to review: its blue mark, its title, Merge? on work that waits for a yes, its one button
     /// (Open, then Approve once opened) and when it came. A press on the row opens it; its ⋯ on hover and a
     /// right-click have its actions (`row_menu`).
     fn dock_review_row(
@@ -601,35 +602,32 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        const PILL_PAD: f32 = 8.0;
         const BUTTON_PAD: f32 = 26.0;
-        const LEAST_TITLE: f32 = 120.0;
         let s = p.scale;
         let key = text(row, "key");
         let review = &row["review"];
         let title = text(row, "title");
-        let pill = text(review, "pill");
         let button = text(&review["button"], "label");
         let sent = text(row, "age");
         let opened = review["opened"] == true;
         let medium = gpui::FontWeight::NORMAL;
-        // At rest only what it asks (CDXC:Inbox 2026-12-27 in gx-chat-core extras/row_asks.rs).
+        // At rest its time, and its mark when it waits for a yes (CDXC:Inbox 2026-12-27 in gx-chat-core extras/row_asks.rs).
         let menu_key = format!("review:{key}");
         let at_rest = !self.row_pointed_at(&menu_key) && !self.dock_row_menu_open(&menu_key);
-        let word = super::row_rest::rest_word(row, sent.clone());
+        let mark_words = super::row_rest::rest_mark(row).filter(|_| at_rest);
         let end_room = if at_rest {
-            dock_text_width(&word, 14.0, p, cx) + DOCK_GAP
+            let mark_room = mark_words
+                .as_ref()
+                .map_or(0.0, |words| dock_text_width(words, 14.0, p, cx) + DOCK_GAP);
+            let age = dock_text_width(&sent, 14.0, p, cx).max(super::row_rest::AGE_WIDTH);
+            mark_room + age + DOCK_GAP
         } else {
             dock_text_width(&button, 14.0, p, cx)
                 + BUTTON_PAD
                 + dock_text_width(&sent, 14.0, p, cx).max(dock_trail_button())
                 + 2.0 * DOCK_GAP
         };
-        let whole = dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - 13.0 - DOCK_GAP - end_room;
-        let pill_room = dock_text_width(&pill, 12.0, p, cx) + 2.0 * PILL_PAD + DOCK_GAP;
-        // In a narrow chat the pill gives its room to the title; the item's card says the rest.
-        let pill_shown = !at_rest && !pill.is_empty() && whole - pill_room >= LEAST_TITLE;
-        let title_room = if pill_shown { whole - pill_room } else { whole };
+        let title_room = dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - 13.0 - DOCK_GAP - end_room;
         let title_cut = dock_text_cut(&title, 14.0, medium, title_room, p, cx);
         let label = div()
             .id(gpui::SharedString::from(format!("dock-review-title:{key}")))
@@ -651,17 +649,6 @@ impl NativeChatView {
             .size(px(13.0 * s))
             .text_color(color)
             .when(opened, |mark| mark.opacity(0.55));
-        let why = pill_shown.then(|| {
-            div()
-                .flex_shrink_0()
-                .px(px(PILL_PAD * s))
-                .rounded_full()
-                .bg(p.foreground.opacity(0.07))
-                .text_size(px(12.0 * s))
-                .line_height(px(19.0 * s))
-                .text_color(p.card_muted)
-                .child(pill)
-        });
         let act = {
             let row = row.clone();
             self.tone_button(
@@ -719,18 +706,23 @@ impl NativeChatView {
             .gap(px(DOCK_GAP * s))
             .child(mark)
             .child(label)
-            .children(why)
             .when(!at_rest, |line| line.child(act).child(stamp))
+            .children(
+                mark_words
+                    .map(|words| super::row_rest::mark_text(words, px(14.0 * s), p.foreground)),
+            )
             .when(at_rest, |line| {
                 line.child(
                     div()
                         .flex_shrink_0()
                         // As tall as with its button, so the row keeps its height.
                         .h(px(dock_trail_button() * s))
+                        .min_w(px(super::row_rest::AGE_WIDTH * s))
                         .flex()
                         .items_center()
+                        .justify_end()
                         .text_color(p.muted)
-                        .child(word),
+                        .child(sent),
                 )
             });
         let row = row.clone();

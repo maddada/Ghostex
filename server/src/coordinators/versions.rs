@@ -318,6 +318,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "78a2147ddcea77fc",
         changes: "- **Typed answers in `item show` / `item list`:** free-text answers on settled asks now show a short placeholder by default instead of printing the user's whole typed reply. Pass `--answers` when you actually need the full text.",
     },
+    CoordinatorRelease {
+        version: "2.50",
+        instructions: "23866185483d64b5",
+        changes: "- **A yes you wait for is always a question:** rows under Review now show only their time, so the user no longer sees from a page or status there that you wait for them. When work waits for their yes, ask \"Merge it?\" with the choice `Merge it` (or `Merge PR #12`), on the Live page or with `item ask`: it waits under Pings with the mark **Merge?**. Never write \"say yes before this is merged\" on a page or in a status that asks nothing. A status that links a ready pull request says **Merge?** too, so link an open one only when it waits for their yes. When the work gets merged without the answer, take the question back. `--review` stays for something to try or look at.",
+    },
 ];
 
 /// A `major.minor` coordinator version.
