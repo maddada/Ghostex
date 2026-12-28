@@ -248,10 +248,14 @@ pub(super) fn board_groups_empty(board: &Value) -> bool {
 
 /// The board's content height (unscaled): its header, each group's line, an open group's rows
 /// and its "N more" line.
-pub(super) fn board_height_with<F, G>(board: &Value, mut enrich_dock: F, mut group_rows: G) -> f32
+pub(super) fn board_height_with<'a, F, G>(
+    board: &'a Value,
+    mut enrich_dock: F,
+    mut group_rows: G,
+) -> f32
 where
     F: FnMut(&Value) -> Value,
-    G: FnMut(&str, &Value) -> (Vec<Value>, String),
+    G: FnMut(&str, &'a Value) -> (&'a [Value], String),
 {
     // The header (the Work panel has none, only "Nothing open" when no group shows), and room
     // under the last group's line: the panel's own bottom padding cut the last line ("Finished
@@ -268,7 +272,7 @@ where
         let id = text(group, "id");
         let (rows, more_label) = group_rows(&id, group);
         height += GROUP_HEIGHT;
-        for row in &rows {
+        for row in rows {
             height += CARD_GAP
                 + if row["dock"].is_object() {
                     let enriched = enrich_dock(row);

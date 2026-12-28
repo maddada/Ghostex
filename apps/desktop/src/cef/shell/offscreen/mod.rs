@@ -376,21 +376,17 @@ impl OffscreenBrowser {
     }
 
     /// The element's size in DIPs and the window's scale; Chromium paints again at the new size.
-    pub fn resize(&self, width: i32, height: i32, scale: f32, screen: (i32, i32)) {
-        let (resized, rescaled) = self.shared.view.set_geometry(width, height, scale, screen);
-        let Some(host) = self.host() else {
-            return;
-        };
-        if rescaled {
-            host.notify_screen_info_changed();
-        }
-        if resized || rescaled {
-            host.was_resized();
-            self.shared
-                .view
-                .frame_rate()
-                .note_load_activity(&self.browser);
-        }
+    /// False when the page does not take it yet (`OffscreenView::place`).
+    pub fn resize(&self, width: i32, height: i32, scale: f32, screen: (i32, i32)) -> bool {
+        self.shared.view.place(
+            &self.browser,
+            PagePlace {
+                size: (width, height),
+                scale,
+                screen,
+                display: None,
+            },
+        )
     }
 
     /// Loads `url` (a new revision of the slot).

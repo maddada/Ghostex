@@ -214,7 +214,7 @@ impl GhostexGpuiApp {
                                 )
                             })
                             .child(match mode {
-                                Some(mode) => self.render_project_editor_surface(mode, window, cx),
+                                Some(mode) => self.render_view_panel_surface(mode, window, cx),
                                 None => self.render_view_picker(cx),
                             })
                             .window_corner_pane(),
@@ -373,7 +373,7 @@ impl GhostexGpuiApp {
                         )
                     })
                     .child(match mode {
-                        Some(mode) => self.render_project_editor_surface(mode, window, cx),
+                        Some(mode) => self.render_view_panel_surface(mode, window, cx),
                         None => self.render_view_picker(cx),
                     })
                     .window_corner_pane(),
