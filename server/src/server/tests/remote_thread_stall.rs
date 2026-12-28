@@ -319,6 +319,15 @@ async fn a_native_remote_thread_mid_command_neither_asks_nor_finishes() {
     crate::connected_computers::tests::reset();
 }
 
+async fn answers(remote: &Remote, computer: &crate::connected_computers::ConnectedComputer) {
+    let (state, computer) = (remote.local.clone(), computer.clone());
+    tokio::task::spawn_blocking(move || {
+        crate::notification_feed::standing_still::computer_answers(&state, &computer)
+    })
+    .await
+    .expect("answers");
+}
+
 /// The bell says once that a computer with a working agent is gone, after ten minutes, and takes it
 /// back when the computer answers (notification_feed/standing_still.rs).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -340,13 +349,22 @@ async fn a_computer_gone_for_ten_minutes_while_an_agent_works_there_counts_in_th
     };
     let start = 1_000 * MINUTE;
     pass(&remote, &memory, start).await;
+    assert!(crate::connected_computers::known_laptop("S5r").is_some());
+    let here = crate::connected_computers::find("S5r").expect("connected");
     crate::connected_computers::tests::reset();
+    // A laptop may be closed for as long as it likes.
+    crate::connected_computers::note_laptop("S5r", "Omarchy", true);
+    pass(&remote, &memory, start + MINUTE).await;
+    pass(&remote, &memory, start + 11 * MINUTE).await;
+    assert_eq!(counting(), 0);
+    answers(&remote, &here).await;
+    crate::connected_computers::note_laptop("S5r", "Omarchy", false);
     pass(&remote, &memory, start + MINUTE).await;
     pass(&remote, &memory, start + 10 * MINUTE).await;
     assert_eq!(counting(), 0);
     pass(&remote, &memory, start + 11 * MINUTE).await;
     pass(&remote, &memory, start + 30 * MINUTE).await;
     assert_eq!(counting(), 1);
-    crate::notification_feed::standing_still::computer_answers(&remote.local, "S5r");
+    answers(&remote, &here).await;
     assert_eq!(counting(), 0);
 }

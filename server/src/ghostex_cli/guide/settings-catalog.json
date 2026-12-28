@@ -14562,6 +14562,18 @@
       "agentWritable": true
     },
     {
+      "key": "issuesViewTabHidden",
+      "title": "Hide Issues view",
+      "subtitle": "Stop offering the Issues view, which shows once Linear, Jira or GitHub is connected. Tickets stay linked to your chats.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "viewOrder",
+      "sectionTitle": "Views",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
       "key": "docsViewTabHidden",
       "title": "Hide Files view",
       "subtitle": "Stop offering the Files view, so it is missing from the view panel tab strip, its + menu and the view picker.",
@@ -15191,6 +15203,17 @@
       "key": "canvas",
       "title": "Canvas",
       "subtitle": "Hide the built-in drawing board. Its drawings stay in each project's .ghostex/drawings folder.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "issues",
+      "title": "Issues",
+      "subtitle": "Stop offering the Issues view, which shows once Linear, Jira or GitHub is connected. Tickets stay linked to your chats.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",

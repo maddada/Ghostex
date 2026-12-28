@@ -895,7 +895,7 @@ impl GpuiTitlebarReadingPanel {
                                 div()
                                     .flex_shrink_0()
                                     .whitespace_nowrap()
-                                    .child(ghostex_i18n::tr(item.kind.label()).to_owned()),
+                                    .child(ghostex_i18n::tr(item.label()).to_owned()),
                             )
                             .when_some(item.computer_icon, |this, icon| {
                                 this.child(Self::render_notification_computer_icon(icon))

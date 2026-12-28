@@ -138,7 +138,7 @@ impl GhostexGpuiApp {
             .map(|e| &e.status)
     }
     pub(crate) fn custom_project_view_visible(&self, view: &GpuiCustomView) -> bool {
-        if !view.enabled {
+        if !view.enabled && !self.in_own_pane(TitlebarMode::Extension(view.id)) {
             return false;
         }
         if view.definition.get("source").is_none() {
@@ -317,10 +317,10 @@ impl GhostexGpuiApp {
         let Some(project_id) = snapshot.active_project_id.as_ref().map(|id| id.0.clone()) else {
             return;
         };
-        for view in super::project_websites::website_views()
-            .into_iter()
-            .filter(|view| view.enabled)
-        {
+        for view in super::project_websites::website_views() {
+            if !view.enabled && !self.pane_holds_extension(view.id, &project_id) {
+                continue;
+            }
             let provider =
                 super::project_websites::website_provider(view.id).expect("website provider");
             let home = self.website_home(provider, &project_id);
@@ -368,10 +368,12 @@ impl GhostexGpuiApp {
                 .unwrap_or(id)
         });
         for view in gpui_custom_views_from_settings().iter().filter(|v| {
-            v.enabled
-                && v.definition.get("source").is_some()
+            v.definition.get("source").is_some()
                 && super::project_websites::website_provider(v.id).is_none()
         }) {
+            if !view.enabled && !self.pane_holds_extension(view.id, &project_id) {
+                continue;
+            }
             let key = format!("{project_id}\n{}", view.id.as_str());
             if text(&view.definition, "availability") == "selected"
                 && !view.definition["projectIds"]
@@ -396,6 +398,8 @@ impl GhostexGpuiApp {
             }
             let mut definition = view.definition.clone();
             if let Some(object) = definition.as_object_mut() {
+                // An open pane goes on when the view is turned off.
+                object.remove("enabled");
                 object.remove("projectBindings");
                 object.remove("projectIds");
             }
@@ -444,7 +448,8 @@ impl GhostexGpuiApp {
                             let active = (app.active_mode == TitlebarMode::Extension(id)
                                 && app.project_view_key(id).as_deref() == Some(key.as_str()))
                                 || app.pane_shows_extension(id, &project_id);
-                            let enabled = gpui_enabled_custom_view(id).is_some();
+                            let enabled = gpui_enabled_custom_view(id).is_some()
+                                || app.pane_holds_extension(id, &project_id);
                             let request_target =
                                 match gpui_remote_project_reference_from_project_id(&project_id) {
                                     Some(remote) => Some(app.gpui_remote_gxserver_request_target(
