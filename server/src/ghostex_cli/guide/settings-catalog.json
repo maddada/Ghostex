@@ -449,6 +449,22 @@
       "agentWritable": true
     },
     {
+      "key": "popUpSeconds",
+      "title": "Pop-ups stay for",
+      "subtitle": "How many seconds a pop-up message stays before it goes away, from 1 to 60. It stays longer while you point at it. Pop-ups with Undo keep their own time.",
+      "tab": "experience",
+      "tabTitle": "General",
+      "section": "windowLayout",
+      "sectionTitle": "Window & Layout",
+      "type": "number",
+      "default": 8,
+      "min": 1,
+      "max": 60,
+      "step": 1,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
       "key": "workspacePaneGap",
       "title": "Pane gap",
       "subtitle": "Gap in pixels between split panes in the Agents view.",

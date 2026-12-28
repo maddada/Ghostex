@@ -10200,5 +10200,8 @@
  "Minimize window": "Réduire la fenêtre",
  "Restore window": "Restaurer la fenêtre",
  "With a pane in view, the X in the window's corner asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.": "Quand un volet est visible, le X dans le coin de la fenêtre demande si vous visez la fenêtre ou seulement le volet. Alt+F4 et la barre des tâches ferment la fenêtre immédiatement.",
- "Your chats keep running, and the panes are back when you open Ghostex again.": "Vos chats continuent de tourner et les volets reviennent quand vous rouvrez Ghostex."
+ "Your chats keep running, and the panes are back when you open Ghostex again.": "Vos chats continuent de tourner et les volets reviennent quand vous rouvrez Ghostex.",
+ "Pop-ups": "Messages contextuels",
+ "Pop-ups stay for": "Durée des messages contextuels",
+ "How many seconds a pop-up message stays before it goes away, from 1 to 60. It stays longer while you point at it. Pop-ups with Undo keep their own time.": "Nombre de secondes pendant lesquelles un message contextuel reste affiché avant de disparaître, de 1 à 60. Il reste plus longtemps tant que vous le pointez. Ceux avec Annuler gardent leur propre durée."
 }

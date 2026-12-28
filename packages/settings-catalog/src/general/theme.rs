@@ -118,6 +118,9 @@ pub(crate) fn window_layout() -> Section {
             row("sidebarCollapseAnimationDurationMs", "Fold speed", "How many milliseconds sidebar sections, groups and projects take to fold open and closed. 0 turns it off. Animations sets it too."),
             row("closeSidePanelWithLastTab", "Close side panel with its last tab", "Close the side panel when you close its last tab, instead of showing the Open a view picker."),
             row("keepPageOpenWhenOpenedOutside", "Keep the page open in Ghostex too", "When you open a page or document outside Ghostex, leave it open here as well. Off closes it here."),
+            // CDXC:Settings 2026-12-28 DECISION:
+            // User, on GitHub issue #2886: "build it somewhere in interface but bottom of power user flags pls / let him pick time in seconds as he likes like we do for unsend (same look". So it is the last row of the Power User Flags that hold the interface's window and panel rows, with Unsend's seconds field. It sets plain pop-ups only: Undo, Unsend and others with a time of their own keep it (`GpuiAppToast::shown_ms` in the desktop's window/toast.rs).
+            row("popUpSeconds", "Pop-ups stay for", "How many seconds a pop-up message stays before it goes away, from 1 to 60. It stays longer while you point at it. Pop-ups with Undo keep their own time."),
     ];
     section("windowLayout", "Window & Layout", rows)
 }

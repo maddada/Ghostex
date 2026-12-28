@@ -10200,5 +10200,8 @@
  "Minimize window": "Minimizar janela",
  "Restore window": "Restaurar janela",
  "With a pane in view, the X in the window's corner asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.": "Com um painel à vista, o X no canto da janela pergunta se você quer fechar a janela ou só o painel. Alt+F4 e a barra de tarefas fecham a janela na hora.",
- "Your chats keep running, and the panes are back when you open Ghostex again.": "Seus chats continuam rodando, e os painéis voltam quando você abrir o Ghostex de novo."
+ "Your chats keep running, and the panes are back when you open Ghostex again.": "Seus chats continuam rodando, e os painéis voltam quando você abrir o Ghostex de novo.",
+ "Pop-ups": "Mensagens pop-up",
+ "Pop-ups stay for": "Mensagens pop-up ficam por",
+ "How many seconds a pop-up message stays before it goes away, from 1 to 60. It stays longer while you point at it. Pop-ups with Undo keep their own time.": "Quantos segundos uma mensagem pop-up fica antes de sumir, de 1 a 60. Ela fica mais tempo enquanto você aponta para ela. As que têm Desfazer mantêm o próprio tempo."
 }

@@ -1,6 +1,6 @@
 //! The rows this view draws on Settings > General: Text and size (the App font, Scale and More size
 //! options), and in the page's Power User Flags how the chat's text reads, the sidebar's width, the
-//! window's frame, the active pane's outline and the panels. The General page
+//! window's frame, the active pane's outline, the panels and how long pop-ups stay. The General page
 //! (tabs/general/first_page.rs) holds a [`ThemeTab`] made for it and asks for them, as Settings >
 //! Terminal does (terminal_page.rs) (CDXC:Settings 2026-12-28 in the settings catalog's layout.rs).
 use super::super::super::fields::settings_section;
@@ -65,6 +65,7 @@ impl ThemeTab {
             ("windowFrame", self.window_frame_section(&t, cx)),
             ("panes", self.panes_section(&t, window, cx)),
             ("panels", self.panels_section(&t, window, cx)),
+            ("popUps", self.pop_ups_section(&t, window, cx)),
         ]
         .into_iter()
         .filter_map(|(anchor, section)| Some(PageBlock::section(anchor, section?)))

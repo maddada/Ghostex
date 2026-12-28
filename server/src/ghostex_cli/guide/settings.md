@@ -47,6 +47,7 @@ How to use this file:
 - **Fold speed** `sidebarCollapseAnimationDurationMs` (number 0 to 1000 step 100 default 400) [power user flag]: How many milliseconds sidebar sections, groups and projects take to fold open and closed. 0 turns it off. Animations sets it too.
 - **Close side panel with its last tab** `closeSidePanelWithLastTab` (boolean, default true) [power user flag]: Close the side panel when you close its last tab, instead of showing the Open a view picker.
 - **Keep the page open in Ghostex too** `keepPageOpenWhenOpenedOutside` (boolean, default false) [power user flag]: When you open a page or document outside Ghostex, leave it open here as well. Off closes it here.
+- **Pop-ups stay for** `popUpSeconds` (number 1 to 60 step 1 default 8) [power user flag]: How many seconds a pop-up message stays before it goes away, from 1 to 60. It stays longer while you point at it. Pop-ups with Undo keep their own time.
 - **Pane gap** `workspacePaneGap` (number default 6) [power user flag]: Gap in pixels between split panes in the Agents view.
 ## Chat (tab `chat`)
 

@@ -10201,5 +10201,8 @@
  "Minimize window": "Pencereyi küçült",
  "Restore window": "Pencereyi geri yükle",
  "With a pane in view, the X in the window's corner asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.": "Bir panel görünürken pencerenin köşesindeki X, pencereyi mi yoksa yalnızca paneli mi kapatmak istediğinizi sorar. Alt+F4 ve görev çubuğu pencereyi hemen kapatır.",
- "Your chats keep running, and the panes are back when you open Ghostex again.": "Sohbetleriniz çalışmaya devam eder ve Ghostex'i yeniden açtığınızda paneller geri gelir."
+ "Your chats keep running, and the panes are back when you open Ghostex again.": "Sohbetleriniz çalışmaya devam eder ve Ghostex'i yeniden açtığınızda paneller geri gelir.",
+ "Pop-ups": "Açılır mesajlar",
+ "Pop-ups stay for": "Açılır mesajların kalma süresi",
+ "How many seconds a pop-up message stays before it goes away, from 1 to 60. It stays longer while you point at it. Pop-ups with Undo keep their own time.": "Bir açılır mesajın kaybolmadan önce kaç saniye kalacağı, 1 ile 60 arası. Üzerine geldiğiniz sürece daha uzun kalır. Geri Al düğmesi olanlar kendi süresini korur."
 }

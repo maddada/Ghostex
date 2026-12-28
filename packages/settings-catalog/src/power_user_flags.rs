@@ -70,6 +70,7 @@ pub const PAGES: &[PageFlags] = &[
             "showActivePaneOutline",
             "workspaceActivePaneBorderColor",
             "workspaceActivePaneBorderColorLight",
+            "popUpSeconds",
         ],
     },
     PageFlags {

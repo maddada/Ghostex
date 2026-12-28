@@ -10201,5 +10201,8 @@
  "Minimize window": "Minimizar ventana",
  "Restore window": "Restaurar ventana",
  "With a pane in view, the X in the window's corner asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.": "Con un panel a la vista, la X de la esquina de la ventana pregunta si quieres cerrar la ventana o solo el panel. Alt+F4 y la barra de tareas cierran la ventana al instante.",
- "Your chats keep running, and the panes are back when you open Ghostex again.": "Tus chats siguen funcionando y los paneles vuelven cuando abras Ghostex de nuevo."
+ "Your chats keep running, and the panes are back when you open Ghostex again.": "Tus chats siguen funcionando y los paneles vuelven cuando abras Ghostex de nuevo.",
+ "Pop-ups": "Mensajes emergentes",
+ "Pop-ups stay for": "Los mensajes emergentes duran",
+ "How many seconds a pop-up message stays before it goes away, from 1 to 60. It stays longer while you point at it. Pop-ups with Undo keep their own time.": "Cuántos segundos permanece un mensaje emergente antes de desaparecer, de 1 a 60. Permanece más tiempo mientras lo señalas. Los que tienen Deshacer conservan su propio tiempo."
 }
