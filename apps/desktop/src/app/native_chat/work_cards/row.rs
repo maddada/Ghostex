@@ -221,14 +221,6 @@ impl NativeChatView {
             0.0
         };
         let reply_width = reply_width + details_width;
-        // Jump to context before Reply, on a row whose asking message is in another chat (gx-chat-core
-        // `work_cards::context_of`).
-        let context_button = if look.buttons.is_some() || settled {
-            None
-        } else {
-            self.dock_context_icon(&key, row, p, cx)
-        };
-        let reply_width = reply_width + context_button.as_ref().map_or(0.0, |_| icon_width + 6.0);
         let all_width = buttons_width(&widths) + reply_width;
         // The answers and Reply are one line, never wrapped: when they do not all fit beside the
         // title, the answers fold into one Choose an answer dropdown in their place. Measured, with
@@ -272,13 +264,12 @@ impl NativeChatView {
         if has_details_button {
             buttons.push(self.dock_details_button(&key, p, cx));
         }
-        // Reply is always the rightmost button, whatever stands before it (answers, Details, Jump
-        // to context), so it never shifts between rows.
+        // Reply is always the rightmost button, whatever stands before it (answers, Details),
+        // so it never shifts between rows.
         //
         // CDXC:Coordinators 2026-11-20 DECISION:
         // User, of a thread to-do whose Jump to context sat right of Reply: "switch it so Reply is
         // always on the most right instead of shifting around".
-        buttons.extend(context_button);
         if let Some(answer) = &reply_answer {
             buttons.push(self.dock_reply_icon(&format!("{key}:reply"), answer, busy, p, cx));
         }

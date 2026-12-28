@@ -385,7 +385,22 @@ impl InboxPage {
                     )
                     .when(!from.is_empty(), |head| {
                         head.child(small(masked_string(from), p))
-                    }),
+                    })
+                    .children(
+                        (self.run(cx).and_then(|run| run.session(entry)))
+                            .and_then(|session| {
+                                self.sender(
+                                    SharedString::from(format!("inbox-run-sender-{}", entry.key)),
+                                    &session,
+                                    &entry.row,
+                                    &entry.key,
+                                    p,
+                                    cx,
+                                )
+                            })
+                            // Its words stand under the title's, its padding beside them.
+                            .map(|sender| h_flex().ml(at(-8.0)).child(sender)),
+                    ),
             )
             .children(self.run_text(run, entry, p, cx))
             .into_any_element()

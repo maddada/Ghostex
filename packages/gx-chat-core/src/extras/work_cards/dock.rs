@@ -269,7 +269,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 "holds": ask["holds"] == true,
             });
             row["showInChat"] = show_in_chat(&turns, asked_in, &key);
-            row["context"] = context_of(ask);
+            row["asker"] = ask["fromThread"].clone();
+            row["askedAt"] = json!(at);
             // If an ask (e.g. from an older server) links a Live page that is not already open in
             // Pings, expose the floating card's native "Open Live page" button in its footer
             // (CDXC:Coordinators 2026-12-15 DECISION on G6vgz.Q1609).
@@ -788,6 +789,9 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         super::recent_answers::trim(recent_entries.into_iter().map(|(_, row)| row).collect());
     let starred = crate::questions::later::starred_page_ids(state);
     crate::extras::recent_menu::add(state, &mut recent_rows);
+    for rows in [&mut rows, &mut statuses, &mut snoozed_rows] {
+        crate::extras::inbox_sender::add(state, rows);
+    }
     for rows in [
         &mut rows,
         &mut statuses,
@@ -1354,13 +1358,21 @@ pub fn panel_actions_with(
             .next_back()
             .unwrap_or(at);
         let show = show_in_chat(&turns, asked_in, &key);
+        let mut asked = json!({
+            "key": key,
+            "title": text(ask, "text"),
+            "asker": ask["fromThread"],
+            "askedAt": at,
+        });
+        crate::extras::inbox_sender::add(state, std::slice::from_mut(&mut asked));
         return json!({
             "reply": { "item": reference, "key": key, "tag": tag, "name": reply_name(text(ask, "text")), "title": reply_title(text(ask, "text")) },
             "dismiss": card["cancel"],
             "markAnswered": card["markAnswered"],
             "snooze": card["snooze"],
-            // Jump to context on its Work panel card (`context_of`).
-            "context": context_of(ask),
+            // Who asked, which its Work panel card names.
+            "sender": asked["sender"],
+            "openThread": asked["openThread"],
             "showInChat": show,
         });
     }
