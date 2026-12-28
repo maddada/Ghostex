@@ -153,6 +153,7 @@ async fn connect_browser_addresses(
     Err(last_error)
 }
 
+#[crate::one_copy]
 async fn relay(socket: WebSocket, stream: TcpStream) -> Result<()> {
     let (mut browser_tx, mut browser_rx) = socket.split();
     let (mut host_rx, mut host_tx) = stream.into_split();

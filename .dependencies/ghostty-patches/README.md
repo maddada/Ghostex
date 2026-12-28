@@ -32,27 +32,20 @@ After a sync always:
 1. `cd .dependencies/ghostty && zig build test-lib-vt` (full suite must pass)
 2. `cd apps/desktop && cargo check` (build.rs rebuilds libghostty-vt.a)
 3. Re-audit `apps/desktop/src/ghostty_vt.rs` and
-   `apps/desktop/src/ghostty_kit.rs` against `.dependencies/ghostty/include/` —
-   **the implicit C enums (especially
+   `apps/desktop/src/crash_report/catcher.rs` against `.dependencies/ghostty/include/` and the
+   vendored sentry.h, and `apps/desktop/scripts/build-crash-catcher.sh` against how
+   `src/build/SharedDeps.zig` builds Sentry and Breakpad — **the implicit C enums (especially
    `ghostty_action_tag_e`) renumber when upstream inserts entries, and Rust
    FFI decls are trusted blindly by the compiler.** The 2026-08-14 sync
    caught a silent +2 shift in every action tag this way.
-4. Rebuild the local GhosttyKit xcframework (macOS):
-   `cd .dependencies/ghostty && zig build -Demit-xcframework -Dxcframework-target=universal -Demit-macos-app=false -Doptimize=ReleaseSafe`
-   (with `DEVELOPER_DIR`, `SDKROOT` and `GHOSTTY_METAL_DEVELOPER_DIR` set the
-   way `apps/desktop/scripts/build-macos-app.sh` prints them). The sync keeps
-   the old xcframework in place, so every desktop build keeps linking while
-   this runs; building it in a staging copy first and swapping the files in
-   right after the sync keeps the mismatch window to seconds.
-5. Nothing to do for the web build: `cargo xtask` rebuilds its cached wasm
+4. Nothing to do for the web build: `cargo xtask` rebuilds its cached wasm
    archive (`apps/gpui-web/target/libghostty-vt-wasm/`) by itself when
    `UPSTREAM` or a patch file here has changed.
-6. Check `copy-on-select` and any other Ghostty config key whose values
+5. Check `copy-on-select` and any other Ghostty config key whose values
    `apps/desktop/src/terminal_ghostty_surface.rs` parses from the finalized
    config string: upstream renames values there (Ghostty 1.4 did for
    `copy-on-select`), and the parse matches on literal strings.
-
-7. Move the zmx fork's pin (`build.zig.zon` in the zmx repository) to the same
+6. Move the zmx fork's pin (`build.zig.zon` in the zmx repository) to the same
    engine. zmx can only pin a repository, so a patch it needs (`src/terminal/`
    fixes like `0012`) goes on a new branch and tag in maddada/ghostty; use
    `zig fetch` for the content hash. **Never delete or move a branch
@@ -68,38 +61,12 @@ After a sync always:
   bundled themes in lib-vt builds (the desktop app embeds them), and skips
   the GTK pkg-config probe on Windows (hard-fails when PATH has an
   unavailable drive).
-- **0002-build-xcframework-lazy-universal** — only build the universal
-  (x86_64+arm64) GhosttyKit library when `-Dxcframework-target=universal`
-  is requested.
-- **0003-build-metallib-developer-dir-override** — honor
-  `GHOSTTY_METAL_DEVELOPER_DIR` for the metal/metallib xcrun steps
-  (macOS-27 machines whose default toolchain lacks the Metal compiler).
-- **0005-embed-config-string-apis** — `ghostty_config_load_string` +
-  `ghostty_config_to_string` C APIs used by the desktop app to round-trip
-  Ghostty config through embedded hosts. Its `include/ghostty.h` diff also
-  carries the declaration for 0008 (regen diffs each file whole, so a header
-  can belong to only one patch).
 - **0006-mouse-cmd-click-encode-and-mod-dedupe** — encode macOS Cmd as the
   Ctrl bit in terminal mouse protocols (Cmd-click opens paths/links in
   TUIs) and include binding modifiers in same-cell motion dedupe so
   pressing Cmd over a cell still reaches the TUI (`last_mods` plumbing, in
   the shared encoder and in libghostty-vt's C encoder, which the GPUI terminal
-  uses;
-  the `Surface.zig` `event_mods` hunks in patch 0007 belong to this
-  feature). Ships two regression tests.
-- **0007-teardown-deadlock-hardening** — every cross-thread mailbox push
-  reachable during `ghostty_surface_free` teardown becomes bounded (1s)
-  instead of `.forever`, the renderer completion callback releases its
-  frame semaphore before any potentially-blocking push, `killCommand`'s
-  process-group kill loop escalates SIGHUP→SIGKILL and gives up after ~5s,
-  and the fork/setsid pgid retry is bounded. Fixes the 2026-07-10/11
-  process-wide freeze family (io-thread ↔ app-thread join cycles). Also
-  contains a bounds guard on the renderer's shaper-cell advance scan.
-- **0008-embed-custom-shader-msl-api** — Darwin-only
-  `ghostty_custom_shader_load_msl`, which runs a Shadertoy custom shader file
-  through Ghostty's own `renderer/shadertoy.zig` pipeline (uniform prefix,
-  glslang, SPIRV-Cross) and returns the MSL for Ghostex terminal shaders. The
-  result is freed with `ghostty_string_free`.
+  uses). Ships two regression tests.
 - **0009-translate-c-windows-cross-libc** — when lib-vt is cross-compiled for
   Windows MSVC on another OS (the winvm cross-build on Linux), translate-c runs
   get the Zig libc file named by `GHOSTTY_WINDOWS_LIBC`, the same file
@@ -112,12 +79,6 @@ After a sync always:
   themes, removes `Zenbones Light` (which Settings offers) and adds 385 that
   Settings does not list. Move the package on its own, together with
   `GHOSTTY_THEME_SETTING_OPTIONS`, and drop this patch then.
-- **0011-live-process-environment** — when Ghostty is embedded through the C
-  API, `global.environ()` reads the process environment afresh instead of
-  keeping the slice from init, which the app's own `setenv` can leave pointing
-  at freed memory; `os/open.zig` always passes that environment to `spawn`.
-  Fixes the 11.9.0 macOS crash when a settings change reloaded the terminal
-  config (GitHub #653). Only GhosttyKit runs this code, libghostty-vt does not.
 - **0012-hyperlink-capacity-adds-no-room** — upstream `078c188f0` unchanged:
   a page's link, style or string storage no longer "grows" to a size that holds
   no more than before. Without it, narrowing a terminal with about 1,660
@@ -129,10 +90,6 @@ After a sync always:
 - Upstream `66af4c74` to `58deb5fb`, the tag `vt-1.1.0` (485 commits). A tagged
   release instead of the newest commit: the terminal changes after it (Kitty
   image cleanup, `DECCOLM` as a window request) were a week old at the time.
-- `0007`: upstream made a `.forever` push always succeed and dropped the
-  `== 0` check in `termio/mailbox.zig`; the patch replaces that line, so only
-  its context changed. No new unbounded push appeared on the teardown paths it
-  bounds. A drain now wakes every waiting producer.
 - `0006` now also covers `src/terminal/c/mouse_encode.zig`. The C encoder used
   to forget the last cell on every sync, so Ghostex, which syncs before each
   event, reported every pointer movement. It now keeps the cell while nothing
@@ -140,18 +97,22 @@ After a sync always:
   also drop a Ctrl or Cmd press over the same cell.
 - `0010` and `0012` are new. Every other patch applied unchanged apart from
   line offsets.
-- `0011` had been in the tree since 2026-11-18 without a patch file, so this
-  sync first dropped it. Comparing the old tree with its base plus the old
-  series showed no other unrecorded change. Make that comparison before a sync.
 - FFI audit (step 3): every function, constant and struct in
   `apps/desktop/src/ghostty_vt/ffi.rs` has the same signature, value and layout
   in the 1.1.0 headers. New values are additions, and mode 9001
   (win32-input-mode) never changes key encoding unless the host turns it on.
-  `ghostty.h` did not change.
 - The root `.gitignore` gained exceptions for `dist/`, where upstream added its
   documentation pages.
 - The zmx fork's `build.zig.zon` pins the same commit plus `0012`: commit
   `39d7b642` of maddada/ghostty, by commit and content hash.
+
+## Dropped on 2026-12-26 (terminal shaders and GhosttyKit removed)
+
+The app no longer links GhosttyKit, so the changes only that library used are gone from the tree and
+the series: `0002-build-xcframework-lazy-universal`, `0003-build-metallib-developer-dir-override`,
+`0005-embed-config-string-apis`, `0007-teardown-deadlock-hardening`,
+`0008-embed-custom-shader-msl-api`, and the live-environment fix of 2026-11-18 (`src/global.zig`,
+`src/os/open.zig`), which never had a patch here. All of it is in git history.
 
 ## Rebased in the 2026-11-06 sync (Ghostty 1.4.0 and the frozen C ABI)
 

@@ -80,7 +80,8 @@ fn together<'a>(
 impl Scene {
     /// Puts everything open where `rows` has it, and the lanes in their order, without the ones that
     /// are away. What no row has stays where it is. The view goes along with what has the focus,
-    /// or with `stays` it doesn't, unless that was all there was in its lane. Returns whether anything changed.
+    /// or with `stays`, when the user took something away by hand, it doesn't, and a lane that gave
+    /// away all it had stays too. Returns whether anything changed.
     pub fn follow_lanes(&mut self, rows: &[Row], stays: bool) -> bool {
         let before = self.ids();
         let in_view = self.lanes.current().is_some();
@@ -156,6 +157,11 @@ impl Scene {
             self.stay(before);
         }
         self.lanes.away = rows.iter().filter(|r| r.away).map(|r| r.lane).collect();
+        // The app doesn't list it now, as before a computer it is on is there.
+        let listed: HashSet<LaneId> = rows.iter().map(|r| r.lane).collect();
+        let unlisted = |l: &&Lane| l.is_empty() && !listed.contains(&l.id);
+        let unlisted = self.lanes.list().iter().filter(unlisted).map(|l| l.id);
+        self.lanes.away.extend(unlisted.collect::<Vec<_>>());
         let order: Vec<LaneId> = rows.iter().map(|row| row.lane).collect();
         if self.follows(rows, &order) {
             self.lanes.arrange(order);
@@ -169,7 +175,8 @@ impl Scene {
             .iter()
             .flat_map(|row| row.contents.iter().map(move |content| (*content, row)))
             .collect();
-        for lane in self.ids() {
+        let gives = |lane: &LaneId| stays && listed.contains(lane);
+        for lane in self.ids().into_iter().filter(|lane| !gives(lane)) {
             self.rename_whole(lane, &homes);
         }
         let in_view = self.lanes.current().map(|l| l.id);
@@ -185,6 +192,11 @@ impl Scene {
         for lane in self.ids() {
             for (piece, row) in self.strays(lane, &homes) {
                 self.send(lane, piece, row);
+            }
+        }
+        for lane in self.ids().into_iter().filter(gives) {
+            if let Some(lane) = self.lanes.get_mut(lane) {
+                lane.keep_if_empty();
             }
         }
         for row in rows {

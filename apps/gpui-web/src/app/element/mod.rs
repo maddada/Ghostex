@@ -2,6 +2,7 @@
 pub(crate) mod clip_above;
 pub(crate) mod count_badge;
 pub(crate) mod on_screen;
+pub(crate) mod rows_on_screen;
 /// The work area card and its glass gutter (the desktop's file); the page draws the same frame.
 #[allow(dead_code)]
 pub(crate) mod work_area_frame;
@@ -10,6 +11,7 @@ pub(crate) use clip_above::*;
 #[allow(unused_imports)]
 pub(crate) use count_badge::*;
 pub(crate) use on_screen::{FollowsFocus, on_screen};
+pub(crate) use rows_on_screen::{RowHeights, RowKind, RowKinds, rows_on_screen};
 #[allow(unused_imports)]
 pub(crate) use work_area_frame::*;
 

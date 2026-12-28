@@ -32,6 +32,7 @@ mod screen_access;
 pub(crate) mod send;
 mod targets;
 mod tooltip;
+mod undo_send;
 pub(crate) mod window_picture;
 
 pub(crate) use editor::ChatMarkup;

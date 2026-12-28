@@ -67,6 +67,7 @@ pub(super) async fn grok_latest(
     }
 }
 
+#[crate::one_copy]
 async fn latest_from(url: String, field: Option<String>) -> Option<String> {
     let agy = match url.contains(AGY_TARGET) {
         true => Some(AgyTarget::here()?),

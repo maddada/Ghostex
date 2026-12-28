@@ -498,7 +498,14 @@ impl VoiceAgentTab {
         let focus: FocusHandle = self.dictate.hex_remove_focus.clone();
         Some(settings_dialog(
             p,
-            SettingsDialogSpec::new("dictate-hex-remove-dialog", "Remove Hex?")
+            SettingsDialogSpec::new(
+                "dictate-hex-remove-dialog",
+                super::super::machine_picker::question_naming(
+                    "Remove Hex?",
+                    "from",
+                    super::super::machine_picker::changed_computer(self.store.read(cx)).as_deref(),
+                ),
+            )
                 .width(440.0)
                 .spacing(20.0, 14.0)
                 .description(format!(

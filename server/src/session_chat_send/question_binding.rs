@@ -255,6 +255,7 @@ pub(crate) struct NativeQuestionAnswer {
 /// host takes it only for that question. It may become a message only when the host said it waits on
 /// nothing: a question the host held at this check and not when the answer arrives was answered or
 /// withdrawn in between, so the answer is refused. Any other answer goes with the id it names.
+#[crate::one_copy]
 pub(crate) async fn native_question_answer(
     target: &SessionChatSendTarget,
     params: &serde_json::Map<String, Value>,

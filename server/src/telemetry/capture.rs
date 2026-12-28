@@ -158,6 +158,9 @@ pub fn session_started(session: &Value) {
 /// or one of the mapping helpers below, so an unrecognised route emits nothing
 /// rather than inventing a bucket.
 pub fn prompt_sent(session: &Value, source: &'static str) {
+    if !taxonomy::PROMPT_SOURCES.contains(&source) {
+        return;
+    }
     note_active_usage();
     let mut properties = agent_properties(session_agent_id(session));
     properties.push(("source", PropertyValue::Enum(source)));
@@ -241,9 +244,26 @@ pub fn mobile_keep_awake_connected() {
 
 /// Zero-PII onboarding funnel milestone (`taxonomy::ONBOARDING_STEPS`). The four
 /// once-per-install milestones (`super::onboarding::FUNNEL_MILESTONES`) go through
-/// [`onboarding_milestone`], wherever they come from. `screen` is the setup screen that was
-/// showing when setup ended (`completed`, `skipped`); any other step carries none.
-pub fn onboarding_step(step: &'static str, screen: Option<&'static str>) {
+/// [`onboarding_milestone`], for desktop setup. `screen` is the setup screen that was
+/// showing when desktop setup ended (`completed`, `skipped`); any other step carries none.
+/// A `mobile` step records mobile pairing with `client: mobile` and never opens the computer's
+/// funnel, claims its milestones, or lifts its first-run hold.
+pub fn onboarding_step(
+    step: &'static str,
+    screen: Option<&'static str>,
+    client: Option<&'static str>,
+) {
+    if client == Some("mobile") {
+        note_active_usage();
+        capture(
+            taxonomy::EVENT_ONBOARDING_STEP,
+            &[
+                ("step", PropertyValue::Enum(step)),
+                ("client", PropertyValue::Enum("mobile")),
+            ],
+        );
+        return;
+    }
     if super::onboarding::FUNNEL_MILESTONES.contains(&step) {
         onboarding_milestone(step);
         return;
@@ -253,7 +273,10 @@ pub fn onboarding_step(step: &'static str, screen: Option<&'static str>) {
         super::onboarding::note_started();
     }
     let ended = matches!(step, "completed" | "skipped");
-    let mut properties = vec![("step", PropertyValue::Enum(step))];
+    let mut properties = vec![
+        ("step", PropertyValue::Enum(step)),
+        ("client", PropertyValue::Enum(client.unwrap_or("desktop"))),
+    ];
     if let Some(screen) = screen.filter(|_| ended) {
         properties.push(("screen", PropertyValue::Enum(screen)));
     }
@@ -273,7 +296,10 @@ pub fn onboarding_milestone(step: &'static str) {
     }
     capture(
         taxonomy::EVENT_ONBOARDING_STEP,
-        &[("step", PropertyValue::Enum(step))],
+        &[
+            ("step", PropertyValue::Enum(step)),
+            ("client", PropertyValue::Enum("desktop")),
+        ],
     );
 }
 
@@ -320,25 +346,73 @@ pub fn feature_used(feature: &'static str, action: &'static str, client: Option<
     }
 }
 
-/// `achievement.earned`: which one, and how many are earned now (server/src/achievements/).
-pub fn achievement_earned(achievement: &'static str, earned_count: usize) {
+/// `achievement.earned`: which one, its closed tier/group, whether it is a Getting started step,
+/// and how many total / main badges are earned now (`server/src/achievements/`).
+pub fn achievement_earned(
+    achievement: &'static str,
+    tier: &'static str,
+    group: &'static str,
+    is_getting_started: bool,
+    earned_count: usize,
+    main_earned_count: usize,
+) {
     note_active_usage();
     capture(
         taxonomy::EVENT_ACHIEVEMENT_EARNED,
         &[
             ("achievement", PropertyValue::Enum(achievement)),
+            ("tier", PropertyValue::Enum(tier)),
+            ("group", PropertyValue::Enum(group)),
+            (
+                "is_getting_started",
+                PropertyValue::Bool(is_getting_started),
+            ),
             ("earned_count", PropertyValue::Number(earned_count as f64)),
+            (
+                "main_earned_count",
+                PropertyValue::Number(main_earned_count as f64),
+            ),
         ],
     );
 }
 
-/// `getting_started.action`: what was done with the sidebar's Getting started card; `step` names
-/// the step that was pressed.
-pub fn getting_started(action: &'static str, step: Option<&'static str>, earned_count: usize) {
+/// `achievement.action`: user interaction with the Achievements UI (viewing a badge card,
+/// clicking a badge CTA, clicking a New badge toast, or sharing/exporting the full-set picture).
+pub fn achievement_action(
+    action: &'static str,
+    achievement: Option<&'static str>,
+    client: Option<&'static str>,
+) {
+    note_active_usage();
+    let mut properties = vec![("action", PropertyValue::Enum(action))];
+    if let Some(achievement) = achievement {
+        properties.push(("achievement", PropertyValue::Enum(achievement)));
+        if let Some(tier) = crate::achievements::achievement_tier(achievement) {
+            properties.push(("tier", PropertyValue::Enum(tier)));
+        }
+    }
+    if let Some(client) = client {
+        properties.push(("client", PropertyValue::Enum(client)));
+    }
+    capture(taxonomy::EVENT_ACHIEVEMENT_ACTION, &properties);
+}
+
+/// `getting_started.action`: what was done with (or completed on) the sidebar's Getting started
+/// card; `step` names the step that was pressed, `steps_done` is 0..=9, and `part` is
+/// `getting_started` or `going_further`.
+pub fn getting_started(
+    action: &'static str,
+    step: Option<&'static str>,
+    earned_count: usize,
+    steps_done: usize,
+    part: &'static str,
+) {
     note_active_usage();
     let mut properties = vec![
         ("action", PropertyValue::Enum(action)),
         ("earned_count", PropertyValue::Number(earned_count as f64)),
+        ("steps_done", PropertyValue::Number(steps_done as f64)),
+        ("part", PropertyValue::Enum(part)),
     ];
     if let Some(step) = step {
         properties.push(("step", PropertyValue::Enum(step)));
@@ -617,6 +691,9 @@ pub(super) fn boost_usage_events(
     source: &'static str,
     built_in: &[&'static str],
 ) -> Vec<(&'static str, Vec<(&'static str, PropertyValue)>)> {
+    if !taxonomy::PROMPT_SOURCES.contains(&source) {
+        return Vec::new();
+    }
     let resolved: Vec<(&'static str, &'static str)> = built_in
         .iter()
         .filter_map(|id| {
@@ -658,19 +735,6 @@ pub fn boosts_used(session: &Value, source: &'static str, built_in: Vec<&'static
     }
 }
 
-/// The sidebar's layout changed (Settings), forwarded from
-/// `/api/recordClientEvent`.
-pub fn sidebar_layout_changed(layout: &'static str, source: &'static str) {
-    note_active_usage();
-    capture(
-        taxonomy::EVENT_SIDEBAR_LAYOUT_CHANGED,
-        &[
-            ("layout", PropertyValue::Enum(layout)),
-            ("source", PropertyValue::Enum(source)),
-        ],
-    );
-}
-
 /// Per-install effective session mode setting for every Native-capable agent family, plus
 /// preferred view. Values are strictly closed enum members (`"native"` / `"terminal"`, `"chat"` /
 /// `"terminal"`).
@@ -680,15 +744,6 @@ pub struct InstallSessionModes {
     pub antigravity: &'static str,
     pub claude: &'static str,
     pub codex: &'static str,
-}
-
-impl InstallSessionModes {
-    pub fn native_agent_count(&self) -> usize {
-        [self.antigravity, self.claude, self.codex]
-            .into_iter()
-            .filter(|mode| *mode == "native")
-            .count()
-    }
 }
 
 pub fn resolve_install_session_modes(settings: Option<&Value>) -> InstallSessionModes {
@@ -711,65 +766,6 @@ pub fn resolve_install_session_modes(settings: Option<&Value>) -> InstallSession
         claude: mode_for("claude"),
         codex: mode_for("codex"),
     }
-}
-
-/// Per-install session mode state, emitted on app start and whenever `agentSessionMode` or
-/// `preferredAgentInterface` changes. Also refreshes the person profile (`$set`).
-pub fn session_mode_state(trigger: &'static str, client: &'static str, modes: InstallSessionModes) {
-    let person = PropertyValue::PersonSet(vec![
-        ("interface", PropertyValue::Enum(modes.preferred_view)),
-        ("antigravity_mode", PropertyValue::Enum(modes.antigravity)),
-        ("claude_mode", PropertyValue::Enum(modes.claude)),
-        ("codex_mode", PropertyValue::Enum(modes.codex)),
-    ]);
-    capture(
-        taxonomy::EVENT_SESSION_MODE_STATE,
-        &[
-            ("trigger", PropertyValue::Enum(trigger)),
-            ("client", PropertyValue::Enum(client)),
-            ("preferred_view", PropertyValue::Enum(modes.preferred_view)),
-            ("antigravity_mode", PropertyValue::Enum(modes.antigravity)),
-            ("claude_mode", PropertyValue::Enum(modes.claude)),
-            ("codex_mode", PropertyValue::Enum(modes.codex)),
-            (
-                "native_agent_count",
-                PropertyValue::Number(modes.native_agent_count() as f64),
-            ),
-            (taxonomy::PERSON_SET_KEY, person),
-        ],
-    );
-}
-
-/// Throttled `session_mode.state` for mobile connect (`client.connected` shares the same 1h window).
-pub fn session_mode_state_throttled(
-    trigger: &'static str,
-    client: &'static str,
-    modes: InstallSessionModes,
-) {
-    let person = PropertyValue::PersonSet(vec![
-        ("interface", PropertyValue::Enum(modes.preferred_view)),
-        ("antigravity_mode", PropertyValue::Enum(modes.antigravity)),
-        ("claude_mode", PropertyValue::Enum(modes.claude)),
-        ("codex_mode", PropertyValue::Enum(modes.codex)),
-    ]);
-    capture_throttled(
-        taxonomy::EVENT_SESSION_MODE_STATE,
-        &format!("{client}:{trigger}"),
-        CLIENT_CONNECTED_THROTTLE,
-        &[
-            ("trigger", PropertyValue::Enum(trigger)),
-            ("client", PropertyValue::Enum(client)),
-            ("preferred_view", PropertyValue::Enum(modes.preferred_view)),
-            ("antigravity_mode", PropertyValue::Enum(modes.antigravity)),
-            ("claude_mode", PropertyValue::Enum(modes.claude)),
-            ("codex_mode", PropertyValue::Enum(modes.codex)),
-            (
-                "native_agent_count",
-                PropertyValue::Number(modes.native_agent_count() as f64),
-            ),
-            (taxonomy::PERSON_SET_KEY, person),
-        ],
-    );
 }
 
 /// One Terminal <-> Native switch (live session switch or Settings mode toggle). Also accumulates
@@ -837,18 +833,32 @@ impl LiveSessionModeCounts {
 }
 
 /// Daily rollup of live sessions by agent family x mode and switches by direction x entry point.
+/// When `live` is `None` (session read failed), the `live_*` properties are omitted instead of
+/// reporting misleading zeros.
 pub fn session_mode_daily_rollup(
     modes: InstallSessionModes,
-    live: LiveSessionModeCounts,
+    live: Option<LiveSessionModeCounts>,
     switches: super::state::SessionModeSwitchCounts,
 ) {
     capture(
         taxonomy::EVENT_SESSION_MODE_DAILY_ROLLUP,
-        &[
-            ("preferred_view", PropertyValue::Enum(modes.preferred_view)),
-            ("antigravity_mode", PropertyValue::Enum(modes.antigravity)),
-            ("claude_mode", PropertyValue::Enum(modes.claude)),
-            ("codex_mode", PropertyValue::Enum(modes.codex)),
+        &session_mode_daily_rollup_properties(modes, live, switches),
+    );
+}
+
+pub fn session_mode_daily_rollup_properties(
+    modes: InstallSessionModes,
+    live: Option<LiveSessionModeCounts>,
+    switches: super::state::SessionModeSwitchCounts,
+) -> Vec<(&'static str, PropertyValue)> {
+    let mut properties = vec![
+        ("preferred_view", PropertyValue::Enum(modes.preferred_view)),
+        ("antigravity_mode", PropertyValue::Enum(modes.antigravity)),
+        ("claude_mode", PropertyValue::Enum(modes.claude)),
+        ("codex_mode", PropertyValue::Enum(modes.codex)),
+    ];
+    if let Some(live) = live {
+        properties.extend([
             (
                 "live_antigravity_native",
                 PropertyValue::Number(live.antigravity_native as f64),
@@ -881,48 +891,51 @@ pub fn session_mode_daily_rollup(
                 "live_terminal_total",
                 PropertyValue::Number(live.terminal_total() as f64),
             ),
-            (
-                "switches_to_native_pill",
-                PropertyValue::Number(switches.to_native_pill as f64),
-            ),
-            (
-                "switches_to_native_more_menu",
-                PropertyValue::Number(switches.to_native_more_menu as f64),
-            ),
-            (
-                "switches_to_native_bulk_modal",
-                PropertyValue::Number(switches.to_native_bulk_modal as f64),
-            ),
-            (
-                "switches_to_native_settings",
-                PropertyValue::Number(switches.to_native_settings as f64),
-            ),
-            (
-                "switches_to_native_other",
-                PropertyValue::Number(switches.to_native_other as f64),
-            ),
-            (
-                "switches_to_native_total",
-                PropertyValue::Number(switches.to_native_total() as f64),
-            ),
-            (
-                "switches_to_terminal_more_menu",
-                PropertyValue::Number(switches.to_terminal_more_menu as f64),
-            ),
-            (
-                "switches_to_terminal_settings",
-                PropertyValue::Number(switches.to_terminal_settings as f64),
-            ),
-            (
-                "switches_to_terminal_other",
-                PropertyValue::Number(switches.to_terminal_other as f64),
-            ),
-            (
-                "switches_to_terminal_total",
-                PropertyValue::Number(switches.to_terminal_total() as f64),
-            ),
-        ],
-    );
+        ]);
+    }
+    properties.extend([
+        (
+            "switches_to_native_pill",
+            PropertyValue::Number(switches.to_native_pill as f64),
+        ),
+        (
+            "switches_to_native_more_menu",
+            PropertyValue::Number(switches.to_native_more_menu as f64),
+        ),
+        (
+            "switches_to_native_bulk_modal",
+            PropertyValue::Number(switches.to_native_bulk_modal as f64),
+        ),
+        (
+            "switches_to_native_settings",
+            PropertyValue::Number(switches.to_native_settings as f64),
+        ),
+        (
+            "switches_to_native_other",
+            PropertyValue::Number(switches.to_native_other as f64),
+        ),
+        (
+            "switches_to_native_total",
+            PropertyValue::Number(switches.to_native_total() as f64),
+        ),
+        (
+            "switches_to_terminal_more_menu",
+            PropertyValue::Number(switches.to_terminal_more_menu as f64),
+        ),
+        (
+            "switches_to_terminal_settings",
+            PropertyValue::Number(switches.to_terminal_settings as f64),
+        ),
+        (
+            "switches_to_terminal_other",
+            PropertyValue::Number(switches.to_terminal_other as f64),
+        ),
+        (
+            "switches_to_terminal_total",
+            PropertyValue::Number(switches.to_terminal_total() as f64),
+        ),
+    ]);
+    properties
 }
 
 /// The desktop startup ping, forwarded from `/api/recordClientEvent`.
@@ -979,12 +992,11 @@ pub fn surface_opened_throttle_key(
 /*
 CDXC:Telemetry 2026-10-27:
 A view opened on the desktop or the phone, forwarded from
-`/api/recordClientEvent`. Still one event per view per hour rather than one per
-open: the question is "which views get used most", and a raw open count is
-dominated by someone flipping between two tabs fifty times in a minute. One
-event per view per hour counts the hours a view was in use (and, by distinct
-id, how many people use it), which ranks views honestly without flooding
-PostHog. Extension views get their own window per reported id, so ten different
+`/api/recordClientEvent`. Throttled to at most one open ping per view per hour
+so someone flipping between two tabs fifty times in a minute does not flood
+PostHog. Because pings fire on view switches (not continuously while a view
+stays open), this measures throttled view-open events rather than active hours.
+Extension views get their own window per reported id, so ten different
 extensions opened in one hour are ten data points, not one.
 */
 pub fn surface_opened(

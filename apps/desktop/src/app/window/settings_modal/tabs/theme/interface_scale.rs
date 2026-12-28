@@ -19,8 +19,9 @@ use super::{MoreGroup, ThemeCx, ThemeTab};
 use ghostex_settings_catalog::interface_scale::{
     INTERFACE_SCALE_SETTING, MAX_INTERFACE_SCALE_PERCENT, MIN_INTERFACE_SCALE_PERCENT,
     SCALE_AREAS_SEPARATELY_SETTING, SCALED_AREA_SETTINGS, SIDEBAR_ZOOM_RANGE,
-    TERMINAL_FONT_SIZE_RANGE, TERMINAL_FONT_SIZE_SETTING, interface_scale_percent,
-    scale_areas_separately, scaled_area_value, separate_areas_patch, terminal_font_size_patch,
+    TERMINAL_FONT_SIZE_RANGE, TERMINAL_FONT_SIZE_SETTING, area_value_on_screen,
+    interface_scale_percent, scale_areas_separately, separate_areas_patch,
+    terminal_font_size_patch,
 };
 use gpui::{AnyElement, App, Context, Entity, IntoElement, Window};
 use serde_json::{Map, json};
@@ -69,7 +70,7 @@ impl ThemeTab {
                 t.spec(
                     INTERFACE_SCALE_SETTING,
                     "Scale (%)",
-                    "The size of the sidebar, chats, files and terminal text, from 70% to 200%. The header, tabs, menus and dialogs keep their size. Zoom In and Zoom Out change it from anywhere, and Reset Zoom sets 100%.",
+                    "The size of the sidebar, chats, files and terminal text, from 70% to 200%. Menus, dialogs, panels and headers follow it. Web pages keep their own zoom. Zoom In and Zoom Out change it from anywhere, and Reset Zoom sets 100%.",
                 ),
                 Some(reset_key::<Self>(INTERFACE_SCALE_SETTING)),
                 SliderBinding {
@@ -195,7 +196,7 @@ impl ThemeTab {
             return None;
         }
         let separately = scale_areas_separately(t.values.map());
-        let size = scaled_area_value(t.values.map(), key).unwrap_or_else(|| t.values.f64(key));
+        let size = area_value_on_screen(t.values.map(), key).unwrap_or_else(|| t.values.f64(key));
         let mut spec = t
             .spec(
                 key,
@@ -238,7 +239,7 @@ impl ThemeTab {
                     // Clicking into the number box and out again is no change, also when Scale's
                     // size sits between two steps.
                     let shown =
-                        scaled_area_value(settings, TERMINAL_FONT_SIZE_SETTING).map(|size| {
+                        area_value_on_screen(settings, TERMINAL_FONT_SIZE_SETTING).map(|size| {
                             (size / TERMINAL_FONT_SIZE_STEP).round() * TERMINAL_FONT_SIZE_STEP
                         });
                     if shown.is_some_and(|shown| (shown - value).abs() < 0.001) {
@@ -315,7 +316,8 @@ fn display_scale_field(
 
     let percent = |scale: f32| format!("{}%", (scale * 100.0).round() as i64);
     // X11 gives the whole app one scale, so the Settings window's is the app's.
-    let running = window.scale_factor();
+    // Without Scale, which is drawn on top of it.
+    let running = window.scale_factor() / window.zoom();
     let detected = detected_scale();
     let automatic = detected
         .and_then(|found| found.automatic)

@@ -51,7 +51,7 @@ pub(crate) const WITHDRAW_VISUAL_PAGE_ENDPOINT: &str = "/api/withdrawVisualPage"
 pub(crate) const UNDO_WITHDRAW_VISUAL_PAGE_ENDPOINT: &str = "/api/undoWithdrawVisualPage";
 pub(crate) const REQUEST_VISUAL_PAGE_CHANGES_ENDPOINT: &str = "/api/requestVisualPageChanges";
 
-const REQUEST_CHANGES_SUFFIX: &str = "/request-changes";
+pub(super) const REQUEST_CHANGES_SUFFIX: &str = "/request-changes";
 pub(super) const CHANGE_NOTE_MAX_CHARS: usize = 16_000;
 /// How the page kit names what is written under a question or choice, and in its closing box.
 const NOTE_ENDING: &str = " (note)";

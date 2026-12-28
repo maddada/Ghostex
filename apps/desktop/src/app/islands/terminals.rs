@@ -19,6 +19,7 @@ use super::chats::{content_id, shell_id, workspace_key};
 use super::stage::IslandsStage;
 use super::terminal_pane::{Search, Shows, TerminalPane};
 use crate::app::core::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::GpuiGxserverRpcError;
 use crate::app::helpers::manage_docs::terminal_host_shims::*;
 use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
 use crate::app::helpers::project::attach_terminal::*;
@@ -32,6 +33,7 @@ use crate::app::model::focus_and_keyboard::*;
 use crate::app::model::launch_payload::*;
 use crate::app::model::local_workspace_attach::*;
 use crate::app::model::runtime_state::*;
+use crate::app::native_chat::start_failure_card::StartFailurePane;
 use crate::app::terminal_sync::gpui_engine_terminal_sync::gpui_terminal_engine_config;
 use crate::app::terminal_sync::{GpuiTerminalViewerOwner, GpuiTerminalViewerRecipe};
 use crate::prelude::*;
@@ -67,6 +69,8 @@ pub(crate) struct IslandTerminal {
     /// Made here a moment ago and not seen running yet. Until its program runs its row says that it
     /// sleeps, and one that sleeps gets no keyboard.
     starting: bool,
+    /// The card that says why it has `Ended`, when it could not be attached.
+    pub(super) refused: Option<StartFailurePane>,
 }
 
 enum Attachment {
@@ -135,6 +139,7 @@ impl IslandTerminal {
     /// Nothing is attached, and what was known about attaching is not good any more.
     fn forget(&mut self, state: Attachment) {
         self.state = state;
+        self.refused = None;
         self.recipe = None;
         self.first_input = None;
     }
@@ -264,6 +269,9 @@ impl GhostexGpuiApp {
         }
         if let Some(owner) = self.island_view_keyboard_owner() {
             return owner;
+        }
+        if let Some(card) = self.island_start_failure_focus() {
+            return ShellKeyboardOwner::StartFailure(card);
         }
         let Some(shell) = self.islands_focused_shell_session() else {
             return ShellKeyboardOwner::Nothing;
@@ -462,7 +470,7 @@ impl GhostexGpuiApp {
     }
 
     pub(super) fn ensure_island_terminal(&mut self, id: ContentId, cx: &mut Context<Self>) {
-        if self.islands.terminals.contains_key(&id) {
+        if self.islands.terminals.contains_key(&id) || self.island_is_failed_start(id) {
             return;
         }
         let Some(session) = self.islands.contents.key(id) else {
@@ -492,6 +500,7 @@ impl GhostexGpuiApp {
             asleep: false,
             waking: false,
             starting,
+            refused: None,
         };
         self.islands.terminals.insert(id, terminal);
     }
@@ -711,7 +720,7 @@ impl GhostexGpuiApp {
         session: &SessionKey,
         wake: bool,
         cx: &mut Context<Self>,
-    ) -> Option<Task<Result<Way, String>>> {
+    ) -> Option<Task<Result<Way, GpuiGxserverRpcError>>> {
         let executor = cx.background_executor();
         let MachineId::Remote(machine_id) = &session.machine else {
             let key = GpuiLocalWorkspaceSessionKey {
@@ -726,7 +735,6 @@ impl GhostexGpuiApp {
             return Some(executor.spawn(async move {
                 gpui_prepare_local_workspace_attach_terminal_plan_waiting_for_gxserver(&key, intent)
                     .map(Way::from)
-                    .map_err(|error| error.message)
             }));
         };
         let target = self.gpui_remote_gxserver_request_target(machine_id)?;
@@ -741,13 +749,14 @@ impl GhostexGpuiApp {
             let config = config.ok_or_else(|| "its connection details are missing".to_string())?;
             gpui_prepare_remote_attach_terminal_plan(&config, &target, &reference, wake, true)
                 .map(Way::from)
+                .map_err(GpuiGxserverRpcError::from)
         }))
     }
 
     fn island_terminal_answered(
         &mut self,
         id: ContentId,
-        way: Result<Way, String>,
+        way: Result<Way, GpuiGxserverRpcError>,
         cx: &mut Context<Self>,
     ) {
         let Some(terminal) = self.islands.terminals.get_mut(&id) else {
@@ -769,10 +778,14 @@ impl GhostexGpuiApp {
                 });
             }
             Err(error) => {
-                log::warn!("an island's terminal could not be attached: {error}");
+                log::warn!(
+                    "an island's terminal could not be attached: {}",
+                    error.message
+                );
                 terminal.waking = false;
                 terminal.starting = false;
                 terminal.forget(Attachment::Ended);
+                self.island_terminal_refused(id, &error, cx);
             }
         }
         self.sync_island_terminals(cx);
@@ -836,6 +849,8 @@ impl GhostexGpuiApp {
             None => {
                 terminal.starting = false;
                 terminal.forget(Attachment::Ended);
+                let error = GpuiGxserverRpcError::from("Its process did not start.".to_string());
+                self.island_terminal_refused(id, &error, cx);
             }
         }
         cx.notify();
@@ -892,7 +907,10 @@ impl GhostexGpuiApp {
         let runtime = runtime_id(shell_id(id));
         let shows = match &terminal.state {
             Attachment::Live(record) => Shows::Live(record.view.clone()),
-            Attachment::Ended => Shows::Gone,
+            Attachment::Ended => match &terminal.refused {
+                Some(refused) => Shows::Refused(refused.card.clone()),
+                None => Shows::Gone,
+            },
             Attachment::Idle if terminal.sleeps() => {
                 let session = self.islands.contents.key(id);
                 Shows::Asleep(session.map_or_else(String::new, |key| self.island_title(key)))

@@ -48,6 +48,7 @@ mod project_tooltip;
 pub(crate) mod projects;
 mod reveal;
 pub(crate) mod rows;
+mod same_project;
 mod sections;
 #[cfg(test)]
 mod session_notes_tests;
@@ -131,7 +132,7 @@ pub use machine_tab_layout::{
     machine_tab_layout, machine_tab_reveal_offset, machine_tabs_out_of_view, MachineTabLayout,
 };
 pub use merged_order::MergedProjectRow;
-pub use model::{SidebarUpdateWork, SidebarViewModel};
+pub use model::{RetiredSidebarCache, SidebarUpdateWork, SidebarViewModel};
 pub use narrow_column::{
     column_entries, column_last_chat_at_home, column_space_at_home, column_status_of_home,
     inputs_in_space, ColumnEntry,
@@ -146,6 +147,7 @@ pub use projects::{project_sidebar_icon_data_url, project_sidebar_icon_tile};
 pub use reveal::{
     reveal_plan, sidebar_mode_of_row, space_for_focused_row, FocusedRowSpace, SidebarRevealPlan,
 };
+pub use same_project::copies_on_other_computers;
 pub use session_slot::{rendered_session_ids, session_slot_plan, SessionSlotPlan};
 pub use slot_hotkey::{project_slot_plan, ProjectSlotPlan};
 pub use space_landing::space_landing_project_ids;

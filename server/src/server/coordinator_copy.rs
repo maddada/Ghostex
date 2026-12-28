@@ -19,14 +19,17 @@ pub(crate) async fn handle_copy_coordinator_settings_http(
     request_id: String,
     body: &Value,
 ) -> RoutedResponse {
-    let outcome = blocking_section(|| {
-        let params = read_domain_rpc_params(body)?;
-        let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
+    let copy_paths = state.paths.clone();
+    let copy_server_id = state.metadata.server_id.clone();
+    let copy_body = body.clone();
+    let outcome = blocking_section(move || {
+        let params = read_domain_rpc_params(&copy_body)?;
+        let db = open_gxserver_database(&copy_paths).map_err(|error| DomainStateError {
             code: "internalError",
             message: format!("SQLite gxserver state error: {error}"),
         })?;
-        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-        let settings = crate::shared_settings_file::read_shared_settings(&state.paths);
+        let repository = DomainRepository::new(&db, copy_server_id.as_str());
+        let settings = crate::shared_settings_file::read_shared_settings(&copy_paths);
         crate::coordinators::handle_copy_coordinator_settings(
             &db,
             &repository,

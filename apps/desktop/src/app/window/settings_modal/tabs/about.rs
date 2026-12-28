@@ -512,7 +512,15 @@ impl AboutTab {
         let focus = self.confirm_focus.clone();
         Some(settings_dialog(
             p,
-            SettingsDialogSpec::new("settings-reset-to-defaults-dialog", "Reset all settings?")
+            SettingsDialogSpec::new(
+                "settings-reset-to-defaults-dialog",
+                super::machine_picker::question_naming(
+                    "Reset all settings?",
+                    "on",
+                    super::machine_picker::this_computer_among_others(self.store.read(cx))
+                        .as_deref(),
+                ),
+            )
                 .width(400.0)
                 .spacing(20.0, 16.0)
                 .description(
@@ -561,6 +569,12 @@ fn reset_all(page: &mut AboutTab, cx: &mut Context<AboutTab>) {
         // Whoever started without Storybook, Jira and Canvas starts without them again.
         if store.value(ghostex_settings_catalog::new_views::NEW_VIEWS_KEY) == json!(true) {
             ghostex_settings_catalog::new_views::apply(&mut defaults);
+        }
+        // Whoever started without Unsend starts without it again; nobody is asked about it twice.
+        let asked = ghostex_settings_catalog::unsend::ASKED_KEY;
+        defaults.insert(asked.to_string(), store.value(asked));
+        if store.value(ghostex_settings_catalog::unsend::STARTED_OFF_KEY) == json!(true) {
+            ghostex_settings_catalog::unsend::start_off(&mut defaults);
         }
         // What Ghostex reads is a choice about privacy, synced to every computer: a reset keeps it,
         // or `{}` would sync out and undo Don't allow everywhere (CDXC:AgentDataAccess 2026-11-29

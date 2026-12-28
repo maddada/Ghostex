@@ -80,6 +80,17 @@ pub(super) async fn handle_ask_permissions(
     Ok(status_json(state))
 }
 
+pub(super) fn handle_download_helper(state: &AppState, caller: &Principal) -> EndpointResult {
+    if !may_manage_screen(caller) {
+        return Err(Refusal::forbidden(
+            "forbidden",
+            "Only this computer can download its own screen sharing part.",
+        ));
+    }
+    helper::download_helper_again();
+    Ok(status_json(state))
+}
+
 pub(in crate::remote_screen) fn status_json(state: &AppState) -> Value {
     let raw_session = helper::current();
     // Background agent screenshot / display-list warm helpers hold no viewer lease, so they never
@@ -101,7 +112,7 @@ pub(in crate::remote_screen) fn status_json(state: &AppState) -> Value {
     let mut status = json!({
         "enabled": snap.enabled,
         "sharingEpoch": snap.sharing_epoch,
-        "helperInstalled": helper::helper_binary().is_some(),
+        "helperInstalled": helper::helper_available(),
         "running": session.is_some(),
         "locked": watch::locked(),
         // Every viewer may control; the field stays for clients that knew it.
@@ -155,6 +166,10 @@ pub(in crate::remote_screen) fn status_json(state: &AppState) -> Value {
     });
     // Added after the literal, which is at the `json!` macro's recursion limit.
     if let Some(fields) = status.as_object_mut() {
+        // While the screen helper is not here yet: how far its download is, or why it failed.
+        if let Some(download) = helper::helper_download() {
+            fields.insert("helperDownload".into(), json!(download));
+        }
         // This Mac's macOS version (`27.3`), null elsewhere: the phone names what macOS 15 and
         // later may be asking at the Mac when the picture does not come.
         fields.insert("macosVersion".into(), json!(gate::macos_product_version()));

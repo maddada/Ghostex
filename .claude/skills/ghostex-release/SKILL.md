@@ -215,8 +215,8 @@ tree:
 3. Commit and push every sub-repo with pending work (`apps/mobile/app`,
    `.dependencies/zmx`, `.dependencies/wmx`, ...), each on its own branch as
    usual. Then commit their pointer bumps in Ghostex.
-4. Commit all pending Ghostex work, following AGENTS.md (formatting pass when
-   quiet, no dropped hunks), then `git pull --rebase` and `git push origin main`.
+4. Commit all pending Ghostex work, formatted, leaving out nothing and changing
+   nothing someone else wrote, then `git pull --rebase` and `git push origin main`.
    Other machines push to the same repo, so pull right before pushing.
 5. Clear what remains in `git status --porcelain --untracked-files=all`:
    - ` M .dependencies/code-server` with an **unchanged** pointer (no `+` in
@@ -476,16 +476,11 @@ the release after 10.14.0; watch that one closely):
   every redispatch restores the same entry, so ask the user before deleting it
   (`gh cache delete <key> -R maddada/Ghostex`, key from the restore step's log),
   then redispatch; the next run builds and stores it fresh.
-- The macOS job builds GhosttyKit with `-Doptimize=ReleaseSafe` (releases
-  through 11.9.0 shipped a Debug kit; crash #653) and restores it from
-  `warm-ghosttykit-macos-arm64-zig0.17.1-releasesafe-<ghostty sha>`. The first
-  release after a Ghostty bump or a key change builds it with Zig in "Prepare
-  references and GhosttyKit" (a few minutes); the summary says hit or miss.
 - Each macOS run keeps a private symbol map, the Actions artifact
   `ghostex-symbols-X.Y.Z-macos-arm64-<build id>` (90 days, never on the
   release). The build id is the one a crash report prints. It holds
-  `ghostex-gpui.map` (ld64's link map: every function's address, GhosttyKit's
-  included) and a README on reading a frame against it:
+  `ghostex-gpui.map` (ld64's link map: every function's address, the C
+  libraries' included) and a README on reading a frame against it:
   `gh run download <run> -R maddada/Ghostex -n ghostex-symbols-…`. "Keep the
   symbol map of this build" only warns when no map matches the shipped binary;
   then nothing is uploaded, and the release goes on.
@@ -757,6 +752,12 @@ must print `Serial : 0436C352E3CB5E9769206A31B40CE463`,
 `Timestamp Server Signature verification: ok` and `Succeeded`. Put the
 result for both architectures in the report. An unsigned or invalid file is a
 release defect: report it at once.
+
+### 8a. Website docs
+
+Merge the draft pull requests in `maddada/maddada-com` whose feature is in this
+release, deploy with `vp run deploy` in that repository, and check that each
+page loads at `https://ghostex.dev/docs/<section>/<page>`.
 
 ### 9. Announce in Discord #announcements
 

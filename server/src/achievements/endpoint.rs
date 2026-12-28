@@ -10,7 +10,7 @@ use base64::Engine as _;
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 
-use super::catalog::{find, ACHIEVEMENTS, FULL_SET, FULL_SET_ID, GETTING_STARTED_ACTIONS};
+use super::catalog::{find, ACHIEVEMENTS, CLIENT_GETTING_STARTED_ACTIONS, FULL_SET, FULL_SET_ID};
 use super::store::{self, Standing, CARD_FOLDED, CARD_REMOVED, CARD_SHOWN};
 use crate::domain::DomainStateError;
 use crate::paths::GxserverPaths;
@@ -37,9 +37,16 @@ pub(crate) fn handle_achievements_http(
         store::note(&db, paths, entry.id).map_err(failed)?;
     }
     if let Some(action) = text("card") {
-        let action = crate::telemetry::taxonomy::match_enum(GETTING_STARTED_ACTIONS, action)
+        let action = crate::telemetry::taxonomy::match_enum(CLIENT_GETTING_STARTED_ACTIONS, action)
             .ok_or_else(|| DomainStateError::bad_request("No such card action."))?;
-        let step = text("step").and_then(find).map(|entry| entry.id);
+        let step = (action == "step_pressed")
+            .then(|| {
+                text("step")
+                    .and_then(find)
+                    .filter(|entry| entry.is_getting_started_step())
+                    .map(|entry| entry.id)
+            })
+            .flatten();
         act(&db, action, step).map_err(failed)?;
     }
     let asks = |key: &str| params.get(key).and_then(Value::as_bool) == Some(true);
@@ -73,7 +80,8 @@ fn act(db: &Connection, action: &'static str, step: Option<&'static str>) -> rus
         "shown" => store::set_state(db, CARD_SHOWN, "1")?,
         _ => {}
     }
-    crate::telemetry::getting_started(action, step, store::earned_ids(db).len());
+    let (steps_done, part) = store::getting_started_progress(db);
+    crate::telemetry::getting_started(action, step, store::earned_ids(db).len(), steps_done, part);
     Ok(())
 }
 

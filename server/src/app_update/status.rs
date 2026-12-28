@@ -17,6 +17,7 @@ pub(super) enum AppAnswer {
     Refused(String),
 }
 
+#[crate::one_copy]
 pub(super) async fn ask_app(state: &AppState, op: &str) -> AppAnswer {
     let mut payload = Map::new();
     payload.insert("op".to_string(), json!(op));
@@ -91,6 +92,9 @@ fn settle_failed_install(state: &AppState, record: &mut AppUpdateRecord, message
         finished_at: now_iso(),
         message: Some(message),
     });
+    if let Some(result) = &record.last_result {
+        super::record::note_in_bell(result);
+    }
     write_record(&state.paths, record);
 }
 

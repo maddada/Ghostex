@@ -191,6 +191,32 @@ impl GhostexGpuiApp {
             .detach();
             return;
         }
+        if gpui_prompt_editor_backend_setting_is_monaco()
+            && gpui_resolved_ghostex_editor_executable().is_none()
+            && crate::app::first_use::obtainable(crate::app::first_use::PROMPT_EDITOR)
+        {
+            // The first Ctrl+G: the editor downloads (about 1 MB), then the key goes on its way.
+            // When it can't come, the key still does, and the computer's own editor opens.
+            self.wait_for_first_use_part(
+                crate::app::first_use::PROMPT_EDITOR,
+                "the prompt editor",
+                cx,
+                move |this, came, cx| {
+                    let _viewer_lease = viewer_lease;
+                    if came {
+                        gpui_prewarm_ghostex_editor_daemon();
+                    }
+                    if this.gpui_terminal_viewer_matches_entity(target, originating_view_id) {
+                        this.send_prompt_editor_shortcut_to_gpui_engine_terminal(
+                            target,
+                            runtime_session_id,
+                            cx,
+                        );
+                    }
+                },
+            );
+            return;
+        }
         self.warn_if_monaco_prompt_editor_helper_is_missing(cx);
         let Some(originating_session_id) =
             self.prompt_editor_originating_session_id_for_engine_target(target)
@@ -592,11 +618,14 @@ impl GhostexGpuiApp {
         }
         let open_value = gpui_terminal_markdown_image_reference_path(trimmed).unwrap_or(trimmed);
         if gpui_terminal_link_is_web_url(open_value) {
-            if self.try_open_remote_loopback_link(open_value, target, cx) {
+            if !shared_settings::shared_sidebar_settings_snapshot().web_links_open_in_app() {
+                let machine_id = self
+                    .remote_project_for_terminal_target(target)
+                    .map(|project| project.remote_machine_id);
+                self.open_link_outside(open_value, machine_id.as_deref(), cx);
                 return;
             }
-            if !shared_settings::shared_sidebar_settings_snapshot().web_links_open_in_app() {
-                let _ = gpui_open_terminal_action_url(open_value);
+            if self.try_open_remote_loopback_link(open_value, target, cx) {
                 return;
             }
             /*

@@ -174,7 +174,9 @@ impl NativeChatView {
     /// User: "Show the numbers only when they work. No number stands there while the box has the keyboard. Nothing can be answered by accident." The question card and a terminal question's numbered rows share it; the place of the number stays free, so no row moves when it comes back.
     pub(super) fn number_keys_answer(&self, window: &Window, cx: &gpui::App) -> bool {
         // While a secret request waits, a digit goes to its private field (`secret_card_key`).
-        !self.secret_request_open() && !self.chat_text_field_focused(window, cx)
+        !self.secret_request_open()
+            && !self.secret_floats_over_box()
+            && !self.chat_text_field_focused(window, cx)
     }
 
     pub(super) fn composer_bound_key(
@@ -220,10 +222,30 @@ impl NativeChatView {
     ) {
         // React dropped a pending pill open on any key press (`onKeyDownCapture` on its composer).
         self.cancel_composer_reference_open();
+        if event.keystroke.key == "escape" && self.board.notice.escape_repeats() {
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         // A Live page's "Ask for changes" box answers its own keys, and none of the chat's.
         if self.is_page_box() {
             self.page_box_key_down(event, window, cx);
             return;
+        }
+        // The card over the box of a chat that did not start answers its own keys, and Tab goes to it.
+        if let Some(card) = &self.start_failure {
+            let card = card.read(cx).focus_handle();
+            if card.contains_focused(window, cx) {
+                return;
+            }
+            let keys = &event.keystroke;
+            let others = keys.modifiers.control || keys.modifiers.alt || keys.modifiers.platform;
+            if keys.key == "tab" && !others {
+                card.focus(window, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
         }
         // That box under Catch up's Live page is a view of its own inside this one, and its keys
         // pass here first.
@@ -290,8 +312,6 @@ impl NativeChatView {
                 && self
                     .secret_fields()
                     .any(|input| input.focus_handle(cx).is_focused(window));
-        // A notice opened from its row has the keys, whatever waits in the chat box behind it.
-        let draft_typed = draft_typed && self.inbox_catch_up()["solo"] != true;
         if !draft_typed && !other_field_focused && self.inbox_catch_up_key_down(event, window, cx) {
             cx.stop_propagation();
             window.prevent_default();
@@ -840,7 +860,9 @@ impl NativeChatView {
             window.prevent_default();
         } else if key.key == "escape" && !key.modifiers.shift {
             // Shift+Esc opens the Commands panel (openCommandsPanelSecondKey), never an interrupt.
-            if this.maximized_window.is_some() {
+            // Held down it may just have closed a card (secret_panel.rs), which is no interrupt.
+            if event.is_held {
+            } else if this.maximized_window.is_some() {
                 this.close_maximized(cx);
             } else {
                 this.invoke(
@@ -936,7 +958,7 @@ impl NativeChatView {
             return true;
         }
         // The rows as drawn, held in place while the pointer is over the list (inbox_hold.rs).
-        let rows = self.inbox_rows_shown().0;
+        let rows = self.inbox_rows_shown();
         let dock = &self.snapshot["workDock"];
         if rows.is_empty() {
             self.board.inbox_focus = None;
@@ -982,7 +1004,7 @@ impl NativeChatView {
             return false;
         };
         // The rows as drawn, held in place while the pointer is over the list (inbox_hold.rs).
-        let rows = self.inbox_rows_shown().0;
+        let rows = self.inbox_rows_shown();
         let dock = &self.snapshot["workDock"];
         let limit = super::work_cards::dock_limit(dock);
         let visible_count = if self.expanded.contains("dock-rows:all") {
@@ -1004,7 +1026,8 @@ impl NativeChatView {
             cx.notify();
             return true;
         }
-        let row = &rows[index];
+        let snapshot = self.snapshot.clone();
+        let row = rows.get(&snapshot, index);
         if action_id == "inboxOpenItem" {
             let key = row["key"].as_str().unwrap_or_default().to_string();
             if row["open"].is_object() && !row["notice"].is_object() {

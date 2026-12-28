@@ -8,11 +8,11 @@ use gpui::{
 
 /// The ring's percentage, in a box as wide as "100%" so the button keeps its width (and the
 /// header its layout) whatever the label says, empty while the context use is not known yet.
-pub(crate) fn session_details_ring_label(label: String, color: Hsla) -> AnyElement {
+pub(crate) fn session_details_ring_label(label: String, color: Hsla, scale: f32) -> AnyElement {
     div()
         .flex_shrink_0()
-        .min_w(px(30.0))
-        .text_size(px(12.0))
+        .min_w(px(30.0 * scale))
+        .text_size(px(12.0 * scale))
         .text_color(color)
         .child(label)
         .into_any_element()

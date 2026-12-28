@@ -84,6 +84,7 @@ mod diagnostics_remote_last_seen;
 mod diagnostics_runtime_facts;
 mod draft_arrivals;
 mod draft_send_move;
+mod drag_rest;
 mod effects;
 mod flow_keys;
 pub(crate) mod flow_lanes;
@@ -117,6 +118,7 @@ mod primary_launcher;
 mod project_activation;
 mod project_docs;
 mod project_folders;
+mod pump_yield;
 mod quick_access_data;
 mod quick_access_files;
 mod quick_access_search;
@@ -146,6 +148,7 @@ mod sidebar_clock;
 mod sidebar_close_confirm;
 pub(crate) use sidebar_close_confirm::close_confirm_mode;
 mod manual_order_seed;
+mod mute;
 mod sidebar_close_project;
 mod sidebar_command_run;
 mod sidebar_drag;
@@ -194,6 +197,8 @@ mod workspaces;
 /// their own. The chat host (`src/app/gx_chat/storage.rs`) writes its own catalog rows through the
 /// same connection pool rather than opening a second one: there is one client-storage database and
 /// one busy timeout, and a second pool would deadlock against this one.
+#[cfg(not(ghostex_web))]
+pub(crate) use create::Start;
 pub(crate) use records_storage::{
     RecordRead, RecordStore, RecordWrite, read_record_raw, remove_record, scan_record_raw,
     scan_record_raw_on, write_record,
@@ -217,11 +222,12 @@ pub(crate) use computer_icons::{
     COMPUTER_ICON_SETTINGS_SOURCE, ComputerMark, computer_icon_facts, computer_picked_short_name,
     saved_machine_of_server,
 };
+pub(crate) use create::AskedFrom;
 pub(crate) use focus_perform::RowFocusOptions;
 pub(crate) use host::GxStoreHost;
 pub(crate) use inbox::{
     InboxItemRef, InboxSweep, InboxWrite, PageAsk, SnoozeSection, can_read_pings, can_sweep,
-    offered, queued_in,
+    done_words, offered, queued_in,
 };
 pub(crate) use primary_launcher::{
     read_agent_choices, read_primary_agent_launcher_id, try_read_agent_choices, write_agent_choices,
@@ -237,3 +243,17 @@ pub(crate) use session_deep_link::note_app_started_for_session_links;
 pub(crate) use space_switch::space_switch_restores;
 pub(crate) use workspace_groups::note_native_host_message_dropped;
 pub(crate) use workspace_return::WorkspacePlace;
+
+/// Drops large `Send + 'static` sidebar/store cache structures on a background thread so freeing
+/// hundreds of `CachedGroup` / `GroupCore` / `ProjectContextInput` trees never stalls the GPUI
+/// main thread under memory pressure.
+pub(in crate::app::gx_store) fn defer_background_drop<T: Send + 'static>(
+    value: T,
+    cx: &mut gpui::Context<crate::GhostexGpuiApp>,
+) {
+    cx.background_executor()
+        .spawn(async move {
+            drop(value);
+        })
+        .detach();
+}

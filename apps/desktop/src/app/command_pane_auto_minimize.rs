@@ -217,10 +217,10 @@ impl GhostexGpuiApp {
             unsafe {
                 GhostexGpuiCommandPanePointerActive(
                     self.parent_ns_view,
-                    bounds.origin.x.as_f32() as f64,
-                    bounds.origin.y.as_f32() as f64,
-                    bounds.size.width.as_f32() as f64,
-                    bounds.size.height.as_f32() as f64,
+                    crate::app::app_zoom::system_points(bounds.origin.x.as_f32()),
+                    crate::app::app_zoom::system_points(bounds.origin.y.as_f32()),
+                    crate::app::app_zoom::system_points(bounds.size.width.as_f32()),
+                    crate::app::app_zoom::system_points(bounds.size.height.as_f32()),
                 )
             }
         }

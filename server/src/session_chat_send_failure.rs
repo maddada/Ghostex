@@ -894,6 +894,7 @@ async fn retire_rows_the_transcript_recorded(state: &AppState) {
 /// Whether the agent's transcript records the text of the queue row `prompt_id` since the row was
 /// made: the message reached the agent, whatever its row says. `only_failed` asks it of a row
 /// that says it failed alone (a row still waiting its turn has not been typed).
+#[crate::one_copy]
 async fn transcript_recorded_row(
     state: &AppState,
     project_id: &str,
@@ -948,6 +949,7 @@ async fn transcript_recorded_row(
 /// message (`retire_rows_the_transcript_recorded`), but that pass runs on a clock, and a Retry
 /// pressed before it typed the message a second time. Every Retry (the row's own, the card's, and
 /// Send now on a failed row) asks the transcript first.
+#[crate::one_copy]
 pub(crate) async fn retire_instead_of_retry(
     state: &AppState,
     project_id: &str,
@@ -1041,6 +1043,29 @@ pub(crate) async fn answer_card_action(
         &session_id,
         &failure.prompt_id,
     ))
+}
+
+/// Try again on the card of an agent that did not start has started it again: the message that
+/// failed with that start waits for the new one, the way its own Retry would have it.
+pub(crate) async fn resend_after_start(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+) -> Result<(), DomainStateError> {
+    let prompt_id = registry().lock().ok().and_then(|registry| {
+        registry
+            .cards
+            .get(&card_key(project_id, session_id))
+            .filter(|failure| failure.next == SendFailureNext::StartAgain)
+            .map(|failure| failure.prompt_id.clone())
+    });
+    let Some(prompt_id) = prompt_id else {
+        return Ok(());
+    };
+    if retire_instead_of_retry(state, project_id, session_id, &prompt_id).await {
+        return Ok(());
+    }
+    retry_row(state, project_id, session_id, &prompt_id)
 }
 
 fn retry_row(

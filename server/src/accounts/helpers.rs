@@ -322,7 +322,7 @@ fn token_usage_notice(from: Option<&str>, age: Option<f64>) -> String {
         (None, None) => "A long-lasting token can't read its own usage.".into(),
     }
 }
-fn age_text(seconds: f64) -> String {
+pub(super) fn age_text(seconds: f64) -> String {
     let unit = |count: i64, name: &str| {
         if count == 1 {
             format!("1 {name}")
@@ -514,7 +514,7 @@ fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<Discover
         let sent_here = super::long_token::held::find(&id);
         let covered = super::long_token::night_cover::on(&id).is_some();
         let says_token = text(row, "usageError") == "setup-token";
-        account.long_token = sent_here.is_some()
+        account.long_token = super::long_token::night_cover::runs_on_sent(&id)
             || covered
             || super::long_token::night_cover::still_token(&id, says_token);
         if matches!(status.as_str(), "relogin_required" | "no_credentials") {
@@ -574,11 +574,11 @@ fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<Discover
             account.status = "loginRequired".into();
             account.usage_error = Some(match &sent_here {
                 Some(held) => format!(
-                    "A session on this account reported that its long-lasting token no longer works. Make a new one on {}.",
+                    "A session on this account reported that its one-year sign-in no longer works. Approve it again on {}.",
                     held.from_name
                 ),
                 None if super::long_token::night_cover::token_failed_for(&id) => {
-                    "This account's sign-in ended, and its long-lasting token no longer works. Sign in again.".into()
+                    "This account's sign-in ended, and its one-year one no longer works. Sign in again.".into()
                 }
                 None => super::login_expired::NOTICE.into(),
             });
@@ -620,6 +620,10 @@ fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<Discover
             account.usage.push(w);
         }
         account.usage_updated_at = fetched_at.as_str().map(str::to_string);
+        if account.long_token && account.status == "ready" {
+            super::long_token::usage::adopt(&id, &account);
+            super::long_token::usage::apply(&id, &mut account, chrono::Utc::now());
+        }
         if account.status == "ready" {
             account.login_ends_at = row["loginExpiresAt"].as_str().map(str::to_string);
         }

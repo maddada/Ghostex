@@ -1,0 +1,25 @@
+# The parts of Ghostex that download the first time they are needed: one list (parts.json), one way
+# to fetch, check, unpack, retry and keep them, used by gxserver (the screen helper) and by the
+# desktop app (everything it opens itself). See src/lib.rs.
+[package]
+name = "ghostex-first-use"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "ghostex_first_use"
+path = "src/lib.rs"
+
+[dependencies]
+base64 = "0.23"
+flate2 = "1"
+ghostex-gx-protocol = { path = "../gx-protocol" }
+hex = "0.4"
+# Unpacks .tar.xz; `static` builds the bundled C source, so no computer needs a system xz.
+liblzma = { version = "0.4", default-features = false, features = ["static"] }
+ring = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tar = "0.4"

@@ -68,10 +68,32 @@ pub(crate) fn set_off_worker(off: bool) -> bool {
     OFF_WORKER.replace(off)
 }
 
+/// Whether this thread is already running off the async worker pool.
+pub(crate) fn is_off_worker() -> bool {
+    OFF_WORKER.get()
+}
+
 fn lock() -> std::sync::MutexGuard<'static, Queue> {
     QUEUE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Which threads have taken a ticket so far.
+#[cfg(test)]
+static TOOK_TURN: Mutex<Vec<std::thread::ThreadId>> = Mutex::new(Vec::new());
+
+/// Whether `thread` has had to wait for its turn. The queue is one for the whole process, so a test
+/// asks about its own threads: how long a turn takes depends on every other test's writers.
+#[cfg(test)]
+pub(crate) fn took_turn(thread: std::thread::ThreadId) -> bool {
+    TOOK_TURN.lock().is_ok_and(|took| took.contains(&thread))
+}
+
+/// Whether this thread still has its ticket: it waits, or nothing said yet that its write ended.
+#[cfg(test)]
+pub(crate) fn holds_turn() -> bool {
+    TICKET.get().is_some()
 }
 
 /// Ends this thread's ticket, if it holds one: its write committed or rolled back, or its
@@ -118,6 +140,10 @@ pub(crate) fn busy(count: i32) -> bool {
             queue.next += 1;
             queue.waiting.insert(ticket, Waiter { seen: now });
             TICKET.set(Some(ticket));
+            #[cfg(test)]
+            if let Ok(mut took) = TOOK_TURN.lock() {
+                took.push(std::thread::current().id());
+            }
             ticket
         }
     };

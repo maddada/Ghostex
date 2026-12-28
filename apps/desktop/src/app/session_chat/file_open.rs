@@ -5,6 +5,7 @@ use std::path::Path;
 use gpui::ClipboardItem;
 use gpui::Window;
 
+use crate::GpuiRemoteProjectReference;
 use crate::app::consts::*;
 use crate::app::core::*;
 use crate::app::helpers::agents_hub::open_targets::*;
@@ -14,7 +15,6 @@ use crate::app::helpers::os_cli::open_target::*;
 use crate::app::helpers::project::terminal_state_types::*;
 use crate::app::helpers::source_server::*;
 use crate::app::helpers::titlebar::mode_switcher::*;
-use crate::app::helpers::titlebar::urls_and_sessions::*;
 use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 use crate::app::model::project_editor_placeholders::*;
 use crate::app::model::sidebar_bridge_messages::*;
@@ -23,6 +23,7 @@ use crate::app::session_chat_context_menu::{
     GpuiResolvedSessionChatFile, GpuiSessionChatFileResolutionError, resolve_session_chat_file,
 };
 use crate::app::window::toast::*;
+use crate::gpui_remote_link_is_loopback;
 use crate::prelude::*;
 use crate::shared_settings;
 
@@ -44,9 +45,9 @@ impl GhostexGpuiApp {
     for the system default browser exactly like Shift+click already does.
 
     The transcript context menu is explicit: its embedded row bypasses that
-    ordinary-click preference, while its external row uses the OS browser.
-    Remote loopback links retain their machine through the embedded tunnel;
-    the OS browser cannot interpret that machine's localhost address.
+    ordinary-click preference, while its external row uses the OS browser
+    (CDXC:Browser 2026-12-28 DECISION in app/open_link_outside.rs: also for a
+    link of another computer).
     */
     pub(crate) fn open_session_chat_link(
         &mut self,
@@ -57,24 +58,39 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        let remote_project = source_session_id.and_then(|session_id| {
+            self.remote_project_for_terminal_target(GpuiEngineTerminalEventTarget::Agents(
+                session_id,
+            ))
+        });
+        self.open_web_link(url, remote_project, external, force_embedded, window, cx);
+    }
+
+    /// [`Self::open_session_chat_link`] for a link whose project is known: `remote_project` is the
+    /// one on another computer it was written in, `None` on this one.
+    pub(crate) fn open_web_link(
+        &mut self,
+        url: &str,
+        remote_project: Option<GpuiRemoteProjectReference>,
+        external: bool,
+        force_embedded: bool,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
         if url.chars().count() > GPUI_SIDEBAR_OPEN_BROWSER_URL_MAX_CHARS {
-            return;
-        }
-        if let Some(session_id) = source_session_id
-            && self.try_open_remote_loopback_link(
-                url,
-                GpuiEngineTerminalEventTarget::Agents(session_id),
-                cx,
-            )
-        {
             return;
         }
         let open_in_app =
             shared_settings::shared_sidebar_settings_snapshot().web_links_open_in_app();
         if external || (!force_embedded && !open_in_app) {
-            if let Some(url) = normalize_address(url) {
-                let _ = gpui_open_external_http_url(&url);
-            }
+            let machine_id = remote_project.map(|project| project.remote_machine_id);
+            self.open_link_outside(url, machine_id.as_deref(), cx);
+            return;
+        }
+        if let Some(remote_project) = remote_project
+            && gpui_remote_link_is_loopback(url)
+        {
+            self.open_remote_machine_loopback_link(url, remote_project, cx);
             return;
         }
         self.open_browser_url_from_renderer_command(

@@ -114,6 +114,10 @@ pub(crate) struct SidebarList {
     model: SidebarViewModel,
     /// What the store changed since the last update.
     changes: ChangeSummary,
+    /// A timer publishes the session list for the chats (`gx_store_publish_session_directory`).
+    directory_booked: bool,
+    /// An update waits for the drag to rest (drag_rest.rs).
+    pub(super) waits_for_drag: bool,
     /// Something besides the store moved (the sidebar's own state, the app's browser tabs, a new
     /// post of the values still mirrored).
     dirty: bool,
@@ -178,6 +182,8 @@ impl Default for SidebarList {
         Self {
             model: SidebarViewModel::default(),
             changes: ChangeSummary::default(),
+            directory_booked: false,
+            waits_for_drag: false,
             dirty: false,
             settings: None,
             shortcuts: None,
@@ -449,16 +455,37 @@ impl GhostexGpuiApp {
         self.gx_store_update_sidebar_list(cx);
     }
 
+    /// Hands the chats the session list, now or, when only live fields moved, with those that move
+    /// within the second.
+    fn gx_store_publish_session_directory(&mut self, cx: &mut gpui::Context<Self>) {
+        let waits = crate::app::gx_chat::session_directory::publish(
+            self.gx_store.core.presentation(),
+            self.gx_store.remote.tabs(),
+            Some(&self.gx_store.sidebar_list.changes.sessions_changed),
+        );
+        let list = &mut self.gx_store.sidebar_list;
+        let Some(waits) = waits.filter(|_| !list.directory_booked) else {
+            return;
+        };
+        list.directory_booked = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(waits).await;
+            super::drag_rest::drag_rests(&this, None, cx).await;
+            let _ = this.update(cx, |this, cx| {
+                this.gx_store.sidebar_list.directory_booked = false;
+                this.gx_store_publish_session_directory(cx);
+            });
+        })
+        .detach();
+    }
+
     /// Rebuilds the list if anything it reads moved, installs it when the renderer is on it, and
     /// books the next clock deadline. Cheap to call: an update with nothing changed returns at
     /// once.
     pub(crate) fn gx_store_update_sidebar_list(&mut self, cx: &mut gpui::Context<Self>) {
         self.gx_store_publish_if_focus_moved(cx);
         // The chats name the other session on a message between agents from this list.
-        crate::app::gx_chat::session_directory::publish(
-            self.gx_store.core.presentation(),
-            self.gx_store.remote.tabs(),
-        );
+        self.gx_store_publish_session_directory(cx);
         // Script extensions' chat actions and slots, for each chat's own machine.
         crate::app::gx_chat::chat_extensions::publish(self.gx_store.core.presentation());
         let now_ms = now_ms();
@@ -549,12 +576,16 @@ impl GhostexGpuiApp {
         let measuring = self.gx_store.sidebar_list.measuring();
         let cpu_started = measuring.then(thread_cpu_time_us).flatten();
         let started = Instant::now();
-        let changed =
-            self.gx_store
-                .sidebar_list
-                .model
-                .update(&self.gx_store.core, &inputs, &changes, now_ms);
+        let (changed, retired) = self.gx_store.sidebar_list.model.update_deferring_drops(
+            &self.gx_store.core,
+            &inputs,
+            &changes,
+            now_ms,
+        );
         let update_us = started.elapsed().as_micros() as u64;
+        if !retired.is_empty() {
+            super::defer_background_drop(retired, cx);
+        }
         let cpu_us =
             cpu_started.and_then(|start| thread_cpu_time_us().map(|end| end.saturating_sub(start)));
         // An update this slow is a dropped frame on the thread that draws, and the only thing that
@@ -613,12 +644,17 @@ impl GhostexGpuiApp {
                 &machine_tabs,
             );
             inputs.host.start_failure = self.gx_store.sidebar_list.start_failure.clone();
-            changed |= self.gx_store.sidebar_list.model.update(
-                &self.gx_store.core,
-                &inputs,
-                &ghostex_gx_core::ChangeSummary::default(),
-                now_ms,
-            );
+            let (prune_changed, prune_retired) =
+                self.gx_store.sidebar_list.model.update_deferring_drops(
+                    &self.gx_store.core,
+                    &inputs,
+                    &ghostex_gx_core::ChangeSummary::default(),
+                    now_ms,
+                );
+            changed |= prune_changed;
+            if !prune_retired.is_empty() {
+                super::defer_background_drop(prune_retired, cx);
+            }
             self.gx_store.sidebar_list.last_inputs = inputs;
             self.gx_store.sidebar_list.dirty = false;
             cx.notify();
@@ -806,7 +842,7 @@ impl GhostexGpuiApp {
         // The labels are formatted against the clock of the moment they are drawn, not the moment
         // the list was last built: a wake that only ticks a countdown does not rebuild the list.
         let now_ms = now_ms();
-        let snapshot = {
+        let (snapshot, retired_snapshot_cache) = {
             // Borrowed rather than cloned: the model, the inputs and the cache are separate
             // fields, so the whole list does not have to be copied to build the one the renderer
             // draws.
@@ -835,6 +871,9 @@ impl GhostexGpuiApp {
                 &mut list.snapshot_cache,
             )
         };
+        if let Some(retired) = retired_snapshot_cache {
+            super::defer_background_drop(retired, cx);
+        }
         let install_us = started.elapsed().as_micros() as u64;
         let list = &mut self.gx_store.sidebar_list;
         list.snapshot_cache.phases.host_us = host_us;
@@ -947,6 +986,7 @@ impl GhostexGpuiApp {
         let wait = Duration::from_millis(deadline.saturating_sub(now_ms())).max(MIN_DEADLINE_WAIT);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
+            super::drag_rest::drag_rests(&this, None, cx).await;
             let _ = this.update(cx, |this, cx| {
                 if this.gx_store.sidebar_list.deadline_booked != Some(deadline) {
                     return;

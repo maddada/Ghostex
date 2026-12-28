@@ -156,7 +156,7 @@ pub(crate) fn remote_screen_on_here() -> bool {
     status_of("").is_some_and(|status| status.enabled)
 }
 
-/// Closes this Mac's own Remote screen guide, whose card Settings > macOS Permissions shows its
+/// Closes this Mac's own Remote screen guide, whose card Settings > System > Permissions shows its
 /// steps in (mac_permissions/walk.rs).
 pub(crate) fn stop_remote_screen_guide() {
     #[cfg(target_os = "macos")]

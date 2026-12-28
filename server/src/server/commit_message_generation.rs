@@ -30,8 +30,11 @@ pub(crate) async fn handle_create_pull_request_http(
         Ok(params) => params,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
-    let projects = match crate::server::blocking_section(|| {
-        crate::project_git_state::operation_projects(state, &params, &endpoint_path)
+    let pr_state = state.clone();
+    let pr_params = params.clone();
+    let pr_endpoint_path = endpoint_path.clone();
+    let projects = match crate::server::blocking_section(move || {
+        crate::project_git_state::operation_projects(&pr_state, &pr_params, &pr_endpoint_path)
     })
     .await
     {
@@ -114,6 +117,7 @@ pub(crate) async fn generate_commit_message_for_project(
 /// a project with several (multi_repo/ship.rs passes a row for that repo, `project` staying the
 /// real project, whose settings pick the agent).
 #[allow(clippy::too_many_arguments)]
+#[crate::one_copy]
 pub(crate) async fn generate_commit_message_in(
     state: &AppState,
     params: &Map<String, Value>,
@@ -337,6 +341,7 @@ pub(crate) fn read_commit_message_generation_file_paths(
     Ok(normalized)
 }
 
+#[crate::one_copy]
 pub(crate) async fn run_commit_message_generation_git_action(
     projects: &[Value],
     project_id: &str,

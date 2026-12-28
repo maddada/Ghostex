@@ -218,6 +218,9 @@ impl GhostexGpuiApp {
                 self.accept_gpui_switch_request_toast(None, cx);
             }
             GpuiAppToastAction::ChatUndo(undo) => undo.run(cx),
+            GpuiAppToastAction::FirstUsePart { name, title } => {
+                self.wait_for_first_use_part(name, title, cx, |_, _, _| {});
+            }
             GpuiAppToastAction::OpenAccounts { provider } => {
                 self.open_gpui_settings_accounts_page_for_provider(provider.as_deref(), None, cx);
             }
@@ -255,6 +258,7 @@ impl GhostexGpuiApp {
                 session_id,
             } => {
                 self.gx_store_focus_shown_command_terminal(
+                    &self.gx_store_asked_from(),
                     machine_id.as_deref(),
                     project_id,
                     session_id,
@@ -263,6 +267,9 @@ impl GhostexGpuiApp {
             }
             GpuiAppToastAction::OpenAgentSettings => {
                 self.open_gpui_settings_tab("agents", None, cx);
+            }
+            GpuiAppToastAction::OpenSyncSettings { .. } => {
+                self.open_gpui_settings_tab("sync", None, cx);
             }
             GpuiAppToastAction::InstallAgent {
                 agent_id,

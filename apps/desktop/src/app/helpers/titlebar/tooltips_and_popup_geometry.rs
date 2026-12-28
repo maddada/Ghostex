@@ -2,6 +2,7 @@ use gpui::{Bounds, Hsla, IntoElement, Pixels, Styled as _, Window, point, px, si
 
 use crate::app::consts::*;
 use crate::app::hotkeys::*;
+use crate::app::window::titlebar_notifications_panel::notifications_dropdown_size;
 use crate::app::window::titlebar_panels::*;
 
 pub(crate) fn titlebar_svg_icon(
@@ -101,7 +102,7 @@ pub(crate) fn titlebar_popup_menu_width(kind: GpuiTitlebarPopupKind) -> f32 {
         GpuiTitlebarPopupKind::Git => TITLEBAR_POPUP_GIT_WIDTH,
         GpuiTitlebarPopupKind::Help => TITLEBAR_POPUP_HELP_WIDTH,
         GpuiTitlebarPopupKind::Updates => 300.0,
-        GpuiTitlebarPopupKind::Notifications => TITLEBAR_POPUP_NOTIFICATIONS_WIDTH,
+        GpuiTitlebarPopupKind::Notifications => notifications_dropdown_size().0,
         GpuiTitlebarPopupKind::Resources => TITLEBAR_POPUP_RESOURCES_WIDTH,
     }
 }
@@ -151,7 +152,7 @@ pub(crate) fn titlebar_popup_window_bounds_for_trigger_bounds(
                 main_window_bounds.size.height.as_f32(),
             )
         }
-        GpuiTitlebarPopupKind::Notifications => TITLEBAR_POPUP_NOTIFICATIONS_MAX_HEIGHT,
+        GpuiTitlebarPopupKind::Notifications => notifications_dropdown_size().1,
         GpuiTitlebarPopupKind::CollabShare => {
             crate::app::window::collab_share::COLLAB_SHARE_POPUP_HEIGHT
         }
@@ -171,6 +172,13 @@ pub(crate) fn titlebar_popup_window_bounds_for_trigger_bounds(
     let available_height = (main_window_bounds.size.height.as_f32() - 28.0).max(180.0);
     let height = content_height.min(max_height).min(available_height);
     let horizontal_margin = 8.0;
+    // At a big zoom the dropdown would be wider than a small window.
+    let width = match kind {
+        GpuiTitlebarPopupKind::Notifications => {
+            width.min(main_window_bounds.size.width.as_f32() - 2.0 * horizontal_margin)
+        }
+        _ => width,
+    };
     let min_left = main_window_bounds.origin.x.as_f32() + horizontal_margin;
     let max_left = main_window_bounds.origin.x.as_f32() + main_window_bounds.size.width.as_f32()
         - width

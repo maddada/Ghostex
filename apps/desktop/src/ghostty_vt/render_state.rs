@@ -344,6 +344,99 @@ impl VtRow<'_> {
         })
     }
 
+    /// Hand each of the row's cells, left to right, to `each`, with the codepoints of a cell that holds more than one (base first; empty for every other cell).
+    ///
+    /// CDXC:Terminal 2026-12-26 WHY:
+    /// This is what drawing a frame reads the screen with, 10,000 cells of a large window each time, so it takes the row's packed cells in one call and asks the library for a style only where the style changes: neighbouring cells nearly always share one, and a style id means the same style along a whole row, because a row lies in one page. Asking cell by cell through [`cells`](Self::cells) took about ten library calls for each cell.
+    pub fn read_cells(
+        &mut self,
+        codepoints: &mut Vec<u32>,
+        mut each: impl FnMut(&VtCell, &[u32]),
+    ) -> Result<(), VtError> {
+        let mut view = ffi::GhosttyCellsView {
+            ptr: std::ptr::null(),
+            len: 0,
+        };
+        check(unsafe {
+            ffi::ghostty_render_state_row_get(
+                self.state.row_iter,
+                ffi::GHOSTTY_RENDER_STATE_ROW_DATA_CELLS_RAW,
+                (&raw mut view).cast::<c_void>(),
+            )
+        })?;
+        if view.ptr.is_null() {
+            return Ok(());
+        }
+        let cells = self.cells()?;
+        // SAFETY: the view stays valid until the render state's next update, which `cells` keeps out.
+        let raw_cells = unsafe { std::slice::from_raw_parts(view.ptr, view.len) };
+        let plain = VtCell::default();
+        let mut cell = plain;
+        let mut last_raw = None;
+        // The id and look of the last style asked for.
+        let mut style = (0_u16, plain);
+        for (column, &raw) in raw_cells.iter().enumerate() {
+            if last_raw == Some(raw) {
+                each(&cell, &[]);
+                continue;
+            }
+            let mut style_id = 0_u16;
+            raw_cell_get(raw, ffi::GHOSTTY_CELL_DATA_STYLE_ID, &mut style_id)?;
+            let mut content: ffi::GhosttyCellContentTag = 0;
+            raw_cell_get(raw, ffi::GHOSTTY_CELL_DATA_CONTENT_TAG, &mut content)?;
+            let grapheme = content == ffi::GHOSTTY_CELL_CONTENT_CODEPOINT_GRAPHEME;
+            let background_only = !grapheme && content != ffi::GHOSTTY_CELL_CONTENT_CODEPOINT;
+            let new_style = style_id != 0 && style_id != style.0;
+            let here = if new_style || grapheme || background_only {
+                Some(cells.select(column as u16)?)
+            } else {
+                None
+            };
+            if new_style && let Some(here) = &here {
+                style = (
+                    style_id,
+                    VtCell {
+                        style: here.style()?,
+                        fg: here.fg_color()?,
+                        // A cell that is only a background answers with its own colour, not its style's.
+                        bg: if background_only {
+                            None
+                        } else {
+                            here.bg_color()?
+                        },
+                        ..plain
+                    },
+                );
+                if background_only {
+                    // Its style is asked for again by the next cell that has text.
+                    style.0 = 0;
+                }
+            }
+            cell = if style_id == 0 { plain } else { style.1 };
+            if background_only && let Some(here) = &here {
+                cell.bg = here.bg_color()?;
+            }
+            raw_cell_get(raw, ffi::GHOSTTY_CELL_DATA_CODEPOINT, &mut cell.codepoint)?;
+            raw_cell_get(
+                raw,
+                ffi::GHOSTTY_CELL_DATA_HAS_HYPERLINK,
+                &mut cell.has_hyperlink,
+            )?;
+            cell.wide = raw_cell_wide(raw)?;
+            // The rest of a cluster is kept beside the packed cell, so two equal ones can differ.
+            if grapheme && let Some(here) = &here {
+                last_raw = None;
+                codepoints.clear();
+                here.append_codepoints(codepoints)?;
+                each(&cell, codepoints);
+            } else {
+                last_raw = Some(raw);
+                each(&cell, &[]);
+            }
+        }
+        Ok(())
+    }
+
     /// Convenience readback of the row's text: empty cells become spaces,
     /// wide-character spacers are skipped, trailing whitespace is trimmed.
     #[allow(dead_code)] // used by the ghostty-vt-smoke / terminal-model-smoke binaries
@@ -388,6 +481,64 @@ impl VtCells<'_> {
             None
         }
     }
+
+    /// The cell in a column.
+    fn select(&self, column: u16) -> Result<VtCellRef<'_>, VtError> {
+        check(unsafe { ffi::ghostty_render_state_row_cells_select(self.raw, column) })?;
+        Ok(VtCellRef {
+            raw: self.raw,
+            _cells: PhantomData,
+        })
+    }
+}
+
+/// What drawing needs of one cell, from [`VtRow::read_cells`].
+#[derive(Clone, Copy)]
+pub struct VtCell {
+    /// 0 for a cell without text.
+    pub codepoint: u32,
+    /// Spacer cells must not be rendered.
+    pub wide: VtCellWide,
+    /// The cell carries an OSC 8 hyperlink. The URI itself is read through [`VtTerminal::hyperlink_uri_at_viewport`] on demand.
+    pub has_hyperlink: bool,
+    /// Resolved colours; `None` means the render state's default.
+    pub fg: Option<ffi::GhosttyColorRgb>,
+    pub bg: Option<ffi::GhosttyColorRgb>,
+    pub style: VtStyle,
+}
+
+impl Default for VtCell {
+    fn default() -> Self {
+        Self {
+            codepoint: 0,
+            wide: VtCellWide::Narrow,
+            has_hyperlink: false,
+            fg: None,
+            bg: None,
+            // The default style is all zeros (style.h).
+            style: unsafe { std::mem::zeroed::<ffi::GhosttyStyle>() }.into(),
+        }
+    }
+}
+
+/// Read one field of a packed cell. `T` is the type screen.h names for `data`.
+fn raw_cell_get<T>(
+    raw: ffi::GhosttyCell,
+    data: ffi::GhosttyCellData,
+    out: &mut T,
+) -> Result<(), VtError> {
+    check(unsafe { ffi::ghostty_cell_get(raw, data, (&raw mut *out).cast::<c_void>()) })
+}
+
+fn raw_cell_wide(raw: ffi::GhosttyCell) -> Result<VtCellWide, VtError> {
+    let mut wide: ffi::GhosttyCellWide = 0;
+    raw_cell_get(raw, ffi::GHOSTTY_CELL_DATA_WIDE, &mut wide)?;
+    Ok(match wide {
+        ffi::GHOSTTY_CELL_WIDE_WIDE => VtCellWide::Wide,
+        ffi::GHOSTTY_CELL_WIDE_SPACER_TAIL => VtCellWide::SpacerTail,
+        ffi::GHOSTTY_CELL_WIDE_SPACER_HEAD => VtCellWide::SpacerHead,
+        _ => VtCellWide::Narrow,
+    })
 }
 
 /// One cell positioned under the cells iterator.
@@ -482,34 +633,7 @@ impl VtCellRef<'_> {
 
     /// Width behavior; spacer cells must not be rendered.
     pub fn wide(&self) -> Result<VtCellWide, VtError> {
-        let mut wide: ffi::GhosttyCellWide = 0;
-        check(unsafe {
-            ffi::ghostty_cell_get(
-                self.raw_cell()?,
-                ffi::GHOSTTY_CELL_DATA_WIDE,
-                (&raw mut wide).cast::<c_void>(),
-            )
-        })?;
-        Ok(match wide {
-            ffi::GHOSTTY_CELL_WIDE_WIDE => VtCellWide::Wide,
-            ffi::GHOSTTY_CELL_WIDE_SPACER_TAIL => VtCellWide::SpacerTail,
-            ffi::GHOSTTY_CELL_WIDE_SPACER_HEAD => VtCellWide::SpacerHead,
-            _ => VtCellWide::Narrow,
-        })
-    }
-
-    /// Whether the cell carries an OSC 8 hyperlink. The URI itself is read
-    /// through [`VtTerminal::hyperlink_uri_at_viewport`] on demand.
-    pub fn has_hyperlink(&self) -> Result<bool, VtError> {
-        let mut has_hyperlink = false;
-        check(unsafe {
-            ffi::ghostty_cell_get(
-                self.raw_cell()?,
-                ffi::GHOSTTY_CELL_DATA_HAS_HYPERLINK,
-                (&raw mut has_hyperlink).cast::<c_void>(),
-            )
-        })?;
-        Ok(has_hyperlink)
+        raw_cell_wide(self.raw_cell()?)
     }
 
     fn raw_cell(&self) -> Result<ffi::GhosttyCell, VtError> {

@@ -753,6 +753,8 @@ pub(super) fn submit_now(
             text_param(action),
             &image_paths,
         ) {
+            let mut effects = effects;
+            crate::menus::draft_worktree_along::name_version(&mut effects, draft_version(action));
             return effects;
         }
     }
@@ -1309,6 +1311,21 @@ fn remove_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
             queue_press::delete(state, &prompt_id)
         }),
     }
+}
+
+/// Takes a waiting message out of the queue, gone here at once and in every snapshot from before
+/// gxserver's answer.
+pub(crate) fn delete_waiting(state: &mut ChatState, prompt_id: &str) -> Vec<Effect> {
+    let effects = queue_rpc(
+        state,
+        ChatRpcMethod::RemoveSessionChatQueuedPrompt,
+        json!({ "promptId": prompt_id, "edit": false }),
+        state.composer.transport.remove_queued_prompt,
+        Some(prompt_id.to_string()),
+    );
+    show_press(state, effects, |state| {
+        queue_press::delete(state, prompt_id)
+    })
 }
 
 /// Draws a press on a waiting message at once, when its call went out.

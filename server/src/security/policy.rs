@@ -121,6 +121,10 @@ pub const DOOR_SESSION_ENDPOINTS: &[&str] = &[
     "/api/setConnectorsMainComputer",
     "/api/addConnectorServer",
     "/api/addServerToClaudeLogin",
+    "/api/signInClaudeSlack",
+    "/api/finishClaudeSlackSignIn",
+    "/api/cancelClaudeSlackSignIn",
+    "/api/signOutClaudeSlack",
     // Removing a connection or a sign-in (connectors/owner_only.rs).
     "/api/removeConnectorServer",
     "/api/disconnectComposioApp",

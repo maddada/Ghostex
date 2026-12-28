@@ -146,6 +146,12 @@ fn effective(store: &PresentationStore, key: &SessionKey) -> Option<Presentation
         .map(|session| session.into_owned())
 }
 
+fn is_muted(store: &PresentationStore, key: &SessionKey) -> bool {
+    store
+        .machine(&key.machine)
+        .is_some_and(|machine| machine.project_is_muted(&key.project_id))
+}
+
 /// `normalizeNonEmptyString` of the session's agent name.
 fn agent_name(session: &PresentationSession) -> Option<String> {
     session
@@ -208,7 +214,11 @@ impl AttentionTracker {
                 }
             }
             for (key, session) in current {
-                self.track(&key, &session, now_ms, None);
+                if is_muted(store, &key) {
+                    self.track_muted(&key, &session, now_ms);
+                } else {
+                    self.track(&key, &session, now_ms, None);
+                }
             }
         }
         let reloaded = |key: &SessionKey| changes.machines_reloaded.contains(&key.machine);
@@ -224,6 +234,10 @@ impl AttentionTracker {
             match effective(store, key) {
                 None => self.forget(key),
                 Some(session) => {
+                    if is_muted(store, key) {
+                        self.track_muted(key, &session, now_ms);
+                        continue;
+                    }
                     let sound = (live_delta == Some(&key.machine)).then_some(&mut *effects);
                     self.track(key, &session, now_ms, sound);
                 }
@@ -323,6 +337,18 @@ impl AttentionTracker {
             session: key.clone(),
             needs_you: crate::alert_rule::attention_needs_you(session),
         });
+    }
+
+    /// A muted project's session: nothing sounds, and what it waits on counts as told, so it does
+    /// not sound either once the project is unmuted.
+    fn track_muted(&mut self, key: &SessionKey, session: &PresentationSession, now_ms: u64) {
+        self.track(key, session, now_ms, None);
+        if session.stuck_since.is_some() {
+            self.stuck.insert(key.clone());
+        }
+        if session.blocked_since.is_some() {
+            self.blocked.insert(key.clone());
+        }
     }
 
     fn forget(&mut self, key: &SessionKey) {
@@ -858,6 +884,57 @@ mod tests {
             }
         });
         snapshot.to_string()
+    }
+
+    /// Nothing of a muted project raises an alert, and what waited there does not alert when the
+    /// project is unmuted; what comes after that does.
+    #[test]
+    fn a_muted_projects_red_dot_never_alerts_not_even_after_unmuting() {
+        let stuck = |id: &str, handled: Option<&str>| {
+            let mut row = session(id, "idle", None);
+            row["stuckSince"] = json!("2026-10-24T01:05:00.000Z");
+            if let Some(by) = handled {
+                row["stuckHandledBy"] = json!(by);
+            }
+            row
+        };
+        let raised = |effects: &[Effect]| {
+            (effects.iter())
+                .filter(|effect| matches!(effect, Effect::SessionStuckRaised { .. }))
+                .count()
+        };
+        let mut plain = core("idle", "idle");
+        assert_eq!(raised(&change(&mut plain, 2, stuck("lead", None))), 1);
+
+        let muted = core_snapshot("idle", "idle").replace(
+            r#""pathState":"available""#,
+            r#""pathState":"available","muted":true"#,
+        );
+        assert!(muted.contains(r#""muted":true"#));
+        let mut core = Core::new();
+        core.handle_raw_frame(MachineId::Local, &muted, 0)
+            .expect("the frame parses");
+        let effects = change(&mut core, 2, stuck("lead", Some("muted")));
+        assert_eq!(raised(&effects), 0);
+
+        // Unmuted: the project's row comes without `muted`, then the chat's own.
+        let mut project: Value = serde_json::from_str(&muted).expect("json");
+        let mut project = project["snapshot"]["projects"][0].take();
+        project.as_object_mut().unwrap().remove("muted");
+        let frame = json!({
+            "type": "presentationDelta",
+            "protocolVersion": crate::protocol::GXSERVER_PROTOCOL_VERSION,
+            "serverId": "local",
+            "revision": 3,
+            "delta": { "type": "projectUpdated", "project": project },
+        });
+        let effects = core
+            .handle_raw_frame(MachineId::Local, &frame.to_string(), 9_000)
+            .expect("the frame parses")
+            .effects;
+        assert_eq!(raised(&effects), 0);
+        assert_eq!(raised(&change(&mut core, 4, stuck("lead", None))), 0);
+        assert_eq!(raised(&change(&mut core, 5, stuck("done", None))), 1);
     }
 
     fn change(core: &mut Core, revision: i64, session: Value) -> Vec<Effect> {

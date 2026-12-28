@@ -9,6 +9,7 @@
 //! together to combine just as in the islands GPUI demo.
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use ghostex_islands_core::{ContentId, TileId};
 use gpui::{AnyElement, App, AppContext as _, Context, SharedString, Window};
@@ -21,6 +22,8 @@ use crate::GhostexGpuiApp;
 use crate::app::claude_web::WebPlace;
 use crate::app::helpers::HeaderSlot;
 use crate::app::model::TitlebarMode;
+use crate::app::render::view_picker::ViewPickerCards;
+use crate::app::workarea::extension_views::forget_failed_extension_start;
 
 /// Which view tab an island holds. `mode: None` is an empty picker tab waiting for the user to pick
 /// a view. `id` distinguishes separate picker or view tabs inside `Contents`.
@@ -51,7 +54,7 @@ pub(super) fn keeps_project(mode: TitlebarMode) -> bool {
 
 impl GhostexGpuiApp {
     /// Opens a new movable pane (starting on the view picker) beside the focused island in the
-    /// strip in view: "Empty pane" in New pane's menu, and the hotkey.
+    /// strip in view: New pane (new_pane_menu.rs) and its hotkey.
     pub(crate) fn islands_open_new_pane(&mut self, cx: &mut Context<Self>) {
         if !self.islands_on() {
             return;
@@ -98,6 +101,7 @@ impl GhostexGpuiApp {
     ) {
         // In Flow every chat, website and terminal is a pane of its own, not a view with tabs: a new
         // one comes where the picker was.
+        let asked = self.gx_store_asked_from();
         match mode {
             TitlebarMode::Agents => self.gx_store_start_flow_chat(cx),
             TitlebarMode::Browser => {
@@ -115,6 +119,7 @@ impl GhostexGpuiApp {
         let stage = self.islands_stage(cx);
         stage.update(cx, |stage, cx| stage.remove_contents(&[id], cx));
         self.islands_reconcile(cx);
+        self.gx_store_pane_made_room(&asked);
     }
 
     pub(super) fn island_view_picked(
@@ -143,6 +148,9 @@ impl GhostexGpuiApp {
             }
         }
         self.islands.contents.set_view(id, mode, project);
+        if let TitlebarMode::Extension(extension) = mode {
+            forget_failed_extension_start(extension);
+        }
         if let Some(pane) = self.islands.views.get(&id).cloned() {
             pane.update(cx, |pane, cx| pane.set_mode(Some(mode), cx));
         }
@@ -158,6 +166,22 @@ impl GhostexGpuiApp {
             stage.focus_content(open, cx);
         });
         self.islands_reconcile(cx);
+    }
+
+    /// The pane the user is in, when it is an empty one.
+    pub(super) fn focused_island_picker(&self) -> Option<ContentId> {
+        let focused = self.islands.focused?;
+        let view = self.islands.contents.view(focused)?;
+        view.mode.is_none().then_some(focused)
+    }
+
+    /// The cards of an empty pane.
+    pub(crate) fn island_view_cards(
+        &self,
+        pane: ContentId,
+        cx: &App,
+    ) -> Option<Rc<ViewPickerCards>> {
+        self.islands.views.get(&pane)?.read(cx).cards()
     }
 
     /// Keeps only the live `ViewPane` entities whose content is still open in the strip.

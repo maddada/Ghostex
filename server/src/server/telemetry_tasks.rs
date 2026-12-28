@@ -23,12 +23,6 @@ pub(crate) fn spawn_telemetry_tasks(
     install_created_at: String,
 ) -> TelemetryTasks {
     crate::telemetry::init(state.paths.clone());
-    let startup_settings = crate::shared_settings_file::read_shared_settings(&state.paths);
-    crate::telemetry::session_mode_state(
-        "app_start",
-        "server",
-        crate::telemetry::resolve_install_session_modes(startup_settings.as_ref()),
-    );
     let flush = crate::telemetry::spawn_flush_task(state.shutdown_tx.subscribe());
     let heartbeat_state = state.clone();
     let snapshot_state = state.clone();
@@ -45,9 +39,13 @@ pub(crate) fn spawn_telemetry_tasks(
 
 fn collect_live_session_mode_counts(
     state: &Arc<AppState>,
-) -> crate::telemetry::LiveSessionModeCounts {
-    let Ok(db) = open_gxserver_database(&state.paths) else {
-        return crate::telemetry::LiveSessionModeCounts::default();
+) -> Option<crate::telemetry::LiveSessionModeCounts> {
+    let db = match open_gxserver_database(&state.paths) {
+        Ok(db) => db,
+        Err(error) => {
+            eprintln!("[telemetry] failed to open database for live session mode counts: {error}");
+            return None;
+        }
     };
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     crate::telemetry::heartbeat::collect_live_session_mode_counts(&repository)
@@ -100,6 +98,7 @@ pub(crate) fn collect_heartbeat_snapshot(
         days_since_install: crate::telemetry::heartbeat::days_since_install(install_created_at),
         coordinators: crate::coordinators::coordinator_daily_facts(&db, &repository),
         achievements_earned: crate::achievements::earned_ids(&db),
+        getting_started_steps_done: crate::achievements::getting_started_steps_done(&db),
     })
 }
 

@@ -30,6 +30,7 @@ Every handler does its OS probing on the blocking pool: the SSH probe, the
 privileged enable all block, and the enable can sit in an admin prompt for as
 long as the user takes.
 */
+#[crate::one_copy]
 pub(crate) async fn handle_remote_access_http(
     state: &AppState,
     caller: &Principal,
@@ -776,6 +777,20 @@ pub(crate) async fn handle_remote_access_http(
                     );
                 }
                 Ok(result)
+            })
+            .await
+        }
+        "/api/cancelPairing" => {
+            let ask = match parse_signed_ask(&params) {
+                Ok(ask) => ask,
+                Err(error) => {
+                    return RemoteAccessHttpError::from(error)
+                        .into_response(endpoint_path, request_id);
+                }
+            };
+            tokio::task::spawn_blocking(move || {
+                let cancelled = cancel_pairing(&pairing_runtime, &security, &ask)?;
+                Ok(json!({ "cancelled": cancelled }))
             })
             .await
         }

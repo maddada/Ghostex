@@ -69,10 +69,23 @@ pub(crate) fn files_line_number_size() -> f32 {
     FILES_LINE_NUMBER_SIZE * files_zoom_scale()
 }
 
+/// Static Inter faces linked into the app once and shared with both GPUI text rendering and
+/// the Files embed page (`cef/shell/request_handling.rs`) so the embed bundle does not ship a
+/// second copy of Inter.
+pub(crate) const INTER_LIGHT_TTF: &[u8] =
+    include_bytes!("../../../.dependencies/app-fonts/inter/Inter-Light.ttf");
+pub(crate) const INTER_REGULAR_TTF: &[u8] =
+    include_bytes!("../../../.dependencies/app-fonts/inter/Inter-Regular.ttf");
+pub(crate) const INTER_MEDIUM_TTF: &[u8] =
+    include_bytes!("../../../.dependencies/app-fonts/inter/Inter-Medium.ttf");
+pub(crate) const INTER_SEMIBOLD_TTF: &[u8] =
+    include_bytes!("../../../.dependencies/app-fonts/inter/Inter-SemiBold.ttf");
 /// Inter Bold, shared with the Windows taskbar badge's digits (app_icon_badge/render.rs) so the
 /// face is linked into the app once.
 pub(crate) const INTER_BOLD_TTF: &[u8] =
     include_bytes!("../../../.dependencies/app-fonts/inter/Inter-Bold.ttf");
+pub(crate) const INTER_ITALIC_TTF: &[u8] =
+    include_bytes!("../../../.dependencies/app-fonts/inter/Inter-Italic.ttf");
 
 /// CDXC:DesignSystem 2026-09-26 WHY:
 /// The bundled static faces identify as Inter, not Inter Variable. Register them before the first window so chrome and Docs use the same metrics without relying on fonts installed on the host.
@@ -80,29 +93,56 @@ pub(crate) fn register(cx: &App) {
     static REGISTERED: std::sync::Once = std::sync::Once::new();
     REGISTERED.call_once(|| {
         let fonts = vec![
-            include_bytes!("../../../.dependencies/app-fonts/inter/Inter-Light.ttf")
-                .as_slice()
-                .into(),
-            include_bytes!("../../../.dependencies/app-fonts/inter/Inter-Regular.ttf")
-                .as_slice()
-                .into(),
-            include_bytes!("../../../.dependencies/app-fonts/inter/Inter-Medium.ttf")
-                .as_slice()
-                .into(),
-            include_bytes!("../../../.dependencies/app-fonts/inter/Inter-SemiBold.ttf")
-                .as_slice()
-                .into(),
+            INTER_LIGHT_TTF.into(),
+            INTER_REGULAR_TTF.into(),
+            INTER_MEDIUM_TTF.into(),
+            INTER_SEMIBOLD_TTF.into(),
             INTER_BOLD_TTF.into(),
             ghostex_settings_catalog::key_icons::KEY_FONT.into(),
-            include_bytes!("../../../.dependencies/app-fonts/inter/Inter-Italic.ttf")
-                .as_slice()
-                .into(),
+            INTER_ITALIC_TTF.into(),
         ];
         if let Err(error) = cx.text_system().add_fonts(fonts) {
             eprintln!("[ghostex-gpui] Could not register UI fonts: {error}");
         }
         use_key_font(cx);
     });
+}
+
+/// Gets the fonts text is drawn in ready on a background thread, after the first frame: Inter and
+/// `families`.
+///
+/// CDXC:DesignSystem 2026-12-27 WHY: on Linux the first text in another weight or style of a family
+/// opens every font file on the computer to compare them, 10 ms with 800 fonts. Left to the first
+/// italic comment of a code block, that held up the scroll which brought it into view. Each takes the
+/// text system's lock, so they are done one at a time with room in between.
+#[cfg(target_os = "linux")]
+pub(crate) fn warm_text_fonts(families: &[&'static str], cx: &App) {
+    use gpui::{FontStyle, FontWeight};
+
+    let families = [families, &[UI_FONT]].concat();
+    let text_system = cx.text_system().clone();
+    let executor = cx.background_executor().clone();
+    cx.background_executor()
+        .spawn(async move {
+            for family in families {
+                for style in [FontStyle::Normal, FontStyle::Italic] {
+                    for weight in [
+                        FontWeight::NORMAL,
+                        FontWeight::MEDIUM,
+                        FontWeight::SEMIBOLD,
+                        FontWeight::BOLD,
+                    ] {
+                        executor.timer(std::time::Duration::from_millis(50)).await;
+                        text_system.prewarm_fonts(&[gpui::Font {
+                            weight,
+                            style,
+                            ..gpui::font(family)
+                        }]);
+                    }
+                }
+            }
+        })
+        .detach();
 }
 
 /// Draws the key icons of hotkeys in the key font, whatever font the text around them is in, and

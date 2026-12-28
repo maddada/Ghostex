@@ -193,16 +193,25 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) {
         match host {
+            // The header's list may be drawn inside the main window, which must not be removed:
+            // removing it quit Ghostex (titlebar/in_window_popup.rs).
             SessionLinksListHost::Dropdown => {
-                self.clear_gpui_titlebar_popup_from_window(GpuiTitlebarPopupKind::SessionLinks, cx);
+                let app = cx.weak_entity();
+                crate::app::window::titlebar_panels::close_titlebar_popup_window(
+                    &app,
+                    gpui::Window::window_handle(window),
+                    GpuiTitlebarPopupKind::SessionLinks,
+                    None,
+                    cx,
+                );
             }
             SessionLinksListHost::Card => {
                 self.native_sidebar.links_card_session = None;
                 self.native_sidebar.links_card_hovered = false;
                 self.native_sidebar.links_card_window = None;
+                window.remove_window();
             }
         }
-        window.remove_window();
     }
 
     /// The desktop draws the card in its own window, never in the sidebar.

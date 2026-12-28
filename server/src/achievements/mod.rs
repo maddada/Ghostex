@@ -32,10 +32,14 @@ mod picture;
 mod shared;
 mod store;
 
-pub use catalog::{ACHIEVEMENT_IDS, GETTING_STARTED_ACTIONS};
+pub use catalog::{
+    achievement_tier, ACHIEVEMENT_ACTIONS, ACHIEVEMENT_GROUPS, ACHIEVEMENT_IDS, ACHIEVEMENT_TIERS,
+    BADGE_SCOPED_ACHIEVEMENT_ACTIONS, GETTING_STARTED_ACTIONS, GETTING_STARTED_FIRST_STEP_IDS,
+    GETTING_STARTED_PARTS, GETTING_STARTED_STEP_IDS,
+};
 pub(crate) use endpoint::{handle_achievements_http, ACHIEVEMENTS_ENDPOINT};
 pub(crate) use shared::{synced_values, write_synced, SYNC_PREFIX};
-pub(crate) use store::earned_ids;
+pub(crate) use store::{earned_ids, getting_started_steps_done};
 
 use std::sync::Arc;
 

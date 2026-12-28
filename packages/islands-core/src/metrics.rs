@@ -5,7 +5,7 @@ pub const GAP: f32 = 10.0;
 /// How much of an off screen neighbour stays in view, so it can be clicked.
 pub const PEEK: f32 = 56.0;
 pub const RADIUS: f32 = 14.0;
-/// An island's bar: its tabs, its name and its buttons.
+/// An island's bar at 100% zoom: its tabs, its name and its buttons. `Scene::header` has what it is now.
 pub const HEADER_H: f32 = 38.0;
 /// The slot that opens for something being dragged in.
 pub const SLOT: f32 = 150.0;

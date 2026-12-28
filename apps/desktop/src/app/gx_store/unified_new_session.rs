@@ -103,7 +103,7 @@ impl GhostexGpuiApp {
         let presentation = self.gx_store.core.presentation();
         let is_hidden_system_project =
             |project: &ProjectKey| self.gx_store_is_system_project(project);
-        if let Some(session) = self.gx_store.core.focus().focused_session.as_ref() {
+        if let Some(session) = self.gx_store.session_in_front() {
             let project = session.project_key();
             if (!local_only || project.machine.is_local()) && !is_hidden_system_project(&project) {
                 return Some(project.to_sidebar_group_id());
@@ -661,6 +661,7 @@ impl GhostexGpuiApp {
         if let Some(effort) = draft.agent_effort.as_deref() {
             params["agentEffort"] = json!(effort);
         }
+        let asked = self.gx_store_asked_from().in_its_place();
         let agent_id = agent_id.to_string();
         let machine_id = machine_id.to_string();
         let target_project_id = project_id.to_string();
@@ -678,9 +679,9 @@ impl GhostexGpuiApp {
                             .get("sessionId")
                             .and_then(Value::as_str)
                             .unwrap_or(&draft.from_session_id);
-                        this.gx_store_focus_created_session(
-                            moved_project_id,
-                            moved_session_id,
+                        this.gx_store_open_created_session(
+                            &asked,
+                            &ghostex_gx_core::SessionKey::local(moved_project_id, moved_session_id),
                             true,
                             Some(&preferred_interface),
                             cx,
@@ -737,13 +738,11 @@ impl GhostexGpuiApp {
                             moved_project_id,
                             moved_session_id,
                         );
-                        let payload = ghostex_gx_core::open_created_remote_session_terminal(
-                            &session.to_sidebar_session_id(),
+                        this.gx_store_open_created_session(
+                            &asked,
+                            &session,
                             true,
                             (preferred_interface == "chat").then_some("chat"),
-                        );
-                        this.receive_sidebar_native_project_path_action_payload(
-                            &payload.to_string(),
                             cx,
                         );
                     }

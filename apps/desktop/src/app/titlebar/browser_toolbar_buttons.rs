@@ -256,7 +256,15 @@ impl GhostexGpuiApp {
             })
             .on_prepaint({
                 let trigger_bounds = trigger_bounds.clone();
-                move |bounds, _, _| trigger_bounds.set(Some(bounds))
+                let outside = matches!(action, BrowserToolbarAction::OpenExternally)
+                    .then(|| self.browser_outside_buttons.clone());
+                move |bounds, window, _| {
+                    trigger_bounds.set(Some(bounds));
+                    if let Some(buttons) = &outside {
+                        let here = gpui::Window::window_handle(window).window_id();
+                        buttons.borrow_mut().insert(pane_id, (here, bounds));
+                    }
+                }
             })
             .when(enabled, |this| {
                 this.hover(|this| {

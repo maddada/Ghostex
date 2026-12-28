@@ -13,8 +13,8 @@ use gpui_component::ElementExt as _;
 use gpui_component::v_flex;
 
 use ghostex_gx_core::sidebar_rail::{
-    RAIL_FOOT_ITEM, RAIL_ITEMS, RailKept, RailSection, is_rail_foot_item, is_rail_window_item,
-    rail_item,
+    RAIL_ALL_PANES_ITEM, RAIL_FLOW_ITEM, RAIL_FOOT_ITEM, RAIL_ITEMS, RailKept, RailSection,
+    is_rail_foot_item, is_rail_window_item, rail_item,
 };
 
 use super::fold::{rail_attention_dot, rail_fold_clip};
@@ -71,9 +71,10 @@ pub(super) fn rail_button_artwork(face: &RailButtonFace, color: Hsla) -> AnyElem
 }
 
 /// Whether a lit `key` has something open to get back to, so it stays in sight when it is tucked
-/// away. Hey Ghostex listens all the time, and its pill shows that already.
+/// away. Hey Ghostex listens all the time, and its pill shows that already; the overview is left with
+/// a click on a pane.
 fn has_page(key: &str) -> bool {
-    key != "heyGhostex"
+    key != "heyGhostex" && key != RAIL_ALL_PANES_ITEM
 }
 
 /// The face of rail item `key`.
@@ -119,7 +120,7 @@ pub(crate) fn window_lights_tab(left: f32, top: f32) -> crate::app::element::Wor
     }
 }
 
-/// The straight 2px horizontal drop-reorder line (matching `native_sidebar/drag.rs::drop_line`).
+/// The straight 2px horizontal drop-reorder line (matching `native_sidebar/drop_lines.rs`).
 const RAIL_DROP_LINE_HEIGHT: f32 = 2.0;
 const RAIL_DROP_LINE_COLOR: u32 = 0x60a5fa;
 /// Padding above and below each rail slot so `pb + border_t + pt == RAIL_GAP` and the 2px drop
@@ -145,7 +146,7 @@ const RAIL_DASHED_LINE: f32 = 7.0;
 /// CDXC:Sidebar 2026-11-22 DECISION:
 /// User: the curved drop-position line (from `border_t_2` on a rounded rail button) looked wrong;
 /// use a plain straight horizontal line between icons (and separators), matching the sidebar's
-/// drag-reorder line (`native_sidebar/drag.rs::drop_line`).
+/// drag-reorder line (`native_sidebar/drop_lines.rs`).
 pub(super) fn rail_drop_slot(
     child: AnyElement,
     drop_target: Option<RailDropTarget>,
@@ -291,6 +292,7 @@ impl GhostexGpuiApp {
                     place,
                     separator: true,
                     window_kind: false,
+                    all_panes: false,
                     dot: false,
                 });
                 continue;
@@ -354,6 +356,7 @@ impl GhostexGpuiApp {
                 place,
                 separator: false,
                 window_kind: is_rail_window_item(key),
+                all_panes: key == RAIL_ALL_PANES_ITEM,
                 dot,
             });
         }
@@ -413,11 +416,12 @@ pub(super) struct SidebarRailKey {
     settings_rev: u64,
     theme_roles_rev: u64,
     has_snapshot: bool,
-    sidebar_collapsed: bool,
+    line: bool,
     lights_in_rail: bool,
     fullscreen: bool,
     window_active: bool,
     getting_started: Option<u8>,
+    overview: bool,
 }
 
 /// Cached GPUI view hosting the sidebar rail so frames driven only by child chat views (scroll
@@ -447,16 +451,15 @@ impl GhostexGpuiApp {
             settings_rev: crate::shared_settings::shared_sidebar_settings_snapshot().revision(),
             theme_roles_rev: crate::app::helpers::theme_roles_revision(),
             has_snapshot: self.native_sidebar.snapshot.is_some(),
-            sidebar_collapsed: self.sidebar_layout_collapsed(),
+            line: self.sidebar_rail_line_shown(),
             lights_in_rail: self.window_lights_in_rail(),
             fullscreen: window.is_fullscreen(),
             window_active: window.is_window_active(),
             getting_started: self.getting_started_rail_percent(cx),
+            overview: self
+                .sidebar_rail_item_state(RAIL_ALL_PANES_ITEM, cx)
+                .showing,
         };
-        #[cfg(not(ghostex_web))]
-        let sidebar_animating = self.panel_motion.sidebar.frame().animating;
-        #[cfg(ghostex_web)]
-        let sidebar_animating = false;
 
         let app = cx.weak_entity();
         let host = self
@@ -464,9 +467,7 @@ impl GhostexGpuiApp {
             .host
             .get_or_insert_with(|| cx.new(|_| SidebarRailHost { app }))
             .clone();
-        if window.view_was_notified(cx.entity_id())
-            || sidebar_animating
-            || self.sidebar_rail.host_key.get() != Some(key)
+        if window.view_was_notified(cx.entity_id()) || self.sidebar_rail.host_key.get() != Some(key)
         {
             self.sidebar_rail.host_key.set(Some(key));
             window.render_view_this_frame(host.entity_id());
@@ -479,6 +480,14 @@ impl GhostexGpuiApp {
                     .flex_shrink_0(),
             )
             .into_any_element()
+    }
+
+    /// Whether the line between the rail and the docked sidebar is drawn.
+    ///
+    /// CDXC:Sidebar 2026-12-27 DECISION:
+    /// User: "im seeing the rail's right border line disappear when the animation begins (i think no need for this)". It stays for as long as the sidebar beside it is in sight, so it goes once a closing sidebar has slid away; hidden or floating there is still no line (CDXC:Sidebar 2026-11-21 below).
+    fn sidebar_rail_line_shown(&self) -> bool {
+        !self.sidebar_layout_collapsed() || self.docked_sidebar_sliding()
     }
 
     fn render_sidebar_rail_inner(
@@ -611,10 +620,14 @@ impl GhostexGpuiApp {
         let window_kinds = top
             .kept
             .iter()
-            .take_while(|entry| entry.window_kind)
+            .take_while(|entry| entry.window_kind || entry.all_panes)
             .count();
         let under_them = top.kept.get(window_kinds);
-        if window_kinds > 0 && under_them.is_some_and(|entry| !entry.separator) {
+        if top.kept[..window_kinds]
+            .iter()
+            .any(|entry| entry.window_kind)
+            && under_them.is_some_and(|entry| !entry.separator)
+        {
             top.kept
                 .insert(window_kinds, rail_window_line(appearance.muted));
         }
@@ -873,7 +886,7 @@ impl GhostexGpuiApp {
                         .bg(rail_glass_gutter_tint(sidebar_glass_tint())),
                 )
             })
-            .when(!self.sidebar_layout_collapsed(), |rail| {
+            .when(self.sidebar_rail_line_shown(), |rail| {
                 rail.child(
                     div()
                         .id("ghostex-gpui-sidebar-rail-divider")
@@ -953,6 +966,20 @@ impl GhostexGpuiApp {
         // The chord goes last, where the tooltip draws a trailing "(⌘P)" as its key icons.
         let tooltip = match rail_item_hotkey(&key) {
             Some(hotkey) => titlebar_tooltip_label(&name, hotkey).to_string(),
+            #[cfg(not(ghostex_web))]
+            None if key == RAIL_FLOW_ITEM && self.flow_button_goes_to_classic() => {
+                ghostex_i18n::tr("Switch to Classic").to_string()
+            }
+            #[cfg(not(ghostex_web))]
+            None if key == RAIL_FLOW_ITEM && !self.islands_on() => {
+                ghostex_i18n::tr("Switch to Flow").to_string()
+            }
+            // The web build has no Flow, so no overview.
+            #[cfg(not(ghostex_web))]
+            None if key == RAIL_ALL_PANES_ITEM => {
+                let keys = crate::app::islands::overview_chord_label();
+                format!("{} ({keys})", ghostex_i18n::tr(&name))
+            }
             None => name,
         };
         let color = if key == "heyGhostex" {
@@ -1289,7 +1316,10 @@ impl GhostexGpuiApp {
     /// User (rail page): "account usage pinning at the bottom of the sidebar can be a toggle there in that bar at the bottom of it instead of the hidden button we have now". With the rail on, the chart at the rail's foot shows and hides the tiles in one click; the sidebar's hidden handle and its hover peek are not drawn (native_sidebar/usage.rs).
     ///
     /// CDXC:Sidebar 2026-11-21 DECISION:
-    /// User: "make this button for the usages not have a background when it is enabled or disabled. No need for that. Just make it a toggle. Should stay the same look, basically, if it is enabled, if it is pinned or not pinned." The chart looks the same whether the tiles show or not: no fill and the rail's usual icon ink, with the rail's hover fill under the pointer. This supersedes "filled while they show" above; the tooltip still says Show or Hide, and the button still reports its state to screen readers.
+    /// User: "make this button for the usages not have a background when it is enabled or disabled. No need for that. Just make it a toggle. Should stay the same look, basically, if it is enabled, if it is pinned or not pinned." The chart looks the same whether the tiles show or not: no fill and the rail's usual icon ink, with the rail's hover fill under the pointer. This supersedes "filled while they show" above; the button still reports its state to screen readers.
+    ///
+    /// CDXC:Sidebar 2026-12-28 DECISION:
+    /// User: "dont show this tooltip pls", of "Show account usage" on this button. It lay on top of the account tiles in the sidebar, right where one wants to read. The button has no tooltip in any state; its name is there for screen readers only. The other rail buttons keep theirs.
     fn render_sidebar_rail_usage_toggle(
         &self,
         appearance: &SidebarAppearance,
@@ -1299,7 +1329,7 @@ impl GhostexGpuiApp {
         let has_accounts = self.has_account_usage();
         let on = has_accounts && self.sidebar_usage_visible;
         let hover = appearance.hover;
-        let tooltip = if !has_accounts {
+        let name = if !has_accounts {
             ghostex_i18n::tr("Set up account usage")
         } else if on {
             ghostex_i18n::tr("Hide account usage")
@@ -1307,14 +1337,10 @@ impl GhostexGpuiApp {
             ghostex_i18n::tr("Show account usage")
         }
         .to_string();
-        // Hovering peeks the unpinned strip at the sidebar's bottom
-        // (`set_sidebar_rail_usage_hovered`). A GPUI element holds one hover listener and the
-        // tooltip takes the button's, so the hover lives on this wrapper, as for the sidebar's
-        // usage handle (native_sidebar/usage.rs).
-        let button = div()
+        div()
             .id("ghostex-gpui-sidebar-rail-usage")
             .role(gpui::Role::Button)
-            .aria_label(tooltip.clone())
+            .aria_label(name)
             .aria_selected(on)
             .flex_shrink_0()
             .size(px(RAIL_BUTTON))
@@ -1338,25 +1364,12 @@ impl GhostexGpuiApp {
                 }
                 app.sidebar_rail_picked(cx);
             }))
-            .rail_tooltip(
-                move |window, cx| {
-                    crate::app::native_sidebar::link_chips::sidebar_style_tooltip(
-                        tooltip.clone(),
-                        window,
-                        cx,
-                    )
-                },
-                cx,
-            );
-        div()
-            .id("ghostex-gpui-sidebar-rail-usage-hover")
-            .flex_shrink_0()
             // Always there, so it has no menu of its own.
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            // Hovering peeks the unpinned strip at the sidebar's bottom.
             .on_hover(cx.listener(|app, hovered: &bool, _, cx| {
                 app.set_sidebar_rail_usage_hovered(*hovered && app.has_account_usage(), cx);
             }))
-            .child(button)
             .into_any_element()
     }
 }
@@ -1447,6 +1460,7 @@ fn rail_window_line(color: Hsla) -> RailEntry {
         place: RailPlace::Kept,
         separator: true,
         window_kind: false,
+        all_panes: false,
         dot: false,
     }
 }
