@@ -62,21 +62,75 @@ pub(crate) fn floating_glass_backdrop_over(
     ))
 }
 
-/// What a menu's own window has behind its card on macOS (`glass_behind_menu`): the frosted artwork
-/// and the colours over it, bottom first. The card's see-through fill (`frosted_menu_fill`) comes on
-/// top, so the last colour makes up what that lacks to the tint of [`floating_glass_backdrop`].
-/// `None` without an artwork or before it loads.
+/// What a menu's own window has behind its card on macOS (`glass_behind_menu`): the frosted
+/// artwork, prepared for the card's see-through fill (`frosted_menu_fill`) that comes on top.
 #[cfg(all(target_os = "macos", not(ghostex_web)))]
-pub(crate) fn menu_window_artwork() -> Option<(Arc<RenderImage>, [Hsla; 2])> {
-    let (frost, wash) = super::window_art_floating_frost()?;
-    let wanted = if super::chrome_uses_light_appearance() {
-        FLOATING_TINT_LIGHT
-    } else {
-        FLOATING_TINT_DARK
-    };
-    let left = (1.0 - wanted) / (1.0 - super::frosted_menu_alpha()).max(0.01);
-    let tint = super::titlebar_popup_menu_background().opacity((1.0 - left).clamp(0.0, 1.0));
-    Some((frost.image, [wash.opacity(frost.dim), tint]))
+pub(crate) struct MenuArtwork {
+    pub(crate) image: Arc<RenderImage>,
+    /// The artwork's dimming.
+    wash: Rgba,
+    /// The menu colour, which also stands in where a menu hangs over its window's edge.
+    pub(crate) base: Rgba,
+    /// How far each pixel goes toward `base`; below zero, away from it.
+    toward_base: f32,
+}
+
+#[cfg(all(target_os = "macos", not(ghostex_web)))]
+impl MenuArtwork {
+    /// `None` without an artwork or before it loads.
+    ///
+    /// The menus the user picked from (CDXC:Theming 2026-12-28 on `glass_behind_menu`) had their
+    /// own fill at the floating pieces' tint, so half of the artwork showed in dark mode. The fill
+    /// alone covers more than that, so the artwork behind it is that much stronger.
+    pub(crate) fn on_screen() -> Option<Self> {
+        let (frost, wash) = super::window_art_floating_frost()?;
+        let tint = if super::chrome_uses_light_appearance() {
+            FLOATING_TINT_LIGHT
+        } else {
+            FLOATING_TINT_DARK
+        };
+        let fill = super::frosted_menu_alpha();
+        Some(Self {
+            image: frost.image,
+            wash: wash.opacity(frost.dim).into(),
+            base: super::titlebar_popup_menu_background().opacity(1.0).into(),
+            toward_base: 1.0 - (1.0 - fill * tint) / (1.0 - fill).max(0.01),
+        })
+    }
+
+    /// Tells one artwork, dimming and colour from another.
+    pub(crate) fn key(&self) -> u64 {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut key = std::hash::DefaultHasher::new();
+        self.image.id.hash(&mut key);
+        let colors = [self.wash, self.base].map(|c| [c.r, c.g, c.b, c.a].map(f32::to_bits));
+        (colors, self.toward_base.to_bits()).hash(&mut key);
+        key.finish()
+    }
+
+    /// The prepared pixels, blue first, opaque.
+    pub(crate) fn pixels(&self) -> Option<Vec<u8>> {
+        let table = |wash: f32, base: f32| -> [u8; 256] {
+            std::array::from_fn(|value| {
+                let dimmed = value as f32 / 255.0 * (1.0 - self.wash.a) + wash * self.wash.a;
+                let shown = dimmed + (base - dimmed) * self.toward_base;
+                (shown * 255.0).round().clamp(0.0, 255.0) as u8
+            })
+        };
+        let tables = [
+            table(self.wash.b, self.base.b),
+            table(self.wash.g, self.base.g),
+            table(self.wash.r, self.base.r),
+        ];
+        let mut pixels = self.image.as_bytes(0)?.to_vec();
+        for pixel in pixels.chunks_exact_mut(4) {
+            for (channel, table) in pixel.iter_mut().zip(&tables) {
+                *channel = table[usize::from(*channel)];
+            }
+            pixel[3] = 255;
+        }
+        Some(pixels)
+    }
 }
 
 /// The backdrop of a menu in a small window of its own (the chat's menus and pickers): the first

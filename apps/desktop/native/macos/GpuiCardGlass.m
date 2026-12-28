@@ -156,32 +156,24 @@ bool GhostexGpuiHasMenuArtwork(uint64_t key) {
   return GhostexMenuArtwork != NULL && GhostexMenuArtworkKey == key;
 }
 
-// The artwork the menus show from now on: `bgra` pixels under `layers` colours (r, g, b, a each,
-// bottom first), baked into one picture that every menu shares. The last colour, opaque, stands in
-// where a menu hangs over its window's edge.
+// The artwork the menus show from now on, one picture that every menu shares: opaque `bgra` pixels.
+// The colour stands in where a menu hangs over its window's edge.
 void GhostexGpuiSetMenuArtwork(uint64_t key, const uint8_t *bgra, size_t width, size_t height,
-                               const double *layers, size_t count) {
+                               double red, double green, double blue) {
   @autoreleasepool {
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGContextRef context = CGBitmapContextCreate(
         NULL, width, height, 8, width * 4, space,
         (CGBitmapInfo)kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
     CGColorSpaceRelease(space);
-    if (context == NULL || count == 0) {
-      CGContextRelease(context);
+    if (context == NULL) {
       return;
     }
     memcpy(CGBitmapContextGetData(context), bgra, width * height * 4);
-    for (size_t i = 0; i < count; i++) {
-      const double *color = layers + i * 4;
-      CGContextSetRGBFillColor(context, color[0], color[1], color[2], color[3]);
-      CGContextFillRect(context, CGRectMake(0, 0, width, height));
-    }
     CGImageRelease(GhostexMenuArtwork);
     CGImageRelease(GhostexMenuArtworkBase);
     GhostexMenuArtwork = CGBitmapContextCreateImage(context);
-    const double *last = layers + (count - 1) * 4;
-    GhostexMenuArtworkBase = GhostexShadePixel(last[0], last[1], last[2]);
+    GhostexMenuArtworkBase = GhostexShadePixel(red, green, blue);
     GhostexMenuArtworkKey = key;
     CGContextRelease(context);
   }

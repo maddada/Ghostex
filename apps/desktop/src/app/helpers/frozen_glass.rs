@@ -259,7 +259,6 @@ pub(crate) fn glass_behind_menu(window: &gpui::Window) {
 /// have one.
 #[cfg(all(target_os = "macos", not(ghostex_web)))]
 fn menu_artwork_ready() -> bool {
-    use std::hash::{Hash as _, Hasher as _};
     unsafe extern "C" {
         fn GhostexGpuiHasMenuArtwork(key: u64) -> bool;
         fn GhostexGpuiSetMenuArtwork(
@@ -267,44 +266,38 @@ fn menu_artwork_ready() -> bool {
             bgra: *const u8,
             width: usize,
             height: usize,
-            layers: *const f64,
-            count: usize,
+            red: f64,
+            green: f64,
+            blue: f64,
         );
     }
-    let Some((image, layers)) = super::menu_window_artwork() else {
+    let Some(artwork) = super::MenuArtwork::on_screen() else {
         return false;
     };
-    let layers: Vec<f64> = layers
-        .into_iter()
-        .flat_map(|color| {
-            let color = gpui::Rgba::from(color);
-            [color.r, color.g, color.b, color.a].map(f64::from)
-        })
-        .collect();
-    let mut key = std::hash::DefaultHasher::new();
-    image.id.hash(&mut key);
-    layers.iter().for_each(|part| part.to_bits().hash(&mut key));
-    let key = key.finish();
-    // SAFETY: called on the main thread; the pixels and colours outlive the call, which copies them.
+    let key = artwork.key();
+    // SAFETY: called on the main thread, like every caller of the native layer.
+    if unsafe { GhostexGpuiHasMenuArtwork(key) } {
+        return true;
+    }
+    let size = artwork.image.size(0);
+    let (width, height) = (size.width.0 as usize, size.height.0 as usize);
+    let Some(pixels) = artwork
+        .pixels()
+        .filter(|pixels| pixels.len() == width * height * 4)
+    else {
+        return false;
+    };
+    let base = artwork.base;
+    // SAFETY: as above; the pixels outlive the call, which copies them.
     unsafe {
-        if GhostexGpuiHasMenuArtwork(key) {
-            return true;
-        }
-        let size = image.size(0);
-        let (width, height) = (size.width.0 as usize, size.height.0 as usize);
-        let Some(pixels) = image
-            .as_bytes(0)
-            .filter(|pixels| pixels.len() == width * height * 4)
-        else {
-            return false;
-        };
         GhostexGpuiSetMenuArtwork(
             key,
             pixels.as_ptr(),
             width,
             height,
-            layers.as_ptr(),
-            layers.len() / 4,
+            f64::from(base.r),
+            f64::from(base.g),
+            f64::from(base.b),
         );
         GhostexGpuiHasMenuArtwork(key)
     }
