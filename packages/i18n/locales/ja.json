@@ -1472,7 +1472,7 @@
  "In Native chats on Skip permissions, every command that deletes files or data (rm, git clean, find -delete, dropping a database) goes to Autopilot's supervisor model first, even while Autopilot is off. It runs if the supervisor approves; otherwise it is blocked and the agent is told to try another way. If the supervisor doesn't answer in 10 minutes, the card waits for you. Removing your home, system or project folder is always blocked.": "「権限をスキップ」のネイティブチャットでは、オートパイロットがオフの間も、ファイルやデータを削除するコマンド(rm、git clean、find -delete、データベースの削除)はすべて、先にオートパイロットのスーパーバイザーモデルに回ります。スーパーバイザーが承認すれば実行され、そうでなければブロックされて、エージェントは別の方法を試すよう伝えられます。スーパーバイザーが10分以内に答えない場合、カードはあなたを待ちます。ホーム、システム、プロジェクトのフォルダの削除は常にブロックされます。",
  "In Settings › Connectors": "「設定 › コネクター」にあります",
  "In agents' own settings": "エージェント自身の設定内",
- "In any app, say “Hey Ghostex”, talk, point at what you mean with arrows and boxes, and end with “over” or just stop talking.": "どのアプリでも「Hey Ghostex」と言って話し、矢印や枠で対象を指し示して、最後に「over」と言うか、そのまま話すのをやめます。",
+ "In any app, say “Hey Ghostex”, talk, press A to point at what you mean with an arrow, and end with “over” or just stop talking.": "どのアプリでも「Hey Ghostex」と言って話し、Aを押して矢印で対象を指し示して、最後に「over」と言うか、そのまま話すのをやめます。",
  "In chats, terminals, Files, Changes, Settings, the Inbox, menus, notifications and Live pages.": "チャット、ターミナル、ファイル、変更、設定、受信トレイ、メニュー、通知、Live ページで有効です。",
  "In its own settings": "エージェント自身の設定にあります",
  "Inbox": "受信トレイ",

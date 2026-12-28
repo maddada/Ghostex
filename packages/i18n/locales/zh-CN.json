@@ -1466,7 +1466,7 @@
  "In Native chats on Skip permissions, every command that deletes files or data (rm, git clean, find -delete, dropping a database) goes to Autopilot's supervisor model first, even while Autopilot is off. It runs if the supervisor approves; otherwise it is blocked and the agent is told to try another way. If the supervisor doesn't answer in 10 minutes, the card waits for you. Removing your home, system or project folder is always blocked.": "在使用“跳过权限确认”的原生聊天中，每个删除文件或数据的命令（rm、git clean、find -delete、删除数据库）都会先交给自动驾驶的监督者模型，即使自动驾驶已关闭。监督者批准后才会运行；否则会被阻止，并告诉智能体尝试其他方式。如果监督者 10 分钟内没有回答，卡片会等你处理。移除你的主文件夹、系统文件夹或项目文件夹始终会被阻止。",
  "In Settings › Connectors": "在 设置 › 连接器 中",
  "In agents' own settings": "在智能体自己的设置中",
- "In any app, say “Hey Ghostex”, talk, point at what you mean with arrows and boxes, and end with “over” or just stop talking.": "在任意应用中说“Hey Ghostex”，开口讲话，用箭头和方框指出你的意思，最后说“over”，或者直接停下不说。",
+ "In any app, say “Hey Ghostex”, talk, press A to point at what you mean with an arrow, and end with “over” or just stop talking.": "在任意应用中说“Hey Ghostex”，开口讲话，按 A 用箭头指出你的意思，最后说“over”，或者直接停下不说。",
  "In chats, terminals, Files, Changes, Settings, the Inbox, menus, notifications and Live pages.": "适用于聊天、终端、文件、更改、设置、收件箱、菜单、通知和实时页面。",
  "In its own settings": "在其自己的设置中",
  "Inbox": "收件箱",
