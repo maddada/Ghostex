@@ -418,32 +418,32 @@ impl QuickAccessController {
     }
 
     /// Lines under the results: the computers whose messages are not in them, and why.
+    ///
+    /// CDXC:QuickAccess 2026-12-28 DECISION:
+    /// User, on the lines "<computer> is offline. Its messages are not searched.": "maybe hide these". An offline computer is left out of the search without a word.
     pub(crate) fn search_notes(&self, context: &QuickAccessContext<'_>) -> Vec<String> {
         if js_trim(&self.query).is_empty() || !self.searches_chats() {
             return Vec::new();
         }
         let mut notes = Vec::new();
         for machine in &context.data.machines {
-            let why = if machine.online {
-                self.search
-                    .messages
-                    .get(&machine.id)
-                    .and_then(|search| search.unsearched)
-            } else {
-                Some(Unsearched::Offline)
-            };
+            if !machine.online {
+                continue;
+            }
+            let why = self
+                .search
+                .messages
+                .get(&machine.id)
+                .and_then(|search| search.unsearched);
             let name = &machine.name;
             match why {
-                Some(Unsearched::Offline) => {
-                    notes.push(format!("{name} is offline. Its messages are not searched."))
-                }
                 Some(Unsearched::Old) => notes.push(format!(
                     "{name} needs a newer Ghostex before its messages can be searched."
                 )),
                 Some(Unsearched::Failed) => notes.push(format!(
                     "{name} did not answer. Its messages are not searched."
                 )),
-                None => {}
+                Some(Unsearched::Offline) | None => {}
             }
         }
         let here = self.search.messages.get("");
