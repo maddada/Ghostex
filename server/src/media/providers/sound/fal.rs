@@ -109,8 +109,8 @@ pub(super) fn make(key: &str, call: &SoundCall<'_>) -> Result<MadeSound, Failure
     if !(200..300).contains(&status) {
         let refused = refusal(NAME, status, &result, key);
         return Err(Failure {
-            // The job is done by now. Only a request it calls wrong was never made.
-            maybe_paid: status != 422,
+            // The job went through the queue by now, whatever the status says.
+            maybe_paid: true,
             ..refused
         });
     }
