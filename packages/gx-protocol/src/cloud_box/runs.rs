@@ -30,6 +30,10 @@ pub struct CloudRunStartParams {
     /// uncommitted local security-boundary edits (SAF-1; defaults to `false`).
     #[serde(default)]
     pub include_dirty: bool,
+    /// User-only confirmation that a matched security/advisory name (such as a public dependency
+    /// bump naming a CVE/GHSA) is public work safe to upload (SAF-1; refused for agents).
+    #[serde(default)]
+    pub confirm_public: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look: Option<CloudRunLook>,
 }

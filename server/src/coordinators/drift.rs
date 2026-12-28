@@ -1404,7 +1404,7 @@ pub fn coordinator_drift_delivery(
                 }
                 if turn_ran_direct_gh_pr(&messages) {
                     notes.push(
-                        "Reminder: delegate PR inspection, CI polling, and merges (`gh pr ...`) to a worker thread instead of running `gh pr` in the coordinator.".to_string(),
+                        "Reminder: delegate PR inspection, CI polling, and merges (`gh pr ...`) to a worker thread instead of running `gh pr` in the coordinator; once the worker reports the PR/CI result, clear any `--on pr:<num>` wait with `ghostex coordinator item delivered pr <num>`.".to_string(),
                     );
                 }
                 if turn_ran_polling_shell(&messages) {

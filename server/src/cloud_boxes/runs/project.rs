@@ -82,7 +82,97 @@ pub(super) fn of_folder(cwd: &str) -> Answer<Project> {
     })
 }
 
-pub(super) const SECURITY_WORK: &str = "Nothing was sent: this worktree's, branch's, commit's, or changed file's name says it is work on a security hole, and that stays on this computer until it is public. Run the command here.";
+pub(super) fn format_security_refusal(where_found: &str, word: &str) -> String {
+    format!(
+        "Nothing was sent: {where_found} matches \"{word}\", which looks like work on an unpublished security issue. Security fixes that aren't public stay on this computer. If this is public work (such as a public dependency bump), the user can run `ghostex cloud run --confirm-public` from their own terminal."
+    )
+}
+
+/// Whole-word matcher for security/advisory markers so ordinary words like "invulnerable" or
+/// "Postgres advisory lock" never trigger false positives.
+pub(super) fn matched_security_word(
+    text: &str,
+    include_generic_security: bool,
+) -> Option<&'static str> {
+    let lower = text.to_ascii_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    for word in &words {
+        match *word {
+            "cve" => return Some("cve"),
+            "ghsa" => return Some("ghsa"),
+            "vuln" => return Some("vuln"),
+            "vulnerability" => return Some("vulnerability"),
+            "vulnerabilities" => return Some("vulnerabilities"),
+            "embargo" => return Some("embargo"),
+            "embargoed" => return Some("embargoed"),
+            "security" if include_generic_security => return Some("security"),
+            _ => {}
+        }
+    }
+    if words.contains(&"advisory") && words.contains(&"security") {
+        return Some("security advisory");
+    }
+    None
+}
+
+/// Checks worktree name, branch name, unpushed commit subjects, and dirty file paths for
+/// unpublished security/advisory markers, returning the offending item and matched word when
+/// refused, or the dirty file list when clear.
+pub(super) fn check_security_work_only(project: &Project) -> Answer<Vec<String>> {
+    let folder = project
+        .worktree
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if let Some(word) = matched_security_word(&folder, true) {
+        return Err(format_security_refusal(
+            &format!("worktree folder \"{folder}\""),
+            word,
+        ));
+    }
+    if let Some(branch) = project.branch.as_deref() {
+        if let Some(word) = matched_security_word(branch, true) {
+            return Err(format_security_refusal(
+                &format!("branch \"{branch}\""),
+                word,
+            ));
+        }
+    }
+    if let Some(subjects) = git(
+        &project.worktree,
+        &[
+            "log",
+            "--format=%s",
+            "HEAD",
+            "--not",
+            "--remotes=origin",
+            "-n",
+            "20",
+        ],
+    ) {
+        for subject in subjects.lines() {
+            if let Some(word) = matched_security_word(subject, false) {
+                return Err(format_security_refusal(
+                    &format!("unpushed commit \"{subject}\""),
+                    word,
+                ));
+            }
+        }
+    }
+    let dirty = dirty_files(&project.worktree)?;
+    for path in &dirty {
+        if let Some(word) = matched_security_word(path, false) {
+            return Err(format_security_refusal(
+                &format!("changed file \"{path}\""),
+                word,
+            ));
+        }
+    }
+    Ok(dirty)
+}
 
 /// True when `project.worktree` is the repository's primary checkout (`.git` is a directory) AND
 /// the repository has at least one linked worktree under `.git/worktrees/` — i.e., a shared main
@@ -175,31 +265,16 @@ fn preview_paths(paths: &[String], max: usize) -> String {
 /// Validates that uploading `project` to a cloud box will not leak unpublished security work or
 /// accidental uncommitted edits from the shared main checkout (CDXC:CloudBoxes 2026-12-27 SAF-1).
 /// Returns the dirty file list so the run can log what uncommitted files are being uploaded.
-pub(super) fn check_upload_safety(project: &Project, include_dirty: bool) -> Answer<Vec<String>> {
-    if is_security_work(project) {
-        return Err(SECURITY_WORK.to_string());
-    }
-    // Check unpushed commit subjects for embargoed/advisory security work (never overridable).
-    if let Some(subjects) = git(
-        &project.worktree,
-        &[
-            "log",
-            "--format=%s",
-            "HEAD",
-            "--not",
-            "--remotes=origin",
-            "-n",
-            "20",
-        ],
-    ) {
-        if subjects.lines().any(names_embargoed_advisory) {
-            return Err(SECURITY_WORK.to_string());
-        }
-    }
-    let dirty = dirty_files(&project.worktree)?;
-    if dirty.iter().any(|p| names_embargoed_advisory(p)) {
-        return Err(SECURITY_WORK.to_string());
-    }
+pub(super) fn check_upload_safety(
+    project: &Project,
+    include_dirty: bool,
+    confirm_public: bool,
+) -> Answer<Vec<String>> {
+    let dirty = if confirm_public {
+        dirty_files(&project.worktree)?
+    } else {
+        check_security_work_only(project)?
+    };
     if !dirty.is_empty() && !include_dirty {
         if is_shared_main_checkout(project) {
             return Err(format!(
@@ -236,27 +311,7 @@ pub(super) fn is_security_work(project: &Project) -> bool {
 }
 
 pub(super) fn names_security_work(name: &str) -> bool {
-    let name = name.to_lowercase();
-    ["vuln", "ghsa", "cve-", "advisory", "embargo"]
-        .iter()
-        .any(|word| name.contains(word))
-        || name
-            .split(|c: char| !c.is_alphanumeric())
-            .any(|word| word == "security" || word == "cve")
-}
-
-/// Embargoed-advisory markers for changed file paths and unpushed commit subjects. Unlike
-/// `names_security_work` (used on worktree/branch names), this does not treat the generic word
-/// `security` in normal public paths like `server/src/server/security_gates.rs` as an embargoed
-/// advisory (those are instead guarded as dirty security-boundary edits by `is_security_boundary_path`).
-fn names_embargoed_advisory(name: &str) -> bool {
-    let name = name.to_lowercase();
-    ["vuln", "ghsa", "cve-", "advisory", "embargo"]
-        .iter()
-        .any(|word| name.contains(word))
-        || name
-            .split(|c: char| !c.is_alphanumeric())
-            .any(|word| word == "cve")
+    matched_security_word(name, true).is_some()
 }
 
 /// Whether this computer's agents have boxes at all: Cloud Boxes is on and a service is connected.
@@ -390,7 +445,7 @@ pub(crate) fn approval_for(
             if provider.is_some() {
                 let (place, engine) = agentbox_engine(paths, provider.as_ref()).ok()?;
                 let there = at_agentbox(paths, project.clone(), provider.as_ref()).ok()?;
-                if check_upload_safety(&project, include_dirty).is_err()
+                if check_upload_safety(&project, include_dirty, false).is_err()
                     || !asks_about(paths, &there.key)?
                     || !engine.is_here()
                 {
@@ -402,7 +457,7 @@ pub(crate) fn approval_for(
             let services = connected(paths);
             // A run that is refused anyway asks nothing. Allowing the project always does.
             let refused =
-                services.is_empty() || check_upload_safety(&project, include_dirty).is_err();
+                services.is_empty() || check_upload_safety(&project, include_dirty, false).is_err();
             if (action == "runStart" && refused) || !asks_about(paths, &project.key)? {
                 return None;
             }
@@ -457,18 +512,18 @@ mod upload_safety_tests {
         git_ok(&main_dir, &["add", "README.md"]);
         git_ok(&main_dir, &["commit", "-m", "init"]);
         let main_proj = of_folder(main_dir.to_str().unwrap()).expect("main project");
-        assert!(check_upload_safety(&main_proj, false).is_ok());
+        assert!(check_upload_safety(&main_proj, false, false).is_ok());
 
         // Solo main checkout (no linked worktrees): normal dirty files are allowed without friction,
         // while security-boundary dirty files are still refused unless include_dirty=true.
         std::fs::write(main_dir.join("README.md"), "# solo dirty\n").unwrap();
-        assert!(check_upload_safety(&main_proj, false).is_ok());
+        assert!(check_upload_safety(&main_proj, false, false).is_ok());
         let solo_sec = main_dir.join("server/src/server/security_gates.rs");
         std::fs::create_dir_all(solo_sec.parent().unwrap()).unwrap();
         std::fs::write(&solo_sec, "// temp\n").unwrap();
-        let err = check_upload_safety(&main_proj, false).unwrap_err();
+        let err = check_upload_safety(&main_proj, false, false).unwrap_err();
         assert!(err.contains("security-boundary"), "{err}");
-        assert!(check_upload_safety(&main_proj, true).is_ok());
+        assert!(check_upload_safety(&main_proj, true, false).is_ok());
         std::fs::remove_file(&solo_sec).unwrap();
         git_ok(&main_dir, &["checkout", "--", "README.md"]);
 
@@ -480,32 +535,63 @@ mod upload_safety_tests {
                 "worktree",
                 "add",
                 "-b",
-                "feat/worker",
+                "feat/advisory-lock",
                 wt_dir.to_str().unwrap(),
             ],
         );
         let wt_proj = of_folder(wt_dir.to_str().unwrap()).expect("wt project");
         std::fs::write(main_dir.join("README.md"), "# shared dirty\n").unwrap();
-        let err = check_upload_safety(&main_proj, false).unwrap_err();
+        let err = check_upload_safety(&main_proj, false, false).unwrap_err();
         assert!(err.contains("shared main checkout"), "{err}");
         assert!(err.contains("--include-dirty"), "{err}");
         assert!(!err.to_lowercase().contains("stash"), "{err}");
-        assert!(check_upload_safety(&main_proj, true).is_ok());
+        assert!(check_upload_safety(&main_proj, true, false).is_ok());
+
+        // Ordinary unpushed commits naming "advisory lock" or "invulnerable" must NOT be refused.
+        std::fs::write(wt_dir.join("README.md"), "# advisory lock\n").unwrap();
+        git_ok(&wt_dir, &["add", "README.md"]);
+        git_ok(
+            &wt_dir,
+            &["commit", "-m", "Use a Postgres advisory lock for the queue"],
+        );
+        std::fs::write(wt_dir.join("README.md"), "# invulnerable\n").unwrap();
+        git_ok(&wt_dir, &["add", "README.md"]);
+        git_ok(
+            &wt_dir,
+            &["commit", "-m", "Make the player invulnerable for 2 seconds"],
+        );
+        assert!(check_upload_safety(&wt_proj, false, false).is_ok());
 
         // Untracked security-boundary file inside a brand-new nested directory must not collapse to `server/`.
         let nested_sec = wt_dir.join("server/src/server/security_gates.rs");
         std::fs::create_dir_all(nested_sec.parent().unwrap()).unwrap();
         std::fs::write(&nested_sec, "// temp\n").unwrap();
-        let err = check_upload_safety(&wt_proj, false).unwrap_err();
+        let err = check_upload_safety(&wt_proj, false, false).unwrap_err();
         assert!(err.contains("security-boundary"), "{err}");
-        assert!(check_upload_safety(&wt_proj, true).is_ok());
+        assert!(check_upload_safety(&wt_proj, true, false).is_ok());
         std::fs::remove_file(&nested_sec).unwrap();
 
-        // Untracked embargoed CVE file inside a nested directory is refused even with include_dirty=true.
+        // Untracked embargoed CVE file names exact file + word, and user confirm_public can override.
         let nested_cve = wt_dir.join("notes/cve-2026-9999.md");
         std::fs::create_dir_all(nested_cve.parent().unwrap()).unwrap();
         std::fs::write(&nested_cve, "embargoed\n").unwrap();
-        let err = check_upload_safety(&wt_proj, true).unwrap_err();
-        assert!(err.contains("security hole"), "{err}");
+        let err = check_upload_safety(&wt_proj, true, false).unwrap_err();
+        assert!(err.contains("notes/cve-2026-9999.md"), "{err}");
+        assert!(err.contains("\"cve\""), "{err}");
+        assert!(err.contains("--confirm-public"), "{err}");
+        assert!(check_upload_safety(&wt_proj, true, true).is_ok());
+        std::fs::remove_file(&nested_cve).unwrap();
+
+        // Unpushed commit mentioning a public GHSA names the commit + word, and confirm_public allows it.
+        std::fs::write(wt_dir.join("README.md"), "# dep bump\n").unwrap();
+        git_ok(&wt_dir, &["add", "README.md"]);
+        git_ok(
+            &wt_dir,
+            &["commit", "-m", "Bump dependency for GHSA-abcd-1234"],
+        );
+        let err = check_upload_safety(&wt_proj, false, false).unwrap_err();
+        assert!(err.contains("Bump dependency for GHSA-abcd-1234"), "{err}");
+        assert!(err.contains("\"ghsa\""), "{err}");
+        assert!(check_upload_safety(&wt_proj, false, true).is_ok());
     }
 }

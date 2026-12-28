@@ -112,7 +112,13 @@ pub(super) fn begin(state: &AppState, cwd: &str, mut run: Run, by_user: bool) ->
         return Err(super::guide::NOT_CONNECTED.to_string());
     }
     let mut project = project::of_folder(cwd)?;
-    let _ = project::check_upload_safety(&project, run.include_dirty)?;
+    if run.confirm_public && !by_user {
+        return Err(
+            "Nothing was sent: only the user from their own terminal can pass `--confirm-public` to override the unpublished-security check."
+                .to_string(),
+        );
+    }
+    let _ = project::check_upload_safety(&project, run.include_dirty, run.confirm_public)?;
     let look = run
         .look
         .iter()
@@ -196,7 +202,9 @@ pub(crate) fn begin_early(
 ) -> Answer<()> {
     let paths = &state.paths;
     let project = project::of_folder(cwd)?;
-    let _ = project::check_upload_safety(&project, false)?;
+    // Refuse unpublished security work before recording project permission, while allowing
+    // ordinary dirty checkouts to record the user's Cloud Box yes before refusing early upload.
+    let _ = project::check_security_work_only(&project)?;
     if project::connected(paths).is_empty() {
         return Err(super::guide::NOT_CONNECTED.to_string());
     }
@@ -204,6 +212,7 @@ pub(crate) fn begin_early(
         return Err("Sending the chat is no yes for AgentBox: it asks with a card.".to_string());
     }
     store::allow_project(paths, &project.key, &project.name)?;
+    let _ = project::check_upload_safety(&project, false, false)?;
     super::super::spend::check_cap(state).map_err(|error| error.message)?;
     limits::check(paths, false)?;
     let mut run = Run {
@@ -332,13 +341,25 @@ fn notify_coordinators_cloud_run_ended(paths: &GxserverPaths, run: &Run) {
         "ended".to_string()
     };
     let norm_run_wt = run.worktree.trim().trim_end_matches('/');
+    let repo = crate::domain::DomainRepository::new(&db, "");
     let mut woke_any = false;
+    let mut delivered_projects: std::collections::HashMap<String, bool> =
+        std::collections::HashMap::new();
     for coord_key in v2_keys {
         let Ok(items) = crate::coordinators::list_work_items(&db, &coord_key) else {
             continue;
         };
         let thread_rows = crate::coordinators::cached_thread_rows(&coord_key);
+        let project_matches_run = repo
+            .get_project(&coord_key.0)
+            .ok()
+            .flatten()
+            .and_then(|p| p.get("path").and_then(|v| v.as_str()).map(str::to_string))
+            .and_then(|path| project::of_folder(&path).ok())
+            .is_some_and(|proj| !run.project_key.is_empty() && proj.key == run.project_key);
         let mut matched_items: Vec<String> = Vec::new();
+        let mut any_explicit_wait = false;
+        let mut any_bare_wait = false;
         for item in &items {
             if item.dropped_at.is_some() || item.finished_at.is_some() || item.status == "finished"
             {
@@ -359,14 +380,26 @@ fn notify_coordinators_cloud_run_ended(paths: &GxserverPaths, run: &Run) {
                                 == Some(norm_run_wt)
                     })
                 });
-            let bare_cloud_wait = worktree_match
-                && item
-                    .waits
-                    .iter()
-                    .any(|w| crate::coordinators::wait_event(&w.on) == Some("cloud"));
+            let has_bare_cloud_wait = item
+                .waits
+                .iter()
+                .any(|w| crate::coordinators::wait_event(&w.on) == Some("cloud"));
+            let bare_cloud_wait = has_bare_cloud_wait && (worktree_match || project_matches_run);
+            if explicit_id_wait {
+                any_explicit_wait = true;
+            }
+            if bare_cloud_wait {
+                any_bare_wait = true;
+            }
             if explicit_id_wait || bare_cloud_wait || (failed && worktree_match) {
                 matched_items.push(format!("{} (\"{}\")", item.reference(), item.title));
             }
+        }
+        if any_explicit_wait || any_bare_wait {
+            let entry = delivered_projects
+                .entry(coord_key.0.clone())
+                .or_insert(false);
+            *entry |= any_bare_wait;
         }
         if matched_items.is_empty() {
             continue;
@@ -388,6 +421,10 @@ fn notify_coordinators_cloud_run_ended(paths: &GxserverPaths, run: &Run) {
             },
         );
         woke_any = true;
+    }
+    for (project_id, clear_bare) in delivered_projects {
+        let _ =
+            crate::coordinators::record_cloud_run_delivered(&db, &project_id, &run.id, clear_bare);
     }
     if woke_any {
         crate::coordinators::thread_card_changed();
@@ -458,7 +495,8 @@ fn fill(live: &Live) -> Answer<(RunBox, Remote)> {
     // Re-enforce upload safety right before collecting files so edits made after `begin` cannot
     // sneak embargoed work, security-boundary changes, or dirty shared-main edits into the upload.
     let current_project = project::of_folder(&run.worktree)?;
-    let dirty = project::check_upload_safety(&current_project, run.include_dirty)?;
+    let dirty =
+        project::check_upload_safety(&current_project, run.include_dirty, run.confirm_public)?;
     if !dirty.is_empty() {
         live.say(format!(
             "Uploading {} uncommitted file{}: {}.",
@@ -469,7 +507,8 @@ fn fill(live: &Live) -> Answer<(RunBox, Remote)> {
     }
     let kept = kept_files(paths, &run.worktree);
     let (ready, files) = std::thread::scope(|scope| {
-        let files = scope.spawn(|| source::collect(Path::new(&run.worktree), &kept));
+        let files =
+            scope.spawn(|| source::collect(Path::new(&run.worktree), &kept, run.confirm_public));
         let ready = boxes::ready(paths, &run, &|step| live.say(step));
         (ready, files.join())
     });

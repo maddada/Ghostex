@@ -1092,25 +1092,31 @@ fn is_quiet_coordinator_ack(row: &Value, inputs: &Inputs, after_internal_wake: b
             if trimmed.is_empty() {
                 return false;
             }
-            // Keep plain-text user-facing questions or failure/blocker notices visible even after
-            // an internal wake so the user never misses a decision or failure.
-            if trimmed.ends_with('?') {
+            // Keep any plain-text question, failure, blocker, or negation visible even after an
+            // internal wake so the user never misses a question or failed step.
+            if trimmed.contains('?') {
                 return false;
             }
             let lower = trimmed.to_ascii_lowercase();
-            let looks_like_failure = [
-                "failed:",
-                "error:",
-                "could not ",
-                "couldn't ",
-                "blocked on ",
-                "blocked:",
-                "need your ",
-                "needs your ",
-            ]
-            .iter()
-            .any(|needle| lower.contains(needle));
-            !looks_like_failure
+            const KEEP_VISIBLE_PHRASES: &[&str] =
+                &["need your ", "needs your ", "could not ", "please "];
+            if KEEP_VISIBLE_PHRASES
+                .iter()
+                .any(|needle| lower.contains(needle))
+            {
+                return false;
+            }
+            const KEEP_VISIBLE_WORDS: &[&str] = &[
+                "failed", "fail", "failing", "failure", "error", "errors", "errored", "blocked",
+                "blocker", "stopped", "unable", "broken", "crash", "crashed", "denied", "refused",
+                "rejected", "missing", "cannot", "can't", "couldn't", "won't", "didn't", "don't",
+                "doesn't", "isn't", "aren't", "wasn't", "weren't", "not", "urgent", "warning",
+                "stuck", "offline", "timeout", "timed", "abort", "aborted",
+            ];
+            let has_alert_word = lower
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '\'')
+                .any(|word| KEEP_VISIBLE_WORDS.contains(&word));
+            !has_alert_word
         });
     }
     row["text"].as_str().is_some_and(is_quiet_ack_text)
@@ -1908,4 +1914,64 @@ pub fn closed_rows(
         })
         .filter(|rows| !rows.is_empty())
         .collect()
+}
+
+#[cfg(test)]
+mod v2_quiet_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn v2_inputs() -> Inputs {
+        Inputs {
+            coordinator: true,
+            coordinator_v2: true,
+            worker: false,
+            working: false,
+            waits: false,
+            expand_last: false,
+            calm: false,
+            working_since: None,
+            all_open: false,
+            quiet_style: false,
+            approvals: BTreeSet::new(),
+            cards: Vec::new(),
+            agents_until: None,
+        }
+    }
+
+    #[test]
+    fn v2_quiet_view_keeps_failures_and_mid_sentence_questions_visible() {
+        let inputs = v2_inputs();
+        let msg = |text: &str| json!({ "id": "m1", "role": "assistant", "text": text });
+
+        // Routine internal-wake narration still folds quietly.
+        assert!(is_quiet_coordinator_ack(&msg("ok"), &inputs, true));
+        assert!(is_quiet_coordinator_ack(
+            &msg("Updated W12 and started the follow-up thread."),
+            &inputs,
+            true
+        ));
+
+        // Failure/stop notices and questions anywhere in the text stay visible.
+        assert!(!is_quiet_coordinator_ack(
+            &msg("The release failed on Windows, I stopped it."),
+            &inputs,
+            true
+        ));
+        assert!(!is_quiet_coordinator_ack(
+            &msg("Shall I merge? I'd wait."),
+            &inputs,
+            true
+        ));
+        assert!(!is_quiet_coordinator_ack(
+            &msg("I did not merge it yet."),
+            &inputs,
+            true
+        ));
+        assert!(!is_quiet_coordinator_ack(
+            &msg("Blocked waiting on credentials."),
+            &inputs,
+            true
+        ));
+    }
 }

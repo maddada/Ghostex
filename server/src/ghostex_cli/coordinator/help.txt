@@ -599,8 +599,11 @@ WORK ITEMS
   (republishing the same unanswered file keeps working), and puts any unpasted
   published page into Needs you automatically.
   An event clears the wait when it happens after the wait was set: a rebuild
-  when gxserver restarts on a newer build, a release or ota when the release
-  flow runs `item delivered release v11.7.1` (it can't be seen from here).
+  when gxserver restarts on a newer build, a cloud wait (`--on cloud[:<runId>]`)
+  automatically when that cloud run finishes, and a release, ota, or pr wait
+  (`--on pr[:<num>]`) when someone runs `item delivered <release|ota|pr> <name>`
+  (Ghostex does not poll GitHub PRs or releases; for PRs, have the worker
+  watching the PR report back and clear the wait with `item delivered pr <num>`).
   The item then comes back as delivered: check it shipped and finish it.
   delivered records that an event happened now, for every coordinator of this
   project, and lists the items it delivered (for rebuild, also any `--landed main`

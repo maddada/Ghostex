@@ -172,8 +172,10 @@ pub fn format_memory_until_badge(until: &str) -> String {
     }
 }
 
-/// Resolves a memory note selector by stable ID (`M3`, `m3`, `PM2`, `pm2`) or legacy 1-based
-/// positional number (`"3"`) (`MEM-2`).
+/// Resolves a memory note selector by stable ID (`M3`, `m3`, `PM2`, `pm2`) or bare number (`"3"`).
+/// When notes carry stable IDs, a bare number `n` resolves to `M<n>` / `PM<n>` (never a 1-based
+/// positional index) so forgetting `M2` never shifts `forget 3` onto `M4` (`MEM-2`). Legacy
+/// notes with no stored IDs still fall back to 1-based position.
 pub fn resolve_memory_selector(notes: &[CoordinatorMemoryNote], raw: &str) -> Option<usize> {
     let trimmed = raw.trim().trim_start_matches('#');
     if trimmed.is_empty() {
@@ -185,21 +187,24 @@ pub fn resolve_memory_selector(notes: &[CoordinatorMemoryNote], raw: &str) -> Op
     {
         return Some(pos);
     }
-    trimmed
-        .parse::<usize>()
-        .ok()
-        .and_then(|n| n.checked_sub(1))
-        .filter(|idx| *idx < notes.len())
+    if let Ok(num) = trimmed.parse::<usize>() {
+        if num == 0 {
+            return None;
+        }
+        if notes.iter().any(|n| !n.id.trim().is_empty()) {
+            let m_id = format!("M{num}");
+            let pm_id = format!("PM{num}");
+            return notes.iter().position(|n| {
+                n.id.eq_ignore_ascii_case(&m_id) || n.id.eq_ignore_ascii_case(&pm_id)
+            });
+        }
+        return num.checked_sub(1).filter(|idx| *idx < notes.len());
+    }
+    None
 }
 
-/// Allocates the next monotonic `M<n>` note ID for `coord`, stored in `metadata` so deleted IDs
-/// are never reused and existing IDs never shift (`MEM-2`).
-pub fn allocate_memory_note_id(
-    db: &Connection,
-    coord: &SessionKey,
-    existing: &[CoordinatorMemoryNote],
-) -> String {
-    let max_existing = existing
+fn max_memory_note_id(notes: &[CoordinatorMemoryNote]) -> u64 {
+    notes
         .iter()
         .filter_map(|n| {
             n.id.trim()
@@ -209,8 +214,52 @@ pub fn allocate_memory_note_id(
         })
         .max()
         .unwrap_or(0)
-        .max(existing.len() as u64);
-    let meta_key = format!("coordinatorMemoryNextId/v1/{}/{}", coord.0, coord.1);
+        .max(notes.len() as u64)
+}
+
+fn memory_next_id_key(coord: &SessionKey) -> String {
+    format!("coordinatorMemoryNextId/v1/{}/{}", coord.0, coord.1)
+}
+
+fn stored_memory_json_max_id(db: &Connection, coord: &SessionKey) -> u64 {
+    db.query_row(
+        "SELECT memoryJson FROM coordinators WHERE projectId = ?1 AND sessionId = ?2",
+        params![coord.0, coord.1],
+        |row| row.get::<_, String>(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .map(|raw| parse_memory_with_max(&raw).1)
+    .unwrap_or(0)
+}
+
+/// Monotonically advances `coordinatorMemoryNextId/v1/<pid>/<sid>` to at least `high` so a
+/// forgotten, replaced, or expired highest-numbered note ID (`M5`) is never reissued to a later
+/// `remember` (`MEM-2`).
+pub fn record_memory_high_water(db: &Connection, coord: &SessionKey, high: u64) {
+    if high == 0 || coord.0.is_empty() || coord.1.is_empty() {
+        return;
+    }
+    let meta_key = memory_next_id_key(coord);
+    let stored = super::playbook::read_metadata(db, &meta_key)
+        .ok()
+        .and_then(|v| v.get("next").and_then(Value::as_u64).or_else(|| v.as_u64()))
+        .unwrap_or(0);
+    if high > stored {
+        let _ = super::playbook::write_metadata(db, &meta_key, &json!({ "next": high }));
+    }
+}
+
+/// Allocates the next monotonic `M<n>` note ID for `coord`, stored in `metadata` so deleted or
+/// expired IDs are never reused and existing IDs never shift (`MEM-2`).
+pub fn allocate_memory_note_id(
+    db: &Connection,
+    coord: &SessionKey,
+    existing: &[CoordinatorMemoryNote],
+) -> String {
+    let max_existing = max_memory_note_id(existing).max(stored_memory_json_max_id(db, coord));
+    let meta_key = memory_next_id_key(coord);
     let stored = super::playbook::read_metadata(db, &meta_key)
         .ok()
         .and_then(|v| v.get("next").and_then(Value::as_u64).or_else(|| v.as_u64()))
@@ -458,7 +507,7 @@ pub(crate) fn sql_error(error: rusqlite::Error) -> DomainStateError {
     }
 }
 
-pub(super) fn parse_memory(text: &str) -> Vec<CoordinatorMemoryNote> {
+pub(super) fn parse_memory_with_max(text: &str) -> (Vec<CoordinatorMemoryNote>, u64) {
     let now = now_iso();
     let current_version = crate::constants::GXSERVER_VERSION;
     let raw_entries = serde_json::from_str::<Value>(text)
@@ -522,7 +571,11 @@ pub(super) fn parse_memory(text: &str) -> Vec<CoordinatorMemoryNote> {
             notes.push(note);
         }
     }
-    notes
+    (notes, max_num)
+}
+
+pub(super) fn parse_memory(text: &str) -> Vec<CoordinatorMemoryNote> {
+    parse_memory_with_max(text).0
 }
 
 pub(super) fn coordinator_from_row(row: &Row<'_>) -> rusqlite::Result<CoordinatorRecord> {
@@ -676,6 +729,10 @@ pub fn write_coordinator(
     db: &Connection,
     record: &CoordinatorRecord,
 ) -> Result<(), DomainStateError> {
+    let coord_key = record.key();
+    let high_water =
+        stored_memory_json_max_id(db, &coord_key).max(max_memory_note_id(&record.memory));
+    record_memory_high_water(db, &coord_key, high_water);
     db.execute(
         r#"
         UPDATE coordinators
@@ -1258,4 +1315,111 @@ pub fn clear_thread_pending_message(
         note_coordinator_threads_written();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod memory_id_tests {
+    use super::*;
+
+    fn test_db() -> Connection {
+        let conn = Connection::open_in_memory().expect("sqlite");
+        conn.execute_batch(
+            "CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL, updatedAt TEXT NOT NULL);
+             CREATE TABLE coordinators (
+               projectId TEXT NOT NULL,
+               sessionId TEXT NOT NULL,
+               goal TEXT NOT NULL DEFAULT '',
+               instructions TEXT NOT NULL DEFAULT '',
+               memoryJson TEXT NOT NULL DEFAULT '[]',
+               createdAt TEXT NOT NULL DEFAULT '',
+               updatedAt TEXT NOT NULL DEFAULT '',
+               PRIMARY KEY (projectId, sessionId)
+             );",
+        )
+        .unwrap();
+        conn
+    }
+
+    fn note(id: &str, text: &str) -> CoordinatorMemoryNote {
+        CoordinatorMemoryNote {
+            id: id.to_string(),
+            text: text.to_string(),
+            created_at: String::new(),
+            until: None,
+            for_release: None,
+        }
+    }
+
+    #[test]
+    fn bare_number_resolves_stable_id_instead_of_position() {
+        let notes = vec![
+            note("M1", "first"),
+            note("M3", "third"),
+            note("M4", "fourth"),
+            note("M5", "fifth"),
+        ];
+        assert_eq!(resolve_memory_selector(&notes, "3"), Some(1));
+        assert_eq!(resolve_memory_selector(&notes, "4"), Some(2));
+        assert_eq!(resolve_memory_selector(&notes, "2"), None);
+        assert_eq!(resolve_memory_selector(&notes, "m3"), Some(1));
+
+        let shared = vec![note("PM1", "s1"), note("PM3", "s3")];
+        assert_eq!(resolve_memory_selector(&shared, "3"), Some(1));
+        assert_eq!(resolve_memory_selector(&shared, "2"), None);
+        assert_eq!(resolve_memory_selector(&shared, "pm3"), Some(1));
+
+        let legacy = vec![note("", "a"), note("", "b")];
+        assert_eq!(resolve_memory_selector(&legacy, "2"), Some(1));
+    }
+
+    #[test]
+    fn forgotten_or_expired_last_legacy_note_id_is_never_reused() {
+        let db = test_db();
+        let coord = ("P1".to_string(), "S1".to_string());
+        // Pre-migration notes with no stored `id` fields and no `coordinatorMemoryNextId` metadata.
+        let legacy_json = json!([
+            {"text": "n1", "createdAt": "2026-12-01T00:00:00Z"},
+            {"text": "n2", "createdAt": "2026-12-01T00:00:00Z"},
+            {"text": "n3", "createdAt": "2026-12-01T00:00:00Z"},
+            {"text": "n4", "createdAt": "2026-12-01T00:00:00Z"},
+            {"text": "n5", "createdAt": "2026-12-01T00:00:00Z"}
+        ])
+        .to_string();
+        db.execute(
+            "INSERT INTO coordinators (projectId, sessionId, memoryJson) VALUES (?1, ?2, ?3)",
+            params![&coord.0, &coord.1, &legacy_json],
+        )
+        .unwrap();
+
+        // Forget M5 and persist.
+        let mut rec = read_coordinator(&db, &coord.0, &coord.1).unwrap().unwrap();
+        assert_eq!(rec.memory.len(), 5);
+        assert_eq!(rec.memory[4].id, "M5");
+        rec.memory.pop();
+        write_coordinator(&db, &rec).unwrap();
+
+        // Allocating the next note ID must issue M6, never M5 again.
+        let next = allocate_memory_note_id(&db, &coord, &rec.memory);
+        assert_eq!(next, "M6");
+
+        // Now test an expired last note on another coordinator with no prior metadata.
+        let coord2 = ("P1".to_string(), "S2".to_string());
+        let expired_json = json!([
+            {"id": "M1", "text": "keep", "createdAt": "2026-12-01T00:00:00Z"},
+            {"id": "M5", "text": "expired", "createdAt": "2026-12-01T00:00:00Z", "until": "2020-01-01"}
+        ])
+        .to_string();
+        db.execute(
+            "INSERT INTO coordinators (projectId, sessionId, memoryJson) VALUES (?1, ?2, ?3)",
+            params![&coord2.0, &coord2.1, &expired_json],
+        )
+        .unwrap();
+        let rec2 = read_coordinator(&db, &coord2.0, &coord2.1)
+            .unwrap()
+            .unwrap();
+        assert_eq!(rec2.memory.len(), 1); // M5 expired in read_coordinator
+                                          // Even before writing, allocate_memory_note_id checks stored memoryJson and yields M6.
+        let next2 = allocate_memory_note_id(&db, &coord2, &rec2.memory);
+        assert_eq!(next2, "M6");
+    }
 }

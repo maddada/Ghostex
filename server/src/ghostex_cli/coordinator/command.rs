@@ -1311,7 +1311,18 @@ fn update(command: &str, parsed: &ParsedArgs) -> CliResult<()> {
                 println!("{rule_hint}");
             }
         }
-        "forget" => println!("Note removed."),
+        "forget" => {
+            let removed = &view["removedNote"];
+            let id = agents::text(removed, "id");
+            let text = agents::text(removed, "text");
+            if !id.is_empty() && !text.is_empty() {
+                println!("Removed {id}: {text}");
+            } else if !text.is_empty() {
+                println!("Removed note: {text}");
+            } else {
+                println!("Note removed.");
+            }
+        }
         "set-goal" => println!("Goal updated."),
         _ => println!("Standing instructions updated. They reach new threads in their brief, and running threads with your next message to each."),
     }

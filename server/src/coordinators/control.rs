@@ -241,13 +241,17 @@ fn save_with_stale_tags(
     k: &SessionKey,
     d: &Draft,
     from_proposal: bool,
-) -> Result<Vec<String>> {
+) -> Result<Vec<(String, String)>> {
     let mut c = read_coordinator(db, &k.0, &k.1)?.ok_or_else(|| bad("Coordinator not found."))?;
     let update = json!({"goal":d.goal,"instructions":d.instructions,"memory":d.memory});
     super::endpoint::apply_update(db, &mut c, update.as_object().unwrap())?;
     write_coordinator(db, &c)?;
-    let mut stale_tags = if let Some(rules) = &d.standing_rules {
-        super::standing_rules::save_owner_standing_rules(db, k, rules.clone(), from_proposal)?.1
+    let mut stale_tags: Vec<(String, String)> = if let Some(rules) = &d.standing_rules {
+        super::standing_rules::save_owner_standing_rules(db, k, rules.clone(), from_proposal)?
+            .1
+            .into_iter()
+            .map(|tag| (tag, String::new()))
+            .collect()
     } else {
         Vec::new()
     };
@@ -265,6 +269,15 @@ fn save_with_stale_tags(
     }
     write_config(db, k, &d.config, &d.first_request)?;
     Ok(stale_tags)
+}
+
+fn stale_confirm_tags_json(stale_tags: Vec<(String, String)>) -> Value {
+    Value::Array(
+        stale_tags
+            .into_iter()
+            .map(|(tag, session_id)| json!({ "tag": tag, "sessionId": session_id }))
+            .collect(),
+    )
 }
 fn write_config(
     db: &Connection,
@@ -510,9 +523,12 @@ pub(crate) fn handle(
                 return Ok(answer);
             }
             "ruleList" => {
+                let shared_rules = super::project_shared::read_shared_standing_rules(db, &k.0);
+                let shared_rev = super::project_shared::shared_rules_revision_of(&shared_rules);
                 return Ok(json!({
                     "rules": super::standing_rules::read_standing_rules(db, &k),
-                    "sharedRules": super::project_shared::read_shared_standing_rules(db, &k.0),
+                    "sharedRules": shared_rules,
+                    "sharedRulesRevision": shared_rev,
                     "hardGuards": super::standing_rules::STANDING_RULE_HARD_GUARDS,
                 }));
             }
@@ -552,18 +568,38 @@ pub(crate) fn handle(
                     .get("rules")
                     .ok_or_else(|| bad("Missing rules list."))?;
                 let parsed = super::standing_rules::parse_standing_rules_value(raw)?;
-                let (saved, stale_tags) = if is_shared {
-                    super::project_shared::save_owner_shared_standing_rules(
-                        db, &k.0, parsed, false,
-                    )?
-                } else {
-                    super::standing_rules::save_owner_standing_rules(db, &k, parsed, false)?
-                };
+                if is_shared {
+                    let expected_rev = params
+                        .get("expectedRevision")
+                        .or_else(|| params.get("sharedStandingRulesRevision"))
+                        .and_then(Value::as_str);
+                    let (saved, stale_tags, next_rev) =
+                        super::project_shared::save_owner_shared_standing_rules_checked(
+                            db,
+                            &k.0,
+                            parsed,
+                            false,
+                            expected_rev,
+                        )?;
+                    return Ok(json!({
+                        "rules": saved,
+                        "shared": true,
+                        "sharedRulesRevision": next_rev,
+                        "saved": true,
+                        "_staleConfirmTags": stale_confirm_tags_json(stale_tags),
+                    }));
+                }
+                let (saved, stale_tags) =
+                    super::standing_rules::save_owner_standing_rules(db, &k, parsed, false)?;
+                let stale_pairs: Vec<(String, String)> = stale_tags
+                    .into_iter()
+                    .map(|tag| (tag, String::new()))
+                    .collect();
                 return Ok(json!({
                     "rules": saved,
-                    "shared": is_shared,
+                    "shared": false,
                     "saved": true,
-                    "_staleConfirmTags": stale_tags,
+                    "_staleConfirmTags": stale_confirm_tags_json(stale_pairs),
                 }));
             }
             "preview" if own => {
@@ -683,7 +719,7 @@ pub(crate) fn handle(
                     direct::stamp(&saved_draft, &saved_row, &json!({}), &defaults, db, &k)?;
                 return Ok(json!({
                     "saved": true,
-                    "_staleConfirmTags": stale_tags,
+                    "_staleConfirmTags": stale_confirm_tags_json(stale_tags),
                     "draft": saved_draft,
                     "revision": next_rev,
                     "stamp": next_stamp,
@@ -742,6 +778,9 @@ pub(crate) fn handle(
             Ok(tag) => {
                 answer["confirmTag"] = json!(tag);
                 answer["rule"]["confirmTag"] = json!(tag);
+                if is_shared {
+                    answer["rule"]["confirmSessionId"] = json!(k.1);
+                }
                 answer["message"] = json!(
                     "Confirmation card posted in chat and Inbox. Rule activates once the user clicks Confirm rule."
                 );
@@ -758,18 +797,38 @@ pub(crate) fn handle(
             .as_str()
             .filter(|s| !s.is_empty())
         {
-            let _ = crate::session_needs_you::drop_ghostex_item(state, db, repo, &k.0, &k.1, tag);
+            let target_sid = if answer["shared"] == true {
+                answer["removed"]["confirmSessionId"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(k.1.as_str())
+            } else {
+                k.1.as_str()
+            };
+            let _ =
+                crate::session_needs_you::drop_ghostex_item(state, db, repo, &k.0, target_sid, tag);
         }
     } else if let Some(obj) = answer.as_object_mut() {
         if let Some(stale) = obj.remove("_staleConfirmTags") {
-            for tag in stale
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-            {
-                let _ =
-                    crate::session_needs_you::drop_ghostex_item(state, db, repo, &k.0, &k.1, tag);
+            for entry in stale.as_array().into_iter().flatten() {
+                if let Some(tag) = entry.as_str().filter(|s| !s.is_empty()) {
+                    let _ = crate::session_needs_you::drop_ghostex_item(
+                        state, db, repo, &k.0, &k.1, tag,
+                    );
+                } else if let Some(tag) = entry
+                    .get("tag")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    let target_sid = entry
+                        .get("sessionId")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(k.1.as_str());
+                    let _ = crate::session_needs_you::drop_ghostex_item(
+                        state, db, repo, &k.0, target_sid, tag,
+                    );
+                }
             }
         }
     }

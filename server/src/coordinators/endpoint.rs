@@ -90,6 +90,10 @@ pub fn handle_coordinator_endpoint(
                     super::project_shared::read_shared_memory(db, &coordinator.project_id);
                 let shared_rules =
                     super::project_shared::read_shared_standing_rules(db, &coordinator.project_id);
+                let shared_memory_rev =
+                    super::project_shared::shared_memory_revision_of(&shared_memory);
+                let shared_rules_rev =
+                    super::project_shared::shared_rules_revision_of(&shared_rules);
                 return Ok(CoordinatorEndpointOutput {
                     result: json!({
                         "coordinator": {
@@ -102,7 +106,9 @@ pub fn handle_coordinator_endpoint(
                             "memory": coordinator.memory_value(),
                             "standingRules": super::standing_rules::read_standing_rules(db, &coordinator.key()),
                             "sharedMemory": super::project_shared::shared_memory_value(&shared_memory),
+                            "sharedMemoryRevision": shared_memory_rev,
                             "sharedStandingRules": shared_rules,
+                            "sharedStandingRulesRevision": shared_rules_rev,
                             "createdAt": coordinator.created_at,
                         },
                         "generatedAt": Utc::now().to_rfc3339(),
@@ -423,6 +429,9 @@ pub fn handle_coordinator_endpoint(
                 if let Some(number) = shared_info.saved_number {
                     view["savedNoteNumber"] = json!(number);
                 }
+                if let Some(removed) = shared_info.removed_note {
+                    view["removedNote"] = removed;
+                }
                 if !shared_info.replaced_notes.is_empty() {
                     view["replacedNotes"] = json!(shared_info.replaced_notes);
                 }
@@ -443,26 +452,41 @@ pub fn handle_coordinator_endpoint(
                     changed_sessions: vec![coordinator.key()],
                 });
             }
-            if let Some(shared_notes) = params.get("sharedMemory").and_then(Value::as_array) {
-                let strings: Vec<String> = shared_notes
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_string)
-                    .collect();
-                super::project_shared::save_owner_shared_memory(
-                    db,
-                    &coordinator.project_id,
-                    &strings,
-                )?;
-            }
-            let memory_info = apply_update(db, &mut coordinator, params)?;
-            write_coordinator(db, &coordinator)?;
+            let expected_shared_rev = params
+                .get("expectedSharedMemoryRevision")
+                .or_else(|| params.get("sharedMemoryRevision"))
+                .and_then(Value::as_str);
+            let memory_info = super::playbook::in_write_transaction(db, |db| {
+                // Re-read inside the write transaction so concurrent updates to this coordinator
+                // or its project-shared memory never overwrite each other.
+                let mut fresh = resolve_coordinator(db, &key)?;
+                if let Some(shared_notes) = params.get("sharedMemory").and_then(Value::as_array) {
+                    let strings: Vec<String> = shared_notes
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect();
+                    super::project_shared::save_owner_shared_memory_checked(
+                        db,
+                        &fresh.project_id,
+                        &strings,
+                        expected_shared_rev,
+                    )?;
+                }
+                let info = apply_update(db, &mut fresh, params)?;
+                write_coordinator(db, &fresh)?;
+                coordinator = fresh;
+                Ok(info)
+            })?;
             let mut view = coordinator_view_with_options(db, repository, &coordinator, false)?;
             if let Some(id) = memory_info.saved_id {
                 view["savedNoteId"] = json!(id);
             }
             if let Some(number) = memory_info.saved_number {
                 view["savedNoteNumber"] = json!(number);
+            }
+            if let Some(removed) = memory_info.removed_note {
+                view["removedNote"] = removed;
             }
             if !memory_info.replaced_notes.is_empty() {
                 view["replacedNotes"] = json!(memory_info.replaced_notes);
@@ -1094,6 +1118,7 @@ fn resolve_coordinator(
 pub(super) struct MemoryUpdateInfo {
     saved_id: Option<String>,
     saved_number: Option<usize>,
+    removed_note: Option<Value>,
     replaced_notes: Vec<Value>,
     overlapping_notes: Vec<Value>,
     bloat_warning: Option<String>,
@@ -1611,7 +1636,11 @@ pub(super) fn apply_update(
                         "There is no note \"{sel}\". Run ghostex coordinator status memory to see note IDs (M1, M2, ...)."
                     ))
                 })?;
-            coordinator.memory.remove(index);
+            let removed = coordinator.memory.remove(index);
+            info.removed_note = Some(json!({
+                "id": removed.id,
+                "text": removed.text,
+            }));
         }
     }
     Ok(info)
@@ -1768,6 +1797,8 @@ pub fn coordinator_view_with_options(
     let shared_memory = super::project_shared::read_shared_memory(db, &coordinator.project_id);
     let shared_standing_rules =
         super::project_shared::read_shared_standing_rules(db, &coordinator.project_id);
+    let shared_memory_rev = super::project_shared::shared_memory_revision_of(&shared_memory);
+    let shared_rules_rev = super::project_shared::shared_rules_revision_of(&shared_standing_rules);
     Ok(json!({
         "coordinator": {
             "globalRef": create_global_session_ref(repository.server_id.as_str(), &coordinator.project_id, &coordinator.session_id),
@@ -1780,7 +1811,9 @@ pub fn coordinator_view_with_options(
             "memory": coordinator.memory_value(),
             "standingRules": super::standing_rules::read_standing_rules(db, &coordinator.key()),
             "sharedMemory": super::project_shared::shared_memory_value(&shared_memory),
+            "sharedMemoryRevision": shared_memory_rev,
             "sharedStandingRules": shared_standing_rules,
+            "sharedStandingRulesRevision": shared_rules_rev,
             "createdAt": coordinator.created_at,
             "version": super::v2_rollout::coordinator_release(db, &coordinator.key()).to_string(),
             "customization": {

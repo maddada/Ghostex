@@ -907,6 +907,24 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
         }
         _ => {
             println!("{name} {}", one_line(&item));
+            if params.get("op").and_then(Value::as_str) == Some("wait") {
+                if let Some(waits) = params.get("on").and_then(Value::as_array) {
+                    let pr_waits: Vec<&str> = waits
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .filter(|w| {
+                            crate::coordinators::wait_event(w) == Some("pr")
+                                || crate::coordinators::parse_targeted_external_wait(w)
+                                    .is_some_and(|(kind, _, _)| kind == "pr")
+                        })
+                        .collect();
+                    if !pr_waits.is_empty() {
+                        println!(
+                            "  Note: Ghostex does not poll GitHub PRs automatically; once a worker reports the PR/CI result, clear it with `ghostex coordinator item delivered pr <number>`."
+                        );
+                    }
+                }
+            }
             if agents::text(&item, "statusDelivery") == "held-midstep" {
                 let held: Vec<&str> = item["heldFor"]
                     .as_array()

@@ -241,11 +241,38 @@ fn sibling_git_worktree_roots(cwd: &Path) -> Vec<PathBuf> {
     roots
 }
 
+/// Whether a Glob pattern tries to escape the base directory via an absolute path, home tilde,
+/// Windows drive prefix, parent-directory `..` segment, or brace-expanded escape.
+fn glob_pattern_escapes_base(pat: &str) -> bool {
+    if pat != pat.trim()
+        || Path::new(pat).is_absolute()
+        || pat.starts_with(['/', '\\', '~'])
+        || pat.as_bytes().get(1) == Some(&b':')
+    {
+        return true;
+    }
+    if pat
+        .split(['{', '}', ','])
+        .any(|branch| branch.starts_with(['/', '\\', '~']) || Path::new(branch).is_absolute())
+    {
+        return true;
+    }
+    pat.split(['/', '\\', '{', '}', ','])
+        .any(|seg| seg == ".." || seg.starts_with('~') || seg.as_bytes().get(1) == Some(&b':'))
+}
+
 /// Whether a read-only tool call on a `--read-only` thread reads only allowed workspace paths:
 /// `cwd`, sibling git worktrees of `cwd`, `~/.local/share/agent-work`, and
 /// `~/.cache/ghostex-builds`, while hard-denying all secret folders (`home_secret_paths`) and
 /// gxserver private files (`gxserver_private_paths_resolved`) (CDXC:Coordinators 2026-12-27 SAF-3).
-pub(super) fn read_only_workspace_read(input: &Value, cwd: &Path) -> bool {
+pub(super) fn read_only_workspace_read(tool_name: &str, input: &Value, cwd: &Path) -> bool {
+    if tool_name == "Glob" {
+        if let Some(pat) = input.get("pattern").and_then(Value::as_str) {
+            if !pat.is_empty() && glob_pattern_escapes_base(pat) {
+                return false;
+            }
+        }
+    }
     let mut denied = crate::agents::home_secret_paths();
     denied.extend(crate::agents::gxserver_private_paths_resolved());
 
@@ -364,4 +391,57 @@ pub(super) fn build_claude_user_content(
         }));
     }
     Ok(content)
+}
+
+#[cfg(test)]
+mod read_only_tests {
+    use super::*;
+
+    #[test]
+    fn glob_pattern_escapes_are_rejected_while_grep_regex_works() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cwd = dir.path();
+
+        assert!(read_only_workspace_read(
+            "Glob",
+            &json!({ "pattern": "**/*.rs" }),
+            cwd
+        ));
+        assert!(!read_only_workspace_read(
+            "Glob",
+            &json!({ "pattern": "/etc/**" }),
+            cwd
+        ));
+        assert!(!read_only_workspace_read(
+            "Glob",
+            &json!({ "pattern": "../../../../etc/*" }),
+            cwd
+        ));
+        assert!(!read_only_workspace_read(
+            "Glob",
+            &json!({ "pattern": "~/.ssh/*" }),
+            cwd
+        ));
+        assert!(!read_only_workspace_read(
+            "Glob",
+            &json!({ "pattern": "{/etc/*,src/*}" }),
+            cwd
+        ));
+        assert!(!read_only_workspace_read(
+            "Glob",
+            &json!({ "pattern": "{../etc/*,src/*}" }),
+            cwd
+        ));
+        // Grep pattern is a regex, not a filesystem path.
+        assert!(read_only_workspace_read(
+            "Grep",
+            &json!({ "pattern": "/api/readCoordinator" }),
+            cwd
+        ));
+        assert!(read_only_workspace_read(
+            "Grep",
+            &json!({ "pattern": "foo\\.\\.bar" }),
+            cwd
+        ));
+    }
 }

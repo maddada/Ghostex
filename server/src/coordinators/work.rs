@@ -232,35 +232,80 @@ fn record_delivery(
     name: &str,
     at: &str,
 ) -> Result<(), DomainStateError> {
-    let mut all = read_deliveries(db);
-    let entry = all.entry(project_id.to_string()).or_default();
-    let delivery = Delivery {
-        at: at.to_string(),
-        name: name.to_string(),
-    };
-    entry.insert(kind.to_string(), delivery.clone());
-    // Store named `pr` / `cloud` deliveries under target-specific keys too so concurrent waits
-    // like `--on pr:41 --on pr:42` stay independently satisfied instead of overwriting one slot.
-    if kind.eq_ignore_ascii_case("pr") {
-        let norm = name.trim().trim_start_matches('#');
-        if !norm.is_empty() && norm.bytes().all(|b| b.is_ascii_digit()) {
-            entry.insert(format!("pr:{norm}"), delivery);
+    let all = super::playbook::in_write_transaction(db, |db| {
+        let mut all = read_deliveries(db);
+        let entry = all.entry(project_id.to_string()).or_default();
+        let delivery = Delivery {
+            at: at.to_string(),
+            name: name.to_string(),
+        };
+        entry.insert(kind.to_string(), delivery.clone());
+        // Store named `pr` / `cloud` deliveries under target-specific keys too so concurrent waits
+        // like `--on pr:41 --on pr:42` stay independently satisfied instead of overwriting one slot.
+        if kind.eq_ignore_ascii_case("pr") {
+            let norm = name.trim().trim_start_matches('#');
+            if !norm.is_empty() && norm.bytes().all(|b| b.is_ascii_digit()) {
+                entry.insert(format!("pr:{norm}"), delivery);
+            }
+        } else if kind.eq_ignore_ascii_case("cloud") {
+            let norm = name.trim();
+            if !norm.is_empty() {
+                entry.insert(format!("cloud:{norm}"), delivery);
+            }
         }
-    } else if kind.eq_ignore_ascii_case("cloud") {
-        let norm = name.trim();
-        if !norm.is_empty() {
-            entry.insert(format!("cloud:{norm}"), delivery);
-        }
+        db.execute(
+            r#"
+            INSERT INTO metadata (key, value, updatedAt)
+            VALUES (?1, ?2, ?3)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt
+            "#,
+            params![DELIVERIES_KEY, to_json(&all), at],
+        )
+        .map_err(sql_error)?;
+        Ok(all)
+    })?;
+    if let Ok(mut loaded) = DELIVERIES.write() {
+        *loaded = Some(all);
     }
-    db.execute(
-        r#"
-        INSERT INTO metadata (key, value, updatedAt)
-        VALUES (?1, ?2, ?3)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt
-        "#,
-        params![DELIVERIES_KEY, to_json(&all), at],
-    )
-    .map_err(sql_error)?;
+    Ok(())
+}
+
+/// Persists a finished cloud run delivery into `DELIVERIES_KEY` so `--on cloud:<runId>` stays
+/// satisfied even after `cloud_run_runs` prunes ended runs after 3 days, and (when
+/// `clear_bare_cloud` is true) bare `--on cloud` waits clear automatically too.
+pub fn record_cloud_run_delivered(
+    db: &Connection,
+    project_id: &str,
+    run_id: &str,
+    clear_bare_cloud: bool,
+) -> Result<(), DomainStateError> {
+    let norm = run_id.trim();
+    if project_id.trim().is_empty() || norm.is_empty() {
+        return Ok(());
+    }
+    let at = now_iso();
+    let all = super::playbook::in_write_transaction(db, |db| {
+        let mut all = read_deliveries(db);
+        let entry = all.entry(project_id.to_string()).or_default();
+        let delivery = Delivery {
+            at: at.clone(),
+            name: norm.to_string(),
+        };
+        entry.insert(format!("cloud:{norm}"), delivery.clone());
+        if clear_bare_cloud {
+            entry.insert("cloud".to_string(), delivery);
+        }
+        db.execute(
+            r#"
+            INSERT INTO metadata (key, value, updatedAt)
+            VALUES (?1, ?2, ?3)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt
+            "#,
+            params![DELIVERIES_KEY, to_json(&all), at],
+        )
+        .map_err(sql_error)?;
+        Ok(all)
+    })?;
     if let Ok(mut loaded) = DELIVERIES.write() {
         *loaded = Some(all);
     }
@@ -528,7 +573,7 @@ fn refuse_free_text_wait(name: &str, raw: &str) -> String {
         || lower.starts_with("ci ")
     {
         return format!(
-            "Plain-text wait refused (\"{raw}\"): use `ghostex coordinator item wait {name} --on pr` (or `--on pr:<number>`) so it tracks the PR/CI check directly."
+            "Plain-text wait refused (\"{raw}\"): use `ghostex coordinator item wait {name} --on pr:<number>` (or `--on pr`). Ghostex does not poll GitHub PRs automatically; once a worker reports the PR/CI result, clear it with `ghostex coordinator item delivered pr <number>`."
         );
     }
     format!(

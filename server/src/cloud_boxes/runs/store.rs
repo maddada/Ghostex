@@ -140,6 +140,8 @@ pub(super) struct Run {
     pub(super) early: bool,
     /// Caller passed `--include-dirty` (SAF-1).
     pub(super) include_dirty: bool,
+    /// User (never an agent) passed `--confirm-public` to override the security-word check (SAF-1).
+    pub(super) confirm_public: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

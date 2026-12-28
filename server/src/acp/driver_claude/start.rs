@@ -344,7 +344,7 @@ pub(super) fn spawn_and_init_claude(
                                             flag,
                                             ClaudeFlag::None | ClaudeFlag::OutsideFolders
                                         )
-                                        && read_only_workspace_read(&input, &cwd)
+                                        && read_only_workspace_read(tool_name, &input, &cwd)
                                     {
                                         println!(
                                             "\r\n[Claude Native] Auto-approved (read-only allowlist): {} ({})",

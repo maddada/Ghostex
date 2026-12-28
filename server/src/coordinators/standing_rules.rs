@@ -677,10 +677,16 @@ pub fn remove_standing_rule(
         .iter()
         .position(|r| r.id.eq_ignore_ascii_case(sel))
         .or_else(|| {
-            sel.parse::<usize>()
-                .ok()
-                .and_then(|n| n.checked_sub(1))
-                .filter(|idx| *idx < store.rules.len())
+            let num = sel.parse::<usize>().ok().filter(|n| *n > 0)?;
+            if store.rules.iter().any(|r| !r.id.trim().is_empty()) {
+                let sr = format!("SR{num}");
+                store
+                    .rules
+                    .iter()
+                    .position(|r| r.id.eq_ignore_ascii_case(&sr))
+            } else {
+                num.checked_sub(1).filter(|idx| *idx < store.rules.len())
+            }
         });
     let Some(idx) = pos else {
         return Ok(None);

@@ -70,6 +70,12 @@ fn answer(
                 }
                 None => {}
             }
+            if request.confirm_public && (!by_user || by_agent) {
+                return Err(told(
+                    "Nothing was sent: only the user from their own terminal can pass `--confirm-public` to override the unpublished-security check."
+                        .into(),
+                ));
+            }
             let run = job::begin(
                 state,
                 &request.cwd,
@@ -82,6 +88,7 @@ fn answer(
                     save: request.save,
                     max_minutes: request.max_minutes.unwrap_or(0),
                     include_dirty: request.include_dirty,
+                    confirm_public: request.confirm_public,
                     ..Default::default()
                 },
                 by_user,
