@@ -158,6 +158,9 @@ pub(super) struct Pictures {
     /// Draws the strip again although nothing moves (`draw_again_in`).
     again: Option<Task<()>>,
     watched: HashMap<ContentId, Watched>,
+    /// The live chats that changed since they were last drawn. A picture of one is taken off that
+    /// frame, so it is stale from the start.
+    changed: HashSet<ContentId>,
     bars: BarPictures,
 }
 
@@ -271,6 +274,7 @@ impl Pictures {
         let seen = &self.seen;
         self.kept.retain(|id, _| seen.contains(id));
         self.watched.retain(|id, _| seen.contains(id));
+        self.changed.retain(|id| seen.contains(id));
         (!self.kept.is_empty()).then_some(Duration::ZERO)
     }
 
@@ -312,6 +316,7 @@ impl Pictures {
         match how {
             How::Live => {
                 self.leaving.extend(self.kept.remove(&id));
+                self.changed.remove(&id);
                 self.live_now.insert(id, place);
                 return body.host(pictured(view).into_any_element());
             }
@@ -441,11 +446,16 @@ impl Pictures {
 
     /// Without a `group` the frame being drawn records it.
     fn keep(&mut self, id: ContentId, place: Bounds<Pixels>, group: Option<PaintedGroup>) {
+        let changed = self.changed.remove(&id);
+        let stale = changed && group.is_some();
+        if stale {
+            self.due_in(if self.small { FRESH_SMALL } else { FRESH });
+        }
         let picture = Picture {
             group: Rc::new(RefCell::new(group)),
             place,
             taken: Instant::now(),
-            stale: false,
+            stale,
         };
         self.leaving.extend(self.kept.insert(id, picture));
     }
@@ -467,6 +477,7 @@ impl Pictures {
             let mut pictures = stage.pictures.borrow_mut();
             let Pictures { small, sliding, .. } = *pictures;
             let Some(picture) = pictures.kept.get_mut(&id) else {
+                pictures.changed.insert(id);
                 return;
             };
             picture.stale = true;
