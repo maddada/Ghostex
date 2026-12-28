@@ -729,6 +729,7 @@ pub(super) fn group_element(
             )
             .collect(),
         holds_active_session_group: group.holds_active_session_group,
+        only_coordinator: group.only_coordinator.clone(),
         folder_problem: core
             .project_context
             .as_ref()

@@ -480,6 +480,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
                     collection_id: None,
                     space_project: None,
                     holds_active_session_group: false,
+                    only_coordinator: None,
                 });
             }
             continue;
@@ -494,6 +495,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
                     collection_id: None,
                     space_project: None,
                     holds_active_session_group: false,
+                    only_coordinator: None,
                 });
             }
             continue;
@@ -513,6 +515,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
                 .and_then(|project_id| collection_id_by_project.get(&project_id).cloned()),
             space_project: space_project_of_group(&plan.group_id),
             holds_active_session_group: false,
+            only_coordinator: None,
         };
         if !input.ui.show_hidden && input.ui.hidden_items.hides_group(&plan.group_id) {
             left_out.push(view());
@@ -566,6 +569,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
         .collect();
     fold_hidden_group_summaries(&mut groups, input.ui);
     mark_inactive_projects(&mut groups);
+    mark_only_coordinators(&mut groups);
     mark_projects_holding_active_session_group(&mut groups);
     let mut collections: Vec<CollectionView> = Vec::new();
     let mut order: Vec<OrderItem> = Vec::new();
@@ -1092,6 +1096,41 @@ fn mark_projects_holding_active_session_group(groups: &mut [GroupView]) {
     };
     if let Some(project) = groups.iter_mut().find(|group| group.core.group_id == owner) {
         project.holds_active_session_group = true;
+    }
+}
+
+/// Finds the projects whose only chat is a coordinator.
+///
+/// CDXC:Projects 2026-12-28 DECISION:
+/// User (Q3451, picked "Open the coordinator when it's the only chat", in Ghostex Flow and Classic): a click on a project opens its coordinator while that is the project's only chat, and its arrow still folds the project. With other chats a click folds, as before. So this is an exception to the 2026-12-25 decision that Flow's sidebar works as Classic's did, made in both. A coordinator with everything under it is one chat (own_rows.rs); a parked, snoozed or sleeping chat, a browser tab and a chat in one of the project's session groups each count as another, because unfolding the project shows them. Main Hub, No project, bots and GBots have no coordinator of their own and always fold.
+/// SEE-ALSO: apps/desktop/src/app/native_sidebar/project_header.rs.
+fn mark_only_coordinators(groups: &mut [GroupView]) {
+    let with_group_chats: BTreeSet<String> = groups
+        .iter()
+        .filter(|group| !group.core.sessions.is_empty())
+        .filter_map(|group| owner_project_group_id(&group.core.group_id))
+        .collect();
+    for group in groups {
+        let core = &group.core;
+        let is_project = core.lane.is_none()
+            && core.project_context.as_ref().is_some_and(|project| {
+                !project.is_home
+                    && !project.is_no_project
+                    && project.gbot.is_none()
+                    && project.bot_profile.is_none()
+            });
+        if !is_project || with_group_chats.contains(&core.group_id) {
+            continue;
+        }
+        let mut own = core
+            .sessions
+            .iter()
+            .filter(|session| session.nesting.is_own_row());
+        if let (Some(only), None) = (own.next(), own.next()) {
+            if only.row.is_coordinator {
+                group.only_coordinator = Some(only.row.sidebar_session_id.clone());
+            }
+        }
     }
 }
 

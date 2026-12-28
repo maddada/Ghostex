@@ -286,6 +286,9 @@ pub struct GroupView {
     /// One of this project's session groups holds the focused session, so the project draws as
     /// active while it is collapsed and hides them.
     pub holds_active_session_group: bool,
+    /// The project's coordinator while it is the only chat the unfolded project would list, which a
+    /// click on the header then opens (`assemble.rs` `mark_only_coordinators`).
+    pub only_coordinator: Option<String>,
 }
 
 /// The facts a Space decides a group's visibility from (`space_claims_project`).

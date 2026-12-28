@@ -174,6 +174,7 @@ fn project_group(machine: &MachineId, project: &Value, sessions: &[&Value]) -> G
             moved_to: None,
         }),
         holds_active_session_group: false,
+        only_coordinator: None,
     }
 }
 
