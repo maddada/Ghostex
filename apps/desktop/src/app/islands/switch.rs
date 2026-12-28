@@ -1,7 +1,6 @@
 //! Which of the two windows this one shows, and the switch between them.
 
 use std::collections::{BTreeSet, HashMap};
-use std::time::Instant;
 
 use ghostex_gx_core::sidebar_rail::{RAIL_CLASSIC_ITEM, RAIL_FLOW_ITEM, rail_kept, rail_layout};
 use ghostex_gx_core::{ProjectKey, SessionKey};
@@ -108,6 +107,10 @@ pub(crate) struct Islands {
     pub(super) finishing: super::finishing::FinishingChats,
     /// The islands in the order they had the focus, the last one last.
     pub(super) by_use: Vec<ContentId>,
+    /// The panes that wait for what was picked in them.
+    pub(super) picked: Vec<super::picked::Picked>,
+    /// The focus moves without the keyboard, which the user has somewhere else.
+    pub(super) keys_stay: bool,
     /// The chat or terminal each lane had the focus on last, of those that count for its strip
     /// (`islands_counts_for`), and its project, which is still known once it is closed.
     pub(super) last_chats: HashMap<LaneId, (ContentId, ProjectKey)>,
@@ -118,9 +121,6 @@ pub(crate) struct Islands {
     /// What the views show (`view_project_snapshot`); `None` while Classic shows.
     pub(super) project: Option<GpuiProjectSnapshot>,
     pub(super) asked_slot: Option<AskedSlot>,
-    /// The pane with tabs whose empty tab made room for a chat or terminal that is on its way, and
-    /// since when (`tab_that_waits`).
-    pub(super) tab_waits: Option<(TileId, Instant)>,
     /// Whose menu of New pane was opened last.
     pub(super) new_pane_menu: Option<Option<TileId>>,
     /// Classic came back and the keyboard is still with what the strip last drew.
@@ -172,12 +172,13 @@ impl Islands {
             seen_at_rest: None,
             finishing: Default::default(),
             by_use: Vec::new(),
+            picked: Vec::new(),
+            keys_stay: false,
             last_chats: HashMap::new(),
             last_agents: HashMap::new(),
             chat_in_front: None,
             project: None,
             asked_slot: None,
-            tab_waits: None,
             new_pane_menu: None,
             keyboard_left_behind: false,
         }
@@ -562,7 +563,7 @@ impl GhostexGpuiApp {
     /// The keyboard goes to the focused chat, terminal or page, or to nothing in particular when none is.
     /// A Space's panel keeps it until it closes, also when its pick starts that page again.
     pub(crate) fn islands_hand_over_keyboard(&mut self) {
-        if self.native_sidebar.flow.space_panel.is_some() {
+        if self.native_sidebar.flow.space_panel.is_some() || self.islands.keys_stay {
             return;
         }
         self.request_keyboard_handoff(PendingKeyboardHandoff {

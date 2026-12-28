@@ -669,6 +669,9 @@ pub struct GhostexGpuiApp {
     /// Keyed by the chat's computer, project and session, never its `TerminalSessionId`: that number restarts in every project, and text can arrive after a project switch (a launch draft gxserver hands over while the user moves to another project), so a number key put it into the other project's chat with the same number. Being keyed this way it also needs no parking with its project.
     pub(crate) pending_session_chat_composer_insert:
         HashMap<GpuiWorkspaceTerminalSessionKey, String>,
+    /// The chats whose text waiting there was typed for them before they had a box
+    /// (`box_opens_with`): it goes before what the box has by then.
+    pub(crate) session_chats_typed_ahead: HashSet<GpuiWorkspaceTerminalSessionKey>,
     /// Keystrokes typed right after switching to a chat while its view was still mounting,
     /// drained in order into the composer once it exists.
     pub(crate) pending_session_chat_typed_keys: HashMap<
