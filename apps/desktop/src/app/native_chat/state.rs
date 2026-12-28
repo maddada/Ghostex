@@ -441,6 +441,8 @@ pub(crate) struct NativeChatView {
     /// keep this frame while one slides (`render.rs` `hold_text_width_while_sliding`).
     pub(super) settled_text_width: Option<f32>,
     pub(super) held_text_width: Option<f32>,
+    /// The rows gliding to their new place while the sidebar slides.
+    pub(crate) glide: super::glide::Glide,
     /// What the pane was yet to get in width after the last frame drawn, or `None` where nobody
     /// says (`set_shared_width_to_come`).
     pub(super) width_to_come: Option<f32>,
@@ -926,7 +928,10 @@ impl NativeChatView {
         });
         indicator_overlay.set_host(indicator_overlay_host.downgrade());
         let scrollbar_host_id = scrollbar_host.entity_id();
+        let glide = super::glide::Glide::default();
+        let gliding = glide.clone();
         list.set_scroll_handler(move |event, _, cx| {
+            gliding.stop();
             // `List::scroll` already schedules a redraw on `TranscriptHost` (or advances GPUI
             // Fast's scroll layer directly); recording the timestamp synchronously avoids
             // notifying `NativeChatView` on every wheel tick.
@@ -1131,6 +1136,7 @@ impl NativeChatView {
             bounds: Default::default(),
             settled_text_width: None,
             held_text_width: None,
+            glide,
             // Flow lays its islands out for the size they come to rest at.
             width_to_come: in_flow.then_some(0.0),
             shared_width_to_come: (0.0, 0.0),
