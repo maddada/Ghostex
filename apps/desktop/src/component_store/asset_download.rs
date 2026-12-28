@@ -293,7 +293,7 @@ fn classify_curl_failure(
 ) -> CurlFailureKind {
     match exit_code {
         Some(23) => CurlFailureKind::NotSaved,
-        Some(5 | 6 | 7) => CurlFailureKind::NoConnection,
+        Some(5..=7) => CurlFailureKind::NoConnection,
         _ => match http_code {
             Some(200..=299) | Some(400..=599) => CurlFailureKind::Server,
             _ if last_stderr
@@ -595,7 +595,7 @@ pub(crate) fn download(
         before the archive can become an installed runtime.
         */
         let _ = expected_size;
-        return download_with_ureq(url, destination, progress, 3, Duration::from_secs(900));
+        download_with_ureq(url, destination, progress, 3, Duration::from_secs(900))
     }
 
     #[cfg(target_os = "macos")]
