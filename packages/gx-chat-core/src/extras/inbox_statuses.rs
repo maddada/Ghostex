@@ -374,6 +374,21 @@ pub(super) fn notes(state: &ChatState) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// The id a note's open row is snoozed under (`row_snooze`).
+pub(super) fn snooze_id(note: &Value) -> String {
+    let title = match kind_of_note(note) {
+        "suggestion" => {
+            suggestion_types::plain_title(text(note, "title"), text(note, "suggestionType"))
+        }
+        _ => text(note, "title"),
+    };
+    super::row_snooze::id_of(&json!({
+        "key": note_key(text(note, "id")),
+        "title": title,
+        "raisedAt": text(note, "raisedAt"),
+    }))
+}
+
 /// A note's kind; an older gxserver tells a suggestion by its title alone.
 fn kind_of_note(note: &Value) -> &str {
     let kind = text(note, "kind");

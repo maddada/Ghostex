@@ -1771,6 +1771,11 @@ impl NativeChatView {
         {
             self.reopen_undone_reply(action["row"].as_str().unwrap_or_default(), words, cx);
         }
+        // Sent from an answered card or the history window (recent_panel.rs): it closes, or the
+        // notice with Undo would show behind it.
+        if action["type"] == "recentReply" && self.board.dock_modal.is_some() {
+            self.close_dock_ask_modal(cx);
+        }
         // The long paste toast's Keep inline (long_paste.rs): the chat box's own text.
         if action.get("type").and_then(Value::as_str) == Some(super::long_paste::KEEP_PASTE_INLINE)
         {
