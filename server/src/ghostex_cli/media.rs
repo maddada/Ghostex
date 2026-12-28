@@ -203,7 +203,20 @@ pub fn media_command(args: &[String]) -> CliResult<()> {
                 crate::media::GENERATE_MEDIA_ENDPOINT,
                 &Value::Object(params),
                 &rpc_flags,
-            )?;
+            )
+            .map_err(|error| match error {
+                CliError::Rpc { message, response }
+                    if response["error"] == "spendApprovalRequired" =>
+                {
+                    CliError::Rpc {
+                        message: format!(
+                            "{message}\nTo go ahead, run it again with `--model <provider:model> --yes`."
+                        ),
+                        response,
+                    }
+                }
+                other => other,
+            })?;
 
             if as_json {
                 print_json(&answer);

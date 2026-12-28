@@ -7,6 +7,7 @@
 //! Reuses `SessionChatInteractivePrompt::Question`, so Desktop, Web, and all existing phones
 //! (11.2.1+) render and answer these cards with zero new card types. Answering is intercepted in
 //! `server/src/session_chat_send/answer_http.rs` and never types into the agent's terminal.
+//! Autopilot leaves them all to the user: they spend money.
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -650,9 +651,12 @@ pub(crate) async fn ask_spend_approval(
                 _ => Ok(SpendDecision::Cancel),
             }
         }
-        CardReply::Cancelled | CardReply::Expired | CardReply::Restarting => {
-            Ok(SpendDecision::Cancel)
-        }
+        CardReply::Cancelled | CardReply::Expired | CardReply::Restarting => Err(format!(
+            "The user didn't answer whether {} may make this {} for about {}, so nothing was made and nothing was spent.",
+            model.maker(),
+            kind.noun(),
+            dollars(est_cost)
+        )),
     }
 }
 
@@ -677,13 +681,8 @@ pub(crate) async fn ask_second_model(
     cost: f64,
     limits: &Limits,
 ) -> Result<bool, String> {
-    let price = dollars(cost);
     let questions = vec![SessionChatQuestion {
-        question: format!(
-            "{failed} couldn't make it. {} can, for about {price}. {}",
-            second.maker(),
-            limits.reason(cost)
-        ),
+        question: format!("{failed} couldn't make it. {}", limits.offer(second, cost)),
         header: Some("Media Gen".to_string()),
         multi_select: false,
         allow_custom: Some(false),
@@ -692,11 +691,19 @@ pub(crate) async fn ask_second_model(
         preview_layout: false,
         options: vec![
             SessionChatQuestionOption {
-                label: format!("Use It for about {price}"),
+                label: if second.price_is_a_guess() {
+                    "Use It".to_string()
+                } else {
+                    format!("Use It for about {}", dollars(cost))
+                },
                 description: Some(second.maker()),
                 preview: None,
             },
-            cancel_option(kind),
+            SessionChatQuestionOption {
+                label: "Cancel".to_string(),
+                description: Some(format!("No {} is made.", kind.noun())),
+                preview: None,
+            },
         ],
     }];
     match ask_questions(state, project_id, session_id, questions).await {
@@ -704,10 +711,9 @@ pub(crate) async fn ask_second_model(
             .first()
             .and_then(|s| s.indices.first().copied())
             == Some(0)),
-        CardReply::Expired => Err(format!(
-            "{failed} couldn't make it, and the user didn't answer whether {} may for about {price}. Nothing was spent.",
+        CardReply::Cancelled | CardReply::Expired | CardReply::Restarting => Err(format!(
+            "{failed} couldn't make it, and the user didn't answer whether {} may, so it wasn't used.",
             second.maker()
         )),
-        CardReply::Cancelled | CardReply::Restarting => Ok(false),
     }
 }

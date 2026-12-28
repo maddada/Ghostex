@@ -610,7 +610,7 @@ pub fn lookup_or_synthesize(model_ref: &ModelRef, kind: MediaKind) -> CatalogMod
         spec: model_ref.to_spec(),
         label: format!("{} ({})", model_ref.model, model_ref.provider.label()),
         kinds: vec![kind],
-        quality_tier: "Custom model".to_string(),
+        quality_tier: CatalogModel::NOT_IN_CATALOG.to_string(),
         price_label: if included {
             model_ref.provider.cost_badge().to_string()
         } else if kind == MediaKind::Video {

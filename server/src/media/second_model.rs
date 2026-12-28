@@ -1,7 +1,7 @@
 //! When the first model can't make a picture or video: whether the second one may step in by
 //! itself, and what the user is told about its price.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::Value;
 
@@ -30,13 +30,34 @@ impl Limits {
         self.spent_today + cost > self.a_day + 1e-6
     }
 
-    /// Whether the user is asked first. `approved` is what they already said yes to for this one.
+    /// Whether the user is asked first.
     ///
     /// CDXC:MediaGen 2026-12-28 DECISION: User, on the Media Gen page review, about a paid model stepping in when the one in a plan fails: "within my limits", which read "Yes, within my limits: Up to $0.25 it goes ahead, and you see what it cost. Above that, or once the day's limit is reached, the agent asks you first." So the second model is held to the same two limits as the first. Before this it ran without asking at any price.
-    pub(super) fn needs_ok(&self, model: &CatalogModel, cost: f64, approved: f64) -> bool {
-        !model.included_in_plan
-            && cost > approved + 1e-6
-            && (cost > self.ask_above + 1e-6 || self.over_today(cost))
+    pub(super) fn needs_ok(&self, model: &CatalogModel, cost: f64) -> bool {
+        !model.included_in_plan && (cost > self.ask_above + 1e-6 || self.over_today(cost))
+    }
+
+    /// [`Self::needs_ok`] for the model that steps in: a yes to the first one's price is no yes to
+    /// this one, and one whose price is a guess can't be held to a limit, so the user is asked.
+    pub(super) fn second_needs_ok(&self, model: &CatalogModel, cost: f64) -> bool {
+        model.price_is_a_guess() || self.needs_ok(model, cost)
+    }
+
+    /// "Nano Banana 3 on OpenRouter can, for about $0.04. You asked to be asked above $0.01."
+    pub(super) fn offer(&self, second: &CatalogModel, cost: f64) -> String {
+        if second.price_is_a_guess() {
+            format!(
+                "{} can, but Ghostex doesn't know what it costs.",
+                second.maker()
+            )
+        } else {
+            format!(
+                "{} can, for about {}. {}",
+                second.maker(),
+                dollars(cost),
+                self.reason(cost)
+            )
+        }
     }
 
     /// Why the user is asked, as one sentence.
@@ -53,7 +74,50 @@ impl Limits {
     }
 }
 
-/// Outside a chat nobody can press a button, so the caller hears the price and how to say yes.
+/// What the paid tries that are being made right now may cost.
+static RUNNING_USD: Mutex<f64> = Mutex::new(0.0);
+
+/// Counts one paid try until it is dropped, which is after its cost was saved.
+pub(super) struct PaidTry(f64);
+
+impl PaidTry {
+    pub(super) fn start(model: &CatalogModel, cost: f64) -> Option<Self> {
+        (!model.included_in_plan).then(|| {
+            *RUNNING_USD.lock().unwrap_or_else(PoisonError::into_inner) += cost;
+            Self(cost)
+        })
+    }
+
+    /// The second model's try, or what was spent today when the user has to be asked first.
+    /// `spent_today` is read here, with the tries that are still running: pictures made at the
+    /// same time can't pass the day's limit together.
+    pub(super) fn start_second(
+        model: &CatalogModel,
+        cost: f64,
+        config: &MediaConfig,
+        spent_today: impl FnOnce() -> f64,
+    ) -> Result<Option<Self>, f64> {
+        let mut running = RUNNING_USD.lock().unwrap_or_else(PoisonError::into_inner);
+        let spent = spent_today() + running.max(0.0);
+        if Limits::of(config, spent).second_needs_ok(model, cost) {
+            return Err(spent);
+        }
+        if model.included_in_plan {
+            return Ok(None);
+        }
+        *running += cost;
+        Ok(Some(Self(cost)))
+    }
+}
+
+impl Drop for PaidTry {
+    fn drop(&mut self) {
+        *RUNNING_USD.lock().unwrap_or_else(PoisonError::into_inner) -= self.0;
+    }
+}
+
+/// Outside a chat nobody can press a button, so the caller hears the price. `ghostex media`
+/// adds how to say yes.
 pub(super) fn needs_yes(message: String) -> DomainStateError {
     DomainStateError {
         code: "spendApprovalRequired",
@@ -160,15 +224,29 @@ mod tests {
             a_day: 5.0,
             spent_today,
         };
-        assert!(!limits(1.2).needs_ok(&paid, 0.04, 0.0));
-        assert!(!limits(1.2).needs_ok(&paid, 0.25, 0.0));
-        assert!(limits(1.2).needs_ok(&paid, 0.26, 0.0));
-        assert!(!limits(4.96).needs_ok(&paid, 0.04, 0.0));
-        assert!(limits(4.97).needs_ok(&paid, 0.04, 0.0));
-        assert!(!limits(9.0).needs_ok(&plan, 0.0, 0.0));
-        // A yes to a dearer model covers a cheaper one, not the other way round.
-        assert!(!limits(4.97).needs_ok(&paid, 0.04, 0.4));
-        assert!(limits(1.2).needs_ok(&paid, 0.4, 0.04));
+        assert!(!limits(1.2).needs_ok(&paid, 0.04));
+        assert!(!limits(1.2).needs_ok(&paid, 0.25));
+        assert!(limits(1.2).needs_ok(&paid, 0.26));
+        assert!(!limits(4.96).needs_ok(&paid, 0.04));
+        assert!(limits(4.97).needs_ok(&paid, 0.04));
+        assert!(!limits(9.0).second_needs_ok(&plan, 0.0));
+        assert!(!limits(1.2).second_needs_ok(&paid, 0.04));
+        let typed = model("openrouter:someone/new-model");
+        assert!(limits(0.0).second_needs_ok(&typed, 0.05));
+    }
+
+    /// Ten pictures at once can't be timed by hand.
+    #[test]
+    fn paid_tries_made_at_the_same_time_share_the_days_limit() {
+        let paid = model("openrouter:google/gemini-3.1-flash-image-preview");
+        let config = MediaConfig::default();
+        let start = || PaidTry::start_second(&paid, 0.04, &config, || 4.9);
+        let first = start().expect("4.94 is inside $5");
+        let second = start().expect("4.98 is inside $5");
+        assert!(start().is_err_and(|spent| (spent - 4.98).abs() < 1e-6));
+        drop(first);
+        let third = start().expect("one is done");
+        drop((second, third));
     }
 
     #[test]

@@ -436,6 +436,18 @@ pub fn read_item_bytes(
     Ok((bytes, mime, name))
 }
 
+/// Counts what a picture or video cost that could not be kept (its folder can't be written).
+pub fn note_spend(paths: &GxserverPaths, id: &str, provider: MediaProviderId, cost_usd: f64) {
+    let Ok(conn) = open_db(paths) else {
+        return;
+    };
+    let _ = conn.execute(
+        "INSERT OR REPLACE INTO media_deleted_spend (id, provider, cost_usd, created_at_ms)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![id, provider.id(), cost_usd, now_ms()],
+    );
+}
+
 /// The rows that cost money: finished, and not made with a plan the user already pays for.
 const PAID: &str = "status = 'completed' AND included_in_plan = 0";
 

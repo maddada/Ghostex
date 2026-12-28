@@ -33,6 +33,8 @@ pub(crate) const READ_MEDIA_FILE_ENDPOINT: &str = "/api/readMediaFile";
 pub(crate) const MEDIA_FILE_ROUTE_PREFIX: &str = "/api/media/file/";
 
 const TIMEOUT_SHORT: Duration = Duration::from_secs(20);
+/// The plans' own CLIs are started to ask whether they are signed in.
+const TIMEOUT_SIGN_IN: Duration = Duration::from_secs(40);
 const TIMEOUT_KEY: Duration = Duration::from_secs(90);
 const TIMEOUT_FILE: Duration = Duration::from_secs(60);
 
@@ -114,7 +116,12 @@ async fn handle_read(
 ) -> Result<Value, DomainStateError> {
     let media_main = pick::status_json(state);
     let asked = Value::Object(params.clone());
-    let mut payload = match call_main_if_remote(state, "readState", asked, TIMEOUT_SHORT).await {
+    let timeout = if asked["checkSignIn"] == true {
+        TIMEOUT_SIGN_IN
+    } else {
+        TIMEOUT_SHORT
+    };
+    let mut payload = match call_main_if_remote(state, "readState", asked, timeout).await {
         Ok(ForwardTarget::Remote(val)) => val,
         Ok(ForwardTarget::Local) => {
             let paths = state.paths.clone();

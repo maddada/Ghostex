@@ -20,7 +20,7 @@ use super::catalog;
 use super::keys;
 use super::main_computer::forward::{call_main_if_remote, ForwardTarget};
 use super::providers::{self, ProviderCallParams};
-use super::second_model::{self, Limits};
+use super::second_model::{self, Limits, PaidTry};
 use super::store;
 use super::types::{
     dollars, CatalogModel, GenerateInput, InlineImage, MediaConfig, MediaGeneration, MediaKind,
@@ -562,13 +562,15 @@ pub(crate) async fn run_generate(
 
     let cost_of =
         |model: &CatalogModel| model.estimate_cost_usd(kind, duration_secs, resolution.as_deref());
-    let first_info = catalog::lookup_or_synthesize(&primary, kind);
-    // What the user already said yes to: the model they picked themselves, at its price.
-    let mut approved = if price_already_confirmed {
-        cost_of(&first_info)
-    } else {
-        0.0
+    // The computer that makes it may know a price this one doesn't.
+    let info_of = |model: &ModelRef| {
+        all_models
+            .iter()
+            .find(|known| known.provider == model.provider && known.id == model.model)
+            .cloned()
+            .unwrap_or_else(|| catalog::lookup_or_synthesize(model, kind))
     };
+    let first_info = info_of(&primary);
     // Set when another model than the first one makes it.
     let mut fallback_from: Option<String> = None;
 
@@ -581,6 +583,8 @@ pub(crate) async fn run_generate(
             fallback_from = Some(format!("{} (not ready)", primary.to_spec()));
             primary = sec;
             secondary = None;
+            // The user said yes to the first model's price, not to this one's.
+            price_already_confirmed = false;
         } else {
             return Err(bad(format!(
                 "{} isn't ready on the computer that keeps your keys. Set it up in Settings > Media Gen, or pick another model.",
@@ -591,13 +595,18 @@ pub(crate) async fn run_generate(
 
     // 3. The user's two limits: what one may cost, and what a day may cost.
     let limits = Limits::of(&config, today_spend);
-    let primary_info = catalog::lookup_or_synthesize(&primary, kind);
+    let primary_info = info_of(&primary);
     let est_cost = cost_of(&primary_info);
-    if limits.needs_ok(&primary_info, est_cost, approved) {
+    let needs_ok = if fallback_from.is_some() {
+        limits.second_needs_ok(&primary_info, est_cost)
+    } else {
+        limits.needs_ok(&primary_info, est_cost)
+    };
+    if needs_ok && !price_already_confirmed {
         let cheaper_alt: Option<(CatalogModel, f64)> = secondary
             .as_ref()
             .filter(|s| ready_providers.contains(&s.provider))
-            .map(|s| catalog::lookup_or_synthesize(s, kind))
+            .map(&info_of)
             .or_else(|| {
                 ready_models_for_kind
                     .iter()
@@ -625,7 +634,7 @@ pub(crate) async fn run_generate(
             .await
             .map_err(bad)?;
             match decision {
-                SpendDecision::Approve => approved = est_cost,
+                SpendDecision::Approve => {}
                 SpendDecision::SwitchTo(alt_ref) => {
                     primary = alt_ref;
                     secondary = None;
@@ -639,29 +648,37 @@ pub(crate) async fn run_generate(
                 }
             }
         } else {
-            return Err(second_model::needs_yes(format!(
-                "{} costs about {}. {} Run it again with `--model {} --yes` to go ahead.",
-                primary_info.maker(),
-                dollars(est_cost),
-                limits.reason(est_cost),
-                primary.to_spec()
-            )));
+            return Err(second_model::needs_yes(
+                if primary_info.price_is_a_guess() {
+                    format!("Ghostex doesn't know what {} costs.", primary_info.maker())
+                } else {
+                    format!(
+                        "{} costs about {}. {}",
+                        primary_info.maker(),
+                        dollars(est_cost),
+                        limits.reason(est_cost)
+                    )
+                },
+            ));
         }
     }
 
-    // A second model that needs the user's yes stays out of the first try, and is offered to them
-    // if that one fails.
-    let mut second_to_offer: Option<(ModelRef, CatalogModel, f64)> = None;
-    if let Some(second) = secondary
+    // If the first one fails, the computer that makes it starts the second one or answers that the
+    // user has to be asked. One that already needs their yes isn't even sent along: an older
+    // Ghostex there would start it at any price.
+    let second_to_offer = secondary
         .clone()
         .filter(|s| ready_providers.contains(&s.provider))
+        .map(|second| {
+            let info = info_of(&second);
+            let cost = cost_of(&info);
+            (second, info, cost)
+        });
+    if second_to_offer
+        .as_ref()
+        .is_some_and(|(_, info, cost)| limits.second_needs_ok(info, *cost))
     {
-        let info = catalog::lookup_or_synthesize(&second, kind);
-        let cost = cost_of(&info);
-        if limits.needs_ok(&info, cost, approved) {
-            second_to_offer = Some((second, info, cost));
-            secondary = None;
-        }
+        secondary = None;
     }
 
     // 4. Load local input images into inline base64 (so forwarding to main computer works seamlessly).
@@ -708,19 +725,18 @@ pub(crate) async fn run_generate(
     let mut exec_result = execute_on_main_computer(state, &exec_params).await?;
     let mut picked_second = false;
     if let Some(failure) = exec_result["modelFailed"].as_str().map(str::to_string) {
-        // Only a model that said no gets here. A computer that can't be reached is an error, so a
-        // lost connection never starts a second, paid try.
+        // Only a model that said no gets here. A computer that can't be reached is an error, so
+        // this one never starts a second, paid try because a connection was lost.
         let Some((second, info, cost)) = second_to_offer else {
             return Err(bad(failure));
         };
         let failed = primary_info.maker();
+        let spent_now = exec_result["todaySpendUsd"].as_f64().unwrap_or(today_spend);
+        let limits = Limits::of(&config, spent_now);
         let Some((ref pid, ref sid)) = session_ctx else {
             return Err(second_model::needs_yes(format!(
-                "{failed} couldn't make it: {failure}\n{} can, for about {}. {} Run it again with `--model {} --yes` to use it.",
-                info.maker(),
-                dollars(cost),
-                limits.reason(cost),
-                second.to_spec()
+                "{failed} couldn't make it: {failure}\n{} Pick that model to use it.",
+                limits.offer(&info, cost)
             )));
         };
         let yes = cards::ask_second_model(state, pid, sid, kind, &failed, &info, cost, &limits)
@@ -728,9 +744,8 @@ pub(crate) async fn run_generate(
             .map_err(bad)?;
         if !yes {
             return Err(bad(format!(
-                "{failed} couldn't make it: {failure}\nThe user said no to {} for about {}, so nothing was spent.",
-                info.maker(),
-                dollars(cost)
+                "{failed} couldn't make it: {failure}\nThe user said no to {}, so it wasn't used.",
+                info.maker()
             )));
         }
         picked_second = true;
@@ -948,6 +963,41 @@ pub(crate) async fn execute_resolved_on_main(
         let config = store::load_config(&paths);
         let id = format!("mg-{}", &Uuid::new_v4().simple().to_string()[..12]);
         let created_at_ms = store::now_ms();
+        let priced = |model: &ModelRef| {
+            let info = catalog::lookup_or_synthesize(model, kind);
+            let cost = info.estimate_cost_usd(kind, duration_secs, resolution.as_deref());
+            (info, cost)
+        };
+        let (first_info, first_cost) = priced(&primary);
+        let mut paid_try = PaidTry::start(&first_info, first_cost);
+        let failed_try = |error: String, fallback_from: Option<String>| MediaGeneration {
+            id: id.clone(),
+            kind,
+            prompt: prompt.clone(),
+            provider: primary.provider,
+            model: primary.model.clone(),
+            fallback_from,
+            status: "failed".to_string(),
+            error: Some(error),
+            file_name: None,
+            file_path: None,
+            mime_type: None,
+            has_thumb: false,
+            bytes_len: 0,
+            width: None,
+            height: None,
+            duration_secs,
+            resolution: resolution.clone(),
+            est_cost_usd: 0.0,
+            actual_cost_usd: None,
+            included_in_plan: primary.provider.is_worker(),
+            origin_computer: origin_computer.clone(),
+            origin_server_id: origin_server_id.clone(),
+            project_id: project_id.clone(),
+            session_id: session_id.clone(),
+            created_at_ms,
+            completed_at_ms: Some(store::now_ms()),
+        };
 
         let call_primary = ProviderCallParams {
             kind,
@@ -964,109 +1014,86 @@ pub(crate) async fn execute_resolved_on_main(
             match providers::execute_blocking(&paths, &primary, &call_primary) {
                 Ok(out) => (primary.clone(), came_from, out),
                 Err(primary_err) => {
-                    if let Some(ref sec) = secondary {
-                        if keys::provider_ready(&paths, &config, sec.provider) {
-                            let call_sec = ProviderCallParams {
-                                kind,
-                                model: &sec.model,
-                                prompt: &prompt,
-                                size: size.as_deref(),
-                                aspect: aspect.as_deref(),
-                                duration_secs,
-                                resolution: resolution.as_deref(),
-                                input_images: &inline_inputs,
-                            };
-                            match providers::execute_blocking(&paths, sec, &call_sec) {
-                                Ok(out) => (
-                                    sec.clone(),
-                                    Some(format!("{} ({primary_err})", primary.to_spec())),
-                                    out,
-                                ),
-                                Err(sec_err) => {
-                                    // Record failure in gallery history for visibility.
-                                    let failed = MediaGeneration {
-                                        id: id.clone(),
-                                        kind,
-                                        prompt: prompt.clone(),
-                                        provider: primary.provider,
-                                        model: primary.model.clone(),
-                                        fallback_from: Some(sec.to_spec()),
-                                        status: "failed".to_string(),
-                                        error: Some(format!(
-                                            "{} couldn't make it: {primary_err}; {} couldn't either: {sec_err}",
-                                            primary.to_spec(),
-                                            sec.to_spec()
-                                        )),
-                                        file_name: None,
-                                        file_path: None,
-                                        mime_type: None,
-                                        has_thumb: false,
-                                        bytes_len: 0,
-                                        width: None,
-                                        height: None,
-                                        duration_secs,
-                                        resolution: resolution.clone(),
-                                        est_cost_usd: 0.0,
-                                        actual_cost_usd: None,
-                                        included_in_plan: primary.provider.is_worker(),
-                                        origin_computer: origin_computer.clone(),
-                                        origin_server_id: origin_server_id.clone(),
-                                        project_id: project_id.clone(),
-                                        session_id: session_id.clone(),
-                                        created_at_ms,
-                                        completed_at_ms: Some(store::now_ms()),
-                                    };
-                                    let _ = store::save_generation(&paths, &failed);
-                                    event_hub.broadcast(json!({ "type": "mediaGalleryChanged" }));
-                                    return Err(bad(failed.error.unwrap_or(sec_err)));
-                                }
-                            }
-                        } else {
-                            return Err(bad(format!(
-                                "{} couldn't make it: {primary_err} (the second model, {}, isn't ready).",
-                                primary.to_spec(),
-                                sec.to_spec()
-                            )));
-                        }
-                    } else {
-                        let failed = MediaGeneration {
-                            id: id.clone(),
-                            kind,
-                            prompt: prompt.clone(),
-                            provider: primary.provider,
-                            model: primary.model.clone(),
-                            fallback_from: None,
-                            status: "failed".to_string(),
-                            error: Some(primary_err.clone()),
-                            file_name: None,
-                            file_path: None,
-                            mime_type: None,
-                            has_thumb: false,
-                            bytes_len: 0,
-                            width: None,
-                            height: None,
-                            duration_secs,
-                            resolution: resolution.clone(),
-                            est_cost_usd: 0.0,
-                            actual_cost_usd: None,
-                            included_in_plan: primary.provider.is_worker(),
-                            origin_computer: origin_computer.clone(),
-                            origin_server_id: origin_server_id.clone(),
-                            project_id: project_id.clone(),
-                            session_id: session_id.clone(),
-                            created_at_ms,
-                            completed_at_ms: Some(store::now_ms()),
-                        };
-                        let _ = store::save_generation(&paths, &failed);
+                    drop(paid_try.take());
+                    // Saves the try that failed, so the user finds it in Media Gen.
+                    let note_failure = |error: String, second: Option<&ModelRef>| {
+                        let _ = store::save_generation(
+                            &paths,
+                            &failed_try(error, second.map(ModelRef::to_spec)),
+                        );
                         event_hub.broadcast(json!({ "type": "mediaGalleryChanged" }));
+                    };
+                    let Some(sec) = &secondary else {
+                        note_failure(primary_err.clone(), None);
                         if report_failure {
-                            return Ok(json!({ "modelFailed": primary_err }));
+                            return Ok(json!({
+                                "modelFailed": primary_err,
+                                "todaySpendUsd": store::today_spend_usd(&paths),
+                            }));
                         }
                         return Err(bad(primary_err));
+                    };
+                    if !keys::provider_ready(&paths, &config, sec.provider) {
+                        return Err(bad(format!(
+                            "{} couldn't make it: {primary_err} (the second model, {}, isn't ready).",
+                            primary.to_spec(),
+                            sec.to_spec()
+                        )));
+                    }
+                    let (sec_info, sec_cost) = priced(sec);
+                    match PaidTry::start_second(
+                        &sec_info,
+                        sec_cost,
+                        &store::load_config(&paths),
+                        || store::today_spend_usd(&paths),
+                    ) {
+                        Ok(started) => paid_try = started,
+                        Err(spent) => {
+                            note_failure(primary_err.clone(), None);
+                            if report_failure {
+                                return Ok(json!({
+                                    "modelFailed": primary_err,
+                                    "todaySpendUsd": spent,
+                                }));
+                            }
+                            // An older Ghostex asked, which can't show the question.
+                            return Err(bad(format!(
+                                "{} couldn't make it: {primary_err} ({} wasn't used: it is above the user's limits.)",
+                                first_info.maker(),
+                                sec_info.maker()
+                            )));
+                        }
+                    }
+                    let call_sec = ProviderCallParams {
+                        kind,
+                        model: &sec.model,
+                        prompt: &prompt,
+                        size: size.as_deref(),
+                        aspect: aspect.as_deref(),
+                        duration_secs,
+                        resolution: resolution.as_deref(),
+                        input_images: &inline_inputs,
+                    };
+                    match providers::execute_blocking(&paths, sec, &call_sec) {
+                        Ok(out) => (
+                            sec.clone(),
+                            Some(format!("{} ({primary_err})", primary.to_spec())),
+                            out,
+                        ),
+                        Err(sec_err) => {
+                            let error = format!(
+                                "{} couldn't make it: {primary_err}; {} couldn't either: {sec_err}",
+                                primary.to_spec(),
+                                sec.to_spec()
+                            );
+                            note_failure(error.clone(), Some(sec));
+                            return Err(bad(error));
+                        }
                     }
                 }
             };
 
+        let (info, est_cost_usd) = priced(&used_model);
         let stored = store::store_output_bytes(
             &paths,
             &config,
@@ -1075,10 +1102,14 @@ pub(crate) async fn execute_resolved_on_main(
             &output.mime_type,
             &output.bytes,
         )
-        .map_err(bad)?;
-
-        let info = catalog::lookup_or_synthesize(&used_model, kind);
-        let est_cost_usd = info.estimate_cost_usd(kind, duration_secs, resolution.as_deref());
+        .map_err(|error| {
+            // It is paid for all the same.
+            if !info.included_in_plan {
+                let cost = output.actual_cost_usd.unwrap_or(est_cost_usd);
+                store::note_spend(&paths, &id, used_model.provider, cost);
+            }
+            bad(error)
+        })?;
 
         let item = MediaGeneration {
             id: id.clone(),
@@ -1110,6 +1141,7 @@ pub(crate) async fn execute_resolved_on_main(
         };
 
         store::save_generation(&paths, &item).map_err(bad)?;
+        drop(paid_try);
         let today_spend = store::today_spend_usd(&paths);
         event_hub.broadcast(json!({ "type": "mediaGalleryChanged", "id": item.id }));
 
