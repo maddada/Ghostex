@@ -206,7 +206,7 @@ pub(crate) fn terminal_close_confirm_surface_signature(
 ) -> TerminalCloseConfirmSurfaceSignature {
     /*
     CDXC:CommandPane 2026-06-23-20:04:
-    Close-confirm UI copy must stay generic while the action is enabled by the real GhosttyKit `needs_confirm_quit` ABI contract. It may identify only the safe family scope, Keep Open cancel action, and generic close action; it must not display session names, terminal titles, command text, paths, URLs, stdout/stderr, terminal content, runtime ids, tokens, raw callback payloads, or fallback close behavior.
+    Close-confirm UI copy must stay generic while the action is enabled by the terminal's real "needs confirm before quit" state. It may identify only the safe family scope, Keep Open cancel action, and generic close action; it must not display session names, terminal titles, command text, paths, URLs, stdout/stderr, terminal content, runtime ids, tokens, raw callback payloads, or fallback close behavior.
     */
     let message = match family {
         TerminalCloseConfirmSurfaceFamily::Agents => {

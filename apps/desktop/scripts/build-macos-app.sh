@@ -146,43 +146,10 @@ GHOSTEX_NOTARY_PROFILE="${GHOSTEX_NOTARY_PROFILE:-notarytool-profile}"
 # CDXC:Notifications 2026-06-24-12:10:
 # Packaged GPUI Settings must preview completion sounds and run test-agent-completion from the same trusted bundle path used by the runtime lookup. Keep the packaged asset set explicit and copy only repository-owned MP3s into Contents/Resources/sidebar/sounds so React-provided values cannot expand playback to arbitrary paths.
 # copy.mp3 is the Clipboard copy sound (gpui_play_copy_sound) and not-moving.mp3 the stuck-session sound (gpui_play_not_moving_sound), resolved through the same bundled-sound lookup.
-completion_sound_assets=(
-	arcade.mp3
-	copy.mp3
-	arcadeboost.mp3
-	coin-collect.mp3
-	confirmation-001.mp3
-	confirmation-002.mp3
-	confirmation-003.mp3
-	confirmation-004.mp3
-	flawless-victory.mp3
-	glass.mp3
-	glimmer.mp3
-	high-down.mp3
-	high-up.mp3
-	low-three-tone.mp3
-	not-moving.mp3
-	notification-pop.mp3
-	phaser-up-5.mp3
-	ping.mp3
-	pingdouble.mp3
-	power-up-5.mp3
-	power-up-6.mp3
-	power-up-8.mp3
-	shamisen.mp3
-	shamisenreverb.mp3
-	success-chime.mp3
-	three-tone-1.mp3
-	three-tone-2.mp3
-	tone-1.mp3
-	two-tone-1.mp3
-	two-tone-2.mp3
-	voiceover-pack-female-congratulations.mp3
-	voiceover-pack-female-mission-completed.mp3
-	voiceover-pack-male-mission-completed.mp3
-	voiceover-pack-male-you-win.mp3
-	zap-two-tone.mp3
-)
+# A release leaves the ones nobody has picked out (tooling/first-use-parts/sounds.mjs); they download when one is picked.
+completion_sound_assets=()
+while IFS= read -r asset; do completion_sound_assets+=("$asset"); done \
+	< <(node "$REPO_ROOT/tooling/first-use-parts/sounds.mjs" names darwin-arm64)
 
 bundled_cli_skill_assets=(
 	# CDXC:AgentSkills 2026-11-20: Ghostex's own skills are retired for CLI help (Q4262); only `ghostex` ships.
@@ -289,6 +256,7 @@ validate_local_gxserver_runtime_resources() {
 		"bin/zmx" \
 		"gxserver/bin/gxserver" \
 		"gxserver/bin/ghostex" \
+		"gxserver/bin/ghostex-mcp" \
 		"gxserver/bin/zmx" \
 		"gxserver/build-identity.json"; do
 		if [[ ! -e "$WEB_SOURCE_DIR/$required_path" ]]; then
@@ -346,41 +314,6 @@ validate_build_toolchain_dependencies() {
 			echo "Install it with: xcodebuild -downloadComponent MetalToolchain" >&2
 			exit 1
 		fi
-	fi
-}
-
-# CDXC:Build 2026-08-10:
-# apps/desktop/build.rs links the repo-local GhosttyKit static archive by exact path
-# (apps/desktop/build.rs links .dependencies/ghostty/macos/GhosttyKit.xcframework/.../ghostty-internal.a).
-# The dev path never builds it; the release pipeline does. Detecting the absence
-# up front avoids a long Rust compile that only fails at link time.
-validate_ghosttykit_archive() {
-	local ghostty_kit="$REPO_ROOT/.dependencies/ghostty/macos/GhosttyKit.xcframework/macos-arm64_x86_64"
-	if [[ "$GHOSTEX_GPUI_USE_PREBUILT_RUST" == "1" && -f "$ghostty_kit/Headers/ghostty.h" && -f "$ghostty_kit/ghostty-internal.a" ]]; then
-		return 0
-	fi
-	# Existing checkouts may still have an archive built before the shader API.
-	# Read the target slice's exported symbols so we fail before the Rust link.
-	local has_shader_api=0
-	if [[ -f "$ghostty_kit/ghostty-internal.a" ]] &&
-		xcrun nm -arch "$GHOSTEX_MACOS_ARCH" -g -U "$ghostty_kit/ghostty-internal.a" 2>/dev/null |
-		awk '$NF == "_ghostty_custom_shader_load_msl" { found = 1 } END { exit !found }'; then
-		has_shader_api=1
-	fi
-	if [[ ! -f "$ghostty_kit/Headers/ghostty.h" || "$has_shader_api" != "1" ]]; then
-		echo "Missing or outdated repo-local GhosttyKit static archive: $ghostty_kit" >&2
-		echo "gpui/build.rs links this archive by exact path; the dev build does not build it." >&2
-		local zig_hint
-		# shellcheck source=../../../tooling/zig-toolchain.sh
-		zig_hint="$(source "$REPO_ROOT/tooling/zig-toolchain.sh" && ghostex_find_zig "$REPO_ROOT" 2>/dev/null || echo zig)"
-		echo "Build it from the vendored Ghostty source with:" >&2
-		echo "  (cd \"$REPO_ROOT/.dependencies/ghostty\" && ZIG=\"$zig_hint\" && \\" >&2
-		echo "     env DEVELOPER_DIR=\"\$(xcode-select -p)\" \\" >&2
-		echo "       SDKROOT=\"\$(DEVELOPER_DIR=\"\$(xcode-select -p)\" xcrun --sdk macosx --show-sdk-path)\" \\" >&2
-		echo "       GHOSTTY_METAL_DEVELOPER_DIR=\"\$(xcode-select -p)\" \\" >&2
-		echo "       \"\$ZIG\" build -Demit-xcframework -Dxcframework-target=universal -Demit-macos-app=false -Doptimize=ReleaseSafe)" >&2
-		echo "Requires the Zig the vendored Ghostty pins (\`mise install zig@<series>.0\`; see tooling/zig-toolchain.sh) and the Metal toolchain." >&2
-		exit 1
 	fi
 }
 
@@ -574,6 +507,12 @@ EOF_HELPER_PLIST
 stage_gpui_ghostex_editor_app() {
 	local editor_executable="$GHOSTEX_EDITOR_APP_DEST/Contents/MacOS/GhostexEditor"
 	local editor_digest
+
+	# A release leaves it out: the app downloads it at the first Ctrl+G (packages/first-use/parts.json).
+	if node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" left-out prompt-editor "$(first_use_platform)"; then
+		rm -rf "$GHOSTEX_EDITOR_APP_DEST"
+		return 0
+	fi
 
 	# CDXC:Build 2026-09-04 WHY:
 	# Every start rebuilt the editor helper (Bun bundle, SwiftPM
@@ -938,6 +877,8 @@ stage_on_demand_remote_gxserver_manifest() {
 	"$REPO_ROOT/tooling/i18n/seal-languages.sh" "$component_manifest"
 	# The grammars of the ten heaviest languages, downloaded on first use (apps/desktop/src/app/native_docs/code_grammars.rs); release builds only.
 	"$REPO_ROOT/tooling/code-grammars/seal-component.sh" "darwin-$GHOSTEX_MACOS_ARCH" "$component_manifest"
+	# The parts that download on first use (packages/first-use/parts.json); release builds only.
+	node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" seal "darwin-$GHOSTEX_MACOS_ARCH" "$component_manifest"
 	manifest_args=(
 		seal
 		--build-manifest "$build_manifest"
@@ -1012,6 +953,52 @@ stage_local_code_grammars() {
 	write_cache_stamp "$(bundle_stamp_key local-code-grammars)" "$grammars_digest"
 }
 
+# The code-colouring languages the app used to build in: a release downloads them the first time one
+# is needed (packages/first-use/parts.json), any other build carries the library in
+# Web/code-grammars-common, signed with the app like the one above.
+stage_common_code_grammars() {
+	local dest="$WEB_DIR/code-grammars-common" platform version stamp
+	platform="$(first_use_platform)"
+	if [[ "${GHOSTEX_LOCAL_CODE_GRAMMARS:-1}" != "1" ]] ||
+		node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" left-out code-grammars-common "$platform"; then
+		rm -rf "$dest"
+		return 0
+	fi
+	version="$(node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" version code-grammars-common)"
+	stamp="$(bundle_stamp_key common-code-grammars)"
+	if cache_matches "$stamp" "$platform:$version" \
+		"$dest/libghostex_code_grammars_common.dylib" "$dest/code-grammars.json"; then
+		return 0
+	fi
+	rm -rf "$dest"
+	mkdir -p "$dest"
+	"$REPO_ROOT/tooling/first-use-parts/recipes/code-grammars-common.sh" "$platform" "$dest" "$version" >&2
+	write_cache_stamp "$stamp" "$platform:$version"
+}
+
+# What draws Mermaid diagrams and maths formulas, the same way (Web/diagrams-maths).
+stage_diagrams_maths() {
+	local dest="$WEB_DIR/diagrams-maths" platform version stamp
+	platform="$(first_use_platform)"
+	if node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" left-out diagrams-maths "$platform"; then
+		rm -rf "$dest"
+		return 0
+	fi
+	version="$(node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" version diagrams-maths)"
+	stamp="$(bundle_stamp_key diagrams-maths)"
+	if cache_matches "$stamp" "$platform:$version" "$dest/libghostex_diagrams_maths.dylib"; then
+		return 0
+	fi
+	rm -rf "$dest"
+	mkdir -p "$dest"
+	"$REPO_ROOT/tooling/first-use-parts/recipes/diagrams-maths.sh" "$platform" "$dest" local >&2
+	write_cache_stamp "$stamp" "$platform:$version"
+}
+
+first_use_platform() {
+	if [[ "$GHOSTEX_MACOS_ARCH" == "x86_64" ]]; then echo darwin-x64; else echo darwin-arm64; fi
+}
+
 resolve_gpui_marketing_version() {
 	if [[ -n "$GHOSTEX_GPUI_MARKETING_VERSION" ]]; then
 		printf '%s\n' "$GHOSTEX_GPUI_MARKETING_VERSION"
@@ -1041,8 +1028,51 @@ resolve_gpui_sparkle_framework_source() {
 	printf '%s\n' "$GHOSTEX_GPUI_SPARKLE_FRAMEWORK"
 }
 
+# Keep only the target CPU slice and Ghostex's supported UI locales in the staged
+# Sparkle.framework (never mutate the shared prepare-sparkle.sh cache).
+trim_staged_sparkle_framework() {
+	local framework_dir="$1"
+	local version_dir="$framework_dir/Versions/B"
+	local resources_dir="$version_dir/Resources"
+	local bin archs tmp_bin mode lproj lproj_name
+
+	if [[ ! -d "$version_dir" ]]; then
+		return 0
+	fi
+
+	# Thin every universal Mach-O binary in Sparkle.framework to GHOSTEX_MACOS_ARCH.
+	# Each slice in a fat Mach-O carries its own LC_CODE_SIGNATURE and entitlements, so
+	# codesign-gpui-app.sh's --preserve-metadata=entitlements on Downloader.xpc/Installer.xpc
+	# continues to see the target slice's entitlements.
+	while IFS= read -r -d '' bin; do
+		archs="$(/usr/bin/lipo -archs "$bin" 2>/dev/null || true)"
+		if [[ "$archs" == *" "* ]] && tr ' ' '\n' <<<"$archs" | grep -Fxq "$GHOSTEX_MACOS_ARCH"; then
+			mode="$(stat -f '%OLp' "$bin")"
+			tmp_bin="$bin.thin.$$"
+			/usr/bin/lipo -thin "$GHOSTEX_MACOS_ARCH" "$bin" -output "$tmp_bin"
+			chmod "$mode" "$tmp_bin"
+			mv -f "$tmp_bin" "$bin"
+		fi
+	done < <(find "$version_dir" -type f -print0)
+
+	# Drop .lproj locale folders outside Ghostex's supported languages (packages/i18n/locales + English).
+	if [[ -d "$resources_dir" ]]; then
+		for lproj in "$resources_dir"/*.lproj; do
+			[[ -d "$lproj" ]] || continue
+			lproj_name="$(basename "$lproj")"
+			case "$lproj_name" in
+			Base.lproj | en.lproj | de.lproj | es.lproj | fr.lproj | id.lproj | ja.lproj | pl.lproj | pt-BR.lproj | pt_BR.lproj | ru.lproj | tr.lproj | zh_CN.lproj | zh-Hans.lproj | zh_Hans.lproj)
+				;;
+			*)
+				rm -rf "$lproj"
+				;;
+			esac
+		done
+	fi
+}
+
 stage_gpui_sparkle_framework_if_available() {
-	local source_dir
+	local source_dir target_dir
 	source_dir="$(resolve_gpui_sparkle_framework_source)"
 	if [[ -z "$source_dir" || ! -d "$source_dir" ]]; then
 		if [[ "$GHOSTEX_REQUIRE_SPARKLE" == "1" ]]; then
@@ -1058,7 +1088,9 @@ stage_gpui_sparkle_framework_if_available() {
 		echo "Configured Sparkle framework source does not look like Sparkle.framework: $source_dir" >&2
 		exit 1
 	fi
-	stage_framework_directory "$source_dir" "$APP_PATH/Contents/Frameworks/$(basename "$source_dir")"
+	target_dir="$APP_PATH/Contents/Frameworks/$(basename "$source_dir")"
+	stage_framework_directory "$source_dir" "$target_dir"
+	trim_staged_sparkle_framework "$target_dir"
 }
 
 stage_gpui_app_icon() {
@@ -1321,7 +1353,8 @@ prepare_cef_component_asset() {
 	component_tag="cef-$component_version"
 	asset_dir="${GHOSTEX_ON_DEMAND_COMPONENT_ASSET_DIR:-$REPO_ROOT/build/on-demand-components/assets}"
 	component_manifest="${GHOSTEX_ON_DEMAND_COMPONENTS_MANIFEST:-$REPO_ROOT/build/on-demand-components/components.json}"
-	asset_path="$asset_dir/cef-$component_version-darwin-$GHOSTEX_MACOS_ARCH.tar.gz"
+	asset_path="$asset_dir/$(node "$REPO_ROOT/tooling/release-gpui/component-archive-name.mjs" \
+		cef "$component_version" "darwin-$GHOSTEX_MACOS_ARCH")"
 	stage_root="$(mktemp -d "$GPUI_DIR/build/cef-component-stage-XXXXXX")"
 	staged_framework="$stage_root/Chromium Embedded Framework.framework"
 	mkdir -p "$asset_dir"
@@ -1335,7 +1368,7 @@ prepare_cef_component_asset() {
 			--pattern "$(basename "$asset_path")" \
 			--dir "$asset_dir" \
 			--clobber
-		/usr/bin/tar -xzf "$asset_path" -C "$stage_root"
+		/usr/bin/tar -xf "$asset_path" -C "$stage_root"
 		codesign --verify --deep --strict --verbose=2 "$staged_framework"
 		echo "Reused published signed CEF component $component_tag."
 	else
@@ -1424,7 +1457,6 @@ validate_cli_resources
 validate_source_runtime_resources
 validate_local_gxserver_runtime_resources
 validate_build_toolchain_dependencies
-validate_ghosttykit_archive
 
 if [[ "${GHOSTEX_GPUI_USE_PREBUILT_SIDEBAR:-0}" != "1" || ! -d "$GPUI_DIR/dist/sidebar" ]]; then
 	/bin/bash "$SCRIPT_DIR/build-macos-sidebar.sh"
@@ -1545,17 +1577,14 @@ done
 # CDXC:Release 2026-10-23 WHY: the gxserver package's `zmx` is the same build as Web/bin/zmx (only its signature timestamp differed), so it is a relative link into the bundle, and since gxserver and the CLI became one program (CDXC:Release 2026-10-23 in server/src/main.rs) `ghostex` and CLI/ghostex are links to gxserver. gxserver stays the real file so the daemon keeps its code identity; the CLI maps its realpath back to CLI/ghostex to find CLI/skills. The remote Mac install archives this package with `tar -h` so the links arrive as files. Supersedes the 2026-10-20 note, when CLI/ghostex was a separate real binary.
 # SEE-ALSO: gpui_upload_install_bundled_remote_gxserver_and_read_token_inner in apps/desktop/src/app/helpers/remote/install.rs, current_cli_executable in server/src/ghostex_cli/launchers.rs.
 # CDXC:RemotePairing 2026-11-04 WHY: the package's programs now live in GhostexServer.app and GhostexSessions.app with bin/ links to them (package-macos-gxserver-bundles.sh), and every link stays inside the package so the remote Mac install can upload it without `tar -h`. Web/bin/zmx, the app's own copy, became a link to the package's zmx so the app still ships one zmx. Supersedes the zmx half of the 2026-10-23 note above.
-ensure_symlink "../gxserver/GhostexSessions.app/Contents/MacOS/zmx" "$WEB_DIR/bin/zmx"
-for linked_tool in gxserver ghostex zmx; do
+# Signed builds stage the sole GhostexSessions.app inside GhostexSessionHost.app and point both
+# bin/zmx links into it inside stage_session_host_app below (ad-hoc builds keep it in Web/gxserver).
+for linked_tool in gxserver ghostex; do
 	if [[ ! -x "$WEB_DIR/gxserver/bin/$linked_tool" ]]; then
 		echo "The gxserver package's bin/$linked_tool link does not resolve inside the bundle." >&2
 		exit 1
 	fi
 done
-if [[ ! -x "$WEB_DIR/bin/zmx" ]]; then
-	echo "Web/bin/zmx does not resolve to the gxserver package's zmx." >&2
-	exit 1
-fi
 if [[ "$GHOSTEX_ON_DEMAND_ASSETS" == "1" ]]; then
 	rm -rf "$WEB_DIR/code-server"
 	rm -f "$WEB_DIR/local-start-code-server-root"
@@ -1578,6 +1607,8 @@ else
 	stage_local_language_files
 	stage_local_code_grammars
 fi
+stage_common_code_grammars
+stage_diagrams_maths
 
 # CDXC:Onboarding 2026-11-11 DECISION: User, on the first-run page (step 4), picked "On by default, never ask": SUEnableAutomaticChecks makes Sparkle check for updates on its own from the first launch, so it never asks "Check for updates automatically?" on the second one (tooling/release-gpui/macos.sh checks the key is there).
 # Write to a temp plist and install only when content differs so unchanged plists keep their

@@ -880,7 +880,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:Coordinators 2026-12-10 SEE-ALSO: per-project Reply-length check and Coordinator reminders switches (GitHub #1534), `{ "<projectId>": { replyLengthCheck, replyMaxLines, replyMaxChars, reminders } }`; empty is the recommended setup (server/src/coordinators/project_checks.rs holds the decision).
     ("coordinatorChecksByProject", J::Obj(&[])),
     ("chatQuietViewChats", J::Bool(true)),
-    ("chatQuietViewExpandLast", J::Bool(true)),
+    ("chatQuietViewExpandLast", J::Bool(false)),
     // CDXC:Coordinators 2026-11-05 DECISION: the Board pill opens the side list until the user picks Columns (extras/coordinator_board/ in gx-chat-core).
     ("coordinatorBoardView", J::Str("list")),
     // CDXC:Coordinators 2026-11-10 DECISION: the board's columns view collapses any column to its strip; Finished today starts collapsed (apps/desktop/src/app/native_chat/coordinator_board/columns.rs `board_columns_body`).
@@ -1036,14 +1036,14 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // precision/discrete mouse scrolling.
     ("terminalCursorStyle", J::Str("bar")),
     ("terminalCursorStyleBlink", J::Bool(true)),
-    // macOS Metal terminal effect; ordinary rendering remains the default.
-    ("terminalShadersEnabled", J::Bool(false)),
     // Ghostex Flow (`READY_ON` in flow.rs). A new install there saves it on: flow.rs, which says why this stays off.
     (crate::flow::SWITCH_KEY, J::Bool(false)),
     (crate::flow::OPENS_WINDOWS_KEY, J::Bool(false)),
     (crate::flow::WAY_BACK_SHOWN_KEY, J::Bool(false)),
     // Flow's Back and Forward buttons (pages/flow.rs).
     (crate::pages::FLOW_BACK_FORWARD, J::Bool(false)),
+    // The X in the window's corner asks first (pages/flow.rs).
+    (crate::pages::FLOW_ASK_BEFORE_WINDOW_CLOSE, J::Bool(true)),
     ("gxAirEnabled", J::Bool(false)),
     ("gxAirShowBig", J::Str("ghost")),
     ("gxAirOpenPages", J::Str("popup")),

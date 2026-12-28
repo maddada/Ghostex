@@ -322,7 +322,7 @@ describe('active WSL2 code-server consumer contract', () => {
       'parse_code_server_checksum_sidecar(&sidecar, &asset.asset_name)',
       outerSidecarDownloadIndex
     );
-    const outerUnpackIndex = componentStore.indexOf('unpack_tar_gz(&archive_path', outerSidecarParseIndex);
+    const outerUnpackIndex = componentStore.indexOf('unpack_component(&archive_path', outerSidecarParseIndex);
 
     expect(verifyIndex).toBeGreaterThan(-1);
     expect(extractIndex).toBeGreaterThan(verifyIndex);

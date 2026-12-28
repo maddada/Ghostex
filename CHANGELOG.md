@@ -2,8 +2,16 @@
 
 ## Unreleased
 
+- **Side chats open in Ghostex Flow again.** Opening one showed an empty pane. It is now a pane beside its main chat, with its messages and message box, and it is still there after a restart.
+- **Notices go away and computers reconnect again when several computers are connected.** On computers with fewer CPU cores, or with several Ghostex windows open, connecting as many computers as CPU cores left notices stuck on screen and stopped dropped computers from reconnecting.
 - **A project can stay empty in Ghostex Flow.** Close its last pane and no new chat opens any more. The project keeps its place when you swipe and in the overview, and shows its 4 last used sessions to open again. Remove from Flow takes it out.
 - **New users start with fewer views.** Storybook, Jira and Canvas are off on a new install. Turn them on in Settings > Extensions. If you already use Ghostex, nothing changes.
+- **Ghostex is a smaller download on every computer,** and takes up less space once it is installed.
+- **Some parts load the first time you use them:** screen sharing, the prompt editor (Ctrl+G, Mac and Windows), the colours in code, diagrams and maths, the notification sounds that aren't a default, and the Mac's video converter. Each is under 10 MB and comes once. You only see a small spinner. If a part doesn't load, a red i says why when you point at it, and a click tries again.
+- **The cursor and selection in the terminal follow your own terminal config** where it says to take the colours of the text under them.
+- **A mistake in a theme file costs only its own line,** not the whole theme, and colours can be written every way Ghostty takes them, names included.
+- **Terminal shaders are gone** (Mac). They were off unless you turned them on.
+- **A few rare picture kinds no longer open in Files:** DDS, EXR, farbfeld, HDR, QOI and TGA.
 - **New pane in Ghostex Flow opens an empty pane at once.** Pick a chat, a terminal, a web page or a view in it. Right-click New pane for the same list as a menu, where you can also pin a view to the top of the pane.
 - **Turn a view off where you see it.** Point at it in Open a view, or in New pane's menu, and click the x twice. Views, at the end of both, turns it on again. More views is gone: everything that is on is in one list.
 - **A button for the overview in Ghostex Flow.** All panes, an icon at the top of the rail, shows every open pane of every project at once. Click it again to go back. If you don't want it, right-click it and unpin it.
@@ -17,6 +25,7 @@
 - **Keys work in a Live page on Windows as soon as it opens.** Esc and Page Down did nothing until you clicked in the page, and Catch up's own keys stopped when it showed one.
 - **Undo on every answer you send.** An answer, a reply or an approval from the Inbox, Catch up or a Live page now waits as long as Unsend in Settings > Chat before your agent gets it. Undo brings back the card with your words and picks. On the phone too.
 - **Ghostex asks once if you want to keep Unsend.** After you send a message, a small card at the bottom of the sidebar asks whether to keep it on or turn it off. One answer counts on all your computers. New users start with Unsend off: turn it on in Settings > Chat, and messages wait 5 seconds. Answers from the Inbox, Catch up and Live pages can be undone for 5 seconds even with Unsend off.
+- **Installing Ghostex on Windows no longer resets your other computers.** A new Windows app that used a WSL where Ghostex was already set up sent its fresh settings to all your computers. Now their settings stay as they are.
 - **Catch up has no empty strip over its buttons any more.** The card fills it, and Undo stands at the bottom of the list on the left.
 - **Gx Air opens the chat you were in.** Coming from Ghostex Flow, it opened the chat Classic had last.
 - **A new chat tells you when its agent is slow to start.** After 15 seconds you can press Retry, and Ghostex stops waiting for Claude after 2 minutes. If an agent doesn't start, Try again or Use another agent sends the message you already wrote.
@@ -26,6 +35,7 @@
 - **On a Mac, what you drag stays closer to the pointer.** It shows about a hundredth of a second sooner than before.
 - **Panes in Ghostex Flow make room at once.** Hold a pane at the top or the side of another one and the others move right away. Before, there was a short delay, longest at the right side.
 - **Coordinators compact at the size Settings shows.** They started at 175K although Compact chats above said 200K. Now they wait for that size, then compact at the next quiet moment. Reports from their threads still wait until it is done.
+- **No terminal windows flash up on Windows after a crash.** When Ghostex had closed unexpectedly, small black windows could appear for a moment the next time you opened it.
 
 ## 14.3.0 - 2026-12-27
 

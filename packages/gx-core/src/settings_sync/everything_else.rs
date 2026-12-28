@@ -94,7 +94,6 @@ pub const STAYS_ON_EACH_COMPUTER: &[&str] = &[
     "terminalMouseScrollMultiplierDiscrete",
     "terminalMouseScrollMultiplierPrecision",
     "terminalScrollbackLimitMb",
-    "terminalShadersEnabled",
     "windowGlassMenuBlurRadius",
     "windowGlassMenuBlurRadiusLight",
     "windowGlassWindowsBlur",

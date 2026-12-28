@@ -54,6 +54,7 @@ pub mod theme_colours;
 pub mod theme_roles;
 pub mod unsend;
 pub mod update_checks;
+pub mod windows_app;
 pub use search_keywords::{search_keywords, section_search_keywords};
 
 pub use data::{
@@ -76,7 +77,9 @@ pub use hotkeys::{
 pub use intros::page_intro;
 pub use json::{Json, ToJson, J};
 pub use layout::{general_group, general_navigation, GeneralGroup, NavItem, GENERAL_GROUPS};
-pub use pages::{devices_page_title, DEVICES_PAGES, FLOW_BACK_FORWARD, FLOW_PAGE};
+pub use pages::{
+    devices_page_title, DEVICES_PAGES, FLOW_ASK_BEFORE_WINDOW_CLOSE, FLOW_BACK_FORWARD, FLOW_PAGE,
+};
 pub use pages_list::{is_settings_page, settings_page, OLD_SETTINGS_PAGES, SETTINGS_PAGES};
 pub use rows::{Page, RuntimeOptions, Section, SettingOption, SettingRow};
 
@@ -305,7 +308,7 @@ const EXPERIMENTAL_FEATURE_SWITCHES: &[(&str, bool, bool)] = &[
 /// instead", with each new switch off by default and someone who had the old switch on keeping
 /// everything it showed. The settings file stores every default, so most files carry
 /// `showBetaFeatures: false` and `connectorsHidden: false`: the old effective state is computed
-/// from both rather than left to the new defaults. Terminal shaders, GBots and Main Hub kept their
+/// from both rather than left to the new defaults. GBots and Main Hub kept their
 /// own switch under the old one and are not touched. The desktop saves this once at start
 /// (shared_settings/experimental_switches.rs); gxserver applies it to every settings read and
 /// before saving the file itself, so a gxserver that starts before the app, or runs without one,

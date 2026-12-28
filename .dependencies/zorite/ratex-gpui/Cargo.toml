@@ -37,5 +37,7 @@ gpui = { workspace = true }
 
 # Decode RaTeX's PNG into BGRA frames for `RenderImage`. Pin to gpui's `image` minor
 # (0.25), like `gpui-pdf`, so `Frame`/`RgbaImage` unify with what `RenderImage::new` wants.
-image = "0.25"
+# PNG only: image's default features also compile an AVIF encoder (rav1e) and every rare format into
+# the app, which nothing here uses (2.5 MB of the installed macOS app, measured in 14.2.0).
+image = { version = "0.25", default-features = false, features = ["png"] }
 

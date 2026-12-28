@@ -91,6 +91,14 @@ pub(crate) struct ServerResourceChild {
     #[allow(dead_code)]
     #[serde(default)]
     pub(crate) safe_to_clean: Option<bool>,
+    /// An agent row's connector, counted in the snapshot's `connectors` as well.
+    #[serde(default)]
+    pub(crate) connector: bool,
+    /// The chat a connector's copies belong to.
+    #[serde(default)]
+    pub(crate) owner_project_id: Option<String>,
+    #[serde(default)]
+    pub(crate) owner_session_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -161,6 +169,16 @@ pub(crate) struct ServerResourceRow {
     pub(crate) restart_tooltip: Option<String>,
     #[serde(default)]
     pub(crate) clean_tooltip: Option<String>,
+    /// An agent row's connectors, part of `memory_mb`; they have rows of their own.
+    #[serde(default)]
+    pub(crate) connectors_mb: f64,
+}
+
+impl ServerResourceRow {
+    /// The row's memory without its connectors, so no process is counted twice.
+    pub(crate) fn shown_memory_mb(&self) -> f64 {
+        (self.memory_mb - self.connectors_mb).max(0.0)
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -170,6 +188,9 @@ pub(crate) struct ServerResourcesSnapshot {
     pub(crate) machine: ServerMachineResourcesSummary,
     #[serde(default)]
     pub(crate) rows: Vec<ServerResourceRow>,
+    /// One row per connector, its children the chats that use it. Empty from an older Ghostex.
+    #[serde(default)]
+    pub(crate) connectors: Vec<ServerResourceRow>,
 }
 
 static LAST_SNAPSHOTS: LazyLock<Mutex<HashMap<String, ServerResourcesSnapshot>>> =

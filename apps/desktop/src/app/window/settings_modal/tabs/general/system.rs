@@ -1,15 +1,21 @@
 //! The System, Notifications and Advanced groups of General: Auto Sleep, Power, Sounds, Sleeping
 //! Sessions and Experimental.
+use super::super::super::super::native_modal_kit::hsla;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
     Chip, PageAction, RowSpec, SoundFieldMode, action_buttons_field, chips_field, reset_key,
-    select_field, settings_section, sound_field, toggle_color_field, toggle_field_with,
+    select_field, setting_row, settings_section, sound_field, toggle_color_field,
+    toggle_field_with,
 };
 use super::super::super::page::PageBlock;
+use super::super::super::palette::SettingsPalette;
+use super::super::super::store::post_store_message;
 use super::{GeneralCx, GeneralTab, save};
 use ghostex_settings_catalog::NOTIFICATION_SOUND_VOLUME_KEY;
-use gpui::{AnyElement, Context, Window};
-use serde_json::{Map, json};
+use gpui::{
+    AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, Window, div, px,
+};
+use serde_json::{Map, Value, json};
 use std::rc::Rc;
 
 fn auto_sleep_section(
@@ -406,7 +412,7 @@ fn power_section(
 
 fn post(page: &mut GeneralTab, kind: &str, cx: &mut Context<GeneralTab>) {
     let store = page.store.clone();
-    super::super::super::store::post_store_message(&store, json!({ "type": kind }), cx);
+    post_store_message(&store, json!({ "type": kind }), cx);
 }
 
 fn sounds_section(
@@ -712,7 +718,6 @@ pub(super) fn power_sleep_sections(
     cx: &mut Context<GeneralTab>,
 ) -> Vec<PageBlock> {
     [
-        super::computer_startup::computer_startup_section(page, g, cx),
         super::memory_guard::memory_guard_section(page, g, cx),
         auto_sleep_section(page, g, window, cx),
         power_section(page, g, window, cx),

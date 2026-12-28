@@ -404,7 +404,7 @@ html[data-gx-bar=bottom][data-gx-asking] body>.gx-send{opacity:0;visibility:hidd
 html[data-gx-bar=bottom] :is(.gx-change-cancel,.gx-change-send){width:40px;height:40px;border-radius:20px}
 html[data-gx-tight] .gx-change-drawer{bottom:calc(var(--gx-keyboard,0px) + 3px);max-height:calc(100vh - var(--gx-keyboard,0px) - 6px);gap:4px;padding:4px 8px}
 html[data-gx-tight] .gx-change-input{flex:1 1 24px;min-height:24px;padding:2px 8px}
-/* A flex row, so the (i) icon sits on the count's centre line instead of on the text baseline. */
+/* A flex row, so everything in it sits on one centre line instead of on the text baseline. */
 .gx-send-status{display:flex;align-items:center;flex:1 1 auto;min-width:0;font-size:12.5px;color:var(--gx-muted)}
 .gx-send-status.gx-error{color:var(--destructive)}
 button.gx-review-info{position:absolute;top:calc(max(6px,env(safe-area-inset-top)) + var(--gx-bar-top,0px));right:max(8px,env(safe-area-inset-right));z-index:10;width:36px;height:36px;display:grid;place-items:center;padding:0;border:0;border-radius:50%;background:transparent;color:var(--gx-muted);cursor:help}
@@ -413,7 +413,6 @@ button.gx-review-info:focus-visible{outline:2px solid currentColor}
 @media(pointer:coarse){button.gx-review-info{width:44px;height:44px}}
 html body:has(>button.gx-review-info)>.gx-outside-bar{margin-right:calc(52px + env(safe-area-inset-right));max-width:min(480px,calc(100% - 52px - 2*var(--gx-controls-inset,18px) - env(safe-area-inset-right)))}
 body:has(>button.gx-review-info)>:is(#gx-replaced,#gx-layout-notice){margin-top:calc(56px + env(safe-area-inset-top))}
-.gx-send-info{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border:0;background:none;color:var(--gx-muted);font:inherit;cursor:default}
 #gx-tip{position:fixed;left:0;top:0;z-index:2147483647;margin:0;inset:auto;display:flex;align-items:center;gap:16px;box-sizing:border-box;max-width:min(360px,calc(100vw - 16px));padding:8px 11px;border-radius:10px;border:1px solid var(--gx-tip-border);background:var(--gx-tip-bg);color:var(--gx-tip-fg);-webkit-backdrop-filter:blur(20px) saturate(1.15);backdrop-filter:blur(20px) saturate(1.15);font:500 12.5px/1.4 Inter,var(--font-sans);letter-spacing:0;text-align:left;white-space:normal;box-shadow:var(--gx-tip-shadow);pointer-events:none;opacity:0;visibility:hidden;transition:opacity .12s ease,visibility 0s linear .12s}
 #gx-tip.gx-tip-on{opacity:1;visibility:visible;transition:opacity .12s ease}
 #gx-tip .gx-tip-label{min-width:0}
@@ -526,7 +525,8 @@ html[data-gx-bar=bottom] body{border-bottom:calc(var(--gx-bar-bottom,57px) + var
 html[data-gx-bar] body>.gx-send{position:fixed;left:0;right:0;z-index:40;box-sizing:border-box;flex-wrap:nowrap;gap:6px;margin:0;border:0;border-radius:0;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--background);font:500 12px/1.3 var(--font-sans);color:var(--gx-text)}
 html[data-gx-bar=top] body>.gx-send{top:0;height:42px;padding:0 8px;justify-content:flex-end;border-bottom:1px solid transparent}
 html[data-gx-bar=top][data-gx-controls=right] body>.gx-send{justify-content:flex-start}
-html[data-gx-bar=top][data-gx-controls=right] body>.gx-send>.gx-send-info{margin:0 0 0 6px}
+html[data-gx-bar=top][data-gx-bar-empty]{--gx-bar-over:0px;scroll-padding-top:12px}
+html[data-gx-bar=top][data-gx-bar-empty] body>.gx-send{visibility:hidden}
 html[data-gx-bar=top][data-gx-scrolled] body>.gx-send{border-bottom-color:var(--gx-line)}
 html[data-gx-bar=bottom] body>.gx-send{bottom:var(--gx-keyboard,0px);left:var(--gx-view-left,0px);right:var(--gx-view-right,0px);padding:8px max(16px,env(safe-area-inset-right,0px)) max(8px,env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));border-top:1px solid var(--gx-line)}
 html[data-gx-bar=bottom][data-gx-keyboard] body>.gx-send{padding-bottom:8px}
@@ -534,23 +534,22 @@ html[data-gx-bar=window] body>:is(.gx-send,.gx-window-keys){position:fixed;left:
 html[data-gx-bar] body>.gx-send>*{flex:none}
 body>.gx-send>.gx-send-count,body>.gx-send>.gx-send-status{padding:0 2px 0 4px;font-size:12.5px;font-weight:400;font-variant-numeric:tabular-nums;white-space:nowrap}
 body>.gx-send>.gx-send-status{display:none}
-body>.gx-send.gx-said>.gx-send-count,body>.gx-send.gx-said>.gx-send-info{display:none}
+body>.gx-send.gx-said>.gx-send-count{display:none}
 body>.gx-send.gx-said>.gx-send-status:not(:empty){display:block}
 body>.gx-send>:is(.gx-ask-changes,.gx-send-button,.gx-bar-more){height:26px;margin:0;padding:0 11px;border:0;border-radius:13px;font:500 12px/26px var(--font-sans);white-space:nowrap}
 body>.gx-send>:is(.gx-ask-changes,.gx-bar-more){background:color-mix(in srgb,var(--gx-fg) 10%,transparent);color:var(--gx-text)}
 body>.gx-send>:is(.gx-ask-changes,.gx-bar-more):hover:not(:disabled){background:color-mix(in srgb,var(--gx-fg) 16%,transparent)}
 html[data-gx-theme=light] body>.gx-send>:is(.gx-ask-changes,.gx-bar-more){background:rgba(0,0,0,.07)}
 html[data-gx-theme=light] body>.gx-send>:is(.gx-ask-changes,.gx-bar-more):hover:not(:disabled){background:rgba(0,0,0,.12)}
-body>.gx-send>:is(.gx-ask-changes,.gx-bar-more,.gx-send-button,.gx-send-info):focus-visible,.gx-float>:focus-visible{outline:2px solid var(--gx-muted);outline-offset:1px}
-body>.gx-send>.gx-send-info{width:22px;height:26px;margin-right:6px;cursor:pointer}
+body>.gx-send>:is(.gx-ask-changes,.gx-bar-more,.gx-send-button):focus-visible,.gx-float>:focus-visible{outline:2px solid var(--gx-muted);outline-offset:1px}
 body>.gx-send>.gx-bar-more{display:none;width:26px;padding:0;align-items:center;justify-content:center;cursor:pointer}
 body>.gx-send.gx-has-more>.gx-bar-more{display:inline-flex}
-body>.gx-send:not([data-gx-fold="0"])>.gx-send-info,body>.gx-send:not([data-gx-fold="0"],[data-gx-fold="1"])>.gx-ask-changes,html[data-gx-ask-menu]:not([data-gx-ask-bar]) body>.gx-send>.gx-ask-changes{display:none}
+body>.gx-send:not([data-gx-fold="0"],[data-gx-fold="1"])>.gx-ask-changes,html[data-gx-ask-menu]:not([data-gx-ask-bar]) body>.gx-send>.gx-ask-changes{display:none}
 /* The count at the left edge, the buttons at the right end, or in the middle on a phone held on its side (`sideways` in kit/send_bar.js), whatever the count says: what happened to a send breaks into lines beside them (its full words stand above the bar). */
 html[data-gx-bar=bottom] body>.gx-send{display:grid;grid-template-columns:minmax(min-content,1fr) repeat(3,auto);gap:0}
 html[data-gx-bar=bottom][data-gx-sideways] body>.gx-send{grid-template-columns:minmax(min-content,1fr) repeat(3,auto) minmax(0,1fr)}
 html[data-gx-bar=bottom] body>.gx-send>*{grid-row:1;margin-right:6px}
-html[data-gx-bar=bottom] body>.gx-send>:is(.gx-send-count,.gx-send-status,.gx-send-info){grid-column:1;justify-self:start;font-size:13px}
+html[data-gx-bar=bottom] body>.gx-send>:is(.gx-send-count,.gx-send-status){grid-column:1;justify-self:start;font-size:13px}
 html[data-gx-bar=bottom] body>.gx-send>.gx-send-status{padding:0;line-height:13px;white-space:normal}
 html[data-gx-bar=bottom] body>.gx-send>.gx-ask-changes{grid-column:2}
 html[data-gx-bar=bottom] body>.gx-send>.gx-bar-more{grid-column:3}

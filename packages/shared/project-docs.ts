@@ -153,6 +153,8 @@ export type ProjectDocsAnnotateState = {
 export type ProjectDocsAnnotateLoad = {
   on: boolean;
   theme: 'dark' | 'light';
+  /** Ghostex's bundled Agentation fork, handed over by the desktop binary so manage.html does not ship a second copy. */
+  bundle?: string;
   settings?: Record<string, unknown>;
   notes?: unknown[];
   /** The Annotate hotkey, which the page listens for itself while it has the keyboard. */

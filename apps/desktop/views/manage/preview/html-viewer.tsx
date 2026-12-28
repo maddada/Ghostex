@@ -2,12 +2,6 @@ import { useEffect, useMemo, useRef } from 'react';
 import { installAppScrollbars } from '@/packages/components/ui/app-scrollbars';
 import scrollbarStyles from '@/packages/components/ui/app-scrollbars.css?inline';
 import { ManageWebKitWindow } from '../types';
-import agentationBundle from '../../../vendor/agentation/agentation.generated.js?raw';
-
-/**
- * Annotate's Agentation: Ghostex's fork with screenshot capture, built into one script by `cargo xtask build-agentation` (see CDXC:Browser 2026-11-07 in apps/desktop/src/app/helpers/browser.rs). It replaced agentation@3.1.2 from esm.sh.
- */
-export const MANAGE_AGENTATION_BUNDLE = agentationBundle;
 
 /** What a screenshot reference in Send's markdown points at until the app has saved the picture (`ANNOTATE_SCREENSHOT_REFERENCE_PREFIX` in helpers/browser.rs). */
 export const MANAGE_ANNOTATION_SCREENSHOT_PREFIX = 'ghostex-annotation-screenshot:';
@@ -38,6 +32,8 @@ export type ManageHtmlNavHotkeys = {
 export type ManageAnnotateBoot = {
   on: boolean;
   theme: 'dark' | 'light';
+  /** Ghostex's bundled Agentation fork, provided by the app's `annotateLoad` response so manage.html does not embed a second copy. */
+  bundle?: string;
   settings?: Record<string, unknown>;
   notes?: unknown[];
   /** The Annotate hotkey: the sealed page has the keyboard while it is focused, so it listens itself. */
@@ -758,10 +754,14 @@ export function injectManageAgentationScript(
   pageName?: string,
   annotate?: ManageAnnotateBoot
 ): void {
+  const bundle = annotate?.bundle ?? '';
+  if (!bundle) {
+    return;
+  }
   const script = documentValue.createElement('script');
   script.type = 'module';
   // The srcdoc is serialized HTML, so nothing in the script may close its tag.
-  script.textContent = `${MANAGE_AGENTATION_BUNDLE.replace(/<\/script/giu, '<\\/script')}\n;\n${buildManageAgentationBootstrapScript(pageName, annotate)}`;
+  script.textContent = `${bundle.replace(/<\/script/giu, '<\\/script')}\n;\n${buildManageAgentationBootstrapScript(pageName, annotate)}`;
   (documentValue.body || documentValue.documentElement).appendChild(script);
 }
 

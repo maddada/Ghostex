@@ -664,6 +664,11 @@ impl NativeChatView {
             && !key.modifiers.alt
             && !key.modifiers.platform
             && !key.modifiers.control;
+        if (primary || secondary) && this.shows_last_picture() {
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         // CDXC:SessionChat 2026-12-24 DECISION:
         // User (Q2568), on Esc with an approval card up while a sent message still waits: "Take the message back first". The next press answers the card. The repeats of a held Esc do nothing while a card is up: they would go on to the interrupt below, whose Escape in the agent's terminal denies the approval too.
         let card_up = this.snapshot["noticeVisible"] == true
@@ -711,12 +716,14 @@ impl NativeChatView {
                 .as_array()
                 .zip(position)
                 .and_then(|(choices, position)| choices.get(position));
-            // Trust and Remember is click-only, like the host's
-            // `terminalNoticeActionShortcutEligible` says.
+            // Click-only notice actions (Trust and Remember, Sign in, Rewind last message, etc.)
+            // never claim Cmd+Enter so an attachment-only send still goes through.
             let has_action = primary
                 && notice["actions"].as_array().is_some_and(|actions| {
                     actions.iter().any(|action| {
-                        action["answer"].is_object() && action["kind"] != "trustAndRemember"
+                        action["answer"].is_object()
+                            && action["kind"] != "trustAndRemember"
+                            && action["shortcutEligible"] != false
                     })
                 });
             let standalone_dialog = notice["dialog"]["rows"]

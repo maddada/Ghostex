@@ -7,13 +7,23 @@
  */
 
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 import { validateOnDemandManifestV2 } from './on-demand-manifest.mjs';
 import { validateWindowsUpdateFeed } from './windows-update-feed.mjs';
+import { evaluateReleaseSizes, fetchPreviousStableReleaseAssets } from './size-guard.mjs';
 import { releaseProvenanceAssetName, validateReleaseProvenance } from './provenance.mjs';
 import {
   PRODUCT_PROVENANCE_FILE,
@@ -34,6 +44,7 @@ import {
   siblingRecordsToRestore,
 } from './amend-existing-lib.mjs';
 import { productDefinition } from './product-inputs.mjs';
+import { macInstallerName } from './customer-downloads.mjs';
 import {
   advanceMainWithAppcast,
   appcastReferencesRelease,
@@ -382,6 +393,12 @@ if (publishStage) {
   console.log(`Publish stage ${stage} uploads ${mutate.join(', ') || 'nothing new'}`);
 }
 
+if (mutate.includes('macos-arm64') && liveDigests.has(macInstallerName(version))) {
+  throw new Error(
+    `${macInstallerName(version)} holds the Mac app this would replace. Delete it from ${tag} first, and build and test a new one afterwards (ai/mac-installer.md).`
+  );
+}
+
 assertLiveDependencyAlignment({
   liveAssets: liveRelease.assets,
   mutate,
@@ -390,6 +407,27 @@ assertLiveDependencyAlignment({
 
 const mutatedRecords = Object.fromEntries(mutate.map((productId) => [productId, productProvenance[productId]]));
 const mutatedManifests = manifests.filter((manifest) => mutate.includes(manifest.platform));
+
+if (mutatedManifests.length > 0) {
+  const previousRelease = fetchPreviousStableReleaseAssets({ currentVersion: version });
+  if (!previousRelease) {
+    console.log('Release size guard: no previous stable release found; checking ceilings only.');
+  }
+  const sizeGuard = evaluateReleaseSizes({
+    artifacts: mutatedManifests.flatMap((manifest) => manifest.artifacts),
+    envReason: process.env.GHOSTEX_RELEASE_SIZE_GROWTH_REASON ?? '',
+    previousAssets: previousRelease?.assets ?? [],
+    previousTag: previousRelease?.tag ?? null,
+    version,
+  });
+  console.log(sizeGuard.report);
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${sizeGuard.report}\n\n`);
+  }
+  if (!sizeGuard.ok) {
+    throw new Error(`Release size guard failed:\n- ${sizeGuard.violations.join('\n- ')}`);
+  }
+}
 for (const manifest of mutatedManifests) {
   for (const artifact of manifest.artifacts) {
     if (liveDigests.get(artifact.name) === artifact.sha256) {

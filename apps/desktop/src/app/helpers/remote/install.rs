@@ -581,7 +581,21 @@ pub(crate) fn gpui_upload_install_bundled_remote_gxserver_and_read_token_inner(
 ) -> GpuiRemoteProcessResult {
     let mut tar_environment: HashMap<String, String> = env::vars().collect();
     tar_environment.insert("COPYFILE_DISABLE".to_string(), "1".to_string());
-    let tar_arguments = gpui_remote_package_tar_arguments(archive_path, package_dir);
+    let staged_dir =
+        match gpui_stage_self_contained_remote_gxserver_package(package_dir, archive_path.parent())
+        {
+            Ok(staged) => staged,
+            Err(_) => {
+                return GpuiRemoteProcessResult {
+                    exit_code: 126,
+                    stderr: "Could not prepare self-contained gxserver package for upload."
+                        .to_string(),
+                    stdout: String::new(),
+                };
+            }
+        };
+    let archive_source_dir = staged_dir.as_deref().unwrap_or(package_dir);
+    let tar_arguments = gpui_remote_package_tar_arguments(archive_path, archive_source_dir);
     let tar_result = gpui_run_remote_process(
         &gpui_remote_tar_executable(),
         &tar_arguments,
@@ -612,6 +626,98 @@ pub(crate) fn gpui_upload_install_bundled_remote_gxserver_and_read_token_inner(
     }
     gpui_install_gxserver_archive_and_read_token(config, execution_target, archive_path)
 }
+
+/// Signed macOS app bundles keep the sole `GhostexSessions.app` inside
+/// `Contents/Helpers/GhostexSessionHost.app` and symlink `Web/gxserver/bin/zmx` into it.
+/// Before tarring `Web/gxserver` for a remote Mac, assemble a self-contained copy in the
+/// caller's temp directory with `GhostexSessions.app` beside `GhostexServer.app` and a
+/// package-internal `bin/zmx` symlink, so the uploaded archive keeps bundle signatures and links
+/// without dangling on the remote Mac.
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux", target_os = "windows"),
+    unix
+))]
+fn gpui_stage_self_contained_remote_gxserver_package(
+    package_dir: &Path,
+    temp_root: Option<&Path>,
+) -> std::io::Result<Option<PathBuf>> {
+    if !package_dir
+        .join(GPUI_REMOTE_PACKAGE_GXSERVER_BUNDLE)
+        .is_dir()
+        || package_dir
+            .join(GPUI_REMOTE_PACKAGE_SESSIONS_BUNDLE)
+            .is_dir()
+    {
+        return Ok(None);
+    }
+    let Some(temp_root) = temp_root else {
+        return Ok(None);
+    };
+    let canonical_zmx = fs::canonicalize(package_dir.join("bin/zmx"))?;
+    let Some(sessions_bundle) = canonical_zmx.ancestors().find(|ancestor| {
+        ancestor
+            .file_name()
+            .is_some_and(|name| name == GPUI_REMOTE_PACKAGE_SESSIONS_BUNDLE)
+            && ancestor.is_dir()
+    }) else {
+        return Ok(None);
+    };
+    let stage_dir = temp_root.join("staged-gxserver-package");
+    let _ = fs::remove_dir_all(&stage_dir);
+    gpui_copy_tree_preserving_symlinks(package_dir, &stage_dir)?;
+    gpui_copy_tree_preserving_symlinks(
+        sessions_bundle,
+        &stage_dir.join(GPUI_REMOTE_PACKAGE_SESSIONS_BUNDLE),
+    )?;
+    let staged_zmx_link = stage_dir.join("bin/zmx");
+    let _ = fs::remove_file(&staged_zmx_link);
+    std::os::unix::fs::symlink(
+        format!("../{GPUI_REMOTE_PACKAGE_SESSIONS_BUNDLE}/Contents/MacOS/zmx"),
+        &staged_zmx_link,
+    )?;
+    Ok(Some(stage_dir))
+}
+
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux", target_os = "windows"),
+    not(unix)
+))]
+fn gpui_stage_self_contained_remote_gxserver_package(
+    _package_dir: &Path,
+    _temp_root: Option<&Path>,
+) -> std::io::Result<Option<PathBuf>> {
+    Ok(None)
+}
+
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux", target_os = "windows"),
+    unix
+))]
+fn gpui_copy_tree_preserving_symlinks(source: &Path, dest: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dest)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let src_path = entry.path();
+        let dst_path = dest.join(entry.file_name());
+        if file_type.is_symlink() {
+            let target = fs::read_link(&src_path)?;
+            std::os::unix::fs::symlink(target, &dst_path)?;
+        } else if file_type.is_dir() {
+            gpui_copy_tree_preserving_symlinks(&src_path, &dst_path)?;
+        } else {
+            fs::copy(&src_path, &dst_path)?;
+        }
+    }
+    Ok(())
+}
+
+/// The macOS package's zmx sessions app bundle, beside `GhostexServer.app`.
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux", target_os = "windows"),
+    unix
+))]
+const GPUI_REMOTE_PACKAGE_SESSIONS_BUNDLE: &str = "GhostexSessions.app";
 
 /// What a remote machine cannot run sessions without, in every package.
 const GPUI_REMOTE_PACKAGE_RUNTIME_PATHS: [&str; 3] = ["bin/gxserver", "bin/ghostex", "bin/zmx"];

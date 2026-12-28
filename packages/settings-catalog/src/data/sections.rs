@@ -40,7 +40,7 @@ use crate::json::J;
 /// and the sidebar interface-size slider remain visible without Show Advanced.
 ///
 /// CDXC:Settings 2026-10-21 DECISION:
-/// User (Q29): Show Advanced hides rows on General only. Q30-Q32 moved these behind it: following the active session's Space, keeping the previous project live, the session status source, the collapse and panel animations, the tooltip delay, Commands pane auto-minimize, the menu bar indicators, the tab strip's New buttons, custom transcript width, grey thinking, keeping the chat box expanded, Escape twice to interrupt, the orchestrator playbook, verbose mode, terminal padding, terminal background opacity and blur, custom shaders, ignored dev server ports, reset expiry notifications, and the action-completion and copy sounds (the action-completion sound supersedes the visible row above).
+/// User (Q29): Show Advanced hides rows on General only. Q30-Q32 moved these behind it: following the active session's Space, keeping the previous project live, the session status source, the collapse and panel animations, the tooltip delay, Commands pane auto-minimize, the menu bar indicators, the tab strip's New buttons, custom transcript width, grey thinking, keeping the chat box expanded, Escape twice to interrupt, the orchestrator playbook, verbose mode, terminal padding, terminal background opacity and blur, ignored dev server ports, reset expiry notifications, and the action-completion and copy sounds (the action-completion sound supersedes the visible row above).
 /// CDXC:Settings 2026-10-29 DECISION:
 /// User (Q5): Power & Sleep is its own page now (layout.rs), and every one of its rows was advanced, so with Show Advanced off the page was empty. Auto sleep agents after, Default keep-awake duration and Keep awake for working sessions show without Show Advanced, so the page always has its three everyday rows; the rest stay advanced.
 /// CDXC:Settings 2026-10-29 DECISION:
@@ -560,7 +560,6 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "terminalBackgroundOpacity",
             "terminalBackgroundImage",
             "terminalBackgroundImageOpacity",
-            "terminalShadersEnabled",
             "terminalFontWeight",
             "terminalBoldUsesHeavierFont",
             "terminalLineHeight",
@@ -787,7 +786,6 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "terminalBackgroundOpacity",
             "terminalBackgroundImage",
             "terminalBackgroundImageOpacity",
-            "terminalShadersEnabled",
         ],
     ),
     (
@@ -967,7 +965,35 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
 ];
 
 pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
-    ("experience", &["language", "agentsInTerminal"]),
+    (
+        "experience",
+        &[
+            "language",
+            "agentsInTerminal",
+            "sessionChatFontFamily",
+            "interfaceScalePercent",
+            "interfaceScaleAreasSeparately",
+            "agentManagerZoomPercent",
+            "sessionChatZoomPercent",
+            "filesZoomPercent",
+            "linuxDisplayScale",
+            "startServerAtLogin",
+            "openAppAtLogin",
+            "resumeSessionsAfterRestart",
+            "sessionChatTextStrengthPercent",
+            "sessionChatMutedThinking",
+            "sidebarDefaultWidthPx",
+            "closeButtonsOnRight",
+            "scrollbars",
+            "showActivePaneOutline",
+            "workspaceActivePaneBorderColor",
+            "workspaceActivePaneBorderColorLight",
+            "panelAnimationSpeed",
+            "sidebarCollapseAnimationDurationMs",
+            "closeSidePanelWithLastTab",
+            "keepPageOpenWhenOpenedOutside",
+        ],
+    ),
     ("agents", &["agentAcceptAllEnabled"]),
     (
         "appearance",
@@ -979,16 +1005,6 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "customSidebarTitlebarBackgroundTintColor",
             "lightThemePreset",
             "customSidebarTitlebarLightBackgroundTintColor",
-            "sessionChatFontFamily",
-            "interfaceScalePercent",
-            "interfaceScaleAreasSeparately",
-            "linuxDisplayScale",
-            "agentManagerZoomPercent",
-            "sessionChatZoomPercent",
-            "filesZoomPercent",
-            "sidebarDefaultWidthPx",
-            "sessionChatTextStrengthPercent",
-            "sessionChatMutedThinking",
             "sessionChatTheme",
             "windowArt",
             "windowArtLight",
@@ -1019,14 +1035,6 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "windowGlassWorkAreaTintDark",
             "windowGlassSidebarOpacityLight",
             "windowGlassWorkAreaTintLight",
-            "showActivePaneOutline",
-            "workspaceActivePaneBorderColor",
-            "closeButtonsOnRight",
-            "scrollbars",
-            "panelAnimationSpeed",
-            "sidebarCollapseAnimationDurationMs",
-            "closeSidePanelWithLastTab",
-            "keepPageOpenWhenOpenedOutside",
             "appIconSourceId",
         ],
     ),
@@ -1172,7 +1180,6 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "terminalBackgroundOpacity",
             "terminalBackgroundImage",
             "terminalBackgroundImageOpacity",
-            "terminalShadersEnabled",
             "terminalFontWeight",
             "terminalBoldUsesHeavierFont",
             "terminalLineHeight",
@@ -1263,9 +1270,6 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
     (
         "system",
         &[
-            "startServerAtLogin",
-            "openAppAtLogin",
-            "resumeSessionsAfterRestart",
             "memoryGuardEnabled",
             "memoryGuardNotify",
             "autoSleepViews",
@@ -1305,14 +1309,21 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
 /// are omitted here.
 pub const MAIN_SETTINGS_SUBSECTION_NAVIGATION: J = J::Obj(&[
     (
-        "appearance",
+        "experience",
         J::Arr(&[
-            J::Obj(&[("id", J::Str("theming")), ("title", J::Str("Themes"))]),
+            J::Obj(&[("id", J::Str("experience")), ("title", J::Str("General"))]),
             J::Obj(&[
                 ("id", J::Str("textFonts")),
-                ("title", J::Str("Text & Fonts")),
+                ("title", J::Str("Text and size")),
             ]),
-            J::Obj(&[("id", J::Str("sizeZoom")), ("title", J::Str("Size & Zoom"))]),
+            J::Obj(&[
+                ("id", J::Str("sizeZoom")),
+                ("title", J::Str("Text and size")),
+            ]),
+            J::Obj(&[
+                ("id", J::Str("computerStartup")),
+                ("title", J::Str("When your computer starts")),
+            ]),
             J::Obj(&[
                 ("id", J::Str("windowLayout")),
                 ("title", J::Str("Window & Layout")),
@@ -1350,10 +1361,6 @@ pub const MAIN_SETTINGS_SUBSECTION_NAVIGATION: J = J::Obj(&[
     (
         "system",
         J::Arr(&[
-            J::Obj(&[
-                ("id", J::Str("computerStartup")),
-                ("title", J::Str("When your computer starts")),
-            ]),
             J::Obj(&[("id", J::Str("memoryGuard")), ("title", J::Str("Memory"))]),
             J::Obj(&[("id", J::Str("autoSleep")), ("title", J::Str("Auto Sleep"))]),
             J::Obj(&[("id", J::Str("power")), ("title", J::Str("Power"))]),
@@ -1421,6 +1428,10 @@ pub const MAIN_SETTINGS_SUBSECTION_NAVIGATION: J = J::Obj(&[
                 ("id", J::Str("browserSignIns")),
                 ("title", J::Str("Sign-ins")),
             ]),
+            J::Obj(&[
+                ("id", J::Str("browserProfiles")),
+                ("title", J::Str("Browser Profiles")),
+            ]),
         ]),
     ),
 ]);
@@ -1428,15 +1439,15 @@ pub const MAIN_SETTINGS_SUBSECTION_NAVIGATION: J = J::Obj(&[
 pub const MAIN_SETTINGS_SUBSECTION_PARENT_IDS: &[(&str, &str)] = &[
     ("sleepingSessions", "sidebar"),
     ("theming", "appearance"),
-    ("textFonts", "appearance"),
-    ("sizeZoom", "appearance"),
-    ("windowLayout", "appearance"),
+    ("textFonts", "experience"),
+    ("sizeZoom", "experience"),
+    ("windowLayout", "experience"),
     ("chat", "chat"),
     ("markedHandovers", "chat"),
     ("sidebar", "sidebar"),
     ("sessionCards", "sidebar"),
     ("sidebarTags", "sidebar"),
-    ("computerStartup", "system"),
+    ("computerStartup", "experience"),
     ("memoryGuard", "system"),
     ("autoSleep", "system"),
     ("power", "system"),

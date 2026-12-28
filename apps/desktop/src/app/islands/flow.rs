@@ -143,6 +143,9 @@ impl GhostexGpuiApp {
             if self.is_popped_out(id) {
                 continue;
             }
+            // Only a side chat has an opener here, its main chat, whose lane it is in. One made a
+            // moment ago is in no list that says so.
+            let session = self.islands.contents.opener(id).unwrap_or(session);
             // When nobody can say yet, it stays where it is.
             if let Some(lane) = self.gx_store_flow_lane_of(session) {
                 open.entry(lane).or_default().push(id);

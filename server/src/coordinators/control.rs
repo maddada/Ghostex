@@ -506,6 +506,7 @@ pub(crate) fn handle(
                         worker_rules: &custom.worker_rules,
                         work_items: custom.work_items,
                         inbox_and_pages: custom.inbox_and_pages,
+                        owns_ticket: k.1.is_empty() || super::v2_rollout::is_coordinator_v2(db, &k),
                     },
                     "[Task]",
                 );

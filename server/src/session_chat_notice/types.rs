@@ -234,6 +234,21 @@ impl SessionChatTerminalNoticeAction {
         }
     }
 
+    /// CDXC:SessionChat 2026-12-28 DECISION:
+    /// User (Q3355, "Add the two small extras too"): put a one-click Rewind button directly on the
+    /// `inputRejected` error card. Rides the `restartAgent` answer lane so desktop, web, and every
+    /// installed phone (including 11.2.1+) render and send it without a new app build; kept
+    /// click-only in `gx-chat-core` so Cmd+Enter never rewinds by accident.
+    /// SEE-ALSO: packages/gx-chat-core/src/questions/terminal_prompts.rs (`terminal_notice_action_shortcut_eligible`), server/src/session_chat_rewind.rs (`rewind_last_message_for_input_rejected`).
+    pub fn rewind_last_message() -> Self {
+        Self {
+            id: super::SESSION_CHAT_NOTICE_ACTION_REWIND_LAST_MESSAGE.to_string(),
+            label: "Rewind last message".to_string(),
+            kind: SessionChatTerminalNoticeActionKind::RestartAgent,
+            send: None,
+        }
+    }
+
     /// A button that opens `url` in the browser.
     pub fn open_link(id: &str, label: &str, url: &str) -> Self {
         Self {
