@@ -11,7 +11,7 @@ use ghostex_gx_core::{
 };
 use ghostex_islands_core::{Action, Content, ContentId, ContentKind};
 use ghostex_settings_catalog::agents_in_terminal;
-use gpui::{AppContext as _, Context, Entity, Hsla, SharedString, Window, rgb};
+use gpui::{AppContext as _, Context, Entity, Hsla, Window, rgb};
 
 use super::body::Body;
 use super::saved::Listing;
@@ -100,6 +100,13 @@ pub(super) struct News {
 }
 
 impl News {
+    pub(super) fn gone(id: ContentId) -> Self {
+        Self {
+            gone: vec![id],
+            ..Self::default()
+        }
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.gone.is_empty()
             && self.moved.is_empty()
@@ -389,6 +396,12 @@ impl GhostexGpuiApp {
                 true => self.islands.seen_at_rest = Some(key.clone()),
                 false => self.gx_store_acknowledge_attention(key.clone(), cx),
             }
+            // A side chat has no row in the sidebar; its main chat's is the one selected, as in Classic.
+            let opener = |id| self.islands.contents.opener(id).cloned();
+            let main = self
+                .gx_store_main_chat_of(&key)
+                .or_else(|| self.islands.focused.and_then(opener));
+            let key = main.unwrap_or(key);
             if self.gx_store.session_in_front() != Some(&key) {
                 self.gx_store_select_opened_session(&key, cx);
                 self.gx_store_persist_remembered_sessions(cx);
@@ -730,6 +743,14 @@ impl GhostexGpuiApp {
                     continue;
                 }
             }
+            // A side chat that has ended is in no list, and its main chat still offers it.
+            let main = self.islands.contents.opener(id);
+            if !listed
+                && self.islands.contents.awaited(id)
+                && main.is_some_and(|main| store.session(main).is_some())
+            {
+                continue;
+            }
             if session_claude_cloud_page(&self.gx_store.core, &key).is_some()
                 && !self.is_popped_out(id)
             {
@@ -819,6 +840,11 @@ impl GhostexGpuiApp {
     /// The session's name, as the sidebar has it.
     pub(super) fn island_title(&self, key: &SessionKey) -> String {
         let row = self.gx_store.core.presentation().session(key);
+        let contents = &self.islands.contents;
+        let opened = contents.id_of(key).and_then(|id| contents.opener(id));
+        if row.is_none() && opened.is_some() {
+            return TitlebarMode::SideChat.display_label().to_string();
+        }
         let title = row.as_deref().map(|row| {
             row.display_title
                 .as_deref()
@@ -833,7 +859,7 @@ impl GhostexGpuiApp {
         let row = self.gx_store.core.presentation().session(key);
         let Some(row) = row.as_deref() else {
             return Face {
-                title: SharedString::default(),
+                title: self.island_title(key).into(),
                 icon: None,
                 view_icon: None,
                 view_rows: Vec::new(),

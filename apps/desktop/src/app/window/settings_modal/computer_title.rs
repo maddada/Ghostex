@@ -69,7 +69,7 @@ fn reach(store: &SettingsStore, tab: SettingsTabId) -> Reach {
         | "voiceAgent" => Reach::Picked,
         // Each lists its computers itself, or is one setting for all of them.
         "broadcastMode" | "cloudBoxes" | "mediaGen" | "sync" => Reach::AllComputers,
-        "theme" | "textFonts" | "windowLayout" => synced("syncAppearance"),
+        "theme" => synced("syncAppearance"),
         "sidebar" => synced("syncSpaces"),
         "boosts" => synced("syncBoosts"),
         "hotkeys" => synced("syncKeybindings"),

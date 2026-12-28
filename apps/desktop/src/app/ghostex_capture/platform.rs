@@ -78,6 +78,7 @@ unsafe extern "C" {
         width: *mut f64,
         height: *mut f64,
     ) -> bool;
+    fn GhostexGpuiCaptureWindowNumber(native_view: *mut std::ffi::c_void) -> u32;
     fn GhostexGpuiCaptureFrontmostPid() -> i32;
     fn GhostexGpuiScreensHaveSeparateSpaces() -> bool;
     fn GhostexGpuiPrimaryMouseButtonDown() -> bool;
@@ -250,8 +251,54 @@ pub(crate) fn raise_window(native: NativeWindow) {
     x11::raise(native);
 }
 
+/// A window that pictures of the screen are taken without, by the system's number for it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LeftOut(#[cfg_attr(not(target_os = "macos"), allow(dead_code))] pub(crate) u32);
+
+/// Leaves a window that stays on the screen out of the pictures of it (`grab::grab_area_without`),
+/// until `back_in_pictures`. `None` where the system can't: Windows before version 2004, and Linux.
+pub(crate) fn leave_out_of_pictures(native: NativeWindow) -> Option<LeftOut> {
+    #[cfg(target_os = "macos")]
+    {
+        let number = unsafe { GhostexGpuiCaptureWindowNumber(native as *mut std::ffi::c_void) };
+        (number != 0).then_some(LeftOut(number))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::set_in_pictures(native, false).then_some(LeftOut(0))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = native;
+        None
+    }
+}
+
+pub(crate) fn back_in_pictures(native: NativeWindow) {
+    #[cfg(target_os = "windows")]
+    windows::set_in_pictures(native, true);
+    #[cfg(not(target_os = "windows"))]
+    let _ = native;
+}
+
+/// Shows a prepared window that opened hidden at `frame`, right under `over`, which it never covers.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn show_window_under(
+    native: NativeWindow,
+    over: NativeWindow,
+    frame: Bounds<Pixels>,
+    scale: f32,
+) {
+    #[cfg(target_os = "windows")]
+    windows::show_under(native, over, frame, scale);
+    #[cfg(target_os = "linux")]
+    x11::show_under(native, over, frame, scale);
+}
+
 /// Lets a window be resized from its edges, no smaller than `min`. GPUI gives a window with no
-/// title bar no resize edges on macOS, whatever `is_resizable` says; elsewhere that option does it.
+/// title bar no resize edges on macOS, whatever `is_resizable` says; elsewhere that option
+/// allows it, and the edges come from the system or, on Linux, from the window manager or the window
+/// itself (render/linux_window_edges.rs).
 pub(crate) fn make_resizable(native: NativeWindow, min: gpui::Size<Pixels>) {
     #[cfg(target_os = "macos")]
     unsafe {
@@ -634,6 +681,35 @@ mod windows {
         }
     }
 
+    /// Windows takes a frame to follow. Others can't see the window in a shared screen either
+    /// meanwhile, so it is only for the moment of a picture.
+    pub(super) fn set_in_pictures(native: usize, shown: bool) -> bool {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+        };
+        let who = if shown {
+            WDA_NONE
+        } else {
+            WDA_EXCLUDEFROMCAPTURE
+        };
+        unsafe { SetWindowDisplayAffinity(native as HWND, who) != 0 }
+    }
+
+    pub(super) fn show_under(native: usize, over: usize, frame: Bounds<Pixels>, scale: f32) {
+        let device = |value: Pixels| (f32::from(value) * scale).round() as i32;
+        unsafe {
+            SetWindowPos(
+                native as HWND,
+                over as HWND,
+                device(frame.origin.x),
+                device(frame.origin.y),
+                device(frame.size.width),
+                device(frame.size.height),
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+        }
+    }
+
     pub(super) fn hide(native: usize) -> bool {
         let hwnd = native as HWND;
         let had_focus = unsafe { GetForegroundWindow() } == hwnd;
@@ -875,6 +951,20 @@ mod x11 {
         };
         let aux = ConfigureWindowAux::new().stack_mode(StackMode::ABOVE);
         let _ = connection.configure_window(native as u32, &aux);
+        let _ = connection.flush();
+    }
+
+    pub(super) fn show_under(native: usize, over: usize, frame: Bounds<Pixels>, scale: f32) {
+        use x11rb::protocol::xproto::StackMode;
+        let Some((connection, _)) = connection() else {
+            return;
+        };
+        set_frame(native, frame, scale);
+        let aux = ConfigureWindowAux::new()
+            .sibling(over as u32)
+            .stack_mode(StackMode::BELOW);
+        let _ = connection.configure_window(native as u32, &aux);
+        let _ = connection.map_window(native as u32);
         let _ = connection.flush();
     }
 

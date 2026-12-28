@@ -195,8 +195,5 @@ fn a_running_turn_counts_a_started_thread_once() {
     ));
     let mut state = quiet_chat(rows);
     state.session.server_working = true;
-    assert_eq!(
-        lines(&mut state),
-        ["Working · 1 message sent · 1 tool call so far"]
-    );
+    assert_eq!(lines(&mut state), ["Working · 1 message sent"]);
 }

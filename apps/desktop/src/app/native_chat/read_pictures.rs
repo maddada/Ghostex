@@ -17,6 +17,7 @@ use gpui::{
     ParentElement as _, ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _,
     canvas, div, point, px,
 };
+use gpui_base::horizontal_scroller;
 use serde_json::Value;
 
 /// Where a strip under a closed fold of a message's calls starts: under a tool row's label.
@@ -119,6 +120,7 @@ impl NativeChatView {
                         .track_scroll(&handle)
                         .child(row),
                 )
+                .child(horizontal_scroller(&handle))
                 .when(fade && shown.0, |strip| {
                     strip.child(edge_fade(true, edge, PILLS_FADE * s))
                 })

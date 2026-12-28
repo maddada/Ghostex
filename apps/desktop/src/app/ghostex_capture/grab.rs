@@ -7,7 +7,7 @@
 use gpui::{Bounds, Pixels};
 use image::RgbaImage;
 
-use super::platform::FrontmostApp;
+use super::platform::{FrontmostApp, LeftOut};
 
 /// A picture of an app's front window, and where that window was.
 pub(crate) struct GrabbedWindow {
@@ -33,10 +33,22 @@ pub(crate) fn screen_access(request: bool) -> bool {
 
 /// Everything on screen inside `frame` (GPUI global space). `scale` is the screen's scale factor.
 pub(crate) fn grab_area(frame: Bounds<Pixels>, scale: f32) -> Option<RgbaImage> {
+    grab_area_without(frame, scale, None)
+}
+
+/// `grab_area`, with what is under a window in its place (`platform::LeftOut`).
+pub(crate) fn grab_area_without(
+    frame: Bounds<Pixels>,
+    scale: f32,
+    without: Option<LeftOut>,
+) -> Option<RgbaImage> {
+    // Only macOS is told with the picture; the others know it of the window.
+    #[cfg(not(target_os = "macos"))]
+    let _ = without;
     #[cfg(target_os = "macos")]
     {
         let _ = scale;
-        mac::grab_area(frame)
+        mac::grab_area(frame, without)
     }
     #[cfg(target_os = "windows")]
     {
@@ -76,7 +88,7 @@ mod mac {
     use gpui::{Bounds, point, px, size};
     use image::RgbaImage;
 
-    use super::{FrontmostApp, GrabbedWindow};
+    use super::{FrontmostApp, GrabbedWindow, LeftOut};
 
     unsafe extern "C" {
         fn GhostexGpuiCaptureRectPng(
@@ -84,6 +96,7 @@ mod mac {
             y: f64,
             width: f64,
             height: f64,
+            without: u32,
             path: *const std::ffi::c_char,
         ) -> bool;
         fn GhostexGpuiCaptureAppWindowPng(
@@ -108,7 +121,10 @@ mod mac {
         image
     }
 
-    pub(super) fn grab_area(frame: Bounds<gpui::Pixels>) -> Option<RgbaImage> {
+    pub(super) fn grab_area(
+        frame: Bounds<gpui::Pixels>,
+        without: Option<LeftOut>,
+    ) -> Option<RgbaImage> {
         let path = scratch_path();
         let target = CString::new(path.to_string_lossy().as_bytes()).ok()?;
         let written = unsafe {
@@ -117,6 +133,7 @@ mod mac {
                 crate::app::app_zoom::system_points(f32::from(frame.origin.y)),
                 crate::app::app_zoom::system_points(f32::from(frame.size.width)),
                 crate::app::app_zoom::system_points(f32::from(frame.size.height)),
+                without.map_or(0, |window| window.0),
                 target.as_ptr(),
             )
         };

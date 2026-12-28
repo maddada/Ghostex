@@ -19,6 +19,16 @@ on:
       version:
         required: true
         type: string
+      build_only:
+        description: Reuse only with 3-day artifact retention; refuse builds and publish nothing
+        required: false
+        default: false
+        type: boolean
+    secrets:
+      GHOSTEX_COMPONENT_SIGNING_KEY:
+        required: false
+      COMPONENTS_GITHUB_TOKEN:
+        required: false
     outputs:
       component_version:
         value: ${{ jobs.component.outputs.component_version }}
@@ -35,11 +45,7 @@ on:
         required: true
         type: string
 
-permissions:
-  attestations: write
-  contents: write
-  id-token: write
-
+# Permissions come from the caller job (read-only for build-only runs; attestations + id-token for releases).
 # Ghostex's component signing key (tooling/release-gpui/component-signing.mjs): publish-component.mjs
 # signs every component archive it records; GHOSTEX_REQUIRE_COMPONENT_SIGNATURES makes it, and the seal, refuse unsigned ones (#495).
 # The key itself is set only on the steps that publish or seal a component, never workflow-wide, so
@@ -130,14 +136,23 @@ jobs:
       # only with a maddada/Ghostex attestation from refs/heads/main, and a published asset can never be
       # replaced, so a branch run that published would leave a content-addressed version no release or local
       # build could use. A dispatch from another branch builds, verifies and uploads the Actions artifact only.
+      - name: Refuse code-server build in a build-only run
+        if: ${{ inputs.build_only && steps.probe.outputs.action == 'build' }}
+        run: |
+          echo "::error::A build-only run cannot build or publish a new code-server component."
+          exit 1
       - name: Require the components publishing token
-        if: ${{ steps.probe.outputs.action == 'build' && github.ref == 'refs/heads/main' }}
+        if: ${{ !inputs.build_only && steps.probe.outputs.action == 'build' && github.ref == 'refs/heads/main' }}
         shell: bash
         env:
           COMPONENTS_GITHUB_TOKEN: ${{ secrets.COMPONENTS_GITHUB_TOKEN }}
         run: |
           if [[ -z "$COMPONENTS_GITHUB_TOKEN" ]]; then
             echo "::error::COMPONENTS_GITHUB_TOKEN is not configured; component tags are published to $(node tooling/release-gpui/components-repo.mjs) and github.token cannot write there. See tooling/release-gpui/components-repo-setup.md."
+            exit 1
+          fi
+          if [[ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
+            echo "::error::Publishing a code-server component requires id-token: write and attestations: write permissions (dispatch via release-gpui.yml, not standalone)."
             exit 1
           fi
       - name: Reuse the published component asset
@@ -211,8 +226,13 @@ jobs:
             --archive "$ARCHIVE" \
             --version '${{ steps.code_server_identity.outputs.component_version }}' \
             --platform darwin-arm64
+      - name: Attest build provenance
+        if: ${{ !inputs.build_only && steps.probe.outputs.action == 'build' && github.ref == 'refs/heads/main' }}
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: ${{ env.OUTPUT_DIR }}/${{ steps.archive.outputs.archive_name }}
       - name: Publish the immutable component
-        if: ${{ steps.probe.outputs.action == 'build' && github.ref == 'refs/heads/main' }}
+        if: ${{ !inputs.build_only && steps.probe.outputs.action == 'build' && github.ref == 'refs/heads/main' }}
         env:
           GHOSTEX_COMPONENT_SIGNING_KEY: ${{ secrets.GHOSTEX_COMPONENT_SIGNING_KEY }}
           GH_TOKEN: ${{ github.token }}
@@ -227,11 +247,6 @@ jobs:
             --version '${{ steps.code_server_identity.outputs.component_version }}' \
             --asset-dir "$OUTPUT_DIR" \
             --output build/on-demand-components/components.json
-      - name: Attest build provenance
-        if: ${{ steps.probe.outputs.action == 'build' && github.ref == 'refs/heads/main' }}
-        uses: actions/attest-build-provenance@v4
-        with:
-          subject-path: ${{ env.OUTPUT_DIR }}/${{ steps.archive.outputs.archive_name }}
       - name: Record job observability
         if: ${{ always() }}
         run: |
@@ -247,4 +262,4 @@ jobs:
           name: ${{ steps.code_server_identity.outputs.artifact_name }}
           path: ${{ env.OUTPUT_DIR }}/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}

@@ -442,6 +442,9 @@ fn main() {
         shared_settings::sidebar_rail_bell::migrate_sidebar_rail_flow_once();
         // Flow's overview got its button, right under Flow (the same file).
         shared_settings::sidebar_rail_bell::migrate_sidebar_rail_all_panes_once();
+        // A running turn shows as one line with the agent's newest thought
+        // (shared_settings/working_line_default.rs).
+        shared_settings::working_line_default::show_one_working_line_once();
         // The 2026-11-21 dark look is the default for a new install; an existing, set-up settings file
         // keeps the look it had (shared_settings/dark_look_default.rs). Before the first settings read too.
         shared_settings::dark_look_default::keep_old_dark_look_once();
@@ -486,6 +489,8 @@ fn main() {
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         app::voice_agent::dictate_hotkey::move_old_default_chord_once();
     });
+    #[cfg(target_os = "windows")]
+    shared_settings::wsl_profile::decide_wsl_profile_once();
     // Windowless web views (Settings > Browser > Pages > Draw web pages in the window) is read once, before CEF starts;
     // a closed app's pending choice and the automatic switch-back apply here (cef/windowless_pages.rs).
     cef::start_windowless_pages(

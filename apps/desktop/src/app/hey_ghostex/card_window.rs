@@ -78,6 +78,10 @@ impl CardWindow {
         self.window.is_some()
     }
 
+    pub(super) fn native(&self) -> Option<platform::NativeWindow> {
+        self.window.as_ref().map(|window| window.native)
+    }
+
     pub(super) fn unseen(&self) -> bool {
         self.window.is_none() || self.unseen
     }
@@ -242,6 +246,7 @@ impl GhostexGpuiApp {
                 Floating::open(
                     Piece::Card,
                     frame,
+                    None,
                     WindowBackgroundAppearance::Transparent,
                     cx,
                     move |window, cx| {
@@ -317,31 +322,16 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The card goes for the pictures of the screens (`pen.rs`).
+    /// The card goes for the pictures of the screens (`pen.rs`), where they can't be taken without it.
     pub(super) fn hide_hey_ghostex_card(&mut self, cx: &mut Context<Self>) {
         self.hey_ghostex.card.hidden = true;
         self.hey_ghostex.card.unseen = false;
         self.redraw_hey_ghostex(cx);
     }
 
-    /// The pictures are taken: it comes back over them, with what is behind it now.
+    /// The pictures are taken: it is there again over them, as it was.
     pub(super) fn unhide_hey_ghostex_card(&mut self, cx: &mut Context<Self>) {
-        let hey = &mut self.hey_ghostex;
-        if hey.card.window.is_some()
-            && let (Some(talk), Some(frame)) = (hey.talk.as_ref(), hey.card.frame)
-            && let Some(entry) = talk
-                .screens
-                .iter()
-                .find(|entry| entry.screen.bounds.contains(&frame.center()))
-            && window_glass_active()
-        {
-            let (shot, screen) = (entry.shot.clone(), entry.screen.bounds);
-            let glass = glass_of(frame, move || Some(behind(&shot, screen, frame)));
-            if let Some(old) = hey.card.glass.replace(glass) {
-                old.forget(cx);
-            }
-        }
-        hey.card.hidden = false;
+        self.hey_ghostex.card.hidden = false;
         self.redraw_hey_ghostex(cx);
     }
 
@@ -577,6 +567,8 @@ pub(super) struct CardView {
     scene: Option<Scene>,
     /// Something changed since `scene` was made.
     stale: bool,
+    /// It went for the pictures of the screens.
+    hidden: bool,
     /// Kept while they close.
     list: Option<List>,
     rows: ScrollHandle,
@@ -641,6 +633,7 @@ impl CardView {
             motion: Motion::default(),
             scene: None,
             stale: true,
+            hidden: false,
             list: None,
             rows: ScrollHandle::new(),
             picked: 0,
@@ -766,8 +759,10 @@ impl CardView {
         };
         let draws = talk.and_then(|talk| talk.stroke.as_ref()).is_some_and(over);
         let here = talk.is_some() && !hey.card.hidden && !draws && self.native.is_some();
+        // For the pictures it goes and comes back at once: nobody asked it to move.
+        let at_once = std::mem::replace(&mut self.hidden, hey.card.hidden) || hey.card.hidden;
         self.motion
-            .show(here, hey.card.sent, still || !self.see_through);
+            .show(here, hey.card.sent, still || at_once || !self.see_through);
         let level = talk
             .filter(|_| here)
             .and_then(|talk| talk.recording.as_ref())

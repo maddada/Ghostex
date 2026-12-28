@@ -1,0 +1,223 @@
+name: Release Mac installer
+
+# The small Mac installer (ai/mac-installer.md), made from a release that is already out. No release waits for it, and
+# it can't hold one up. Two starts by hand, both on main:
+# 1. With a version: builds the installer from the release's own disk image, tries it on macOS 15, 26 and 27 and keeps
+#    it on the run. Nothing is published.
+# 2. With that run's id, the file's checksum and the box ticked: puts that file on the release page, where people get it.
+#
+# CDXC:Release 2026-12-28 DECISION: the user's one condition for offering the installer is that its test passed first. So the second start asks for exactly that and stops without it. The first start and this file being on main change nothing people can see on the release page or the website.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release that is already out, such as 14.4.0
+        required: true
+        type: string
+      tested_run_id:
+        description: 'Leave empty to build one: nothing is published. To PUBLISH, the id of the run that built the tested installer'
+        required: false
+        default: ''
+        type: string
+      tested_sha256:
+        description: "To publish: the SHA-256 of the tested disk image, from that run's summary"
+        required: false
+        default: ''
+        type: string
+      passed_the_test:
+        description: 'To publish: this very file PASSED the update test in ai/mac-installer.md. Without that test it must not go out'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: ${{ github.ref == 'refs/heads/main' && inputs.tested_run_id == '' }}
+    runs-on: macos-15
+    timeout-minutes: 90
+    permissions:
+      attestations: write
+      contents: read
+      id-token: write
+    outputs:
+      older: ${{ steps.releases.outputs.older }}
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+          persist-credentials: false
+      - name: Find the release before this one
+        id: releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Not a version: $VERSION"; exit 1; }
+          OLDER="$(gh release list --repo maddada/Ghostex --exclude-drafts --exclude-pre-releases --limit 50 --json tagName \
+            --jq '[.[].tagName | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))] | index("v" + env.VERSION) as $at | if $at then .[$at + 1] // "" else "" end | ltrimstr("v")')"
+          [[ "$OLDER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$VERSION is no stable release that is out, or none came before it"; exit 1; }
+          echo "older=$OLDER" >> "$GITHUB_OUTPUT"
+      # Here, so that no library's build script runs while the certificate is unlocked. The build below finds it done.
+      - name: Build the installer's program
+        working-directory: apps/mac-installer
+        run: cargo build --release --locked --target aarch64-apple-darwin
+      # The two steps below are release-gpui-macos.yml's own.
+      - name: Import Developer ID certificate
+        env:
+          CERTIFICATE_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.APPLE_KEYCHAIN_PASSWORD }}
+        run: |
+          CERTIFICATE_PATH="$RUNNER_TEMP/developer-id.p12"
+          KEYCHAIN_PATH="$RUNNER_TEMP/ghostex-signing.keychain-db"
+          printf '%s' "$CERTIFICATE_BASE64" | base64 --decode > "$CERTIFICATE_PATH"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERTIFICATE_PATH" -P "$CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain-db
+          rm -f "$CERTIFICATE_PATH"
+      - name: Configure App Store Connect notarization key
+        env:
+          NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+          NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+          NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+          NOTARY_APP_PASSWORD: ${{ secrets.APPLE_NOTARY_APP_PASSWORD }}
+        run: |
+          if [[ -n "$NOTARY_KEY_BASE64" && -n "$NOTARY_KEY_ID" && -n "$NOTARY_ISSUER_ID" ]]; then
+            NOTARY_KEY_PATH="$RUNNER_TEMP/AuthKey_${NOTARY_KEY_ID}.p8"
+            printf '%s' "$NOTARY_KEY_BASE64" | base64 --decode > "$NOTARY_KEY_PATH"
+            xcrun notarytool store-credentials notarytool-profile \
+              --key "$NOTARY_KEY_PATH" \
+              --key-id "$NOTARY_KEY_ID" \
+              --issuer "$NOTARY_ISSUER_ID"
+            rm -f "$NOTARY_KEY_PATH"
+          elif [[ -n "$NOTARY_APPLE_ID" && -n "$NOTARY_TEAM_ID" && -n "$NOTARY_APP_PASSWORD" ]]; then
+            xcrun notarytool store-credentials notarytool-profile \
+              --apple-id "$NOTARY_APPLE_ID" \
+              --team-id "$NOTARY_TEAM_ID" \
+              --password "$NOTARY_APP_PASSWORD"
+          else
+            echo "Configure either App Store Connect API-key or Apple ID notarization secrets" >&2
+            exit 1
+          fi
+      - name: Build, sign and get Apple's approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tooling/release-gpui/macos-installer.sh "$VERSION"
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: build/release-gpui/${{ inputs.version }}/macos-installer/ghostex-${{ inputs.version }}-arm64-installer.dmg
+      - name: Say what to publish after the test
+        run: |
+          FILE="build/release-gpui/$VERSION/macos-installer/ghostex-$VERSION-arm64-installer.dmg"
+          {
+            echo "### The small Mac installer for $VERSION"
+            echo "- $(stat -f %z "$FILE") bytes"
+            echo "- Run: \`$GITHUB_RUN_ID\`"
+            echo "- SHA-256: \`$(shasum -a 256 "$FILE" | cut -d' ' -f1)\`"
+            echo
+            echo "**Not published.** Next: the update test (ai/mac-installer.md). Only when this file has passed it, start this workflow again with the two values above and the box ticked."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ghostex-${{ inputs.version }}-mac-installer
+          path: |
+            build/release-gpui/${{ inputs.version }}/macos-installer/ghostex-${{ inputs.version }}-arm64-installer.dmg
+            build/release-gpui/${{ inputs.version }}/macos-installer/made-from.txt
+          if-no-files-found: error
+          retention-days: 30
+
+  # On Macs that never saw the installer, one for each macOS Ghostex runs on.
+  look:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        # xcode-27 is GitHub's name for its macOS 27.
+        runner: [macos-15, macos-26, xcode-27]
+        # install puts it on a Mac without Ghostex; permission puts it over the release before.
+        check: [install, permission]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      OLDER: ${{ needs.build.outputs.older }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: ghostex-${{ inputs.version }}-mac-installer
+          path: ${{ runner.temp }}/installer
+      - name: Install it here and look at the result
+        env:
+          CHECK: ${{ matrix.check }}
+        run: |
+          INSTALLER="$RUNNER_TEMP/installer/ghostex-$VERSION-arm64-installer.dmg"
+          if [[ "$CHECK" == permission ]]; then PUBLISHED="$OLDER"; SCRIPT=macos-installer-permission-check.sh; else PUBLISHED="$VERSION"; SCRIPT=macos-installer-check.sh; fi
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/published.dmg" "https://github.com/maddada/Ghostex/releases/download/v$PUBLISHED/ghostex-$PUBLISHED-arm64.dmg"
+          "tooling/release-gpui/$SCRIPT" "$RUNNER_TEMP/published.dmg" "$INSTALLER" "$RUNNER_TEMP/installer-report"
+      - name: Keep the report and pictures
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ghostex-${{ inputs.version }}-mac-installer-${{ matrix.check }}-${{ matrix.runner }}
+          path: ${{ runner.temp }}/installer-report
+          if-no-files-found: ignore
+          retention-days: 30
+
+  publish:
+    if: ${{ github.ref == 'refs/heads/main' && inputs.tested_run_id != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # A release or a same-version replacement of this version holds the same group, so the two never overlap.
+    concurrency:
+      group: ghostex-gpui-release-${{ inputs.version }}
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TESTED_RUN_ID: ${{ inputs.tested_run_id }}
+      TESTED_SHA256: ${{ inputs.tested_sha256 }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Stop unless it passed the test
+        if: ${{ !inputs.passed_the_test }}
+        run: |
+          echo "::error::Nothing was published. The installer goes on the release page only after this very file passed the update test (ai/mac-installer.md). Did it? Start again with the box ticked."
+          exit 1
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.24.0
+      - uses: actions/download-artifact@v8
+        with:
+          name: ghostex-${{ inputs.version }}-mac-installer
+          path: ${{ runner.temp }}/installer
+          run-id: ${{ inputs.tested_run_id }}
+          github-token: ${{ github.token }}
+      - name: Check that this workflow built it, and every check passed there
+        run: |
+          [[ "$(gh run view "$TESTED_RUN_ID" --repo maddada/Ghostex --json conclusion --jq .conclusion)" == success ]] ||
+            { echo "::error::Run $TESTED_RUN_ID did not pass"; exit 1; }
+          gh attestation verify "$RUNNER_TEMP/installer/ghostex-$VERSION-arm64-installer.dmg" --repo maddada/Ghostex \
+            --signer-workflow maddada/Ghostex/.github/workflows/release-mac-installer.yml --source-ref refs/heads/main
+      - name: Put it on the release page
+        run: node tooling/release-gpui/add-mac-installer.mjs "$VERSION" "$RUNNER_TEMP/installer" "$TESTED_SHA256"

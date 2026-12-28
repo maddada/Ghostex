@@ -50,6 +50,7 @@ jobs:
       actions: read
     outputs:
       full: ${{ steps.filter.outputs.full }}
+      untested: ${{ steps.filter.outputs.untested }}
       server: ${{ steps.filter.outputs.server }}
       crates: ${{ steps.filter.outputs.crates }}
       desktop: ${{ steps.filter.outputs.desktop }}
@@ -67,10 +68,9 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BRANCH: ${{ github.ref_name }}
-          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+          GH_TOKEN: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && github.token || '' }}
           FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
-          DRAFT: ${{ github.event.pull_request.draft || false }}
-          BASE: ${{ github.base_ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: tooling/pick-test-jobs.sh
 
   # A job of its own: every pull request runs it, and a fault here doesn't stop the tests.
@@ -169,7 +169,7 @@ jobs:
       - name: CLI unit tests and server command tests
         if: matrix.part != 'unit'
         working-directory: server
-        run: cargo test --locked --no-fail-fast -p gxserver --lib --bins --test '*'
+        run: cargo test --locked --no-fail-fast -p gxserver -p ghostex-agent-tools --lib --bins --test '*'
       - name: Server documentation tests
         if: ${{ !cancelled() && matrix.part != 'unit' }}
         working-directory: server
@@ -319,6 +319,19 @@ jobs:
       - name: Run the tests
         working-directory: ${{ matrix.crate }}
         run: cargo test --locked --no-fail-fast ${{ matrix.tests }}
+
+  # Red on purpose, so a draft whose change has to wait for these tests never looks green without them.
+  untested:
+    name: Not tested yet, still a draft
+    needs: changes
+    if: needs.changes.outputs.untested == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Say why
+        run: |
+          echo "::error::This change touches data, sync, sign-in, releases or the like, and a draft isn't tested. Mark it ready for review to start the tests."
+          exit 1
 
   # One check that stands for all of them: a job this change didn't need counts as passed. It is
   # skipped, not green, for an ordinary pull request, because nothing was tested here.

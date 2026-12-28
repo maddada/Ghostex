@@ -256,6 +256,7 @@ validate_local_gxserver_runtime_resources() {
 		"bin/zmx" \
 		"gxserver/bin/gxserver" \
 		"gxserver/bin/ghostex" \
+		"gxserver/bin/ghostex-mcp" \
 		"gxserver/bin/zmx" \
 		"gxserver/build-identity.json"; do
 		if [[ ! -e "$WEB_SOURCE_DIR/$required_path" ]]; then
