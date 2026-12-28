@@ -948,6 +948,7 @@ impl GhostexGpuiApp {
             });
             if several {
                 row["detail"] = json!(label);
+                row["twoLineRow"] = json!(true);
             }
             row
         }));
@@ -969,16 +970,12 @@ impl GhostexGpuiApp {
     /// `machine`, then the other connected computers, each with its name: whose past chats Earlier
     /// Chats lists.
     fn chief_computers(&self, machine: &str) -> Vec<(String, String)> {
-        let Some(snapshot) = self.native_sidebar.snapshot.as_ref() else {
-            return vec![(machine.to_string(), String::new())];
-        };
-        let label = |id: &str| {
-            let tab = snapshot.machines.iter().find(|tab| tab.id == id);
-            tab.map(|tab| tab.label.clone()).unwrap_or_default()
-        };
-        let mut computers = vec![(machine.to_string(), label(machine))];
-        let named = crate::app::gx_chat::session_directory::ghostex_ai_computers();
-        computers.extend(named.into_iter().filter(|(id, _)| id != machine));
+        let mut computers = crate::app::gx_chat::session_directory::ghostex_ai_computers();
+        // `machine` leads, and is alone while no other computer has a Ghostex AI.
+        match computers.iter().position(|(id, _)| id == machine) {
+            Some(at) => computers[..=at].rotate_right(1),
+            None => computers.insert(0, (machine.to_string(), String::new())),
+        }
         computers
     }
 

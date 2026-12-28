@@ -191,9 +191,10 @@ fn here(pill: &Value) -> bool {
     ) && crate::app::gx_chat::session_directory::mark_this_computer()
 }
 
-/// The computers a Ghostex AI chat's pill switches between; none on any other chat.
+/// The computers a Ghostex AI chat's pill switches between; none on any other chat, nor on one that
+/// can still move, whose header picks its computer.
 fn ghostex_ai_computers(pill: &Value) -> Vec<(String, String)> {
-    if pill["mainHub"] == Value::Bool(true) {
+    if pill["mainHub"] == true && pill["movable"] != true {
         crate::app::gx_chat::session_directory::ghostex_ai_computers()
     } else {
         Vec::new()
@@ -902,10 +903,7 @@ impl NativeChatView {
                     cx.stop_propagation();
                     this.close_pill_menu(cx);
                     // On this computer it leads from an earlier chat back to the one of now.
-                    cx.emit(super::state::NativeChatEvent::Host(json!({
-                        "action": "openGhostexAi",
-                        "machineId": machine,
-                    })));
+                    this.host("openGhostexAi", json!({ "machineId": machine }), cx);
                 }))
         });
         Some(

@@ -101,7 +101,7 @@ pub(crate) fn home_headers(
                 .map(|remote| MachineId::Remote(remote.machine_id.clone()))
                 .unwrap_or(MachineId::Local);
             // With computers combined the one row is the main computer's.
-            let machine = ghostex_ai_machine(store, inputs, &machine);
+            let machine = ghostex_ai_machine(store, inputs, focus, &machine);
             let machine_id = machine.remote_id().unwrap_or(LOCAL_MACHINE_ID).to_string();
             let machine_label = machine_label(inputs, &machine_id);
             HomeHeaderView {
@@ -514,14 +514,28 @@ pub(crate) fn name_home_chief_rows(plans: &mut [super::groups::GroupPlan], input
 
 /// The computer whose Ghostex AI the row of `home`'s group is: with the computers combined the main
 /// computer (Settings > Sync, `PresentationProject::main_computer_id`) while it is connected and has
-/// a Ghostex AI, else `home` itself.
+/// a Ghostex AI, else `home` itself; and the one whose Ghostex AI is open while it is.
 fn ghostex_ai_machine(
     store: &PresentationStore,
     inputs: &SidebarInputs,
+    focus: &FocusKey,
     home: &MachineId,
 ) -> MachineId {
     if !inputs.host.merge_machines || inputs.settings.separate_by_machine {
         return home.clone();
+    }
+    // Another computer's Ghostex AI, opened from the pill above the chat box, is the row while it
+    // is the open chat, so the open chat always has a row.
+    let opened = store.machines().find(|(_, entry)| {
+        entry.loaded().is_some_and(|loaded| {
+            loaded.server_sessions().any(|session| {
+                session.is_chief
+                    && focus.focused_session_id.as_deref() == Some(session.session_id.as_str())
+            })
+        })
+    });
+    if let Some((machine, _)) = opened {
+        return machine.clone();
     }
     let homes = |machine: &MachineId| {
         store
@@ -591,22 +605,13 @@ pub(crate) fn one_ghostex_ai_row(
             continue;
         }
         let own = machine_of(&plans[home]);
-        let shown = ghostex_ai_machine(store, inputs, &own);
+        let shown = ghostex_ai_machine(store, inputs, focus, &own);
         let combined = inputs.host.merge_machines && !inputs.settings.separate_by_machine;
         let chats = plans
             .iter()
             .position(|plan| is_chats(plan) && machine_of(plan) == own)
             .or_else(|| combined.then(|| plans.iter().position(is_chats)).flatten());
-        // Another computer's Ghostex AI, opened from the pill above the chat box, is the row while
-        // it is the open chat, so the open chat always has a row.
-        let opened = plans[home].rows.iter().find(|row| {
-            let session = row.row.key.as_ref().map(|key| key.session_id.as_str());
-            row.row.is_chief && session.is_some() && session == focus.focused_session_id.as_deref()
-        });
-        let opened = opened.map(|row| row_machine_id(&row.row).to_string());
-        let shown_id = opened
-            .as_deref()
-            .unwrap_or_else(|| shown.remote_id().unwrap_or(LOCAL_MACHINE_ID));
+        let shown_id = shown.remote_id().unwrap_or(LOCAL_MACHINE_ID);
         let mut kept = Vec::new();
         let mut moved = Vec::new();
         let mut rows = std::mem::take(&mut plans[home].rows);

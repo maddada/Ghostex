@@ -83,6 +83,22 @@ pub(super) fn stays_in_home(
     false
 }
 
+/// Whether a create in the home project `target_project_id` reopens a closed Ghostex AI chat
+/// (previous_session_restore.rs), which stays one of Ghostex AI's.
+pub(super) fn is_restored_ghostex_ai_chat(
+    db: &Connection,
+    params: &Map<String, Value>,
+    target_project_id: &str,
+) -> bool {
+    params
+        .get("restoredFromSessionId")
+        .and_then(Value::as_str)
+        .is_some_and(|session_id| {
+            let old = (target_project_id.to_string(), session_id.to_string());
+            crate::chief::read_record(db).is_some_and(|record| record.owns(&old))
+        })
+}
+
 /// Whether a create in the home project `target_project_id` is a coordinator's thread that its
 /// coordinator, a session of that same project, is starting (`start-thread` marks the create
 /// `coordinatorThread` and calls with the coordinator's own session token).

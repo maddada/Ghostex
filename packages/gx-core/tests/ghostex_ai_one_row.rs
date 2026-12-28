@@ -304,4 +304,6 @@ fn another_computers_ghostex_ai_is_the_row_while_it_is_open() {
     );
     let view = build(&core, &inputs(Some(MACHINE_STATE_CONNECTED)));
     assert_eq!(listed(&view, "Ghostex AI"), ["AI2"]);
+    // The header has it too, so a main computer without one doesn't add its "Ask anything" row.
+    assert_eq!(view.home_headers[0].machine_id, "m2");
 }
