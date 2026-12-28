@@ -179,6 +179,20 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
+    /// The words of a reply to `on` that nobody got, for its box.
+    pub(crate) fn take_unsent_inbox_words(&mut self, on: &InboxStepId) -> Option<String> {
+        let at = self.unsent_inbox_words(on)?;
+        Some(self.gx_store.inbox.unsent.remove(at).1)
+    }
+
+    fn unsent_inbox_words(&self, on: &InboxStepId) -> Option<usize> {
+        let run = self.inbox_run()?;
+        let entry = run.entry(&on.0)?;
+        let session = run.session(entry)?;
+        (self.gx_store.inbox.unsent.iter())
+            .position(|(item, _)| item.session == session && entry.row["id"] == item.item.as_str())
+    }
+
     pub(crate) fn take_inbox_write(&mut self) -> Option<(String, InboxWrite)> {
         self.gx_store.inbox.run.as_mut()?.write.take()
     }
@@ -439,7 +453,15 @@ impl GhostexGpuiApp {
         }
         match InboxRun::puts_back(&sent) {
             Some(page_id) => self.inbox_run_put_back(page_id, cx),
-            None => self.gx_store_undo_inbox_answers(&sent, cx),
+            None => {
+                self.gx_store_undo_inbox_answers(&sent, cx);
+                // A reply is in its box again, as it was written.
+                let on = self.inbox_run().and_then(|run| run.current().cloned());
+                let on = on.filter(|on| self.unsent_inbox_words(on).is_some());
+                if let (Some(on), Some(open)) = (on, &mut self.gx_store.inbox.run) {
+                    open.write = Some((on.0, InboxWrite::Reply));
+                }
+            }
         }
     }
 
