@@ -55,6 +55,12 @@ const ROWS: &[RowAvailability] = &[
         only_on: &[Platform::MacOs],
         hidden_while: None,
     },
+    // The macOS lights are at the other end of the window from a pane's X, so nothing asks there.
+    RowAvailability {
+        key: crate::pages::FLOW_ASK_BEFORE_WINDOW_CLOSE,
+        only_on: &[Platform::Windows, Platform::Linux],
+        hidden_while: None,
+    },
     // CDXC:ManagedTools 2026-10-14 DECISION: User: "SpaceO is macOS-only for now"; its Integrations rows leave Settings, its search and the Help files on Windows and Linux.
     RowAvailability {
         key: "spaceo",

@@ -795,6 +795,16 @@ impl NativeChatView {
             .text_color(p.background)
             .text_size(px(13.0 * s))
             .font_weight(FontWeight::MEDIUM)
+            .when(p.on_card, |button| {
+                use super::floating_card::{
+                    CARD_BUTTON_HEIGHT, CARD_BUTTON_PAD_X, CARD_CONTROL_RADIUS,
+                };
+                button
+                    .h(px(CARD_BUTTON_HEIGHT * s))
+                    .px(px(CARD_BUTTON_PAD_X * s))
+                    .rounded(px(CARD_CONTROL_RADIUS * s))
+                    .text_size(px(14.0 * s))
+            })
             .when(disabled, |button| button.opacity(0.5))
             .child(label)
             .when_some(keys, |button, keys| {
@@ -846,11 +856,18 @@ impl NativeChatView {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
-            .bg(p.foreground.opacity(rest))
             .text_color(p.foreground)
-            .text_size(px(13.0 * s))
-            .font_weight(FontWeight::MEDIUM)
+            .map(|button| {
+                if p.on_card {
+                    return super::floating_card::card_button_look(button, true, p);
+                }
+                button
+                    .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
+                    .bg(p.foreground.opacity(rest))
+                    .text_size(px(13.0 * s))
+                    .font_weight(FontWeight::MEDIUM)
+                    .hover(move |style| style.bg(hover_fill))
+            })
             .child(label)
             .when_some(tooltip, |button, tip| {
                 button.managed_tooltip_with(
@@ -860,7 +877,6 @@ impl NativeChatView {
                 )
             })
             .chat_cursor_pointer()
-            .hover(move |style| style.bg(hover_fill))
             .on_click(cx.listener(move |this, _, _, cx| this.invoke(action.clone(), cx)))
             .into_any_element()
     }
@@ -891,11 +907,18 @@ impl NativeChatView {
             .items_center()
             .justify_center()
             .gap(px(5.0 * s))
-            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
-            .bg(p.foreground.opacity(rest))
             .text_color(p.foreground)
-            .text_size(px(13.0 * s))
-            .font_weight(FontWeight::MEDIUM)
+            .map(|button| {
+                if p.on_card {
+                    return super::floating_card::card_button_look(button, true, p);
+                }
+                button
+                    .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
+                    .bg(p.foreground.opacity(rest))
+                    .text_size(px(13.0 * s))
+                    .font_weight(FontWeight::MEDIUM)
+                    .hover(move |style| style.bg(hover_fill))
+            })
             .child(label)
             .child(
                 gpui::svg()
@@ -904,7 +927,6 @@ impl NativeChatView {
                     .text_color(p.muted),
             )
             .chat_cursor_pointer()
-            .hover(move |style| style.bg(hover_fill))
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                     cx.stop_propagation();

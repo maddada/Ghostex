@@ -10183,5 +10183,16 @@
  "{count} settings on {computers} change.": "{computers}で{count}件の設定が変わります。",
  "See what changed": "変更された内容を見る",
  "{categories}: what your computers have is put together. Where two differ, {computer}'s is used.": "{categories}: 各コンピューターの内容をまとめます。違いがある場合は{computer}のものを使います。",
- "put together": "まとめる"
+ "put together": "まとめる",
+ "1 pane is open.": "1 個のペインが開いています。",
+ "{count} panes are open.": "{count} 個のペインが開いています。",
+ "Ask before closing the window": "ウィンドウを閉じる前に確認する",
+ "Close pane": "ペインを閉じる",
+ "Close the whole window?": "ウィンドウ全体を閉じますか？",
+ "Close window": "ウィンドウを閉じる",
+ "Maximize window": "ウィンドウを最大化",
+ "Minimize window": "ウィンドウを最小化",
+ "Restore window": "ウィンドウを元に戻す",
+ "With a pane in view, the X in the window's corner asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.": "ペインが表示されているときは、ウィンドウの角の X を押すと、ウィンドウとペインのどちらを閉じるのか確認します。Alt+F4 とタスクバーはウィンドウをすぐに閉じます。",
+ "Your chats keep running, and the panes are back when you open Ghostex again.": "チャットは動き続け、次に Ghostex を開くとペインも元に戻ります。"
 }
