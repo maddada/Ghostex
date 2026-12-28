@@ -28,6 +28,7 @@ look() { local i t=no g; ready; came_up "$1" 90 "$2"; for i in $(seq 30); do g=$
 	[ "$(ver)" = "$3" ] && say "PASS  $1: this is $(ver), server $(cli --version 2>/dev/null | head -1)" || say "FAIL  $1: the app is $(ver), not $3"
 	same "$1" "the app" "$(apid)" "$APP"; same "$1" "gxserver" "$(spid)" "$B/gxserver"
 	ps -axo pid=,comm= | grep -F "$APP/" | while read -r p f; do [ "$(cdh "$p")" = "$(cdh "$f")" ] || say "NOTE  $1: $p $(basename "$f"), running for $(ps -o etime= -p "$p" | tr -d ' '), differs from the file on the disk"; done
+	sleep 15; n=0; for p in $(pgrep -f "$APP/.*ghostex-tray"); do n=$((n + 1)); [ "$(cdh "$p")" = "$(cdh "$(ps -o comm= -p "$p")")" ] || say "FAIL  $1: 15 s later the menu bar helper $p is still the other version's"; done; say "NOTE  $1: menu bar helpers running after that: $n"
 	for i in 1 2 3 4 5; do cli read-text "$T" 2>/dev/null | grep -c kept-42 >"$W/n"; [ "$(cat "$W/n")" -gt 0 ] && { t=yes; break; }; sleep 2; done; [ $t = yes ] && [ "$(pgrep -f 'sleep 9999' | head -1)" = "$SLEEP" ] && say "PASS  $1: the terminal's program still runs and its text is there" || say "FAIL  $1: terminal text $t, program $(pgrep -f 'sleep 9999' | tr '\n' ' ') was $SLEEP"
 	say "NOTE  $1: saved password $(security find-generic-password -s com.madda.ghostex.remote-ssh-password "$KC" 2>/dev/null | grep -E '"(cdat|mdat)"' | grep -oE '"20[0-9]+Z' | tr -d '"' | tr '\n' ' ')(made, changed)"
 	asks "$1" "$2" && say "PASS  $1: no question from macOS"; front; pic "$2"; }
