@@ -408,11 +408,18 @@ impl Element for EditorElement {
             }
         }
         // Local change (Ghostex Docs): each width measured this frame kept its shaping, and the
-        // width drawn is not always the one measured last.
+        // width drawn is not always the one measured last. It is also rounded to the screen's
+        // pixels, which the measured one is not: the nearest within a point is the same width.
+        // Compared for equality, a document was shaped twice for every picture in most panels.
+        let away = |m: &ShapeMemo| match (m.wrap_width, wrap_width) {
+            (Some(measured), Some(drawn)) => f32::from((measured - drawn).abs()),
+            _ => f32::MAX,
+        };
         let memo = std::mem::take(&mut *editor.shape_memo.borrow_mut())
             .into_iter()
-            .find(|m| {
-                m.wrap_width == wrap_width
+            .min_by(|a, b| away(a).total_cmp(&away(b)))
+            .filter(|m| {
+                away(m) < 1.
                     && m.caret_row == caret_row
                     && m.selection == selection
                     && m.font_size == font_size

@@ -30,7 +30,70 @@ impl gpui::Render for BoardCardDrag {
 /// (native_sidebar/links_list.rs) does.
 pub(super) const REMOVE_ARMED_FOR: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// The rows or groups `value` holds under `list`.
+pub(super) fn board_rows<'a>(value: &'a Value, list: &str) -> &'a [Value] {
+    value[list].as_array().map_or(&[], Vec::as_slice)
+}
+
+/// One row of the board, by its place in the snapshot the view drew from.
+///
+/// CDXC:Coordinators 2026-12-28 WHY: the board, its groups and every row were copied for each picture of a scroll, which with 190 cards took far longer than drawing them.
+pub(super) struct BoardRow {
+    snapshot: std::sync::Arc<Value>,
+    group: String,
+    list: &'static str,
+    at: usize,
+}
+
+impl BoardRow {
+    pub(super) fn new(
+        snapshot: &std::sync::Arc<Value>,
+        group: &str,
+        list: &'static str,
+        at: usize,
+    ) -> Self {
+        Self {
+            snapshot: snapshot.clone(),
+            group: group.to_string(),
+            list,
+            at,
+        }
+    }
+
+    fn row(&self) -> &Value {
+        board_rows(&self.snapshot["coordinatorBoard"], "groups")
+            .iter()
+            .find(|group| group["id"] == self.group.as_str())
+            .map_or(&Value::Null, |group| &group[self.list][self.at])
+    }
+}
+
 impl NativeChatView {
+    /// `board_card`, made only while it is in view when its height is known: a closed card.
+    pub(super) fn board_card_in_view(
+        &self,
+        at: BoardRow,
+        inner_width: f32,
+        scroll: &ScrollHandle,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let row = at.row();
+        // The card a pill asked for finds its own place, so it is made wherever it is.
+        let asked_for = (self.board.focus.as_ref())
+            .is_some_and(|focus| focus.group.is_none() && focus.key == text(row, "key"));
+        if row["dock"].is_object() || row["expanded"] == true || asked_for {
+            return self.board_card(row, inner_width, scroll, &at.group, p, cx);
+        }
+        let (view, scroll, p) = (cx.entity(), scroll.clone(), p.clone());
+        crate::app::element::on_screen(px(CARD_HEIGHT * p.scale), move |_, cx| {
+            view.update(cx, |view, cx| {
+                view.board_card(at.row(), inner_width, &scroll, &at.group, &p, cx)
+            })
+        })
+        .into_any_element()
+    }
+
     /// One line of work as a card, the same in the list and the columns. Closed, it is two lines:
     /// its title (with the agent button that opens its thread, and Restore under Removed), then the
     /// work's chips (the user's tag first, then PR, issue, Linear ticket, branch, release) and how
