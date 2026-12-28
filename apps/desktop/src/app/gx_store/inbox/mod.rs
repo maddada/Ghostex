@@ -466,7 +466,13 @@ impl GhostexGpuiApp {
         let wait_ms = if undo.is_some() { wait.as_millis() } else { 0 };
         let way_back = answers.iter().all(is_seen).then_some("restores");
         let reply = match answers.as_slice() {
-            [answer] => answer.command["text"].as_str().map(str::to_string),
+            // An answer that was picked carries words of its own, for the agent.
+            [answer]
+                if answer.command["type"]
+                    == ghostex_gx_chat_core::extras::inbox_catch_up::items::REPLY =>
+            {
+                answer.command["text"].as_str().map(str::to_string)
+            }
             _ => None,
         };
         let mut held = Vec::new();

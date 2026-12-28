@@ -118,10 +118,9 @@ fn recent_rows_of(row: &Value, answer: Vec<Value>, page: Vec<Value>) -> Vec<Valu
     let has = |action: &str| row[action].is_object();
     let mut tell = Vec::new();
     if has("replyTo") {
-        let mut reply = entry("replyTo", "Reply\u{2026}");
-        if !text(row, "goesTo").is_empty() {
-            reply["hint"] = row["goesTo"].clone();
-        }
+        let mut reply = entry("replyTo", text(row, "replyLabel"));
+        // Its label holds a name, which the shared list of letters can't know.
+        reply["letter"] = json!("r");
         tell.push(reply);
     }
     if row["changeAnswer"].is_array() {

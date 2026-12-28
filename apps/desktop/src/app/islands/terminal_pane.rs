@@ -22,6 +22,7 @@ use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 use crate::app::model::command_pane_geometry::*;
 use crate::app::model::runtime_state::*;
 use crate::app::model::terminal_session_state::*;
+use crate::app::native_chat::start_failure_card::StartFailureCard;
 use crate::app::render::sleeping_card::{sleeping_card, sleeping_card_layer};
 use crate::app::render::terminal_content_layout::terminal_content_frame;
 use crate::app::render::terminal_placeholders_and_editor_shell::{
@@ -48,6 +49,8 @@ pub(super) enum Shows {
     Asleep(String),
     /// Its process ended, or it could not be reached.
     Gone,
+    /// It could not be attached.
+    Refused(Entity<StartFailureCard>),
 }
 
 /// The open search bar: what is searched for and the field it is typed in.
@@ -109,6 +112,7 @@ impl TerminalPane {
     pub(super) fn keyboard(&self, cx: &App) -> Option<FocusHandle> {
         match &self.shows {
             Shows::Live(view) => Some(view.focus_handle(cx)),
+            Shows::Refused(card) => Some(card.read(cx).focus_handle()),
             _ => None,
         }
     }
@@ -322,6 +326,9 @@ impl Render for TerminalPane {
             Shows::Gone => body
                 .child(frame(inside))
                 .child(div().absolute().inset_0().flex().child(self.gone())),
+            Shows::Refused(card) => body
+                .child(frame(inside))
+                .child(div().absolute().inset_0().child(card)),
         };
         div()
             .size_full()

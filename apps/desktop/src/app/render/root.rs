@@ -688,6 +688,12 @@ impl Render for GhostexGpuiApp {
                         this.child(self.render_sidebar_with_column(sidebar_frame, window, cx))
                     })
                     .when(sidebar_frame.animating && !sidebar_in_column, |this| {
+                        // Its rows move while it is pinned (floating_reveal/pin.rs).
+                        if self.floating_sidebar_drawn_docked()
+                            && let Some(host) = &self.native_sidebar.host
+                        {
+                            window.render_view_this_frame(host.entity_id());
+                        }
                         this.child(crate::app::panel_motion::clip_panel_horizontally(
                             sidebar_frame,
                             false,

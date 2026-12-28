@@ -29,7 +29,7 @@ use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, div, img, px, svg,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, div, img, px, relative, svg,
 };
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use serde_json::{Value, json};
@@ -609,6 +609,9 @@ impl NativeChatView {
             .min(PAGE_PANEL_MAX_HEIGHT * s)
             .max(0.0);
         let show_list = panel_width >= LIST_SHOWN_FROM * s;
+        // A page's own window lies over everything this one draws and would show a still picture
+        // under a notice, so without a list the header has a page's.
+        let notice_in_header = low || (!show_list && !page_url.is_empty());
         let radius = 14.0 * s;
         let close = value["close"].clone();
         let header = div()
@@ -638,7 +641,8 @@ impl NativeChatView {
                     .child(text(&value, "counts")),
             )
             .children(
-                low.then(|| self.catch_up_low_notice(&value["done"], p, cx))
+                notice_in_header
+                    .then(|| self.catch_up_low_notice(&value["done"], p, cx))
                     .into_iter()
                     .flatten(),
             )
@@ -744,15 +748,18 @@ impl NativeChatView {
         };
         let frosted = crate::app::helpers::window_art_active()
             && crate::app::helpers::window_glass_active_for(self.main_window);
-        // A low window has it in the header instead.
-        let done = (!low).then(|| {
-            crate::app::window::toast::standing_toast_room(
-                24.0 * s,
-                done_toast(&value["done"], p, frosted, cx),
-            )
-        });
-        // A page that has the whole window slides the list away; every other card shows it.
         let list_share = self.look().list_share();
+        let notice_at = match show_list {
+            _ if notice_in_header => None,
+            true if list_share > 0.0 => Some(NoticePlace::List),
+            true => Some(NoticePlace::BesideBar),
+            false => Some(NoticePlace::Card),
+        };
+        let notice = notice_at.and_then(|at| done_toast(&value["done"], at, p, frosted, cx));
+        let (in_list, under_card) = match notice_at {
+            Some(NoticePlace::List) => (notice, None),
+            _ => (None, notice),
+        };
         let list_width = if show_list { list::LIST_WIDTH * s } else { 0.0 };
         let room = panel_width - list_width;
         let height = panel_height - (HEADER_HEIGHT + bar::BAR_HEIGHT) * s;
@@ -772,22 +779,24 @@ impl NativeChatView {
             // the other cards.
             .child(
                 div()
+                    .relative()
                     .w_full()
                     .flex_shrink_0()
                     .flex()
                     .flex_col()
                     .pl(px(list_width * (1.0 - list_share)))
                     .children(answers)
-                    .children(done)
-                    .child(bar),
+                    .child(bar)
+                    .children(under_card),
             );
+        // A page that has the whole window slides the list away; every other card shows it.
         let list = (show_list && list_share > 0.0).then(|| {
             let slid = px(-list::LIST_WIDTH * s * (1.0 - list_share));
             div()
                 .flex_shrink_0()
                 .h_full()
                 .ml(slid)
-                .child(self.catch_up_list(&value, p, cx))
+                .child(self.catch_up_list(&value, in_list, !low, p, cx))
         });
         let panel = self
             .catch_up_backed(
@@ -1202,15 +1211,30 @@ impl NativeChatView {
     }
 }
 
-/// What the last step did, as the app's toasts look, with Undo (Z) while it can be taken back.
+/// Where the last step and its Undo stand, when the header does not have them
+/// (`catch_up_low_notice`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NoticePlace {
+    /// At the bottom of the list, over its rows.
+    List,
+    /// Where the list would be, on the bar's line: a page has the list's room.
+    BesideBar,
+    /// Over the bottom left of the card, without a list and only while it can be taken back.
+    Card,
+}
+
+/// What the last step did, as the app's toasts look, with Undo (Z) while it can be taken back: the
+/// last child of the list, or of what is under the card.
 fn done_toast(
     done: &Value,
+    place: NoticePlace,
     p: &ChatAppearance,
     frosted: bool,
     cx: &mut Context<NativeChatView>,
 ) -> Option<AnyElement> {
-    use crate::app::window::toast::{StandingUndo, standing_toast};
-    if !done.is_object() {
+    use crate::app::window::toast::{StandingUndo, standing_toast, standing_toast_corner};
+    let s = p.scale;
+    if !done.is_object() || (place == NoticePlace::Card && !done["undo"].is_object()) {
         return None;
     }
     let undo = done["undo"].is_object().then(|| {
@@ -1222,14 +1246,36 @@ fn done_toast(
             press: Box::new(move |window, cx| press(&(), window, cx)),
         }
     });
-    let (what, title) = (text(done, "what"), text(done, "title"));
-    Some(standing_toast(
-        "inbox-catch-up-undo",
-        &what,
-        &title,
-        undo,
-        frosted,
-    ))
+    let title = match place {
+        // As low as the bar's line.
+        NoticePlace::BesideBar => String::new(),
+        _ => text(done, "title"),
+    };
+    let what = text(done, "what");
+    let toast = standing_toast("inbox-catch-up-undo", &what, &title, undo, frosted);
+    let (left, right) = (list::ROWS_LEFT * s, list::ROWS_RIGHT * s);
+    Some(match place {
+        NoticePlace::BesideBar => div()
+            .absolute()
+            .left_0()
+            .bottom(px(bar::BAR_FOOT * s))
+            .w(px(list::LIST_WIDTH * s))
+            .h(px(BUTTON_HEIGHT * s))
+            .flex()
+            .items_center()
+            .pl(px(left))
+            .pr(px(right))
+            .child(toast)
+            .into_any_element(),
+        NoticePlace::Card => div()
+            .absolute()
+            .left_0()
+            .bottom(relative(1.0))
+            .w_full()
+            .child(middle_column(s).pb(px(8.0 * s)).child(toast))
+            .into_any_element(),
+        NoticePlace::List => standing_toast_corner(left, right, list::NOTICE_FOOT * s, toast),
+    })
 }
 
 /// A status card's line: who finished it, its place among that thread's, when sent.

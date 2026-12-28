@@ -84,6 +84,12 @@ impl NativeChatView {
                 || (self.draft_coordinator_mode && mode == "send");
             if has_content {
                 self.held_send = Some(requested.to_owned());
+                // Of a chat that did not start, Send tries again: the message goes once it has.
+                if let Some(card) = &self.start_failure
+                    && let Some(try_again) = card.read(cx).try_again()
+                {
+                    window.defer(cx, move |window, cx| try_again(window, cx));
+                }
                 cx.notify();
             }
             return;

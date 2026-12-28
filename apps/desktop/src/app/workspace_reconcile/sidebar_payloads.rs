@@ -256,17 +256,17 @@ impl GhostexGpuiApp {
         */
         let scoped_project_id =
             gpui_remote_scoped_project_id(key.remote_machine_id.as_str(), key.project_id.as_str());
-        let active_project_tab_sessions = (self
-            .sidebar_gxserver_presentation_focus_state
-            .active_project_id
-            .as_deref()
-            == Some(scoped_project_id.as_str()))
-        .then(|| {
-            self.sidebar_gxserver_presentation_focus_state
-                .active_project_tab_sessions
-                .clone()
-        })
-        .flatten();
+        // The store's own list, as for a selection on this computer. The one published last lacks a
+        // chat that has failed to start since, whose tab was closed under the pointer for it.
+        let active_project_tab_sessions = self
+            .gx_store_tabs_of_project(&scoped_project_id)
+            .or_else(|| {
+                let published = &self.sidebar_gxserver_presentation_focus_state;
+                let active = published.active_project_id.as_deref();
+                (active == Some(scoped_project_id.as_str()))
+                    .then(|| published.active_project_tab_sessions.clone())
+                    .flatten()
+            });
         self.set_sidebar_gxserver_presentation_focus_state(
             GpuiGxserverPresentationFocusState {
                 active_project_id: Some(scoped_project_id.clone()),
