@@ -140,7 +140,7 @@ fn codex_still_idle(state: &AppState, project: &str, id: &str) -> bool {
     };
     if host["family"] != "codex"
         || host["working"] != false
-        || !host["childPid"].as_u64().is_some_and(|pid| pid > 0)
+        || crate::acp::shared_codex_processes::agent_process(&host).is_none()
         || host["childExited"] != false
         || !host["pendingPermission"].is_null()
         || host["pendingPermissionCount"] != 0

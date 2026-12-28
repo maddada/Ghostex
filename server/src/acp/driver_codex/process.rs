@@ -3,8 +3,7 @@
 use super::*;
 
 pub(super) struct CodexProcess {
-    pub(super) child: Child,
-    pub(super) lifetime: super::child_lifetime::ChildLifetime,
+    pub(super) agent: CodexAgent,
     pub(super) transport: Arc<CodexTransport>,
 }
 
@@ -24,6 +23,8 @@ pub(super) struct CodexSpawnConfig {
     pub(super) record_target: Option<super::child_lifetime::ChildRecordTarget>,
     /// Set for a chat that runs on Ghostex's deny profiles: what decides its list.
     pub(super) deny: Option<CodexDenyChat>,
+    /// Set for a chat that may run in a Codex shared with others (codex_share/).
+    pub(super) share: Option<CodexShare>,
 }
 
 /// How many times in a row the app-server may start again before one turn.
@@ -65,7 +66,21 @@ pub(super) fn restart_codex_until_settled(
     Err("Codex's sandbox setting for this folder kept changing while the chat restarted, so the message was not sent. Send it again, or pick a level under Mode in the model list.".to_string())
 }
 
-/// Spawn a fresh `codex app-server --stdio` process, run `initialize`/`initialized`, populate
+/// What every host asks of Codex, so one answer serves all chats of a shared one.
+pub(in crate::acp) fn initialize_params(client: Value) -> Value {
+    json!({
+        "clientInfo": client,
+        "capabilities": {
+            "experimentalApi": true,
+            // Nothing reads the whole-turn diff Codex re-sends after every file change; it
+            // only grew the spool. Output deltas stay on: they keep `lastEventAtMs` fresh
+            // through long commands.
+            "optOutNotificationMethods": ["turn/diff/updated"],
+        },
+    })
+}
+
+/// Join or start a Codex (`start_codex`), run `initialize`/`initialized`, populate
 /// models if needed, and open/resume/fork the thread under the requested profile. Never falls back
 /// to a deny-dropping `sandboxPolicy`: a failed resume stops the child and returns `Err`.
 #[allow(clippy::too_many_arguments)]
@@ -85,56 +100,19 @@ pub(super) fn spawn_and_init_codex(
     process_gen: &Arc<AtomicU64>,
     my_gen: u64,
 ) -> Result<CodexProcess, String> {
-    let mut command = Command::new(&cfg.prog);
-    command
-        .env_remove(super::channel::ACP_CHANNEL_SECRET_ENV)
-        .envs(cfg.acp_envs.iter().cloned());
-    // CDXC:AgentSandbox 2026-11-30 WHY:
-    // Security review of PR #896, finding 1: Codex resolves a profile's `":tmpdir"` entry from the `TMPDIR` it runs with, each time it builds a command's sandbox. A `TMPDIR` inside the home folder is a path the chat's own commands can rename or re-link, and one that then led into a denied folder opened it (measured, codex-cli 0.172.0; inside `/tmp` it stayed closed). On Linux a chat on a deny profile therefore starts Codex without `TMPDIR`: the entry names nothing, temporary files go to `/tmp`, and Codex reports `excludeTmpdirEnvVar` true on every shape of the full-access profile, so the reply check compares that flag strictly (`check_thread_reply`).
     let deny_profiles = cfg.deny_profiles();
-    if cfg!(target_os = "linux") && deny_profiles.is_some() {
-        command.env_remove("TMPDIR");
+    let StartedCodex {
+        mut agent,
+        stdin,
+        stdout,
+        stderr,
+    } = start_codex(cfg, deny_profiles.is_some())?;
+    child_pid.store(agent.child_pid(), Ordering::Release);
+    {
+        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+        s.child_pid = agent.child_pid();
+        s.shared_agent = agent.shared_json();
     }
-    let mut child = super::child_lifetime::end_with_host(&mut command)
-        .args(&cfg.argv)
-        .args(
-            deny_profiles
-                .is_some()
-                .then(|| keep_default::deny_launch_flags(cfg!(target_os = "linux")))
-                .into_iter()
-                .flatten(),
-        )
-        .current_dir(&cfg.cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|err| {
-            format!(
-                "Failed to start `{} {}`: {err}",
-                cfg.prog,
-                cfg.argv.join(" ")
-            )
-        })?;
-    let mut lifetime =
-        super::child_lifetime::ChildLifetime::attach(&child, cfg.record_target.as_ref());
-    child_pid.store(child.id(), Ordering::Release);
-    state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = child.id();
-    let Some(stdin) = child.stdin.take() else {
-        super::child_lifetime::force_kill_child(&mut child);
-        lifetime.cleanup();
-        child_pid.store(0, Ordering::Release);
-        state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
-        return Err("Codex app-server stdin unavailable.".to_string());
-    };
-    let Some(stdout) = child.stdout.take() else {
-        super::child_lifetime::force_kill_child(&mut child);
-        lifetime.cleanup();
-        child_pid.store(0, Ordering::Release);
-        state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
-        return Err("Codex app-server stdout unavailable.".to_string());
-    };
-    let stderr = child.stderr.take();
     let transport = Arc::new(CodexTransport::new(stdin, &cfg.spool_session_id));
     *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = Some(transport.clone());
 
@@ -171,16 +149,7 @@ pub(super) fn spawn_and_init_codex(
 
     if let Err(err) = transport.call(
         "initialize",
-        json!({
-            "clientInfo": crate::acp::client_info(),
-            "capabilities": {
-                "experimentalApi": true,
-                // Nothing reads the whole-turn diff Codex re-sends after every file change; it
-                // only grew the spool. Output deltas stay on: they keep `lastEventAtMs` fresh
-                // through long commands.
-                "optOutNotificationMethods": ["turn/diff/updated"],
-            },
-        }),
+        initialize_params(crate::acp::client_info()),
         CODEX_RPC_TIMEOUT,
     ) {
         // Bump generation before stopping so the reader's `CodexExitGuard` does not mark
@@ -188,9 +157,9 @@ pub(super) fn spawn_and_init_codex(
         // Switch to Terminal working).
         process_gen.fetch_add(1, Ordering::AcqRel);
         *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
-        state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
-        let exited = super::startup_error::exit_of_failed_start(&mut child, &err);
-        stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
+        state.lock().unwrap_or_else(|p| p.into_inner()).no_agent();
+        let exited = agent.exit_of_failed_start(&err);
+        stop_codex_gracefully(&transport, &mut agent, child_pid);
         // Codex has stopped; its last stderr lines may still be on their way.
         let _ = stderr_done.recv_timeout(Duration::from_secs(2));
         let said = super::startup_error::stderr_head_text(&stderr_head);
@@ -209,8 +178,8 @@ pub(super) fn spawn_and_init_codex(
     if my_gen == 1 && codex_signed_out(&transport) {
         process_gen.fetch_add(1, Ordering::AcqRel);
         *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
-        state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
-        stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
+        state.lock().unwrap_or_else(|p| p.into_inner()).no_agent();
+        stop_codex_gracefully(&transport, &mut agent, child_pid);
         return Err(CODEX_SIGNED_OUT_MESSAGE.to_string());
     }
 
@@ -441,8 +410,8 @@ pub(super) fn spawn_and_init_codex(
             let Some(table) = table else {
                 process_gen.fetch_add(1, Ordering::AcqRel);
                 *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
-                state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
-                stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
+                state.lock().unwrap_or_else(|p| p.into_inner()).no_agent();
+                stop_codex_gracefully(&transport, &mut agent, child_pid);
                 return Err(format!(
                     "Ghostex could not write the sandbox profile {plain} for this chat, so it was not started."
                 ));
@@ -457,23 +426,23 @@ pub(super) fn spawn_and_init_codex(
     // name of the last request sent, the one that was answered.
     let skip_project_doc = crate::coordinators::launched_as_v2_coordinator();
     let sent_profile_name: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
+    // In a shared Codex the flags and variables of this chat go with its conversation.
+    let per_chat = cfg.share.as_ref().filter(|_| agent.is_shared());
     let thread_config = || -> Option<Value> {
-        let mut config = if let Some((plain, table)) = profile_table.as_ref() {
+        let mut config = Map::new();
+        if let Some((plain, table)) = profile_table.as_ref() {
             let name = keep_default::profile_name(plain, &keep_default::fresh_profile_suffix());
-            let cfg = keep_default::thread_profile_config(&name, table.clone());
+            let profile = keep_default::thread_profile_config(&name, table.clone());
             *sent_profile_name.borrow_mut() = Some(name);
-            cfg
-        } else if skip_project_doc {
-            json!({})
-        } else {
-            return None;
-        };
-        if skip_project_doc {
-            if let Some(obj) = config.as_object_mut() {
-                obj.insert("project_doc_max_bytes".to_string(), json!(0));
-            }
+            config.extend(profile.as_object().cloned().unwrap_or_default());
         }
-        Some(config)
+        if let Some(share) = per_chat {
+            config.extend(share.config.clone());
+        }
+        if skip_project_doc {
+            config.insert("project_doc_max_bytes".to_string(), json!(0));
+        }
+        (!config.is_empty()).then_some(Value::Object(config))
     };
     let (init_approval, init_reviewer, _) = codex_turn_policies(approval_level, read_only, &roots);
     let init_sandbox_mode = match approval_level {
@@ -495,7 +464,8 @@ pub(super) fn spawn_and_init_codex(
         }
         if let Some(config) = thread_config() {
             start_params.insert("config".to_string(), config);
-        } else if !keep_cli_default {
+        }
+        if profile_table.is_none() && !keep_cli_default {
             start_params.insert("sandbox".to_string(), json!(init_sandbox_mode));
         }
         if let Some(m) = model
@@ -542,7 +512,8 @@ pub(super) fn spawn_and_init_codex(
                 }
                 if let Some(config) = thread_config() {
                     req_params.insert("config".to_string(), config);
-                } else if !keep_cli_default {
+                }
+                if profile_table.is_none() && !keep_cli_default {
                     req_params.insert("sandbox".to_string(), json!(init_sandbox_mode));
                 }
                 if let Some(instr) = thread_instr.as_deref() {
@@ -592,8 +563,8 @@ pub(super) fn spawn_and_init_codex(
         Err(err) => {
             process_gen.fetch_add(1, Ordering::AcqRel);
             *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
-            state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
-            stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
+            state.lock().unwrap_or_else(|p| p.into_inner()).no_agent();
+            stop_codex_gracefully(&transport, &mut agent, child_pid);
             return Err(format!(
                 "Codex thread open/resume failed: {}",
                 shown_codex_error(&err)
@@ -639,8 +610,8 @@ pub(super) fn spawn_and_init_codex(
         if let Some(refusal) = refusal {
             process_gen.fetch_add(1, Ordering::AcqRel);
             *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
-            state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
-            stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
+            state.lock().unwrap_or_else(|p| p.into_inner()).no_agent();
+            stop_codex_gracefully(&transport, &mut agent, child_pid);
             return Err(refusal);
         }
     }
@@ -681,8 +652,8 @@ pub(super) fn spawn_and_init_codex(
                 );
                 process_gen.fetch_add(1, Ordering::AcqRel);
                 *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
-                state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
-                stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
+                state.lock().unwrap_or_else(|p| p.into_inner()).no_agent();
+                stop_codex_gracefully(&transport, &mut agent, child_pid);
                 return Err(format!(
                     "Codex opened this chat without a folder Ghostex asked it to keep in place ({what}), so it was not started. Try again."
                 ));
@@ -735,8 +706,8 @@ pub(super) fn spawn_and_init_codex(
                 );
                 process_gen.fetch_add(1, Ordering::AcqRel);
                 *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
-                state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
-                stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
+                state.lock().unwrap_or_else(|p| p.into_inner()).no_agent();
+                stop_codex_gracefully(&transport, &mut agent, child_pid);
                 return Err(format!(
                     "Codex opened this chat with more access than Ghostex asked for ({extra}), so it was not started. A config file may be adding to Ghostex's sandbox profile: check the .codex/config.toml files in this folder, then try again."
                 ));
@@ -758,8 +729,8 @@ pub(super) fn spawn_and_init_codex(
                     );
                     process_gen.fetch_add(1, Ordering::AcqRel);
                     *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
-                    state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
-                    stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
+                    state.lock().unwrap_or_else(|p| p.into_inner()).no_agent();
+                    stop_codex_gracefully(&transport, &mut agent, child_pid);
                     return Err(
                         "A Codex config file adds to the sandbox profile Ghostex wrote for this chat, so it was not started. Check the .codex/config.toml files in this folder and in your home folder, then try again.".to_string(),
                     );
@@ -774,8 +745,8 @@ pub(super) fn spawn_and_init_codex(
                 );
                 process_gen.fetch_add(1, Ordering::AcqRel);
                 *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
-                state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
-                stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
+                state.lock().unwrap_or_else(|p| p.into_inner()).no_agent();
+                stop_codex_gracefully(&transport, &mut agent, child_pid);
                 return Err(codex_too_old_message(
                     "for Ghostex to check this chat's sandbox settings",
                 ));
@@ -789,8 +760,8 @@ pub(super) fn spawn_and_init_codex(
                 );
                 process_gen.fetch_add(1, Ordering::AcqRel);
                 *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
-                state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
-                stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
+                state.lock().unwrap_or_else(|p| p.into_inner()).no_agent();
+                stop_codex_gracefully(&transport, &mut agent, child_pid);
                 return Err(format!(
                     "Ghostex could not check Codex's config files against this chat's sandbox profile ({err}), so it was not started. Try again."
                 ));
@@ -898,16 +869,12 @@ pub(super) fn spawn_and_init_codex(
     if fork_session && thread_id.is_none() {
         process_gen.fetch_add(1, Ordering::AcqRel);
         *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
-        state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
-        stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
+        state.lock().unwrap_or_else(|p| p.into_inner()).no_agent();
+        stop_codex_gracefully(&transport, &mut agent, child_pid);
         return Err("Codex thread/fork did not return a forked thread id.".to_string());
     }
 
-    Ok(CodexProcess {
-        child,
-        lifetime,
-        transport,
-    })
+    Ok(CodexProcess { agent, transport })
 }
 
 /// Wait briefly if `turn/start` is still in flight so `active_turn_id` can arrive, then cancel
@@ -993,14 +960,15 @@ pub(super) fn restart_codex_process(
     *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
     if let Some(mut old) = proc_opt.take() {
         cancel_all_pending_codex(&old.transport, state);
-        stop_codex_gracefully(&old.transport, &mut old.child, &mut old.lifetime, child_pid);
+        stop_codex_gracefully(&old.transport, &mut old.agent, child_pid);
     }
     let (resume_id, level, use_cli_default, read_only, next_profile) = {
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
         s.working = false;
         s.compacting = false;
         s.compacting_started_at = None;
-        s.child_pid = 0;
+        s.no_agent();
+        s.cut_off = false;
         s.recovery = None;
         s.child_exited = false;
         s.fatal_error = None;
@@ -1049,39 +1017,6 @@ pub(super) fn restart_codex_process(
             }
             activity.sync();
             Err(err)
-        }
-    }
-}
-
-pub(super) fn stop_codex_gracefully(
-    transport: &CodexTransport,
-    child: &mut Child,
-    lifetime: &mut super::child_lifetime::ChildLifetime,
-    child_pid: &AtomicU32,
-) {
-    transport.close_stdin();
-    let deadline = SystemTime::now() + Duration::from_secs(2);
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => {
-                child_pid.store(0, Ordering::Release);
-                lifetime.cleanup();
-                return;
-            }
-            Ok(None) => {
-                if SystemTime::now() >= deadline {
-                    super::child_lifetime::force_kill_child(child);
-                    child_pid.store(0, Ordering::Release);
-                    lifetime.cleanup();
-                    return;
-                }
-                thread::sleep(Duration::from_millis(50));
-            }
-            Err(_) => {
-                child_pid.store(0, Ordering::Release);
-                lifetime.cleanup();
-                return;
-            }
         }
     }
 }

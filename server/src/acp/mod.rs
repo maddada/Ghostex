@@ -43,6 +43,7 @@ pub(crate) mod claude_prepared_compaction;
 mod claude_removal;
 pub mod claude_session_start_hook;
 mod cli_default;
+mod codex_share;
 pub(crate) mod command_check;
 pub(crate) mod cursor_history;
 pub(crate) mod custom_command;
@@ -151,6 +152,9 @@ pub(crate) mod waiting_request;
 pub use approval::{AcpApprovalLevel, SESSION_ACP_APPROVAL_LEVEL_KEY};
 pub(crate) use child_lifetime::ensure_dead_host_child_stopped;
 pub use child_lifetime::run_watcher_command;
+pub(crate) use codex_share::is_share_arguments;
+pub(crate) use codex_share::processes as shared_codex_processes;
+pub use codex_share::{run_share_command, SHARE_COMMAND};
 
 /// Settings key (comma-separated canonical agent families, e.g. `"claude,codex"`) recording
 /// per-agent dismissals of the chat strip's "Switch to Native" offer (`Q4770`).

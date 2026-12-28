@@ -10,7 +10,7 @@ const VERSION_CACHE_TTL: Duration = Duration::from_secs(60);
 
 /// CDXC:AgentProviders 2026-09-28 DECISION:
 /// User: every Codex launch, resume and fork runs with `--no-daemon` on all platforms, for Codex 0.156 and newer. Codex 0.157 turned on its shared background server by default, and that one process keeps the environment of whichever Ghostex terminal started it, so every other Codex's hooks and tool commands reported as that session and the newest Codex took over the first session's conversation (or reached another Ghostex instance's gxserver). Supersedes the 2026-09-26 PlatformSupport decision to keep Codex on its shared server on Windows.
-/// SEE-ALSO: server/src/platform/standard_user.rs.
+/// SEE-ALSO: server/src/platform/standard_user.rs; server/src/acp/codex_share/mod.rs (Native chats share a Codex of Ghostex's own instead, 2026-12-28).
 pub(crate) fn with_codex_no_daemon(agent_id: &str, icon: Option<&str>, command: &str) -> String {
     let is_codex = agent_id == "codex"
         || (default_agent_session_title_name(agent_id).is_none()
@@ -91,7 +91,7 @@ pub(crate) fn installed_codex_supports_no_daemon() -> bool {
 }
 
 /// `codex --version` prints `codex-cli 0.157.0`; prerelease suffixes such as `0.158.0-alpha.3` compare by their release numbers.
-fn parse_codex_version(output: &str) -> Option<(u64, u64, u64)> {
+pub(crate) fn parse_codex_version(output: &str) -> Option<(u64, u64, u64)> {
     let version = output
         .split_whitespace()
         .find(|token| token.starts_with(|ch: char| ch.is_ascii_digit()))?;

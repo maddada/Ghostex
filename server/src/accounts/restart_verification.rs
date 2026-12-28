@@ -99,6 +99,20 @@ fn is_expected_login(agent: &str, expected_identity: &str, identity: &str) -> bo
     })
 }
 
+/// Pid, parent and command line of `root` and everything below it.
+fn process_rows_below(root: i64) -> Vec<(i64, i64, String)> {
+    #[cfg(unix)]
+    return crate::zmx::process_tree_rows_below(&[root])
+        .iter()
+        .map(|row| (row.pid(), row.ppid(), row.command().to_string()))
+        .collect();
+    #[cfg(not(unix))]
+    {
+        let _ = root;
+        Vec::new()
+    }
+}
+
 /// Check a live Non-CLI (`acp-host`) session's readiness and child login identity.
 /// Returns `None` when no new Non-CLI host is connected yet (or when `childPid` still belongs to
 /// the old process being replaced), and `Some((snapshot, login_identity))` once a new Non-CLI
@@ -118,19 +132,32 @@ async fn observe_new_acp_login(
     let provider = agent.to_string();
     tokio::task::spawn_blocking(move || {
         let snap = crate::acp::channel::channel_state_fresh(&project, &session)?;
-        let child_pid = snap
-            .get("childPid")
-            .and_then(serde_json::Value::as_i64)
-            .filter(|&pid| pid > 0)?;
-        if Some(child_pid) == previous_process_id {
+        if crate::acp::shared_codex_processes::agent_run(&snap)? == previous_process_id.unwrap_or(0)
+        {
             return None;
         }
+        // A shared Codex stands below no session; its own tree holds the wrapper and the Codex.
+        let child_pid = crate::acp::shared_codex_processes::agent_process(&snap)?;
+        let shared = snap.pointer("/sharedAgent/codexPid").is_some();
+        let tree = if shared {
+            Some(process_rows_below(child_pid))
+        } else {
+            crate::zmx::read_zmx_session_tree(&name)
+                .ok()
+                .flatten()
+                .map(|tree| {
+                    tree.processes
+                        .into_iter()
+                        .map(|row| (row.pid, row.ppid, row.command))
+                        .collect()
+                })
+        };
         // Walk the session's zmx process tree starting at `child_pid` so wrappers like `cswap` /
         // `xswap` resolve to the actual child `claude` / `codex` process whose env holds
         // `CLAUDE_CONFIG_DIR` / `CODEX_HOME`, falling back to `child_pid` itself when `exec`'d.
         let mut candidate_pids: Vec<i64> = Vec::new();
         let mut child_is_account_wrapper = false;
-        if let Ok(Some(tree)) = crate::zmx::read_zmx_session_tree(&name) {
+        if let Some(rows) = tree {
             let mut queue = std::collections::VecDeque::from([child_pid]);
             let mut seen = std::collections::HashSet::new();
             let mut agent_pids = Vec::new();
@@ -139,8 +166,8 @@ async fn observe_new_acp_login(
                 if !seen.insert(pid) {
                     continue;
                 }
-                if let Some(proc_row) = tree.processes.iter().find(|p| p.pid == pid) {
-                    let lower = proc_row.command.to_ascii_lowercase();
+                if let Some((.., command)) = rows.iter().find(|row| row.0 == pid) {
+                    let lower = command.to_ascii_lowercase();
                     if pid == child_pid
                         && (lower.contains("cswap")
                             || lower.contains("claude-swap")
@@ -160,8 +187,8 @@ async fn observe_new_acp_login(
                         other_pids.push(pid);
                     }
                 }
-                for child in tree.processes.iter().filter(|p| p.ppid == pid) {
-                    queue.push_back(child.pid);
+                for child in rows.iter().filter(|row| row.1 == pid) {
+                    queue.push_back(child.0);
                 }
             }
             // If `child_pid` is still the `cswap` / `xswap` wrapper and the inner `claude` /

@@ -5,7 +5,7 @@ use super::*;
 pub(super) const CODEX_RPC_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(super) struct CodexTransport {
-    pub(super) stdin: Mutex<Option<ChildStdin>>,
+    pub(super) stdin: Mutex<Option<Box<dyn Write + Send>>>,
     next_id: AtomicU64,
     pub(super) pending: Mutex<HashMap<u64, mpsc::Sender<Value>>>,
     /// Requests whose answers stay out of the spool file (`spool_reply`).
@@ -14,7 +14,7 @@ pub(super) struct CodexTransport {
 }
 
 impl CodexTransport {
-    pub(super) fn new(stdin: ChildStdin, session_id: &str) -> Self {
+    pub(super) fn new(stdin: Box<dyn Write + Send>, session_id: &str) -> Self {
         Self {
             stdin: Mutex::new(Some(stdin)),
             next_id: AtomicU64::new(1),

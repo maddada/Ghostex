@@ -152,7 +152,7 @@ pub fn caller_ancestry() -> CallerAncestry {
         };
         if let Some(stem) = table.executable_stem(parent) {
             let stem = stem.trim_start_matches('-').to_ascii_lowercase();
-            if stem == "zmx" || stem == "wmx" {
+            if stem == "zmx" || stem == "wmx" || is_shared_codex(parent, &stem) {
                 ancestry.in_session_pane = true;
             }
             if stem.starts_with("grok bot") {
@@ -165,6 +165,13 @@ pub fn caller_ancestry() -> CallerAncestry {
         ancestry.in_session_pane = true;
     }
     ancestry
+}
+
+/// CDXC:AgentProviders 2026-12-28 WHY: the Codex that Native chats share is a child of no session's `zmx`, so a command one of those chats runs has none above it. Without this an agent there that dropped its variables could speak as the user, turn Autopilot on or clear a chat, which every other agent is kept from.
+fn is_shared_codex(pid: u32, stem: &str) -> bool {
+    NATIVE_HOST_NAMES.contains(&stem)
+        && crate::accounts::process_arguments(i64::from(pid))
+            .is_some_and(|arguments| crate::acp::is_share_arguments(&arguments))
 }
 
 /// CDXC:GrokBot 2026-11-20 WHY (Fable's review of 4e4dbf7c6): a command an agent detaches from its

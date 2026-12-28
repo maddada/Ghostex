@@ -130,6 +130,10 @@ pub fn run() -> i32 {
         let _ = crate::acp::claude_session_start_hook::run();
         return 0;
     }
+    // It serves many chats, so it must not take on the session of the one that starts it.
+    if argv.first().map(String::as_str) == Some(crate::acp::SHARE_COMMAND) {
+        return crate::acp::run_share_command(&argv[1..]);
+    }
     adopt_caller_session_from_process_tree();
     if let Some(warning) = crate::paths::migrate_legacy_storage() {
         eprintln!("{warning}");

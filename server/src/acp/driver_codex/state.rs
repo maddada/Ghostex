@@ -103,6 +103,11 @@ pub(super) struct CodexState {
     pub(super) session_title: Option<String>,
     pub(super) last_event_at_ms: i64,
     pub(super) child_pid: u32,
+    /// The shared Codex this chat runs in; `child_pid` is 0 then, because nothing may stop or
+    /// measure the shared program as this chat's own.
+    pub(super) shared_agent: Option<Value>,
+    /// Codex ended while it worked on this chat.
+    pub(super) cut_off: bool,
     pub(super) child_exited: bool,
 }
 
@@ -167,6 +172,8 @@ impl CodexState {
             session_title: None,
             last_event_at_ms: now_ms(),
             child_pid: 0,
+            shared_agent: None,
+            cut_off: false,
             child_exited: false,
         }
     }
@@ -239,11 +246,17 @@ impl CodexState {
         Value::Object(obj)
     }
 
+    /// This chat has no Codex right now.
+    pub(super) fn no_agent(&mut self) {
+        self.child_pid = 0;
+        self.shared_agent = None;
+    }
+
     pub(super) fn snapshot_json(&self) -> Value {
         let transcript_path = self.thread_path.clone().or_else(|| {
             // A deferred host has no new path to publish. Keep the server's saved
             // profile path instead of replacing it with a global ID search.
-            if self.child_pid == 0 {
+            if self.child_pid == 0 && self.shared_agent.is_none() {
                 return None;
             }
             self.thread_id
@@ -295,6 +308,7 @@ impl CodexState {
             "lastEventAtMs": self.last_event_at_ms,
             "transcriptPath": transcript_path,
             "childPid": self.child_pid,
+            "sharedAgent": self.shared_agent,
             "childExited": self.child_exited,
             "fatalError": self.fatal_error,
             "lastError": last_error,
@@ -381,6 +395,7 @@ impl Drop for CodexExitGuard {
         }
         let mut s = self.state.lock().unwrap_or_else(|p| p.into_inner());
         s.child_exited = true;
+        s.cut_off = s.working;
         s.working = false;
     }
 }

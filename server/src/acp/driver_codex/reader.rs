@@ -81,7 +81,7 @@ fn extract_codex_change_locations(changes: &Value) -> Vec<Value> {
 }
 
 pub(super) fn spawn_codex_stdout_reader(
-    stdout: std::process::ChildStdout,
+    stdout: impl std::io::Read + Send + 'static,
     t_out: Arc<CodexTransport>,
     st_out: Arc<Mutex<CodexState>>,
     act_out: CodexActivityReporter,
