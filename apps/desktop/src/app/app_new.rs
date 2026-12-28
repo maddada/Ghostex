@@ -730,7 +730,7 @@ impl GhostexGpuiApp {
             this.sync_gpui_keep_awake_automation_from_settings(&settings_snapshot, cx);
             if lead {
                 this.reconcile_gpui_gxserver_agent_settings_in_background(cx);
-                #[cfg(all(unix, any(debug_assertions, feature = "freeze-detector")))]
+                #[cfg(not(ghostex_web))]
                 crate::app::islands::control::listen(window, cx);
             }
         });

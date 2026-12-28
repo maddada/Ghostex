@@ -91,7 +91,7 @@ impl Element for StageElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        #[cfg(all(unix, any(debug_assertions, feature = "freeze-detector")))]
+        #[cfg(not(ghostex_web))]
         super::control::count_frame();
         let cursor = window.last_cursor_style();
         crate::app::window::toast::begin_toast_frame(self.stage.entity_id());

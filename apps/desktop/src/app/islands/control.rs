@@ -26,8 +26,6 @@
 //! "times"                             when each frame since the last "times" was drawn, in ms
 
 use std::io::{BufRead as _, BufReader, Write as _};
-use std::os::unix::fs::PermissionsExt as _;
-use std::os::unix::net::UnixListener;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{LazyLock, Mutex};
@@ -161,9 +159,7 @@ pub(crate) fn listen(window: &Window, cx: &mut Context<GhostexGpuiApp>) {
         return;
     }
     let (sender, mut requests) = unbounded::<Request>();
-    let _ = std::fs::remove_file(&path);
-    let bound = UnixListener::bind(&path).and_then(|listener| {
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    let bound = bind(std::path::Path::new(&path)).and_then(|listener| {
         std::thread::Builder::new()
             .name("islands-control".into())
             .spawn(move || serve(listener, sender))
@@ -183,7 +179,28 @@ pub(crate) fn listen(window: &Window, cx: &mut Context<GhostexGpuiApp>) {
     .detach();
 }
 
-fn serve(listener: UnixListener, sender: UnboundedSender<Request>) {
+#[cfg(windows)]
+type Listener = std::net::TcpListener;
+#[cfg(unix)]
+type Listener = std::os::unix::net::UnixListener;
+
+/// On Windows a port of this computer in the socket's place, its number in the file.
+#[cfg(windows)]
+fn bind(path: &std::path::Path) -> std::io::Result<Listener> {
+    let listener = Listener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
+    std::fs::write(path, listener.local_addr()?.port().to_string())?;
+    Ok(listener)
+}
+#[cfg(unix)]
+fn bind(path: &std::path::Path) -> std::io::Result<Listener> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let _ = std::fs::remove_file(path);
+    let listener = Listener::bind(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    Ok(listener)
+}
+
+fn serve(listener: Listener, sender: UnboundedSender<Request>) {
     for stream in listener.incoming().flatten() {
         let sender = sender.clone();
         std::thread::spawn(move || {
@@ -204,6 +221,8 @@ fn serve(listener: UnixListener, sender: UnboundedSender<Request>) {
                             .recv_timeout(Duration::from_secs(20))
                             .unwrap_or_else(|_| json!({ "error": "no answer" }))
                     }
+                    // A web page can reach a port too, but its first line is no command.
+                    Err(_) if cfg!(windows) => return,
                     Err(error) => json!({ "error": error.to_string() }),
                 };
                 if writeln!(out, "{answer}").is_err() {
