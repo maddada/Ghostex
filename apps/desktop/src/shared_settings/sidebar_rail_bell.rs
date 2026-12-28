@@ -239,7 +239,7 @@ pub(crate) fn sidebar_rail_flow_marker_file() -> std::path::PathBuf {
         .join("sidebar-rail-flow-pinned")
 }
 
-/// Pins All panes first on `sidebarRailPins` in an existing settings file, once, when Flow's
+/// Pins All panes right under Flow on `sidebarRailPins` in an existing settings file, once, when Flow's
 /// overview got its button (`pin_all_panes_on_saved_rail_pins` in packages/settings-catalog/src/lib.rs).
 pub fn migrate_sidebar_rail_all_panes_once() {
     edit_rail_pins_once(
@@ -257,7 +257,7 @@ pub fn migrate_sidebar_rail_all_panes_once() {
 pub(crate) fn sidebar_rail_all_panes_marker_file() -> std::path::PathBuf {
     ghostex_storage_paths()
         .state_dir
-        .join("sidebar-rail-all-panes-pinned")
+        .join("sidebar-rail-all-panes-under-flow")
 }
 
 /// Pins Media Gen on `sidebarRailPins` in an existing settings file, once.
