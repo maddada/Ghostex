@@ -118,6 +118,43 @@ impl TranscriptGlassClip {
     }
 }
 
+/// `art_reading_panel` for a pane whose chat is not there yet (session_chat_skeleton.rs).
+pub(crate) fn art_reading_panel_before_chat(p: &ChatAppearance) -> Option<gpui::AnyElement> {
+    let solid = crate::app::helpers::art_reading_wash()?;
+    let column = (768.0 + 2.0 * READING_MARGIN) * p.scale;
+    Some(reading_panel(column, solid, p.scale))
+}
+
+fn reading_panel(column: f32, solid: gpui::Hsla, s: f32) -> gpui::AnyElement {
+    const FADE: f32 = 160.0;
+    let clear = solid.opacity(0.0);
+    let fade = |angle: f32| {
+        div()
+            .flex_shrink_0()
+            .w(px(FADE * s))
+            .h_full()
+            .bg(gpui::linear_gradient(
+                angle,
+                gpui::linear_color_stop(clear, 0.0),
+                gpui::linear_color_stop(solid, 1.0),
+            ))
+    };
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .justify_center()
+        .child(fade(90.0))
+        .child(div().flex_shrink_0().w(px(column)).h_full().bg(solid))
+        .child(fade(270.0))
+        .into_any_element()
+}
+
+/// How far the chat's calm panel reaches past its text on each side.
+const READING_MARGIN: f32 = 40.0;
+
 impl NativeChatView {
     /// Takes this frame's window width, which a Transcript width percentage is a share of. The
     /// list only remeasures its rows when its own width changes, so a percentage column that
@@ -144,44 +181,17 @@ impl NativeChatView {
     /// CDXC:Theming 2026-11-25 DECISION:
     /// User, of the ASCII artwork showing through behind the chat's text and tables: "it is looking quite good actually ... do something to improve the visibility of this chat window". The chat keeps the artwork around it and draws its reading column on a panel of the theme's work area colour that fades out at its sides: 70% over a 160-point fade, after "the fede in the middle make it a little reansparent" (82%, then 60%) and "a litttle more fade for the chat".
     pub(super) fn art_reading_panel(&self, p: &ChatAppearance) -> Option<gpui::AnyElement> {
-        const FADE: f32 = 160.0;
         let panel = self.art_reading_column(p);
         self.art_panel.set(panel);
         let (column, solid) = panel?;
-        let s = p.scale;
-        let clear = solid.opacity(0.0);
-        let fade = |angle: f32| {
-            div()
-                .flex_shrink_0()
-                .w(px(FADE * s))
-                .h_full()
-                .bg(gpui::linear_gradient(
-                    angle,
-                    gpui::linear_color_stop(clear, 0.0),
-                    gpui::linear_color_stop(solid, 1.0),
-                ))
-        };
-        Some(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .flex()
-                .justify_center()
-                .child(fade(90.0))
-                .child(div().flex_shrink_0().w(px(column)).h_full().bg(solid))
-                .child(fade(270.0))
-                .into_any_element(),
-        )
+        Some(reading_panel(column, solid, p.scale))
     }
 
     /// How wide that panel is without its faded sides, and its colour.
     fn art_reading_column(&self, p: &ChatAppearance) -> Option<(f32, gpui::Hsla)> {
-        const MARGIN: f32 = 40.0;
         let solid = crate::app::helpers::art_reading_wash()?;
         let pane = self.bounds.get().size.width.as_f32();
-        let column = self.transcript_column_cap(p).min(pane) + 2.0 * MARGIN * p.scale;
+        let column = self.transcript_column_cap(p).min(pane) + 2.0 * READING_MARGIN * p.scale;
         Some((column, solid))
     }
 

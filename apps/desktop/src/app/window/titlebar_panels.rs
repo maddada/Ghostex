@@ -398,7 +398,10 @@ fn run_in_main_app(
 }
 
 /// Closes dropdown `kind` from inside its own window: the app forgets it, then its window
-/// `popup_window` goes, once the current update has ended.
+/// `popup_window` goes, once the current update has ended. The one way for a dropdown to close
+/// itself: `popup_window` may be the main window it draws inside, and only this keeps that one.
+///
+/// CDXC:SessionLinks 2026-12-28 WHY: In Ghostex Flow a click on a row of the Links list quit the app every time (W1309), with no crash report: the list cleared its place in the main window and then removed "its" window, the main one, and the last workspace window going quits Ghostex. Dev servers had done the same. A dropdown's content never calls `remove_window` itself.
 pub(crate) fn close_titlebar_popup_window(
     main_app: &gpui::WeakEntity<GhostexGpuiApp>,
     popup_window: gpui::AnyWindowHandle,
