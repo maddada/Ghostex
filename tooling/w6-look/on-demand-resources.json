@@ -1,0 +1,70 @@
+{
+ "schemaVersion": 2,
+ "version": "14.3.0",
+ "githubRepo": "maddada/Ghostex",
+ "assets": {
+  "gxserver-linux-x64": {
+   "bytes": 83817650,
+   "name": "gxserver-linux-x64.tar.gz",
+   "sha256": "ebf19f96e817c8eb8f36905b689d3249f8d58a4f3b58d474933f40977fa96400"
+  }
+ },
+ "components": {
+  "diagrams-maths": {
+   "name": "diagrams-maths",
+   "componentVersion": "1-1-14b7d363eaa3",
+   "downloadTag": "diagrams-maths-1-1-14b7d363eaa3",
+   "githubRepo": "maddada/ghostex-components",
+   "platforms": {
+    "darwin-arm64": {
+     "assetName": "diagrams-maths-1-1-14b7d363eaa3-darwin-arm64.tar.xz",
+     "sha256SidecarName": "diagrams-maths-1-1-14b7d363eaa3-darwin-arm64.tar.xz.sha256",
+     "sha256": "bf59888c382aa8d631836cbe2859b2286e1e16173c08df27b115a1813dd082a8",
+     "sizeBytes": 2389072
+    }
+   }
+  },
+  "prompt-editor": {
+   "name": "prompt-editor",
+   "componentVersion": "1-1-f2d1cc69042c",
+   "downloadTag": "prompt-editor-1-1-f2d1cc69042c",
+   "githubRepo": "maddada/ghostex-components",
+   "platforms": {
+    "darwin-arm64": {
+     "assetName": "prompt-editor-1-1-f2d1cc69042c-darwin-arm64.tar.xz",
+     "sha256SidecarName": "prompt-editor-1-1-f2d1cc69042c-darwin-arm64.tar.xz.sha256",
+     "sha256": "1beed06fb15d3ffb28d88708a024715e96bf6ea86d5694f5a9950760b2d002e0",
+     "sizeBytes": 682928
+    }
+   }
+  },
+  "code-grammars-common": {
+   "name": "code-grammars-common",
+   "componentVersion": "1-1-e150f39c3472",
+   "downloadTag": "code-grammars-common-1-1-e150f39c3472",
+   "githubRepo": "maddada/ghostex-components",
+   "platforms": {
+    "darwin-arm64": {
+     "assetName": "code-grammars-common-1-1-e150f39c3472-darwin-arm64.tar.xz",
+     "sha256SidecarName": "code-grammars-common-1-1-e150f39c3472-darwin-arm64.tar.xz.sha256",
+     "sha256": "655c967ebc5c5ac0f99ecb725f6b81a75c6b8824eb0c3530cd60ffb251b1838d",
+     "sizeBytes": 885092
+    }
+   }
+  },
+  "sounds": {
+   "name": "sounds",
+   "componentVersion": "1-1-4584200c842c",
+   "downloadTag": "sounds-1-1-4584200c842c",
+   "githubRepo": "maddada/ghostex-components",
+   "platforms": {
+    "any": {
+     "assetName": "sounds-1-1-4584200c842c-any.tar.xz",
+     "sha256SidecarName": "sounds-1-1-4584200c842c-any.tar.xz.sha256",
+     "sha256": "0663feca3adc0636489ac070d4f634cd2fcf43ac58059a76ce83b8fb127026e9",
+     "sizeBytes": 282768
+    }
+   }
+  }
+ }
+}

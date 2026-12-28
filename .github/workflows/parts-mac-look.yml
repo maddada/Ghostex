@@ -1,0 +1,34 @@
+name: First-use parts, Mac look
+# TEST ONLY, never merge. Opens the finished Mac app of the run named in tooling/w6-look/run.env on this throwaway Mac and takes pictures of its loadable parts. No secret, nothing published.
+on:
+  push:
+    branches: ['test/first-use-parts-mac']
+permissions:
+  contents: read
+  actions: read # fetches the other run's app and parts
+concurrency:
+  group: first-use-parts-mac-look
+  cancel-in-progress: true
+jobs:
+  look:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      JOB: tooling/w6-look/job.sh
+    steps:
+      - uses: actions/checkout@v6
+        with: { submodules: false, persist-credentials: false }
+      - name: Fetch the run's app and parts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: . tooling/w6-look/run.env; mkdir -p "$RUNNER_TEMP/w6/got"; gh run download "$RUN" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/w6/got" -p 'mac-app' -p 'release-macos-arm64' -p 'first-use-part-*-darwin-arm64' -p 'first-use-part-*-any' -p 'release-macos-cef-component-arm64'; find "$RUNNER_TEMP/w6/got" -type f | xargs ls -l
+      - run: /bin/bash $JOB check
+      - run: /bin/bash $JOB up
+      - run: /bin/bash $JOB desktop
+      - run: /bin/bash $JOB server
+      - run: /bin/bash $JOB video
+      - if: ${{ always() }}
+        run: /bin/bash $JOB end
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with: { name: w6-look, path: '${{ runner.temp }}/w6/out', retention-days: 3 }
