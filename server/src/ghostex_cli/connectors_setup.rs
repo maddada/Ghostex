@@ -298,8 +298,8 @@ fn best_way(service: &Service, composio_signed_in: bool) -> (Vec<String>, String
         ),
         "slack" => (
             vec![
-                "Two ways, and Ghostex has no Slack app of its own:".to_string(),
-                "- Each agent's own Slack connector (Claude: claude.ai > Customize > Connectors; Codex and Antigravity: their own connector settings). Works without the Slack admin; set up once per agent.".to_string(),
+                "Two ways:".to_string(),
+                "- On the user's Claude accounts: the user signs each one in under Settings > Connectors > Connect app > Slack, once per workspace and computer. Usually needs no new approval where Slack already allows Claude.".to_string(),
                 "- Composio, once for every agent: the Slack admin must approve Composio's Slack app (or the user is the admin).".to_string(),
                 "Ask the user which. setup puts that question above the chat.".to_string(),
             ],
@@ -565,14 +565,14 @@ pub(super) fn setup(
             }
             let asked = ask_user(
                 "Pick how to connect Slack",
-                "**Each agent's own Slack connector**: works without your Slack admin; connect it once in each agent you use (Claude: claude.ai > Customize > Connectors > Slack; Codex and Antigravity: their own connector settings).\n\n**Composio for every agent**: one setup that every agent in this workspace gets, but your Slack admin must approve Composio's Slack app (or you are the admin).",
-                &["Each agent's own", "Composio for every agent"],
+                "**On your Claude accounts**: you sign each Claude account in to this workspace's Slack, once per computer. Usually needs no new approval where Slack already allows Claude.\n\n**Composio for every agent**: one setup that every agent in this workspace gets, but your Slack admin must approve Composio's Slack app (or you are the admin).",
+                &["On my Claude accounts", "Composio for every agent"],
                 flags,
             )?;
             if !asked {
                 println!("Ask the user which. For Composio: ghostex connectors setup slack --via composio");
             } else {
-                println!("If they pick Composio: ghostex connectors setup slack --via composio. Otherwise tell them where each agent's own Slack connector is (above).");
+                println!("If they pick Composio: ghostex connectors setup slack --via composio. For their Claude accounts, open it for them with `ghostex connectors open services` and point them to Connect app > Slack.");
             }
             Ok(())
         }

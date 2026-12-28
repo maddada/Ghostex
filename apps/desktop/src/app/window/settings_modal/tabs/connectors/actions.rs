@@ -112,7 +112,7 @@ impl ConnectorsTab {
     /// One action for `workspace`: `action` names its busy button, a failure is a toast titled
     /// `failure`, and `done` gets the answer before the page reads the connectors again.
     #[allow(clippy::too_many_arguments)]
-    fn act(
+    pub(super) fn act(
         &mut self,
         workspace: &str,
         action: &str,

@@ -248,6 +248,9 @@ fn is_door_call(path: &str, params: &Value) -> bool {
         // server (`OWNER_ONLY` in server/src/connectors/owner_only.rs).
         "/api/addConnectorServer"
         | "/api/addServerToClaudeLogin"
+        | "/api/signInClaudeSlack"
+        | "/api/finishClaudeSlackSignIn"
+        | "/api/signOutClaudeSlack"
         | "/api/executorSetup"
         | "/api/installExecutorCli"
         | "/api/signInExecutorCli"
