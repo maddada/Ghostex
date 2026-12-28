@@ -190,6 +190,7 @@ pub(crate) fn official_icon(id: &str) -> &'static str {
         "canvas" => "titlebar/edit.svg",
         "docs" => "modals/settings/file-text.svg",
         "changes" => "modals/settings/git-commit.svg",
+        "issues" => "modals/settings/briefcase.svg",
         "extensionsButton" => "modals/settings/puzzle.svg",
         "connectors" => "modals/settings/plug-connected.svg",
         "osIntegration" => "modals/settings/device-desktop.svg",

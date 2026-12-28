@@ -264,6 +264,7 @@ fn setup(state: &AppState, params: Value) -> Result<Vec<Value>, DomainStateError
         .unwrap_or_default())
 }
 
+#[crate::one_copy]
 async fn lifecycle(state: &AppState, project_id: &str, session_id: &str, path: &str) -> bool {
     let body = json!({ "params": { "projectId": project_id, "sessionId": session_id } });
     let ok = crate::server::handle_zmx_lifecycle_http(
@@ -282,6 +283,7 @@ async fn lifecycle(state: &AppState, project_id: &str, session_id: &str, path: &
 
 /// Reconnect on a sign-in error card: starts the account's Settings sign-in, then restarts the
 /// session once the login is saved (`finish`).
+#[crate::one_copy]
 pub(crate) async fn reconnect(
     state: &AppState,
     params: &Map<String, Value>,

@@ -9,8 +9,8 @@
 
 use super::chat_text_look::PROSE_SIZE;
 use super::work_cards::{
-    DOCK_GAP, DOCK_ROW_PAD_X, dock_group_label, dock_group_line, dock_rows_width, dock_text_cut,
-    dock_text_width,
+    DOCK_GAP, DOCK_ROW_PAD_X, DockLists, dock_group_label, dock_group_line, dock_rows_width,
+    dock_text_cut, dock_text_width,
 };
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::native_chat::cursor::ChatCursor as _;
@@ -53,13 +53,14 @@ impl NativeChatView {
     /// moving, as Snoozed's and Recent's do.
     pub(super) fn work_dock_being_built(
         &mut self,
-        value: &Value,
+        lists: &std::rc::Rc<DockLists>,
         above: bool,
         open_above: &mut bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let s = p.scale;
+        let value = &lists.being_built;
         let core_open = value["open"] == true;
         let open = self.effective_dock_section_open("beingBuilt", core_open);
         let (motion, turn) = self.dock_fold(BEING_BUILT_MOTION, open, cx);
@@ -103,24 +104,22 @@ impl NativeChatView {
             )
             .child(super::work_cards::dock_header_end(Vec::new(), turn, p))
             .when(line_above, |header| header.child(dock_group_line(p)))
+            .child(self.board.dock_opened.row())
             .on_click(cx.listener(move |this, _, _, cx| {
-                let next_open = this.toggle_optimistic_dock_section("beingBuilt", core_open, cx);
-                this.invoke(
-                    serde_json::json!({ "type": "beingBuilt", "op": if next_open { "open" } else { "close" } }),
-                    cx,
-                );
+                let open = this.effective_dock_section_open("beingBuilt", core_open);
+                this.press_dock_section("beingBuilt", open, cx);
             }));
         let mut out = vec![header.into_any_element()];
         if open || motion.is_some() {
-            let entries: Vec<Value> = value["panel"]["entries"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
-            let mut body = div().w_full().min_w_0().flex().flex_col();
-            for (index, entry) in entries.iter().enumerate() {
-                body = body.child(self.being_built_entry(entry, index, p, cx));
-            }
-            let body = body.into_any_element();
+            // The row the pointer is on, by its place (`being_built_entry`).
+            let pointed = (self.board.done_hovered.as_deref())
+                .and_then(|name| name.strip_prefix("built:")?.parse().ok());
+            let kinds = lists.built_kinds.clone();
+            let lists = lists.clone();
+            let body = self.lines_on_screen(kinds, pointed, p, cx, move |chat, index, p, cx| {
+                let entry = &lists.being_built["panel"]["entries"][index];
+                chat.being_built_entry(entry, index, p, cx)
+            });
             out.push(self.disclosure_body_motion(BEING_BUILT_MOTION, motion, 0.0, body));
         }
         out

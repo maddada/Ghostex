@@ -63,14 +63,14 @@ impl GpuiTitlebarReadingPanel {
             .items
             .iter()
             .enumerate()
-            .filter(|(_, item)| !item.read)
+            .filter(|(_, item)| item.waits())
             .map(|(index, _)| index)
             .collect();
         let read_indices: Vec<usize> = feed
             .items
             .iter()
             .enumerate()
-            .filter(|(_, item)| item.read)
+            .filter(|(_, item)| !item.waits())
             .map(|(index, _)| index)
             .collect();
         if unread_indices.is_empty() && read_indices.is_empty() {
@@ -267,7 +267,7 @@ impl GpuiTitlebarReadingPanel {
                 .items
                 .iter()
                 .skip(index)
-                .find(|item| item.read == removed.read)
+                .find(|item| item.waits() == removed.waits())
                 .map(GpuiNotificationFeedItem::key);
             row = Some((removed.machine, removed.id));
         }
@@ -308,7 +308,9 @@ impl GpuiTitlebarReadingPanel {
         let Some(index) = feed.items.iter().position(|item| item.key() == key) else {
             return;
         };
-        if feed.items[index].awaiting_approval && !feed.items[index].read {
+        let item = &feed.items[index];
+        // A row that never counts looks the same read or unread, so there is nothing to switch.
+        if !item.blocks || (item.awaiting_approval && !item.read) {
             return;
         }
         let machine = feed.items[index].machine.clone();
@@ -328,7 +330,7 @@ impl GpuiTitlebarReadingPanel {
             .items
             .iter()
             .skip(index + 1)
-            .find(|item| item.read == was_read)
+            .find(|item| item.waits() != was_read)
             .map(GpuiNotificationFeedItem::key);
         if let GpuiTitlebarReadingPanelState::Notifications { hovered_id, .. } = &mut self.state
             && hovered_id.as_deref() == Some(key.as_str())
@@ -564,7 +566,7 @@ impl GpuiTitlebarReadingPanel {
         let has_unread = feed
             .items
             .iter()
-            .any(|item| !item.read && !item.awaiting_approval);
+            .any(|item| item.waits() && !item.awaiting_approval);
         let has_rows = feed.items.iter().any(|item| !item.awaiting_approval);
         let ink = chrome_ink();
         resource_header()
@@ -692,7 +694,7 @@ impl GpuiTitlebarReadingPanel {
         let remove_id = key.clone();
         let dismiss_id = key.clone();
         let time_label = notification_feed_relative_time(item.created_at_epoch_secs);
-        let unread = !item.read;
+        let unread = item.waits();
         let accent = if item.awaiting_approval {
             crate::app::native_sidebar::status::APPROVAL_COLOR
         } else {
@@ -893,7 +895,7 @@ impl GpuiTitlebarReadingPanel {
                                 div()
                                     .flex_shrink_0()
                                     .whitespace_nowrap()
-                                    .child(ghostex_i18n::tr(item.kind.label()).to_owned()),
+                                    .child(ghostex_i18n::tr(item.label()).to_owned()),
                             )
                             .when_some(item.computer_icon, |this, icon| {
                                 this.child(Self::render_notification_computer_icon(icon))

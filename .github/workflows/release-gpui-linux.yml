@@ -119,6 +119,9 @@ jobs:
       # Likewise the code-grammars component (release-gpui-code-grammars.yml, tooling/code-grammars/seal-component.sh).
       GHOSTEX_CODE_GRAMMARS_SEAL: '1'
       GHOSTEX_CODE_GRAMMARS_OPTIONAL: ${{ inputs.build_only && '1' || '0' }}
+      # Leave out and record the parts that download on first use (release-gpui-first-use-parts.yml, tooling/first-use-parts/parts.mjs).
+      GHOSTEX_FIRST_USE_PARTS_SEAL: '1'
+      GHOSTEX_FIRST_USE_PARTS_OPTIONAL: ${{ inputs.build_only && '1' || '0' }}
       LINUX_ARCH: ${{ inputs.arch }}
       LINUX_DEB_ARCH: ${{ inputs.arch == 'arm64' && 'arm64' || 'amd64' }}
       LINUX_RPM_ARCH: ${{ inputs.arch == 'arm64' && 'aarch64' || 'x86_64' }}
@@ -202,7 +205,7 @@ jobs:
         id: cache_keys
         run: |
           {
-            printf 'cef=%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)"
+            printf 'cef=%s-%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)" "$(git rev-parse --short=12 HEAD:apps/desktop/cef-distribution.json)"
             printf 'zig=%s\n' "$(git rev-parse HEAD:.dependencies/ghostty)"
           } >> "$GITHUB_OUTPUT"
       - name: Restore Cargo registry cache
@@ -229,8 +232,8 @@ jobs:
             ~/.cache/zig
           key: zig-linux-${{ env.LINUX_ARCH }}-${{ steps.cache_keys.outputs.zig }}
           restore-keys: zig-linux-${{ env.LINUX_ARCH }}-
-      # libx264-dev and libopus-dev build the remote screen helper: tooling/build-screen-helper.sh
-      # --static-libs links them into ghostex-screen.
+      # libx264-dev and libopus-dev build the remote screen helper when a build-only run carries it:
+      # tooling/build-screen-helper.sh --static-libs links them into ghostex-screen.
       - name: Install native packaging dependencies
         run: |
           tooling/release-gpui/retry.sh 3 5 -- sudo apt-get update
@@ -405,7 +408,9 @@ jobs:
           sudo test -x "$RPM_TEST_ROOT/opt/ghostex/Ghostex"
           # The Easy Connect helper is the sealed tailcat component (CDXC:RemotePairing 2026-12-03).
           sudo test ! -e "$RPM_TEST_ROOT/opt/ghostex/gxserver/bin/tailcat"
-          sudo test -x "$RPM_TEST_ROOT/opt/ghostex/gxserver/bin/ghostex-screen"
+          node tooling/first-use-parts/parts.mjs check "linux-$LINUX_ARCH" \
+            "$RPM_TEST_ROOT/opt/ghostex/resources/on-demand-resources.json" \
+            "screen-helper=$RPM_TEST_ROOT/opt/ghostex/gxserver/bin/ghostex-screen"
           sudo test -x "$RPM_TEST_ROOT/usr/bin/ghostex"
           sudo test -L "$RPM_TEST_ROOT/usr/bin/gx"
       - name: Build the portable tarball
@@ -487,7 +492,9 @@ jobs:
           # component, whose version tooling/tailcat/build-component.sh checked against the pin
           # (TOOLCHAIN.tailcat in product-inputs.mjs) when it packed it.
           test ! -e /opt/ghostex/gxserver/bin/tailcat
-          test -x /opt/ghostex/gxserver/bin/ghostex-screen
+          node tooling/first-use-parts/parts.mjs check "linux-$LINUX_ARCH" \
+            /opt/ghostex/resources/on-demand-resources.json \
+            screen-helper=/opt/ghostex/gxserver/bin/ghostex-screen
           test -L /usr/bin/gx
           test "$(dpkg-query --showformat='${Version}' --show ghostex)" = "${{ inputs.version }}"
       - name: Attest the RPM package
@@ -589,8 +596,8 @@ jobs:
         with:
           name: release-linux-cef-component-${{ env.LINUX_ARCH }}
           path: |
-            build/on-demand-components/assets/cef-*-linux-${{ env.LINUX_ARCH }}.tar.gz
-            build/on-demand-components/assets/tailcat-*-linux-${{ env.LINUX_ARCH }}.tar.gz
+            build/on-demand-components/assets/cef-*-linux-${{ env.LINUX_ARCH }}.tar.?z
+            build/on-demand-components/assets/tailcat-*-linux-${{ env.LINUX_ARCH }}.tar.?z
             build/on-demand-components/components.json
           if-no-files-found: error
           retention-days: 14

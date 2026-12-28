@@ -51,7 +51,10 @@ export async function validateMacosAppBundle({
   if (releaseManifest) {
     await validateUnbundledCefComponent({ appPath, arch, appName, onDemandManifest: releaseManifest });
     await validateUnbundledCodeServerComponent({ arch, onDemandManifest: releaseManifest, resourcesRoot });
-    await validateBundledGhostexEditorHelper({ appPath, arch });
+    // A release seals the editor as a first-use part (packages/first-use/parts.json) and leaves it out.
+    if (releaseManifest.components?.['prompt-editor'] === undefined) {
+      await validateBundledGhostexEditorHelper({ appPath, arch });
+    }
   } else {
     await assertMachOContainsArch(
       path.join(
@@ -220,7 +223,7 @@ async function validateBundledGxserverRuntime({ arch, resourcesRoot }) {
 
 /*
  * The Ctrl+G prompt-editor backend is served by the standalone GhostexEditor
- * daemon. Release bundles must carry it, or the setting silently degrades to
+ * daemon. Release bundles must carry or seal it, or the setting silently degrades to
  * the machine editor (vi for anyone with no $EDITOR) with no error, no toast,
  * and no log line.
  *
@@ -351,7 +354,10 @@ async function validateOnDemandResourceShape({ arch, onDemandManifest, resources
     typeof cef?.componentVersion !== 'string' ||
     !cef.componentVersion ||
     cef.downloadTag !== `cef-${cef.componentVersion}` ||
-    cefAsset?.assetName !== `cef-${cef.componentVersion}-darwin-arm64.tar.gz` ||
+    // Which of the two is the packing rule in tooling/release-gpui/component-archive-name.mjs.
+    ![`cef-${cef.componentVersion}-darwin-arm64.tar.gz`, `cef-${cef.componentVersion}-darwin-arm64.tar.xz`].includes(
+      cefAsset?.assetName
+    ) ||
     !/^[0-9a-f]{64}$/.test(cefAsset?.sha256 ?? '') ||
     !Number.isSafeInteger(cefAsset?.sizeBytes) ||
     cefAsset.sizeBytes <= 0

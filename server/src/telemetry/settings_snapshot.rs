@@ -286,7 +286,6 @@ pub const FIELDS: &[Field] = &[
         "keepAwakeWhileWorkingSessions",
         Kind::Toggle,
     ),
-    field("terminal_shaders", "terminalShadersEnabled", Kind::Toggle),
     field("islands", "islandsEnabled", Kind::Toggle),
     field("gx_air", "gxAirEnabled", Kind::Toggle),
     field("remote_tailscale", "remoteTailscaleEnabled", Kind::Toggle),

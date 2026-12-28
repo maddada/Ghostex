@@ -366,6 +366,7 @@ pub(crate) fn view_order_items(
             "Terminal",
             !values.bool("terminalViewTabHidden"),
         ),
+        item("work", "Issues", !values.bool("issuesViewTabHidden")),
         item(
             "extension:storybook",
             "Storybook",

@@ -490,6 +490,7 @@ pub(crate) enum OneShotError {
 }
 
 /// Runs a one-shot agent command, with its prompt on stdin, for at most `limit`.
+#[crate::one_copy]
 pub(crate) async fn run_one_shot(
     paths: &GxserverPaths,
     cwd: Option<&str>,

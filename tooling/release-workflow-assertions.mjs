@@ -85,6 +85,16 @@ const RELEASE_BUILD_WORKFLOWS = [
         file: 'apps/desktop/scripts/build-macos-rust.sh',
         literal: 'cargo_args=(build --release --bin ghostex-gpui --bin ghostex-gpui-cef-helper)',
       },
+      // Without its size settings a build still passes, only bigger, so each cargo call names them here.
+      {
+        file: 'apps/desktop/scripts/build-macos-rust.sh',
+        literal: 'cargo_args+=(--config "$GPUI_DIR/release-size.toml")',
+      },
+      {
+        file: 'apps/desktop/scripts/prepare-macos-runtime.sh',
+        literal: 'cargo_profile_args+=(--config "$GXSERVER_RS_ROOT/release-size.toml")',
+      },
+      { file: 'tooling/release-gpui/macos.sh', literal: '--config "$gxserver_root/release-size.toml"' },
     ],
     file: '.github/workflows/release-gpui-macos.yml',
     platform: 'macos',
@@ -92,7 +102,13 @@ const RELEASE_BUILD_WORKFLOWS = [
   {
     // The compile step runs windows.ps1 through windows-build-watchdog.ps1.
     compileNeedles: ['windows.ps1', 'windows-build-watchdog.ps1', 'cargo '],
-    contract: [{ file: 'apps/desktop/scripts/build-windows-app.ps1', literal: 'cargo build --release' }],
+    contract: [
+      { file: 'apps/desktop/scripts/build-windows-app.ps1', literal: 'cargo build --release' },
+      {
+        file: 'apps/desktop/scripts/build-windows-app.ps1',
+        literal: '$ReleaseSize = Join-Path $CrateDir "release-size.toml"',
+      },
+    ],
     file: '.github/workflows/release-gpui-windows.yml',
     platform: 'windows',
   },
@@ -103,6 +119,10 @@ const RELEASE_BUILD_WORKFLOWS = [
       {
         file: 'apps/desktop/scripts/build-linux-rust.sh',
         literal: 'cargo_args=(build --release --bin ghostex-gpui --bin ghostex-gpui-cef-helper)',
+      },
+      {
+        file: 'apps/desktop/scripts/build-linux-rust.sh',
+        literal: 'cargo_args+=(--config "$GPUI_DIR/release-size.toml")',
       },
     ],
     file: '.github/workflows/release-gpui-linux.yml',
@@ -982,7 +1002,8 @@ export function macosNativeRuntimeAssertions() {
     'server/target/aarch64-apple-darwin/release/gxserver',
     '.dependencies/zmx/zig-out/bin/zmx',
     'apps/tray-helper/target/aarch64-apple-darwin/release/ghostex-tray',
-    'build/arm64/build-cache/screen-helper/',
+    // The names stripping takes out of zmx; without them a crash report from it names no function.
+    'build/release-symbols/helper-symbols/',
   ];
   const minSilenceSeconds = 3600;
   const locateJobs = (document) => {

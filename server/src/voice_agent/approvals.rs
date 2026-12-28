@@ -41,6 +41,7 @@ pub(super) fn waiting_outcome(pending: &PendingApproval) -> ToolOutcome {
 
 /// Runs tool `name` for a conversation; when it stopped at an approval, answers
 /// [`waiting_outcome`] and finishes the tool in the background once the user decided.
+#[crate::one_copy]
 pub(super) async fn run_in_call(
     state: Arc<AppState>,
     memory: Arc<ToolMemory>,
@@ -70,6 +71,7 @@ pub(super) enum Decision {
     Gone,
 }
 
+#[crate::one_copy]
 async fn finish_after_approval(
     state: Arc<AppState>,
     memory: Arc<ToolMemory>,

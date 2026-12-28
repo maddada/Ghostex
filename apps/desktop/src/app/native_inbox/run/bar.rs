@@ -38,6 +38,8 @@ const BAR_EDGE: f32 = 24.0;
 const BAR_GAP: f32 = 12.0;
 pub(super) const BAR_FOOT: f32 = 14.0;
 const BAR_BUTTON: f32 = 34.0;
+/// The empty edge under the answers, and under a secret's field. The bar adds its own gap.
+pub(super) const ANSWERS_FOOT: f32 = 6.0;
 /// What the last thing done keeps free at its sides: it is as wide as the list's rows.
 const NOTICE_SIDE: f32 = 8.0;
 /// How wide the page is at least when its top row also says what was done.
@@ -311,6 +313,49 @@ impl InboxPage {
         Some(notice.into_any_element())
     }
 
+    /// The reply box with its Cancel and Send, while it is open.
+    pub(super) fn run_reply_row(
+        &self,
+        p: &ModalPalette,
+        corners: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Div> {
+        let reply = self.run_view.reply.as_ref()?;
+        let skin = ModalFieldSkin {
+            background: p.raised,
+            border: p.hairline,
+            focus_border: p.muted,
+            text_size: ROW_TEXT * chat_scale(),
+            radius: corners,
+        };
+        let least = 44.0 * chat_scale();
+        let field = modal_text_area_skinned(p, &reply.input, skin, least, false, None, window, cx);
+        let row = h_flex()
+            .w_full()
+            .items_end()
+            .gap(at(SEATS_GAP))
+            .child(div().flex_1().min_w_0().child(field))
+            .child(
+                RunButton::new("Cancel")
+                    .look(Look::Quiet)
+                    .draw("inbox-run-reply-cancel", p)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.close_run_reply(cx);
+                        this.take_keyboard(window, cx);
+                        cx.notify();
+                    })),
+            )
+            .child(
+                RunButton::new("Send")
+                    .key("\u{21b5}")
+                    .look(Look::Primary)
+                    .draw("inbox-run-reply-send", p)
+                    .on_click(cx.listener(|this, _, _, cx| this.send_run_reply(cx))),
+            );
+        Some(row)
+    }
+
     /// The five seats a chat's Catch up has (gx-chat-core inbox_catch_up/seats.rs), of the same
     /// sizes: what the item does not have is dimmed, and nothing moves from one item to the next.
     pub(super) fn render_run_bar(
@@ -322,44 +367,11 @@ impl InboxPage {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let floats = self.run_floats(cx);
-        let gap = self.run_bar_gap(floats);
-        if let Some(reply) = self.run_view.reply.as_ref() {
-            return run_bar(gap)
-                .items_end()
-                .child(div().flex_1().min_w_0().child(modal_text_area_skinned(
-                    p,
-                    &reply.input,
-                    ModalFieldSkin {
-                        background: p.raised,
-                        border: p.hairline,
-                        focus_border: p.muted,
-                        text_size: ROW_TEXT * chat_scale(),
-                    },
-                    44.0 * chat_scale(),
-                    false,
-                    None,
-                    window,
-                    cx,
-                )))
-                .child(
-                    RunButton::new("Cancel")
-                        .look(Look::Quiet)
-                        .draw("inbox-run-reply-cancel", p)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.close_run_reply(cx);
-                            this.take_keyboard(window, cx);
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    RunButton::new("Send")
-                        .key("\u{21b5}")
-                        .look(Look::Primary)
-                        .draw("inbox-run-reply-send", p)
-                        .on_click(cx.listener(|this, _, _, cx| this.send_run_reply(cx))),
-                )
-                .into_any_element();
+        let gap = self.run_bar_gap();
+        if let Some(writes) =
+            self.run_reply_row(p, crate::app::window::MODAL_RADIUS_CONTROL, window, cx)
+        {
+            return run_bar(gap).child(writes).into_any_element();
         }
         let row = step.entry.row.clone();
         let on = step.id.clone();
@@ -376,12 +388,6 @@ impl InboxPage {
         let link = text(&row["link"], "url").to_string();
         let dismiss = run_dismiss(&row).filter(|_| open);
         let seen = run_seen(&row).filter(|_| open);
-        // Nothing to go on to from a notice that floats alone, and maybe nothing else to do with it.
-        let alone = floats && open;
-        if alone && !snooze && !reply && seen.is_none() && link.is_empty() && dismiss.is_none() {
-            return div().h(at(8.0)).into_any_element();
-        }
-
         let back = |seat: RunSeat, cx: &mut Context<Self>| {
             seat.tip("Go back to where you were").on(
                 "inbox-run-back",
@@ -441,7 +447,6 @@ impl InboxPage {
                 .icon("titlebar/arrow-back-up.svg")
                 .dimmed("inbox-run-reply", p),
         };
-        let has_fourth = !link.is_empty() || dismiss.is_some();
         let fourth = if !link.is_empty() {
             seat("Open")
                 .tip(text(&row["link"], "label").to_string())
@@ -499,11 +504,11 @@ impl InboxPage {
             )
         };
         run_bar(gap)
-            .when(!alone, |bar| bar.child(later))
-            .when(!alone || snooze, |bar| bar.child(snooze_seat))
-            .when(!alone || reply, |bar| bar.child(reply_seat))
-            .when(!alone || has_fourth, |bar| bar.child(fourth))
-            .when(!alone || seen.is_some(), |bar| bar.child(next))
+            .child(later)
+            .child(snooze_seat)
+            .child(reply_seat)
+            .child(fourth)
+            .child(next)
             .into_any_element()
     }
 
@@ -516,7 +521,7 @@ impl InboxPage {
     ) -> AnyElement {
         let sizes = self.run_seat_sizes();
         let empty = || div().flex_shrink_0().w(at(sizes.seat)).h(at(1.0));
-        run_bar(self.run_bar_gap(false))
+        run_bar(self.run_bar_gap())
             .children((0..4).map(|_| empty()))
             .child(
                 RunSeat::new("Done", sizes)
@@ -537,18 +542,9 @@ impl InboxPage {
             .into_any_element()
     }
 
-    /// The empty edge under the answers, and under a secret's field. The bar adds its own gap.
-    pub(super) fn run_answers_foot(&self, cx: &gpui::App) -> f32 {
-        if self.run_floats(cx) { 16.0 } else { 6.0 }
-    }
-
-    /// A low page has no room to spare, and a notice that floats alone keeps its gap over the bar.
-    fn run_bar_gap(&self, floats: bool) -> f32 {
-        if floats || self.run_is_low() {
-            4.0
-        } else {
-            BAR_GAP
-        }
+    /// A low page has no room to spare.
+    fn run_bar_gap(&self) -> f32 {
+        if self.run_is_low() { 4.0 } else { BAR_GAP }
     }
 
     fn run_seat_sizes(&self) -> SeatSizes {
@@ -568,7 +564,12 @@ impl InboxPage {
         cx: &mut Context<Self>,
     ) {
         let InboxStepId(key) = on;
-        let Some(button) = self.run_view.snooze_button.get() else {
+        // The floating card has it in its ⋯.
+        let button = match self.run_floats(cx) {
+            true => self.run_view.more_button.get(),
+            false => self.run_view.snooze_button.get(),
+        };
+        let Some(button) = button else {
             return;
         };
         self.show_menu(

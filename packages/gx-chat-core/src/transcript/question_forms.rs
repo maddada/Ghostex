@@ -81,8 +81,7 @@ pub struct ContentFence {
 }
 
 /// The fences in one message's Markdown that draw generated content: question forms that ask
-/// something, published pages and drawings. Summary mode keeps the messages that hold any in view
-/// (`turns::content_rows`), and the ? pill's list names them (`questions/content.rs`).
+/// something, published pages and drawings. The ? pill's list names them (`questions/content.rs`).
 pub fn content_fences(markdown: &str) -> Vec<ContentFence> {
     if !markdown.contains("```") && !markdown.contains("~~~") {
         return Vec::new();

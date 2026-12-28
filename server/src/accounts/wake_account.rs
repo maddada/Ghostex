@@ -13,6 +13,19 @@ pub(crate) fn rebind_exhausted(
     session: Value,
 ) -> Result<Value, DomainStateError> {
     let session = super::space_hold::before_start(repository, project, session)?;
+    // A `/login` typed in this chat while its account runs on a one-year sign-in.
+    let runtime = &session["runtimeSettings"];
+    if runtime["accountProvider"] == "claude" {
+        if let (Ok(home), Some(slot)) = (launch::home(), runtime["accountSlot"].as_str()) {
+            // Short: this can run under the lock every send needs. Refused, the sign-in stays.
+            let wait = std::time::Duration::from_secs(3);
+            if super::restore::rescue(&home, slot, wait) == super::restore::Rescue::Waits {
+                return Err(DomainStateError::bad_request(
+                    "You signed in to this account just now, and Ghostex is still saving that. Try again in a moment.",
+                ));
+            }
+        }
+    }
     let Some((account, command)) = rebind_target(repository, project, &session)? else {
         refuse_turned_off(repository, project, &session)?;
         return Ok(session);

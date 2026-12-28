@@ -366,7 +366,7 @@ pub struct ChatContext {
     #[serde(default)]
     pub clock_format: ClockFormat,
     /// How long an answer from the Inbox, Catch up or a notice waits behind its Undo, from the
-    /// Unsend setting (`composer::unsend::wait_from_settings`): 0 while Unsend is off. `None` from a
+    /// Unsend setting (`composer::unsend::answer_wait_from_settings`). `None` from a
     /// host that shows no Undo, where nothing ever waits.
     #[serde(default)]
     pub undo_ms: Option<u64>,

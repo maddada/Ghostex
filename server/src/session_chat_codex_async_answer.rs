@@ -709,6 +709,7 @@ async fn answer_already_recorded(answer: &AsyncAnswer, expected: &str) -> bool {
     .unwrap_or(false)
 }
 
+#[crate::one_copy]
 pub(crate) async fn run(
     project_id: &str,
     session_id: &str,

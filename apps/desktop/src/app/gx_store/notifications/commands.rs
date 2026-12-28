@@ -47,11 +47,21 @@ struct OpenTarget {
     storage: bool,
     /// Set on a share link that can't come back: open Settings > Share Links.
     share_links: bool,
+    /// Set on a failed update and on a computer that can't be reached: open that Settings tab.
+    settings_tab: Option<&'static str>,
     /// Needs-input / question notification: also open the question's details panel on desktop.
     needs_input: bool,
     /// Set on a computer's low memory or disk row (`sessionId` "computer:load"): start the fix
     /// agent on that computer, not a session (app/computer_load_warning.rs).
     computer_load: bool,
+}
+
+fn settings_tab_of(open_view: Option<&str>) -> Option<&'static str> {
+    match open_view? {
+        "updates" => Some("updates"),
+        "computers" => Some("remoteMachines"),
+        _ => None,
+    }
 }
 
 impl OpenTarget {
@@ -77,6 +87,7 @@ impl OpenTarget {
             security: item["securityEntry"].is_u64(),
             storage: item["openView"].as_str() == Some("storage"),
             share_links: item["openView"].as_str() == Some("shareLinks"),
+            settings_tab: settings_tab_of(item["openView"].as_str()),
             needs_input: item["kind"].as_str() == Some("needsInput"),
             computer_load: item["kind"].as_str() == Some("computerLoad"),
         })
@@ -93,6 +104,7 @@ impl OpenTarget {
             security: item.security_entry.is_some(),
             storage: item.open_view.as_deref() == Some("storage"),
             share_links: item.open_view.as_deref() == Some("shareLinks"),
+            settings_tab: settings_tab_of(item.open_view.as_deref()),
             needs_input: item.kind
                 == crate::notification_feed::GpuiNotificationFeedKind::NeedsInput,
             computer_load: item.kind
@@ -604,6 +616,12 @@ impl GhostexGpuiApp {
                 }
                 return;
             }
+            if let Some(tab) = target.settings_tab {
+                if target.machine.is_local() {
+                    self.open_gpui_settings_tab_from_new_thread_picker(tab, cx);
+                }
+                return;
+            }
             if target.computer_load {
                 self.open_computer_load_notification(
                     &computer_load_machine_id(&target.machine),
@@ -684,6 +702,23 @@ impl GhostexGpuiApp {
                         this.gx_store_store_notification_feed(machine.clone(), message, cx);
                     }
                     this.open_computer_load_notification(&computer_load_machine_id(&machine), cx);
+                });
+            })
+            .detach();
+            return;
+        }
+        // Like the links: a remote computer's updates and computers are in the Settings there.
+        if let Some(tab) = target.settings_tab {
+            let machine = target.machine;
+            cx.spawn(async move |this, cx| {
+                let marked = update_notification_feed(route, mark_read).await;
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(message) = marked {
+                        this.gx_store_store_notification_feed(machine.clone(), message, cx);
+                    }
+                    if machine.is_local() {
+                        this.open_gpui_settings_tab_from_new_thread_picker(tab, cx);
+                    }
                 });
             })
             .detach();

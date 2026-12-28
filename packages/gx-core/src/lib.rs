@@ -34,6 +34,7 @@ pub mod custom_links;
 mod doc_sync;
 pub mod flow_lanes;
 mod focus;
+mod fold_all;
 pub mod git_menu;
 #[cfg(test)]
 mod handoff_fixture_tests;
@@ -124,15 +125,16 @@ pub use crate::inbox_list::{
 };
 pub use crate::inbox_run::{
     InboxMark, InboxPart, InboxRun, InboxRunEntry, InboxRunGroup, InboxRunKind, InboxRunPhase,
-    InboxRunProject, InboxRunSection, InboxRunStep, InboxSectionState, InboxStepId, InboxTally,
+    InboxRunPlaces, InboxRunProject, InboxRunSection, InboxRunStep, InboxSectionState, InboxStepId,
+    InboxTally,
 };
 pub use crate::keys::{
     decode_uri_component, encode_uri_component, encode_workspace_subgroup_id,
     parse_workspace_subgroup_id, MachineId, ProjectKey, SessionKey,
 };
 pub use crate::notification_feed::{
-    notification_feed_jump_target, notification_feed_state_message, NotificationFeedCommand,
-    NOTIFICATION_FEED_READ_ENDPOINT, NOTIFICATION_FEED_STATE_MESSAGE_TYPE,
+    blocks_work, counts_in_bell, notification_feed_jump_target, notification_feed_state_message,
+    NotificationFeedCommand, NOTIFICATION_FEED_READ_ENDPOINT, NOTIFICATION_FEED_STATE_MESSAGE_TYPE,
     NOTIFICATION_FEED_UPDATE_ENDPOINT,
 };
 pub use crate::notification_feeds::{
@@ -290,6 +292,7 @@ pub mod quick_tiles {
         QUICK_TILE_GAP, QUICK_TILE_MIN_WIDTH,
     };
 }
+pub use crate::fold_all::{fold_all_look, toggle_fold_all};
 pub use crate::sidebar_menu::{
     starts_by_itself, AgentChoicePlace, AgentChoiceScope, AgentChoices, AGENT_CHOICES_STORAGE_KEY,
     AGENT_CHOICE_SCOPE_SETTING_KEY,

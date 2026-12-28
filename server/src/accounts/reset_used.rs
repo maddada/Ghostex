@@ -261,6 +261,7 @@ pub(crate) fn spawn(state: &AppState, provider: Provider, login: Login, source: 
 
 /// The limit card's "I reset it, continue": every session on this session's login that waits on
 /// its limit, this one included whatever its screen shows now.
+#[crate::one_copy]
 pub(crate) async fn answer(
     state: &AppState,
     params: &Map<String, Value>,
@@ -383,6 +384,7 @@ fn still_due(state: &AppState, key: &SessionKey, source: Source) -> Option<bool>
 
 /// Interrupts the session's turn when it is still running (a Codex asleep on the limit's
 /// Retry-After), then claims and sends its usage-limit Continue. False when nothing was claimed.
+#[crate::one_copy]
 async fn continue_one(state: Arc<AppState>, target: &Target, source: Source) -> bool {
     // Checked before the interrupt: interrupting a session already being continued would cancel
     // that Continue, and the claim below would then find it `retrying` and send none.
@@ -445,6 +447,7 @@ async fn continue_one(state: Arc<AppState>, target: &Target, source: Source) -> 
 /// Continues every session waiting on `login`: coordinators one after another, so each is back
 /// before its threads report to it, then the rest together. Returns how many were continued or
 /// are being continued.
+#[crate::one_copy]
 async fn continue_after_reset(
     state: Arc<AppState>,
     provider: Provider,

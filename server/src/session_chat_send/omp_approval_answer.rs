@@ -187,6 +187,7 @@ pub(crate) fn is_omp_approval_guard(steps: &[SessionChatSendStep]) -> bool {
 /// derived from a stored bash hook card answered in the terminal before the screen shows one
 /// (CDXC:SessionChat 2026-11-26 DECISION above `answer_terminal_key` in
 /// session_chat_resume_picker.rs).
+#[crate::one_copy]
 pub(crate) async fn refuse_key_on_omp_tool_approval(
     state: &AppState,
     target: &SessionChatSendTarget,

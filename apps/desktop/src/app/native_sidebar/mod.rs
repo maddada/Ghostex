@@ -100,6 +100,7 @@ pub(crate) mod state;
 pub(crate) mod status;
 mod sticky;
 pub(crate) mod threads;
+mod unsend_card;
 // The Unified store builds the Project sidebar's "N older threads" row for its cards (gx_store/unified_sidebar.rs).
 pub(crate) use threads::OlderThreadsRow;
 #[cfg(not(ghostex_web))]

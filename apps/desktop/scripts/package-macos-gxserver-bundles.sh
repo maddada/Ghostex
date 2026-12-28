@@ -12,6 +12,8 @@ set -euo pipefail
 #   <package>/GhostexScreen.app/Contents/MacOS/ghostex-screen (com.madda.ghostex.screen, when given)
 #
 # Usage: package-macos-gxserver-bundles.sh <package-dir> <gxserver-binary> <zmx-binary> <version> [<tray-helper-binary>] [<screen-helper-binary>]
+#        package-macos-gxserver-bundles.sh --screen-only <folder> <screen-helper-binary> <version>
+#        (GhostexScreen.app alone, for the release's first-use part: tooling/first-use-parts/recipes/screen-helper.sh)
 #
 # CDXC:RemoteScreen 2026-12-16 WHY: the remote screen helper (apps/screen-helper, GPL, its own
 # program) shipped in no macOS build, so Remote screen said "the screen helper is missing" on every
@@ -47,6 +49,11 @@ set -euo pipefail
 # to approve a helper they could not tie to Ghostex. The icon and the name are not part of the
 # signature's designated requirement (bundle id + Team ID), so existing approvals carry over.
 
+SCREEN_ONLY=0
+if [[ "${1:-}" == "--screen-only" && "$#" == 4 ]]; then
+	SCREEN_ONLY=1
+	set -- "$2" "" "" "$4" "" "$3"
+fi
 if [[ "$#" -lt 4 || "$#" -gt 6 ]]; then
 	echo "Usage: $0 <package-dir> <gxserver-binary> <zmx-binary> <version> [<tray-helper-binary>] [<screen-helper-binary>]" >&2
 	exit 2
@@ -148,6 +155,21 @@ EOF_PLIST
 	/usr/bin/plutil -lint -s "$bundle_dir/Contents/Info.plist"
 }
 
+# write_screen_bundle: GhostexScreen.app with the licence texts build-screen-helper.sh stages beside
+# the binary (GPL for the helper, MIT for voxl, BSD for Opus) and the versions in it.
+write_screen_bundle() {
+	local licence
+	write_bundle "$SCREEN_BUNDLE" ghostex-screen "$SCREEN_BINARY" com.madda.ghostex.screen "Ghostex Screen"
+	for licence in LICENSE.ghostex-screen SOURCES.ghostex-screen LICENSE.voxl LICENSE.opus; do
+		cp "$(dirname "$SCREEN_BINARY")/$licence" "$PACKAGE_DIR/$SCREEN_BUNDLE/Contents/Resources/$licence"
+	done
+}
+
+if [[ "$SCREEN_ONLY" == 1 ]]; then
+	write_screen_bundle
+	exit 0
+fi
+
 mkdir -p "$PACKAGE_DIR/bin"
 write_bundle "$GXSERVER_BUNDLE" gxserver "$GXSERVER_BINARY" com.madda.ghostex.gxserver "Ghostex Server"
 write_bundle "$ZMX_BUNDLE" zmx "$ZMX_BINARY" com.madda.ghostex.zmx "Ghostex Sessions"
@@ -157,11 +179,7 @@ else
 	rm -rf "${PACKAGE_DIR:?}/$TRAY_BUNDLE"
 fi
 if [[ -n "$SCREEN_BINARY" ]]; then
-	write_bundle "$SCREEN_BUNDLE" ghostex-screen "$SCREEN_BINARY" com.madda.ghostex.screen "Ghostex Screen"
-	# The licence texts build-screen-helper.sh stages beside the binary (GPL for the helper, MIT for voxl, BSD for Opus) and the versions in it.
-	for licence in LICENSE.ghostex-screen SOURCES.ghostex-screen LICENSE.voxl LICENSE.opus; do
-		cp "$(dirname "$SCREEN_BINARY")/$licence" "$PACKAGE_DIR/$SCREEN_BUNDLE/Contents/Resources/$licence"
-	done
+	write_screen_bundle
 else
 	rm -rf "${PACKAGE_DIR:?}/$SCREEN_BUNDLE"
 fi

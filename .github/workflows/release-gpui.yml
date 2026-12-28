@@ -366,7 +366,7 @@ jobs:
             directory: server
             kache_store_set: gxserver-linux-x64-1
     env:
-      CEF_PATH: ${{ github.workspace }}/apps/desktop/build/cef-cache
+      CEF_PATH: ${{ github.workspace }}/apps/desktop/build/cef-cache/codecs
       CARGO_INCREMENTAL: '0'
       ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/build/zig-global-cache
     steps:
@@ -395,7 +395,7 @@ jobs:
         id: cache_keys
         run: |
           {
-            printf 'cef=%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)"
+            printf 'cef=%s-%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)" "$(git rev-parse --short=12 HEAD:apps/desktop/cef-distribution.json)"
             printf 'zig=%s\n' "$(git rev-parse HEAD:.dependencies/ghostty)"
           } >> "$GITHUB_OUTPUT"
       - name: Restore Cargo registry cache
@@ -624,6 +624,19 @@ jobs:
       contents: write
       id-token: write
     uses: ./.github/workflows/release-gpui-code-grammars.yml
+    with:
+      publish: ${{ !inputs.build_only }}
+    secrets: inherit
+
+  # The parts of the desktop app that download on first use (release-gpui-first-use-parts.yml).
+  # Like Collab, the OS jobs wait for the published archives right before they seal.
+  first-use-parts:
+    needs: prepare
+    permissions:
+      attestations: write
+      contents: write
+      id-token: write
+    uses: ./.github/workflows/release-gpui-first-use-parts.yml
     with:
       publish: ${{ !inputs.build_only }}
     secrets: inherit
