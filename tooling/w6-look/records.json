@@ -1,0 +1,192 @@
+{
+ "components": {
+  "code-grammars-common": {
+   "name": "code-grammars-common",
+   "componentVersion": "1-1-e150f39c3472",
+   "downloadTag": "code-grammars-common-1-1-e150f39c3472",
+   "githubRepo": "maddada/ghostex-components",
+   "platforms": {
+    "darwin-arm64": {
+     "assetName": "code-grammars-common-1-1-e150f39c3472-darwin-arm64.tar.xz",
+     "sha256SidecarName": "code-grammars-common-1-1-e150f39c3472-darwin-arm64.tar.xz.sha256",
+     "sha256": "592dd73e6e39a4bb07b2452c158a594fd763f0f2e800a77783c63e4a6342bb87",
+     "sizeBytes": 824980,
+     "signature": "kX1BzzPuZh4enXn+SrwyXK20B44QLUI4YpmIVGgEhO8Xa7kuhPN7g8rqfiwdGB57ZkCfwViVycg/fnn442YuDg=="
+    },
+    "linux-arm64": {
+     "assetName": "code-grammars-common-1-1-e150f39c3472-linux-arm64.tar.xz",
+     "sha256SidecarName": "code-grammars-common-1-1-e150f39c3472-linux-arm64.tar.xz.sha256",
+     "sha256": "f90ea6f71084465d166738a3528e927d07871217eb14c8b11019bac486eb8dee",
+     "sizeBytes": 793620,
+     "signature": "KYDnY8UeSgDhC640R6ssowQzO7wPzkdGUlFDzdZZAooNSxQ5X3K3Z6XKtJEq1L0RkdVBYKdw4NSVINUdshNWCw=="
+    },
+    "linux-x64": {
+     "assetName": "code-grammars-common-1-1-e150f39c3472-linux-x64.tar.xz",
+     "sha256SidecarName": "code-grammars-common-1-1-e150f39c3472-linux-x64.tar.xz.sha256",
+     "sha256": "f79fc81484a6dfbd77ddbaaae4bd022fbaf478a1114ed6db3092375dfdf6c056",
+     "sizeBytes": 950980,
+     "signature": "RtZZMladdcG766PPMAKhORdrR1TRtHYVzDuDp/qLmEa2KqFKtDHG2CvnmWSEPh/3sdiwuZqpIT+gJvxnwKKMAw=="
+    },
+    "windows-arm64": {
+     "assetName": "code-grammars-common-1-1-e150f39c3472-windows-arm64.tar.xz",
+     "sha256SidecarName": "code-grammars-common-1-1-e150f39c3472-windows-arm64.tar.xz.sha256",
+     "sha256": "e2846cb600d29793a7220f3c72172197e6cb4e95d3cf252a3090e9a0a632893b",
+     "sizeBytes": 829628,
+     "signature": "cNyH127LCJDGqYSsa/L12MNUg2SytAnz8PIiQHZuukexSWlOpmK/kFkMD+pX1dZkLRNoTcnDoS+LgP+cs/4yDA=="
+    },
+    "windows-x64": {
+     "assetName": "code-grammars-common-1-1-e150f39c3472-windows-x64.tar.xz",
+     "sha256SidecarName": "code-grammars-common-1-1-e150f39c3472-windows-x64.tar.xz.sha256",
+     "sha256": "fd9dbc489a7171813ccb5863c358082599c256080a1d2a4104491cca601d041c",
+     "sizeBytes": 862804,
+     "signature": "qh1+3Ly8t5x1i+WmPWQr9Sbu0Ey4F3uHF6L5dYtPt1s36lLj3Af6f+IBCXl7jsO7BmTTpuFp0GCacOYPt88/Bw=="
+    }
+   }
+  },
+  "diagrams-maths": {
+   "name": "diagrams-maths",
+   "componentVersion": "1-1-14b7d363eaa3",
+   "downloadTag": "diagrams-maths-1-1-14b7d363eaa3",
+   "githubRepo": "maddada/ghostex-components",
+   "platforms": {
+    "darwin-arm64": {
+     "assetName": "diagrams-maths-1-1-14b7d363eaa3-darwin-arm64.tar.xz",
+     "sha256SidecarName": "diagrams-maths-1-1-14b7d363eaa3-darwin-arm64.tar.xz.sha256",
+     "sha256": "bb990c8e67c1aa3f8674df2925f3916367879d32f2b0356bb5ea823628ffb361",
+     "sizeBytes": 1926008,
+     "signature": "i+jpUBk302GtJ48knIqOuBjevkKIzM8zc8p9kduXR/x+uerfSGOwoSaQRwL1ctQ3Rt0T3DLZGDBU6alMHJCSAA=="
+    },
+    "linux-arm64": {
+     "assetName": "diagrams-maths-1-1-14b7d363eaa3-linux-arm64.tar.xz",
+     "sha256SidecarName": "diagrams-maths-1-1-14b7d363eaa3-linux-arm64.tar.xz.sha256",
+     "sha256": "8a5762b8406c5084a0a6f68acaf426e82e1ff685913c5b465846031372b2a22c",
+     "sizeBytes": 2058484,
+     "signature": "8TkV2DQ77a9/vDhpQnj36rjfifqSIMjDVZPrm8hMCmt4LW3Tlynm68nCOHcI0+fwhy8X4MZHH5Ao8IGFSeZsAA=="
+    },
+    "linux-x64": {
+     "assetName": "diagrams-maths-1-1-14b7d363eaa3-linux-x64.tar.xz",
+     "sha256SidecarName": "diagrams-maths-1-1-14b7d363eaa3-linux-x64.tar.xz.sha256",
+     "sha256": "fbbc3ce54e438405d06ad40c153c603d841bfb3b0865f55aa7d0e1352fbe94eb",
+     "sizeBytes": 2408380,
+     "signature": "EdjYhIuKmoYHKZhpdOKwFVkE0hT7+T/J9j7wLVLJ+hfoSayR2Uz2uwVwkUtbCeU/7IJHoLE9FNia1IiBcsjkDQ=="
+    },
+    "windows-arm64": {
+     "assetName": "diagrams-maths-1-1-14b7d363eaa3-windows-arm64.tar.xz",
+     "sha256SidecarName": "diagrams-maths-1-1-14b7d363eaa3-windows-arm64.tar.xz.sha256",
+     "sha256": "7d0e917004a48199d3e0f91c1da15533334156e23e6e138f6536416de8899163",
+     "sizeBytes": 2042924,
+     "signature": "d1nyz9eapFSfu88L8EnenQoQM5jqWT9wSUsu+eXZpER+loGKWl9Pfgn2YGY+ozKgez6afHT1spfUjlEALPtcAQ=="
+    },
+    "windows-x64": {
+     "assetName": "diagrams-maths-1-1-14b7d363eaa3-windows-x64.tar.xz",
+     "sha256SidecarName": "diagrams-maths-1-1-14b7d363eaa3-windows-x64.tar.xz.sha256",
+     "sha256": "3c1b9139a1ccadd46ce20b8fb5ede3df86b95e099e1bb711ded315fd2d650c13",
+     "sizeBytes": 2398888,
+     "signature": "8P331Yinqr/uViqk2BsFsf+G5nM8iWAkmRlmyCpL62xEvVZM3DgXjfSn65tBXxf/p+58lJgBP8RClkdxSKIvAA=="
+    }
+   }
+  },
+  "prompt-editor": {
+   "name": "prompt-editor",
+   "componentVersion": "1-1-fd92f521067e",
+   "downloadTag": "prompt-editor-1-1-fd92f521067e",
+   "githubRepo": "maddada/ghostex-components",
+   "platforms": {
+    "darwin-arm64": {
+     "assetName": "prompt-editor-1-1-fd92f521067e-darwin-arm64.tar.xz",
+     "sha256SidecarName": "prompt-editor-1-1-fd92f521067e-darwin-arm64.tar.xz.sha256",
+     "sha256": "a6ccf12559a9c5eab62ad00f51681376320092dbd57e76d6c4266f5aa7bf344c",
+     "sizeBytes": 271716,
+     "signature": "VNHot6tXBEWM3flnRi2MN7YnGDxJs7/C39lIBdpEa5sgWfgUl6MvZAmTMzuCL+l/OJ3rGs7lfdDUulixUteJBw=="
+    },
+    "windows-arm64": {
+     "assetName": "prompt-editor-1-1-fd92f521067e-windows-arm64.tar.xz",
+     "sha256SidecarName": "prompt-editor-1-1-fd92f521067e-windows-arm64.tar.xz.sha256",
+     "sha256": "551ecd4bf851a7c7bc52b17355c0f97316003e5a8c6da73c3ba4050fc2b65438",
+     "sizeBytes": 636104,
+     "signature": "5egaw7IrSpisKo63laYu135hXAfg3UpgIxe9VnOrK0QOm50ojSRjP+aTM2WuQP2VEE25+qBe+bR5OfEIS62FCg=="
+    },
+    "windows-x64": {
+     "assetName": "prompt-editor-1-1-fd92f521067e-windows-x64.tar.xz",
+     "sha256SidecarName": "prompt-editor-1-1-fd92f521067e-windows-x64.tar.xz.sha256",
+     "sha256": "d56c1078a9d07467f712d7bdc755b59cdb0a591bd86e047417583ec95f5fdd13",
+     "sizeBytes": 691408,
+     "signature": "J9IxnVV+79gY1w+y3O9RHkNMU5Pbni8sVxxISurQOWvN2wbeSlsOvxHP8fNQUZGUZbVfwuumd4t7+zbLKzPuAw=="
+    }
+   }
+  },
+  "screen-helper": {
+   "name": "screen-helper",
+   "componentVersion": "1-1-75197434543d",
+   "downloadTag": "screen-helper-1-1-75197434543d",
+   "githubRepo": "maddada/ghostex-components",
+   "platforms": {
+    "darwin-arm64": {
+     "assetName": "screen-helper-1-1-75197434543d-darwin-arm64.tar.xz",
+     "sha256SidecarName": "screen-helper-1-1-75197434543d-darwin-arm64.tar.xz.sha256",
+     "sha256": "1ed21c1663e632ea90536ce58685966628419a279205ffab24f41d0c50cac8dd",
+     "sizeBytes": 3651640,
+     "signature": "SR9bu0oUp3gow0wZn++qPxEKmxrYfnAkC/ur1zhu96HEJAPKf7FEEJlreFII9fCR4EpZ5CUscmW2BSMGLVuDCA=="
+    },
+    "linux-arm64": {
+     "assetName": "screen-helper-1-1-75197434543d-linux-arm64.tar.xz",
+     "sha256SidecarName": "screen-helper-1-1-75197434543d-linux-arm64.tar.xz.sha256",
+     "sha256": "bdbb0a1bde01c9e3b1f135b55af1c5d4393087c52ffffa4d1037c7ae1fe6c021",
+     "sizeBytes": 4639692,
+     "signature": "G8q6M05Cuog5V+lSyTOkSPfR3VnVZW5jELA/YwkBr6QqCpP5M46Zun1ClvVlY+bckaXnhMBBElG/ikvYZLaKAQ=="
+    },
+    "linux-x64": {
+     "assetName": "screen-helper-1-1-75197434543d-linux-x64.tar.xz",
+     "sha256SidecarName": "screen-helper-1-1-75197434543d-linux-x64.tar.xz.sha256",
+     "sha256": "6d8028bace65b1cc63de72f413216f004e237557c0014ec652e37af5ef0e94ff",
+     "sizeBytes": 5275576,
+     "signature": "WU0c7joQDxDS6gbqWIIoD+bUPsmKrbcS5nDWZsazdd7IdbvYvIEueGlXdcyQEHyippqSyUmc3GNA1RbUrMUBAw=="
+    },
+    "windows-arm64": {
+     "assetName": "screen-helper-1-1-75197434543d-windows-arm64.tar.xz",
+     "sha256SidecarName": "screen-helper-1-1-75197434543d-windows-arm64.tar.xz.sha256",
+     "sha256": "16f169a33528d198b45e376c840ca0d6ab55fd1c06d6ea90b9d0f2361f8e6858",
+     "sizeBytes": 3856380,
+     "signature": "EcewTZKgo4YJol+cVffiofO+DNXSgFHTAQMzwNqgz9HuUkUGh5Iv+y90rC6fthuOc31EpHga3A2Tvq3fRTcaDg=="
+    },
+    "windows-x64": {
+     "assetName": "screen-helper-1-1-75197434543d-windows-x64.tar.xz",
+     "sha256SidecarName": "screen-helper-1-1-75197434543d-windows-x64.tar.xz.sha256",
+     "sha256": "0f0e40c8e6e25487b5bf1acda34d0afc8d06fade1ee3600c245bb84e19274968",
+     "sizeBytes": 4493020,
+     "signature": "SGCzjZ9Cq5tH77vt7Za5uZFU1JYFH8SY4Rf9dDTnGhd44KMul1JzenMyqMn/mbBVRtbTvzOdghqbg/QN8yE7DA=="
+    }
+   }
+  },
+  "sounds": {
+   "name": "sounds",
+   "componentVersion": "1-1-4584200c842c",
+   "downloadTag": "sounds-1-1-4584200c842c",
+   "githubRepo": "maddada/ghostex-components",
+   "platforms": {
+    "any": {
+     "assetName": "sounds-1-1-4584200c842c-any.tar.xz",
+     "sha256SidecarName": "sounds-1-1-4584200c842c-any.tar.xz.sha256",
+     "sha256": "0663feca3adc0636489ac070d4f634cd2fcf43ac58059a76ce83b8fb127026e9",
+     "sizeBytes": 282768,
+     "signature": "xjeEb85zmmOLdBitY051akrGVpeCVtkCluaIVJwq1nH2K4l6RFuuzKTAw635SOcwH+h5Na72L0zdI6zZ/C1oDA=="
+    }
+   }
+  },
+  "video-converter": {
+   "name": "video-converter",
+   "componentVersion": "1-1-20f9b4faba10",
+   "downloadTag": "video-converter-1-1-20f9b4faba10",
+   "githubRepo": "maddada/ghostex-components",
+   "platforms": {
+    "darwin-arm64": {
+     "assetName": "video-converter-1-1-20f9b4faba10-darwin-arm64.tar.xz",
+     "sha256SidecarName": "video-converter-1-1-20f9b4faba10-darwin-arm64.tar.xz.sha256",
+     "sha256": "86545088145452566fb710ab4c42501e1c6823420e7293bd4a01f4e973735e2c",
+     "sizeBytes": 690012,
+     "signature": "NnQZHVNksgY6zZ3dDAKYKYXU3MPJV3kerb1cmpjRjzU9IRIOu439DB8Z4uHOJD2NGaOymgNbIEccDF4k/iV2BQ=="
+    }
+   }
+  }
+ }
+}
