@@ -146,6 +146,10 @@ impl GhostexGpuiApp {
             || request.initial_remote_section.is_some()
             || request.initial_section.is_some();
         let page = (named || !searching).then_some(page);
+        if was_on != page {
+            // It told how something pressed on the page before went.
+            checks.mesh.notice.clear();
+        }
         if page.is_some() {
             // The same words typed again flash their page again.
             checks.search_flash.0 = None;
