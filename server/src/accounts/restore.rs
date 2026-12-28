@@ -308,7 +308,8 @@ fn read_state(home: &Path, slot: &ClaudeSlot) -> SlotState {
     }
 }
 
-/// cswap's saved copy of the slot's login: its `claude-swap` Keychain item, else its file store.
+/// cswap's saved copy of the slot's login: its file store first (`.enc` wins on macOS too,
+/// including for >2 KB logins in claude-swap 1.7.0+), else its `claude-swap` Keychain item.
 fn saved_copy(home: &Path, slot: &ClaudeSlot) -> Result<Option<Generation>, ()> {
     Ok(saved_login(home, slot.selector(), slot.email())?
         .as_deref()
@@ -316,19 +317,22 @@ fn saved_copy(home: &Path, slot: &ClaudeSlot) -> Result<Option<Generation>, ()> 
 }
 
 /// The credentials text of cswap's saved copy for `selector`, filed under `email`.
+/// Follows claude-swap's own `.enc`-wins precedence: the file store is checked before the
+/// `claude-swap` Keychain item so a large login (>2 KB on macOS in 1.7.0+) or a fallback file
+/// written while the Keychain was locked is never shadowed by a stale Keychain entry.
 pub(super) fn saved_login(home: &Path, selector: &str, email: &str) -> Result<Option<String>, ()> {
-    if let Some(text) = keychain("claude-swap", &format!("account-{selector}-{email}"))? {
-        return Ok(Some(text));
-    }
     let vault = super::claude_resets::swap_root(home)
         .join(format!("credentials/.creds-{selector}-{email}.enc"));
-    Ok(std::fs::read_to_string(vault).ok().and_then(|text| {
+    if let Some(text) = std::fs::read_to_string(vault).ok().and_then(|text| {
         use base64::Engine;
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(text.trim())
             .ok()?;
         String::from_utf8(bytes).ok()
-    }))
+    }) {
+        return Ok(Some(text));
+    }
+    keychain("claude-swap", &format!("account-{selector}-{email}"))
 }
 
 /// The login Claude reads for config folder `dir`: its Keychain item (named after the folder, or

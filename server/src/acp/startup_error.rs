@@ -360,8 +360,9 @@ pub(crate) fn looks_like_auth_error(message: &str) -> bool {
         || lower.contains("missing api key")
         || lower.contains("no api key")
         || lower.contains("has no stored credentials")
-        // Claude Swap's words for a saved login that is signed out.
+        // Claude Swap's words for a saved login that is signed out or rejected on refresh (1.8.0+).
         || lower.contains("failed validation. log in with that account")
+        || lower.contains("refused the stored login")
         // Pi and OMP with no provider signed in ("No API key found for the selected model. Use
         // /login to log into a provider", "No model selected. Use /login, set an API key…").
         || lower.contains("use /login")
