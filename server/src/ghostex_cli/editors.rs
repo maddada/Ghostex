@@ -1307,7 +1307,7 @@ fn download_ghostex_editor() -> Result<String, EditorError> {
     #[cfg(any(target_os = "macos", windows))]
     if ghostex_editor_downloadable() {
         use crate::first_use::prompt_editor::NotReady;
-        eprintln!("Downloading the prompt editor…");
+        eprintln!("Loading the prompt editor…");
         match crate::first_use::prompt_editor::download(log_prompt_editor_download) {
             Ok(_) => {
                 if let Some(executable) = resolve_ghostex_editor_executable() {
@@ -1321,7 +1321,7 @@ fn download_ghostex_editor() -> Result<String, EditorError> {
             }
             Err(NotReady::StillDownloading) => {
                 return Err(EditorError::unavailable(
-                    "It is still downloading, so try again in a few minutes.",
+                    "It is still loading, so try again in a few minutes.",
                 ));
             }
             Err(NotReady::NotOffered) => {}
