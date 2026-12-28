@@ -678,6 +678,8 @@ pub(crate) struct NativeChatView {
     /// The message the send gate holds, as it was when the hold began (send_watch.rs).
     pub(super) held_log: Option<super::send_watch::HeldLog>,
     pub(crate) composer_ready: bool,
+    /// What the box opened with from the store.
+    stored_draft: ghostex_gx_chat_core::composer::view_drafts::StoredDraft,
     pub(crate) expanded: FoldKeys,
     /// Pending page-answers disclosure cards waiting to move onto their settled transcript row.
     pub(super) retired_answer_cards: std::collections::VecDeque<RetiredAnswerCard>,
@@ -1232,6 +1234,7 @@ impl NativeChatView {
             last_send_at: None,
             held_log: None,
             composer_ready: false,
+            stored_draft: Default::default(),
             expanded: FoldKeys::default(),
             retired_answer_cards: Default::default(),
             recent_real_answer_rows: Default::default(),
@@ -1927,11 +1930,26 @@ impl NativeChatView {
         self.focus_requested = focus_requested;
     }
 
-    /// Puts what was typed for this chat before it had a box in front of what was typed since. It
-    /// is one text: the box took the keys in the middle of it.
-    pub(crate) fn put_typed_ahead(&mut self, typed: &str, focus: bool, cx: &mut Context<Self>) {
+    /// What this chat starts with, and what was typed for it before it had a box, join what the box
+    /// has by now.
+    pub(crate) fn open_with(
+        &mut self,
+        starts: &str,
+        typed: &str,
+        focus: bool,
+        cx: &mut Context<Self>,
+    ) {
         let focus_requested = self.focus_requested || focus;
-        let next = format!("{typed}{}", self.draft);
+        let starts = ghostex_gx_chat_core::composer::references::renumber_image_references(
+            &self.draft,
+            starts,
+        );
+        let next = ghostex_gx_chat_core::composer::view_drafts::opening_text(
+            &starts,
+            &self.stored_draft,
+            typed,
+            &self.draft,
+        );
         self.replace_draft(&next, false, false, cx);
         self.focus_requested = focus_requested;
     }
@@ -2374,6 +2392,11 @@ impl NativeChatView {
                     self.draft_id = entry["version"]["draftId"].as_str().unwrap_or_default().to_string();
                     self.draft_revision = entry["version"]["revision"].as_u64().unwrap_or(1);
                     let restored = if entry["parked"] == true || entry["submitted"] == true { String::new() } else { entry["text"].as_str().unwrap_or_default().to_string() };
+                    self.stored_draft = ghostex_gx_chat_core::composer::view_drafts::StoredDraft::new(
+                        &restored,
+                        entry["updatedAt"].as_f64(),
+                        crate::app::gx_chat::now_millis() as f64,
+                    );
                     // Text that went in before the chat box was ready (typed keys or a review
                     // comment pill) joins the restored draft.
                     let draft = match &local_draft {
