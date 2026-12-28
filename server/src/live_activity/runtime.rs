@@ -697,9 +697,13 @@ fn read_remote(
     started_epoch: u64,
 ) -> (Option<(Vec<Value>, Vec<Value>)>, u64) {
     let mut attempt_epoch = started_epoch;
-    let Some(projects) = peer_rpc(computer, "/api/listProjects", json!({}), &mut attempt_epoch)
-        .and_then(crate::inbox_list::take_marked_projects)
-    else {
+    let Some(projects) = peer_rpc(
+        computer,
+        "/api/listProjects",
+        json!({ "mutes": true }),
+        &mut attempt_epoch,
+    )
+    .and_then(crate::inbox_list::take_marked_projects) else {
         return (None, attempt_epoch);
     };
     let Some(sessions) = peer_rpc(

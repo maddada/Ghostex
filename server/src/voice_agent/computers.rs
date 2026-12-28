@@ -135,7 +135,7 @@ async fn listing(state: &Arc<AppState>, computer: &ConnectedComputer) -> Result<
             state,
             Some(&owner),
             "/api/listProjects",
-            json!({ "slim": true }),
+            json!({ "slim": true, "mutes": true }),
             LIST_TIMEOUT,
         ),
     );

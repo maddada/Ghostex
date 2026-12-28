@@ -224,6 +224,7 @@ fn cached_set(db: &Connection, build: bool, metadata: bool) -> Option<Arc<Projec
                     .map(|project_id| (project_id.to_string(), index))
             })
             .collect();
+        crate::inbox_list::take_in_worktrees(&projects);
         let set = Arc::new(ProjectSet {
             projects,
             by_id,
@@ -245,6 +246,9 @@ pub(crate) enum ListProjectsResult {
     Read(Vec<Value>),
     Current(String),
     Versioned(Arc<ProjectSet>, String),
+    /// The same list with `mutedProjectIds`, for another computer that asks with `mutes`: a mute
+    /// changes no project row, so the kept text knows nothing of it.
+    WithMutes(Box<ListProjectsResult>),
 }
 
 impl serde::Serialize for ListProjectsResult {
@@ -252,27 +256,28 @@ impl serde::Serialize for ListProjectsResult {
         #[derive(serde::Serialize)]
         struct ListResult<'a> {
             projects: &'a [Value],
-            #[serde(rename = "mutedProjectIds", skip_serializing_if = "Vec::is_empty")]
-            muted: Vec<&'a str>,
-        }
-        /// The kept text with the muted projects added: a mute changes no project row.
-        fn with_mutes(text: &RawValue, projects: &[Value]) -> Option<Box<RawValue>> {
-            let muted = crate::inbox_list::muted_ids(projects);
-            let open = text.get().strip_suffix('}').filter(|_| !muted.is_empty())?;
-            let muted = serde_json::to_string(&muted).ok()?;
-            RawValue::from_string(format!("{open},\"mutedProjectIds\":{muted}}}")).ok()
-        }
-        fn send<S: serde::Serializer>(
-            text: &RawValue,
-            projects: &[Value],
-            serializer: S,
-        ) -> Result<S::Ok, S::Error> {
-            match with_mutes(text, projects) {
-                Some(marked) => marked.serialize(serializer),
-                None => text.serialize(serializer),
-            }
         }
         match self {
+            Self::WithMutes(list) => {
+                let muted = match list.as_ref() {
+                    Self::Cached(set)
+                    | Self::CachedSlim(set)
+                    | Self::CachedSlimChosenIconRefs(set)
+                    | Self::Versioned(set, _) => crate::inbox_list::muted_ids(&set.projects),
+                    Self::Read(projects) => crate::inbox_list::muted_ids(projects),
+                    Self::Current(_) | Self::WithMutes(_) => Vec::new(),
+                };
+                if muted.is_empty() {
+                    return list.serialize(serializer);
+                }
+                let failed = <S::Error as serde::ser::Error>::custom::<serde_json::Error>;
+                let list = serde_json::to_string(list).map_err(failed)?;
+                let muted = serde_json::to_string(&muted).map_err(failed)?;
+                let open = list.strip_suffix('}').unwrap_or(&list);
+                RawValue::from_string(format!("{open},\"mutedProjectIds\":{muted}}}"))
+                    .map_err(failed)?
+                    .serialize(serializer)
+            }
             Self::Current(revision) => {
                 serde_json::json!({"projectsCurrent":true,"projectsRevision":revision})
                     .serialize(serializer)
@@ -291,26 +296,24 @@ impl serde::Serialize for ListProjectsResult {
                 .serialize(serializer)
             }
             Self::Cached(set) => match set.list_result() {
-                Some(text) => send(text, &set.projects, serializer),
+                Some(text) => text.serialize(serializer),
                 None => ListResult {
                     projects: &set.projects,
-                    muted: crate::inbox_list::muted_ids(&set.projects),
                 }
                 .serialize(serializer),
             },
             Self::CachedSlim(set) => match set.slim_list_result() {
-                Some(text) => send(text, &set.projects, serializer),
+                Some(text) => text.serialize(serializer),
                 None => {
                     let projects: Vec<Value> = set.projects.iter().map(slim_project).collect();
                     ListResult {
                         projects: &projects,
-                        muted: crate::inbox_list::muted_ids(&set.projects),
                     }
                     .serialize(serializer)
                 }
             },
             Self::CachedSlimChosenIconRefs(set) => match set.slim_chosen_icon_refs_list_result() {
-                Some(text) => send(text, &set.projects, serializer),
+                Some(text) => text.serialize(serializer),
                 None => {
                     let projects: Vec<Value> = set
                         .projects
@@ -319,16 +322,11 @@ impl serde::Serialize for ListProjectsResult {
                         .collect();
                     ListResult {
                         projects: &projects,
-                        muted: crate::inbox_list::muted_ids(&set.projects),
                     }
                     .serialize(serializer)
                 }
             },
-            Self::Read(projects) => ListResult {
-                projects,
-                muted: crate::inbox_list::muted_ids(projects),
-            }
-            .serialize(serializer),
+            Self::Read(projects) => ListResult { projects }.serialize(serializer),
         }
     }
 }

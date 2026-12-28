@@ -781,6 +781,20 @@ pub fn describe_spaces_key(
             state(&conflict.lost.value),
         ));
     }
+    if (kind, field) == ("space", "muted") {
+        let state = |value: &Option<Value>| match value {
+            Some(Value::Bool(true)) => "muted",
+            _ => "not muted",
+        };
+        return Some(format!(
+            "Space “{}” is {}, as on {}; {} had it {}.",
+            name_of("space", id),
+            state(&conflict.kept.value),
+            conflict.kept.origin_name,
+            conflict.lost.origin_name,
+            state(&conflict.lost.value),
+        ));
+    }
     // A logo is a picture, never shown as its data: said as changed or removed.
     if (kind, field) == ("space", "logo") {
         let state = |value: &Option<Value>| match value {

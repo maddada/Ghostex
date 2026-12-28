@@ -156,8 +156,9 @@ pub(super) async fn route_projects_http(
             request_id,
             body_json,
             move |repository, _, params, _| {
-                if slim_payloads::wants(params, "checkOnly") {
-                    Ok(crate::domain::repository::ListProjectsResult::Read(Vec::new()))
+                use crate::domain::repository::ListProjectsResult;
+                let list = if slim_payloads::wants(params, "checkOnly") {
+                    Ok(ListProjectsResult::Read(Vec::new()))
                 } else if slim_payloads::wants(params, "slim") {
                     if slim_payloads::wants(params, "chosenIconRefs") {
                         repository.list_projects_slim_chosen_icon_refs_result()
@@ -165,7 +166,6 @@ pub(super) async fn route_projects_http(
                         repository.list_projects_slim_result()
                     }
                 } else if slim_payloads::wants(params, "omitHistory") {
-                    use crate::domain::repository::ListProjectsResult;
                     let only = params
                         .get("onlyProjectId")
                         .and_then(serde_json::Value::as_str);
@@ -191,7 +191,11 @@ pub(super) async fn route_projects_http(
                     repository.project_metadata_result(only)
                 } else {
                     repository.list_projects_result()
-                }
+                }?;
+                Ok(match slim_payloads::wants(params, "mutes") {
+                    true => ListProjectsResult::WithMutes(Box::new(list)),
+                    false => list,
+                })
             },
         ).await,
         "/api/listRecentProjects" => handle_domain_http(

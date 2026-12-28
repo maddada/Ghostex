@@ -4,7 +4,6 @@ use super::*;
 
 pub(crate) fn start_coordinator_runtime(state: Arc<AppState>) {
     let _ = coordinators::ensure_coordinator_role_file(&state.paths);
-    crate::server::inbox_http::publish_mutes(&state);
     let mut initial_memory = SupervisorMemory::default();
     initial_memory.held_reports = coordinators::load_held_reports(&state.paths);
     coordinators::load_thread_self_actions(&state.paths);

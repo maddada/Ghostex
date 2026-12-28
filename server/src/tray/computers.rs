@@ -363,9 +363,12 @@ fn read_cached(
 /// Compatibility fallback for any older peer that does not expose `/api/readPresentationSnapshot`.
 fn read_legacy_lists(computer: &ConnectedComputer, broadcast: bool) -> ReadOutcome {
     let list = |key: &str, answer: Option<Value>| answer?.get(key)?.as_array().cloned();
-    let projects =
-        crate::server::remote_rpc(computer, "/api/listProjects", json!({ "slim": true }))
-            .and_then(crate::inbox_list::take_marked_projects);
+    let projects = crate::server::remote_rpc(
+        computer,
+        "/api/listProjects",
+        json!({ "slim": true, "mutes": true }),
+    )
+    .and_then(crate::inbox_list::take_marked_projects);
     let sessions = list(
         "sessions",
         crate::server::remote_rpc(

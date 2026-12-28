@@ -10,6 +10,7 @@
 //! A mute changes what is told, never what is true: a muted chat's row keeps `awaitingApproval`, its question and its stuck state, because they also keep it from being slept or closed. Clients read `muted` on the project's row. `muted` on the session's row also turns off `alerts` and the red dot's alert (presentation/attention_alerts.rs), so apps that predate mute stay silent too.
 
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::RwLock;
 
 use rusqlite::Connection;
@@ -28,20 +29,30 @@ struct Mutes {
 }
 
 static NOW: RwLock<Option<Mutes>> = RwLock::new(None);
+/// Moves with every change of `NOW`, for the kept snapshots and session lists
+/// (`PresentationSnapshotOverlays` in presentation/snapshot.rs).
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn mutes_generation() -> u64 {
+    GENERATION.load(Ordering::Acquire)
+}
 
 fn ids(value: &Value) -> impl Iterator<Item = String> + '_ {
     (value.as_array().into_iter().flatten()).filter_map(|id| id.as_str().map(str::to_string))
 }
 
 /// Reads the choices again. Returns the projects whose answer changed, so their rows can be sent.
-pub(crate) fn refresh_mutes(db: &Connection, paths: &GxserverPaths) -> Vec<String> {
+///
+/// An error leaves the answer as it was: read as "nothing is muted", it would tell the user of
+/// everything and mark it read as if they had unmuted. One caller at a time (`publish_mutes`).
+pub(crate) fn refresh_mutes(db: &Connection, paths: &GxserverPaths) -> Result<Vec<String>, String> {
     let mut next = Mutes {
-        own: super::projects::read(paths).muted,
+        own: (super::projects::try_read(paths).map_err(|error| error.to_string())?).muted,
         ..Mutes::default()
     };
-    let spaces = crate::sidebar_spaces::read_sidebar_spaces(db).unwrap_or_default();
+    let spaces = crate::sidebar_spaces::read_sidebar_spaces(db).map_err(|error| error.message)?;
     let groups = crate::sidebar_project_collections::read_sidebar_project_collections(db)
-        .unwrap_or_default();
+        .map_err(|error| error.message)?;
     if crate::sidebar_spaces::read_sidebar_spaces_enabled(paths) {
         for space_id in ids(&spaces["order"]) {
             let space = &spaces["spaces"][space_id.as_str()];
@@ -62,38 +73,49 @@ pub(crate) fn refresh_mutes(db: &Connection, paths: &GxserverPaths) -> Vec<Strin
             next.by_space.extend(members);
         }
     }
-    // The worktrees there are now; one made later goes with its parent in `mute_of`.
+    // The worktrees there are now; one made later is taken in by `take_in_worktrees`.
     let repository = crate::domain::DomainRepository::new(db, "");
-    let mut worktrees: Vec<(String, String)> = Vec::new();
-    let _ = repository.with_project_metadata(|projects| {
+    (repository.with_project_metadata(|projects| next.take_in_worktrees(projects)))
+        .map_err(|error| error.message)?;
+    let mut now = NOW.write().unwrap_or_else(|held| held.into_inner());
+    let before = now.replace(next.clone()).unwrap_or_default();
+    if before != next {
+        GENERATION.fetch_add(1, Ordering::AcqRel);
+    }
+    let changed: BTreeSet<&String> = (before.own.symmetric_difference(&next.own))
+        .chain(before.by_space.symmetric_difference(&next.by_space))
+        .collect();
+    Ok(changed.into_iter().cloned().collect())
+}
+
+impl Mutes {
+    /// A worktree goes with its main project. Returns whether one was new.
+    fn take_in_worktrees(&mut self, projects: &[Value]) -> bool {
+        let mut new = false;
         for project in projects {
             let parent = project["worktree"]["parentProjectId"].as_str();
             let (Some(id), Some(parent)) = (project["projectId"].as_str(), parent) else {
                 continue;
             };
-            for set in [&mut next.own, &mut next.by_space] {
-                if set.contains(parent) {
-                    set.insert(id.to_string());
+            for set in [&mut self.own, &mut self.by_space] {
+                if set.contains(parent) && !set.contains(id) {
+                    new |= set.insert(id.to_string());
                 }
             }
-            worktrees.push((parent.to_string(), id.to_string()));
         }
-    });
-    let Ok(mut now) = NOW.write() else {
-        return Vec::new();
-    };
-    let before = now.replace(next.clone()).unwrap_or_default();
-    let mut changed: BTreeSet<String> = (before.own.symmetric_difference(&next.own))
-        .chain(before.by_space.symmetric_difference(&next.by_space))
-        .cloned()
-        .collect();
-    // A worktree made while its project was muted is in neither set, and changes with it.
-    for (parent, worktree) in worktrees {
-        if changed.contains(&parent) {
-            changed.insert(worktree);
+        new
+    }
+}
+
+/// A worktree made after the mute is muted from its first row on: every reader of the projects
+/// gets them from the set this is called for (domain/repository/project_cache.rs).
+pub(crate) fn take_in_worktrees(projects: &[Value]) {
+    let mut now = NOW.write().unwrap_or_else(|held| held.into_inner());
+    if let Some(now) = now.as_mut().filter(|now| **now != Mutes::default()) {
+        if now.take_in_worktrees(projects) {
+            GENERATION.fetch_add(1, Ordering::AcqRel);
         }
     }
-    changed.into_iter().collect()
 }
 
 /// Whether this computer's `project` (its stored row) is muted, by itself or by its Space.

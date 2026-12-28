@@ -183,15 +183,23 @@ pub(super) async fn route(
     })
 }
 
-/// Reads what is muted again and sends the rows of the projects it changed.
+/// Reads what is muted again and sends the rows of the projects it changed. Never called with the
+/// presentation event sequence held, which it takes for each row.
 pub(crate) fn publish_mutes(state: &AppState) {
-    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
-        return;
-    };
+    if let Err(error) = try_publish_mutes(state) {
+        eprintln!("[mutes] what is muted could not be read again: {error}");
+    }
+}
+
+fn try_publish_mutes(state: &AppState) -> Result<(), String> {
+    // One at a time: an answer read before a newer choice must not land after it.
+    static PUBLISHING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _publishing = PUBLISHING.lock().unwrap_or_else(|held| held.into_inner());
+    let db = crate::storage::open_gxserver_database(&state.paths).map_err(|e| e.to_string())?;
     let repository = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
-    let changed = inbox_list::refresh_mutes(&db, &state.paths);
+    let changed = inbox_list::refresh_mutes(&db, &state.paths)?;
     if changed.is_empty() {
-        return;
+        return Ok(());
     }
     for project_id in &changed {
         // What came while it was muted is old news: in the bell already read, and never told again.
@@ -209,20 +217,22 @@ pub(crate) fn publish_mutes(state: &AppState) {
     }
     crate::notification_feed::broadcast_notification_feed_changed(state);
     inbox_list::hurry();
+    Ok(())
 }
 
 /// Mutes one Space or unmutes it, leaving everything else in the document as it is.
 fn mute_space(state: &AppState, space_id: &str, muted: bool) -> Result<(), String> {
     let db = crate::storage::open_gxserver_database(&state.paths).map_err(|e| e.to_string())?;
-    let mut spaces = crate::sidebar_spaces::read_sidebar_spaces(&db).map_err(|e| e.message)?;
-    if !spaces["spaces"][space_id].is_object() {
-        return Err("This space is gone.".to_string());
-    }
-    spaces["spaces"][space_id]["muted"] = json!(muted);
-    let params = serde_json::Map::from_iter([("state".to_string(), spaces)]);
     {
+        // Held from the read on, so an edit of the Spaces made meanwhile isn't undone.
         let _sequence =
             crate::server::lock_presentation_event_sequence(state).map_err(|e| e.message)?;
+        let mut spaces = crate::sidebar_spaces::read_sidebar_spaces(&db).map_err(|e| e.message)?;
+        if !spaces["spaces"][space_id].is_object() {
+            return Err("This space is gone.".to_string());
+        }
+        spaces["spaces"][space_id]["muted"] = json!(muted);
+        let params = serde_json::Map::from_iter([("state".to_string(), spaces)]);
         let spaces =
             crate::sidebar_spaces::update_sidebar_spaces(&db, &params).map_err(|e| e.message)?;
         let revision =
@@ -238,8 +248,11 @@ fn mute_space(state: &AppState, space_id: &str, muted: bool) -> Result<(), Strin
         }));
     }
     crate::settings_sync::nudge_settings_sync();
-    publish_mutes(state);
-    Ok(())
+    try_publish_mutes(state).map_err(not_applied)
+}
+
+fn not_applied(error: String) -> String {
+    format!("Your choice was saved but not applied yet. Try again: {error}")
 }
 
 fn text(params: &Value, name: &str) -> String {
@@ -269,11 +282,8 @@ async fn update(
                 params["muted"] == true,
             ))?;
             let of = state.clone();
-            crate::server::blocking_section(move || {
-                publish_mutes(&of);
-                Ok::<_, String>(())
-            })
-            .await?;
+            crate::server::blocking_section(move || try_publish_mutes(&of).map_err(not_applied))
+                .await?;
         }
         "muteSpace" => {
             let (of, space, muted) = (

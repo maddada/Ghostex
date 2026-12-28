@@ -54,6 +54,9 @@ pub(crate) const NOTIFICATION_FEED_KIND_SEND_FAILED: &str = "sendFailed";
 /// CDXC:Coordinators 2026-11-10 WHY:
 /// The row is `sendFailed` so the desktop and phones already in use draw it red as "Not sent" and open the coordinator, but it is not a chat message that failed: a chat-send failure on the same coordinator must not delete it or mark it read, and it must not delete theirs. Only its owner replaces it (`insert_coordinator_reports_notice`) and marks it read (`mark_coordinator_reports_notice_read`); retention and the user reading or dismissing it treat it like any row.
 pub(crate) const COORDINATOR_REPORTS_NOTICE_MARK: &str = "coordinator-reports";
+/// The `attentionEventId` (never sent to clients) of a row filed under a chat that a mute of its
+/// project doesn't hide: an account that is signed out, a guest who joined (inbox_list/mutes.rs).
+pub(crate) const NEVER_MUTED_MARK: &str = "never-muted";
 /// The `attentionEventId` prefix (never sent raw to clients) marking a coordinator-owned
 /// `needsInput` row fired directly from a worker question filed into the coordinator's Inbox
 /// (CDXC:Notifications 2026-12-23, GitHub #2069, Q1126/Q1127). Clients receive only the additive
@@ -371,14 +374,23 @@ pub(crate) fn notification_session_id(db: &Connection, id: &str) -> DomainResult
     .map_err(sql_error)
 }
 
-/// Marks every row of a project read, also a pushed back one: it was unmuted (inbox_list/mutes.rs).
+/// A project was unmuted (inbox_list/mutes.rs): its finished and failed turns are old news, so they
+/// are read. What still waits stays as it was: a question, a message that was not sent, a worker's
+/// question, and a row the user pushed back.
 pub(crate) fn mark_project_notifications_read(
     db: &Connection,
     project_id: &str,
 ) -> DomainResult<usize> {
     db.execute(
-        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1), deferredAt = NULL WHERE projectId = ?2 AND readAt IS NULL",
-        params![now_iso(), project_id],
+        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE projectId = ?2 AND readAt IS NULL AND deferredAt IS NULL AND kind NOT IN (?3, ?4) AND COALESCE(attentionEventId, '') NOT LIKE ?5 AND COALESCE(attentionEventId, '') <> ?6",
+        params![
+            now_iso(),
+            project_id,
+            NOTIFICATION_FEED_KIND_NEEDS_INPUT,
+            NOTIFICATION_FEED_KIND_SEND_FAILED,
+            format!("{WORKER_ASK_NOTIFICATION_PREFIX}%"),
+            NEVER_MUTED_MARK
+        ],
     )
     .map_err(sql_error)
 }
@@ -932,13 +944,14 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
     }
     let mut statement = db
         .prepare(
-            "SELECT id, projectId, sessionId, readAt, deferredAt, seenAt, kind FROM notification_feed \
+            "SELECT id, projectId, sessionId, readAt, deferredAt, seenAt, kind, \
+             COALESCE(attentionEventId, '') = ?1 FROM notification_feed \
              ORDER BY (deferredAt IS NOT NULL) ASC, \
              CASE WHEN deferredAt IS NULL THEN createdAt END DESC, deferredAt ASC, id DESC",
         )
         .map_err(sql_error)?;
     let rows = statement
-        .query_map([], |row| {
+        .query_map([NEVER_MUTED_MARK], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -947,6 +960,7 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
                 row.get::<_, Option<String>>(4)?,
                 row.get::<_, Option<String>>(5)?,
                 row.get::<_, String>(6)?,
+                row.get::<_, bool>(7)?,
             ))
         })
         .map_err(sql_error)?
@@ -968,7 +982,7 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
                 .collect()
         })?;
     let mut muted_rows = std::collections::HashMap::new();
-    for (id, project, session, read_at, deferred_at, seen_at, kind) in rows {
+    for (id, project, session, read_at, deferred_at, seen_at, kind, never_muted) in rows {
         let approval = match approvals.get(&session) {
             Some(approval) => *approval,
             None => {
@@ -981,7 +995,7 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
             && newest_by_session
                 .get(&session)
                 .is_some_and(|newest| newest == &id);
-        if muted_projects.contains(&project) {
+        if !never_muted && muted_projects.contains(&project) {
             muted_rows.insert(id, approval_row);
             continue;
         }
