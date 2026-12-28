@@ -418,7 +418,13 @@ impl Scene {
     fn lay_out(&mut self, how: Motion) {
         let glide = how == Motion::Glide && self.started;
         let current = self.lanes.at();
-        let pace = if self.dragging() { MAKE_ROOM } else { GLIDE };
+        // While an island is picked up the others close ranks behind it, from rest: they come from
+        // so far that a push would make them jump.
+        let held = |d: &Drag| d.active && (d.lift.value > 0.0 || d.lifted_tile().is_none());
+        let pace = match self.drag.as_ref().is_some_and(held) {
+            true => MAKE_ROOM,
+            false => GLIDE,
+        };
         for (rank, lane) in self.lanes.list_mut().iter_mut().enumerate() {
             let skip = self.drag.as_ref().and_then(|d| d.lifted_tile());
             let drop = self.drag.as_ref().and_then(|d| match d.drop {
