@@ -4,7 +4,7 @@
 
 ### 🌊 Ghostex Flow
 
-- **What you type right after New session goes to the new chat.** Its pane is there from the click or the key on and keeps your letters until the chat has started, also when an agent is slow or another chat's worktree fails meanwhile. Before, the first letters landed in the chat you came from.
+- **What you type right after New session goes to the new chat.** Its pane is there from the click or the key on and keeps your letters until the chat has started, also when an agent is slow, another chat's worktree fails meanwhile, or you press it in a popped-out window. Before, the first letters landed in the chat you came from.
 
 ## 15.0.0 - 2026-12-28
 
