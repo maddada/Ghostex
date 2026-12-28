@@ -45,10 +45,6 @@ impl PageTarget {
         ::cef::ImplBrowser::identifier(&self.browser)
     }
 
-    pub(crate) fn view(&self) -> &Arc<OffscreenView> {
-        &self.view
-    }
-
     pub(crate) fn note_interaction(&self) {
         self.view.frame_rate().note_interaction(&self.browser);
     }
@@ -1434,7 +1430,9 @@ impl gpui::InputHandler for PageInputHandler {
             return;
         };
         if new_text.is_empty() {
-            state.composing = None;
+            if state.composing.take().is_none() {
+                return;
+            }
             drop(state);
             target.ime_cancel();
             target.ask_caret();
