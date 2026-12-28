@@ -160,6 +160,8 @@ EXPECTED="$(gh api "repos/maddada/Ghostex/releases/tags/v$VERSION" --jq ".assets
 	echo "$PUBLISHED_NAME is not the file on the release page ($EXPECTED)" >&2
 	exit 1
 }
+# Kept beside the installer: add-mac-installer.mjs refuses when the page has another Mac app by then.
+printf '%s\n' "$EXPECTED" >"$OUT/made-from.txt"
 gh attestation verify "$PUBLISHED" --repo maddada/Ghostex \
 	--signer-workflow maddada/Ghostex/.github/workflows/release-gpui-macos.yml
 xcrun stapler validate "$PUBLISHED"

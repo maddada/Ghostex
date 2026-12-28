@@ -573,7 +573,6 @@ while any other exit `0` means only that a job changed state.
    10.9.1). Do that only if the restore-and-rebuild fails twice, and say so in
    the report. The same-version amend workflow (`release-amend-existing.yml`)
    builds current `main` under the old version number; don't use it.
-
 7. Never move or delete a public tag, and never re-run a whole release for a
    version that is already live.
 
@@ -616,9 +615,9 @@ while any other exit `0` means only that a job changed state.
     prints it. Play phones offer a newer app only for `liveVersion`. Google then
     reviews it (Play Console > Publishing overview shows "Changes in review";
     managed publishing is off, so it goes live by itself once approved).
-    Never send a stable release to the `internal` track only: until 17 Dec 2026
-    every upload went there, so Play users stayed on 11.8.0 for weeks. Skip
-    Play while `gh secret list` shows no `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`.
+  Never send a stable release to the `internal` track only: until 17 Dec 2026
+  every upload went there, so Play users stayed on 11.8.0 for weeks. Skip
+  Play while `gh secret list` shows no `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`.
 - **Homebrew**: the official cask is updated by Homebrew's autobump bot, which
   opens the `ghostex X.Y.Z` PR on Homebrew/homebrew-cask (e.g. #291473 for 10.9.1)
   within about half an hour of the release; our workflow no longer opens one (user
@@ -640,8 +639,8 @@ while any other exit `0` means only that a job changed state.
   - the Linux stage run's summary says "AUR ghostex-bin: Pushed ghostex-bin
     X.Y.Z to the AUR." (or "already at X.Y.Z" when Alp, the package's creator
     and other maintainer, pushed it first; that is fine).
-    If the summary says "was NOT updated" (with a warning annotation "AUR
-    ghostex-bin not updated"), report it in one line and read the reason:
+  If the summary says "was NOT updated" (with a warning annotation "AUR
+  ghostex-bin not updated"), report it in one line and read the reason:
   - "The AUR refused the ... push" (permission denied, not allowed to push):
     the key is not on an AUR account that co-maintains `ghostex-bin` (no
     secret, a replaced key, or co-maintainer access removed). Tell the user;
@@ -815,9 +814,7 @@ on it; check each one's commit is in the tag (`git merge-base --is-ancestor
   every machine should pull.
 - the Discord post (step 9): its message id, or, if it isn't posted, a
   **❓ Needs you** item with the channel link and the exact post text in a
-  ```block. Don't call the release done without one of the two.
-
-  ```
+  ``` block. Don't call the release done without one of the two.
 
 ## Don'ts
 

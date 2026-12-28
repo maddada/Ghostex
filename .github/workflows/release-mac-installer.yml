@@ -52,9 +52,13 @@ jobs:
         run: |
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Not a version: $VERSION"; exit 1; }
           OLDER="$(gh release list --repo maddada/Ghostex --exclude-drafts --exclude-pre-releases --limit 50 --json tagName \
-            --jq '[.[].tagName | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))] | .[index("v" + env.VERSION) + 1] | ltrimstr("v")')"
-          [[ "$OLDER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::No release before $VERSION"; exit 1; }
+            --jq '[.[].tagName | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))] | index("v" + env.VERSION) as $at | if $at then .[$at + 1] // "" else "" end | ltrimstr("v")')"
+          [[ "$OLDER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$VERSION is no stable release that is out, or none came before it"; exit 1; }
           echo "older=$OLDER" >> "$GITHUB_OUTPUT"
+      # Here, so that no library's build script runs while the certificate is unlocked. The build below finds it done.
+      - name: Build the installer's program
+        working-directory: apps/mac-installer
+        run: cargo build --release --locked --target aarch64-apple-darwin
       # The two steps below are release-gpui-macos.yml's own.
       - name: Import Developer ID certificate
         env:
@@ -118,7 +122,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: ghostex-${{ inputs.version }}-mac-installer
-          path: build/release-gpui/${{ inputs.version }}/macos-installer/ghostex-${{ inputs.version }}-arm64-installer.dmg
+          path: |
+            build/release-gpui/${{ inputs.version }}/macos-installer/ghostex-${{ inputs.version }}-arm64-installer.dmg
+            build/release-gpui/${{ inputs.version }}/macos-installer/made-from.txt
           if-no-files-found: error
           retention-days: 30
 
@@ -200,4 +206,4 @@ jobs:
           gh attestation verify "$RUNNER_TEMP/installer/ghostex-$VERSION-arm64-installer.dmg" --repo maddada/Ghostex \
             --signer-workflow maddada/Ghostex/.github/workflows/release-mac-installer.yml --source-ref refs/heads/main
       - name: Put it on the release page
-        run: node tooling/release-gpui/add-mac-installer.mjs "$VERSION" "$RUNNER_TEMP/installer/ghostex-$VERSION-arm64-installer.dmg" "$TESTED_SHA256"
+        run: node tooling/release-gpui/add-mac-installer.mjs "$VERSION" "$RUNNER_TEMP/installer" "$TESTED_SHA256"
