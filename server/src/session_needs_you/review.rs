@@ -132,12 +132,15 @@ fn is_open(link: &str) -> bool {
     })
 }
 
-/// Whether pull request `link` can be merged on the user's word: open, and not a draft.
+/// Whether pull request `link` can be merged on the user's word: open, not a draft, and with no
+/// failing checks or changes asked for, which its agent has to see to first.
 fn is_ready(link: &str) -> bool {
     crate::coordinators::item_pr(link).is_some_and(|pr| {
         pr["state"]
             .as_str()
             .is_some_and(|state| state.eq_ignore_ascii_case("open"))
+            && pr["checks"] != "failing"
+            && pr["review"] != "changesRequested"
     })
 }
 

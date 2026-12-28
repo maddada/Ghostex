@@ -6,8 +6,9 @@
 //! CDXC:Inbox 2026-12-28 DECISION:
 //! User: "please for the Review and for the pings we should show the time on the right side instead of showing to check over and over / also same for pings please / i dont like "to check" "to review"", and just before, of Review: "pls tell me which ask me to merge and which dont need my ok". So a row at rest is its icon, its title and its time, and only one that waits for a yes has a mark before the time: Merge?, Allow? or Secret. Supersedes the quiet word on every row of 2026-12-27 (To answer, To do, To check, "3 choices").
 //! Merge? is never guessed: it stands on a status whose pull request is open and ready
-//! (server/src/session_needs_you/review.rs `settle_why`) and on a question with a choice that
-//! merges ([`merges`]), so it goes by itself once the work is in.
+//! with nothing against it (server/src/session_needs_you/review.rs `settle_why`), where it goes by
+//! itself once the work is in, and on a question with a choice that merges ([`merges`]), where it
+//! stays until the question is answered or its agent takes it back.
 //! SEE-ALSO: apps/desktop/src/app/native_chat/row_rest.rs, apps/mobile/app/src/screens/InboxScreen.tsx.
 
 use serde_json::Value;
@@ -47,37 +48,51 @@ pub fn asks(row: &Value) -> Option<Asks> {
         .then_some(Asks::Merge)
 }
 
-/// Whether picking the choice `label` merges finished work: "Merge", "Yes, merge it", "Merge after
-/// 15.0.0". A choice that joins two things ("Merge both lists") does not.
+/// Whether picking the choice `label` merges finished work: "Merge", "Yes, merge it", "Merge PR
+/// #12", "Merge after 15.0.0". A choice that joins things ("Merge both lists", "Merge them into
+/// one") does not.
 pub fn merges(label: &str) -> bool {
-    let words = label.to_lowercase();
-    let mut words = words
+    let label = label.to_lowercase();
+    let words: Vec<&str> = label
         .split(|c: char| !c.is_alphanumeric() && c != '#')
         .filter(|word| !word.is_empty())
-        .skip_while(|word| matches!(*word, "yes" | "ok" | "okay" | "a" | "b" | "c" | "d"));
-    if words.next() != Some("merge") {
+        .skip_while(|word| {
+            matches!(
+                *word,
+                "yes" | "ok" | "okay" | "please" | "a" | "b" | "c" | "d"
+            )
+        })
+        .collect();
+    let Some((&"merge", rest)) = words.split_first() else {
         return false;
-    }
-    match words.next() {
-        None => true,
-        Some("to" | "into") => words.next() == Some("main"),
-        Some("the") => matches!(words.next(), Some("pr" | "pull")),
-        Some(next) => {
-            next.starts_with('#')
-                || matches!(
-                    next,
-                    "it" | "them"
-                        | "this"
-                        | "these"
-                        | "now"
-                        | "today"
-                        | "tonight"
-                        | "and"
-                        | "once"
-                        | "when"
-                        | "after"
-                )
-        }
+    };
+    // "it", or the pull request by name or number.
+    let of = usize::from(matches!(
+        rest.first(),
+        Some(&("the" | "this" | "these" | "both" | "all"))
+    ));
+    let named = rest[of..]
+        .iter()
+        .take_while(|word| {
+            matches!(**word, "pr" | "prs" | "pull" | "request" | "requests")
+                || word
+                    .trim_start_matches('#')
+                    .chars()
+                    .all(|c| c.is_ascii_digit())
+        })
+        .count();
+    let after = match rest.first() {
+        Some(&("it" | "them")) => &rest[1..],
+        Some(&("this" | "these")) if named == 0 => &rest[1..],
+        _ if named > 0 => &rest[of + named..],
+        _ => rest,
+    };
+    match after {
+        [] | ["to" | "into", "main", ..] => true,
+        [next, ..] => matches!(
+            *next,
+            "now" | "today" | "tonight" | "and" | "then" | "once" | "when" | "after"
+        ),
     }
 }
 
@@ -91,18 +106,31 @@ mod tests {
             "Merge",
             "A. Merge it",
             "Yes, merge it",
+            "Yes, please merge it",
             "Merge now",
+            "Merge, then ship",
             "Merge after 15.0.0",
             "Merge into main",
+            "Merge it into main",
             "Merge #2973",
+            "Merge PR #3136",
+            "Merge pull request",
+            "Merge this pull request today",
+            "Merge both PRs",
+            "Merge this",
         ] {
             assert!(merges(label), "{label}");
         }
         for label in [
             "Don't merge",
             "Not yet",
+            "Merge both",
             "Merge both lists",
             "Merge into one setting",
+            "Merge these two settings into one",
+            "Merge them into one list",
+            "Merge this row with the one above",
+            "Merge it into the Review section",
             "Yes",
             "",
         ] {
