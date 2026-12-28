@@ -60,6 +60,17 @@ impl GhostexGpuiApp {
             return false;
         };
         let is_rename = action.open.get("modal") == Some(&Value::from("renameSession"));
+        // A link's list has no notes, so the dialog would open empty over a note that is there.
+        #[cfg(not(ghostex_web))]
+        if !is_rename
+            && let Some(machine) = command["sessionId"]
+                .as_str()
+                .and_then(ghostex_gx_core::SessionKey::parse_sidebar_session_id)
+                .and_then(|key| key.machine.remote_id().map(str::to_owned))
+            && self.offer_link_access(&machine, cx)
+        {
+            return true;
+        }
         match is_rename {
             true => self.gx_store.sidebar_modals.renames += 1,
             false => self.gx_store.sidebar_modals.notes += 1,

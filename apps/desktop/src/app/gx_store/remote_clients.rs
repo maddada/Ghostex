@@ -340,7 +340,7 @@ impl GxStoreHost {
             .core
             .presentation()
             .loaded(&machine)
-            .filter(|loaded| !loaded.last_seen)
+            .filter(|loaded| !loaded.last_seen && !loaded.from_read)
             && let Some(held) = self.remote.held_revision(machine_id)
         {
             held.store(loaded.revision, Ordering::Release);
@@ -967,7 +967,7 @@ impl GhostexGpuiApp {
                 .core
                 .presentation()
                 .loaded(&MachineId::Remote(machine_id.to_string()))
-                .filter(|loaded| !loaded.last_seen)
+                .filter(|loaded| !loaded.last_seen && !loaded.from_read)
                 .map_or(0, |loaded| loaded.revision),
             Ordering::Release,
         );

@@ -60,6 +60,15 @@ impl GhostexGpuiApp {
         crate::app::gx_store::cloud_box_request_target(remote_machine_id)
     }
 
+    /// The desktop's without a computer's link (remote_conn/sidebar_request_and_recent_projects.rs):
+    /// a page has no links.
+    pub(crate) fn gpui_remote_gxserver_own_target(
+        &self,
+        remote_machine_id: &str,
+    ) -> Option<GpuiRemoteGxserverRequestTarget> {
+        self.gpui_remote_gxserver_request_target(remote_machine_id)
+    }
+
     /// A message for the open app modal: the page's only modals are native dialogs.
     pub(crate) fn dispatch_open_gpui_app_modal_message(
         &mut self,

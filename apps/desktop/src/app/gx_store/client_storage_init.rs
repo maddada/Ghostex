@@ -46,6 +46,7 @@ pub(crate) fn initialize_client_storage_at_start() {
                     }),
                 );
             }
+            super::linked_drafts::move_to_saved_computers(now_ms);
         }
         Err(error) => support_logs::append(
             GpuiSupportLog::CrashReports,

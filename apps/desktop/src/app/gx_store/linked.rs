@@ -13,7 +13,7 @@ use std::{
     time::Duration,
 };
 
-const PREFIX: &str = "remote-link-";
+pub(super) const PREFIX: &str = "remote-link-";
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// Per-link exponential polling backoff (seconds) after consecutive unanswered snapshot reads.
 const LINK_BACKOFF_SECS: &[u64] = &[3, 6, 12, 30, 60];
@@ -284,8 +284,8 @@ impl GhostexGpuiApp {
             let id = id.to_owned();
             self.dispatch_gpui_app_modal_toast(
                 "info",
-                "Reconnecting for this",
-                "Chats go over your other link to this computer. Terminals, files and its screen need its own connection, which is being tried again now.",
+                "This needs its own connection",
+                "Chats go over your other link to this computer. Terminals, files, notes and its screen need its own connection, which Ghostex is trying again now.",
                 cx,
             );
             self.remote_reconnect_from_sidebar(&id, cx);
