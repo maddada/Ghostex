@@ -29,12 +29,23 @@ use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
 use crate::app::helpers::board_gxserver::typed_operations::*;
 use crate::app::helpers::project::attach_terminal::*;
 use crate::app::model::local_workspace_attach::*;
+use ghostex_gx_core::StartFailureWords;
 
 /// The title and line of a terminal-open failure that has no better place to send the user.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct TerminalOpenFailureWords {
     pub(crate) title: &'static str,
     pub(crate) message: String,
+}
+
+impl TerminalOpenFailureWords {
+    pub(crate) fn for_card(self, said: &str) -> StartFailureWords {
+        StartFailureWords {
+            title: self.title.to_string(),
+            sentence: self.message,
+            details: Some(said.trim().to_string()).filter(|said| !said.is_empty()),
+        }
+    }
 }
 
 /// The words for `error`, with `folder` the terminal's missing folder when gxserver named one.
@@ -48,9 +59,9 @@ pub(crate) fn terminal_open_failure_words(
             title: "This terminal's folder is missing",
             message: match folder {
                 Some(folder) => format!(
-                    "{folder} no longer exists, so the terminal can't start there. Put the folder back, then open the terminal again."
+                    "{folder} no longer exists, so the terminal can't start there. Put the folder back, then try again."
                 ),
-                None => "Its folder no longer exists, so the terminal can't start there. Put the folder back, then open the terminal again.".to_string(),
+                None => "Its folder no longer exists, so the terminal can't start there. Put the folder back, then try again.".to_string(),
             },
         };
     }
@@ -75,7 +86,7 @@ pub(crate) fn terminal_open_failure_words(
     {
         return TerminalOpenFailureWords {
             title: "Ghostex isn't responding",
-            message: "Its background service didn't answer. Wait a moment and open the terminal again, or restart Ghostex.".to_string(),
+            message: "Its background service didn't answer. Wait a moment and try again, or restart Ghostex.".to_string(),
         };
     }
     // CDXC:AppModal 2026-12-05 WHY: only a call that really timed out gets this card: gxserver's
@@ -84,13 +95,13 @@ pub(crate) fn terminal_open_failure_words(
     if code == Some("timeout") || message.to_ascii_lowercase().contains("timed out") {
         return TerminalOpenFailureWords {
             title: "Terminal took too long to open",
-            message: "Ghostex didn't answer in time. Open the terminal again.".to_string(),
+            message: "Ghostex didn't answer in time. Try again.".to_string(),
         };
     }
     if message.starts_with("gxserver did not confirm") {
         return TerminalOpenFailureWords {
             title: "The terminal didn't start",
-            message: "Ghostex couldn't start it. Open it again, or restart it from the sidebar."
+            message: "Ghostex couldn't start it. Try again, or restart it from the sidebar."
                 .to_string(),
         };
     }
@@ -140,13 +151,38 @@ impl GhostexGpuiApp {
             &error.message,
             error.missing_folder.as_deref(),
         );
+        let words = words.for_card(&error.message);
+        if self.show_terminal_not_attached(key, words.clone(), cx) {
+            return;
+        }
         self.dispatch_gpui_workspace_action_toast_with_details(
             "warning",
-            words.title,
-            &words.message,
+            &words.title,
+            &words.sentence,
             error.message.as_str(),
             cx,
         );
+    }
+
+    /// The same for one that is on screen and nobody asked for just now: its tab says so, unless
+    /// something else does.
+    pub(crate) fn say_surfaced_terminal_not_attached(
+        &mut self,
+        key: &GpuiLocalWorkspaceSessionKey,
+        error: &GpuiGxserverRpcError,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let code = error.code.as_deref();
+        let said_elsewhere = code == Some("accountUnavailable")
+            || code == Some(RESTORE_BLOCKED_READ_ONLY_IMPORT)
+            || code == Some(RESTORE_BLOCKED_MISSING_FOLDER)
+                && self.local_project_wears_folder_mark(&key.project_id);
+        if said_elsewhere || self.local_session_open_as_chat(key) {
+            return;
+        }
+        let words =
+            terminal_open_failure_words(code, &error.message, error.missing_folder.as_deref());
+        self.show_terminal_not_attached(key, words.for_card(&error.message), cx);
     }
 
     /// Whether the session of `key` shows as a chat: its tab is in Chat mode, or it is a Native

@@ -61,6 +61,8 @@ pub(super) struct CardWindow {
     pub(super) keyboard: bool,
     /// It has the keyboard only for the tools, and gives it back when they go.
     pub(super) keys_for_tools: bool,
+    #[cfg(target_os = "linux")]
+    watched: bool,
     glass: Option<FrozenGlass>,
     /// Not in the pictures of the screens that are being taken.
     pub(super) hidden: bool,
@@ -358,12 +360,16 @@ impl GhostexGpuiApp {
             return;
         };
         let (handle, native) = (window.handle, window.native);
+        #[cfg(target_os = "linux")]
+        let once = self.hey_ghostex_cursor();
+        #[cfg(target_os = "linux")]
+        self.watch_hey_ghostex_presses(cx);
         cx.defer(move |cx| {
             // No window manager looks after this window on Linux, so none gives it the keyboard.
             #[cfg(target_os = "linux")]
             {
                 platform::show_window(native, true);
-                crate::linux_hyprland::keyboard::take();
+                crate::linux_hyprland::keyboard::take(once);
             }
             #[cfg(not(target_os = "linux"))]
             platform::focus_window(native);
@@ -371,6 +377,42 @@ impl GhostexGpuiApp {
                 view.update(cx, |view, cx| view.take_keys(types, window, cx))
             });
         });
+    }
+
+    /// While the user talks with the cursor, a press beside the card gives the keyboard back.
+    ///
+    /// CDXC:HeyGhostex 2026-12-28 WHY: X11 lets the card keep the keyboard after a click into an app that is in front already: no window manager looks after the card, so nothing tells anybody that the user is in the app now. What they typed there chose tools.
+    #[cfg(target_os = "linux")]
+    fn watch_hey_ghostex_presses(&mut self, cx: &mut Context<Self>) {
+        const EVERY: std::time::Duration = std::time::Duration::from_millis(16);
+        if std::mem::replace(&mut self.hey_ghostex.card.watched, true) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(EVERY).await;
+                let more = this.update(cx, |app, cx| {
+                    if app.hey_ghostex.talk.is_none() {
+                        app.hey_ghostex.card.watched = false;
+                        return false;
+                    }
+                    let window = app.hey_ghostex.card.window.as_ref();
+                    if let Some(native) = window.map(|window| window.native)
+                        && app.hey_ghostex_cursor()
+                        && platform::pressed_beside(native)
+                    {
+                        app.hey_ghostex_card_left(cx);
+                        // Whatever the card thinks: X11 may have given it back meanwhile.
+                        platform::give_keyboard_back(native);
+                    }
+                    true
+                });
+                if !more.unwrap_or(false) {
+                    return;
+                }
+            }
+        })
+        .detach();
     }
 
     /// The app the user is in has the keyboard again, and the card stays.
@@ -429,24 +471,29 @@ impl GhostexGpuiApp {
         self.confirm_hey_ghostex(picked, cx);
     }
 
-    fn hey_ghostex_key(&mut self, stroke: &Keystroke, cx: &mut Context<Self>) {
+    pub(super) fn hey_ghostex_key(&mut self, stroke: &Keystroke, cx: &mut Context<Self>) {
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
         let key = stroke.key.as_str();
         let held = &stroke.modifiers;
         if matches!(talk.stage, Stage::Talking) {
+            // Otherwise the letters are the text's.
+            let tools = talk.draws || !talk.types();
             match key {
                 "escape" if talk.stroke.take().is_some() => {
                     return self.redraw_hey_ghostex_ink(cx);
                 }
+                "escape" if talk.opening_pen || !talk.screens.is_empty() => {
+                    return self.hey_ghostex_mouse(cx);
+                }
                 "tab" => return self.switch_hey_ghostex_keys(cx),
-                "z" if talk.draws && !held.alt => return self.undo_hey_ghostex_drawing(cx),
+                "z" if tools && !held.alt => return self.undo_hey_ghostex_drawing(cx),
                 _ if held.control || held.alt || held.platform => return,
-                "backspace" if talk.draws => return self.undo_hey_ghostex_drawing(cx),
-                "x" if talk.draws => return self.next_hey_ghostex_picture(cx),
-                "v" if talk.draws => return self.hey_ghostex_mouse(cx),
-                _ if talk.draws => {
+                "backspace" if tools => return self.undo_hey_ghostex_drawing(cx),
+                "x" if tools => return self.next_hey_ghostex_picture(cx),
+                "v" if tools => return self.hey_ghostex_mouse(cx),
+                _ if tools => {
                     if let Some(tool) = Tool::of_key(key) {
                         return self.use_hey_ghostex_tool(tool, cx);
                     }
@@ -518,6 +565,7 @@ pub(super) struct CardView {
     /// What takes clicks now.
     places: Vec<(Bounds<Pixels>, f32)>,
     soon: Option<Task<()>>,
+    _left: Subscription,
     _observe: Subscription,
 }
 
@@ -579,6 +627,12 @@ impl CardView {
             rested: true,
             places: Vec::new(),
             soon: None,
+            _left: cx.observe_window_activation(window, |this: &mut Self, window, cx| {
+                // On Linux it comes and goes while Hyprland and X11 settle it, and a press tells it.
+                if !cfg!(target_os = "linux") && !window.is_window_active() {
+                    let _ = this.app.update(cx, |app, cx| app.hey_ghostex_card_left(cx));
+                }
+            }),
             _observe: cx.observe(redraw, |this, _, cx| {
                 this.stale = true;
                 cx.notify();

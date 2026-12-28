@@ -5,6 +5,7 @@ use super::seats::{SEATS_GAP, seat_sizes};
 use super::*;
 
 pub(super) const BAR_HEIGHT: f32 = 60.0;
+pub(super) const BAR_FOOT: f32 = 14.0;
 /// What the bar keeps free at its sides.
 const BAR_EDGE: f32 = 18.0;
 
@@ -154,7 +155,7 @@ impl NativeChatView {
                     .gap(px(SEATS_GAP * s))
                     .px(px(BAR_EDGE * s))
                     .pt(px(12.0 * s))
-                    .pb(px(14.0 * s))
+                    .pb(px(BAR_FOOT * s))
                     .children(bar),
             )
             .into_any_element()
