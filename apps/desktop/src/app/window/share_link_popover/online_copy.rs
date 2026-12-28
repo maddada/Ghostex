@@ -17,6 +17,8 @@ use crate::app::gx_store::gx_rpc;
 /// How often an open popover looks whether the copy is online yet.
 const LOOK_AGAIN: Duration = Duration::from_secs(4);
 
+const ONCE_ONLINE: &str = " Answers sent while this computer is off wait in the visitor's browser. Stopping takes the page offline within about ten minutes, but someone who had the link may still get at the old copy.";
+
 /// What the popover knows of the GitHub account a copy would go to.
 #[derive(Clone, Default)]
 pub(super) enum OnlineAccount {
@@ -33,7 +35,8 @@ impl OnlineAccount {
         matches!(self, Self::Known(account) if account["available"] == true)
     }
 
-    fn text(&self) -> String {
+    /// Under the switch: above it, the longer text moved the switch from under the pointer.
+    fn text(&self, on: bool) -> String {
         match self {
             Self::Asking => "Checking your GitHub sign-in…".to_string(),
             Self::Unsupported => String::new(),
@@ -43,7 +46,7 @@ impl OnlineAccount {
                 .to_string(),
             Self::Known(account) => {
                 let repository = account["repository"].as_str().unwrap_or_default();
-                if account["first"] == true {
+                let mut text = if account["first"] == true {
                     format!(
                         "It opens while this computer is off. Makes the public repository {repository} on GitHub. The page in it is locked: only your link opens it."
                     )
@@ -51,7 +54,11 @@ impl OnlineAccount {
                     format!(
                         "It opens while this computer is off. It goes in your public repository {repository}, locked: only your link opens it."
                     )
+                };
+                if on {
+                    text.push_str(ONCE_ONLINE);
                 }
+                text
             }
         }
     }
@@ -101,7 +108,7 @@ impl ShareLinkPopoverWindow {
             modal_panel_row(
                 p,
                 "Keep a copy online",
-                Some(self.online_account.text()),
+                Some(self.online_account.text(on)),
                 modal_switch(p, on, off),
                 false,
             )

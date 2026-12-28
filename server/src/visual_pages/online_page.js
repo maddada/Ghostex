@@ -2,16 +2,17 @@
 /* First in the head of a page that runs inside sharing/online/loader.html, with frame.html in between. The frame has no storage and no server of its own, so what the page keeps and the answers it sends go through the page around it. */
 var given=/*gx-kept*/null||{},kept=given.all||{},asked={},count=0,around=window.parent;
 function tell(message){message.token=given.token;around.postMessage(message,"*");}
-function storage(all,told){
+tell({gx:'here'});
+function storage(all,session){
   var box={getItem:function(k){k=String(k);return Object.prototype.hasOwnProperty.call(all,k)?all[k]:null;},
-    setItem:function(k,v){k=String(k);all[k]=String(v);if(told)tell({gx:"keep",key:k,value:all[k]});},
-    removeItem:function(k){k=String(k);delete all[k];if(told)tell({gx:"keep",key:k});},
+    setItem:function(k,v){k=String(k);all[k]=String(v);tell({gx:"keep",session:session,key:k,value:all[k]});},
+    removeItem:function(k){k=String(k);delete all[k];tell({gx:"keep",session:session,key:k});},
     clear:function(){Object.keys(all).forEach(box.removeItem);},key:function(n){return Object.keys(all)[n]||null;}};
   Object.defineProperty(box,"length",{get:function(){return Object.keys(all).length;}});
   return box;
 }
-Object.defineProperty(window,"localStorage",{value:storage(kept,true),configurable:true});
-Object.defineProperty(window,"sessionStorage",{value:storage({},false),configurable:true});
+Object.defineProperty(window,"localStorage",{value:storage(kept,false),configurable:true});
+Object.defineProperty(window,"sessionStorage",{value:storage(given.session||{},true),configurable:true});
 var fetched=window.fetch;
 window.fetch=function(address,options){
   if(address!=="/__gx_share/answers")return fetched.apply(this,arguments);

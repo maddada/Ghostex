@@ -429,8 +429,13 @@ impl OnlineCopies {
                     self.forget(&copy.id);
                     continue;
                 }
-                // The whole repository, or its site, is gone.
-                Err(why) if stage == Stage::Leaving && site::is_missing(&why) => {
+                // The whole repository, or its site, is gone. GitHub may say the same to an account
+                // that has no rights there.
+                Err(why)
+                    if stage == Stage::Leaving
+                        && site::is_missing(&why)
+                        && site::signed_in_account().is_ok_and(|account| account == copy.owner) =>
+                {
                     self.forget(&copy.id);
                     continue;
                 }

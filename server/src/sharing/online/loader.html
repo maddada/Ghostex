@@ -46,8 +46,9 @@
   try { secret = bytes(location.hash.slice(1)); } catch (e) { /* said below */ }
   if (!secret || secret.length !== 32) return say('This link is not complete. Copy the whole link, with everything after the #.');
   if (!window.isSecureContext || !crypto.subtle || !window.DecompressionStream) return say('This browser is too old for this page. Try a newer one.');
+  const OFFLINE = 'This page could not be loaded. Check your connection, then try again.';
   const got = await fetch('page.bin').catch(() => null);
-  if (!got) return say('This page could not be loaded. Check your connection, then try again.');
+  if (!got) return say(OFFLINE);
   if (!got.ok) return over('This page is not here. If you got the link just now, try again in a few minutes. Otherwise it is no longer shared.');
   const file = new Uint8Array(await got.arrayBuffer());
   const coded = file[4] === 1;
@@ -85,15 +86,25 @@
   const ready = new Promise((done) => { around.onload = done; });
   box.replaceWith(around);
   await ready;
-  if (!around.contentDocument || !around.contentDocument.body) return;
+  if (!around.contentDocument || !around.contentDocument.getElementById('around')) {
+    around.replaceWith(box);
+    return say(OFFLINE);
+  }
+  // Only the page itself knows it: a link in the page can load another site into the frame.
+  let token, started;
+  // What the page keeps for as long as this tab is open.
+  const session = {};
   const frame = around.contentDocument.createElement('iframe');
   frame.title = page.title;
   frame.setAttribute('sandbox', 'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals');
   frame.allow = 'clipboard-write; fullscreen';
-  // Only the page itself knows it: a link in the page can load another site into the frame.
-  const token = crypto.randomUUID();
-  const kept = JSON.stringify({ all: (await read()).kept, token }).replace(/</g, '\\u003c');
-  frame.srcdoc = page.html.replace('/*gx-kept*/null', () => kept);
+  const fill = async () => {
+    token = crypto.randomUUID();
+    started = false;
+    await writing;
+    const kept = JSON.stringify({ all: (await read()).kept, session, token }).replace(/</g, '\\u003c');
+    frame.srcdoc = page.html.replace('/*gx-kept*/null', () => kept);
+  };
   const tell = (message) => frame.contentWindow.postMessage(message, '*');
 
   // null: the computer can't be reached now, so it is worth another try.
@@ -137,8 +148,14 @@
   around.contentWindow.addEventListener('message', async (event) => {
     const asked = event.data;
     if (event.source !== frame.contentWindow || !asked || asked.token !== token) return;
-    if (asked.gx === 'keep' && typeof asked.key === 'string') {
-      write((all) => { if (typeof asked.value === 'string') all.kept[asked.key] = asked.value; else delete all.kept[asked.key]; });
+    if (asked.gx === 'here') {
+      // It reloaded itself, or came back from another site, with what was kept when it was filled.
+      if (started) fill();
+      else started = true;
+    } else if (asked.gx === 'keep' && typeof asked.key === 'string') {
+      const change = (box) => { if (typeof asked.value === 'string') box[asked.key] = asked.value; else delete box[asked.key]; };
+      if (asked.session) change(session);
+      else write((all) => change(all.kept));
     } else if (asked.gx === 'answers' && typeof asked.body === 'string') {
       let result;
       try { result = await answer(asked.body); } catch (e) { result = { status: 400, body: '{}' }; }
@@ -146,6 +163,7 @@
     }
   });
   frame.addEventListener('load', sendWaiting);
+  await fill();
   around.contentDocument.body.append(frame);
   addEventListener('online', sendWaiting);
   setInterval(() => { if (document.visibilityState === 'visible') sendWaiting(); }, 30000);
