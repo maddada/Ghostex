@@ -143,6 +143,7 @@
 - **Windows: Alt+F4 closes the window** also from a terminal or a web page.
 - **Windows: keys work in a Live page as soon as it opens.** Esc and Page Down did nothing until you clicked in the page, and Catch up's own keys stopped when it showed one.
 - **Windows: unsent text comes along into a new chat in Classic.**
+- **Windows: Restart server starts the server again.** It often only stopped it, from the tray and with `ghostex server restart`.
 - **Windows: Remote screen works where the graphics card can't be read,** such as in many virtual machines.
 - **Windows: a crash report no longer opens terminal windows.**
 - **Linux: copy and paste no longer freeze Ghostex** while another app is slow to answer.

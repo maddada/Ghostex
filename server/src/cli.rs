@@ -789,7 +789,9 @@ async fn stop_gxserver_control_plane(
     }
     let paths = get_gxserver_paths(None);
     let auth = read_gxserver_auth_token(&paths)?;
-    let _ = request_server_stop(auth.as_ref().map(|auth| auth.token.as_str()), 800)?;
+    // The server closes its port right after the answer, which on Windows can cut the connection
+    // before the answer is read. Whether it stopped is for the wait to say.
+    let asked = request_server_stop(auth.as_ref().map(|auth| auth.token.as_str()), 800);
     let stopped = wait_for_status(
         build_identity,
         version,
@@ -798,10 +800,14 @@ async fn stop_gxserver_control_plane(
     )
     .await?;
     if stopped.state == "running" {
+        let answer = match asked {
+            Ok(_) => String::new(),
+            Err(error) => format!(" The request ended with: {error:#}"),
+        };
         return Ok(StatusResponse {
-            message:
-                "gxserver stop requested control-plane shutdown, but the server is still running."
-                    .to_string(),
+            message: format!(
+                "gxserver stop requested control-plane shutdown, but the server is still running.{answer}"
+            ),
             ok: false,
             state: "stopping".to_string(),
             ..stopped
@@ -822,7 +828,11 @@ async fn stop_gxserver_and_sessions(build_identity: &str, version: &str) -> Resu
     }
     let paths = get_gxserver_paths(None);
     let auth = read_gxserver_auth_token(&paths)?;
-    let stop_all = request_server_stop_all(auth.as_ref().map(|auth| auth.token.as_str()), 10_000)?;
+    let token = auth.as_ref().map(|auth| auth.token.as_str());
+    // Without its answer nobody knows whether the sessions ended, so that stays an error.
+    let stop_all = request_server_stop_all(token, 10_000).map_err(|error| {
+        anyhow!("stop-all got no answer, zmx sessions may still run: {error:#}")
+    })?;
     if stop_all.is_none() {
         return Ok(StatusResponse {
             message: "gxserver stop-all could not kill zmx sessions before shutdown.".to_string(),
@@ -873,12 +883,24 @@ async fn wait_for_status(
     done: impl Fn(&StatusResponse) -> bool,
 ) -> Result<StatusResponse> {
     let deadline = Instant::now() + timeout;
-    let mut status = get_gxserver_status(build_identity, version).await?;
-    while !done(&status) && Instant::now() < deadline {
+    loop {
+        let status = get_gxserver_status(build_identity, version).await;
+        let wait = match &status {
+            Ok(status) => !done(status),
+            // A server on its way out cuts connections it no longer answers: ask again.
+            Err(error) => connection_was_cut(error),
+        };
+        if !wait || Instant::now() >= deadline {
+            return status;
+        }
         tokio::time::sleep(Duration::from_millis(100)).await;
-        status = get_gxserver_status(build_identity, version).await?;
     }
-    Ok(status)
+}
+
+fn connection_was_cut(error: &anyhow::Error) -> bool {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset};
+    let kind = error.downcast_ref::<std::io::Error>().map(|e| e.kind());
+    matches!(kind, Some(ConnectionReset | ConnectionAborted | BrokenPipe))
 }
 
 fn print_status(status: &StatusResponse, json: bool) -> Result<()> {
