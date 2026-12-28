@@ -319,7 +319,12 @@ fn chat_limits(windows: &[(String, Window)]) -> Vec<long_token::usage::ChatLimit
         .iter()
         .map(|(id, window)| long_token::usage::ChatLimit {
             // As the usage page and Claude Swap name it.
-            window: if id == FABLE { "Fable" } else { id }.to_string(),
+            window: if id == FABLE {
+                long_token::usage::FABLE
+            } else {
+                id
+            }
+            .to_string(),
             used: window.used,
             resets_at: window
                 .resets_at
@@ -335,6 +340,7 @@ pub(crate) fn terminal_reading(
     five_hour: Option<(f64, i64)>,
     seven_day: Option<(f64, i64)>,
     read_at: chrono::DateTime<chrono::Utc>,
+    leftover: bool,
 ) {
     let windows: Vec<_> = [("fiveHour", five_hour), ("sevenDay", seven_day)]
         .into_iter()
@@ -350,8 +356,46 @@ pub(crate) fn terminal_reading(
         .collect();
     let id = super::endpoint::id_of(Provider::Claude, login);
     if !windows.is_empty() && on_token(&id) {
-        apply_to_account(Provider::Claude, &id, &windows, read_at);
+        let read = if leftover {
+            long_token::usage::Read::Leftover
+        } else {
+            long_token::usage::Read::StatusLine
+        };
+        let limits = chat_limits(&windows);
+        if long_token::usage::note_chat(&id, limits, read_at, read) {
+            show_token(&id);
+        }
     }
+}
+
+/// Whether the accounts have been read since gxserver started.
+pub(crate) fn accounts_read() -> bool {
+    !super::runtime::current_snapshot().accounts.is_empty()
+}
+
+/// Claude refused a message of a chat on `model` at a usage limit that ends at `reset`.
+pub(super) fn refused(
+    account_id: &str,
+    model: &str,
+    at: chrono::DateTime<chrono::Utc>,
+    reset: chrono::DateTime<chrono::Utc>,
+) {
+    if on_token(account_id) && long_token::usage::note_refused(account_id, model, at, reset) {
+        show_token(account_id);
+    }
+}
+
+/// Puts the kept limits of a token's account into the accounts last read.
+fn show_token(account_id: &str) {
+    super::runtime::update_snapshot(|snapshot| {
+        for account in snapshot.accounts.iter_mut().filter(|account| {
+            account.long_token
+                && account.status == "ready"
+                && super::endpoint::account_id(account) == account_id
+        }) {
+            long_token::usage::apply(account_id, account, chrono::Utc::now());
+        }
+    });
 }
 
 fn apply_to_account(
@@ -362,16 +406,9 @@ fn apply_to_account(
 ) {
     // A one-year token can't read its own usage: these numbers are the reading.
     if provider == Provider::Claude && on_token(account_id) {
-        if long_token::usage::note_chat(account_id, chat_limits(windows), now) {
-            super::runtime::update_snapshot(|snapshot| {
-                for account in snapshot.accounts.iter_mut().filter(|account| {
-                    account.long_token
-                        && account.status == "ready"
-                        && super::endpoint::account_id(account) == account_id
-                }) {
-                    long_token::usage::apply(account_id, account, now);
-                }
-            });
+        let read = long_token::usage::Read::Answer;
+        if long_token::usage::note_chat(account_id, chat_limits(windows), now, read) {
+            show_token(account_id);
         }
         return;
     }

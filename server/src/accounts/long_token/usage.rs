@@ -28,7 +28,9 @@ use serde_json::{json, Map, Value};
 
 use super::receive::{login, swap_allowed, swap_row, text, Login};
 use super::send::{call, reachable, Failed, Key};
-use crate::accounts::{endpoint, endpoint::account_id, helpers, model::*, store, usage_screen};
+use crate::accounts::{
+    endpoint, endpoint::account_id, helpers, model::*, recovery, store, usage_screen,
+};
 use crate::cloud_boxes::long_token as tokens;
 use crate::domain::DomainStateError;
 use crate::paths::GxserverPaths;
@@ -42,8 +44,15 @@ const CURRENT_FOR: chrono::Duration = chrono::Duration::minutes(15);
 const OFFER_AGAIN_AFTER: Duration = Duration::from_secs(30 * 60);
 /// Two resets of the same limit this close are the same window: they are rounded differently.
 const SAME_WINDOW: chrono::Duration = chrono::Duration::minutes(10);
+/// No limit of Claude's runs longer than a week.
+const KEEP_FOR: chrono::Duration = chrono::Duration::days(8);
+/// The most limits kept for one account: the two shared ones and some models' own.
+const MOST_LIMITS: usize = 8;
 /// Kept apart from the saved accounts, which an older Ghostex rewrites without unknown fields.
 const KEY: &str = "accounts.longTokenUsage.v1";
+
+/// The window id of Fable's own week, as the usage page names it.
+pub(crate) const FABLE: &str = "Fable";
 
 /// The computer a reading came from.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -109,13 +118,33 @@ fn kept(id: &str) -> Limits {
         .unwrap_or_default()
 }
 
+/// Where a limit was read, which decides when it counts as news.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Read {
+    /// The account's usage itself: the newer one is right, also when it is lower, as after a used
+    /// reset.
+    Usage,
+    /// A chat's answer: a limit only fills up inside its window, so a lower one is older. The same
+    /// number again says it still holds.
+    Answer,
+    /// A Terminal chat's status line, which repeats its last answer's numbers for as long as the
+    /// chat is open: only a number that changed is an answer.
+    StatusLine,
+    /// A status line found after a restart: how old its numbers are is a guess, so they only fill
+    /// what isn't known.
+    Leftover,
+    /// Claude Swap's own reading. One that was sent here is in it too, a moment apart.
+    Swap,
+}
+
 /// Whether `new` says more than `known`.
-///
-/// A limit only fills up inside its window, so a chat's reading counts when its window is a later
-/// one or when it is fuller: an idle chat keeps repeating the numbers of its last answer. `exact`
-/// is a reading of the account's usage itself, where the newer one is right also when it is lower,
-/// as after a used reset.
-fn says_more(new: &Limit, known: &Limit, exact: bool) -> bool {
+fn says_more(new: &Limit, known: &Limit, read: Read) -> bool {
+    let newer = new.read_at > known.read_at;
+    match read {
+        Read::Usage => return newer,
+        Read::Swap => return new.read_at - known.read_at > chrono::Duration::minutes(1),
+        Read::Answer | Read::StatusLine | Read::Leftover => {}
+    }
     if let (Some(new_reset), Some(known_reset)) = (new.resets_at, known.resets_at) {
         if new_reset - known_reset > SAME_WINDOW {
             return true;
@@ -124,16 +153,34 @@ fn says_more(new: &Limit, known: &Limit, exact: bool) -> bool {
             return false;
         }
     }
-    if exact {
-        return new.read_at > known.read_at;
+    if read == Read::Leftover {
+        return false;
     }
     new.used > known.used
-        || (new.used == known.used && new.read_at > known.read_at)
-        || (known.resets_at.is_none() && new.resets_at.is_some() && new.read_at > known.read_at)
+        || (new.used == known.used && newer && read == Read::Answer)
+        || (known.resets_at.is_none() && new.resets_at.is_some() && newer)
+}
+
+/// Whether a limit can be real: its reset is no further off than its window is long.
+fn is_possible(window: &str, limit: &Limit, now: DateTime<Utc>) -> bool {
+    let longest = if window == "fiveHour" {
+        chrono::Duration::hours(6)
+    } else {
+        KEEP_FOR
+    };
+    limit
+        .resets_at
+        .is_none_or(|at| at - now <= longest && now - at <= KEEP_FOR)
+}
+
+fn is_shared(window: &str) -> bool {
+    matches!(window, "fiveHour" | "sevenDay")
 }
 
 /// Keeps what is news in `limits`; false when nothing is.
-fn keep(id: &str, limits: Limits, exact: bool) -> bool {
+fn keep(id: &str, mut limits: Limits, read: Read) -> bool {
+    let now = Utc::now();
+    limits.retain(|window, limit| is_possible(window, limit, now));
     let _changing = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
     let mut all = KEPT.read().unwrap_or_else(|e| e.into_inner()).clone();
     let known = all.entry(id.to_string()).or_default();
@@ -146,10 +193,23 @@ fn keep(id: &str, limits: Limits, exact: bool) -> bool {
             .and_then(|limit| limit.resets_at)
             .is_some_and(|reset| read_at.is_some_and(|read_at| read_at > reset));
     let mut changed = gone && known.remove("fiveHour").is_some();
+    // A model's week nobody named any more has ended by then.
+    known.retain(|window, limit| is_shared(window) || now - limit.read_at < KEEP_FOR);
+    // One line shows both shared limits of the same answer: when one moved, both are read.
+    let answered = read == Read::StatusLine
+        && limits.iter().any(|(window, limit)| {
+            known
+                .get(window)
+                .is_none_or(|known| says_more(limit, known, read))
+        });
+    let read = if answered { Read::Answer } else { read };
     for (window, limit) in limits {
+        if !known.contains_key(&window) && known.len() >= MOST_LIMITS {
+            continue;
+        }
         if known
             .get(&window)
-            .is_none_or(|known| says_more(&limit, known, exact))
+            .is_none_or(|known| says_more(&limit, known, read))
         {
             known.insert(window, limit);
             changed = true;
@@ -183,7 +243,12 @@ pub(crate) struct ChatLimit {
 }
 
 /// Limits a chat on account `id` reported, read at `read_at`.
-pub(crate) fn note_chat(id: &str, limits: Vec<ChatLimit>, read_at: DateTime<Utc>) -> bool {
+pub(crate) fn note_chat(
+    id: &str,
+    limits: Vec<ChatLimit>,
+    read_at: DateTime<Utc>,
+    read: Read,
+) -> bool {
     let limits = limits
         .into_iter()
         .map(|limit| {
@@ -198,26 +263,116 @@ pub(crate) fn note_chat(id: &str, limits: Vec<ChatLimit>, read_at: DateTime<Utc>
             )
         })
         .collect();
-    keep(id, limits, false)
+    keep(id, limits, read)
 }
 
-/// Puts the newest limits of a token's account into its row. What Claude Swap said about it stays
-/// where nothing is known here.
+/// Claude refused a message at a usage limit, named by when it ends: that limit is full until then.
+/// A Terminal chat's status line never shows Fable's week, so this is the only way to learn it.
+pub(crate) fn note_refused(
+    id: &str,
+    model: &str,
+    at: DateTime<Utc>,
+    named_reset: DateTime<Utc>,
+) -> bool {
+    let known = kept(id);
+    let same = |window: &str| {
+        known.get(window).filter(|limit| {
+            limit
+                .resets_at
+                .is_some_and(|reset| (reset - named_reset).abs() <= SAME_WINDOW)
+        })
+    };
+    let is_fable = has_own_week(model);
+    let (window, reset) = if let Some(limit) = same("fiveHour") {
+        ("fiveHour", limit.resets_at)
+    } else if let Some(limit) = same("sevenDay").filter(|limit| !is_fable || limit.used >= 95.) {
+        // Fable's week can end together with the shared one, which is nearly full when it is meant.
+        ("sevenDay", limit.resets_at)
+    } else if is_fable {
+        (FABLE, Some(named_reset))
+    } else {
+        return false;
+    };
+    let limit = Limit {
+        used: 100.,
+        resets_at: reset,
+        read_at: at,
+        from: None,
+    };
+    keep(
+        id,
+        BTreeMap::from([(window.to_string(), limit)]),
+        Read::Answer,
+    )
+}
+
+/// Models with a weekly limit of their own, which only their own answers name.
+fn has_own_week(model: &str) -> bool {
+    model.to_lowercase().contains("fable")
+}
+
+/// When every limit that counts for a chat on `model` was read: the oldest of them. `None` when one
+/// is unknown.
+pub(crate) fn read_for(id: &str, model: &str) -> Option<DateTime<Utc>> {
+    let limits = kept(id);
+    if has_own_week(model) && !limits.contains_key(FABLE) {
+        return None;
+    }
+    counting(&limits, model).map(|limit| limit.read_at).min()
+}
+
+/// The resets of the limits that count for a chat on `model` and were full when last read, also
+/// those that passed since (the row shows them as empty).
+pub(crate) fn full_until(id: &str, model: &str) -> Vec<Option<DateTime<Utc>>> {
+    counting(&kept(id), model)
+        .filter(|limit| limit.used >= 100.)
+        .map(|limit| limit.resets_at)
+        .collect()
+}
+
+fn counting<'a>(limits: &'a Limits, model: &'a str) -> impl Iterator<Item = &'a Limit> {
+    limits
+        .iter()
+        .filter(move |(window, _)| is_shared(window) || recovery::model_counts(window, model))
+        .map(|(_, limit)| limit)
+}
+
+/// Takes over what Claude Swap read of the account: before its sign-in ended, or a moment ago.
+pub(crate) fn adopt(id: &str, account: &DiscoveredAccount) {
+    let time = |at: &str| {
+        DateTime::parse_from_rfc3339(at)
+            .ok()
+            .map(|at| at.with_timezone(&Utc))
+    };
+    let Some(read_at) = account.usage_updated_at.as_deref().and_then(time) else {
+        return;
+    };
+    let limits: Limits = account
+        .usage
+        .iter()
+        // A token can't read extra usage, so an old amount would stand there for good.
+        .filter(|window| window.id != "spend")
+        .map(|window| {
+            let limit = Limit {
+                used: window.used_percent,
+                resets_at: window.resets_at.as_deref().and_then(time),
+                read_at,
+                from: None,
+            };
+            (window.id.clone(), limit)
+        })
+        .collect();
+    if !limits.is_empty() {
+        keep(id, limits, Read::Swap);
+    }
+}
+
+/// Puts the kept limits of a token's account into its row.
 pub(crate) fn apply(id: &str, account: &mut DiscoveredAccount, now: DateTime<Utc>) {
     let limits = kept(id);
     let Some(newest) = newest(&limits) else {
         return;
     };
-    // Claude Swap may hold a newer one: a sign-in that ended lately, or a reading it was given.
-    let swap_read_at = account
-        .usage_updated_at
-        .as_deref()
-        .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
-        .map(|at| at.with_timezone(&Utc));
-    let ahead = chrono::Duration::minutes(1);
-    if !account.usage.is_empty() && swap_read_at.is_some_and(|at| at > newest.read_at + ahead) {
-        return;
-    }
     let mut usage: Vec<UsageWindow> = limits
         .iter()
         .map(|(window, limit)| usage_window(window, limit, now))
@@ -305,13 +460,19 @@ pub(crate) fn from_value(account: &DiscoveredAccount, id: &str) -> Value {
     }
 }
 
-/// Hands what this computer read itself to the computers that run the account on a token.
+/// Hands what this computer read itself to the computers that run the account on a token: those it
+/// gave one, and those the user connected in the app. A computer that was only linked for its
+/// agents (`ghostex computers add`) neither gets readings nor may send any.
 /// BLOCKING.
 pub(super) fn push(state: &AppState) {
     let ticked = tokens::computers_on_tokens(&state.paths);
     let computers: Vec<_> = crate::connected_computers::list()
         .into_iter()
-        .filter(|computer| reachable(computer).is_ok())
+        .filter(|computer| {
+            reachable(computer).is_ok()
+                && (crate::connected_computers::app_connected(&computer.server_id)
+                    || ticked.iter().any(|(_, id)| *id == computer.server_id))
+        })
         .collect();
     if computers.is_empty() {
         return;
@@ -347,12 +508,17 @@ pub(super) fn push(state: &AppState) {
                     for (id, usage, age, exact) in readings {
                         let key = (id.clone(), computer.server_id.clone());
                         let is_ticked = ticked.contains(&key);
+                        if !is_ticked
+                            && !crate::connected_computers::app_connected(&computer.server_id)
+                        {
+                            continue;
+                        }
                         let not_yet = matches!(wants().get(&key), Some(Wants::NotUntil(at)) if *at > Instant::now());
                         if not_yet && !is_ticked {
                             continue;
                         }
                         let params = json!({
-                            "op": "usage", "accountId": id, "usage": usage, "ageSeconds": age, "exact": exact,
+                            "op": "usage", "accountId": id, "usage": usage, "ageSeconds": age, "exact": exact, "ticked": is_ticked,
                         });
                         let answer = match call(computer, params) {
                             Ok(answer) => answer,
@@ -467,12 +633,9 @@ pub(super) fn take(
     let Login::Token(fingerprint) = login(home, &row)? else {
         return Ok("notHeld");
     };
-    let held = super::held::find(id);
-    // The computer that made the token counts on "notHeld" to learn that its token is gone.
-    if held
-        .as_ref()
-        .is_some_and(|held| held.from == server_id && held.token_sha256 != fingerprint)
-    {
+    let held = super::held::find(id).filter(|held| held.token_sha256 == fingerprint);
+    let from_there = held.as_ref().is_some_and(|held| held.from == server_id);
+    if !from_there && !crate::connected_computers::app_connected(server_id) {
         return Ok("notHeld");
     }
     let age = params
@@ -493,10 +656,10 @@ pub(super) fn take(
     }
     // An older Ghostex sends only readings of the account's usage itself.
     let exact = params.get("exact").and_then(Value::as_bool) != Some(false);
-    let changed = keep(id, limits, exact);
+    let changed = keep(id, limits, if exact { Read::Usage } else { Read::Answer });
     // For Claude Swap's own list. It names a token only while it holds no reading for it
     // (`says_token` in helpers.rs), so only an account known here to be on a sent one gets it.
-    if exact && held.is_some_and(|held| held.token_sha256 == fingerprint) {
+    if exact && held.is_some() {
         usage_screen::import(
             home,
             &json!({ "email": row.email, "organizationUuid": row.organization }),
@@ -511,7 +674,14 @@ pub(super) fn take(
         state.accounts.invalidate();
         endpoint::meters_changed(state);
     }
-    Ok("taken")
+    // A computer that gave this one a token learns from "notHeld" that it isn't used any more. An
+    // older Ghostex sends readings only then.
+    let gave_one = params.get("ticked").and_then(Value::as_bool) != Some(false);
+    Ok(if gave_one && !from_there {
+        "notHeld"
+    } else {
+        "taken"
+    })
 }
 
 fn incomplete() -> DomainStateError {
@@ -585,32 +755,51 @@ mod tests {
     #[test]
     fn an_idle_chat_never_lowers_a_reading_and_a_later_window_replaces_it() {
         let id = "usage-test-idle";
-        assert!(keep(id, sent(40., 120, 5), true));
+        assert!(keep(id, sent(40., 120, 5), Read::Usage));
         // It repeats the numbers of its last answer.
-        assert!(!note_chat(id, vec![chat("fiveHour", 12., 120)], at(0)));
+        assert!(!note_chat(
+            id,
+            vec![chat("fiveHour", 12., 120)],
+            at(0),
+            Read::Answer
+        ));
         assert_eq!(used(id), 40.);
-        assert!(note_chat(id, vec![chat("fiveHour", 41., 120)], at(0)));
-        assert!(note_chat(id, vec![chat("fiveHour", 3., 420)], at(0)));
+        assert!(note_chat(
+            id,
+            vec![chat("fiveHour", 41., 120)],
+            at(3),
+            Read::Answer
+        ));
+        // An open Terminal chat shows its last number for hours: that isn't a new reading.
+        let same = || vec![chat("fiveHour", 41., 120)];
+        assert!(!note_chat(id, same(), at(0), Read::StatusLine));
+        assert!(note_chat(id, same(), at(0), Read::Answer));
+        assert!(note_chat(
+            id,
+            vec![chat("fiveHour", 3., 290)],
+            at(0),
+            Read::Answer
+        ));
         assert_eq!(used(id), 3.);
     }
 
     #[test]
     fn the_newer_of_two_computers_readings_counts_whatever_order_they_arrive_in() {
         let id = "usage-test-order";
-        assert!(keep(id, sent(80., 120, 2), true));
-        assert!(!keep(id, sent(70., 120, 9), true));
+        assert!(keep(id, sent(80., 120, 2), Read::Usage));
+        assert!(!keep(id, sent(70., 120, 9), Read::Usage));
         assert_eq!(used(id), 80.);
         // A used reset: lower, newer and read from the account itself.
-        assert!(keep(id, sent(10., 120, 1), true));
+        assert!(keep(id, sent(10., 120, 1), Read::Usage));
         assert_eq!(used(id), 10.);
     }
 
     #[test]
     fn what_another_computer_read_is_never_passed_on_as_read_here() {
         let id = "usage-test-circle";
-        keep(id, sent(40., 120, 1), true);
+        keep(id, sent(40., 120, 1), Read::Usage);
         assert!(chat_reading(&kept(id), Utc::now()).is_none());
-        note_chat(id, vec![chat("fiveHour", 44., 120)], at(0));
+        note_chat(id, vec![chat("fiveHour", 44., 120)], at(0), Read::Answer);
         let (usage, _) = chat_reading(&kept(id), Utc::now()).unwrap();
         assert_eq!(usage["fiveHour"]["pct"], json!(44.));
         assert!(usage["sevenDay"].is_null());
@@ -619,8 +808,53 @@ mod tests {
     #[test]
     fn a_five_hour_limit_that_ended_and_is_no_longer_named_goes() {
         let id = "usage-test-gone";
-        keep(id, sent(40., -10, 30), true);
-        assert!(note_chat(id, vec![chat("sevenDay", 50., 5000)], at(0)));
+        keep(id, sent(40., -10, 30), Read::Usage);
+        assert!(note_chat(
+            id,
+            vec![chat("sevenDay", 50., 5000)],
+            at(0),
+            Read::Answer
+        ));
         assert!(!kept(id).contains_key("fiveHour"));
+    }
+
+    #[test]
+    fn each_limit_keeps_its_own_age_and_a_refusal_fills_fables_week() {
+        let id = "usage-test-ages";
+        keep(id, sent(40., 120, 60), Read::Usage);
+        assert!(note_chat(
+            id,
+            vec![chat("fiveHour", 44., 120)],
+            at(0),
+            Read::Answer
+        ));
+        // The weekly limit was still read an hour ago.
+        assert!(read_for(id, "opus").unwrap() < at(50));
+        // Nothing has named Fable's week yet.
+        assert!(read_for(id, "claude-fable-5-2").is_none());
+        let reset = at(-3000);
+        assert!(note_refused(id, "claude-fable-5-2", at(0), reset));
+        assert_eq!(full_until(id, "claude-fable-5-2"), vec![Some(reset)]);
+        assert!(full_until(id, "opus").is_empty());
+        // A limit of the account itself, named by the time it ends.
+        assert!(note_refused(id, "opus", at(0), at(-121)));
+        assert_eq!(full_until(id, "opus").len(), 1);
+    }
+
+    #[test]
+    fn an_impossible_reset_is_refused_and_a_new_usage_reading_always_wins() {
+        let id = "usage-test-odd";
+        assert!(!keep(id, sent(100., 60 * 24 * 365, 0), Read::Usage));
+        assert!(keep(id, sent(100., 300, 5), Read::Usage));
+        // Earlier reset, but read later from the account itself.
+        assert!(keep(id, sent(10., 60, 1), Read::Usage));
+        assert_eq!(used(id), 10.);
+        // Found after a restart: it may be days old.
+        assert!(!note_chat(
+            id,
+            vec![chat("fiveHour", 90., 60)],
+            at(0),
+            Read::Leftover
+        ));
     }
 }

@@ -621,6 +621,7 @@ fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<Discover
         }
         account.usage_updated_at = fetched_at.as_str().map(str::to_string);
         if account.long_token && account.status == "ready" {
+            super::long_token::usage::adopt(&id, &account);
             super::long_token::usage::apply(&id, &mut account, chrono::Utc::now());
         }
         if account.status == "ready" {

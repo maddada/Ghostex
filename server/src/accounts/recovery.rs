@@ -1238,6 +1238,18 @@ pub(crate) fn plan_session(
     {
         return Ok(None);
     }
+    if let (Some(id), Some(at), Some(reset)) = (
+        current_id.as_deref(),
+        limited_at,
+        notice_reset.map(|reset| reset.at).filter(|at| *at > now),
+    ) {
+        // After a switch the notice of the account it left stays in sight for a while.
+        let since_switch = time(session.pointer("/runtimeSettings/accountSwitch/updatedAt"))
+            .is_none_or(|switched| at > switched);
+        if since_switch {
+            super::live_usage::refused(id, &model, at, reset);
+        }
+    }
     let connection_error =
         notice.kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_STREAM_ERROR;
     // The last continuation was answered: what still looks like a failure is the old one.
@@ -1828,15 +1840,17 @@ async fn wait_for_compaction(
     true
 }
 pub(super) fn relevant(window: &UsageWindow, model: &str) -> bool {
-    window.model.as_ref().is_none_or(|m| {
-        !model.contains("claude")
-            && !model.contains("gpt")
-            && !model.contains("opus")
-            && !model.contains("sonnet")
-            && !model.contains("haiku")
-            || model.to_lowercase().contains(&m.to_lowercase())
-            || m.to_lowercase().contains(&model.to_lowercase())
-    })
+    window.model.as_ref().is_none_or(|m| model_counts(m, model))
+}
+/// Whether the own limit of the model named `m` counts for a session on `model`.
+pub(super) fn model_counts(m: &str, model: &str) -> bool {
+    !model.contains("claude")
+        && !model.contains("gpt")
+        && !model.contains("opus")
+        && !model.contains("sonnet")
+        && !model.contains("haiku")
+        || model.to_lowercase().contains(&m.to_lowercase())
+        || m.to_lowercase().contains(&model.to_lowercase())
 }
 pub(super) fn reading_time(account: &DiscoveredAccount) -> Option<DateTime<Utc>> {
     account
@@ -1844,6 +1858,14 @@ pub(super) fn reading_time(account: &DiscoveredAccount) -> Option<DateTime<Utc>>
         .as_ref()
         .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
         .map(|t| t.with_timezone(&Utc))
+}
+/// When everything that limits a session on `model` was read. The limits of an account on a one-year
+/// token come one by one (long_token/usage.rs), so a new 5h number says nothing about Fable's week.
+pub(super) fn reading_time_for(account: &DiscoveredAccount, model: &str) -> Option<DateTime<Utc>> {
+    if account.long_token {
+        return super::long_token::usage::read_for(&endpoint::account_id(account), model);
+    }
+    reading_time(account)
 }
 /// CDXC:AgentProviders 2026-10-11 WHY:
 /// A switch target used to also need a usage reading under 5 minutes old, but cswap polls an idle account only every 5 to 10 minutes (`poll_policy.py`, kept under the usage endpoint's hourly budget), so a session at its limit sat on "Waiting for an eligible account to have capacity" until cswap next polled the target: G9ow7 waited 2m10s for slot 2's 11:54:15 reading although slot 2 was at 11% and 3%.
@@ -1869,7 +1891,7 @@ pub(super) fn has_room(
     now: DateTime<Utc>,
 ) -> bool {
     trusted_room(account, model)
-        && reading_time(account).is_some_and(|read| {
+        && reading_time_for(account, model).is_some_and(|read| {
             now - read < chrono::Duration::minutes(5) && limited_at.is_none_or(|at| read > at)
         })
 }
@@ -1885,11 +1907,18 @@ pub(super) fn limit_ran_out(
     named_reset: Option<DateTime<Utc>>,
     now: DateTime<Utc>,
 ) -> bool {
-    let full: Vec<_> = account
-        .usage
-        .iter()
-        .filter(|w| w.id != "spend" && relevant(w, model) && w.used_percent >= 100.)
-        .map(|w| time(w.resets_at.clone().map(Value::from).as_ref()))
+    let resets = if account.long_token {
+        super::long_token::usage::full_until(&endpoint::account_id(account), model)
+    } else {
+        account
+            .usage
+            .iter()
+            .filter(|w| w.id != "spend" && relevant(w, model) && w.used_percent >= 100.)
+            .map(|w| time(w.resets_at.clone().map(Value::from).as_ref()))
+            .collect()
+    };
+    let full: Vec<_> = resets
+        .into_iter()
         // One that had reset before the limit is an older limit's.
         .filter(|reset| !reset.is_some_and(|at| limited_at.is_some_and(|hit| at <= hit)))
         .collect();
@@ -1901,7 +1930,6 @@ pub(super) fn limit_ran_out(
             .iter()
             .all(|reset| reset.is_some_and(|at| at + margin <= now))
 }
-/// Where an automatic switch at a usage limit takes the session.
 /// Whether an account on a one-year token had room when its usage was last known (its age is on
 /// the row). Such an account has no usage page to poll, so after a quiet hour it would never be
 /// picked again and chats would wait beside a free account.
@@ -1920,6 +1948,7 @@ pub(super) fn last_known_room(account: &DiscoveredAccount, model: &str) -> bool 
             .filter(|w| relevant(w, model))
             .all(|w| w.used_percent < 100.)
 }
+/// Where an automatic switch at a usage limit takes the session.
 #[derive(Debug, PartialEq)]
 pub(super) enum SwitchTarget {
     /// The best account with room.
@@ -1995,7 +2024,7 @@ pub(super) fn switch_target_in_pool(
             .accounts
             .iter()
             .find(|d| endpoint::account_id(d) == from)
-            .and_then(reading_time)
+            .and_then(|d| reading_time_for(d, model))
             .is_some_and(|t| t > at);
         if read_since {
             return SwitchTarget::Move(account.id.clone());
@@ -2082,8 +2111,14 @@ pub(super) fn ranked_in_pool<'a>(
                 (None, None) => std::cmp::Ordering::Equal,
             },
         };
-        ua.usage_stale
-            .cmp(&ub.usage_stale)
+        let old = |u: &DiscoveredAccount| {
+            u.usage_stale
+                || u.long_token
+                    && reading_time_for(u, model)
+                        .is_some_and(|read| Utc::now() - read > chrono::Duration::minutes(15))
+        };
+        old(ua)
+            .cmp(&old(ub))
             .then(order)
             .then_with(|| a.id.cmp(&b.id))
     });

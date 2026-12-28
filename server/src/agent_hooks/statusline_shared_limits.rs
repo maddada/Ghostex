@@ -33,7 +33,7 @@ const RESCAN_INTERVAL: Duration = Duration::from_secs(10);
 const TEMP_LEFTOVER_AGE: Duration = Duration::from_secs(10 * 60);
 
 /// One window's reading.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct WindowReading {
     used: f64,
     resets_at: f64,
@@ -68,6 +68,19 @@ struct FolderIndex {
     scanned_at: Option<Instant>,
     files: HashMap<PathBuf, PayloadSummary>,
     newest_by_login: HashMap<String, [Option<WindowReading>; 2]>,
+    /// The readings per login handed to the accounts (`hand_over`).
+    handed: HashMap<String, [Option<WindowReading>; 2]>,
+}
+
+/// A login's readings that moved since they were last handed to the accounts. An account on a
+/// one-year token has no other reading, and an idle chat rewrites its last numbers every few
+/// seconds, so only a change counts.
+struct News {
+    login: String,
+    windows: [Option<WindowReading>; 2],
+    read_at: SystemTime,
+    /// The first look after a start: the files may be days old.
+    leftover: bool,
 }
 
 static FOLDER_INDEXES: OnceLock<Mutex<HashMap<PathBuf, FolderIndex>>> = OnceLock::new();
@@ -116,6 +129,7 @@ pub(crate) fn adopt_same_login_rate_limits(
     let Some(own_login) = payload_login(&own.payload, &home, &mut HashMap::new()) else {
         return;
     };
+    let mut news = Vec::new();
     let newest = {
         let Ok(mut indexes) = FOLDER_INDEXES.get_or_init(Default::default).lock() else {
             return;
@@ -132,9 +146,25 @@ pub(crate) fn adopt_same_login_rate_limits(
                 &hook_state_directory.join(CLAUDE_STATUSLINE_STATE_DIRECTORY),
                 &home,
             );
+            if crate::accounts::live_usage::accounts_read() {
+                news = take_news(index);
+            }
         }
         index.newest_by_login.get(&own_login).copied()
     };
+    // Not under the lock: keeping a reading writes to the database.
+    for news in news {
+        let [five_hour, seven_day] = news
+            .windows
+            .map(|window| window.map(|reading| (reading.used, reading.resets_at.round() as i64)));
+        crate::accounts::live_usage::terminal_reading(
+            &news.login,
+            five_hour,
+            seven_day,
+            news.read_at.into(),
+            news.leftover,
+        );
+    }
     let Some(newest) = newest else {
         return;
     };
@@ -228,30 +258,50 @@ fn rescan_folder(index: &mut FolderIndex, folder: &Path, home: &Path) {
             }
         }
     }
-    // An account on a one-year token has no other reading. Only news is handed over: an idle chat
-    // rewrites its last numbers every few seconds.
-    for (login, windows) in &newest_by_login {
-        let news = |slot: usize| {
-            let known = index
-                .newest_by_login
-                .get(login)
-                .and_then(|known| known[slot]);
-            windows[slot]
-                .filter(|reading| known.is_none_or(|known| reading.supersedes(known)))
-                .map(|reading| (reading.used, reading.resets_at.round() as i64))
-        };
-        let (five_hour, seven_day) = (news(0), news(1));
-        if five_hour.is_some() || seven_day.is_some() {
-            crate::accounts::live_usage::terminal_reading(
-                login,
-                five_hour,
-                seven_day,
-                chrono::Utc::now(),
-            );
-        }
-    }
     index.files = files;
     index.newest_by_login = newest_by_login;
+}
+
+/// The logins whose readings moved since the last look, and notes them as handed over.
+fn take_news(index: &mut FolderIndex) -> Vec<News> {
+    let mut all = Vec::new();
+    for (login, windows) in &index.newest_by_login {
+        let handed = index.handed.get(login);
+        let moved = (0..windows.len()).any(|slot| {
+            windows[slot].is_some_and(|reading| {
+                handed
+                    .and_then(|handed| handed[slot])
+                    .is_none_or(|known| reading.supersedes(known))
+            })
+        });
+        if !moved {
+            continue;
+        }
+        // The first file that said so: an idle chat writes the same again later.
+        let read_at = index
+            .files
+            .values()
+            .filter(|file| file.login.as_ref() == Some(login))
+            .filter(|file| {
+                (0..windows.len()).any(|slot| {
+                    windows[slot].is_some()
+                        && file.windows[slot] == windows[slot]
+                        && handed.and_then(|handed| handed[slot]) != windows[slot]
+                })
+            })
+            .map(|file| file.modified)
+            .min();
+        all.push(News {
+            login: login.clone(),
+            windows: *windows,
+            read_at: read_at.unwrap_or_else(SystemTime::now),
+            leftover: handed.is_none(),
+        });
+    }
+    for news in &all {
+        index.handed.insert(news.login.clone(), news.windows);
+    }
+    all
 }
 
 #[cfg(test)]
