@@ -271,6 +271,7 @@ impl Chat<'_> {
             .filter_map(|ask| ask.alert.take().map(|title| (ask, title)))
             .collect();
         let count = due.len();
+        let last_day = due.iter().any(|(ask, _)| ask.reminded);
         let Some((first, title)) = due.first() else {
             return;
         };
@@ -288,6 +289,7 @@ impl Chat<'_> {
                     &first.tag,
                     title,
                     count,
+                    last_day,
                 )
             })
             .flatten();

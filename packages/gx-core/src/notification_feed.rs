@@ -101,6 +101,23 @@ impl NotificationFeedCommand {
     }
 }
 
+/// Whether a row stops the user's work. gxserver decides that (`blocks`,
+/// server/src/notification_feed/blocks.rs). A computer from before it doesn't say, so there only
+/// the kinds that never stop anything are left out.
+pub fn blocks_work(item: &Value) -> bool {
+    item["blocks"].as_bool().unwrap_or_else(|| {
+        !matches!(
+            item["kind"].as_str(),
+            Some("finished" | "bell" | "resetRedeemed" | "storage")
+        ) || item["awaitingApproval"] == Value::Bool(true)
+    })
+}
+
+/// Whether a row counts in the bell's number and is listed under UNREAD: unread, and it blocks.
+pub fn counts_in_bell(item: &Value) -> bool {
+    item["read"] != Value::Bool(true) && blocks_work(item)
+}
+
 fn text<'a>(raw: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
     raw.get(key).and_then(Value::as_str)
 }
@@ -131,6 +148,12 @@ fn normalize_item(value: &Value) -> Option<Value> {
     item.insert("kind".into(), Value::from(kind));
     if raw.get("awaitingApproval") == Some(&Value::Bool(true)) {
         item.insert("awaitingApproval".into(), Value::Bool(true));
+    }
+    if let Some(blocks) = raw.get("blocks").and_then(Value::as_bool) {
+        item.insert("blocks".into(), Value::Bool(blocks));
+    }
+    if raw.get("limit") == Some(&Value::Bool(true)) {
+        item.insert("limit".into(), Value::Bool(true));
     }
     if raw.get("muted") == Some(&Value::Bool(true)) {
         item.insert("muted".into(), Value::Bool(true));
@@ -174,6 +197,8 @@ fn normalize_item(value: &Value) -> Option<Value> {
 /// cannot show (an unknown or newer kind, a malformed row) cannot light the bell, and reading or
 /// clearing the rows the panel shows always clears it. The jump target is likewise dropped
 /// unless it is one of those unread rows.
+/// Since 2026-12-28 `unseenCount`, the bell's number, counts only the rows that block
+/// ([`counts_in_bell`]); the panel lists the others under READ, so the two still match.
 pub fn notification_feed_state_message(result: &Value) -> Value {
     let raw = result.as_object();
     let items: Vec<Value> = raw
@@ -182,7 +207,7 @@ pub fn notification_feed_state_message(result: &Value) -> Value {
         .map(|items| items.iter().filter_map(normalize_item).collect())
         .unwrap_or_default();
     let unread = |item: &&Value| item["read"] != Value::Bool(true);
-    let unseen = |item: &&Value| unread(item) && item["seen"] != Value::Bool(true);
+    let unseen = |item: &&Value| counts_in_bell(item) && item["seen"] != Value::Bool(true);
     let unread_count = items.iter().filter(unread).count() as u64;
     let unseen_count = items.iter().filter(unseen).count() as u64;
     let next_unread_id = raw

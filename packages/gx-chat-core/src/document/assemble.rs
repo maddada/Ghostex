@@ -37,6 +37,7 @@ pub struct AssembleCache {
     reply_cards: Option<crate::extras::reply_cards::KeptReplyCards>,
     model_menu: Option<crate::menus::picker::document::KeptModelMenu>,
     quiet: Option<crate::transcript::quiet_view::KeptQuiet>,
+    reply_folds: Option<crate::transcript::reply_folds::KeptFolds>,
     transcript: Option<crate::transcript::document::KeptTranscript>,
     async_questions: Option<crate::questions::async_controller::KeptAsyncQuestions>,
     /// The screen mask the kept work cards and dock were built under
@@ -114,6 +115,15 @@ pub fn assemble_with(
     extras::document_with_board(state, context, &mut document, board);
     crate::read_aloud::document(state, context, &mut document);
     crate::announcements::document(state, &mut document);
+    document.reply_folds = crate::transcript::reply_folds::document(
+        state,
+        context,
+        document
+            .relayed_approvals
+            .value()
+            .unwrap_or(&serde_json::Value::Null),
+        &mut cache.reply_folds,
+    );
     // After the work item lines and relayed approvals, which the quiet lines read.
     document.quiet_view = crate::transcript::quiet_view::document_kept(
         state,
@@ -127,6 +137,7 @@ pub fn assemble_with(
             .relayed_approvals
             .value()
             .unwrap_or(&serde_json::Value::Null),
+        document.reply_folds.as_ref().map(|folds| folds.until),
         &mut cache.quiet,
     );
     if screen_mask.is_some() {
@@ -207,19 +218,6 @@ fn item_identity(state: &ChatState, item: &TranscriptItem) -> u64 {
     let mix = |seed: u64, part: u64| seed.wrapping_mul(0x0100_0000_01b3).wrapping_add(part);
     match item {
         TranscriptItem::Message { message } => placeholder(message),
-        TranscriptItem::Summary {
-            user,
-            final_message,
-            earlier_replies,
-            work,
-            ..
-        } => earlier_replies.iter().chain(work.iter()).fold(
-            mix(
-                placeholder(user),
-                final_message.as_ref().map_or(0, placeholder),
-            ),
-            |seed, row| mix(seed, placeholder(row)),
-        ),
         TranscriptItem::CompletedWork {
             id,
             deferred,

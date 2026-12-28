@@ -244,7 +244,7 @@ fn remove_unimportant_rows(state: &AppState) {
 }
 
 /// The feed row's `sessionId` for a broken chain: one row however often gxserver starts.
-const CHAIN_NOTIFICATION_SESSION_ID: &str = "security:chain";
+pub(crate) const CHAIN_NOTIFICATION_SESSION_ID: &str = "security:chain";
 
 /// Tells the bell and the phones once that the log was edited, cut short or damaged. A marker
 /// beside the log names the break already told, so a restart does not ask again.

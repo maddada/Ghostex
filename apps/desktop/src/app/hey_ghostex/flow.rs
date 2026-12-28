@@ -861,7 +861,7 @@ impl GhostexGpuiApp {
             return self.send_typed_hey_ghostex(cx);
         }
         let asking = std::mem::take(&mut talk.asking);
-        let typed = talk.typed.clone().unwrap_or_default();
+        let typed = talk.typed.clone();
         let Some(recording) = talk.recording.take() else {
             return;
         };
@@ -900,9 +900,13 @@ impl GhostexGpuiApp {
             futures::future::join_all(asking).await;
             let _ = this.update(cx, |app, cx| {
                 // Hex wrote these words already while they were spoken; the final ones are better.
-                let text = match written.text {
-                    Some(text) => typing::joined(&typed, &text),
-                    None => live,
+                let text = match (written.text, typed) {
+                    (Some(text), Some(typed)) => {
+                        typing::joined_final(&typed, &text, &app.hey_ghostex.saved.like)
+                    }
+                    // `typing::spoken` takes the name out.
+                    (Some(text), None) => text,
+                    (None, _) => live,
                 };
                 // Cancelled meanwhile, and perhaps another one began.
                 if app

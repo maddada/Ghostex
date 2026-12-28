@@ -3,7 +3,7 @@
 pub(crate) mod export;
 mod frame;
 pub(crate) mod model;
-mod view;
+pub(crate) mod view;
 
 use std::path::PathBuf;
 

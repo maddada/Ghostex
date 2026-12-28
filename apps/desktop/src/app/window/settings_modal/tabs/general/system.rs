@@ -464,7 +464,7 @@ fn sounds_section(
         s,
         "showAppIconUnreadBadge",
         "Unread count on app icon",
-        "Show the unread notification count on the app icon in the Dock or taskbar.",
+        "Show the number of notifications that need you on the app icon in the Dock or taskbar.",
         false,
         cx,
     ));

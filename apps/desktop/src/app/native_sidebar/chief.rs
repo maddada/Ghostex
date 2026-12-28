@@ -196,6 +196,7 @@ impl GhostexGpuiApp {
                     .w(px(20.0 * scale))
                     .on_click(cx.listener(|app, _, _, cx| {
                         cx.stop_propagation();
+                        app.note_native_sidebar_opening(false);
                         app.native_sidebar.chief_others_expanded =
                             !app.native_sidebar.chief_others_expanded;
                         cx.notify();

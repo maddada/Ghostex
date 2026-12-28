@@ -601,8 +601,12 @@ pub fn settle_search(state: &mut ChatState, context: &ChatContext) -> Vec<Effect
     } else {
         Vec::new()
     };
-    // A closed Quiet View line's rows are out of sight (`transcript/quiet_view.rs`).
+    // So are the Summary view's shut replies (`transcript/reply_folds.rs`) and a closed Quiet View
+    // line's rows (`transcript/quiet_view.rs`).
     if state.extras.search.open {
+        let approvals = crate::extras::relayed_approvals::project(state, context);
+        state.extras.search.folds.replies =
+            crate::transcript::reply_folds::document(state, context, &approvals, &mut None);
         for rows in
             crate::transcript::quiet_view::closed_rows(state, context, &state.extras.search.folds)
         {
