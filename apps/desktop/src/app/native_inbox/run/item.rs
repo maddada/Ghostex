@@ -16,17 +16,17 @@ use super::bar::run_item_answers;
 use super::deck::{GONE, deck_colors, gone_note};
 use super::kind_label;
 use super::parts::{Look, RunButton, key_cap, key_of, tick_box};
-use crate::app::native_chat::QUEUE_ICON;
 use crate::app::native_chat::card_deck::{CARD_WIDTH, CardDeck as _, PageCard};
 use crate::app::native_chat::fonts::label_width;
 use crate::app::native_chat::low_room::{
     ANSWERS_SHARE, AnswerWords, answer_lines, answers_per_line, key_over, short_answers_per_line,
 };
 use crate::app::native_chat::zoom::chat_scale;
+use crate::app::native_chat::{QUEUE_ICON, RECOMMENDED_STAR_ROOM, recommended_corner_star};
 use crate::app::native_inbox::menus::item_menu;
 use crate::app::native_inbox::page::InboxPage;
 use crate::app::native_inbox::parts::{
-    COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, icon_button, icon_button_with_tip,
+    COMMAND_TEXT, ROW_TEXT, age, at, icon_at, icon_button, icon_button_with_tip,
 };
 use crate::app::native_inbox::rows::text;
 use crate::app::native_sidebar::menus::{press_position, record_menu_owner};
@@ -639,14 +639,16 @@ impl InboxPage {
             let scale = chat_scale();
             label_width(words, crate::ui_fonts::UI_FONT, weight, size * scale, cx) / scale
         };
-        let mark = wide("Recommended", FontWeight::NORMAL, PILL_TEXT);
         let answers: Vec<AnswerWords> = answers
             .enumerate()
             .map(|(place, (label, more, recommended))| {
                 let label = wide(&label, FontWeight::MEDIUM, ANSWER_TEXT);
                 let key = crate::hotkey_label::key_cap_label(&answer_key(place));
                 AnswerWords {
-                    label: if recommended { label.max(mark) } else { label },
+                    label: match recommended {
+                        true => label + RECOMMENDED_STAR_ROOM,
+                        false => label,
+                    },
                     more: wide(&more, FontWeight::NORMAL, ANSWER_MORE),
                     key: key_over(wide(&key, FontWeight::MEDIUM, 11.0)),
                 }
@@ -679,13 +681,6 @@ impl InboxPage {
         beside: bool,
         p: &ModalPalette,
     ) -> gpui::Stateful<gpui::Div> {
-        let mark = || {
-            div()
-                .flex_shrink_0()
-                .text_size(at(PILL_TEXT))
-                .text_color(hsla(p.muted))
-                .child("Recommended")
-        };
         let says = if recommended {
             format!("{label}, Recommended")
         } else {
@@ -698,6 +693,7 @@ impl InboxPage {
                 v_flex()
                     .flex_1()
                     .min_w_0()
+                    .when(recommended, |words| words.pr(at(RECOMMENDED_STAR_ROOM)))
                     .child(div().font_weight(FontWeight::MEDIUM).child(label))
                     .when(!more.is_empty(), |words| {
                         words.child(
@@ -707,10 +703,15 @@ impl InboxPage {
                                 .text_color(hsla(p.muted))
                                 .child(more),
                         )
-                    })
-                    .when(recommended && beside, |words| words.child(mark())),
+                    }),
             )
-            .when(recommended && !beside, |line| line.child(mark()))
+            .when(recommended, |line| {
+                line.relative()
+                    .child(recommended_corner_star(chat_scale(), hsla(p.foreground)))
+                    .tooltip(|window, cx| {
+                        crate::app::screenshot_mode::tooltip("Recommended").build(window, cx)
+                    })
+            })
     }
 
     /// A suggestion's Queue it, where its answer stands: always an icon, its name in the tooltip

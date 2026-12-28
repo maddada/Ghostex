@@ -689,14 +689,22 @@ impl AccountsTab {
                 p,
                 format!("{id}-checking"),
                 format!("Checking {label}\u{2026}"),
-                format!("Ghostex is checking whether {label} is signed in on this computer."),
+                self.here_or_there(
+                    &format!("Ghostex is checking whether {label} is signed in on this computer."),
+                    |name| format!("Ghostex is checking whether {label} is signed in on {name}."),
+                    cx,
+                ),
             ));
         } else if has_cli && !installed && provider != "copilot" {
             body.push(notice_box(
                 p,
                 settings_icon("modals/settings/download.svg", 16.0, p.foreground)
                     .into_any_element(),
-                format!("{label} isn't installed here"),
+                self.here_or_there(
+                    &format!("{label} isn't installed here"),
+                    |name| format!("{label} isn't installed on {name}"),
+                    cx,
+                ),
                 "Install it in Settings > Agents, then check again.".to_string(),
             ));
             buttons.push(settings_sized_button(
@@ -794,7 +802,11 @@ impl AccountsTab {
             } else {
                 body.push(sentence(
                     p,
-                    format!("{label} isn't signed in on this computer."),
+                    self.here_or_there(
+                        &format!("{label} isn't signed in on this computer."),
+                        |name| format!("{label} isn't signed in on {name}."),
+                        cx,
+                    ),
                 ));
                 buttons.push(settings_sized_button(
                     p,
@@ -830,7 +842,7 @@ impl AccountsTab {
             } else if has_cli && !installed {
                 body.push(sentence(
                     p,
-                    "The Copilot CLI isn't installed here, so Ghostex signs in only to read Copilot's usage.".to_string(),
+                    self.here_or_there("The Copilot CLI isn't installed here, so Ghostex signs in only to read Copilot's usage.", |name| ghostex_i18n::tr_args("The Copilot CLI isn't installed on {computer}, so Ghostex signs in only to read Copilot's usage.", &[("computer", name)]), cx),
                 ));
             }
             let usage_account = account_id.filter(|_| started);

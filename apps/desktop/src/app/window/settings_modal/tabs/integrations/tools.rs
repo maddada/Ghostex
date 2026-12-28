@@ -659,7 +659,11 @@ impl IntegrationsTab {
             p,
             Some(ListItemStatus::Warning),
             None,
-            format!("Uninstall {}?", label(tool)),
+            super::super::machine_picker::question_naming(
+                &format!("Uninstall {}?", label(tool)),
+                "from",
+                super::super::machine_picker::changed_computer(self.store.read(cx)).as_deref(),
+            ),
             Some(
                 div()
                     .whitespace_normal()

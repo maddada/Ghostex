@@ -193,26 +193,11 @@ impl Render for ConnectorsTab {
             self.view.clone()
         };
         // Sign-ins with a connected computer picked: Executor on that computer only.
-        let mut picker = None;
         if view == view::View::SignIns {
             let store = self.store.clone();
             let selected = super::machine_picker::picked_machine_choice(&store, cx);
-            picker = super::machine_picker::render_machine_picker_described(
-                self,
-                &p,
-                &store,
-                |name| match name {
-                    Some(name) => format!(
-                        "Set up Executor on {name}. Select the local computer for other sign-ins."
-                    ),
-                    None => "Pick a connected computer to set up Executor there.".into(),
-                },
-                window,
-                cx,
-            );
             if let Some(choice) = selected {
                 blocks.push(PageBlock::plain(self.sub_view_header(&p, "Sign-ins", cx)));
-                blocks.extend(picker.map(PageBlock::plain));
                 if let Some(section) = self.remote_executor_section(&p, choice, cx) {
                     blocks.push(PageBlock::section("remote-executor".to_string(), section));
                 }
@@ -288,7 +273,6 @@ impl Render for ConnectorsTab {
         blocks.push(PageBlock::plain(header));
         let first_control_block = blocks.len();
         self.push_status_blocks(&p, &mut blocks, cx);
-        blocks.extend(picker.map(PageBlock::plain));
         // While searching, every matching section shows, whatever the view.
         let section_shown = |section: &str| {
             let result = search.section(section);

@@ -63,6 +63,10 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
                         params[key] = serde_json::json!(value);
                     }
                 }
+                // Sign in to an agent that is signed out where the chat runs (chat_switch.rs).
+                if action.param("there").and_then(serde_json::Value::as_bool) == Some(true) {
+                    params["there"] = serde_json::json!(true);
+                }
                 params
             }),
         }],
