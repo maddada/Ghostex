@@ -221,6 +221,58 @@ async fn a_page_published_again_with_the_same_content_waits_once() {
     assert_eq!(statuses(), ["waiting", "waiting", "withdrawn", "answered"]);
     // Also after the answered copy left the published list.
     assert_eq!(statuses(), ["waiting", "waiting", "withdrawn", "answered"]);
+
+    // A page pasted in a reply gets a newer `at_ms` in the resource index than its `createdAt`;
+    // it must never be treated as its own newer copy or drop its tags from the published cache.
+    let pasted_resp = call(
+        &state,
+        "/api/publishVisualPage",
+        json!({
+            "title": "Pasted once", "html": PARTLY_TAGGED,
+            "sessionRef": crate::ids::create_global_session_ref(&server_id, project_id, session_id),
+        }),
+    )
+    .await;
+    assert_eq!(pasted_resp.response.status(), StatusCode::OK);
+    let pasted_id =
+        crate::session_chat_open_questions::read_published_page_ids(&db, project_id, session_id)
+            .pop()
+            .expect("the pasted page");
+    let pasted_entry_in = ghostex_gx_chat_core::questions::resource_index::ResourceEntry {
+        id: pasted_id.clone(),
+        kind: "page".to_string(),
+        title: "Pasted once".to_string(),
+        tags: vec!["Q1".to_string()],
+        at_ms: Some(chrono::Utc::now().timestamp_millis() + 60_000),
+        status: "waiting".to_string(),
+        url: Some(format!("http://127.0.0.1/visual/{pasted_id}")),
+        ..Default::default()
+    };
+    crate::session_chat_resources::store(
+        &state,
+        &db,
+        project_id,
+        session_id,
+        &mut None,
+        vec![pasted_entry_in],
+    );
+    crate::session_chat_open_questions::refresh(&state, project_id, session_id, None);
+    let pasted_entry = crate::session_chat_resources::read_entries(&db, project_id, session_id)
+        .into_iter()
+        .find(|entry| entry.id == pasted_id)
+        .expect("pasted page entry");
+    assert_eq!(pasted_entry.status, "waiting");
+    assert_eq!(
+        crate::session_chat_open_questions::cached_published_page_tags(project_id, session_id)
+            .get("Q1"),
+        Some(&false),
+        "pasted page must keep its tags in published_tags_cache"
+    );
+    assert!(crate::visual_pages::same_page_content(
+        &state.paths.root_dir,
+        &pasted_id,
+        &pasted_id
+    ));
 }
 
 /// A page about a pull request leaves Pings once it merged, says why, stays answerable, and is left

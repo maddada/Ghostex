@@ -464,6 +464,7 @@ fn thread_brief(
             worker_rules: &custom.worker_rules,
             work_items: custom.work_items,
             inbox_and_pages: custom.inbox_and_pages,
+            owns_ticket: coordinators::is_coordinator_v2(db, &key),
         },
         &thread.task,
     ))

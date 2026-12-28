@@ -1618,6 +1618,48 @@ fn answers_in(item: &TranscriptItem) -> Vec<QuietAnswers> {
     }
 }
 
+/// Cuts a document's lines for a renderer that keeps only the chat's newest rows, from about
+/// `first` on (the desktop's `native_chat/last_picture.rs`), and returns the row to cut the rows
+/// at. That is the start of the line `first` is in: a shut line is drawn by its first row, and
+/// without it all the line holds would be blank. What is left counts its rows from there.
+pub fn keep_rows_from(document: &mut Value, first: usize) -> usize {
+    let Some(lines) = document
+        .get_mut("quietView")
+        .and_then(|quiet| quiet.get_mut("stretches"))
+        .and_then(Value::as_array_mut)
+    else {
+        return first;
+    };
+    let number = |line: &Value, field: &str| line[field].as_u64().map(|row| row as usize);
+    let from = lines
+        .iter()
+        .filter(|line| number(line, "end") > Some(first))
+        .filter_map(|line| number(line, "start"))
+        .fold(first, usize::min);
+    lines.retain(|line| match number(line, "after") {
+        Some(row) => row >= from,
+        None => number(line, "end") > Some(from),
+    });
+    let shift = |holder: &mut Value, field: &str| {
+        if let Some(row) = number(holder, field) {
+            holder[field] = row.saturating_sub(from).into();
+        }
+    };
+    for line in lines {
+        for field in ["start", "end", "after"] {
+            shift(line, field);
+        }
+        if let Some(tail) = line.get_mut("tail") {
+            shift(tail, "row");
+        }
+        let turns = line.get_mut("turns").and_then(Value::as_array_mut);
+        for turn in turns.into_iter().flatten() {
+            shift(turn, "row");
+        }
+    }
+    from
+}
+
 fn stretch(key: String, start: usize, end: usize, tail: Option<QuietTail>) -> QuietStretch {
     QuietStretch {
         key,

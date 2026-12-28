@@ -12,7 +12,7 @@ use super::*;
 use crate::app::native_chat::floating_card::{
     CARD_BUTTON_ROOM, CARD_CONTROL_RADIUS, CARD_MARGIN, CARD_MAX_SHARE, CARD_PAD_X, CARD_RADIUS,
     CARD_TITLE_LINE, CARD_TITLE_SIZE, CARD_TITLE_WEIGHT, CARD_WIDTH, CardFrame, card_band,
-    card_button, card_divider, card_icon_button, card_rim, card_well, foot_wraps,
+    card_button, card_divider, card_icon_button, card_line, card_rim, card_well, foot_wraps,
 };
 use crate::app::native_chat::{answers_explained, short_label};
 use crate::app::native_inbox::menus::{MenuPlace, item_menu};
@@ -74,10 +74,10 @@ impl InboxPage {
         let entry = step.entry;
         let row = &entry.row;
         let colors = deck_colors(p).on_window_glass(p.glass).on_floating_card();
-        // The card's text boxes: no line until they have the keyboard.
+        // The card's text boxes.
         let boxes = &ModalPalette {
             raised: card_well(p.light).into(),
-            hairline: gpui::transparent_black().into(),
+            hairline: card_line(p.light).into(),
             ..*p
         };
         let page = self
@@ -112,7 +112,7 @@ impl InboxPage {
                 body.extend(self.run_secret_field(row, boxes, CARD_CONTROL_RADIUS, window, cx));
                 buttons.extend(self.run_secret_buttons(&colors, cx));
                 // Decline and Save privately.
-                widths.extend([82.0, 146.0]);
+                widths.extend([78.0, 142.0]);
             } else {
                 body.extend(self.card_ticks(run, entry, p, cx));
                 if row["choices"].as_array().is_none_or(Vec::is_empty) && row["multiple"] != true {
