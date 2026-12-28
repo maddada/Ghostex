@@ -111,6 +111,11 @@ impl ActiveShare {
         }
     }
 
+    /// The page's copy online (online/mod.rs).
+    pub(super) fn copy_id(&self) -> Option<String> {
+        self.copy.as_ref().map(|copy| copy.id.clone())
+    }
+
     fn close(&mut self) {
         if let Some(proxy) = self.proxy.take() {
             proxy.stop();

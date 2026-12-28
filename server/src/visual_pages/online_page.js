@@ -1,7 +1,7 @@
 (function(){
-/* First in the head of a page that runs inside sharing/online/loader.html. The frame has no storage and no server of its own, so what the page keeps and the answers it sends go through the page around it. */
-var kept=/*gx-kept*/null||{},asked={},count=0,around=window.parent;
-function tell(message){around.postMessage(message,"*");}
+/* First in the head of a page that runs inside sharing/online/loader.html, with frame.html in between. The frame has no storage and no server of its own, so what the page keeps and the answers it sends go through the page around it. */
+var given=/*gx-kept*/null||{},kept=given.all||{},asked={},count=0,around=window.parent;
+function tell(message){message.token=given.token;around.postMessage(message,"*");}
 function storage(all,told){
   var box={getItem:function(k){k=String(k);return Object.prototype.hasOwnProperty.call(all,k)?all[k]:null;},
     setItem:function(k,v){k=String(k);all[k]=String(v);if(told)tell({gx:"keep",key:k,value:all[k]});},
@@ -18,7 +18,7 @@ window.fetch=function(address,options){
   return new Promise(function(done){var n=++count;asked[n]=done;tell({gx:"answers",n:n,body:options.body});});
 };
 addEventListener("message",function(event){
-  var m=event.data;if(event.source!==around||!m)return;
+  var m=event.data;if(event.source!==around.parent||!m)return;
   if(m.gx==="reply"&&asked[m.n]){asked[m.n](new Response(m.body,{status:m.status,headers:{"Content-Type":"application/json"}}));delete asked[m.n];}
   if(m.gx==="arrived"&&window.ghostex)window.ghostex.__arrived(m.why);
 });

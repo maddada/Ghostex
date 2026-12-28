@@ -379,7 +379,7 @@ function sharedReceipt(){
   if(!id)return;
   sharedPost({checkDeliveryId:id}).then(function(r){return r.ok?r.json():null;}).then(function(j){
     if(!j||!j.ok||(st&&st.answered))return;
-    st={answered:true,answers:j.answers,answeredAt:j.answeredAt,by:j.by,deliveryPending:j.deliveryPending,waitsHere:!!j.waitsHere,
+    st={answered:true,answers:j.answers,answeredAt:j.answeredAt,by:j.by,deliveryPending:j.deliveryPending,waitsHere:!!j.waitsHere,refused:j.refused||"",
       deliveryFailures:j.failure?{owner:j.failure}:{},receipt:id};
     var name=document.getElementById("gx-shared-name");if(name)name.disabled=true;
     note();

@@ -82,7 +82,8 @@ pub(crate) enum ShareProxyTarget {
 }
 
 /// Lets a page's copy on GitHub Pages send its answers here (online/mod.rs): a visitor who opened the
-/// copy has this key from inside the locked page, passcode and all, and never saw this link's own gate.
+/// copy has this key from inside the locked page, passcode and all. A link with a copy takes such answers
+/// and serves nothing else.
 #[derive(Clone)]
 pub(super) struct AnswerKey {
     pub(super) key: String,
@@ -203,14 +204,17 @@ fn is_expired_or_stopped(state: &ProxyState) -> bool {
 }
 
 async fn handle_request(state: Arc<ProxyState>, req: Request) -> Response<Body> {
-    // Set once the page is locked, a moment after the link's own address is known.
-    let key = state.answer_key.as_ref().and_then(|key| key.get().cloned());
-    let Some(copy) = key.filter(|copy| {
+    let Some(copy) = state.answer_key.as_ref() else {
+        return handle_own_request(state, req).await;
+    };
+    // The relay and DNS see this address, and a locked page must not lie open behind it. The key is
+    // set once the page is locked, a moment after the address is known.
+    let Some(copy) = copy.get().cloned().filter(|copy| {
         req.uri().path() == ANSWERS_PATH
             && (req.headers().get(header::ORIGIN))
                 .is_some_and(|origin| origin.as_bytes() == copy.origin.as_bytes())
     }) else {
-        return handle_own_request(state, req).await;
+        return StatusCode::NOT_FOUND.into_response();
     };
     let mut response = answers_from_copy(&state, &copy, req).await;
     let headers = response.headers_mut();

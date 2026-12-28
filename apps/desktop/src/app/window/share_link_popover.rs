@@ -654,7 +654,7 @@ impl Render for ShareLinkPopoverWindow {
         let copied_online = online.is_some() || (active.is_none() && self.keeps_online());
         let privacy_note = match &self.target {
             ShareLinkTarget::Page { .. } if copied_online => {
-                "Anyone with the link can view this Live page, also while this computer is off. Their answers arrive in this chat, labeled with their name, once this computer is on. Stopping takes the page offline within about ten minutes."
+                "Anyone with the link can view this Live page, also while this computer is off. Answers arrive in this chat, labeled with their name; while this computer is off they wait in the visitor's browser. Stopping takes the page offline within about ten minutes, but someone who had the link may still get at the old copy."
             }
             ShareLinkTarget::Page { .. } => {
                 "Anyone with the link can view this Live page and answer its questions. Outside answers arrive in this chat labeled with their name."

@@ -54,7 +54,9 @@ impl ShareManager {
     /// Puts copies online and takes them offline in the background until each one worked
     /// (online/mod.rs), first those whose link ended while Ghostex was closed.
     async fn look_after_copies(self: Arc<Self>, state: Arc<AppState>) {
-        let kept: Vec<String> = self.inner.lock().await.shares.keys().cloned().collect();
+        let kept: Vec<String> = (self.inner.lock().await.shares.values())
+            .filter_map(ActiveShare::copy_id)
+            .collect();
         let manager = self.clone();
         let _ = tokio::task::spawn_blocking(move || manager.online.keep_only(&kept)).await;
         tokio::spawn(async move {

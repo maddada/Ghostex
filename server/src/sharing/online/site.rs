@@ -2,7 +2,7 @@
 //! through the user's `gh` sign-in: Ghostex never sees or keeps a token.
 //!
 //! CDXC:Sharing 2026-12-28 WHY:
-//! The repository's branch is always exactly one commit without a parent, put in place of the last one. With a normal history every page ever shared would stay in it for anyone to download. GitHub still gives out an old commit to someone who knows its number, for as long as it likes: that is why pages are locked, and only deleting the repository on GitHub removes them for certain.
+//! The repository's branch is always exactly one commit without a parent, put in place of the last one. With a normal history every page ever shared would stay in it for anyone to download. GitHub still gives out an old commit by its number for as long as it likes, and lists the numbers in the account's public events for 30 days. So someone who had the link can go on opening an ended page; without the link its file is only noise. Only deleting the repository on GitHub removes it for certain.
 //! Replacing a branch would destroy a repository the user made for something else, so one without [`MARKER`] in it is never touched. The push names the commit it replaces (`--force-with-lease`), so two computers that share at the same moment can't drop each other's pages.
 
 use std::{
@@ -26,6 +26,7 @@ pub(super) const REPOSITORY: &str = "ghostex-pages";
 const MARKER: &str = ".ghostex-pages";
 const ABOUT: &str = "Locked pages shared from Ghostex. Each one opens only with its own link.";
 const BRANCH: &str = "refs/heads/main";
+pub(super) const NOT_OURS: &str = "the repository ghostex-pages is already there and Ghostex did not make it, so it was left alone. Rename it on GitHub, then try again";
 const GH_TIMEOUT: Duration = Duration::from_secs(20);
 const PUSH_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
@@ -55,7 +56,7 @@ pub(super) struct NewPage {
 /// The GitHub account `gh` is signed in to. BLOCKING.
 pub(super) fn signed_in_account() -> Result<String, String> {
     const SIGN_IN: &str = "Needs GitHub. Run gh auth login in a terminal, then open this again.";
-    let run = run_gh_full(None, &["api", "user", "--jq", ".login"], GH_TIMEOUT).ok_or(
+    let run = run_gh_full(None, &with_host(&["api", "user", "--jq", ".login"]), GH_TIMEOUT).ok_or(
         "Needs GitHub. Install the GitHub CLI, run gh auth login in a terminal, then open this again.",
     )?;
     if !run.success {
@@ -82,7 +83,7 @@ pub(super) fn signed_in_account() -> Result<String, String> {
 pub(super) fn prepare(work: &Path) -> Result<Site, String> {
     let owner = signed_in_account()?;
     let name = format!("repos/{owner}/{REPOSITORY}");
-    if gh(&["api", &name, "--jq", ".id"]).is_err() {
+    if !is_there(&owner)? {
         gh(&[
             "api",
             "user/repos",
@@ -230,8 +231,15 @@ impl Git {
     }
 
     fn publish_once(&self, add: &[NewPage], remove: &[String]) -> Result<String, String> {
-        let listed = self.run(&["ls-remote", &self.remote, BRANCH], None, GH_TIMEOUT)?;
-        let old = listed.split_whitespace().next().unwrap_or_default();
+        let listed = self.run(&["ls-remote", "--heads", &self.remote], None, GH_TIMEOUT)?;
+        let old = listed
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .find_map(|(commit, branch)| (branch == BRANCH).then_some(commit))
+            .unwrap_or_default();
+        if old.is_empty() && !listed.is_empty() {
+            return Err(NOT_OURS.to_string());
+        }
         let mut entries = BTreeMap::new();
         if !old.is_empty() {
             // The other pages' names are enough, so their files stay on GitHub.
@@ -254,9 +262,7 @@ impl Git {
                 }
             }
             if !entries.contains_key(MARKER) {
-                return Err(format!(
-                    "the repository {REPOSITORY} is already there and Ghostex did not make it, so it was left alone. Rename it on GitHub, then try again"
-                ));
+                return Err(NOT_OURS.to_string());
             }
         }
         let before = entries.clone();
@@ -264,7 +270,9 @@ impl Git {
             (MARKER, format!("{ABOUT}\n")),
             // Without it GitHub runs every file through Jekyll.
             (".nojekyll", String::new()),
-            ("404.html", include_str!("gone.html").to_string()),
+            // The same page for an address that is no longer there: it says so, and gives back answers
+            // that never went out.
+            ("404.html", include_str!("loader.html").to_string()),
             (
                 "README.md",
                 format!("# {REPOSITORY}\n\n{ABOUT}\n\nGhostex adds and removes the pages here by itself. Delete this repository to take all of them offline.\n"),
@@ -276,14 +284,17 @@ impl Git {
         for id in remove {
             entries.remove(id);
         }
-        let loader = match add.is_empty() {
-            true => String::new(),
-            false => self.store(include_bytes!("loader.html").to_vec())?,
+        let (loader, frame) = match add.is_empty() {
+            true => Default::default(),
+            false => (
+                self.store(include_bytes!("loader.html").to_vec())?,
+                self.store(include_bytes!("frame.html").to_vec())?,
+            ),
         };
         for page in add {
             let file = self.store(page.file.clone())?;
             let folder = self.tree(&format!(
-                "100644 blob {loader}\tindex.html\n100644 blob {file}\tpage.bin\n"
+                "100644 blob {frame}\tframe.html\n100644 blob {loader}\tindex.html\n100644 blob {file}\tpage.bin\n"
             ))?;
             entries.insert(
                 page.id.clone(),
@@ -375,9 +386,34 @@ impl Git {
     }
 }
 
+/// `gh` could be set to a company's own GitHub (GH_HOST), and the pages go to github.com.
+fn with_host<'a>(args: &[&'a str]) -> Vec<&'a str> {
+    [args, &["--hostname", "github.com"]].concat()
+}
+
+/// Whether the account has the repository. GitHub answers for a renamed one under its old name too,
+/// so the name that comes back counts. BLOCKING.
+pub(super) fn is_there(owner: &str) -> Result<bool, String> {
+    match gh(&[
+        "api",
+        &format!("repos/{owner}/{REPOSITORY}"),
+        "--jq",
+        ".name",
+    ]) {
+        Ok(name) => Ok(name == REPOSITORY),
+        Err(error) if is_missing(&error) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether GitHub said that there is no such thing.
+pub(super) fn is_missing(error: &str) -> bool {
+    error.contains("HTTP 404")
+}
+
 /// `gh`'s answer, or in one line why there is none. BLOCKING.
 fn gh(args: &[&str]) -> Result<String, String> {
-    let run = run_gh_full(None, args, GH_TIMEOUT)
+    let run = run_gh_full(None, &with_host(args), GH_TIMEOUT)
         .ok_or_else(|| "the GitHub CLI gave no answer".to_string())?;
     if run.success {
         return Ok(run.stdout);

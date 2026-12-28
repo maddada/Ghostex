@@ -44,6 +44,8 @@ enum Stage {
     Live,
     /// To be taken off GitHub.
     Removing,
+    /// Off the branch. The site still has it until GitHub has built that, so it is not forgotten yet.
+    Leaving,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -227,17 +229,17 @@ impl OnlineCopies {
         self.take_offline_where(|copy| share_ids.contains(&copy.share_id));
     }
 
-    /// Takes every copy offline whose link is not among `share_ids`: one that ended while Ghostex was
-    /// closed. BLOCKING.
-    pub(super) fn keep_only(&self, share_ids: &[String]) {
-        self.take_offline_where(|copy| !share_ids.contains(&copy.share_id));
+    /// Takes every copy offline that no link names any more: its link ended while Ghostex was closed,
+    /// or an older version, which knows no copies, wrote the link's file again. BLOCKING.
+    pub(super) fn keep_only(&self, copy_ids: &[String]) {
+        self.take_offline_where(|copy| !copy_ids.contains(&copy.id));
     }
 
     fn take_offline_where(&self, which: impl Fn(&Copy) -> bool) {
         let leaving: Vec<Copy> = self
             .lock()
             .values()
-            .filter(|copy| copy.stage != Stage::Removing && which(copy))
+            .filter(|copy| !matches!(copy.stage, Stage::Removing | Stage::Leaving) && which(copy))
             .cloned()
             .collect();
         for mut copy in leaving {
@@ -268,7 +270,7 @@ impl OnlineCopies {
         let copies = self.lock();
         let leaving: Vec<&Copy> = copies
             .values()
-            .filter(|copy| copy.stage == Stage::Removing)
+            .filter(|copy| matches!(copy.stage, Stage::Removing | Stage::Leaving))
             .collect();
         json!({
             "count": leaving.len(),
@@ -317,10 +319,9 @@ impl OnlineCopies {
         if changed.is_empty() {
             return Ok(());
         }
-        let site = self.site().inspect_err(|error| self.say(&changed, error))?;
-        let (mine, others): (Vec<_>, Vec<_>) = changed
-            .into_iter()
-            .partition(|copy| copy.owner == site.owner);
+        let owner = site::signed_in_account().inspect_err(|error| self.say(&changed, error))?;
+        let (mine, others): (Vec<_>, Vec<_>) =
+            changed.into_iter().partition(|copy| copy.owner == owner);
         for copy in &others {
             self.say(
                 std::slice::from_ref(copy),
@@ -351,11 +352,29 @@ impl OnlineCopies {
             .filter(|copy| copy.stage == Stage::Removing)
             .map(|copy| copy.id.clone())
             .collect();
-        let commit = site::publish(&self.dir.join("work"), &site.owner, &add, &remove)
-            .inspect_err(|error| {
+        if !site::is_there(&owner).inspect_err(|error| self.say(&mine, error))? {
+            // The user deleted or renamed it on GitHub: what was in it is offline.
+            for id in &remove {
+                self.forget(id);
+            }
+            if add.is_empty() {
+                return Ok(());
+            }
+            let _ = fs::remove_file(self.dir.join("site.json"));
+            self.site().inspect_err(|error| self.say(&mine, error))?;
+        }
+        let commit =
+            site::publish(&self.dir.join("work"), &owner, &add, &remove).inspect_err(|error| {
                 self.say(&mine, error);
-                // The repository may be gone; the next try looks, and makes it again.
-                let _ = fs::remove_file(self.dir.join("site.json"));
+                // Stopped before it ever went out, and that repository isn't Ghostex's.
+                if error.ends_with(site::NOT_OURS) {
+                    for copy in mine
+                        .iter()
+                        .filter(|copy| copy.stage == Stage::Removing && copy.commit.is_none())
+                    {
+                        self.forget(&copy.id);
+                    }
+                }
             })?;
         for page in &add {
             // One stopped meanwhile is to be removed again in the next round.
@@ -373,16 +392,20 @@ impl OnlineCopies {
         let going: Vec<Copy> = self
             .lock()
             .values()
-            .filter(|copy| copy.stage == Stage::Building && copy.owner == site.owner)
+            .filter(|copy| {
+                matches!(copy.stage, Stage::Building | Stage::Leaving) && copy.owner == owner
+                    || remove.contains(&copy.id)
+            })
             .cloned()
             .collect();
         for mut copy in going {
+            if copy.stage == Stage::Removing {
+                copy.stage = Stage::Leaving;
+                copy.pushed_at_ms = chrono::Utc::now().timestamp_millis();
+                copy.problem = None;
+            }
             copy.commit = Some(commit.clone());
             self.keep(copy)?;
-        }
-        for id in &remove {
-            self.lock().remove(id);
-            let _ = fs::remove_file(self.dir.join(format!("{id}.json")));
         }
         Ok(())
     }
@@ -391,27 +414,35 @@ impl OnlineCopies {
         let building: Vec<Copy> = self
             .lock()
             .values()
-            .filter(|copy| copy.stage == Stage::Building)
+            .filter(|copy| matches!(copy.stage, Stage::Building | Stage::Leaving))
             .cloned()
             .collect();
         let mut result = Ok(());
         for mut copy in building {
+            let stage = copy.stage;
             let Some(commit) = copy.commit.clone() else {
                 continue;
             };
             let late = chrono::Utc::now().timestamp_millis() - copy.pushed_at_ms > LATE_AFTER_MS;
             copy.problem = match site::build_of(&copy.owner, &commit, late) {
+                Ok(Build::Live) if stage == Stage::Leaving => {
+                    self.forget(&copy.id);
+                    continue;
+                }
+                // The whole repository, or its site, is gone.
+                Err(why) if stage == Stage::Leaving && site::is_missing(&why) => {
+                    self.forget(&copy.id);
+                    continue;
+                }
                 Ok(Build::Live) => {
                     copy.stage = Stage::Live;
                     None
                 }
-                Ok(Build::Going) => {
-                    late.then(|| "GitHub is taking longer than usual to put it online.".to_string())
-                }
+                Ok(Build::Going) => late.then(|| "GitHub is taking longer than usual.".to_string()),
                 Ok(Build::Failed(why)) => {
                     site::build_again(&copy.owner);
                     result = Err(why.clone());
-                    Some(format!("GitHub could not put it online yet: {why}"))
+                    Some(format!("GitHub could not update your pages yet: {why}"))
                 }
                 Err(why) => {
                     result = Err(why);
@@ -419,11 +450,16 @@ impl OnlineCopies {
                 }
             };
             let still = self.lock().get(&copy.id).map(|copy| copy.stage);
-            if still == Some(Stage::Building) {
+            if still == Some(stage) {
                 self.keep(copy)?;
             }
         }
         result
+    }
+
+    fn forget(&self, id: &str) {
+        self.lock().remove(id);
+        let _ = fs::remove_file(self.dir.join(format!("{id}.json")));
     }
 
     fn say(&self, which: &[Copy], problem: &str) {
