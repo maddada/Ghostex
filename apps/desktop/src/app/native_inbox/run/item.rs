@@ -12,7 +12,7 @@ use gpui_component::{ElementExt as _, h_flex, v_flex};
 use serde_json::Value;
 
 use super::ANSWER_KEYS;
-use super::bar::run_item_answers;
+use super::bar::{NoticePlace, run_item_answers};
 use super::deck::{GONE, deck_colors, gone_note};
 use super::kind_label;
 use super::parts::{Look, RunButton, key_cap, key_of, tick_box};
@@ -102,8 +102,9 @@ impl InboxPage {
             .child(
                 self.run_under()
                     .children(answers)
-                    .child(self.render_run_done(run, p, window, cx))
-                    .child(self.render_run_bar(run, &step, gone, p, window, cx)),
+                    .child(self.render_run_bar(run, &step, gone, p, window, cx))
+                    .children(self.run_notice(NoticePlace::BesideBar, run, p, window, cx))
+                    .children(self.run_notice(NoticePlace::Card, run, p, window, cx)),
             )
             .into_any_element()
     }
@@ -115,7 +116,7 @@ impl InboxPage {
             true => self.run_list_width() * (1.0 - self.look().list_share()),
             false => 0.0,
         };
-        v_flex().w_full().flex_shrink_0().pl(at(list))
+        v_flex().relative().w_full().flex_shrink_0().pl(at(list))
     }
 
     /// What is said over an item that is not to be answered any more: what was done with it here,
@@ -598,8 +599,7 @@ impl InboxPage {
         if lines.is_empty() && refused.is_none() {
             return div().into_any_element();
         }
-        // Nothing stands between them and the bar on a low page.
-        let foot = if self.look().low { 6.0 } else { 16.0 };
+        let foot = self.run_answers_foot(cx);
         let list = div().px(at(24.0)).pb(at(foot)).child(
             v_flex()
                 .w_full()
