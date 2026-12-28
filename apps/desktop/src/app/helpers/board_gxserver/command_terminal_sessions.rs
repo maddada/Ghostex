@@ -193,12 +193,12 @@ pub(crate) fn gpui_update_command_terminal_gxserver_session_surface(
 /// (`GhostexGpuiApp::gx_store_local_snapshot_value`), searched before gxserver is asked.
 pub(crate) fn gpui_prepare_command_terminal_attach_plan(
     input: GpuiCommandTerminalCreateInput,
-    closing_sessions: HashSet<GpuiLocalWorkspaceSessionKey>,
+    taken_sessions: HashSet<GpuiLocalWorkspaceSessionKey>,
     live_snapshot: Option<serde_json::Value>,
 ) -> Result<GpuiCommandTerminalAttachPlan, String> {
     let reusable_key = gpui_reusable_command_terminal_gxserver_session_key(
         &input,
-        &closing_sessions,
+        &taken_sessions,
         live_snapshot.as_ref(),
     )?;
     // CDXC:CommandPane 2026-09-13 WHY:
@@ -266,7 +266,7 @@ pub(crate) fn gpui_type_at_new_shell_prompt(
 
 pub(crate) fn gpui_reusable_command_terminal_gxserver_session_key(
     input: &GpuiCommandTerminalCreateInput,
-    closing_sessions: &HashSet<GpuiLocalWorkspaceSessionKey>,
+    taken_sessions: &HashSet<GpuiLocalWorkspaceSessionKey>,
     live_snapshot: Option<&serde_json::Value>,
 ) -> Result<Option<GpuiLocalWorkspaceSessionKey>, String> {
     let Some(command_id) = input.command_id.as_deref() else {
@@ -306,7 +306,7 @@ pub(crate) fn gpui_reusable_command_terminal_gxserver_session_key(
                 project_id: input.project_id.clone(),
                 session_id: session_id.to_string(),
             };
-            (gpui_remote_sidebar_session_id_allowed(session_id) && !closing_sessions.contains(&key))
+            (gpui_remote_sidebar_session_id_allowed(session_id) && !taken_sessions.contains(&key))
                 .then_some(key)
         })
     };

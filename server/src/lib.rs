@@ -95,6 +95,8 @@ pub mod project_chat;
 pub(crate) mod search_names;
 /// `gxserver __draw-ghostex-app-icon`, the child that draws an agent's SVG icon (ghostex_apps/icon.rs).
 pub use ghostex_apps::icon::{run_draw_icon_child, DRAW_ICON_COMMAND};
+#[cfg(windows)]
+pub use zmx::{run_console_at_prompt_child, CONSOLE_AT_PROMPT_COMMAND};
 pub(crate) mod computer_load;
 pub(crate) mod freefall;
 #[path = "ghostex_cli/shared.rs"]

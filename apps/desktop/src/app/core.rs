@@ -106,6 +106,8 @@ pub struct GhostexGpuiApp {
     pub(crate) command_pane_project_id: Option<String>,
     pub(crate) parked_command_panes_by_project: HashMap<String, std::sync::Arc<serde_json::Value>>,
     pub(crate) command_pane_project_epoch: u64,
+    /// The commands of chats on their way to a terminal, and those of the last moment (session_chat/run_in_terminal.rs).
+    pub(crate) chat_commands: Vec<crate::app::session_chat::run_in_terminal::ChatCommand>,
     /// The main workspace window, recorded by its render so model hooks without a `Window` can
     /// defer window work onto it (`defer_in_main_window`).
     pub(crate) main_window_handle: Option<gpui::AnyWindowHandle>,

@@ -212,6 +212,7 @@ impl GhostexGpuiApp {
                 command_pane_project_id: shell_layout_state.command_pane_project_id,
                 parked_command_panes_by_project: shell_layout_state.parked_command_panes_by_project,
                 command_pane_project_epoch: 0,
+                chat_commands: Vec::new(),
                 main_window_handle,
                 lead_window_term: Self::initial_lead_window_term(lead),
                 workspace_window_slot,
