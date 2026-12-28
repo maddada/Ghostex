@@ -658,3 +658,92 @@ describe('preflight.mjs build-only validation', () => {
     }
   });
 });
+
+describe('manual first-use parts publisher workflow', () => {
+  const EXPECTED_PART_SECRETS = [
+    'APPLE_DEVELOPER_ID_P12_BASE64',
+    'APPLE_DEVELOPER_ID_P12_PASSWORD',
+    'APPLE_KEYCHAIN_PASSWORD',
+    'APPLE_NOTARY_KEY_BASE64',
+    'APPLE_NOTARY_KEY_ID',
+    'APPLE_NOTARY_ISSUER_ID',
+    'APPLE_NOTARY_APPLE_ID',
+    'APPLE_NOTARY_TEAM_ID',
+    'APPLE_NOTARY_APP_PASSWORD',
+    'CERTUM_SIMPLYSIGN_EMAIL',
+    'CERTUM_SIMPLYSIGN_TOTP',
+    'GHOSTEX_COMPONENT_SIGNING_KEY',
+    'COMPONENTS_GITHUB_TOKEN',
+  ].sort();
+
+  test('starts only by hand from main with explicit publish confirmation, exact permissions and exact secrets', () => {
+    const starter = loadWorkflow('.github/workflows/release-publish-first-use-parts.yml');
+    expect(Object.keys(starter.on)).toEqual(['workflow_dispatch']);
+    const inputs = starter.on.workflow_dispatch.inputs ?? {};
+    expect(Object.keys(inputs)).toEqual(['publish']);
+    expect(inputs.publish.type).toBe('boolean');
+    expect(inputs.publish.required).toBe(true);
+    expect(inputs.publish.default).toBe(false);
+    expect(starter.permissions).toEqual({ contents: 'read' });
+
+    const guard = starter.jobs.guard;
+    expect(guard.permissions).toEqual({ contents: 'read' });
+    const guardRun = guard.steps.map((step) => String(step.run ?? '')).join('\n');
+    expect(guardRun).toContain('refs/heads/main');
+    expect(guardRun).toContain('CONFIRM_PUBLISH');
+
+    const caller = starter.jobs.publish_parts;
+    expect(caller.needs).toBe('guard');
+    expect(String(caller.if)).toContain("github.ref == 'refs/heads/main'");
+    expect(String(caller.if)).toContain('inputs.publish');
+    expect(caller.permissions).toEqual({
+      attestations: 'write',
+      contents: 'read',
+      'id-token': 'write',
+    });
+    expect(caller.uses).toBe('./.github/workflows/release-gpui-first-use-parts.yml');
+    expect(caller.with).toEqual({ publish: true });
+    expect(typeof caller.secrets).toBe('object');
+    expect(caller.secrets).not.toBe('inherit');
+    expect(Object.keys(caller.secrets).sort()).toEqual(EXPECTED_PART_SECRETS);
+  });
+
+  test('release-gpui-first-use-parts.yml attests before publishing, refuses non-main/trial runs, and publishes all-or-nothing', () => {
+    const partsWf = loadWorkflow('.github/workflows/release-gpui-first-use-parts.yml');
+
+    const planRun = partsWf.jobs.plan.steps.map((step) => String(step.run ?? '')).join('\n');
+    expect(planRun).toContain('refs/heads/main');
+
+    const buildSteps = partsWf.jobs.build.steps;
+    const permCheck = buildSteps.find(
+      (step) => step.name === 'Require main and attestation permission when publishing'
+    );
+    expect(permCheck).toBeTruthy();
+    expect(String(permCheck.run)).toContain('refs/heads/main');
+    expect(String(permCheck.run)).toContain('ACTIONS_ID_TOKEN_REQUEST_URL');
+
+    const attestIndex = buildSteps.findIndex((step) =>
+      String(step.uses ?? '').startsWith('actions/attest-build-provenance')
+    );
+    const uploadIndex = buildSteps.findIndex((step) => String(step.uses ?? '').startsWith('actions/upload-artifact'));
+    expect(attestIndex).toBeGreaterThan(-1);
+    expect(uploadIndex).toBeGreaterThan(attestIndex);
+
+    const publishJob = partsWf.jobs.publish;
+    expect(publishJob.needs).toEqual(['plan', 'build']);
+    expect(String(publishJob.if)).not.toContain('always()');
+    expect(String(publishJob.if)).toContain("needs.plan.result == 'success'");
+    expect(String(publishJob.if)).toContain("needs.build.result == 'success'");
+    expect(String(publishJob.if)).toContain("github.ref == 'refs/heads/main'");
+
+    const downloadStep = publishJob.steps.find((step) =>
+      String(step.uses ?? '').startsWith('actions/download-artifact')
+    );
+    expect(downloadStep).toBeTruthy();
+    expect(downloadStep.with?.['run-id']).toBeUndefined();
+
+    const publishStep = publishJob.steps.find((step) => step.name === 'Publish the archives');
+    expect(String(publishStep?.run ?? '')).toContain('--require-platforms');
+    expect(String(publishStep?.run ?? '')).toContain('Missing built archive or checksum');
+  });
+});

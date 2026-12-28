@@ -1,0 +1,73 @@
+name: GPUI release - publish first-use parts
+
+# CDXC:FirstUseParts 2026-12-28 WHY:
+# release-gpui-first-use-parts.yml inherits permissions from its caller so
+# release-gpui.yml's `first_use_parts_build_only` job stays strictly read-only.
+# That leaves a direct workflow_dispatch of release-gpui-first-use-parts.yml
+# without `attestations: write` or `id-token: write`. This workflow is the
+# dedicated manual entry point to build, sign, attest and publish ONLY the
+# first-use parts from `main` — never from a branch, never automatically, and
+# never from a trial run's artifacts.
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Confirm publishing every newly built first-use part to the components repository (must be true)
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ghostex-publish-first-use-parts
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    name: Require main and explicit publish confirmation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Verify branch and publish confirmation
+        env:
+          CONFIRM_PUBLISH: ${{ inputs.publish }}
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::First-use parts may only be published from refs/heads/main (got $GITHUB_REF)."
+            exit 1
+          fi
+          if [[ "$CONFIRM_PUBLISH" != "true" ]]; then
+            echo "::error::Refusing to run: set publish=true explicitly to publish first-use parts."
+            exit 1
+          fi
+
+  publish_parts:
+    name: Build, attest and publish first-use parts
+    needs: guard
+    if: ${{ github.ref == 'refs/heads/main' && inputs.publish }}
+    permissions:
+      attestations: write
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/release-gpui-first-use-parts.yml
+    with:
+      publish: true
+    secrets:
+      APPLE_DEVELOPER_ID_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
+      APPLE_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+      APPLE_KEYCHAIN_PASSWORD: ${{ secrets.APPLE_KEYCHAIN_PASSWORD }}
+      APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+      APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+      APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+      APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+      APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+      APPLE_NOTARY_APP_PASSWORD: ${{ secrets.APPLE_NOTARY_APP_PASSWORD }}
+      CERTUM_SIMPLYSIGN_EMAIL: ${{ secrets.CERTUM_SIMPLYSIGN_EMAIL }}
+      CERTUM_SIMPLYSIGN_TOTP: ${{ secrets.CERTUM_SIMPLYSIGN_TOTP }}
+      GHOSTEX_COMPONENT_SIGNING_KEY: ${{ secrets.GHOSTEX_COMPONENT_SIGNING_KEY }}
+      COMPONENTS_GITHUB_TOKEN: ${{ secrets.COMPONENTS_GITHUB_TOKEN }}
