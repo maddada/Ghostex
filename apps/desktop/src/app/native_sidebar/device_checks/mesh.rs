@@ -181,6 +181,12 @@ impl Shown {
         (me.member.end.server_id == self.server()).then_some(me)
     }
 
+    /// The computer `server` is in the mesh.
+    pub(super) fn has(&self, server: &str) -> bool {
+        let mut members = self.mesh.iter().flat_map(|mesh| mesh.members());
+        members.any(|m| m.member.end.server_id == server)
+    }
+
     /// The mesh isn't one this app started or the user called theirs here.
     pub(super) fn unconfirmed(&self) -> bool {
         self.mesh
@@ -1318,6 +1324,9 @@ impl GhostexGpuiApp {
                     Err(error) => panel.notice = error,
                 }
                 if let Ok(answer) = answer {
+                    if matches!(&panel.ask, Some(Ask::Add(new, ..)) if answer.has(&new.server)) {
+                        panel.ask = None;
+                    }
                     panel.shown = Some(answer);
                 }
                 if removing {
