@@ -11,7 +11,9 @@ use gpui::{AnyElement, Context, FocusHandle, KeyDownEvent, ScrollHandle, WeakEnt
 use serde_json::Value;
 use web_time::{Duration, Instant};
 
+use super::folds::{FoldMotions, InboxFolds};
 use super::motion::{Rows, SplitMotion};
+use super::page_rows::PageRows;
 use super::parts::at;
 use super::run::RunView;
 use crate::GhostexGpuiApp;
@@ -32,8 +34,8 @@ pub(crate) struct InboxPage {
     pub(crate) focus: FocusHandle,
     pub(super) scroll: ScrollHandle,
     pub(super) follows_focus: FollowsFocus,
-    /// The projects whose rows are folded away, by `InboxProject::key`.
-    pub(super) folded: HashSet<String>,
+    pub(super) folds: InboxFolds,
+    pub(super) fold_motions: FoldMotions,
     /// The projects whose finished work is unfolded.
     pub(super) finished: HashSet<String>,
     /// The rows whose whole command or details show, by [`row_key`].
@@ -43,11 +45,12 @@ pub(crate) struct InboxPage {
     pub(super) focused_row: Option<String>,
     /// Each drawn row's focus, which its buttons are inside of.
     pub(super) row_focus: std::cell::RefCell<std::collections::HashMap<String, FocusHandle>>,
-    pub(super) snoozed_open: bool,
-    pub(super) muted_open: bool,
     /// The rows of the list as last drawn, seen or not, each with its offer, and when they last
     /// moved.
     drawn: Vec<(String, String)>,
+    /// The list and the unfolded projects `drawn` was noted for.
+    drawn_for: Option<(Rc<PageRows>, HashSet<String>)>,
+    pub(super) rows: std::cell::RefCell<Option<Rc<PageRows>>>,
     moved: Instant,
     /// Queue it or Dismiss was pressed on a row, so the next move of the rows is the reader's own.
     own_move: bool,
@@ -92,11 +95,12 @@ pub(super) struct ListedProject {
 }
 
 impl ListedProject {
-    /// `project` is borrowed from `list`.
-    pub(super) fn of(list: &Rc<InboxList>, project: &InboxProject) -> Option<Self> {
-        let at = (list.projects.iter()).position(|other| std::ptr::eq(other, project))?;
+    pub(super) fn all(list: &Rc<InboxList>) -> impl Iterator<Item = Self> {
         let list = list.clone();
-        Some(Self { list, at })
+        (0..list.projects.len()).map(move |at| Self {
+            list: list.clone(),
+            at,
+        })
     }
 
     pub(super) fn list(&self) -> &Rc<InboxList> {
@@ -117,15 +121,15 @@ pub(super) struct ListedRow {
 }
 
 impl ListedRow {
-    /// `project` and `row` are borrowed from `list`.
-    pub(super) fn of(list: &Rc<InboxList>, project: &InboxProject, row: &Value) -> Option<Self> {
-        let parts = Self::parts(project).into_iter().enumerate();
-        let (part, at) = parts.into_iter().find_map(|(part, rows)| {
-            let at = rows.iter().position(|other| std::ptr::eq(other, row))?;
-            Some((part, at))
-        })?;
-        let project = ListedProject::of(list, project)?;
-        Some(Self { project, part, at })
+    pub(super) fn all(project: &ListedProject) -> impl Iterator<Item = Self> {
+        let parts = Self::parts(project.get()).map(<[Value]>::len);
+        parts.into_iter().enumerate().flat_map(move |(part, rows)| {
+            (0..rows).map(move |at| Self {
+                project: project.clone(),
+                part,
+                at,
+            })
+        })
     }
 
     pub(super) fn get(&self) -> &Value {
@@ -152,7 +156,11 @@ pub(super) fn session_of(project: &InboxProject, row: &Value) -> SessionKey {
 }
 
 impl InboxPage {
-    pub(crate) fn new(app: WeakEntity<GhostexGpuiApp>, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(
+        app: WeakEntity<GhostexGpuiApp>,
+        folds: InboxFolds,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(AGES).await;
@@ -167,15 +175,16 @@ impl InboxPage {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             follows_focus: Default::default(),
-            folded: HashSet::new(),
+            folds,
+            fold_motions: Default::default(),
             finished: HashSet::new(),
             whole: HashSet::new(),
             pointed: None,
             focused_row: None,
             row_focus: Default::default(),
-            snoozed_open: false,
-            muted_open: false,
             drawn: Vec::new(),
+            drawn_for: None,
+            rows: Default::default(),
             moved: Instant::now(),
             own_move: false,
             projects_button: Default::default(),
@@ -296,24 +305,20 @@ impl InboxPage {
     }
 
     /// Notes the rows this draw shows; whether they moved since the last one.
-    pub(super) fn note_rows(&mut self, list: &InboxList) {
-        let print = |project: &InboxProject, row: &Value| {
-            let offer = row["offer"].as_str().unwrap_or_default();
-            (row_key(project, row), offer.to_string())
-        };
-        let suggestions = list.suggestions();
-        let rows: Vec<(String, String)> = list
-            .shown()
-            .flat_map(|project| {
-                let finished = self.finished.contains(&project.key());
-                project
-                    .pings
-                    .iter()
-                    .chain(&project.review)
-                    .chain(project.finished.iter().filter(move |_| finished))
-                    .map(move |row| print(project, row))
-            })
-            .chain((suggestions.iter()).map(|(project, row)| print(project, row)))
+    pub(super) fn note_rows(&mut self, page: &Rc<PageRows>) {
+        let noted = (self.drawn_for.as_ref())
+            .is_some_and(|(rows, open)| Rc::ptr_eq(rows, page) && *open == self.finished);
+        if noted {
+            return;
+        }
+        self.drawn_for = Some((page.clone(), self.finished.clone()));
+        let rows: Vec<(String, String)> = (page.urgent.prints())
+            .chain(page.projects.iter().flat_map(|project| {
+                let finished = self.finished.contains(&project.key);
+                let finished = finished.then(|| project.finished.prints());
+                project.open.prints().chain(finished.into_iter().flatten())
+            }))
+            .chain(page.suggestions.prints())
             .collect();
         if rows != self.drawn {
             // A row that left the list is let go.

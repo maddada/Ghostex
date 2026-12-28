@@ -122,6 +122,7 @@ async fn compute(
     }))
 }
 
+#[crate::one_copy]
 async fn output(script: &str, home: &Path) -> Option<String> {
     let text = Arc::new(Mutex::new(String::new()));
     let capture = text.clone();

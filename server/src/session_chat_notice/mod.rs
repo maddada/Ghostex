@@ -50,6 +50,7 @@ use crate::session_chat_options::{
 };
 
 mod classify;
+mod input_rejected;
 mod rules;
 mod screen;
 mod start_failure;
@@ -60,6 +61,7 @@ mod types;
 mod watchdog_store;
 
 pub use classify::*;
+pub use input_rejected::*;
 pub use rules::*;
 use screen::*;
 pub use start_failure::*;

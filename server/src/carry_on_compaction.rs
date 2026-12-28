@@ -123,6 +123,7 @@ pub(crate) async fn send_like_coordinator(
     send_text(state, project_id, session_id, text, None).await
 }
 
+#[crate::one_copy]
 async fn send_text(
     state: &crate::server::AppState,
     project_id: &str,

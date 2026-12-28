@@ -7,6 +7,7 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::download_failure::DownloadFailureReason;
 use crate::event::EventHeader;
 
 pub const REMOTE_SCREEN_STATE_CHANGED_EVENT_TYPE: &str = "remoteScreenStateChanged";
@@ -262,6 +263,41 @@ pub struct RemoteScreenProblem {
     pub fix_steps: Option<String>,
 }
 
+/// The screen helper's download, while a computer has none to use yet (it arrives the first time
+/// Remote screen is used there; server/src/first_use.rs).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RemoteScreenHelperDownload {
+    /// `waiting` (it starts when Remote screen is turned on or opened), `downloading`,
+    /// `installing` or `failed`.
+    pub phase: String,
+    /// While it downloads.
+    pub percent: Option<u8>,
+    pub size_bytes: Option<u64>,
+    /// Why it failed (`DownloadFailureReason::code`).
+    pub reason: Option<String>,
+}
+
+impl RemoteScreenHelperDownload {
+    /// One line about it, for that computer's Settings and a viewer's checklist.
+    pub fn line(&self, computer: &str) -> String {
+        match self.phase.as_str() {
+            "downloading" => format!(
+                "The screen sharing part is loading on {computer} ({}%).",
+                self.percent.unwrap_or(0)
+            ),
+            "installing" => format!("The screen sharing part is loading on {computer}."),
+            "failed" => format!(
+                "The screen sharing part didn't download on {computer}. {}",
+                DownloadFailureReason::from_code(self.reason.as_deref()).sentence_without_details()
+            ),
+            _ => format!(
+                "The screen sharing part loads on {computer} the first time its screen is opened."
+            ),
+        }
+    }
+}
+
 /// One computer's Remote screen status. Every field is optional on the wire, so an older or newer
 /// gxserver's answer still reads.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -276,6 +312,9 @@ pub struct RemoteScreenStatus {
     pub sharing_epoch: Option<u64>,
     #[serde(deserialize_with = "crate::de::null_as_default")]
     pub helper_installed: bool,
+    /// Set while the helper is still to come; `None` once it is there, and from an older gxserver.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub helper_download: Option<RemoteScreenHelperDownload>,
     /// Someone sees the screen right now.
     #[serde(deserialize_with = "crate::de::null_as_default")]
     pub running: bool,

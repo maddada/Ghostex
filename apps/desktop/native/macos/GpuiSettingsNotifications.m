@@ -293,8 +293,27 @@ static BOOL GhostexGpuiNotificationsAvailable(void) {
   return NO;
 }
 
+/*
+ CDXC:Notifications 2026-12-28 WHY:
+ macOS adds a row to System Settings > Notifications for every app id that
+ touches its notification center, so each test copy with an id of its own left
+ one more "Ghostex" there. Only the released app and a plain `cargo xtask start`
+ use macOS notifications; a copy that has to test them sets
+ GHOSTEX_TEST_COPY_NOTIFICATIONS=1. SEE-ALSO: GPUI_BUNDLE_ID in
+ scripts/build-macos-app.sh and tooling/release-gpui/macos.sh.
+ */
+static BOOL GhostexGpuiIsTestCopy(void) {
+  NSString *identifier = [[NSBundle mainBundle] bundleIdentifier];
+  if ([identifier isEqualToString:@"com.madda.ghostex.host"] ||
+      [identifier isEqualToString:@"com.madda.ghostex.gpui"]) {
+    return NO;
+  }
+  const char *allowed = getenv("GHOSTEX_TEST_COPY_NOTIFICATIONS");
+  return allowed == NULL || strcmp(allowed, "1") != 0;
+}
+
 static UNUserNotificationCenter *GhostexGpuiNotificationCenter(void) {
-  if (!GhostexGpuiNotificationsAvailable()) {
+  if (!GhostexGpuiNotificationsAvailable() || GhostexGpuiIsTestCopy()) {
     return nil;
   }
   UNUserNotificationCenter *center =

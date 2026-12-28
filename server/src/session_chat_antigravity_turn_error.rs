@@ -460,6 +460,7 @@ fn card_showing(session: &Value) -> bool {
 /// "I've verified, continue": sends "Continue" as the user's next message, so Antigravity takes
 /// the turn up where Google stopped it. Only while the card is showing for that chat (see the
 /// module's Security note); the answer route lets only the user's own devices this far.
+#[crate::one_copy]
 pub(crate) async fn answer_continue(
     state: &crate::server::AppState,
     params: &serde_json::Map<String, Value>,

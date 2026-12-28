@@ -309,6 +309,14 @@ pub(crate) fn gpui_completion_sound_path(file_name: &str) -> Option<PathBuf> {
         }
     }
 
+    // The sounds a package leaves out (tooling/first-use-parts/sounds.mjs).
+    if let Some(folder) = crate::app::first_use::installed(crate::app::first_use::SOUNDS) {
+        let candidate = folder.join(file_name);
+        if gpui_is_file(&candidate) {
+            return Some(candidate);
+        }
+    }
+
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let repo_sound = manifest_dir
         .parent()?
@@ -374,11 +382,9 @@ pub(crate) fn gpui_completion_sound_file_name(sound: &str) -> &'static str {
         "shamisenreverb" => "shamisenreverb.mp3",
         "arcadeboost" => "arcadeboost.mp3",
         "confirmation-001" => "confirmation-001.mp3",
-        "confirmation-002" => "confirmation-002.mp3",
+        "confirmation-002" | "notification-pop" => "confirmation-002.mp3",
         "confirmation-003" => "confirmation-003.mp3",
-        "confirmation-004" => "confirmation-004.mp3",
-        "notification-pop" => "notification-pop.mp3",
-        "success-chime" => "success-chime.mp3",
+        "confirmation-004" | "success-chime" => "confirmation-004.mp3",
         "high-up" => "high-up.mp3",
         "high-down" => "high-down.mp3",
         "low-three-tone" => "low-three-tone.mp3",

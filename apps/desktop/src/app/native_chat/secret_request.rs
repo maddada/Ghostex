@@ -42,6 +42,8 @@ pub(super) struct SecretRequestInputs {
     /// The user clicked into the chat box while a card was open, and it still has the keyboard:
     /// the chat box takes their typing until it loses focus or the last card closes.
     pub(super) composer_chosen: bool,
+    /// The private field has the keyboard in the floating card being drawn.
+    pub(super) field_focused: bool,
     /// When the last press on the chat box began, so the focus it gives the box counts as chosen.
     pub(super) composer_pressed_at: Option<web_time::Instant>,
     /// The chat's window going inactive and active again (`watch_window_for_secret_cards`), and
@@ -816,12 +818,26 @@ impl NativeChatView {
                     }
                 })
                 .child(
-                    Input::new(&input)
-                        .mask_toggle()
-                        .disabled(busy)
-                        .caret_color(p.foreground)
+                    div()
+                        .when(floating, |_| {
+                            let focused = self.secret_request_inputs.field_focused;
+                            super::floating_card::card_text_box(focused, p)
+                        })
                         .w_full()
-                        .text_size(px(14.0 * s)),
+                        .child(
+                            Input::new(&input)
+                                .mask_toggle()
+                                .disabled(busy)
+                                .when(floating, |field| {
+                                    field
+                                        .appearance(false)
+                                        .bordered(false)
+                                        .focus_bordered(false)
+                                })
+                                .caret_color(p.foreground)
+                                .w_full()
+                                .text_size(px(14.0 * s)),
+                        ),
                 )
                 .into_any_element(),
         ];

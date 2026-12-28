@@ -381,6 +381,7 @@ async fn run_conversation_socket(
 }
 
 /// Opens the provider session and starts the conversation task, or tells the client why not.
+#[crate::one_copy]
 async fn start_conversation(
     state: &Arc<AppState>,
     socket: &mut WebSocket,

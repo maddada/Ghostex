@@ -1260,6 +1260,7 @@ impl RewindDriver<'_> {
 
 /// The `SessionChatSendStep::DriveSessionChatRewind` body. Runs on the session's own
 /// send worker, so nothing else can write to that pty while the dialog is open.
+#[crate::one_copy]
 pub(crate) async fn run_session_chat_rewind_job(
     project_id: &str,
     session_id: &str,

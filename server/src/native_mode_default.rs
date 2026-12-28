@@ -113,6 +113,7 @@ pub(crate) fn seed_fresh_install_native_mode_once(paths: &GxserverPaths, new_dat
                     );
                     ghostex_settings_catalog::new_rail::seed_new_install(&mut patch, ran_before);
                     ghostex_settings_catalog::new_views::seed_new_install(&mut patch, ran_before);
+                    ghostex_settings_catalog::unsend::seed_new_install(&mut patch, ran_before);
                 }
                 if let Some(modes) = settings.get("agentSessionMode").cloned() {
                     patch.insert("agentSessionMode".to_string(), modes);

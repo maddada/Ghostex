@@ -277,6 +277,7 @@ pub(crate) async fn held_back(tool: &str, latest: &str, home: &Path) -> Option<H
 
 /// Runs `mise <args> <tool>` through the job shell (so mise's npm backend finds npm on the same PATH
 /// an update would use) and returns what it printed, stdout and stderr together.
+#[crate::one_copy]
 async fn mise_output(args: &str, tool: &str, home: &Path) -> Option<String> {
     let mise = process::resolve("mise", home)?;
     let output = std::sync::Arc::new(Mutex::new(String::new()));

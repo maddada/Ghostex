@@ -132,7 +132,7 @@ impl SharedTerminalConfirmCloseSurface {
 
 /*
 CDXC:Terminal 2026-10-21 DECISION:
-User chose to remove the old GhosttyKit native-surface terminal (kept compiled since 2026-07-11 "for now") to shrink the app. The GPUI-composited engine (libghostty-vt + TerminalElement) is the only terminal pipeline on every OS for Agents, command-pane, restored, and newly launched terminals, and it consumes the shared terminal typography/scrollback/close-confirm settings on every platform. GhosttyKit stays linked on macOS only for config loading.
+User chose to remove the old GhosttyKit native-surface terminal (kept compiled since 2026-07-11 "for now") to shrink the app. The GPUI-composited engine (libghostty-vt + TerminalElement) is the only terminal pipeline on every OS for Agents, command-pane, restored, and newly launched terminals, and it consumes the shared terminal typography/scrollback/close-confirm settings on every platform. Since 2026-12-26 nothing links GhosttyKit.
 */
 #[derive(Clone, Debug, PartialEq)]
 pub struct SharedGpuiTerminalEngineSettings {

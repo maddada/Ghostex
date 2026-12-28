@@ -39,7 +39,13 @@ async fn ensure_helper_for_agent(
 ) -> Result<helper::HelperTarget, Refusal> {
     let idle_timeout = gate::remote_screen_idle_timeout(&state.paths);
     let before = helper::current().map(|info| (info.agent_active, info.agent_controlling));
-    match helper::ensure_for_agent(&state.paths, idle_timeout, read_only, expected_epoch).await {
+    let started = match helper::fetch_helper().await {
+        Ok(()) => {
+            helper::ensure_for_agent(&state.paths, idle_timeout, read_only, expected_epoch).await
+        }
+        Err(error) => Err(error),
+    };
+    match started {
         Ok(target) => {
             let after = helper::current().map(|info| (info.agent_active, info.agent_controlling));
             if after != before {

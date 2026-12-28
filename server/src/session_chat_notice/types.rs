@@ -744,6 +744,7 @@ impl SessionChatTerminalNotice {
                 SESSION_CHAT_NOTICE_USAGE_LIMIT
                     | SESSION_CHAT_NOTICE_LOGIN_EXPIRED
                     | SESSION_CHAT_NOTICE_AGENT_ERROR
+                    | SESSION_CHAT_NOTICE_INPUT_REJECTED
             )
     }
 

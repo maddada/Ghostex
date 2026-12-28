@@ -594,6 +594,7 @@ fn spawn_terminal_thread<T: Send + 'static>(
     Ok(done_rx)
 }
 
+#[crate::one_copy]
 async fn cleanup_terminal(
     mut killer: Box<dyn ChildKiller + Send + Sync>,
     mut child: Box<dyn Child + Send + Sync>,

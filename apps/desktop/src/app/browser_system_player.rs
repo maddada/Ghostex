@@ -1,5 +1,5 @@
 //! Plays a video or audio file a Browser page navigated to in the system's default player, since
-//! Ghostex's CEF cannot decode it (CDXC:Browser 2026-12-11 on `system_player_media_url` in
+//! Ghostex's CEF cannot decode it (CDXC:Browser 2026-12-27 on `system_player_media_url` in
 //! cef/shell/site_requests.rs). A `file://` address opens as it is; an `http(s)://` one is
 //! downloaded to a temporary folder first, because the default app for a web address is the web
 //! browser, not the video player.
