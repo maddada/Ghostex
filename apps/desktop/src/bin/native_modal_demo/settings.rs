@@ -207,14 +207,16 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     if let Some(phase) = state.strip_prefix("sounds-") {
         let failed = phase == "failed";
         let payload = json!({
-            "description": if failed {
-                ghostex_gx_protocol::download_failure::DownloadFailureReason::Offline.sentence_without_details()
-            } else {
-                "42%"
-            },
             "failed": failed,
-            "sound": "glass",
-            "title": if failed { "The sounds didn't download" } else { "Downloading the sounds" },
+            "says": if failed {
+                format!(
+                    "The sounds didn't download. {}",
+                    ghostex_gx_protocol::download_failure::DownloadFailureReason::Offline.sentence_without_details()
+                )
+            } else {
+                "Loading the sounds (42%). This happens once.".to_string()
+            },
+            "sound": "two-tone-1",
             "type": "soundsDownload",
         });
         deliver(&slot, payload, cx);

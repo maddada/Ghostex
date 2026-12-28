@@ -5,7 +5,7 @@
 - **A project can stay empty in Ghostex Flow.** Close its last pane and no new chat opens any more. The project keeps its place when you swipe and in the overview, and shows its 4 last used sessions to open again. Remove from Flow takes it out.
 - **New users start with fewer views.** Storybook, Jira and Canvas are off on a new install. Turn them on in Settings > Extensions. If you already use Ghostex, nothing changes.
 - **Ghostex is a smaller download on every computer,** and takes up less space once it is installed.
-- **Some parts download the first time you use them:** screen sharing, the prompt editor (Ctrl+G, Mac and Windows), the colours in code, diagrams and maths, the notification sounds that aren't a default, and the Mac's video converter. Each is under 10 MB and comes once. If a download fails, Ghostex says why and you can try again.
+- **Some parts load the first time you use them:** screen sharing, the prompt editor (Ctrl+G, Mac and Windows), the colours in code, diagrams and maths, the notification sounds that aren't a default, and the Mac's video converter. Each is under 10 MB and comes once. You only see a small spinner. If a part doesn't load, a red i says why when you point at it, and a click tries again.
 - **The cursor and selection in the terminal follow your own terminal config** where it says to take the colours of the text under them.
 - **A mistake in a theme file costs only its own line,** not the whole theme, and colours can be written every way Ghostty takes them, names included.
 - **Terminal shaders are gone** (Mac). They were off unless you turned them on.

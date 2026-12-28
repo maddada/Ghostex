@@ -4,8 +4,8 @@
 //!
 //! CDXC:FirstUseParts 2026-12-27 DECISION: the user picked diagrams and maths on the "Heaviest
 //! features" page (Q10, "mermaid" and "math") to leave the download and arrive the first time one is
-//! shown. Until then a diagram shows its source with a line that says so, a formula shows as it was
-//! written, and both are drawn by themselves once the part is here.
+//! shown. Until then a diagram shows the part's mark (window/native_modal_kit/part_mark.rs), a formula
+//! shows as it was written, and both are drawn by themselves once the part is here.
 //!
 //! A local build carries the library in the app (`diagrams-maths/` beside the code colours, see
 //! native_docs/code_grammars.rs), so it is looked for there first.
@@ -19,6 +19,7 @@ use ghostex_first_use::Phase;
 use gpui::{App, AsyncApp};
 
 use crate::app::first_use::{self, DIAGRAMS_MATHS};
+use crate::app::window::native_modal_kit::PartMark;
 
 mod library;
 
@@ -74,44 +75,33 @@ pub(crate) fn formula_now(
         .map_err(NoDrawing::Refused)
 }
 
-/// What a diagram's card says while the part is on its way, or why it didn't come. `None` once
-/// diagrams can be drawn. `source_below` when the card shows the diagram's source under it.
-pub(crate) fn waiting_note(source_below: bool) -> Option<String> {
+/// The mark a diagram's card shows while the part is on its way, or why it didn't come. `None` once
+/// diagrams can be drawn.
+pub(crate) fn waiting_mark() -> Option<PartMark> {
     if STATE.load(Ordering::Acquire) != MISSING {
         return None;
     }
-    let mut note = match first_use::parts().status(DIAGRAMS_MATHS).phase {
-        Phase::Failed { failure, .. } => format!(
-            "The diagram tool didn’t download. {}",
-            failure.reason.sentence_without_details()
-        ),
-        _ => "Downloading the diagram tool. This happens once.".to_string(),
-    };
-    if source_below {
-        note.push_str(" This is the diagram’s source.");
-    }
-    Some(note)
+    let mark = first_use::mark(
+        "the diagram tool",
+        &first_use::parts().status(DIAGRAMS_MATHS),
+    );
+    // Between being asked for and its first byte the part says nothing yet.
+    Some(mark.unwrap_or_else(|| PartMark {
+        says: "Loading the diagram tool. This happens once.".to_string(),
+        failed: false,
+    }))
 }
 
-/// Whether the download failed, so [`waiting_note`] says why and [`again`] is worth offering.
-pub(crate) fn failed() -> bool {
-    STATE.load(Ordering::Acquire) == MISSING
-        && matches!(
-            first_use::parts().status(DIAGRAMS_MATHS).phase,
-            Phase::Failed { .. }
-        )
-}
-
-/// Try again was pressed, or a file was opened again: a failed download is tried now instead of at
+/// The red i was pressed, or a file was opened again: a failed download is tried now instead of at
 /// its next turn, up to 15 minutes later. What was asked for before is still waiting and is drawn
 /// when the part comes.
 pub(crate) fn again() {
-    if failed() {
+    if waiting_mark().is_some_and(|mark| mark.failed) {
         first_use::parts().again(DIAGRAMS_MATHS);
     }
 }
 
-/// Changes when what [`waiting_note`] says does, and when drawing becomes possible, so a view that
+/// Changes when what [`waiting_mark`] is does, and when drawing becomes possible, so a view that
 /// remembers heights measures again.
 pub(crate) fn generation() -> u64 {
     GENERATION.load(Ordering::Acquire)

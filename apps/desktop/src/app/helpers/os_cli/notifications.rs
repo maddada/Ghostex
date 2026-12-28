@@ -198,17 +198,16 @@ pub(crate) fn gpui_sound_preview_status_message(ok: bool, message: &str) -> serd
     })
 }
 
-/// How the download of the sounds goes, for the row Settings > Notifications shows meanwhile
-/// (settings_modal/tabs/general/system.rs). `sound` is the one that was asked for.
+/// How the sounds' part is doing, for the mark Settings > Notifications shows in place of Play
+/// meanwhile (settings_modal/fields/media.rs). `sound` is the one that was asked for.
 pub(crate) fn gpui_sounds_download_message(
     sound: &str,
-    notice: Option<&crate::app::first_use::Notice>,
+    mark: Option<&crate::app::window::native_modal_kit::PartMark>,
 ) -> serde_json::Value {
     serde_json::json!({
-        "description": notice.and_then(|notice| notice.description.as_deref()),
-        "failed": notice.is_some_and(|notice| notice.failed),
+        "failed": mark.is_some_and(|mark| mark.failed),
+        "says": mark.map(|mark| mark.says.as_str()),
         "sound": sound,
-        "title": notice.map(|notice| notice.title.as_str()),
         "type": "soundsDownload",
     })
 }

@@ -5,21 +5,18 @@
 //! copy of this file.
 
 use crate::app::native_docs::blocks::{rasterize_svg_scaled, svg_natural_size};
+use crate::app::window::native_modal_kit::PartMark;
 use crate::app::window::unsupported_note;
 use gpui::RenderImage;
 use std::sync::Arc;
 
-/// Why diagrams can't be drawn yet, shown over a diagram's source; `None` when they can. Its words
-/// change with [`drawing_generation`].
-pub(super) fn waiting_note() -> Option<String> {
-    crate::app::drawings::waiting_note(true)
+/// The mark that says why diagrams can't be drawn yet; `None` when they can. It changes with
+/// [`drawing_generation`].
+pub(super) fn waiting_mark() -> Option<PartMark> {
+    crate::app::drawings::waiting_mark()
 }
 
-/// Whether the card offers Try again, and what that does.
-pub(super) fn download_failed() -> bool {
-    crate::app::drawings::failed()
-}
-
+/// A press on the mark of a part that didn't come.
 pub(super) fn try_again() {
     crate::app::drawings::again();
 }
