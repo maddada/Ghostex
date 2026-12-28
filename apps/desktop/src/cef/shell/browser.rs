@@ -79,6 +79,9 @@ pub(super) fn creating_with_cpu_frames() -> bool {
 ///
 /// CDXC:FocusRouting 2026-12-16 WHY:
 /// User, on Windows: "opening a live page often closes now". Opening a Live page whose card picture is missing or stale makes a hidden browser in the main window to take that picture (`picture_stale_opened_page`). On Windows CEF creates a windowed browser active, so the main window came forward about 0.3s after the Live page window opened; the page window's click-away rule (`close_app_modal_on_click_in_ghostex`) read that as a click in Ghostex and hid the page (logs: the page hidden 120ms after the main window became the foreground window, with no press). `WS_EX_NOACTIVATE` makes CEF create the browser without activating anything. Only background browsers get it: a page the user clicks into must still activate its window.
+///
+/// CDXC:FocusRouting 2026-12-28 WHY:
+/// A page in Catch up is made this way too. Its window took the keyboard while it was made, so Catch up's own keys (Escape, the arrows) went nowhere until a click. CEF takes the style off again once the window shows, so a click in the page still gives it the keyboard.
 pub fn create_without_activating_window<R>(create: impl FnOnce() -> R) -> R {
     let was = CREATING_WITHOUT_ACTIVATION.with(|flag| flag.replace(true));
     let result = create();

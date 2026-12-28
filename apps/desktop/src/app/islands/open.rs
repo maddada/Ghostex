@@ -159,6 +159,10 @@ impl GhostexGpuiApp {
         if let Some(pane) = waited {
             self.island_is_now(pane, content, session.clone(), cx);
         }
+        let first = stage.read(cx).scene.lanes.list().is_empty();
+        if first && self.gx_store_chat_is_unused(&session) == Some(true) {
+            self.islands.lanes.message_boxes.insert(content.id);
+        }
         let (row, order) = self.islands_row_for(&session, Some(content.id), cx);
         let over = match asked.filter(|_| waited.is_none()) {
             Some(RowOpen::InPlace) => self.islands_chats_by_use(cx),

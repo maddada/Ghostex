@@ -127,6 +127,15 @@ fn takes_nothing(core: &Core, view: &SidebarView) -> BTreeSet<(String, bool)> {
 }
 
 impl<'a> SidebarMenus<'a> {
+    fn project_can_be_muted(&self, group_id: &str) -> bool {
+        crate::keys::ProjectKey::parse_sidebar_group_id(group_id).is_some_and(|project| {
+            project.machine.is_local()
+                || (self.core.presentation().loaded(&project.machine))
+                    .and_then(|loaded| loaded.capabilities.as_ref())
+                    .is_some_and(|capabilities| capabilities.mutes)
+        })
+    }
+
     pub fn new(
         core: &'a Core,
         view: &'a SidebarView,
@@ -639,6 +648,7 @@ impl<'a> SidebarMenus<'a> {
                 .ui
                 .hidden_items
                 .hides_group(&group.core.group_id),
+            mutes: self.project_can_be_muted(&group.core.group_id),
             open_targets: &self.host.open_targets,
             clone_on: super::clone_on::clone_on_menu(group, self.inputs),
             workspace: self.workspaces.as_ref().and_then(|workspaces| {

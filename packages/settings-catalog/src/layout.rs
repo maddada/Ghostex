@@ -88,7 +88,7 @@ pub const GENERAL_GROUPS: &[GeneralGroup] = &[
             "browserSignIns",
         ],
     ),
-    group("notifications", "Notifications", &["sounds"]),
+    group("notifications", "Notifications", &["sounds", "muted"]),
     group(
         "system",
         "Power & Sleep",

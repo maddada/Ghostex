@@ -16,6 +16,7 @@ use serde_json::Value;
 use super::bar_buttons::AskedSlot;
 use super::chats::{IslandChat, shell_id};
 use super::comeback::Closed;
+use super::empty_project::EmptyProjectAsked;
 use super::flow::LaneBook;
 use super::lanes::TakenAway;
 use super::page_bar::PageAsked;
@@ -220,7 +221,7 @@ impl GhostexGpuiApp {
             ));
             let stage = self.islands_stage(cx);
             self.islands.lanes.back = true;
-            if stage.read(cx).scene.lanes.contents().next().is_none() {
+            if stage.read(cx).scene.lanes.all().next().is_none() {
                 self.islands_start_with_classics_chat(cx);
             }
             self.session_popup_settle(cx);
@@ -385,7 +386,7 @@ impl GhostexGpuiApp {
         self.agents_workspace.active_session_in_pane(pane)
     }
 
-    /// With nothing open here, the first time for one, the strip starts with the chat or terminal
+    /// Without any strip, the first time for one, the first strip starts with the chat or terminal
     /// that is open in Classic, as it shows there. Who has none open gets the empty message box.
     fn islands_start_with_classics_chat(&mut self, cx: &mut Context<Self>) {
         let Some(shell) = self.classics_open_session() else {
@@ -530,6 +531,10 @@ impl GhostexGpuiApp {
             this.islands_moved(&taken.0, cx);
         })
         .detach();
+        cx.subscribe(&stage, |this, _, asked: &EmptyProjectAsked, cx| {
+            this.empty_project_asked(asked, cx);
+        })
+        .detach();
         cx.subscribe(&stage, |this, _, asked: &AddTabAsked, cx| {
             this.islands_add_view_tab(asked.0, cx);
         })
@@ -618,7 +623,9 @@ impl GhostexGpuiApp {
             let news = self.islands_news(cx);
             let faces = self.island_faces();
             let chat_comes = self.islands_chat_comes();
-            stage.update(cx, |stage, _| {
+            let empty = self.empty_projects(&stage, cx);
+            stage.update(cx, |stage, cx| {
+                stage.show_empty(empty, cx);
                 stage.chat_comes = chat_comes;
                 stage.open_menu_trigger = open_menu_trigger;
                 stage.show(faces, place);

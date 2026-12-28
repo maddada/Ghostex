@@ -322,27 +322,31 @@ impl NativeChatView {
                             })
                             .detach();
                     });
-                match CefSurface::try_new(
-                    "ghostex-gpui-catch-up-page".to_string(),
-                    parent,
-                    load,
-                    crate::app::window::visual_page_modal::VISUAL_PAGE_CEF_PROFILE_ID.to_string(),
-                    crate::app::helpers::pane_prepaint_background_color(),
-                    false,
-                    gpui::transparent_black(),
-                    None,
-                    false,
-                    Some(links),
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    cx,
-                ) {
+                // The keys stay with Catch up until the reader clicks in the page.
+                let made = crate::cef::create_without_activating_window(|| {
+                    CefSurface::try_new(
+                        "ghostex-gpui-catch-up-page".to_string(),
+                        parent,
+                        load,
+                        crate::app::window::visual_page_modal::VISUAL_PAGE_CEF_PROFILE_ID.to_string(),
+                        crate::app::helpers::pane_prepaint_background_color(),
+                        false,
+                        gpui::transparent_black(),
+                        None,
+                        false,
+                        Some(links),
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        cx,
+                    )
+                });
+                match made {
                     Ok(surface) => {
                         CefSurface::hold_until_first_paint(&surface, cx);
                         let callbacks = catch_up_find_callbacks(cx);

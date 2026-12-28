@@ -132,6 +132,18 @@ pub(crate) struct FloatingRevealState {
     /// What the gesture that armed or requested the reveal asked for. Cleared when the panel
     /// closes.
     pub(crate) want: FloatingRevealContent,
+    /// The floating sidebar was pinned and stands over the docked one until that is drawn
+    /// (pin.rs).
+    pub(crate) pinning: bool,
+    /// How high the floating sidebar's top row was drawn last.
+    pub(crate) top_row: std::cell::Cell<f32>,
+    /// The last sweep of a pin found the docked sidebar drawn at rest.
+    pub(crate) docked_drawn: bool,
+    /// The sidebar was closed while it was being pinned: the panel slides away wherever the
+    /// pointer is.
+    pub(crate) leaving: bool,
+    /// The sidebar was closed, and nothing floats it back until the pointer has left its place.
+    pub(crate) held: Option<super::pin::RevealHeld>,
     /// The docked sidebar has the pointer, which keeps a panel open beside it.
     #[cfg(not(target_os = "macos"))]
     pub(crate) sidebar_hovered: bool,
@@ -174,14 +186,15 @@ impl GhostexGpuiApp {
     pub(crate) fn floating_reveal_left_inset(&self) -> f32 {
         // The rail stays at the window's left edge, so a panel floats beside it (app/sidebar_rail/).
         let rail = self.sidebar_rail_width();
-        if self.sidebar_column_shown() && !self.floating_reveal_content().sidebar {
+        let folded = self.floating_sidebar_folded();
+        if folded && self.sidebar_closes_to_column() && !self.floating_reveal_content().sidebar {
             // Only the sidebar takes the column's place.
             rail + self.sidebar_closed_extent()
-        } else if self.sidebar_layout_collapsed() && rail > 0.0 {
+        } else if folded && rail > 0.0 {
             // Beside the rail the work area card starts at the rail's edge with no gutter
             // (`work_area_frame_left_gutter`), and so does the panel, level with the card.
             rail
-        } else if self.sidebar_layout_collapsed() {
+        } else if folded {
             rail + self
                 .floating_reveal_card_inset(self.floating_reveal_content())
                 .max(FLOATING_REVEAL_LEFT_GAP)
@@ -192,7 +205,10 @@ impl GhostexGpuiApp {
 
     /// The width the panel opens from: the narrow column's, whose place the sidebar takes.
     pub(crate) fn floating_reveal_closed_width(&self) -> f32 {
-        if self.sidebar_column_shown() && self.floating_reveal_content().sidebar {
+        if self.floating_sidebar_folded()
+            && self.sidebar_closes_to_column()
+            && self.floating_reveal_content().sidebar
+        {
             self.sidebar_closed_extent()
         } else {
             0.0
@@ -236,7 +252,7 @@ impl GhostexGpuiApp {
     /// CDXC:Sidebar 2026-12-17 WHY:
     /// User: "i have remote screen in the rail, and i have the sidebar collapsed, when i click on remote screen button it shows this pop up, then when i move my mouse to try hover on the items to select one it just expands the rail and blocks me every time". A rail menu hangs beside the rail, over the left-edge strip, so the pointer crosses the strip on its way to the menu's rows. While a rail menu is open the strip arms nothing, as the rail's own hover reveal already waits (`hold_sidebar_rail_reveal_for_menu`). The same while the rail's other icons are open (`sidebar_rail_holds_reveal`).
     pub(crate) fn arm_floating_reveal_from_strip(&mut self, want: FloatingRevealContent) {
-        if self.sidebar_rail_holds_reveal() {
+        if self.sidebar_rail_holds_reveal() || self.floating_reveal.held.is_some() {
             return;
         }
         if self.floating_reveal.panel.is_none() {
@@ -279,7 +295,9 @@ impl GhostexGpuiApp {
     /// What is folded away and could float back.
     pub(crate) fn floating_reveal_available(&self) -> FloatingRevealContent {
         FloatingRevealContent {
-            sidebar: self.sidebar_collapsed || self.sidebar_hidden_for_narrow_window,
+            sidebar: self.sidebar_collapsed
+                || self.sidebar_hidden_for_narrow_window
+                || self.floating_reveal.pinning,
             agents_column: self.view_panel_maximized() && !self.islands_on(),
         }
     }

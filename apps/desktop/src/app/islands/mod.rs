@@ -6,7 +6,7 @@
 //! `packages/islands-core` knows where islands and lanes are and how they move. Here: `switch` (which
 //! of the two this window shows), `saved` (the lanes in the window's saved layout), `open` (what
 //! opening or closing a session does), `chats`, `terminals` and `pages` (the live ones), `body`,
-//! `terminal_pane` and `page_pane` (what an island shows of them), `from_sidebar` (a session dragged there from the sidebar), `flow` (the sidebar's projects, which the
+//! `terminal_pane` and `page_pane` (what an island shows of them), `from_sidebar` (a session dragged there from the sidebar), `empty_project` (a strip with nothing open), `flow` (the sidebar's projects, which the
 //! strips are: the window only knows what of each is open and where), `lanes` (what happens to whole strips),
 //! `stage` with `driver`, `pointer`, `element`, `bar`, `bar_buttons`, `menu` and `overview` (what is on screen),
 //! `picture` and `bar_picture` (how a chat and its bar are drawn while they move or are small),
@@ -43,6 +43,7 @@ pub(crate) mod control;
 mod doorstep;
 mod driver;
 mod element;
+mod empty_project;
 mod finishing;
 mod flow;
 mod from_sidebar;

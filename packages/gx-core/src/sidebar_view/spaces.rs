@@ -47,6 +47,8 @@ pub struct Space {
     pub workspace_id: Option<String>,
     /// Left out of the Spaces row (and never picked as the selection) until Show hidden is on.
     pub hidden: bool,
+    /// Every project in it is muted.
+    pub muted: bool,
     /// The uploaded logo drawn in place of `icon` (gx-protocol `is_space_logo`).
     pub logo: Option<String>,
     /// The stored icon choice (gx-protocol `SpaceIconChoice`), read through [`Space::icon_choice`].
@@ -97,6 +99,7 @@ pub(crate) struct RawSpace<'a> {
     pub(crate) name: &'a str,
     pub(crate) workspace_id: Option<&'a str>,
     pub(crate) hidden: bool,
+    pub(crate) muted: bool,
     pub(crate) logo: Option<&'a str>,
     pub(crate) icon_source: Option<&'a str>,
 }
@@ -140,6 +143,7 @@ impl SpacesState {
                             name: &space.name,
                             workspace_id: space.workspace_id.as_deref(),
                             hidden: space.hidden,
+                            muted: space.muted,
                             logo: space.logo.as_deref(),
                             icon_source: space.icon_source.as_deref(),
                         },
@@ -171,6 +175,7 @@ impl SpacesState {
                             name: &space.name,
                             workspace_id: space.workspace_id.as_deref(),
                             hidden: space.hidden,
+                            muted: space.muted,
                             logo: space.logo.as_deref(),
                             icon_source: space.icon_source.as_deref(),
                         },
@@ -239,6 +244,7 @@ impl SpacesState {
                     .workspace_id
                     .and_then(|id| bounded_text(id, MAX_ID_CHARS)),
                 hidden: candidate.hidden,
+                muted: candidate.muted,
                 logo: candidate
                     .logo
                     .filter(|logo| ghostex_gx_protocol::is_space_logo(logo))

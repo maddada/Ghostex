@@ -124,6 +124,7 @@ mod questions_list;
 pub(crate) mod queue;
 mod queued_prompt_panel;
 mod quiet_view;
+mod quiet_view_hold;
 mod quiet_work;
 mod quote_pill_drag;
 mod read_pictures;
@@ -198,6 +199,7 @@ pub(crate) mod markdown_style;
 // The preview half of the look is used by Settings' own include of this file.
 mod chat_extensions;
 mod hidden_work;
+mod low_pane;
 #[allow(dead_code)]
 mod marked_look;
 pub(crate) mod marked_sections;

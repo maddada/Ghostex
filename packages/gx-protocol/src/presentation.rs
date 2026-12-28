@@ -117,6 +117,10 @@ pub struct PresentationCapabilities {
     /// Without it such a computer still draws Recent until its app has numbered them.
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub manual_session_order: bool,
+    /// A muted project's dots go there too (server/src/inbox_list/mutes.rs). An older daemon's mute
+    /// reaches its Inbox alone, so the sidebar offers none for it.
+    #[serde(default, deserialize_with = "crate::de::null_as_default")]
+    pub mutes: bool,
 }
 
 /// One synthetic group per project today (`<projectId>:active`). User-made groups live in
@@ -452,6 +456,13 @@ pub struct PresentationProject {
         skip_serializing_if = "is_false"
     )]
     pub work_mode: bool,
+    /// The project is muted by itself (server/src/inbox_list/mutes.rs): it shows no dots and tells
+    /// the user nothing. Present only when true; absent from an older daemon.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub muted: bool,
+    /// The project is quiet because its Space is muted.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub muted_by_space: bool,
     /// Whether Autopilot covers this project and its worktrees (server/src/autopilot/mod.rs): sent
     /// only while Autopilot is on and goes by project, for the menu's Advanced > Autopilot row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
