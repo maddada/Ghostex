@@ -25,16 +25,42 @@ pub(crate) fn open_link_in_default_browser(url: &str) -> bool {
         && crate::app::helpers::gpui_spawn_os_open(std::ffi::OsStr::new(url)).is_ok()
 }
 
+/// Opens a link outside Ghostex. `computer` is the other computer (its machine id) whose project
+/// or session it was written on: its own localhost is not this one's (open_link_outside.rs).
+pub(crate) fn open_link(url: &str, computer: Option<String>, cx: &mut App) {
+    let on_computer = computer
+        .filter(|_| crate::app::helpers::remote::browser_sites::gpui_remote_link_is_loopback(url));
+    let Some(computer) = on_computer else {
+        open_link_in_default_browser(url);
+        return;
+    };
+    let url = url.to_string();
+    // Deferred: a click handled inside the app's own update must not update the app there.
+    cx.defer(move |cx| {
+        let app = crate::app::workspace_windows::active_workspace_window(cx)
+            .and_then(|(_, app)| app.upgrade());
+        if let Some(app) = app {
+            app.update(cx, |app, cx| {
+                app.open_link_outside(&url, Some(&computer), cx)
+            });
+        }
+    });
+}
+
 /// `menu` with the link's rows added: Open link in default browser and Copy link address. A link
-/// that is not web or email adds nothing.
-pub(crate) fn with_link_rows(menu: GpuiContextMenu, url: &str) -> GpuiContextMenu {
+/// that is not web or email adds nothing. `computer` as in [`open_link`].
+pub(crate) fn with_link_rows(
+    menu: GpuiContextMenu,
+    url: &str,
+    computer: Option<String>,
+) -> GpuiContextMenu {
     let url = url.trim().to_string();
     if !link_opens_in_default_browser(&url) {
         return menu;
     }
     let open = url.clone();
-    menu.menu_with_callback(OPEN_LINK_IN_DEFAULT_BROWSER, false, move |_, _| {
-        open_link_in_default_browser(&open);
+    menu.menu_with_callback(OPEN_LINK_IN_DEFAULT_BROWSER, false, move |_, cx| {
+        open_link(&open, computer.clone(), cx);
     })
     .menu_with_callback(COPY_LINK_ADDRESS, false, move |_, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
@@ -42,9 +68,10 @@ pub(crate) fn with_link_rows(menu: GpuiContextMenu, url: &str) -> GpuiContextMen
 }
 
 /// Opens the link menu at `position`; returns whether it opened (a link that is not web or email
-/// has none).
+/// has none). `computer` as in [`open_link`].
 pub(crate) fn show_link_menu(
     url: &str,
+    computer: Option<String>,
     position: Point<Pixels>,
     window: &mut Window,
     cx: &mut App,
@@ -64,18 +91,21 @@ pub(crate) fn show_link_menu(
             return;
         };
         let _ = source.update(cx, |_, window, cx| {
-            with_link_rows(GpuiContextMenu::new(), &url).show_for_app(app, position, window, cx);
+            with_link_rows(GpuiContextMenu::new(), &url, computer)
+                .show_for_app(app, position, window, cx);
         });
     });
     true
 }
 
 /// The right press of a link in gpui-component's text (`TextView::on_link_secondary_click`).
-pub(crate) fn text_view_link_menu()
--> impl Fn(&str, Modifiers, &mut Window, &mut App) + Send + Sync + 'static {
-    |url, _, window, cx| {
+/// `computer` as in [`open_link`].
+pub(crate) fn text_view_link_menu(
+    computer: Option<String>,
+) -> impl Fn(&str, Modifiers, &mut Window, &mut App) + Send + Sync + 'static {
+    move |url, _, window, cx| {
         let position = window.mouse_position();
-        show_link_menu(url, position, window, cx);
+        show_link_menu(url, computer.clone(), position, window, cx);
     }
 }
 
@@ -83,13 +113,18 @@ pub(crate) fn text_view_link_menu()
 /// link that is not web or email, or no link).
 pub(crate) trait LinkMenuExt: gpui::InteractiveElement + Sized {
     fn link_menu(self, url: Option<String>) -> Self {
+        self.link_menu_on(url, None)
+    }
+
+    /// [`Self::link_menu`] for a link of another computer, as in [`open_link`].
+    fn link_menu_on(self, url: Option<String>, computer: Option<String>) -> Self {
         let Some(url) = url.filter(|url| link_opens_in_default_browser(url)) else {
             return self;
         };
         self.on_mouse_down(
             gpui::MouseButton::Right,
             move |event: &gpui::MouseDownEvent, window, cx| {
-                if show_link_menu(&url, event.position, window, cx) {
+                if show_link_menu(&url, computer.clone(), event.position, window, cx) {
                     cx.stop_propagation();
                 }
             },

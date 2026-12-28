@@ -96,6 +96,12 @@ impl BrowserNavigationHistory {
 }
 
 impl BrowserTab {
+    /// A new tab, before its first address. A file of this computer is a page.
+    pub(crate) fn has_no_page(&self) -> bool {
+        self.state == BrowserTabState::AddressOnly
+            || matches!(self.url.trim(), "" | BROWSER_ADDRESS_ONLY_CEF_URL)
+    }
+
     pub(crate) fn address_value(&self) -> String {
         match self.state {
             BrowserTabState::Loaded => self.url.clone(),

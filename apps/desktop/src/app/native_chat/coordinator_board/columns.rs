@@ -181,9 +181,11 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let board = self.board_value()?.clone();
+        self.board_value()?;
+        let snapshot = self.snapshot.clone();
+        let board = &snapshot["coordinatorBoard"];
         let s = p.scale;
-        let groups = board["groups"].as_array().cloned().unwrap_or_default();
+        let groups = board_rows(board, "groups");
         let collapsed = self.board_collapsed_columns();
         let is_collapsed = |group: &Value| collapsed.iter().any(|id| group["id"] == id.as_str());
         let strips = groups.iter().filter(|group| is_collapsed(group)).count() as f32;
@@ -216,7 +218,7 @@ impl NativeChatView {
         // The Work panel's columns have List View at their top right (`board_header`); only an
         // older gxserver's Board keeps the switch, in its title row, so no column head holds one.
         let mut switch: Option<AnyElement> = None;
-        for group in &groups {
+        for group in groups {
             row = row.child(if is_collapsed(group) {
                 self.board_column_strip(group, p, cx)
             } else {
@@ -299,7 +301,7 @@ impl NativeChatView {
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .children(self.board_header(&board, BoardPlace::Columns, p, cx))
+                .children(self.board_header(board, BoardPlace::Columns, p, cx))
                 .child(row)
                 .into_any_element(),
         )
@@ -388,7 +390,7 @@ impl NativeChatView {
         let id = text(group, "id");
         let (icon, color) = group_look(&id);
         let icon_color: gpui::Hsla = color.map_or(p.muted, |color| rgb(color).into());
-        let rows = group["columnRows"].as_array().cloned().unwrap_or_default();
+        let rows = board_rows(group, "columnRows");
         let not_shown = group["count"]
             .as_u64()
             .unwrap_or(0)
@@ -417,14 +419,15 @@ impl NativeChatView {
             .pr(px(BADGE_ROOM * s))
             .pb(px(8.0 * s));
         let inner = width - BADGE_ROOM - 2.0 * CARD_PAD - 2.0;
-        for row in &rows {
+        for at in 0..rows.len() {
+            let row = BoardRow::new(&self.snapshot, &id, "columnRows", at);
             cards = cards.child(
                 div()
                     .on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener(|this, _, _, _| this.board.card_pressed = true),
                     )
-                    .child(self.board_card(row, inner, &scroll, &id, p, cx)),
+                    .child(self.board_card_in_view(row, inner, &scroll, p, cx)),
             );
         }
         if rows.is_empty() {
