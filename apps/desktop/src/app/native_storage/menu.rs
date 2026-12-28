@@ -131,7 +131,9 @@ impl StoragePage {
             }
             rows.push(row(
                 match folders {
-                    1 => "Copy path".to_string(),
+                    1 => ghostex_gx_core::copy_path::copy_path_button(
+                        self.other_computer_name().as_deref(),
+                    ),
                     count => format!("Copy {count} paths"),
                 },
                 "copy",
@@ -232,8 +234,11 @@ impl StoragePage {
                     .filter(|(_, pick)| !pick.live_pages)
                     .map(|(path, _)| path)
                     .collect();
-                crate::app::helpers::gpui_copy_to_clipboard(
-                    gpui::ClipboardItem::new_string(paths.join("\n")),
+                crate::app::helpers::gpui_copy_path_to_clipboard(
+                    paths.join("\n"),
+                    self.other_computer_name()
+                        .as_deref()
+                        .filter(|_| paths.len() == 1),
                     cx,
                 );
             }

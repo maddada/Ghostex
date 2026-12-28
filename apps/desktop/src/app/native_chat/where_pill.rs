@@ -852,8 +852,14 @@ impl NativeChatView {
                 let id = text(&row, "id");
                 let buttons = row["buttons"].as_array().cloned().unwrap_or_default();
                 let line = row_line(&row, ink, s, copied.as_deref() == Some(id.as_str()));
+                // The folder's path is copied here, not by the core: the notice names the computer
+                // it is on (file_actions.rs `copy_file_path`).
+                let folder = (id == "folder")
+                    .then(|| row["copy"].as_str().map(str::to_owned))
+                    .flatten();
                 let line = if row["copy"].as_str().is_some() {
                     let row_id = id.clone();
+                    let folder = folder.clone();
                     line.id(gpui::ElementId::Name(format!("where-pill-row-{id}").into()))
                         .flex_1()
                         .min_w_0()
@@ -864,10 +870,14 @@ impl NativeChatView {
                         .hover(|style| style.bg(p.foreground.opacity(0.06)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.invoke(
-                                json!({"type": "wherePill", "do": "copy", "row": row_id}),
-                                cx,
-                            );
+                            if let Some(folder) = &folder {
+                                this.copy_file_path(folder, cx);
+                            } else {
+                                this.invoke(
+                                    json!({"type": "wherePill", "do": "copy", "row": row_id}),
+                                    cx,
+                                );
+                            }
                             this.note_where_copied(row_id.clone(), cx);
                         }))
                         .into_any_element()
@@ -880,6 +890,7 @@ impl NativeChatView {
                     .gap(px(2.0 * s))
                     .child(line)
                     .children(buttons.into_iter().map(|button| {
+                        let folder = folder.clone();
                         let mut command = button["action"].clone();
                         let button_id = text(&button, "id");
                         let opens = command["do"] == "openFolder";
@@ -887,7 +898,14 @@ impl NativeChatView {
                             command["groupId"] = json!(group_id);
                         }
                         let done = !opens && copied.as_deref() == Some(button_id.as_str());
-                        let label = text(&button, "label");
+                        // The core names no computer: it has no translations.
+                        let label = if button_id == "copyPath" {
+                            ghostex_gx_core::copy_path::copy_path_button(
+                                self.file_computer().as_deref(),
+                            )
+                        } else {
+                            text(&button, "label")
+                        };
                         let icon = if done {
                             icon_path("check")
                         } else {
@@ -922,7 +940,11 @@ impl NativeChatView {
                                     this.close_pill_menu(cx);
                                     this.invoke(command.clone(), cx);
                                 } else {
-                                    this.invoke(command.clone(), cx);
+                                    if let Some(folder) = &folder {
+                                        this.copy_file_path(folder, cx);
+                                    } else {
+                                        this.invoke(command.clone(), cx);
+                                    }
                                     this.note_where_copied(button_id.clone(), cx);
                                 }
                             }))
