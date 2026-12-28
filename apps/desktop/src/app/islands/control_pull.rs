@@ -208,6 +208,7 @@ pub(super) async fn run(
                 "drawn": since(picture.drawn),
                 "handed": since(picture.handed),
                 "shown": picture.shown.map(since),
+                "due": picture.due.map(since),
                 "at": [picture.pointer.0, picture.pointer.1],
             })
         });
