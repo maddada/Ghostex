@@ -699,6 +699,8 @@ pub(crate) fn hydrate_page_resource_entry(root_dir: &Path, entry: &mut ResourceE
         .and_then(Value::as_str)
         .map(str::to_string);
     if entry.status == "waiting" {
+        entry.asks_to_merge =
+            !entry.seen_only() && super::questions::stored_page_asks_to_merge(root_dir, &entry.id);
         entry.updating = parse_change_request(&record);
         if let Some(ref info) = entry.updating {
             note_active_change_request(root_dir, &entry.id, info.requested_at_ms);

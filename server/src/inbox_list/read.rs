@@ -579,7 +579,11 @@ fn grouped(
         }
         pings.sort_by_key(ping_order);
         for rows in [&mut finished, &mut suggestions] {
-            rows.sort_by_key(|item| std::cmp::Reverse(item["at"].as_i64().unwrap_or(0)));
+            // What waits for a yes to merge first (gx-chat-core extras/row_asks.rs).
+            rows.sort_by_key(|item| {
+                let asks = item["asksMerge"] == true;
+                std::cmp::Reverse((asks, item["at"].as_i64().unwrap_or(0)))
+            });
         }
         let unread = pings.iter().filter(|item| item["unread"] == true).count();
         if !known {

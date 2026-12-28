@@ -232,6 +232,9 @@ pub(crate) struct StatusNote {
     pub(crate) review: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) review_why: String,
+    /// It links a pull request that is ready, so approving it merges (review.rs `settle_why`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) awaits_merge: bool,
     /// The user said there is nothing to check, so it stays under Finished.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) review_cleared: bool,
@@ -1127,6 +1130,9 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
                 if !words.is_empty() {
                     value[key] = json!(words);
                 }
+            }
+            if note.awaits_merge {
+                value["awaitsMerge"] = json!(true);
             }
             if let Some(action) = note
                 .action

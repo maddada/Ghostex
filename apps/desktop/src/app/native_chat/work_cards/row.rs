@@ -242,7 +242,7 @@ impl NativeChatView {
             && buttons_width(&widths) > choose_width
             && all_width > beside_room;
         // Its buttons show while the pointer or the keyboard is on it, or its menu is open; at rest
-        // one word stands in their place (CDXC:Inbox 2026-12-27 in gx-chat-core extras/row_asks.rs).
+        // its time stands in their place (CDXC:Inbox 2026-12-27 in gx-chat-core extras/row_asks.rs).
         let in_dock = look.age.is_none();
         let rest_name = format!("dock:{}{key}", look.scope);
         let at_rest = in_dock
@@ -524,19 +524,20 @@ impl NativeChatView {
         let age_menu = match look.age {
             Some(age) => age,
             None if at_rest => {
-                let word = if look.quiet {
-                    age.clone()
-                } else {
-                    crate::app::native_chat::rest_word(row, age.clone())
-                };
+                let mark = crate::app::native_chat::rest_mark(row).filter(|_| !look.quiet);
                 div()
                     .flex_shrink_0()
                     .h(px(PROSE_LINE_HEIGHT * s))
                     .flex()
                     .items_center()
+                    .gap(px(crate::app::native_chat::MARK_GAP * s))
                     .whitespace_nowrap()
                     .text_color(p.muted)
-                    .child(word)
+                    .children(mark.map(|words| {
+                        let fill = p.foreground.opacity(0.1);
+                        crate::app::native_chat::mark_pill(words, s, fill, p.foreground)
+                    }))
+                    .child(age.clone())
                     .into_any_element()
             }
             None => self.row_age_menu(&key, &age, &hover, row, p, cx),

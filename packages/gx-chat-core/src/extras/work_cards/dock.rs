@@ -792,6 +792,12 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     for rows in [&mut rows, &mut statuses, &mut snoozed_rows] {
         crate::extras::inbox_sender::add(state, rows);
     }
+    // An ask with a choice that merges says so to every client (`row_asks`).
+    for row in &mut rows {
+        if crate::extras::row_asks::asks(row) == Some(crate::extras::row_asks::Asks::Merge) {
+            row["asksMerge"] = json!(true);
+        }
+    }
     for rows in [
         &mut rows,
         &mut statuses,

@@ -4,24 +4,43 @@
 use super::appearance::ChatAppearance;
 use super::state::NativeChatView;
 use ghostex_gx_chat_core::extras::row_asks::{Asks, asks};
-use ghostex_i18n::{tr, tr_args};
+use ghostex_i18n::tr;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
     SharedString, Styled as _, div, px,
 };
 use serde_json::Value;
 
-/// The word a row at rest shows at its right: what it asks, else its time (`age`).
-pub(crate) fn rest_word(row: &Value, age: String) -> String {
-    match asks(row) {
-        Some(Asks::Allow) => tr("Allow?").to_string(),
-        Some(Asks::Secret) => tr("Secret").to_string(),
-        Some(Asks::Choices(count)) => tr_args("{count} choices", &[("count", &count.to_string())]),
-        Some(Asks::ToDo) => tr("To do").to_string(),
-        Some(Asks::Answer) => tr("To answer").to_string(),
-        Some(Asks::Check) => tr("To check").to_string(),
-        None => age,
-    }
+/// The mark of a row that waits for a yes, which stands before its time; `None` for every other row.
+pub(crate) fn rest_mark(row: &Value) -> Option<String> {
+    Some(match asks(row)? {
+        Asks::Allow => tr("Allow?").to_string(),
+        Asks::Secret => tr("Secret").to_string(),
+        Asks::Merge => tr("Merge?").to_string(),
+    })
+}
+
+/// The space between a row's mark and its time, and at each side of the mark's words.
+pub(crate) const MARK_GAP: f32 = 8.0;
+
+/// [`rest_mark`]'s words as a small pill, no taller than the row's own line.
+pub(crate) fn mark_pill(
+    words: String,
+    scale: f32,
+    fill: gpui::Hsla,
+    ink: gpui::Hsla,
+) -> AnyElement {
+    div()
+        .flex_shrink_0()
+        .whitespace_nowrap()
+        .px(px(MARK_GAP * scale))
+        .rounded_full()
+        .bg(fill)
+        .text_size(px(12.0 * scale))
+        .line_height(px(19.0 * scale))
+        .text_color(ink)
+        .child(words)
+        .into_any_element()
 }
 
 /// Whether this screen has a pointer that can rest on something. A touch screen's browser has none:

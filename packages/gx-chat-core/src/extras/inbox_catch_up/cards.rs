@@ -122,7 +122,7 @@ pub(super) fn status(
         "review": review,
         // Numbered above the bar, as an ask's.
         "answers": if for_review && matches!(stand, Stand::Open) {
-            answers::numbered([json!({ "label": "Approve", "command": own("read") })].into_iter())
+            answers::numbered([json!({ "label": review["approve"]["label"], "command": own("read") })].into_iter())
         } else {
             Value::Null
         },
