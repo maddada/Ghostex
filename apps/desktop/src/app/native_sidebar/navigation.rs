@@ -432,6 +432,14 @@ impl GhostexGpuiApp {
             } else {
                 (35.0 * scale, 5.0 * scale, 3.0 * scale)
             };
+        let rows_drop = match owns_window_corner {
+            true => self.native_sidebar_rows_drop(row_height),
+            false => {
+                #[cfg(not(ghostex_web))]
+                self.floating_reveal.top_row.set(row_height);
+                0.0
+            }
+        };
         // Flow's Back and Forward start the docked row (app/islands/back_forward.rs).
         #[cfg(not(ghostex_web))]
         let back_forward = (owns_window_corner
@@ -480,6 +488,7 @@ impl GhostexGpuiApp {
         h_flex()
             .w_full()
             .h(px(row_height))
+            .mt(px(rows_drop))
             .pt(px(top_padding))
             .pb(px(bottom_padding))
             .px(px(5.0 * scale))

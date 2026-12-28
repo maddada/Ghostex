@@ -41,6 +41,8 @@ unsafe extern "C" {
         lights_tab: *const f64,
         closed_width: f64,
     ) -> bool;
+    fn GhostexGpuiNativeSidebarRevealSetDismissed(popup: *mut c_void, dismissed: bool);
+    fn GhostexGpuiRevealPointerX(root: *mut c_void, x: *mut f64) -> bool;
     fn GhostexGpuiNativeSidebarRevealLeaving(popup: *mut c_void) -> bool;
     fn GhostexGpuiRevealEdgeSync(root: *mut c_void, visible: bool, x: f64, width: f64);
     fn GhostexGpuiRevealEdgeTake(root: *mut c_void, y_fraction: *mut f64) -> i32;
@@ -185,6 +187,12 @@ impl GhostexGpuiApp {
         if let Some(panel) = self.floating_reveal.panel.as_ref() {
             let controls = self.native_window_controls(panel.content);
             let closed_width = self.floating_reveal_closed_width();
+            unsafe {
+                GhostexGpuiNativeSidebarRevealSetDismissed(
+                    panel.native_view,
+                    self.floating_reveal.leaving,
+                )
+            };
             let visible = unsafe {
                 GhostexGpuiNativeSidebarRevealUpdate(
                     self.parent_ns_view,
@@ -194,7 +202,7 @@ impl GhostexGpuiApp {
                     self.floating_reveal_top(panel.content) as f64,
                     self.floating_reveal_left_inset() as f64,
                     self.floating_reveal_card_inset(panel.content) as f64,
-                    requested,
+                    requested || self.floating_reveal.pinning,
                     false,
                     floating_reveal_slide_duration(cx.reduce_motion()).as_secs_f64(),
                     controls.shown,
@@ -281,6 +289,13 @@ impl GhostexGpuiApp {
         // GPUI has to be told about that size the same way it is told about every other one.
         self.schedule_floating_reveal_bounds_refresh(cx);
         true
+    }
+
+    /// The pointer over this window, or `None` off it. Read from AppKit: GPUI hears nothing of a
+    /// pointer over a web page.
+    pub(super) fn pointer_x_in_window(&self, _window: &gpui::Window) -> Option<f32> {
+        let mut x = 0.0;
+        unsafe { GhostexGpuiRevealPointerX(self.parent_ns_view, &mut x) }.then_some(x as f32)
     }
 
     pub(super) fn dispose_floating_reveal_host(&self, panel: &FloatingRevealPanel) {

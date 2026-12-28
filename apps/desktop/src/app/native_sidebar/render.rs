@@ -45,6 +45,19 @@ impl GhostexGpuiApp {
     pub(crate) fn sidebar_laid_out_docked(&self) -> bool {
         !self.sidebar_layout_collapsed()
             || (self.docked_sidebar_sliding() && !IN_FLOATING_REVEAL.with(std::cell::Cell::get))
+            || self.floating_sidebar_drawn_docked()
+    }
+
+    /// How much lower than at rest the docked sidebar's rows start in this frame, its top row
+    /// being `top_row` high: while it is pinned they come up from where the floating one had them.
+    pub(super) fn native_sidebar_rows_drop(&self, top_row: f32) -> f32 {
+        #[cfg(not(ghostex_web))]
+        return self.pinned_sidebar_rows_drop(top_row);
+        #[cfg(ghostex_web)]
+        {
+            let _ = top_row;
+            0.0
+        }
     }
 
     pub(crate) fn render_native_sidebar(
