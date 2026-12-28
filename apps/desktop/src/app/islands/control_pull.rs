@@ -135,6 +135,7 @@ pub(super) async fn run(
         window.on_next_frame(move |window, _: &mut App| count(stats, counting, window));
     })?;
 
+    gpui::measure::views();
     gpui::measure::start();
     let start = Instant::now();
     let clock = clock();
@@ -219,6 +220,7 @@ pub(super) async fn run(
         "stats": stats.borrow().clone(),
         "note": gpui::measure::note(),
         "clock": clock,
+        "views": gpui::measure::views(),
     });
     Ok(answer)
 }
