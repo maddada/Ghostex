@@ -3,9 +3,7 @@ use gpui::{Context, Window};
 use serde_json::Value;
 
 use crate::GhostexGpuiApp;
-use crate::app::model::{
-    GpuiSidebarOpenBrowserUrlMessage, GpuiSidebarWorkspaceTerminalFocusMessage,
-};
+use crate::app::model::GpuiSidebarOpenBrowserUrlMessage;
 
 impl GhostexGpuiApp {
     /// New Browser Tab and Quick Browser Tab open a Browser pane on the desktop; the page opens the URL in a new tab of the browser it runs in.
@@ -69,21 +67,11 @@ impl GhostexGpuiApp {
     }
 
     /// The desktop draws a placeholder tab while an agent starts; the page shows the session once it opens.
-    pub(crate) fn adopt_agent_launch_placeholder(
+    pub(crate) fn claim_agent_launch_placeholder(
         &mut self,
-        _message: &GpuiSidebarWorkspaceTerminalFocusMessage,
+        _created: &ghostex_gx_core::SessionKey,
         _cx: &mut Context<Self>,
     ) {
-    }
-
-    pub(crate) fn adopt_remote_agent_launch_placeholder(
-        &mut self,
-        _remote_machine_id: &str,
-        _project_id: &str,
-        _session_id: &str,
-        _cx: &mut Context<Self>,
-    ) -> bool {
-        false
     }
 
     pub(crate) fn cancel_agent_launch_placeholder_for_group(

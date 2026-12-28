@@ -1058,6 +1058,10 @@ wrap_keyboard_handler! {
             let alt = cef::sys::cef_event_flags_t::EVENTFLAG_ALT_DOWN.0 as u32;
             let shift = cef::sys::cef_event_flags_t::EVENTFLAG_SHIFT_DOWN.0 as u32;
             let modifiers = event.modifiers & key_modifiers();
+            crate::app::voice_agent::typing::note_typed_in_page(
+                event.windows_key_code,
+                modifiers & command != 0,
+            );
             let (history_key, history_modifier) = if cfg!(target_os = "macos") {
                 (0x59, command)
             } else {

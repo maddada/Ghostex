@@ -133,6 +133,8 @@ pub(super) struct BoardContext {
     pub(super) session_rows: HashMap<(String, String), Value>,
     pub(super) remote_machine_id: Option<String>,
     pub(super) remote_target: Option<crate::app::model::GpuiRemoteGxserverRequestTarget>,
+    /// Where the user was when they asked.
+    pub(super) asked: super::AskedFrom,
 }
 
 impl BoardContext {
@@ -397,6 +399,7 @@ impl GhostexGpuiApp {
             remote_machine_id: remote_machine_id.map(str::to_string),
             remote_target: remote_machine_id
                 .and_then(|id| self.gpui_remote_gxserver_request_target(id)),
+            asked: self.gx_store_asked_from(),
         }
     }
 
