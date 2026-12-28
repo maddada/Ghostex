@@ -62,7 +62,7 @@ USAGE
   ghostex coordinator withdraw <Q12|Q12-Q19|page-id|url|file.html>... [--coordinator <ref>] [--json]
   ghostex coordinator sleep-inactive-threads [<coordinator-ref>] [--coordinator <ref>] [--json]
   ghostex coordinator acknowledge-threads [<coordinator-ref>] [--coordinator <ref>] [--json]
-  ghostex coordinator item list [<W7>] [--all | --check] [--json] [--coordinator <ref>]
+  ghostex coordinator item list [<W7>] [--all | --check] [--answers] [--json] [--coordinator <ref>]
   ghostex coordinator item ready [--json] [--coordinator <ref>]
   ghostex coordinator item add "<line of work>" [--from <R12|last>]... [--thread <thread-ref>]... [--now "<line>"]
                               [--later next|held|parked|backlog] [--link <url|path>]...
@@ -546,7 +546,9 @@ WORK ITEMS
   item ask prints the open one's tag ("already asks this as Q12") and exits 0,
   so re-running an ask whose output was cut off is safe. The same title with
   other answers is refused: withdraw the open one first (--withdraw Q12).
-  Asking on a finished item moves it back to Needs you. next-tag prints
+  Asking on a finished item moves it back to Needs you. Typed answers on
+  settled asks print as a short placeholder in item show and item list; pass
+  --answers to print them in full. next-tag prints
   the next free tag, one past every tag the chat, an ask, a to-do or an earlier
   next-tag used, and takes it so no one else gets it: take it after a context
   compaction, never reuse a tag. The user reads the row with
