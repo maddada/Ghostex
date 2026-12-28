@@ -808,7 +808,13 @@ impl NativeChatView {
             self.copy_table_picture(source, cx);
         } else if action.command["type"] == "copyText" {
             // Copy Path, Copy URL and the transcript's Copy, with the feedback every other chat copy gives.
-            if let Some(text) = action.command["text"].as_str() {
+            // A Copy Path row names the other computer its file is on (file_actions.rs).
+            if let (Some(path), true) = (
+                action.command["text"].as_str(),
+                action.command["filePath"] == true,
+            ) {
+                self.copy_file_path(path, cx);
+            } else if let Some(text) = action.command["text"].as_str() {
                 crate::app::helpers::gpui_copy_to_clipboard(
                     gpui::ClipboardItem::new_string(text.to_owned()),
                     cx,

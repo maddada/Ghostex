@@ -60,6 +60,37 @@ impl GhostexGpuiApp {
             return false;
         };
         let is_rename = action.open.get("modal") == Some(&Value::from("renameSession"));
+        // Rows that came over a link have no notes (`from_read` in gx-core), so the dialog would
+        // open empty over a note that is there, and saving would replace it.
+        #[cfg(not(ghostex_web))]
+        if !is_rename
+            && let Some(key) = command["sessionId"]
+                .as_str()
+                .and_then(ghostex_gx_core::SessionKey::parse_sidebar_session_id)
+            && let Some(machine) = key.machine.remote_id()
+            && self
+                .gx_store
+                .core
+                .presentation()
+                .loaded(&key.machine)
+                .is_some_and(|loaded| loaded.from_read)
+        {
+            if !self.offer_link_access(machine, cx) {
+                let (title, text) = if self.gpui_remote_gxserver_request_target(machine).is_some() {
+                    (
+                        "The note is still loading",
+                        "Ghostex just connected to that computer again. Open the note in a moment.",
+                    )
+                } else {
+                    (
+                        "Can't open the note",
+                        "Its computer isn't connected. Reconnect it, then try again.",
+                    )
+                };
+                self.dispatch_gpui_app_modal_toast("info", title, text, cx);
+            }
+            return true;
+        }
         match is_rename {
             true => self.gx_store.sidebar_modals.renames += 1,
             false => self.gx_store.sidebar_modals.notes += 1,

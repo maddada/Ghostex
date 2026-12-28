@@ -29,6 +29,7 @@ impl GhostexGpuiApp {
             crate::app::remote_conn::connected_computers::gpui_remote_machine_for_server_id(
                 server_id,
             )
+            .or_else(|| crate::app::gx_store::linked::saved_over_link(server_id))
             .ok_or(RendererCommandError::NoMatchingSession)?;
         let sidebar_session_id =
             SessionKey::remote(machine_id, project_id, session_id).to_sidebar_session_id();

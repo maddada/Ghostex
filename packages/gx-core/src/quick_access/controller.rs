@@ -89,6 +89,11 @@ pub enum QuickAccessEffect {
     OpenModal(Value),
     /// A modal-host `copySessionDetails` with this text.
     CopyText(String),
+    /// The same for a file's path, with the other computer it is on.
+    CopyPath {
+        path: String,
+        computer: Option<String>,
+    },
     /// Call [`QuickAccessController::flush_publish`] on the next frame.
     SchedulePublish,
     /// Call [`QuickAccessController::sessions_timer_fired`] with this token after the delay. A newer

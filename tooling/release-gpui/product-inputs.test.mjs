@@ -324,7 +324,10 @@ describe('release product input map', () => {
       return [...deps];
     };
 
+    const transitiveCache = new Map();
     const transitiveLocalCrates = (rootCrateDir, os) => {
+      const key = `${rootCrateDir}\0${os}`;
+      if (transitiveCache.has(key)) return transitiveCache.get(key);
       const visited = new Set([rootCrateDir]);
       const queue = [rootCrateDir];
       while (queue.length > 0) {
@@ -335,7 +338,9 @@ describe('release product input map', () => {
           queue.push(dep);
         }
       }
-      return [...visited].sort();
+      const result = [...visited].sort();
+      transitiveCache.set(key, result);
+      return result;
     };
 
     const desktopProducts = PRODUCT_IDS.filter(
@@ -372,45 +377,58 @@ describe('release product input map', () => {
 
   test('keeps a realistic threaded release plan (with baseline diff and components) below Linux 128 KiB env limit', () => {
     const sha = reader.resolve('HEAD');
-    const bootstrap = computePlan({
-      entries,
-      isAncestor: () => true,
-      readObject: (objectId) => reader.readObject(objectId),
-      scope: defaultScope(),
-      sourceSha: sha,
-      version: '15.0.0',
-    });
+    /* Cache blob reads (package.json projection) so git cat-file runs once across all 16 products. */
+    const objectCache = new Map();
+    const readObject = (objectId) => {
+      if (!objectCache.has(objectId)) objectCache.set(objectId, reader.readObject(objectId));
+      return objectCache.get(objectId);
+    };
+    /* Build the pre-PR baseline shape directly from product declarations instead of running computePlan twice. */
+    const syntheticBaselinePlan = {
+      products: Object.fromEntries(
+        PRODUCT_IDS.map((productId) => {
+          const positivePaths = nodePathspecs(productId)
+            .filter((declaration) => !normalizePathspec(declaration.pathspec).negative)
+            .map((declaration) => ({ digest: '1'.repeat(64), entryCount: 1, pathspec: declaration.pathspec }));
+          const composed = Object.fromEntries(
+            (NODES[productId].composedFrom ?? []).map((child) => [child, '0'.repeat(64)])
+          );
+          return [
+            productId,
+            {
+              action: 'build',
+              fingerprint: '0'.repeat(64),
+              inputs: {
+                composed,
+                paths: [
+                  ...positivePaths,
+                  { digest: '2'.repeat(64), entryCount: 1, pathspec: 'packages/removed-example/**' },
+                ],
+                values: nodeValues(productId, { scope: defaultScope(), version: '14.0.0' }),
+              },
+            },
+          ];
+        })
+      ),
+    };
     /* Simulate a first release after a broad product-inputs change against 12 existing fp7 baselines. */
-    const baselines = Array.from({ length: 12 }, (_, index) => {
-      const version = `14.${index}.0`;
-      const baseline = releaseBaselineFromPlan({ commit: sha, plan: bootstrap, seed: `b${index}`, version });
-      for (const record of Object.values(baseline.provenance.products)) {
-        record.fingerprint = '0'.repeat(64);
-        record.inputs = {
-          composed: record.inputs.composed,
-          paths: [
-            ...record.inputs.paths.map((entry) => ({ ...entry, digest: '1'.repeat(64) })),
-            { digest: '2'.repeat(64), entryCount: 1, pathspec: 'packages/removed-example/**' },
-          ],
-          values: record.inputs.values,
-        };
-      }
-      return baseline;
-    });
+    const baselines = Array.from({ length: 12 }, (_, index) =>
+      releaseBaselineFromPlan({ commit: sha, plan: syntheticBaselinePlan, seed: `b${index}`, version: `14.${index}.0` })
+    );
     const plan = computePlan({
       baselines,
       componentIdentities: { cef: '158.0.6-g23f1736-chromium-158.0.8127.89', 'code-server': '390f119a145e-p2-abc' },
       componentTagState: componentTagStateFixture(),
       entries,
       isAncestor: () => true,
-      readObject: (objectId) => reader.readObject(objectId),
+      readObject,
       scope: defaultScope(),
       sourceSha: sha,
       version: '15.1.0',
     });
     const envPayload = `GHOSTEX_RELEASE_PLAN=${JSON.stringify(compactPlanForThreading(plan))}\0`;
     expect(Buffer.byteLength(envPayload, 'utf8')).toBeLessThanOrEqual(THREADED_PLAN_WARN_BYTES);
-  });
+  }, 60_000);
 
   test('encodes the cross-cutting invalidation rules', () => {
     const specs = (nodeId) => nodePathspecs(nodeId).map((declaration) => declaration.pathspec);

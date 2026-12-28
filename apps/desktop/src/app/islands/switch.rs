@@ -132,7 +132,10 @@ impl Islands {
     pub(crate) fn restored(saved: Option<&Value>, opens_windows: bool) -> Self {
         let available = islands_available();
         let was_on = available && saved.map_or(opens_windows, saved::was_on);
-        let saved = saved.cloned().unwrap_or_default();
+        #[allow(unused_mut)]
+        let mut saved = saved.cloned().unwrap_or_default();
+        #[cfg(not(ghostex_web))]
+        crate::app::gx_store::linked_drafts::open_chats_on_saved_computers(&mut saved);
         let kept_out = was_on && cef::flow_pages_gave_up();
         Self {
             available,

@@ -4,11 +4,17 @@
 //! links rows also carry the two actions as buttons.
 //!
 //! CDXC:SessionChat 2026-10-17 DECISION:
-//! User: "also we should have "show in folder" and copy path for all files in the chat view yea?". Every file the chat shows offers Copy Path and the folder row next to its other file actions. The folder row keeps the "Open File/Folder Location" wording of CDXC:OsIntegration 2026-09-16. It shows only where this app can reveal the file: a chat on this computer in the desktop app, not a remote session's file (it is on the other computer) and not Ghostex web. The phone gets Copy Path only, in its long-press menus (apps/mobile/app/src/chat/).
+//! User: "also we should have "show in folder" and copy path for all files in the chat view yea?". Every file the chat shows offers Copy Path and the folder row next to its other file actions. The folder row keeps the "Open File/Folder Location" wording of CDXC:OsIntegration 2026-09-16. It shows only where this app can reveal the file: a chat on this computer in the desktop app, not a remote session's file (it is on the other computer, and has Download in its place) and not Ghostex web. The phone gets Copy Path only, in its long-press menus (apps/mobile/app/src/chat/).
+//!
+//! CDXC:SessionChat 2026-12-28 DECISION:
+//! User: "pls allow me to download video from other machine that's posted in the chat". A file of a chat on another computer has Download where a file here has the folder row: in its menu, in Files and links and on file edit cards. It comes through the links Files' Download, the phone and the browser rows already use, with their limits (native_docs/download_transfer.rs), so a kind of file those refuse outside the project has no Download.
 
 use super::state::NativeChatView;
 use gpui::{Context, MouseDownEvent, Window};
 use serde_json::{Value, json};
+
+/// The English label of the core's Copy Path row (`reference_menu.rs`).
+const COPY_PATH_ROW: &str = "Copy Path";
 
 /// The path of a picture's file, when it has one on the session's computer: `copyPath`, or the
 /// path it is read from. A pasted `data:` picture or a web address has none.
@@ -30,14 +36,115 @@ pub(super) fn image_file_path(image: &Value) -> Option<String> {
     .then(|| path.to_string())
 }
 
+/// Whether the links of another computer hand out the file a chat there names `path`. Inside
+/// `folder`, the project's or the session's, that is every file, as Files' Download has it, and a
+/// relative path is taken to be there; outside it only the kinds a link serves
+/// (`ONE_FILE_EXTENSIONS` in server/src/file_links/registry.rs, `BROWSER_EXTENSIONS` in
+/// server/src/project_docs/browser_link.rs).
+pub(crate) fn chat_file_can_download(path: &str, folder: &str) -> bool {
+    use ghostex_gx_chat_core::composer::reference_pills::{
+        ReferenceKind, opens_in_browser, reference_kind,
+    };
+    if path.is_empty() || reference_kind("", path) == ReferenceKind::Folder {
+        return false;
+    }
+    let lowered = path.to_ascii_lowercase();
+    if opens_in_browser(path) || lowered.ends_with(".mov") || lowered.ends_with(".excalidraw") {
+        return true;
+    }
+    let path = path.replace('\\', "/");
+    let path = path.strip_prefix("file://").unwrap_or(&path);
+    let folder = folder.replace('\\', "/");
+    let folder = folder.trim_end_matches('/');
+    let absolute = path.starts_with(['/', '~']) || path.get(1..2) == Some(":");
+    !absolute
+        || (!folder.is_empty()
+            && path
+                .strip_prefix(folder)
+                .is_some_and(|rest| rest.starts_with('/')))
+}
+
 impl NativeChatView {
     /// Whether this app can show a file of this chat in the system file manager.
     pub(super) fn file_locate_available(&self) -> bool {
         self.config.machine_id == "local" && !cfg!(ghostex_web)
     }
 
-    /// Drops the folder row from a menu when [`Self::file_locate_available`] says it cannot work.
+    /// The other computer this chat's files are on, as its sidebar tab names it; `None` for a
+    /// chat on this computer.
+    pub(super) fn file_computer(&self) -> Option<String> {
+        if self.config.machine_id == "local" {
+            return None;
+        }
+        let (_, computers) = crate::app::gx_chat::computers::current();
+        computers
+            .get(&self.config.machine_id)
+            .map(|computer| computer.name.trim().to_string())
+            .filter(|name| !name.is_empty())
+            // A Cloud Box is not among them; the where pill names it.
+            .or_else(|| {
+                let name = self.where_pill()?["machine"]["name"].as_str()?.trim();
+                (!name.is_empty()).then(|| name.to_string())
+            })
+    }
+
+    /// Whether Download is offered for a file of this chat: one on another computer, which
+    /// gxserver there hands out.
+    pub(super) fn file_downloadable(&self, path: &str) -> bool {
+        if cfg!(ghostex_web) || self.config.machine_id == "local" {
+            return false;
+        }
+        let folder = self
+            .where_pill()
+            .and_then(|pill| pill["card"]["rows"].as_array())
+            .and_then(|rows| rows.iter().find(|row| row["id"] == "folder"))
+            .and_then(|row| row["copy"].as_str())
+            .unwrap_or_default();
+        chat_file_can_download(path, folder)
+    }
+
+    /// The Download row's words: it cancels while the file is on its way.
+    pub(super) fn file_download_label(&self, path: &str) -> &'static str {
+        #[cfg(not(ghostex_web))]
+        if crate::app::native_docs::download::is_downloading_chat_file(
+            &self.config.machine_id,
+            &self.config.project_id,
+            path,
+        ) {
+            return ghostex_i18n::tr("Cancel Download");
+        }
+        #[cfg(ghostex_web)]
+        let _ = path;
+        ghostex_i18n::tr("Download")
+    }
+
+    /// Makes a menu's file rows fit where the file is: Copy Path names another computer, Download
+    /// stands where this computer's folder row would, and that row goes when
+    /// [`Self::file_locate_available`] says it cannot work.
     pub(super) fn keep_available_file_rows(&self, rows: &mut Vec<Value>) {
+        if let Some(at) = rows
+            .iter()
+            .position(|row| row["label"] == COPY_PATH_ROW && row["command"]["type"] == "copyText")
+        {
+            let path = rows[at]["command"]["text"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            rows[at]["command"]["filePath"] = json!(true);
+            rows[at]["label"] = json!(ghostex_gx_core::copy_path::copy_path_row(
+                self.file_computer().as_deref()
+            ));
+            if self.file_downloadable(&path) {
+                rows.insert(
+                    at + 1,
+                    json!({
+                        "label": self.file_download_label(&path),
+                        "iconPath": "titlebar/download.svg",
+                        "command": { "type": "host", "action": "downloadFile", "path": path },
+                    }),
+                );
+            }
+        }
         if !self.file_locate_available() {
             rows.retain(|row| row["command"]["action"] != "locateFile");
         }
@@ -74,10 +181,18 @@ impl NativeChatView {
 
     /// Copy Path's button: the same copy the menu row makes.
     pub(super) fn copy_file_path(&mut self, path: &str, cx: &mut Context<Self>) {
-        crate::app::helpers::gpui_copy_to_clipboard(
-            gpui::ClipboardItem::new_string(path.to_owned()),
+        crate::app::helpers::gpui_copy_path_to_clipboard(
+            path.to_owned(),
+            self.file_computer().as_deref(),
             cx,
         );
+    }
+
+    /// Download's button: the host brings the file into this computer's Downloads folder, or
+    /// cancels that while it runs.
+    pub(super) fn download_file(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.host("downloadFile", json!({ "path": path }), cx);
+        cx.notify();
     }
 
     /// The folder row's button: the host shows the file selected in the system file manager.

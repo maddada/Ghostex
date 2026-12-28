@@ -386,7 +386,12 @@ impl QuickAccessController {
                 }
             }
             QuickAccessTab::RecentProjects => match find_project(self.projects.as_ref(), key) {
-                Some(project) => project_menu_items(project, self.machine_id.as_deref(), platform),
+                Some(project) => project_menu_items(
+                    project,
+                    self.machine_id.as_deref(),
+                    self.other_computer(context.data),
+                    platform,
+                ),
                 None if key.starts_with("project:") => {
                     vec![item(ACTIVATE_ACTION_ID, "Open", "folder-open", platform)]
                 }
@@ -472,10 +477,21 @@ impl QuickAccessController {
                 }
                 vec![
                     item(ACTIVATE_ACTION_ID, "Open File", "file", platform),
-                    item("file:copyPath", "Copy Path", "copy", platform),
+                    item(
+                        "file:copyPath",
+                        &crate::copy_path::copy_path_row(self.other_computer(context.data)),
+                        "copy",
+                        platform,
+                    ),
                 ]
             }
         }
+    }
+
+    /// The name of the other computer Quick Access is showing; `None` for this one.
+    fn other_computer<'d>(&self, data: &'d super::data::QuickAccessData) -> Option<&'d str> {
+        let name = data.machine_name(self.machine_id.as_deref()?);
+        (!name.is_empty()).then_some(name)
     }
 
     /// The footer's name for Return, short because the footer also carries the kinds.
@@ -534,7 +550,10 @@ impl QuickAccessController {
         }
         if id == "file:copyPath" {
             if let Some(path) = self.file_absolute_path(key, context.data) {
-                effects.push(QuickAccessEffect::CopyText(path));
+                effects.push(QuickAccessEffect::CopyPath {
+                    path,
+                    computer: self.other_computer(context.data).map(str::to_string),
+                });
             }
             return false;
         }

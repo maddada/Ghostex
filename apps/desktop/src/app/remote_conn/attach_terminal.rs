@@ -12,7 +12,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let key = GpuiRemoteAttachSessionKey::from(reference);
-        let Some(target) = self.gpui_remote_gxserver_request_target(&key.remote_machine_id) else {
+        let Some(target) = self.gpui_remote_gxserver_chat_target(&key.remote_machine_id) else {
             return;
         };
         let generation = self.gx_store.remote.linked_open_generation.wrapping_add(1);

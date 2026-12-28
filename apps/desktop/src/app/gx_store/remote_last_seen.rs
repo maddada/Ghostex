@@ -185,13 +185,14 @@ impl GhostexGpuiApp {
     ) {
         let machine = MachineId::Remote(machine_id.to_string());
         // A machine whose rows ARE the stored copy has nothing to write back, and writing it would
-        // restamp `updatedAt` on a cache row that has not changed since the previous run.
+        // restamp `updatedAt` on a cache row that has not changed since the previous run. A link's
+        // rows have no notes (`from_read`), so they never replace a stored copy that has them.
         let Some(revision) = self
             .gx_store
             .core
             .presentation()
             .loaded(&machine)
-            .filter(|loaded| !loaded.last_seen)
+            .filter(|loaded| !loaded.last_seen && !loaded.from_read)
             .map(|loaded| loaded.revision)
         else {
             return;
@@ -240,7 +241,11 @@ impl GhostexGpuiApp {
                 .core
                 .presentation()
                 .machine(&machine)
-                .filter(|entry| entry.loaded().is_some_and(|loaded| !loaded.last_seen))
+                .filter(|entry| {
+                    entry
+                        .loaded()
+                        .is_some_and(|loaded| !loaded.last_seen && !loaded.from_read)
+                })
                 .and_then(|entry| entry.to_storage_snapshot())
                 .map(|snapshot| (snapshot.revision, Arc::new(snapshot)));
             let writer = &mut self.gx_store.last_seen;

@@ -1,7 +1,5 @@
 use std::time::Duration;
 
-use gpui::ClipboardItem;
-
 use crate::app::core::*;
 use crate::app::helpers::agents_hub::open_targets::*;
 use crate::app::helpers::agents_hub::workspace_agent_actions::*;
@@ -68,7 +66,7 @@ impl GhostexGpuiApp {
         {
             return;
         }
-        let Some(target) = self.gpui_remote_gxserver_request_target(&reference.remote_machine_id)
+        let Some(target) = self.gpui_remote_gxserver_chat_target(&reference.remote_machine_id)
         else {
             if message.action == GpuiSidebarNativeProjectPathAction::OpenRemoteSessionTerminal
                 && self.open_remote_chat_while_away(&reference, &message, cx)
@@ -228,6 +226,7 @@ impl GhostexGpuiApp {
         match message.action {
             GpuiSidebarNativeProjectPathAction::CopyRemoteProjectPath => {
                 let background = cx.background_executor().clone();
+                let reference_machine_id = reference.remote_machine_id.clone();
                 cx.spawn(async move |this, cx| {
                     let result = background
                         .spawn(async move {
@@ -239,13 +238,10 @@ impl GhostexGpuiApp {
                         .await;
                     let _ = this.update(cx, |this, cx| match result {
                         Ok(path) => {
-                            gpui_copy_to_clipboard(ClipboardItem::new_string(path), cx);
-                            this.dispatch_gpui_workspace_action_toast(
-                                "info",
-                                "Remote project path copied",
-                                "Remote path copied to the clipboard.",
-                                cx,
+                            let computer = this.coordinator_remote_computer_name(
+                                &ghostex_gx_core::MachineId::Remote(reference_machine_id.clone()),
                             );
+                            gpui_copy_path_to_clipboard(path, computer.as_deref(), cx);
                         }
                         Err(message) => this.dispatch_gpui_workspace_action_toast(
                             "warning",
