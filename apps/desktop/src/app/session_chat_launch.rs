@@ -18,6 +18,7 @@ impl GhostexGpuiApp {
     pub(crate) fn request_windows_agent_chat_launch(
         &mut self,
         message: GpuiSidebarCreateProjectAgentMessage,
+        mut draft_move: Option<crate::app::gx_store::unified_new_session::PendingDraftMove>,
         cx: &mut gpui::Context<Self>,
     ) {
         let background = cx.background_executor().clone();
@@ -29,6 +30,9 @@ impl GhostexGpuiApp {
                     &message.project_id,
                     &message.agent_id,
                     message.account_id.as_deref(),
+                    message.first_input_draft.as_deref(),
+                    message.agent_model.as_deref(),
+                    message.agent_effort.as_deref(),
                 )
             }).await;
             let mut attach_key = None;
@@ -55,6 +59,7 @@ impl GhostexGpuiApp {
                             return;
                         }
                         this.gx_store_take_created_session(&key, cx);
+                        this.gx_store_finish_draft_move(draft_move.take(), cx);
                         this.local_workspace_latest_focus_key = Some(key.clone());
                         this.local_workspace_attach_pending.insert(key.clone());
                         let workspace_key = GpuiWorkspaceTerminalSessionKey::Local(key.clone());

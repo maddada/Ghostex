@@ -289,6 +289,25 @@ pub(super) fn rpc(state: &str, path: &str, params: &Value) -> Answer {
     }
 }
 
+/// The other computer's accounts in the `machines-which-*` previews.
+pub(super) fn studio_accounts() -> Value {
+    let mut data = accounts();
+    let names = [
+        ("Studio", "sam.studio@example.com"),
+        ("Render farm", "render@example.com"),
+        ("Client A", "client.a@example.com"),
+        ("Client B", "client.b@example.com"),
+        ("Night shift", "night@example.com"),
+    ];
+    if let Some(accounts) = data["accounts"].as_array_mut() {
+        for (account, (name, email)) in accounts.iter_mut().zip(names) {
+            account["name"] = json!(name);
+            account["email"] = json!(email);
+        }
+    }
+    data
+}
+
 /// Kubuntu VM's accounts in the `machines-computers` preview: Work (`claude-1`) signed out there and
 /// marked Not used until Use here again clears it.
 pub(super) fn computers_remote_accounts(params: &Value) -> Value {

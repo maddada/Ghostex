@@ -109,6 +109,9 @@ fn state_in(temp: &tempfile::TempDir, live: bool) -> Arc<AppState> {
         repository_clone_jobs: crate::repository_clone::RepositoryCloneJobManager::default(),
         session_chat_followers: Arc::new(Mutex::new(HashMap::new())),
         session_chat_option_cache: Arc::new(Mutex::new(HashMap::new())),
+        sessions_list_cache: Arc::new(
+            crate::server::sessions_list_stream::SessionsListCache::default(),
+        ),
         settings_patch_queue: Default::default(),
         share_manager: Arc::new(crate::sharing::ShareManager::new(
             std::env::temp_dir(),
