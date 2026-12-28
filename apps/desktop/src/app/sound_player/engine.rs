@@ -164,7 +164,9 @@ fn open(data: &SoundData) -> Result<Box<dyn Source + Send>, SoundFailure> {
     let bytes: Arc<[u8]> = match data {
         SoundData::File(path) => {
             let size = std::fs::metadata(path)
-                .map_err(|_| SoundFailure::Gone)?
+                .ok()
+                .filter(|it| it.is_file())
+                .ok_or(SoundFailure::Gone)?
                 .len();
             if size > sound_file::MAX_SOUND_BYTES {
                 return Err(SoundFailure::TooLarge);

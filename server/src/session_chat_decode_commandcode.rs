@@ -23,7 +23,10 @@ fn is_compaction_summary(message: &Map<String, Value>) -> bool {
 }
 
 /// The visible blocks and the thinking of one message's content, in order.
-fn commandcode_content(content: Option<&Value>) -> (Vec<SessionChatBlock>, Vec<SessionChatBlock>) {
+fn commandcode_content(
+    content: Option<&Value>,
+    written_at: Option<i64>,
+) -> (Vec<SessionChatBlock>, Vec<SessionChatBlock>) {
     let mut visible = Vec::new();
     let mut reasoning = Vec::new();
     let Some(Value::Array(items)) = content else {
@@ -49,7 +52,7 @@ fn commandcode_content(content: Option<&Value>) -> (Vec<SessionChatBlock>, Vec<S
             visible.extend(crate::session_chat_sounds::tool_result_sounds(
                 record.get("content"),
                 crate::session_chat_sounds::SoundsOf::AnyTool,
-                None,
+                written_at,
             ));
         }
     }
@@ -120,7 +123,7 @@ pub(crate) fn decode_commandcode_transcript_entry_record(
             let Some(message) = as_record(record.get("message")) else {
                 return Vec::new();
             };
-            let (blocks, reasoning) = commandcode_content(message.get("content"));
+            let (blocks, reasoning) = commandcode_content(message.get("content"), timestamp);
             match message.get("role").and_then(Value::as_str) {
                 Some("user") => {
                     if blocks.is_empty() || is_compaction_summary(message) {

@@ -10340,5 +10340,14 @@
  "Ask the agent for the file's full path, then download that.": "Bitte den Agenten um den vollständigen Pfad der Datei und lade sie darüber herunter.",
  "Ghostex can't play this kind of file": "Ghostex kann diese Art Datei nicht abspielen",
  "Download it to play it on this computer.": "Lade sie herunter, um sie auf diesem Computer abzuspielen.",
- "Open it on {computer}.": "Öffne sie auf {computer}."
+ "Open it on {computer}.": "Öffne sie auf {computer}.",
+ "Ghostex couldn't reach the computer it's on.": "Ghostex konnte den Computer, auf dem die Datei liegt, nicht erreichen.",
+ "No speakers or headphones were found.": "Es wurden keine Lautsprecher oder Kopfhörer gefunden.",
+ "Pause sound": "Ton anhalten",
+ "Position": "Position",
+ "The link to this sound ended before Ghostex could save it.": "Der Link zu diesem Ton ist abgelaufen, bevor Ghostex ihn speichern konnte.",
+ "The sound couldn't be made.": "Der Ton konnte nicht erstellt werden.",
+ "This file couldn't be played.": "Diese Datei konnte nicht abgespielt werden.",
+ "This sound is too large to play here.": "Dieser Ton ist zu groß, um hier abgespielt zu werden.",
+ "This sound was moved or deleted.": "Dieser Ton wurde verschoben oder gelöscht."
 }

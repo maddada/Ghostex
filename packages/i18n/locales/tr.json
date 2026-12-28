@@ -10343,5 +10343,14 @@
  "Ask the agent for the file's full path, then download that.": "Ajandan dosyanın tam yolunu isteyin, sonra onu indirin.",
  "Ghostex can't play this kind of file": "Ghostex bu tür dosyayı oynatamıyor",
  "Download it to play it on this computer.": "Bu bilgisayarda oynatmak için indirin.",
- "Open it on {computer}.": "{computer} üzerinde açın."
+ "Open it on {computer}.": "{computer} üzerinde açın.",
+ "Ghostex couldn't reach the computer it's on.": "Ghostex, dosyanın bulunduğu bilgisayara ulaşamadı.",
+ "No speakers or headphones were found.": "Hoparlör veya kulaklık bulunamadı.",
+ "Pause sound": "Sesi duraklat",
+ "Position": "Konum",
+ "The link to this sound ended before Ghostex could save it.": "Bu sesin bağlantısı, Ghostex kaydedemeden sona erdi.",
+ "The sound couldn't be made.": "Ses oluşturulamadı.",
+ "This file couldn't be played.": "Bu dosya oynatılamadı.",
+ "This sound is too large to play here.": "Bu ses burada oynatılamayacak kadar büyük.",
+ "This sound was moved or deleted.": "Bu ses taşınmış veya silinmiş."
 }

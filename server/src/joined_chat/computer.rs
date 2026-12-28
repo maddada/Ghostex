@@ -101,6 +101,8 @@ struct Pack {
     queue: Vec<QueuedMessage>,
     /// The saved rows, line included: gzip, then base64.
     history: String,
+    /// The sounds of those rows, which are not in `history`.
+    sounds: Vec<PackedSounds>,
     since: i64,
     divider: String,
     files: Vec<PackedFile>,
@@ -123,6 +125,55 @@ struct PackedFile {
     /// Where the rows say it is.
     path: String,
     base64_data: String,
+}
+
+/// The sounds of one row, or a row that holds nothing else.
+///
+/// CDXC:SessionChat 2026-12-29 WHY: a gxserver from before 15.0.0 has no sound block and refuses a
+/// whole pack for one row it can't read. It ignores this field, so there the chat arrives without
+/// its sounds instead of not at all.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PackedSounds {
+    /// The row's place among all rows.
+    at: usize,
+    blocks: Vec<SessionChatBlock>,
+    /// The row itself, without its blocks, when `history` leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    row: Option<SessionChatMessage>,
+}
+
+fn take_sounds(rows: &mut Vec<SessionChatMessage>) -> Vec<PackedSounds> {
+    let mut taken = Vec::new();
+    let mut at = 0;
+    rows.retain_mut(|row| {
+        let (blocks, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut row.blocks)
+            .into_iter()
+            .partition(|block| matches!(block, SessionChatBlock::SoundRef { .. }));
+        row.blocks = rest;
+        let only_sounds = !blocks.is_empty() && row.blocks.is_empty();
+        if !blocks.is_empty() {
+            taken.push(PackedSounds {
+                at,
+                blocks,
+                row: only_sounds.then(|| row.clone()),
+            });
+        }
+        at += 1;
+        !only_sounds
+    });
+    taken
+}
+
+fn put_sounds_back(rows: &mut Vec<SessionChatMessage>, sounds: Vec<PackedSounds>) {
+    for PackedSounds { at, blocks, row } in sounds {
+        if let Some(row) = row {
+            rows.insert(at.min(rows.len()), row);
+        }
+        if let Some(row) = rows.get_mut(at) {
+            row.blocks.extend(blocks);
+        }
+    }
 }
 
 fn internal(error: impl std::fmt::Display) -> DomainStateError {
@@ -375,6 +426,7 @@ fn make_pack(
             &folder,
         )
     };
+    let sounds = take_sounds(&mut rows);
     let mut lines = Vec::new();
     for row in &rows {
         serde_json::to_writer(&mut lines, row).map_err(internal)?;
@@ -433,6 +485,7 @@ fn make_pack(
         draft,
         queue: queued,
         history: BASE64.encode(zip.finish().map_err(internal)?),
+        sounds,
         since: joined.since,
         divider: joined.divider,
         files: files
@@ -676,7 +729,7 @@ fn fill(
     state: &AppState,
     project_id: &str,
     session_id: &str,
-    pack: Pack,
+    mut pack: Pack,
 ) -> Result<(Option<String>, Vec<QueuedMessage>, OpenAsks), DomainStateError> {
     let db = open(state)?;
     let repository = DomainRepository::new(&db, &state.metadata.server_id);
@@ -733,6 +786,7 @@ fn fill(
         .map(serde_json::from_str::<SessionChatMessage>)
         .collect::<Result<Vec<_>, _>>()
         .map_err(internal)?;
+    put_sounds_back(&mut rows, std::mem::take(&mut pack.sounds));
     for row in &mut rows {
         let mut texts = Vec::new();
         collect_texts(row, &mut texts);
@@ -889,4 +943,38 @@ async fn cancel(
 /// Where a chat of this computer went, when it left for another one.
 pub(crate) fn moved_away(session: &Value) -> bool {
     moved_away::elsewhere(session).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A computer from before sounds reads the history without them, and a newer one gets every
+    /// row back in its place.
+    #[test]
+    fn sounds_leave_a_packed_history_and_come_back() {
+        let sound = json!({ "type": "sound-ref", "path": "/s/rain.wav" });
+        let text = |words: &str| json!({ "type": "text", "text": words });
+        let whole: Vec<SessionChatMessage> = [
+            ("u", "user", json!([text("Rain, please.")])),
+            ("c", "assistant", json!([sound])),
+            ("t", "tool", json!([text("ok"), sound])),
+            ("c2", "assistant", json!([sound])),
+            ("a", "assistant", json!([text("Here.")])),
+        ]
+        .into_iter()
+        .map(|(id, role, blocks)| {
+            serde_json::from_value(json!({
+                "id": id, "role": role, "blocks": blocks, "timestamp": 1, "source": "transcript",
+            }))
+            .expect("a row")
+        })
+        .collect();
+        let mut rows = whole.clone();
+        let sounds = take_sounds(&mut rows);
+        assert_eq!(rows.len(), 3);
+        assert!(!json!(rows).to_string().contains("sound-ref"));
+        put_sounds_back(&mut rows, sounds);
+        assert_eq!(rows, whole);
+    }
 }

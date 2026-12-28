@@ -21,7 +21,8 @@ use crate::{GhostexGpuiApp, TerminalSessionId};
 const WAIT_FOR_FILE: Duration = Duration::from_secs(90);
 const LOOK_EVERY: Duration = Duration::from_millis(500);
 const COPIES_FOLDER: &str = "played-sounds";
-/// Copies of another computer's sounds that nobody played for this long are removed.
+/// Copies of another computer's sounds that nobody played for this long are removed, by the next
+/// such Play or the app's daily cleanup (`start_gpui_support_log_maintenance`).
 const COPY_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Cancels the copy when the player no longer waits for it.
@@ -63,6 +64,9 @@ impl GhostexGpuiApp {
         let Ok(path) = gpui_chat_file_url_path(path.trim()) else {
             return Task::ready(Err(SoundFailure::Gone));
         };
+        if ghostex_gx_protocol::sound_file::is_on_share(&path) {
+            return Task::ready(Err(SoundFailure::Gone));
+        }
         let executor = cx.background_executor().clone();
         let Some(key) = self.remote_chat_file_key(session_id) else {
             let context = self.session_chat_file_resolution_context(session_id).ok();
@@ -123,24 +127,35 @@ impl GhostexGpuiApp {
     }
 }
 
-/// This sound's own folder among the copies, so it keeps its name there. Removes old ones.
-fn copy_folder(names: &[&str]) -> PathBuf {
-    let copies = ghostex_paths::GhostexPaths::resolve()
+fn copies_folder() -> PathBuf {
+    ghostex_paths::GhostexPaths::resolve()
         .cache_dir
-        .join(COPIES_FOLDER);
+        .join(COPIES_FOLDER)
+}
+
+pub(crate) fn remove_old_sound_copies() {
     let old = |path: &Path| {
         let used = std::fs::metadata(path).and_then(|data| data.modified());
         used.ok()
             .and_then(|used| SystemTime::now().duration_since(used).ok())
             .is_some_and(|age| age > COPY_AGE)
     };
-    for entry in std::fs::read_dir(&copies).into_iter().flatten().flatten() {
+    for entry in std::fs::read_dir(copies_folder())
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
         if old(&entry.path()) {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
+}
+
+/// This sound's own folder among the copies, so it keeps its name there.
+fn copy_folder(names: &[&str]) -> PathBuf {
+    remove_old_sound_copies();
     let digest = hex::encode(Sha256::digest(names.join("\n").as_bytes()));
-    copies.join(&digest[..32])
+    copies_folder().join(&digest[..32])
 }
 
 /// The copy an earlier Play made. It is taken as it is for a minute only: the agent may have

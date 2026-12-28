@@ -10345,5 +10345,14 @@
  "Ask the agent for the file's full path, then download that.": "Попросите у агента полный путь к файлу и скачайте по нему.",
  "Ghostex can't play this kind of file": "Ghostex не может воспроизвести файл этого типа",
  "Download it to play it on this computer.": "Скачайте его, чтобы воспроизвести на этом компьютере.",
- "Open it on {computer}.": "Откройте его на {computer}."
+ "Open it on {computer}.": "Откройте его на {computer}.",
+ "Ghostex couldn't reach the computer it's on.": "Ghostex не удалось связаться с компьютером, где находится файл.",
+ "No speakers or headphones were found.": "Динамики или наушники не найдены.",
+ "Pause sound": "Приостановить звук",
+ "Position": "Позиция",
+ "The link to this sound ended before Ghostex could save it.": "Срок действия ссылки на этот звук истёк до того, как Ghostex успел его сохранить.",
+ "The sound couldn't be made.": "Не удалось создать звук.",
+ "This file couldn't be played.": "Не удалось воспроизвести этот файл.",
+ "This sound is too large to play here.": "Этот звук слишком большой, чтобы воспроизвести его здесь.",
+ "This sound was moved or deleted.": "Этот звук перемещён или удалён."
 }

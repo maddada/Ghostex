@@ -208,6 +208,8 @@ impl SoundStage {
             self.lengths.insert(source.key.clone(), None);
             let (key, path) = (source.key.clone(), path.clone());
             let read = cx.background_spawn(async move {
+                // Opening a pipe that is named like a sound would never end.
+                std::fs::metadata(&path).ok().filter(|it| it.is_file())?;
                 ghostex_gx_protocol::sound_file::length(&mut std::fs::File::open(path).ok()?)
             });
             cx.spawn(async move |stage, cx| {

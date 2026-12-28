@@ -410,7 +410,7 @@ fn decode_pi_record(record: &Map<String, Value>, fallback_id: &str) -> Option<Se
             tool_blocks.extend(crate::session_chat_sounds::tool_result_sounds(
                 message.get("content"),
                 crate::session_chat_sounds::SoundsOf::AnyTool,
-                None,
+                timestamp,
             ));
             Some(transcript_message(
                 SessionChatRole::Tool,

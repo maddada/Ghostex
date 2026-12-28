@@ -26,30 +26,42 @@ fn holds_sound(message: &ChatMessage) -> bool {
         .any(|block| matches!(block, ChatBlock::SoundRef { .. }))
 }
 
+/// The row of sounds being gathered, and what tells each of its sounds apart.
+struct Held {
+    row: ChatMessage,
+    keys: Vec<String>,
+}
+
 /// Gives the sounds in the agent's rows rows of their own, each after the run of calls it came
 /// from.
 ///
-/// Codex writes one result up to twice (the call's item and its output), so a file shows once: at
-/// its first place, with the block that knows the most about it.
+/// Codex writes one result up to twice (the call's item and its output), and an opened older turn
+/// has the row gxserver split off beside the one it came from. So a sound shows once in a turn: at
+/// its first place, with the block that knows the most about it. In a later turn the same file is
+/// a new sound, which the agent may have written again.
 pub(crate) fn lift_sounds(rows: Vec<ChatRow>) -> Vec<ChatRow> {
     if !rows.iter().any(|row| holds_sound(row)) {
         return rows;
     }
     let mut lifted: Vec<ChatRow> = Vec::with_capacity(rows.len() + 2);
     let mut shown: HashSet<String> = HashSet::new();
-    let mut held: Option<ChatMessage> = None;
-    let mut flush = |held: &mut Option<ChatMessage>, lifted: &mut Vec<ChatRow>| {
-        if let Some(row) = held.take() {
-            shown.extend(row.blocks.iter().filter_map(sound_path).map(String::from));
+    let mut held: Option<Held> = None;
+    fn flush(held: &mut Option<Held>, shown: &mut HashSet<String>, lifted: &mut Vec<ChatRow>) {
+        if let Some(Held { row, keys }) = held.take() {
+            shown.extend(keys);
             lifted.push(Arc::new(row));
         }
-        shown.clone()
-    };
-    let mut earlier: HashSet<String> = HashSet::new();
+    }
     for row in rows {
-        if row.role == ChatRole::User || !holds_sound(&row) {
-            if row.role == ChatRole::User || !is_tool_only_message(&row) {
-                earlier = flush(&mut held, &mut lifted);
+        if row.role == ChatRole::User {
+            flush(&mut held, &mut shown, &mut lifted);
+            shown.clear();
+            lifted.push(row);
+            continue;
+        }
+        if !holds_sound(&row) {
+            if !is_tool_only_message(&row) {
+                flush(&mut held, &mut shown, &mut lifted);
             }
             lifted.push(row);
             continue;
@@ -64,13 +76,13 @@ pub(crate) fn lift_sounds(rows: Vec<ChatRow>) -> Vec<ChatRow> {
             let mut kept = (*row).clone();
             kept.blocks = rest;
             if !is_tool_only_message(&kept) {
-                earlier = flush(&mut held, &mut lifted);
+                flush(&mut held, &mut shown, &mut lifted);
             }
             lifted.push(Arc::new(kept));
         }
         for sound in sounds {
-            let path = sound_path(&sound).map(String::from);
-            if path.as_deref().is_some_and(|path| earlier.contains(path)) {
+            let key = sound_key(&row, &sound);
+            if shown.contains(&key) {
                 continue;
             }
             let into = held.get_or_insert_with(|| {
@@ -81,35 +93,54 @@ pub(crate) fn lift_sounds(rows: Vec<ChatRow>) -> Vec<ChatRow> {
                     own.role = ChatRole::Assistant;
                     own.deferred_work = None;
                 }
-                own
+                Held {
+                    row: own,
+                    keys: Vec::new(),
+                }
             });
-            let same = path.as_ref().and_then(|path| {
-                into.blocks
-                    .iter_mut()
-                    .find(|block| sound_path(block) == Some(path))
-            });
-            match same {
-                Some(first) if knows_less(first, &sound) => *first = sound,
+            match into.keys.iter().position(|held| *held == key) {
+                Some(at) if knows(&sound) > knows(&into.row.blocks[at]) => {
+                    into.row.blocks[at] = sound;
+                }
                 Some(_) => {}
-                None => into.blocks.push(sound),
+                None => {
+                    into.row.blocks.push(sound);
+                    into.keys.push(key);
+                }
             }
         }
     }
-    flush(&mut held, &mut lifted);
+    flush(&mut held, &mut shown, &mut lifted);
     lifted
 }
 
-fn sound_path(block: &ChatBlock) -> Option<&str> {
+/// What makes two blocks the same sound: its file, or for one that failed the row it came from.
+fn sound_key(row: &ChatMessage, block: &ChatBlock) -> String {
     match block {
-        ChatBlock::SoundRef { path, .. } => path.as_deref(),
-        _ => None,
+        ChatBlock::SoundRef {
+            path: Some(path), ..
+        } => path.clone(),
+        ChatBlock::SoundRef { failure, .. } => {
+            let from = row.id.strip_suffix(SOUNDS_ID_SUFFIX).unwrap_or(&row.id);
+            format!("{from}\n{}", failure.as_deref().unwrap_or_default())
+        }
+        _ => String::new(),
     }
 }
 
-/// Whether `first` still waits for the file `second` already has.
-fn knows_less(first: &ChatBlock, second: &ChatBlock) -> bool {
-    let waits = |block: &ChatBlock| matches!(block, ChatBlock::SoundRef { state: Some(_), .. });
-    waits(first) && !waits(second)
+fn on_share(path: Option<&str>) -> bool {
+    path.is_some_and(sound_file::is_on_share)
+}
+
+/// How much a block knows of its sound: nothing more to come, on its way, or here.
+fn knows(block: &ChatBlock) -> u8 {
+    match block {
+        ChatBlock::SoundRef { state: None, .. } => 2,
+        ChatBlock::SoundRef {
+            state: Some(state), ..
+        } if state == "coming" => 1,
+        _ => 0,
+    }
 }
 
 /// A message's `sounds`: its own, then each sound file its text links that is not one of them.
@@ -129,7 +160,7 @@ pub(crate) fn message_sounds(
                 length_ms,
                 state,
                 failure,
-            } => Some(json!({
+            } if !on_share(path.as_deref()) => Some(json!({
                 "path": path,
                 "name": name,
                 "lengthMs": length_ms,
@@ -147,6 +178,7 @@ pub(crate) fn message_sounds(
         let Some(path) = reference["path"]
             .as_str()
             .filter(|path| reference["kind"] != "comment" && sound_file::is_sound_path(path))
+            .filter(|path| !on_share(Some(path)))
         else {
             continue;
         };
@@ -201,10 +233,31 @@ mod tests {
                 "assistant",
                 json!([{ "type": "text", "text": "Here it is." }]),
             ),
+            row(
+                "longer",
+                "user",
+                json!([{ "type": "text", "text": "Longer, please." }]),
+            ),
+            row(
+                "again",
+                "tool",
+                json!([{ "type": "tool-result", "output": "ok", "callId": "d" }, here]),
+            ),
         ];
         let lifted = lift_sounds(rows);
         let ids: Vec<&str> = lifted.iter().map(|row| row.id.as_str()).collect();
-        assert_eq!(ids, ["call", "out", "c:sounds", "words"]);
+        assert_eq!(
+            ids,
+            [
+                "call",
+                "out",
+                "c:sounds",
+                "words",
+                "longer",
+                "again",
+                "again:sounds"
+            ]
+        );
         assert!(is_tool_only_message(&lifted[1]));
         assert!(matches!(
             &lifted[2].blocks[..],

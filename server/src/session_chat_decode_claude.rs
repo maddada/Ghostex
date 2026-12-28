@@ -182,7 +182,7 @@ fn attach_claude_tool_pictures(
         pictures.extend(crate::session_chat_sounds::tool_result_sounds(
             item.get("content"),
             crate::session_chat_sounds::SoundsOf::AnyTool,
-            None,
+            parse_timestamp(record.get("timestamp")),
         ));
         if pictures.is_empty() {
             continue;

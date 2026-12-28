@@ -104,7 +104,7 @@ pub enum ChatBlock {
         alt: Option<String>,
     },
     /// A sound an agent's tool made or returned (server/src/session_chat_sounds.rs). A Ghostex or
-    /// phone from before 15.1 drops the block and still shows the tool's own row.
+    /// phone from before 15.0.0 drops the block and still shows the tool's own row.
     #[serde(rename = "sound-ref")]
     SoundRef {
         /// Where it is on the session's computer.
