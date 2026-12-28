@@ -97,6 +97,25 @@ fn bezier(progress: f32, [x1, y1, x2, y2]: [f32; 4]) -> f32 {
     sample((low + high) / 2.0, y1, y2)
 }
 
+/// The sidebar on its way, while nothing else beside the chats slides.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SidebarSlide {
+    pub(crate) opening: bool,
+    /// How much of the whole way it has gone, 0 to 1.
+    pub(crate) done: f32,
+}
+
+static SIDEBAR_SLIDE: std::sync::Mutex<Option<SidebarSlide>> = std::sync::Mutex::new(None);
+
+pub(crate) fn sidebar_slide() -> Option<SidebarSlide> {
+    *SIDEBAR_SLIDE.lock().unwrap()
+}
+
+#[cfg(not(ghostex_web))]
+pub(crate) fn set_sidebar_slide(slide: Option<SidebarSlide>) {
+    *SIDEBAR_SLIDE.lock().unwrap() = slide;
+}
+
 /// One frame of a panel: how much of it is on screen, and how big its content is laid out.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct PanelFrame {

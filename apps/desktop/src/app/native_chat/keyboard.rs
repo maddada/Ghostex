@@ -209,6 +209,7 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.glide.stop();
         self.composer_key_down_as(event, event.is_held, window, cx);
     }
 

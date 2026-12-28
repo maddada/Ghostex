@@ -159,6 +159,18 @@ impl GhostexGpuiApp {
             || self.panel_motion.view_panel.frame().animating
             || self.panel_motion.agents_column.frame().animating
             || self.panel_motion.command_pane.frame().animating;
+        let sidebar = self.panel_motion.sidebar.frame();
+        let others = self.panel_motion.view_panel.frame().animating
+            || self.panel_motion.agents_column.frame().animating
+            || self.panel_motion.command_pane.frame().animating;
+        set_sidebar_slide((sidebar.animating && !others).then_some(SidebarSlide {
+            opening: sidebar.opening,
+            done: if sidebar.opening {
+                sidebar.opened
+            } else {
+                1.0 - sidebar.opened
+            },
+        }));
         VIEW_PANEL_SLIDING.store(
             self.panel_motion.view_panel.frame().animating,
             Ordering::Relaxed,
@@ -171,7 +183,11 @@ impl GhostexGpuiApp {
         let motion = &self.panel_motion;
         let docked_right = side == Some(crate::app::model::GpuiCommandPaneSide::Right);
         let command = motion.command_pane.frame().remaining;
+        // The gap between the sidebar and the card comes and goes with the sidebar. Without it a chat
+        // was laid out a few points too wide, and its text could wrap anew as the sidebar stopped.
+        let gutter = self.work_area_gutter_at_rest() - self.work_area_gutter_now();
         let to_come = -(motion.sidebar.frame().remaining
+            + gutter
             + motion.view_panel.frame().remaining
             + if docked_right { command } else { 0.0 });
         let rest = self.workarea_split_widths_at_rest(window).0;

@@ -84,6 +84,7 @@ mod form_attachments;
 pub(crate) mod frosted_overlay_window;
 mod gbot_card;
 mod gbot_desk;
+pub(crate) mod glide;
 pub(crate) mod image_viewer;
 mod images;
 mod inbox_blocked;
