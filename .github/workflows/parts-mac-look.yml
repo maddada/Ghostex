@@ -1,50 +1,26 @@
 name: First-use parts, Mac look
-# TEST ONLY, never merge. Opens the finished Mac app of the run named in tooling/w6-look/run.env on this throwaway Mac and takes pictures of its loadable parts. No secret, nothing published.
+# TEST ONLY, never merge. Runs the repair's own code on the real Mac Browser archive of the run named in tooling/w6-look/run.env. No secret, nothing published.
 on:
   push:
     branches: ['test/first-use-parts-mac']
 permissions:
   contents: read
-  actions: read # fetches the other run's app and parts
+  actions: read # fetches the other run's archive
 concurrency:
   group: first-use-parts-mac-look
   cancel-in-progress: true
 jobs:
-  look:
+  readonly:
     runs-on: macos-15
-    timeout-minutes: 40
-    env:
-      JOB: tooling/w6-look/job.sh
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
         with: { submodules: false, persist-credentials: false }
-      - name: Fetch the run's app and parts
+      - name: Fetch the archive
         env:
           GH_TOKEN: ${{ github.token }}
-        run: . tooling/w6-look/run.env; mkdir -p "$RUNNER_TEMP/w6/got"; gh run download "$RUN" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/w6/got" -p 'mac-app' -p 'release-macos-arm64' -p 'first-use-part-*-darwin-arm64' -p 'first-use-part-*-any' -p 'release-macos-cef-component-arm64'; find "$RUNNER_TEMP/w6/got" -type f | xargs ls -l
-      - run: /bin/bash $JOB check
-      - run: /bin/bash $JOB up
-      - run: /bin/bash $JOB desktop
-      - run: /bin/bash $JOB press
-      - run: /bin/bash $JOB server
-      - run: /bin/bash $JOB video
-      - run: /bin/bash $JOB sound
-      - if: ${{ always() }}
-        run: /bin/bash $JOB end
+        run: . tooling/w6-look/run.env; mkdir -p "$RUNNER_TEMP/w6/got"; gh run download "$RUN" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/w6/got" -p 'release-macos-cef-component-arm64'
+      - run: /bin/bash tooling/w6-look/ro/ro.sh
       - if: ${{ always() }}
         uses: actions/upload-artifact@v7
-        with: { name: w6-look, path: '${{ runner.temp }}/w6/out', retention-days: 3 }
-  update:
-    runs-on: macos-15
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v6
-        with: { submodules: false, persist-credentials: false }
-      - name: Fetch 14.3.0 and the run's app
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: . tooling/w6-look/run.env; mkdir -p "$RUNNER_TEMP/w6/got" "$RUNNER_TEMP/w6/old"; gh release download v14.3.0 -R "$GITHUB_REPOSITORY" -p 'ghostex-14.3.0-arm64.dmg' -D "$RUNNER_TEMP/w6/old"; gh run download "$RUN" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/w6/got" -p 'release-macos-arm64' || echo 'no disk image in that run'
-      - run: /bin/bash tooling/w6-look/upd.sh
-      - if: ${{ always() }}
-        uses: actions/upload-artifact@v7
-        with: { name: w6-update, path: '${{ runner.temp }}/w6/out', retention-days: 3 }
+        with: { name: w6-ro, path: '${{ runner.temp }}/w6/out', retention-days: 3 }

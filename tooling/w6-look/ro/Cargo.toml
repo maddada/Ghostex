@@ -1,0 +1,8 @@
+[package]
+name = "ro"
+version = "0.0.0"
+edition = "2024"
+[dependencies]
+libc = "0.2"
+log = "0.4"
+[workspace]
