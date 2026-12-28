@@ -48,6 +48,7 @@ mod renderer_and_titles;
 mod session_chat_agent_gone;
 mod sessions_list_stream;
 mod settings_sync_appearance;
+mod settings_sync_follow_main;
 mod settings_sync_not_deleted;
 mod settings_sync_session_tags;
 mod settings_sync_space_places;

@@ -69,6 +69,8 @@ fn reach(store: &SettingsStore, tab: SettingsTabId) -> Reach {
         "hotkeys" => synced("syncKeybindings"),
         "backgroundModel" => synced("syncAgentDefaults"),
         "notifications" => synced("syncSoundsAndNotifications"),
+        "browser" | "chat" | "chatBox" | "chatTranscript" | "experience" | "sessions"
+        | "sidebarLook" | "terminal" | "tools" => synced("syncEverythingElse"),
         _ => Reach::ThisComputer,
     }
 }

@@ -690,6 +690,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("syncKeybindings", J::Bool(false)),
     ("syncCoordinator", J::Bool(false)),
     ("syncAutopilot", J::Bool(false)),
+    ("syncEverythingElse", J::Bool(false)),
     ("projectSwitchKeepAliveMinutes", J::Num(10.0)),
     ("sidebarSpaceFollowActiveSession", J::Bool(true)),
     // CDXC:Spaces 2026-11-12 DECISION in packages/settings-catalog/src/spaces.rs: Active projects is on by default.

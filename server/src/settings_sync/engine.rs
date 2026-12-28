@@ -38,6 +38,10 @@ pub(super) struct Engine<'a> {
     /// The keys of `settings_patch` that only retry a held value (`held_settings::undelivered`),
     /// with no new value from this step.
     pub(super) retry_keys: std::collections::BTreeSet<String>,
+    /// How many of this computer's own things the main computer's replaced as a category started.
+    pub(super) replaced: usize,
+    /// This step shows the report (own_report.rs), so it reads everything again.
+    pub(super) fresh_report: bool,
 }
 
 /// Runs `step` on this computer's entries, one step at a time, and saves them after it.
@@ -92,7 +96,10 @@ pub(super) fn with_engine<T>(
         spaces_named_apart: false,
         settings_patch: serde_json::Map::new(),
         retry_keys: std::collections::BTreeSet::new(),
+        replaced: 0,
+        fresh_report: false,
     };
+    engine.keep_going_back();
     engine.decide_starting_switches(existed);
     let result = step(&mut engine)?;
     // Skills make the stored row a few megabytes; a step that changed nothing doesn't rewrite it.
@@ -104,6 +111,7 @@ pub(super) fn with_engine<T>(
         std::mem::take(&mut engine.settings_patch),
         &engine.retry_keys,
     );
+    engine.tell_what_was_replaced();
     Ok(result)
 }
 
@@ -346,6 +354,8 @@ impl Engine<'_> {
         self.welcome(&server_id, &name);
         self.take_over_when_picked();
         self.export_values()?;
+        self.report_own_values()?;
+        self.offer_everything_else();
         self.sync_flow_lanes()?;
         if !self.enabled("spaces/") {
             return Ok(());
@@ -594,6 +604,8 @@ impl Engine<'_> {
         // A new value from this step is no retry.
         for key in patch.keys() {
             self.retry_keys.remove(key);
+            // Turned on again since Go back was pressed: that is the newer choice.
+            self.store.going_back.remove(key);
         }
         self.settings_patch.extend(patch);
         self.apply_spaces()

@@ -53,6 +53,52 @@ impl GhostexGpuiApp {
             return;
         }
         let text = |key: &str| note.get(key).and_then(Value::as_str).unwrap_or_default();
+        // The main computer's settings replaced this computer's own, or could
+        // (CDXC:SettingsSync 2026-12-28 in server/src/settings_sync/follow_main.rs).
+        let main = text("mainName");
+        let shown = match note.get("kind").and_then(Value::as_str) {
+            Some("followsMainComputer") => {
+                let count = note.get("count").and_then(Value::as_u64).unwrap_or(0);
+                let settings = match count {
+                    1 => "1 setting".to_string(),
+                    count => format!("{count} settings"),
+                };
+                Some((
+                    format!("Now using {main}'s settings"),
+                    format!(
+                        "{settings} changed on this computer. It kept a copy of its own: Settings > Sync shows what changed and can go back."
+                    ),
+                    "See what changed",
+                ))
+            }
+            Some("offerEverythingElse") => Some((
+                "Set more settings once".to_string(),
+                format!(
+                    "Your other computers can now use {main}'s settings for chats, the sidebar, the terminal and more. Nothing changes until you say yes."
+                ),
+                "See what changes",
+            )),
+            _ => None,
+        };
+        if let Some((title, description, button)) = shown {
+            self.app_toast_id_counter = self.app_toast_id_counter.wrapping_add(1);
+            self.upsert_gpui_app_toast(
+                GpuiAppToast {
+                    id: format!("gpui-app-toast-{}", self.app_toast_id_counter),
+                    level: GpuiAppToastLevel::Info,
+                    title,
+                    description: Some(description),
+                    copy_text: None,
+                    action: Some(GpuiAppToastAction::OpenSyncSettings { label: button }),
+                    loading: false,
+                    persistent: true,
+                    duration_ms: GPUI_APP_TOAST_DEFAULT_DURATION_MS,
+                    epoch: 0,
+                },
+                cx,
+            );
+            return;
+        }
         if note.get("lostHere").and_then(Value::as_bool) != Some(true) || text("id").is_empty() {
             return;
         }

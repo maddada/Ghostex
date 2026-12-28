@@ -24,6 +24,8 @@ pub(crate) const SETTINGS_SYNC_ENDPOINTS: &[&str] = &[
     "/api/setSettingsSyncPrimary",
     "/api/answerSettingsSyncOffer",
     "/api/restoreSettingsSyncBackup",
+    "/api/previewSettingsSync",
+    "/api/turnOnSettingsSync",
 ];
 
 pub(crate) fn handle_settings_sync_http(
@@ -101,15 +103,28 @@ pub(crate) fn handle_settings_sync_http(
                 .ok_or_else(|| {
                     DomainStateError::bad_request("accept is required (true or false).")
                 })?;
-            engine.answer_all_on_offer(accept);
+            if text("offer").as_deref() == Some("everythingElse") {
+                engine.store.everything_else_decided = true;
+            } else {
+                engine.answer_all_on_offer(accept)?;
+            }
             Ok(status(engine))
         }
         "/api/restoreSettingsSyncBackup" => {
-            if !engine.restore_follow_backup() {
+            if !engine.go_back()? {
                 return Err(DomainStateError::bad_request(
                     "There is no backup of this computer's settings to restore.",
                 ));
             }
+            Ok(status(engine))
+        }
+        "/api/previewSettingsSync" => {
+            engine.fresh_report = true;
+            engine.export()?;
+            Ok(engine.preview(&switches(&params), text("mainServerId")))
+        }
+        "/api/turnOnSettingsSync" => {
+            engine.turn_on(&switches(&params))?;
             Ok(status(engine))
         }
         "/api/deleteSyncedProjectGroup" => {
@@ -140,6 +155,17 @@ pub(crate) fn handle_settings_sync_http(
             rpc_error(error.code, error.message, Some(request_id)),
         ),
     }
+}
+
+/// The Sync switches a call names (`switches`: their settings keys).
+fn switches(params: &Value) -> Vec<String> {
+    params
+        .get("switches")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|key| key.as_str().map(str::to_string))
+        .collect()
 }
 
 /// Picks the primary (main) computer, or none for an empty or missing `server_id`.
@@ -251,6 +277,7 @@ fn status(engine: &Engine<'_>) -> Value {
     let follow = engine.follow_main_status();
     json!({
         "offerAllOn": follow["offerAllOn"],
+        "offerEverythingElse": follow["offerEverythingElse"],
         "followBackup": follow["followBackup"],
         "primary": primary,
         "moves": moves,

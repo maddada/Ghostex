@@ -11,8 +11,10 @@
 use serde_json::Value;
 
 mod entries;
+mod everything_else;
 mod hlc;
 mod lists;
+mod own_report;
 mod primary;
 mod settings_keys;
 mod spaces;
@@ -21,6 +23,9 @@ mod spaces_repair;
 pub use entries::{
     entries_digest, local_edit, merge_entries, MergeOutcome, SyncConflict, SyncEntry,
 };
+pub use everything_else::{
+    EVERYTHING_ELSE_CATEGORY, EVERYTHING_ELSE_SWITCH, STAYS_ON_EACH_COMPUTER,
+};
 pub use hlc::{hlc_wall_ms, is_seed_hlc, next_hlc, seed_hlc, seed_hlc_since};
 pub use lists::{
     account_sync_value, agent_roster_values, apply_agent_roster_entry, apply_synced_account,
@@ -28,13 +33,18 @@ pub use lists::{
     ACCOUNT_KEY_PREFIX, AGENT_KEY_PREFIX, AGENT_ORDER_KEY, BUNDLED_SKILL_KEY_PREFIX,
     MAX_SAVED_ACCOUNTS, MAX_SKILLS_BYTES, MAX_SKILL_BYTES, MAX_SKILL_FILES, OWN_SKILL_KEY_PREFIX,
 };
+pub use own_report::{
+    changes_for, item_by_item, own_report_key, own_setting_title, own_title, told_apart, OwnChange,
+    OwnReport,
+};
 pub use primary::{
     category_follows, followed_settings, primary_of, primary_value, shared_switch_is_current,
     shared_switch_key, Primary, PRIMARY_CATEGORY, PRIMARY_KEY,
 };
 pub use settings_keys::{
-    category_setting_keys, category_setting_values, describe_setting_key, setting_of_sync_key,
-    setting_sync_key, APPEARANCE_LEFT_OUT, SIDEBAR_ORGANIZATION_KEYS,
+    category_setting_keys, category_setting_values, describe_setting_key, os_name,
+    setting_of_sync_key, setting_sync_key, setting_title, APPEARANCE_LEFT_OUT,
+    SIDEBAR_ORGANIZATION_KEYS,
 };
 pub(crate) use spaces::order_edits;
 pub use spaces::{
@@ -140,6 +150,14 @@ pub const SYNC_CATEGORIES: &[SyncCategory] = &[
         prefix: "autopilot",
         setting_key: "syncAutopilot",
         label: "Autopilot",
+        default_on: false,
+        available: true,
+    },
+    // Last: everything no switch above covers (CDXC:SettingsSync 2026-12-28 in everything_else.rs).
+    SyncCategory {
+        prefix: EVERYTHING_ELSE_CATEGORY,
+        setting_key: EVERYTHING_ELSE_SWITCH,
+        label: "Everything else",
         default_on: false,
         available: true,
     },

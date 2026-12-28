@@ -60,6 +60,14 @@ pub(crate) struct SyncStore {
     pub(crate) all_on_by_default: bool,
     /// An existing install that has not yet answered the "Set things once" card.
     pub(crate) offer_all_on: bool,
+    /// The user (or a new install) decided about Everything else, so it is no longer offered.
+    pub(crate) everything_else_decided: bool,
+    /// The app was told once that Everything else can follow this main computer.
+    pub(crate) everything_else_told: bool,
+    /// Everything else reads as on while its switch was never set here.
+    pub(crate) everything_else_by_default: bool,
+    /// Settings-file values Go back put back that the app hasn't saved yet (follow_main.rs).
+    pub(crate) going_back: BTreeMap<String, GoingBack>,
     /// This computer's own settings-file values from before it followed the main computer.
     pub(crate) follow_backup: Option<FollowBackup>,
 }
@@ -75,7 +83,23 @@ pub(crate) struct FollowBackup {
     pub(crate) at_ms: u64,
     /// Setting → its value here before (`null`: it was never set here).
     pub(crate) values: BTreeMap<String, Value>,
+    /// Synced key → what this computer had there before (`null`: nothing), for what lives outside
+    /// the settings file: agents, skills, playbooks, remembered models, Autopilot's answers.
+    pub(crate) items: BTreeMap<String, Value>,
     pub(crate) restored_at_ms: Option<u64>,
+    /// Categories that just started following, until the main computer's first values arrive.
+    pub(crate) starting: BTreeSet<String>,
+    /// This computer became the main one since: the next time it follows, the copy starts over.
+    pub(crate) closed: bool,
+}
+
+/// A settings-file value Go back wants (`to`), and what the file said then (`was`): done once the
+/// file says anything else, which is this value or a newer choice of the user.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct GoingBack {
+    pub(crate) to: Value,
+    pub(crate) was: Value,
 }
 
 /// A line for Settings > Sync saying which projects one sync step moved, and when.
