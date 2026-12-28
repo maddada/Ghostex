@@ -1028,7 +1028,7 @@ impl GpuiVisualPageModalWindow {
     /// A click away hides the window (CDXC:SessionChat 2026-11-11 DECISION above), unless the Keep
     /// open pin is on (`keep_open`).
     fn click_away(&mut self, cx: &mut Context<Self>) {
-        if !self.hidden && !self.beside() && !self.keep_open && self.snooze_popover.is_none() {
+        if !self.hidden && !self.beside() && !self.keep_open && !self.has_window_over(cx) {
             (self.host)(VisualPageModalCommand::Hide, cx);
         }
     }
@@ -1144,22 +1144,25 @@ impl GpuiVisualPageModalWindow {
         if event.keystroke.key == "escape" {
             window.prevent_default();
             cx.stop_propagation();
-            // Escape closes the ⋯ menu or the page's right-click menu first, then the window.
+            // Escape closes the ⋯ menu, the page's right-click menu or a small window over the page
+            // first, then the window.
             if self.more_menu.is_some() {
                 self.dismiss_more_menu(cx);
                 return;
             }
-            if self.dismiss_page_context_menu(cx) {
+            if self.dismiss_page_context_menu(cx) || self.close_window_over(cx) {
                 return;
             }
             (self.host)(VisualPageModalCommand::Close, cx);
         }
     }
 
-    /// Escape in the page, which left it alone. The first one closes the right-click menu or the
-    /// find bar, or leaves a text field; otherwise it closes the window, as the window's own does.
+    /// Escape in the page, which left it alone. The first one closes the right-click menu, a small
+    /// window over the page or the find bar, or leaves a text field; otherwise it closes the window,
+    /// as the window's own does.
     fn page_escaped(&mut self, in_field: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.hidden || std::mem::take(&mut self.escape_closed_menu) {
+        if self.hidden || std::mem::take(&mut self.escape_closed_menu) || self.close_window_over(cx)
+        {
             return;
         }
         if self.find.is_open() {
@@ -1599,6 +1602,10 @@ impl Render for GpuiVisualPageModalWindow {
             .overflow_hidden()
             .bg(gpui::rgb(page_top))
             .child(crate::app::window::menu_press::watch_presses())
+            // A press on the page itself reaches them as a page press.
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                this.close_window_over(cx);
+            }))
             .on_key_down(cx.listener(Self::on_key_down))
             // The ⋯ menu's own windows never take the keyboard: its letters are read here.
             .when(self.more_menu.is_some(), |root| {
@@ -1931,10 +1938,10 @@ impl ModalCornerClose for GpuiVisualPageModalWindow {
         false
     }
 
-    /// The Keep open pin leaves the window up on a click in Ghostex (`keep_open`), and so does the
-    /// Custom… picker, a window of its own that takes the keyboard from this one.
-    fn keeps_open_on_click_away(&self, _window: &Window, _cx: &App) -> bool {
-        self.keep_open || self.snooze_popover.is_some()
+    /// The Keep open pin leaves the window up on a click in Ghostex (`keep_open`), and so does a
+    /// small window over it that takes the keyboard from this one (`has_window_over`).
+    fn keeps_open_on_click_away(&self, _window: &Window, cx: &App) -> bool {
+        self.keep_open || self.has_window_over(cx)
     }
 }
 

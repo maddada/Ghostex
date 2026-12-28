@@ -600,6 +600,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("closeSidePanelWithLastTab", J::Bool(true)),
     // CDXC:Browser 2026-12-27 DECISION in the desktop's app/open_outside.rs: off by default.
     ("keepPageOpenWhenOpenedOutside", J::Bool(false)),
+    // CDXC:Settings 2026-12-28 DECISION in general/theme.rs.
+    ("popUpSeconds", J::Num(super::DEFAULT_POP_UP_SECONDS)),
     ("sidebarTooltipDelayMs", J::Num(600.0)),
     // CDXC:Sidebar 2026-06-05-04:40:
     // First-run reset target is 275px, but users can change this Settings

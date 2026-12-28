@@ -3,11 +3,13 @@
 //! that opens a session (a sidebar row, a notification, Quick Access, `ghostex focus`, one just
 //! created) ends here instead of in a tab of today's window.
 
+use std::time::Duration;
+
 use ghostex_gx_core::{
     MachineId, SessionKey, session_chat_view_unavailable_showing_cloud_pages,
     session_claude_cloud_page,
 };
-use ghostex_islands_core::{Action, Content, ContentId, ContentKind};
+use ghostex_islands_core::{Action, Content, ContentId, ContentKind, TileId};
 use gpui::{Context, Entity};
 use serde_json::json;
 
@@ -22,6 +24,9 @@ use crate::app::model::{
 use crate::app::native_chat::state::{NativeChatView, PendingDraftSend};
 use crate::app::row_open::RowOpen;
 use crate::app::session_chat_surfaces::session_chat_agent_for_icon;
+
+/// How long a pane keeps the place for what was picked in its empty tab.
+const TAB_WAITS: Duration = Duration::from_secs(20);
 
 impl GhostexGpuiApp {
     /// Takes a request to show a local session. `false` when this window shows today's window,
@@ -154,12 +159,17 @@ impl GhostexGpuiApp {
             self.islands.lanes.message_boxes.insert(content.id);
         }
         let (row, order) = self.islands_row_for(&session, Some(content.id), cx);
+        let tab_of = self.tab_that_waits(open.is_some(), asked).filter(|tile| {
+            let lane = stage.read(cx).scene.lanes.lane_of(*tile);
+            lane.is_some_and(|lane| lane.id == row.lane)
+        });
         let over = match asked {
             Some(RowOpen::InPlace) => self.islands_chats_by_use(cx),
             Some(RowOpen::Beside) | None => Vec::new(),
         };
-        stage.update(cx, |stage, cx| {
-            stage.open_content(content, &row, &order, &over, cx)
+        stage.update(cx, |stage, cx| match tab_of {
+            Some(tile) => stage.open_tab_in(tile, content, cx),
+            None => stage.open_content(content, &row, &order, &over, cx),
         });
         if wake && kind == ContentKind::Terminal {
             self.ensure_island_terminal(content.id, cx);
@@ -171,6 +181,14 @@ impl GhostexGpuiApp {
             self.islands_focus_moved(cx);
         }
         Some(content)
+    }
+
+    /// The pane in whose empty tab the user picked the chat or terminal that opens now. A row of the
+    /// sidebar opened meanwhile is not that one.
+    fn tab_that_waits(&mut self, open: bool, asked: Option<RowOpen>) -> Option<TileId> {
+        let waits = self.islands.tab_waits.take_if(|_| asked.is_none());
+        let (tile, since) = waits.filter(|_| !open)?;
+        (since.elapsed() < TAB_WAITS).then_some(tile)
     }
 
     /// Opens a side chat, or goes to it, as a pane of its own right of its main chat.

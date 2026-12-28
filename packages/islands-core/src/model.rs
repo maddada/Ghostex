@@ -144,6 +144,13 @@ impl Tile {
         }
     }
 
+    /// Puts the tab at `index` before the one that is at `to` now, and in front.
+    pub(crate) fn reorder(&mut self, index: usize, to: usize) {
+        let tab = self.tabs.remove(index);
+        self.active = (to - (to > index) as usize).min(self.tabs.len());
+        self.tabs.insert(self.active, tab);
+    }
+
     /// Takes a tab out. The one in front goes back to the tab it was opened from, if that is here.
     pub(crate) fn remove(&mut self, index: usize) -> Tab {
         let tab = self.tabs.remove(index);
