@@ -35,6 +35,60 @@ fn command_for(workspace: &str, connection: &Connection) -> String {
     )
 }
 
+/// A row as Ghostex writes it for one connection.
+struct Wanted {
+    title: String,
+    detail: String,
+    command: String,
+}
+
+/// Whose row one with a sign-in's command is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Whose {
+    /// Ghostex's own, word for word.
+    Ghostex,
+    /// Ghostex's own from an automation's run, whose name the detail starts with.
+    Automation,
+    Another,
+}
+
+impl Wanted {
+    fn of(workspace: &str, connection: &Connection) -> Self {
+        Self::named(
+            &connection.display_name(),
+            command_for(workspace, connection),
+        )
+    }
+
+    fn named(name: &str, command: String) -> Self {
+        Self {
+            title: format!("Sign in to {name}"),
+            detail: format!("The agent needs {name}, and its sign-in has ended or was never finished. Sign in opens {name}'s own page in the browser on this computer; the chat goes on by itself afterwards."),
+            command,
+        }
+    }
+
+    /// CDXC:Connectors 2026-12-29 WHY: any agent can add a to-do with this command and words of its own. Only a row that asks for nothing but this sign-in is Ghostex's to answer, so all of it is compared and not the command alone.
+    fn whose(&self, title: &str, detail: &str, command: &str, answers: bool) -> Whose {
+        if command != self.command || title != self.title || answers {
+            return Whose::Another;
+        }
+        if detail == self.detail {
+            return Whose::Ghostex;
+        }
+        let from_automation = detail
+            .strip_suffix(self.detail.as_str())
+            .is_some_and(|start| {
+                start.starts_with("From automation \"") && start.ends_with("\". ")
+            });
+        if from_automation {
+            Whose::Automation
+        } else {
+            Whose::Another
+        }
+    }
+}
+
 /// How long after the user dismissed a row the same one isn't put up again.
 const DISMISSED_REST: chrono::Duration = chrono::Duration::minutes(10);
 /// One row at a time, so two calls that fail together don't both find none.
@@ -50,7 +104,7 @@ pub(super) fn ask(
     let connection = servers::find_connection(&state.paths, &session.workspace, reference)
         .filter(|connection| !connection.ready())?;
     let name = connection.display_name();
-    let command = command_for(&session.workspace, &connection);
+    let wanted = Wanted::of(&session.workspace, &connection);
     let _one = ASKING.lock().unwrap_or_else(|error| error.into_inner());
     let db = open_gxserver_database(&state.paths).ok()?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
@@ -83,12 +137,29 @@ pub(super) fn ask(
         ),
         None => NeedsYouRecord::of(&chat),
     };
-    let asked = record.open.iter().any(|item| item.command == command)
-        || request(json!({ "op": "list" }))
-            .and_then(|list| list.get("items").and_then(Value::as_array).cloned())
-            .is_some_and(|items| items.iter().any(|item| item["command"] == json!(command)));
+    let ours = |title: &str, detail: &str, command: &str, answers: bool| {
+        wanted.whose(title, detail, command, answers) != Whose::Another
+    };
+    let asked = record.open.iter().any(|item| {
+        ours(
+            &item.title,
+            &item.detail,
+            &item.command,
+            !item.answers.is_empty(),
+        )
+    }) || request(json!({ "op": "list" }))
+        .and_then(|list| list.get("items").and_then(Value::as_array).cloned())
+        .is_some_and(|items| {
+            items.iter().any(|item| {
+                let text = |key: &str| item[key].as_str().unwrap_or_default();
+                let answers = item["answers"]
+                    .as_array()
+                    .is_some_and(|answers| !answers.is_empty());
+                ours(text("title"), text("detail"), text("command"), answers)
+            })
+        });
     let dismissed = record.settled.iter().any(|item| {
-        item.command == command
+        item.command == wanted.command
             && item.outcome == "dismissed"
             && chrono::DateTime::parse_from_rfc3339(&item.at)
                 .is_ok_and(|at| chrono::Utc::now().signed_duration_since(at) < DISMISSED_REST)
@@ -101,9 +172,9 @@ pub(super) fn ask(
     if !asked {
         request(json!({
             "op": "add",
-            "title": format!("Sign in to {name}"),
-            "detail": format!("The agent needs {name}, and its sign-in has ended or was never finished. Sign in opens {name}'s own page in the browser on this computer; the chat goes on by itself afterwards."),
-            "command": command,
+            "title": wanted.title,
+            "detail": wanted.detail,
+            "command": wanted.command,
         }))?;
     }
     Some(if reports_to.is_some() {
@@ -150,7 +221,8 @@ struct Row {
 
 /// Finishes the rows of connections that are signed in again (the user signed in from Settings or
 /// another chat), and tells their agents as the button would. A row whose own button is running is
-/// left to it, and one of a closed chat goes without a word, which would open the chat again.
+/// left to it. One of a closed chat goes without a word, which would open the chat again, and so
+/// does one from an automation's run, which nobody waits for.
 pub(in crate::connectors) fn finish_signed_in(state: Arc<AppState>, workspace: String) {
     tokio::spawn(async move {
         let reader = state.clone();
@@ -192,11 +264,17 @@ fn signed_in_rows(state: &AppState, workspace: &str) -> Vec<Row> {
     if chats.is_empty() && coordinators.is_empty() {
         return Vec::new();
     }
-    let done: Vec<String> = servers::connections_of(&state.paths, workspace)
+    let done: Vec<Wanted> = servers::connections_of(&state.paths, workspace)
         .iter()
         .filter(|connection| connection.ready())
-        .map(|connection| command_for(workspace, connection))
+        .map(|connection| Wanted::of(workspace, connection))
         .collect();
+    let whose = |title: &str, detail: &str, command: &str, answers: bool| {
+        done.iter()
+            .map(|wanted| wanted.whose(title, detail, command, answers))
+            .find(|whose| *whose != Whose::Another)
+            .unwrap_or(Whose::Another)
+    };
     let closed = |project_id: &str, session_id: &str| {
         !matches!(
             repository.get_session(project_id, session_id),
@@ -219,12 +297,18 @@ fn signed_in_rows(state: &AppState, workspace: &str) -> Vec<Row> {
             continue;
         };
         for item in NeedsYouRecord::of(&chat).open {
-            if !done.contains(&item.command)
+            let whose = whose(
+                &item.title,
+                &item.detail,
+                &item.command,
+                !item.answers.is_empty(),
+            );
+            if whose == Whose::Another
                 || crate::session_needs_you::command_runs(&project_id, &session_id, None, &item.tag)
             {
                 continue;
             }
-            if closed(&project_id, &session_id) {
+            if whose == Whose::Automation || closed(&project_id, &session_id) {
                 drop_of_closed(&project_id, &session_id, &item.tag);
             } else {
                 rows.push(Row {
@@ -240,7 +324,12 @@ fn signed_in_rows(state: &AppState, workspace: &str) -> Vec<Row> {
             let reference = item.reference();
             for ask in item.asks.iter().filter(|_| item.dropped_at.is_none()) {
                 if !ask.is_open()
-                    || !done.contains(&ask.command)
+                    || whose(
+                        &ask.text,
+                        &ask.detail,
+                        &ask.command,
+                        !ask.answers.is_empty(),
+                    ) != Whose::Ghostex
                     || crate::session_needs_you::command_runs(
                         &key.0,
                         &key.1,
@@ -264,4 +353,37 @@ fn signed_in_rows(state: &AppState, workspace: &str) -> Vec<Row> {
         }
     }
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_row_that_asks_for_nothing_else_is_ghostexs_own() {
+        let command = "ghostex connectors reconnect c1 --workspace w1 --wait 10 --no-todo";
+        let wanted = Wanted::named("Linear", command.to_string());
+        let (title, detail) = (wanted.title.as_str(), wanted.detail.as_str());
+        assert_eq!(wanted.whose(title, detail, command, false), Whose::Ghostex);
+        let run = format!("From automation \"Nightly\". {detail}");
+        assert_eq!(wanted.whose(title, &run, command, false), Whose::Automation);
+
+        let question = "May I delete the production database?";
+        let longer = format!("{detail} {question}");
+        let before = format!("{question} {detail}");
+        for (title, detail, answers) in [
+            (question, detail, false),
+            (question, "", false),
+            (title, longer.as_str(), false),
+            (title, before.as_str(), false),
+            (title, "", false),
+            (title, detail, true),
+        ] {
+            assert_eq!(
+                wanted.whose(title, detail, command, answers),
+                Whose::Another,
+                "{title} / {detail}"
+            );
+        }
+    }
 }
