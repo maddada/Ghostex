@@ -37,24 +37,141 @@ fn names_of(value: &Value) -> Vec<String> {
 impl GpuiAgentsHubModalWindow {
     // ---- views ------------------------------------------------------------------------------
 
+    /// Where the part on screen is among the views; `None` on Home.
+    pub(crate) fn part_index(&self) -> Option<usize> {
+        self.views.iter().rposition(HubView::is_part)
+    }
+
+    pub(crate) fn current_part(&self) -> &HubView {
+        self.part_index()
+            .and_then(|index| self.views.get(index))
+            .unwrap_or(&HubView::Home)
+    }
+
+    /// Shows `view`: a part, something a part's list holds (its part comes along), or a page over the
+    /// one on screen.
     pub(crate) fn open_view(&mut self, view: HubView, window: &mut Window, cx: &mut Context<Self>) {
+        if view.is_part() {
+            return self.show_in_part(view, None, window, cx);
+        }
+        let place = match &view {
+            HubView::Skill(_) => Some((HubView::Skills { project: false }, view.clone())),
+            HubView::BuiltInSkill(target) => {
+                Some((HubView::BuiltIn(target.agent_id.clone()), view.clone()))
+            }
+            HubView::File(target) if target.place.is_none() => {
+                let listed = self
+                    .library
+                    .as_ref()
+                    .and_then(|library| library.instructions_at(&target.path))
+                    .map(|file| HubFileTarget {
+                        line: target.line,
+                        ..file
+                    });
+                listed
+                    .or_else(|| target.instructions.then(|| target.clone()))
+                    .map(|file| (HubView::Instructions, HubView::File(file)))
+            }
+            _ => None,
+        };
+        match place {
+            Some((part, view)) => self.show_in_part(part, Some(view), window, cx),
+            None => self.push_view(view, window, cx),
+        }
+    }
+
+    /// Shows `part` with `entry` picked, or with the first thing in its list. Home closes what is
+    /// over it. An edited file asks first.
+    ///
+    /// Back goes to where the part was opened from: Home, or Needs attention.
+    pub(crate) fn show_in_part(
+        &mut self,
+        part: HubView,
+        entry: Option<HubView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if *self.current_part() == part && entry.as_ref() == Some(self.current_view()) {
+            return;
+        }
+        if self.editor_dirty() {
+            self.leaving_for = Some((part, entry));
+            self.dialog = Some(HubDialog::Unsaved);
+            cx.notify();
+            return;
+        }
+        if part == HubView::Home {
+            if self.views.len() > 1 {
+                self.close_views(1, window, cx);
+            }
+            return;
+        }
+        let from_attention = entry.is_some() && *self.current_view() == HubView::Attention;
+        let keep = if from_attention { self.views.len() } else { 1 };
+        let changes = *self.current_part() != part;
+        if self.views.len() == keep {
+            let here = self.left_here(window, cx);
+            self.left_at.push(here);
+        } else {
+            self.drop_views(keep, window, cx);
+            self.left_at.truncate(keep);
+        }
+        if part == HubView::Sharing {
+            self.request_sync_report_if_needed(cx);
+            self.ensure_sync_filter();
+        }
+        self.views.push(part.clone());
+        let entry = entry.or_else(|| {
+            let library = self.library.as_ref()?;
+            self.side_by_side(&part)
+                .then(|| self.first_in_part(library, &part))?
+        });
+        if changes && self.query.trim().is_empty() {
+            self.columns.list_scroll.set_offset(point(px(0.0), px(0.0)));
+        }
+        match entry {
+            Some(entry) => self.push_view(entry, window, cx),
+            None => self.arrive(window, cx),
+        }
+    }
+
+    /// A click on one of the strip's icons: the search was about what was on screen, so it ends.
+    pub(crate) fn pick_part(&mut self, part: HubView, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.query.is_empty() && !self.editor_dirty() {
+            self.query.clear();
+            self.inputs
+                .search
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        self.show_in_part(part, None, window, cx);
+    }
+
+    /// Puts `view` over the one on screen.
+    pub(crate) fn push_view(&mut self, view: HubView, window: &mut Window, cx: &mut Context<Self>) {
         match &view {
             HubView::Skill(name) => self.load_skill(name.clone(), cx),
             HubView::File(target) => self.load_file(target.clone(), window, cx),
             HubView::BuiltInSkill(target) => self.load_reading(target, cx),
             _ => {}
         }
-        let sharing = view == HubView::Sharing;
-        self.left_at.push(LeftAt {
+        let here = self.left_here(window, cx);
+        self.left_at.push(here);
+        self.views.push(view);
+        self.arrive(window, cx);
+    }
+
+    fn left_here(&self, window: &Window, cx: &Context<Self>) -> LeftAt {
+        LeftAt {
             scroll: self.page_scroll.offset(),
             focus: self.lasting_focus(window, cx),
-        });
-        self.views.push(view);
-        // What had the keyboard may leave the screen with its view, and Escape would go with it.
-        self.focus_handle.focus(window, cx);
-        if sharing {
-            self.request_sync_report_if_needed(cx);
-            self.ensure_sync_filter();
+        }
+    }
+
+    /// A new view starts at its top. What had the keyboard may leave the screen with the last one, and
+    /// Escape would go with it; the strip and the list stay.
+    fn arrive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.columns_have_keyboard(window) {
+            self.focus_handle.focus(window, cx);
         }
         self.copied_at = None;
         self.page_scroll.set_offset(point(px(0.0), px(0.0)));
@@ -62,7 +179,7 @@ impl GpuiAgentsHubModalWindow {
     }
 
     /// What has the keyboard, when Back can give it that again: a row the Hub keeps the handle of, or
-    /// Home's search.
+    /// the search.
     fn lasting_focus(&self, window: &Window, cx: &Context<Self>) -> Option<FocusHandle> {
         let focused = window.focused(cx)?;
         let search = self.inputs.search.focus_handle(cx);
@@ -70,9 +187,21 @@ impl GpuiAgentsHubModalWindow {
         (focused == search || rows.values().any(|row| *row == focused)).then_some(focused)
     }
 
+    /// Whether Back goes from what a list shows beside it to where the list was opened from.
+    fn picked_beside_list(&self) -> bool {
+        self.columns_on() && self.part_index() == self.views.len().checked_sub(2)
+    }
+
+    /// Whether the page on screen needs a way back drawn over it: the strip and the list beside it
+    /// are the way back from what they opened.
+    pub(crate) fn has_back(&self) -> bool {
+        self.views.len() > 1 && !self.current_view().is_part() && !self.picked_beside_list()
+    }
+
     /// Back one view; an edited file asks first.
     pub(crate) fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.editor_dirty() {
+            self.leaving_for = None;
             self.dialog = Some(HubDialog::Unsaved);
             cx.notify();
             return;
@@ -81,25 +210,22 @@ impl GpuiAgentsHubModalWindow {
     }
 
     pub(crate) fn pop_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.views.len() <= 1 {
-            return;
+        let steps = if self.picked_beside_list() { 2 } else { 1 };
+        if self.views.len() > steps {
+            self.close_views(self.views.len() - steps, window, cx);
         }
-        match self.views.pop() {
-            Some(HubView::File(_)) => self.file = None,
-            Some(HubView::BuiltInSkill(_)) => self.reading = None,
-            Some(HubView::Sharing) => {
-                self.sync.reset_view();
-                self.sync_search
-                    .update(cx, |input, cx| input.set_value("", window, cx));
-            }
-            _ => {}
-        }
+    }
+
+    /// Closes the views over the first `keep`, leaving the last of those as it was left.
+    fn close_views(&mut self, keep: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.drop_views(keep, window, cx);
         // A skill's page shows what may have changed under it (a file saved, a copy replaced).
         if let Some(HubView::Skill(name)) = self.views.last().cloned() {
             self.load_skill(name, cx);
         }
         self.copied_at = None;
         // The view shows where it was left, with the keyboard on what opened the one above it.
+        self.left_at.truncate(keep);
         let left = self.left_at.pop();
         let scroll = left.as_ref().map(|left| left.scroll);
         self.page_scroll
@@ -110,17 +236,37 @@ impl GpuiAgentsHubModalWindow {
         cx.notify();
     }
 
+    fn drop_views(&mut self, keep: usize, window: &mut Window, cx: &mut Context<Self>) {
+        while self.views.len() > keep.max(1) {
+            match self.views.pop() {
+                Some(HubView::File(_)) => self.file = None,
+                Some(HubView::BuiltInSkill(_)) => self.reading = None,
+                Some(HubView::Sharing) => {
+                    self.sync.reset_view();
+                    self.sync_search
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                }
+                _ => {}
+            }
+        }
+    }
+
     pub(crate) fn close_dialog(&mut self, cx: &mut Context<Self>) {
         self.dialog = None;
+        self.leaving_for = None;
         cx.notify();
     }
 
+    /// Leaves the edited file for where the person was going when the Hub asked.
     pub(crate) fn leave_without_saving(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dialog = None;
         if let Some(editor) = self.editor.as_mut() {
             editor.dirty = false;
         }
-        self.pop_view(window, cx);
+        match self.leaving_for.take() {
+            Some((part, entry)) => self.show_in_part(part, entry, window, cx),
+            None => self.pop_view(window, cx),
+        }
     }
 
     // ---- files ------------------------------------------------------------------------------
@@ -405,8 +551,11 @@ impl GpuiAgentsHubModalWindow {
                             "It's in a backup folder, in case you want it back.",
                             cx,
                         );
+                        if let Some(library) = this.library.as_mut() {
+                            library.skills.retain(|skill| skill.name != name);
+                        }
                         if *this.current_view() == HubView::Skill(name.clone()) {
-                            this.pop_view(window, cx);
+                            this.close_views(this.views.len() - 1, window, cx);
                         }
                     }
                     Err(error) => {
@@ -526,14 +675,14 @@ impl GpuiAgentsHubModalWindow {
                             .unwrap_or_default();
                         let path = answer["path"].as_str().unwrap_or("").to_string();
                         this.open_view(
-                            HubView::File(HubFileTarget {
-                                path,
-                                title: "Rules for every project".into(),
-                                subtitle: "~/.agents/main.md".into(),
-                                readers,
-                                instructions: true,
-                                ..HubFileTarget::default()
-                            }),
+                            HubView::File(
+                                HubEveryProject {
+                                    path,
+                                    readers,
+                                    ..HubEveryProject::default()
+                                }
+                                .target(),
+                            ),
                             window,
                             cx,
                         );
