@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::OnceLock;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ghostex_islands_core::metrics::HEADER_H;
 use ghostex_islands_core::spring::Spring;
@@ -133,6 +133,8 @@ pub(crate) struct IslandsStage {
     /// Where the stage was last drawn in the window.
     pub(super) origin: gpui::Point<Pixels>,
     pub(super) size: gpui::Size<Pixels>,
+    /// When the strip last got another size.
+    resized: Option<Instant>,
     /// Over the whole stage as it was last drawn, above the islands.
     pub(super) lid: Option<gpui::Hitbox>,
     /// The last frame showed the closed hand of a dragged island.
@@ -203,6 +205,7 @@ impl IslandsStage {
             escape_used: false,
             origin: gpui::Point::default(),
             size: gpui::Size::default(),
+            resized: None,
             lid: None,
             closed_hand: Cell::new(false),
             pinched: None,
@@ -303,6 +306,7 @@ impl IslandsStage {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        let opens = self.size == gpui::Size::default();
         self.origin = bounds.origin;
         self.size = bounds.size;
         self.scale = chat_scale();
@@ -335,12 +339,24 @@ impl IslandsStage {
         // frame takes about a quarter of a second: a slide is four pictures, a jump is one.
         self.scene.reduce_motion =
             cx.reduce_motion() || panel_motion_duration().is_zero() || draws_in_software(window);
+        let had = self.scene.view();
         self.scene.set_area(stage, view);
+        let has = self.scene.view();
+        if !opens && (had.w, had.h) != (has.w, has.h) {
+            self.resized = Some(Instant::now());
+        }
         if self.scene.gliding() {
             self.driver.moving = true;
             self.driver.drawn_at_rest = false;
         }
         self.announce(cx);
+    }
+
+    /// How much longer the strip counts as being resized. The sidebar's edge or the window's is
+    /// dragged in steps, and nobody says when the last one was.
+    pub(super) fn resized_for(&self) -> Option<Duration> {
+        const RESTS: Duration = Duration::from_millis(100);
+        RESTS.checked_sub(self.resized?.elapsed())
     }
 
     /// The sidebar beside the stage is `width` wide, or goes there from now on (`sent`). Returns it

@@ -195,8 +195,10 @@ impl IslandsStage {
             strip = strip.child(self.slot(slot, shown));
         }
         let focused = self.scene.focused().map(|tile| tile.content().id);
-        // A gap in hand gives its chats another size with every step.
-        let sliding = self.scene.sliding() || self.scene.resizing();
+        // A gap in hand gives its chats another size with every step, and so does the strip's own
+        // edge.
+        let resized = self.resized_for();
+        let sliding = self.scene.sliding() || self.scene.resizing() || resized.is_some();
         let coming = self.coming(&frame, window, cx);
         self.pictures.borrow_mut().begin(sliding, focused, &coming);
         for island in &frame.islands {
@@ -213,7 +215,7 @@ impl IslandsStage {
         let drawn = |page| coming.iter().any(|coming| coming.id == page);
         strip = strip.children(self.undrawn_address(drawn, cx));
         let due = self.pictures.borrow_mut().end();
-        match due {
+        match due.into_iter().chain(resized).min() {
             Some(Duration::ZERO) => cx.on_next_frame(window, |_, _, cx| cx.notify()),
             Some(wait) => self.draw_again_in(wait, cx),
             None => {}
