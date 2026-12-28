@@ -70,25 +70,15 @@ pub async fn run_gxserver_foreground(
     let start_port = crate::config::resolve_local_api_port_for_start();
 
     let existing_auth = read_gxserver_auth_token(&paths)?;
-    if let Some(existing) = http_client::fetch_server_health(
-        existing_auth.as_ref().map(|auth| auth.token.as_str()),
-        800,
-    )? {
+    let token = existing_auth.as_ref().map(|auth| auth.token.as_str());
+    if let Some(existing) = existing_gxserver_health(token).await? {
         match classify_existing_gxserver(Some(&existing), &build_identity) {
             ExistingGxserverState::Reusable => {
                 return Ok(GxserverForegroundResult { reused: true });
             }
             ExistingGxserverState::Running => {
-                let _ = http_client::request_server_stop(
-                    existing_auth.as_ref().map(|auth| auth.token.as_str()),
-                    2_000,
-                )?;
-                match wait_for_mismatched_gxserver_to_stop(
-                    existing_auth.as_ref().map(|auth| auth.token.as_str()),
-                    &build_identity,
-                )
-                .await?
-                {
+                let _ = http_client::ask_server_to_stop(token, 2_000)?;
+                match wait_for_mismatched_gxserver_to_stop(token, &build_identity).await? {
                     ExistingGxserverState::Reusable => {
                         return Ok(GxserverForegroundResult { reused: true });
                     }
@@ -1130,6 +1120,20 @@ async fn bind_loopback_ipv6_twin(address: SocketAddr) -> Option<std::io::Result<
     Some(TcpListener::bind(twin).await)
 }
 
+/// The health of the gxserver that has the port, asked again while it cuts the connection. One that
+/// does nothing else for 5 seconds is an error: nothing starts beside a server that may still run.
+async fn existing_gxserver_health(token: Option<&str>) -> Result<Option<ServerHealthResponse>> {
+    let deadline = Instant::now() + Duration::from_millis(5_000);
+    loop {
+        match http_client::fetch_server_health(token, 800) {
+            Err(error) if http_client::connection_was_cut(&error) && Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            health => return health,
+        }
+    }
+}
+
 async fn wait_for_mismatched_gxserver_to_stop(
     token: Option<&str>,
     expected_build_identity: &str,
@@ -1149,7 +1153,13 @@ fn probe_existing_gxserver_state(
     token: Option<&str>,
     expected_build_identity: &str,
 ) -> Result<ExistingGxserverState> {
-    let health = http_client::fetch_server_health(token, 500)?;
+    let health = match http_client::fetch_server_health(token, 500) {
+        // It still has the port, so it isn't gone.
+        Err(error) if http_client::connection_was_cut(&error) => {
+            return Ok(ExistingGxserverState::Running)
+        }
+        health => health?,
+    };
     Ok(classify_existing_gxserver(
         health.as_ref(),
         expected_build_identity,

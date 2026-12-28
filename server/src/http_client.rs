@@ -85,6 +85,27 @@ pub fn request_server_stop(token: Option<&str>, timeout_ms: u64) -> Result<bool>
         .unwrap_or(false))
 }
 
+/// Asks a gxserver to stop. It closes its port right after the answer, which on Windows can cut the
+/// connection before the answer is read. That is no answer and not a failure: the error comes back
+/// as `Some`, and the caller's wait says whether the server stopped.
+pub(crate) fn ask_server_to_stop(
+    token: Option<&str>,
+    timeout_ms: u64,
+) -> Result<Option<anyhow::Error>> {
+    match request_server_stop(token, timeout_ms) {
+        Err(error) if connection_was_cut(&error) => Ok(Some(error)),
+        answer => answer.map(|_| None),
+    }
+}
+
+/// Whether a server took the connection and ended it without an answer, as one on its way out does.
+/// It says neither that the server runs nor that it is gone, so ask again.
+pub(crate) fn connection_was_cut(error: &anyhow::Error) -> bool {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset};
+    let kind = error.downcast_ref::<std::io::Error>().map(|e| e.kind());
+    matches!(kind, Some(ConnectionReset | ConnectionAborted | BrokenPipe))
+}
+
 pub fn request_server_stop_all(token: Option<&str>, timeout_ms: u64) -> Result<Option<Value>> {
     let response = fetch_local_json("/api/control/stopAll", "POST", token, timeout_ms)?;
     Ok(response.filter(|value| value.get("ok").and_then(Value::as_bool) == Some(true)))
