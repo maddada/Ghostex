@@ -238,21 +238,36 @@ pub fn restore_previous_session_with_db(
     };
     let restored_project = non_empty(session, "projectId").unwrap_or(project_id.to_string());
     let carry_result = db_access.with_db(|repository, db| {
-        crate::coordinators::carry_coordinator_to_restored_session(
-            db,
-            &(project_id.to_string(), session_id.to_string()),
-            &(restored_project.clone(), restored_id.clone()),
-        )?;
+        let old = (project_id.to_string(), session_id.to_string());
+        // Ghostex AI's own work stays where its next chat takes it over.
+        let keeps_work = crate::chief::is_recorded_chat(db, &old);
+        if !keeps_work {
+            crate::coordinators::carry_coordinator_to_restored_session(
+                db,
+                &old,
+                &(restored_project.clone(), restored_id.clone()),
+            )?;
+        } else {
+            // The chat's own secret lines come along all the same.
+            crate::secret_requests::carry_lines_to_restored_session(
+                db,
+                &old,
+                &(restored_project.clone(), restored_id.clone()),
+            )
+            .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;
+        }
         crate::agent_model_pins::carry_session_choice(
             (project_id, session_id),
             (&restored_project, &restored_id),
         );
         // Its own work items and Topic, and what `agents send --with-next` held for it, come along.
-        crate::coordinators::carry_session_work(
-            db,
-            &(project_id.to_string(), session_id.to_string()),
-            &(restored_project.clone(), restored_id.clone()),
-        );
+        if !keeps_work {
+            crate::coordinators::carry_session_work(
+                db,
+                &old,
+                &(restored_project.clone(), restored_id.clone()),
+            );
+        }
         crate::visual_pages::moved::carry_to_restored_chat(
             db,
             (project_id, session_id),
@@ -270,28 +285,31 @@ pub fn restore_previous_session_with_db(
         );
         crate::chief::carry_restored_chat(
             db,
-            &(project_id.to_string(), session_id.to_string()),
+            &old,
             &(restored_project.clone(), restored_id.clone()),
-        );
+        )?;
         crate::session_chat_draft_versions::carry_unsent(
             db,
             (project_id, session_id),
             (&restored_project, &restored_id),
         )?;
-        crate::coordinators::carry_role_addresses_on_restore(
-            db,
-            repository.server_id.as_str(),
-            &(project_id.to_string(), session_id.to_string()),
-            &(restored_project.clone(), restored_id.clone()),
-        );
+        if !keeps_work {
+            crate::coordinators::carry_role_addresses_on_restore(
+                db,
+                repository.server_id.as_str(),
+                &old,
+                &(restored_project.clone(), restored_id.clone()),
+            );
+        }
         // Last: the replacement is removed again when a step before this one fails.
         crate::session_chat_queue_stranded::move_queue_to_restored(
             db,
             (project_id, session_id),
             (&restored_project, &restored_id),
-        )
+        )?;
+        Ok(keeps_work)
     });
-    if let Err(error) = carry_result {
+    if let Err(error) = &carry_result {
         // Compensate for `/api/createSession` so a post-create DB checkout or carry failure does
         // not leave an untracked replacement session behind; if cleanup itself fails, preserve the
         // created session identity in the error so recovery remains possible.
@@ -320,8 +338,9 @@ pub fn restore_previous_session_with_db(
                 message: "Couldn't bring this chat's work along, so it wasn't restored. Try again, or restart Ghostex if it keeps happening.".to_string(),
             });
         }
-        return Err(error);
+        return Err(error.clone());
     }
+    let keeps_work = carry_result.unwrap_or(false);
     // A failure here leaves an extra history row and changes nothing else.
     let _ = call(
         "/api/removeSession",
@@ -337,7 +356,11 @@ pub fn restore_previous_session_with_db(
         answer["zmxName"] = Value::String(zmx_name);
     }
     let (restored_threads, threads_not_restored) = restore_threads_closed_with_coordinator(
-        &(restored_project, restored_id),
+        &if keeps_work {
+            (project_id.to_string(), session_id.to_string())
+        } else {
+            (restored_project, restored_id)
+        },
         db_access,
         is_user_device,
         call,
@@ -789,5 +812,118 @@ mod tests {
         assert!(threads
             .iter()
             .any(|thread| thread.session_id == done && thread.is_resolved()));
+    }
+
+    #[test]
+    fn restoring_ghostex_ais_last_chat_leaves_its_work_to_its_next_one() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
+        initialize_gxserver_storage(&paths).expect("storage init");
+        let db = open_gxserver_database(&paths).expect("open db");
+        let repository = DomainRepository::new(&db, "S1");
+        let project = repository
+            .create_project(&params(
+                json!({ "name": "Home", "path": std::env::temp_dir() }),
+            ))
+            .expect("create project");
+        let project_id = project["projectId"]
+            .as_str()
+            .expect("projectId")
+            .to_string();
+        let create = |title: &str, lifecycle: &str| -> String {
+            repository
+                .create_session(
+                    &params(json!({
+                        "projectId": project_id,
+                        "kind": "agent",
+                        "agentId": "claude",
+                        "title": title,
+                        "lifecycleState": lifecycle,
+                    })),
+                    false,
+                )
+                .expect("create session")["sessionId"]
+                .as_str()
+                .expect("sessionId")
+                .to_string()
+        };
+        // Closed: the current chat, and one from before the record kept closed chats.
+        let last = create("Ghostex AI", "stopped");
+        let older = create("Ghostex AI \u{b7} 8 Nov, 13:30", "stopped");
+        let other = create("Notes", "stopped");
+        let thread = create("Working thread", "running");
+        db.execute(
+            "INSERT INTO metadata (key, value, updatedAt) VALUES ('chiefSession', ?1, '')",
+            [json!({
+                "projectId": project_id,
+                "sessionId": last,
+                "agentId": "claude",
+                "createdAt": "2026-12-29T00:00:00Z",
+            })
+            .to_string()],
+        )
+        .expect("record");
+        crate::coordinators::insert_coordinator(&db, &project_id, &last, "The goal", "")
+            .expect("coordinator");
+        crate::coordinators::link_thread(&db, &project_id, &thread, &project_id, &last, "task")
+            .expect("link thread");
+
+        let call = |path: &str, body: Value| -> Result<Value, DomainStateError> {
+            match path {
+                "/api/listPreviousSessions" => {
+                    let wanted = body["query"].as_str().unwrap_or_default().to_string();
+                    let row = repository
+                        .get_session(&project_id, &wanted)?
+                        .expect("closed row");
+                    Ok(json!({ "results": [{
+                        "projectId": project_id,
+                        "sessionId": wanted,
+                        "title": row["title"],
+                        "agentId": "claude",
+                        "lifecycleState": "stopped",
+                    }] }))
+                }
+                "/api/createSession" => Ok(json!({
+                    "session": repository.create_session(&params(body), false)?,
+                })),
+                "/api/removeSession" => Ok(json!({})),
+                other => panic!("unexpected call {other}"),
+            }
+        };
+        let restore = |session_id: &str| -> String {
+            let request = RestorePreviousSessionRequest {
+                project_id: project_id.clone(),
+                session_id: session_id.to_string(),
+                reason: "test".to_string(),
+            };
+            restore_previous_session(&request, &repository, &db, true, &call).expect("restore")
+                ["sessionId"]
+                .as_str()
+                .expect("restored id")
+                .to_string()
+        };
+        let restored = [restore(&last), restore(&older)];
+        restore(&other);
+
+        let record = crate::chief::read_record(&db).expect("record");
+        assert_eq!(record.session_id, last);
+        let mut earlier: Vec<&str> = record
+            .earlier
+            .iter()
+            .map(|chat| chat.session_id.as_str())
+            .collect();
+        earlier.sort_unstable();
+        let mut expected: Vec<&str> = restored.iter().map(String::as_str).collect();
+        expected.sort_unstable();
+        assert_eq!(earlier, expected);
+
+        let kept = crate::coordinators::read_coordinator(&db, &project_id, &last)
+            .expect("read")
+            .expect("coordinator stays with the recorded chat");
+        assert_eq!(kept.goal, "The goal");
+        let threads =
+            crate::coordinators::list_threads_for(&db, &project_id, &last).expect("threads");
+        assert_eq!(threads.len(), 1);
+        assert_eq!(threads[0].session_id, thread);
     }
 }

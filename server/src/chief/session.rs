@@ -457,11 +457,47 @@ fn is_ghostex_ai_title(title: &str) -> bool {
         })
 }
 
+/// Whether `key` is one of the chats [`past_chats`] lists, or the current one: in the record, or a
+/// chat of its home project still named after Ghostex AI (one closed before the record kept those).
+pub(crate) fn is_ghostex_ai_chat(db: &Connection, key: &SessionKey) -> bool {
+    read_record(db).is_some_and(|record| belongs_to(db, &record, key))
+}
+
+fn belongs_to(db: &Connection, record: &ChiefRecord, key: &SessionKey) -> bool {
+    record.owns(key)
+        || (record.project_id == key.0
+            && db
+                .query_row(
+                    "SELECT title FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
+                    rusqlite::params![key.0, key.1],
+                    |row| row.get::<_, String>(0),
+                )
+                .is_ok_and(|title| is_ghostex_ai_title(&title)))
+}
+
+/// Whether `key` is the chat Ghostex AI's record names, open or closed.
+///
+/// CDXC:Chief 2026-12-29 WHY: Its goal, memory, threads and `role:chief` belong to Ghostex AI, not to that chat, and the
+/// next open moves them from the recorded chat (`open_chief`). A restore that took them along left them with an earlier
+/// chat, whose threads nobody answers, and the next Ghostex AI started with nothing. The restored chat can't become the
+/// current one instead: only a chat gxserver made for it may hold the head role (head.rs).
+pub(crate) fn is_recorded_chat(db: &Connection, key: &SessionKey) -> bool {
+    read_record(db).is_some_and(|record| record.key() == *key)
+}
+
 /// A closed Ghostex AI chat came back as a new session (previous_session_restore.rs), which takes
 /// its place among the earlier chats; it never becomes the current one.
-pub(crate) fn carry_restored_chat(db: &Connection, old: &SessionKey, new: &SessionKey) {
-    let Some(mut record) = read_record(db).filter(|record| record.owns(old)) else {
-        return;
+pub(crate) fn carry_restored_chat(
+    db: &Connection,
+    old: &SessionKey,
+    new: &SessionKey,
+) -> Result<(), DomainStateError> {
+    let sql = |error: rusqlite::Error| DomainStateError::corrupt_state(error.to_string());
+    // Read and written in one go: a New Chat in between would be overwritten.
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+        .map_err(sql)?;
+    let Some(mut record) = read_record(&tx).filter(|record| belongs_to(&tx, record, old)) else {
+        return Ok(());
     };
     let restored = EarlierChat {
         project_id: new.0.clone(),
@@ -475,7 +511,8 @@ pub(crate) fn carry_restored_chat(db: &Connection, old: &SessionKey, new: &Sessi
         Some(place) => *place = restored,
         None => record.earlier.insert(0, restored),
     }
-    let _ = super::record::store_record(db, &record);
+    super::record::store_record(&tx, &record)?;
+    tx.commit().map_err(sql)
 }
 
 /// The title a closed Ghostex AI chat comes back with when it was closed as the current one, still
@@ -487,8 +524,7 @@ pub(crate) fn restored_chat_title(
     created_at: &str,
 ) -> Option<String> {
     let is_plain = title == super::CHIEF_TITLE || super::OLD_CHIEF_TITLES.contains(&title);
-    (is_plain && read_record(db).is_some_and(|record| record.owns(old)))
-        .then(|| dated_title(super::CHIEF_TITLE, created_at))
+    (is_plain && is_ghostex_ai_chat(db, old)).then(|| dated_title(super::CHIEF_TITLE, created_at))
 }
 
 /// What a chat called `title` is called once a new one took its place: "Ghostex AI · 8 Nov, 13:30",

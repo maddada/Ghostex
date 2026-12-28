@@ -95,7 +95,7 @@ pub(super) fn is_restored_ghostex_ai_chat(
         .and_then(Value::as_str)
         .is_some_and(|session_id| {
             let old = (target_project_id.to_string(), session_id.to_string());
-            crate::chief::read_record(db).is_some_and(|record| record.owns(&old))
+            crate::chief::is_ghostex_ai_chat(db, &old)
         })
 }
 
