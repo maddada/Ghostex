@@ -8,15 +8,15 @@ use std::fs;
 use super::*;
 use tokio::time::{timeout, Duration};
 
-struct Computer {
-    state: Arc<AppState>,
+pub(super) struct Computer {
+    pub(super) state: Arc<AppState>,
     id: &'static str,
     app: crate::events::EventClientReceiver,
     _home: tempfile::TempDir,
 }
 
 impl Computer {
-    async fn new(id: &'static str, settings: Value) -> Computer {
+    pub(super) async fn new(id: &'static str, settings: Value) -> Computer {
         let home = tempfile::tempdir().expect("tempdir");
         let state = test_app_state_for(get_gxserver_paths(Some(home.path().to_path_buf())), id);
         fs::create_dir_all(&state.paths.app_config_dir).expect("config dir");
@@ -42,11 +42,11 @@ impl Computer {
             .join("native-sidebar-settings.json")
     }
 
-    fn write(&self, settings: Value) {
+    pub(super) fn write(&self, settings: Value) {
         fs::write(self.file(), settings.to_string()).expect("settings file");
     }
 
-    fn settings(&self) -> Value {
+    pub(super) fn settings(&self) -> Value {
         serde_json::from_slice(&fs::read(self.file()).expect("settings file")).expect("settings")
     }
 
@@ -129,7 +129,7 @@ async fn exchange(to: &Computer, caller: &Computer, entries: Value) -> Value {
 }
 
 /// Two computers meet, both ways, until neither has news, and their apps save what came.
-async fn meet(one: &mut Computer, other: &mut Computer) {
+pub(super) async fn meet(one: &mut Computer, other: &mut Computer) {
     for _ in 0..3 {
         let entries = exchange(one, other, json!([])).await;
         let entries = exchange(other, one, entries).await;
@@ -140,7 +140,7 @@ async fn meet(one: &mut Computer, other: &mut Computer) {
 }
 
 /// Settings of a computer in use for a while: its Sync switches were decided long ago.
-fn existing(own: Value) -> Value {
+pub(super) fn existing(own: Value) -> Value {
     let mut settings = json!({
         "syncSpaces": false, "syncAppearance": false, "syncAgentDefaults": false,
         "syncAgents": false, "syncSkills": false, "syncAccounts": false, "syncBoosts": false,
