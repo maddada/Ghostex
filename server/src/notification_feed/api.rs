@@ -32,8 +32,26 @@ pub(crate) fn broadcast_notification_feed_changed(state: &AppState) {
     }));
 }
 
-pub(crate) fn read_notification_feed_endpoint(db: &rusqlite::Connection) -> DomainResult<Value> {
-    read_notification_feed_state(db)
+pub(crate) fn read_notification_feed_endpoint(
+    state: &AppState,
+    db: &rusqlite::Connection,
+) -> DomainResult<Value> {
+    let mut feed = read_notification_feed_state(db)?;
+    add_page_answers(state, &mut feed);
+    Ok(feed)
+}
+
+/// Shared pages with answers the user has not seen (visual_pages/answer_notices.rs), beside the rows
+/// because every client reads the feed again when anything here changes.
+fn add_page_answers(state: &AppState, feed: &mut Value) {
+    let mut standing = crate::visual_pages::answer_notices(&state.paths.root_dir);
+    for notice in &mut standing {
+        let id = notice["pageId"].as_str().unwrap_or_default();
+        notice["url"] = json!(crate::visual_pages::local_page_url(state, id));
+    }
+    if !standing.is_empty() {
+        feed["pageAnswers"] = Value::Array(standing);
+    }
 }
 
 pub(crate) fn update_notification_feed_endpoint(
@@ -97,6 +115,12 @@ pub(crate) fn update_notification_feed_endpoint(
         "clearAll" => {
             clear_notification_feed(db)?;
         }
+        // The toast that people answered these shared pages was closed or clicked.
+        "closePageAnswers" => {
+            let ids = optional_text_list(params, "pageIds")?;
+            should_broadcast =
+                crate::visual_pages::close_answer_notices(&state.paths.root_dir, &ids);
+        }
         "" => {
             return Err(DomainStateError::bad_request(
                 "action is required.".to_string(),
@@ -108,7 +132,7 @@ pub(crate) fn update_notification_feed_endpoint(
             )))
         }
     }
-    let feed = read_notification_feed_state(db)?;
+    let feed = read_notification_feed_endpoint(state, db)?;
     if should_broadcast {
         broadcast_notification_feed_changed(state);
     }

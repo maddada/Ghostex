@@ -389,12 +389,16 @@ fn add_page_on_screen_rows(mut rows: Vec<Value>) -> Vec<Value> {
     rows
 }
 
-/// Share link, Import answers, Export as PDF and Reload need the app.
+/// Share link, Send to Claude, Import answers, Export as PDF and Reload need the app.
 pub(crate) fn on_this_client(action: PageAction) -> bool {
     !cfg!(ghostex_web)
         || !matches!(
             action,
-            PageAction::ShareLink | PageAction::Import | PageAction::ExportPdf | PageAction::Reload
+            PageAction::ShareLink
+                | PageAction::SendToClaude
+                | PageAction::Import
+                | PageAction::ExportPdf
+                | PageAction::Reload
         )
 }
 

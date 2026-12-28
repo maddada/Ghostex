@@ -88,11 +88,11 @@ pub(super) fn duration(seconds: f64) -> String {
 }
 
 /// An attribute value as the page wrote it (entities still encoded), safe inside double quotes.
-fn raw_attribute(text: &str) -> String {
+pub(super) fn raw_attribute(text: &str) -> String {
     text.replace('"', "&quot;")
 }
 
-fn escape(text: &str) -> String {
+pub(super) fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('"', "&quot;")
         .replace('<', "&lt;")

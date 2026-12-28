@@ -60,7 +60,8 @@ pub(crate) fn allowed<'a>(method: &Method, path: &'a str) -> Option<&'a str> {
     }
     let valid = match *method {
         Method::GET => {
-            matches!(suffix, "" | "/draft" | "/scroll" | "/image") || assets::is_asset_route(path)
+            matches!(suffix, "" | "/draft" | "/scroll" | "/image" | "/people")
+                || assets::is_asset_route(path)
         }
         Method::POST => matches!(
             suffix,
@@ -71,6 +72,7 @@ pub(crate) fn allowed<'a>(method: &Method, path: &'a str) -> Option<&'a str> {
                 | "/card"
                 | "/hold"
                 | "/notice"
+                | "/people"
                 | "/request-changes"
                 | "/video-check"
         ),

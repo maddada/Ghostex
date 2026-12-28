@@ -4,6 +4,7 @@
 //! kit), `publish` is the authenticated route that stores it, `serve` answers the page itself.
 
 mod answer_changes;
+mod answer_notices;
 mod answers;
 mod assets;
 mod autofix;
@@ -13,6 +14,7 @@ mod builtin;
 mod cards;
 mod change_pictures;
 mod change_send;
+mod claude_copy;
 pub(crate) mod computer;
 mod delivery;
 mod dismissed;
@@ -39,6 +41,7 @@ mod names;
 mod notice;
 mod outside_carry;
 mod over;
+mod people;
 mod pick_markdown;
 mod picture_maker;
 mod prepare;
@@ -66,6 +69,10 @@ mod user_actions;
 mod version;
 mod videos;
 
+pub(crate) use answer_notices::{
+    bring_back_answers, close as close_answer_notices, local_page_url, note_answers_seen,
+    standing as answer_notices,
+};
 pub(crate) use answers::has_real_answers;
 pub(crate) use answers::{
     deliver_message as deliver_chat_message, is_answers_route, mark_flow_page_seen,
@@ -80,6 +87,8 @@ pub(crate) use cards::{
     handle_report_http as handle_report_visual_page_card_http, is_card_route,
     submit_http as submit_card_http,
 };
+pub(crate) use claude_copy::handle_send_page_to_claude_http;
+pub use claude_copy::SEND_PAGE_TO_CLAUDE_ENDPOINT;
 pub(crate) use delivery::{
     is_retried_answer_send, plain_reason as plain_send_reason, resume as resume_answer_deliveries,
     retry as retry_answer_delivery, shared_status as shared_answer_status,
@@ -126,6 +135,7 @@ pub(crate) use notice::{dismiss as dismiss_page_notice, is_notice_route};
 pub(crate) use over::{
     forget_over_reason, note_page_over, over_page_waits, page_asks, page_markup, PageAsks,
 };
+pub(crate) use people::{is_people_route, note_seen as note_people_seen, read as read_page_people};
 pub(crate) use prepare::PAGE_CONTENT_SECURITY_POLICY;
 pub use prepare::{page_too_large, prepare_app, prepare_page};
 pub(crate) use publish::{
@@ -153,7 +163,7 @@ pub(crate) use search_text::{
 };
 pub(crate) use section_numbers::{section_numbers, SectionNumber};
 pub(crate) use serve::{serve, PAGE_SCRIPT_QUERY, VISUAL_PAGE_ROUTE_PREFIX};
-pub(crate) use shared::{shared_page, SHARED_PAGE_CONTENT_SECURITY_POLICY};
+pub(crate) use shared::{online_page, shared_page, SHARED_PAGE_CONTENT_SECURITY_POLICY};
 pub(crate) use size_report::size_report;
 pub(crate) use source::{
     handle_read_http as handle_read_visual_page_source_http,
@@ -186,6 +196,7 @@ pub(crate) use user_actions::{
     UNDO_WITHDRAW_VISUAL_PAGE_ENDPOINT, WITHDRAW_VISUAL_PAGE_ENDPOINT,
 };
 pub(crate) use version::{is_modern_page, PAGE_VERSION_META_TAG};
+pub use videos::inside::MAX_FILM_BYTES;
 pub(crate) use videos::{
     carry_videos, check_page_video, is_video_check_route, is_video_route,
     serve_video as serve_page_video, MediaReport,

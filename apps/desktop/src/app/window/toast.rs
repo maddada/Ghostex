@@ -11,8 +11,8 @@ mod placement;
 mod switch_request;
 
 pub(crate) use card::{
-    StandingUndo, TOAST_CARD_HEIGHT, list_behind_toast, standing_toast, standing_toast_corner,
-    standing_toast_room,
+    PressableToast, StandingUndo, TOAST_CARD_HEIGHT, list_behind_toast, pressable_toast,
+    standing_toast, standing_toast_corner, standing_toast_room,
 };
 use card::{
     behind_divider, one_line, toast_detail_line, toast_dot, toast_row, toast_surface,

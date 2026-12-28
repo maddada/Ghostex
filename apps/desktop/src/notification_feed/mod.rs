@@ -22,6 +22,7 @@ apps/desktop/src/app/gx_store/notifications/.
 
 pub(crate) mod computer_load_banners;
 pub(crate) mod coordinator_ask_banners;
+pub(crate) mod page_answer_banners;
 pub(crate) mod reset_banners;
 
 use std::cell::Cell;
@@ -407,6 +408,9 @@ pub(crate) struct GpuiNotificationFeedState {
     pub(crate) items: Vec<GpuiNotificationFeedItem>,
     /// "<Computer> is offline. …" while a remote computer's rows are hidden.
     pub(crate) offline_notice: Option<String>,
+    /// Shared pages with answers the user has not seen, the latest first
+    /// (native_sidebar/page_answers_notice.rs).
+    pub(crate) page_answers: Vec<ghostex_gx_core::PageAnswerNotice>,
 }
 
 impl Default for GpuiNotificationFeedState {
@@ -422,6 +426,7 @@ impl Default for GpuiNotificationFeedState {
             next_unread_machine: ghostex_gx_core::MachineId::Local,
             items: Vec::new(),
             offline_notice: None,
+            page_answers: Vec::new(),
         }
     }
 }
@@ -567,6 +572,7 @@ impl GpuiNotificationFeedState {
                 .get("offlineNotice")
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_string),
+            page_answers: ghostex_gx_core::page_answer_notices(message),
         })
     }
 }
@@ -787,6 +793,7 @@ impl GhostexGpuiApp {
         // Before the equality return: a computer whose first feed is empty changes nothing here, but
         // it has been read, so its next question is a new one.
         self.deliver_coordinator_ask_banners(&state, cx);
+        self.deliver_page_answer_banners(&state, cx);
         if self.notification_feed_state == state {
             if notifications_open && !unseen_machines.is_empty() {
                 self.gx_store_mark_machines_notifications_seen(unseen_machines, cx);
