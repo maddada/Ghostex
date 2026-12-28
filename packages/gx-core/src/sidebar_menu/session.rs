@@ -1182,7 +1182,7 @@ impl Places<'_, '_> {
                 vec![layout_row(
                     "links",
                     false,
-                    MenuCommand::command(serde_json::json!({
+                    MenuCommand::host(serde_json::json!({
                         "type": "showSessionLinks",
                         "sessionId": id,
                     })),
