@@ -452,7 +452,6 @@ async fn bench_64_stand_in_acp_chats_cpu_hotspots() {
             crate::server::coordinator_compaction::CoordinatorCompactionTracker::default();
         let mut gates = HashMap::new();
         let in_flight = HashSet::new();
-        let retry = HashMap::new();
         let now_iso = crate::presentation::now_iso();
         for tick in 0..10i64 {
             let mut session_cache = crate::coordinators::TickSessionCache::new(&db, &repo);
@@ -464,7 +463,6 @@ async fn bench_64_stand_in_acp_chats_cpu_hotspots() {
                 &mut session_cache,
                 &mut gates,
                 &in_flight,
-                &retry,
                 false,
                 1_700_000_000_000 + tick * 1_000,
                 &now_iso,

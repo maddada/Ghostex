@@ -923,7 +923,6 @@ async fn coordinator_compaction_deduplicates_channel_state_per_tick() {
             crate::server::coordinator_compaction::CoordinatorCompactionTracker::default();
         let mut gates = HashMap::new();
         let in_flight = HashSet::new();
-        let retry = HashMap::new();
         let now_iso = crate::presentation::now_iso();
         let mut cache = crate::coordinators::TickSessionCache::new(&db, &repo);
         let _ = tracker.tick(
@@ -934,7 +933,6 @@ async fn coordinator_compaction_deduplicates_channel_state_per_tick() {
             &mut cache,
             &mut gates,
             &in_flight,
-            &retry,
             false,
             1_700_000_000_000,
             &now_iso,
