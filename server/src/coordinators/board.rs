@@ -833,7 +833,7 @@ pub fn handle_board_request(
         let reason = text(work, "reason");
         json!({
             "item": text(work, "ref").replacen('W', "B", 1),
-            "group": board_group(status, &reason),
+            "group": if status == "idle" { status } else { board_group(status, &reason) },
             "reason": reason,
             "work": work,
         })
