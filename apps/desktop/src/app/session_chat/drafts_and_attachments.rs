@@ -959,9 +959,11 @@ impl GhostexGpuiApp {
         };
         if let Some(content) = self.pending_session_chat_composer_insert.remove(&key) {
             let elsewhere = self.island_without_keyboard(session_id);
-            view.update(cx, |view, cx| match elsewhere {
-                true => view.append_prompt_without_focus(&content, cx),
-                false => view.append_prompt(&content, cx),
+            let typed_ahead = self.session_chats_typed_ahead.remove(&key);
+            view.update(cx, |view, cx| match (typed_ahead, elsewhere) {
+                (true, _) => view.put_typed_ahead(&content, !elsewhere, cx),
+                (false, true) => view.append_prompt_without_focus(&content, cx),
+                (false, false) => view.append_prompt(&content, cx),
             });
             self.help_chat_timing_tab_step(
                 session_id,

@@ -499,7 +499,9 @@ impl GhostexGpuiApp {
     /// What was typed for `made` goes into its message box once that is there.
     pub(crate) fn box_opens_with(&mut self, made: &SessionKey, typed: &str) {
         if !typed.trim().is_empty() {
-            self.hold_for_chat_composer_of(crate::app::islands::workspace_key(made), typed);
+            let chat = crate::app::islands::workspace_key(made);
+            self.session_chats_typed_ahead.insert(chat.clone());
+            self.hold_for_chat_composer_of(chat, typed);
         }
     }
 
