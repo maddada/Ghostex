@@ -24,13 +24,15 @@ pub(crate) use endpoint::{
     REMOTE_SCREEN_ENDPOINTS,
 };
 pub(crate) use gate::remote_screen_enabled;
-pub(crate) use helper::{helper_opens_displays_by_id, helper_supports_fn_key};
+pub(crate) use helper::{
+    helper_opens_displays_by_id, helper_supports_fn_key, trail as helper_trail,
+};
 #[cfg(target_os = "linux")]
 pub(crate) use lock::is_screen_locked;
 pub(crate) use proxy::handle_remote_screen_proxy;
 pub(crate) use switch::dispatch as remote_screen_switch;
 pub use switch::REMOTE_SCREEN_SWITCH_ENDPOINT;
-pub(crate) use watch::{note_settings_changed, start_remote_screen_watch};
+pub(crate) use watch::{helper_download_changed, note_settings_changed, start_remote_screen_watch};
 
 /// A device was removed from this computer: its saved Allow goes and its open screen closes now.
 pub(crate) fn forget_device(paths: &crate::paths::GxserverPaths, device_id: &str) {

@@ -41,14 +41,30 @@ pub(crate) fn gpui_current_zmx_prompt_editor_attach_mode_is_monaco() -> bool {
     {
         return false;
     }
+    // An editor that isn't here yet counts: Ctrl+G downloads it before it reaches the terminal
+    // (terminal_sync/prompt_editor.rs).
     gpui_prompt_editor_backend_setting_is_monaco()
-        && gpui_resolved_ghostex_editor_executable().is_some()
+        && (gpui_resolved_ghostex_editor_executable().is_some()
+            || crate::app::first_use::obtainable(crate::app::first_use::PROMPT_EDITOR))
 }
 
 pub(crate) fn gpui_resolved_ghostex_editor_executable() -> Option<PathBuf> {
     env::var_os("GHOSTEX_EDITOR_APP")
         .and_then(|value| gpui_ghostex_editor_executable_candidate(PathBuf::from(value)))
         .or_else(gpui_default_ghostex_editor_executable)
+}
+
+/// The first-use part: a release leaves the editor out of the app (packages/first-use/parts.json).
+/// It is version-matched like the bundled one, so it comes before any standalone install.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn gpui_downloaded_ghostex_editor_executable() -> Option<PathBuf> {
+    let folder = crate::app::first_use::installed(crate::app::first_use::PROMPT_EDITOR)?;
+    let program = if cfg!(target_os = "macos") {
+        "GhostexEditor.app"
+    } else {
+        "GhostexEditor.exe"
+    };
+    gpui_ghostex_editor_executable_candidate(folder.join(program))
 }
 
 #[cfg(target_os = "macos")]
@@ -63,6 +79,7 @@ pub(crate) fn gpui_default_ghostex_editor_executable() -> Option<PathBuf> {
         .and_then(|resources_dir| {
             gpui_ghostex_editor_executable_candidate(resources_dir.join("GhostexEditor.app"))
         })
+        .or_else(gpui_downloaded_ghostex_editor_executable)
         .or_else(|| {
             gpui_ghostex_editor_executable_candidate(
                 gpui_home_dir().join("Applications/GhostexEditor.app"),
@@ -99,6 +116,7 @@ pub(crate) fn gpui_default_ghostex_editor_executable() -> Option<PathBuf> {
     env::current_exe()
         .ok()
         .and_then(|executable| ghostex_editor_client::bundled_executable(&executable))
+        .or_else(gpui_downloaded_ghostex_editor_executable)
         .or_else(|| {
             env::var_os("LOCALAPPDATA").and_then(|value| {
                 gpui_ghostex_editor_executable_candidate(

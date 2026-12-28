@@ -1,11 +1,16 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import {
-  MANAGE_AGENTATION_BUNDLE,
   MANAGE_PAGE_FEEDBACK_HEADER_SOURCE,
   buildManageAgentationBootstrapScript,
   injectManageAgentationScript,
   manageHtmlPageName,
 } from './html-viewer';
+
+const AGENTATION_BUNDLE = readFileSync(
+  new URL('../../../vendor/agentation/agentation.generated.js', import.meta.url),
+  'utf8'
+);
 
 const renamePageFeedbackHeader = new Function(
   `${MANAGE_PAGE_FEEDBACK_HEADER_SOURCE}\nreturn renamePageFeedbackHeader;`
@@ -73,7 +78,7 @@ describe('Agentation bootstrap', () => {
   });
 
   test('runs the bundled fork, not a CDN copy, and turns on Send with screenshot references', () => {
-    expect(MANAGE_AGENTATION_BUNDLE.split('\n')[0]).toMatch(/fork maddada\/agentation [0-9a-f]{40}\)/u);
+    expect(AGENTATION_BUNDLE.split('\n')[0]).toMatch(/fork maddada\/agentation [0-9a-f]{40}\)/u);
     const script = buildManageAgentationBootstrapScript('docs/a.html');
     expect(script).not.toContain('esm.sh');
     expect(script).toContain('screenshotReference');
@@ -89,7 +94,11 @@ describe('Agentation bootstrap', () => {
       createElement: () => script,
       body: { appendChild: () => undefined },
     } as unknown as Document;
-    injectManageAgentationScript(page, 'docs/a.html');
+    injectManageAgentationScript(page, 'docs/a.html', {
+      on: false,
+      theme: 'dark',
+      bundle: AGENTATION_BUNDLE,
+    });
     const source = script.textContent;
     expect(source.startsWith('/*! Agentation')).toBe(true);
     expect(source).toContain('const lib = __ghostexAgentation;');

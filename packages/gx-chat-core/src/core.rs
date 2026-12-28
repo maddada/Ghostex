@@ -5,7 +5,6 @@
 //! afterwards (`crate::document::assemble`). The port fills the family handlers one directory at a
 //! time (`docs/2026-09-21/rust-chat/PLAN.md` step 3) without this file changing.
 
-use crate::dispatch::events;
 use crate::document::{
     assemble, assemble_with, frame_parts, frame_parts_with_items, Document, Frame, FrameParts,
     ItemsSplice, MinimapMarker, RowDetails, TranscriptItem,
@@ -14,6 +13,7 @@ use crate::effect::Effect;
 use crate::event::Event;
 use crate::state::{ChatContext, ChatState};
 use crate::transcript::items::ItemRows;
+use crate::turn;
 
 /// One chat's brain.
 ///
@@ -232,29 +232,8 @@ impl ChatCore {
     /// `context` carries the host's clock and UTC offset for this turn; every deadline, elapsed
     /// label, retry backoff and local-midnight boundary is measured against it, which is what
     /// makes the same inputs produce the same document.
-    pub fn handle(&mut self, mut event: Event, context: ChatContext) -> Vec<Effect> {
+    pub fn handle(&mut self, event: Event, context: ChatContext) -> Vec<Effect> {
         self.context = context;
-        if let Event::RpcSettled { outcome, .. } = &mut event {
-            crate::session::reads::humanize_unreachable(
-                outcome,
-                crate::session::computer::unreachable_message(&self.state),
-            );
-            // Any call the service answers, not only a transcript read, says it is back; the
-            // composer's own calls are often the first through once a busy gxserver recovers.
-            let answered = match &**outcome {
-                crate::wire::RpcOutcome::Ok { .. } => true,
-                crate::wire::RpcOutcome::Err { code, .. } => {
-                    !crate::session::reads::is_unreachable(code.as_deref())
-                }
-            };
-            crate::session::unreachable_grace::note(&mut self.state, &self.context, answered);
-            if answered && self.state.messages.unreachable_since_ms.is_some() {
-                crate::session::reads::note_reachable(&mut self.state, &self.context, true);
-            }
-        }
-        // Index zero of the turn's clock reads is `now_ms` itself.
-        self.state.core.clock_cursor = 1;
-        self.state.core.skip_probe_if_unrequested = false;
         // A tick is the host's timer firing, so the host holds no timer now: the wake it was told
         // is spent, and the next one must reach it even when it is the same delay.
         let tick_pre = if matches!(event, Event::Tick) {
@@ -263,40 +242,9 @@ impl ChatCore {
         } else {
             None
         };
-        // `dispatch` routes the event to its owner and then runs the six per-family settle hooks
-        // in a fixed order, which is where every `useMemo` and `useEffect` of the TypeScript lives.
-        //
-        // A batch storage answer is ONE host round trip carrying several records, so it is
-        // expanded into the per-key answers it stands for and dispatched in order. Every family's
-        // existing arm then serves it unchanged, and the whole batch still publishes once: the
-        // republish below runs after the last of them.
-        let mut effects = Vec::new();
-        // A hidden chat held its redraw clocks and its accounts poll; the tick right after the
-        // show fires whatever they owe, so the document this turn publishes is already current.
-        let shown_again =
-            self.state.core.hidden && matches!(event, Event::Visibility { shown: true });
-        for expanded in expand(event) {
-            effects.extend(events::dispatch(&mut self.state, &expanded, &self.context));
-        }
-        if shown_again {
-            effects.extend(events::dispatch(
-                &mut self.state,
-                &Event::Tick,
-                &self.context,
-            ));
-        }
-        // Any call that hands the agent a message ends the new chat's worktree tray, whichever
-        // family made it (a form answer, Send now), before this turn's document is built.
-        crate::menus::draft_worktree::note_first_message(&mut self.state, false, &effects);
+        let mut effects = turn::dispatch(&mut self.state, event, &self.context);
         effects.extend(self.refresh_state());
-        // An answered Live page's questions, for its receipt (`page_labels`), once the rows above
-        // say which pages were answered.
-        effects.extend(crate::transcript::page_labels::ask_missing(&mut self.state));
-        // The text of a sent message its command does not show, for its card.
-        effects.extend(crate::transcript::sent_texts::ask_missing(
-            &mut self.state,
-            &self.context,
-        ));
+        effects.extend(turn::ask_missing(&mut self.state, &self.context));
         if tick_pre
             .as_ref()
             .is_some_and(|pre| pre.is_noop(self, &effects))
@@ -542,16 +490,7 @@ impl ChatCore {
     /// The state steps of a publish, which later dispatches read and a hidden chat still runs on
     /// every turn ([`HiddenRebuild`]).
     fn refresh_state(&mut self) -> Vec<Effect> {
-        crate::session::working::stamp_working_started(&mut self.state, self.context.now_ms);
-        // The two `useEffect`s the TypeScript ran before the composition read their state: the
-        // pending echoes pruned against the authoritative list, and the pending tool row dropped
-        // once the transcript retired it.
-        crate::session::before_compose(&mut self.state, &self.context);
-        let working = crate::session::working::is_working(&self.state);
-        crate::session::composition::compose_cached(&mut self.state, None, working);
-        // `presentation.update(state.messages, …)` runs here in `publish`, on the list the
-        // composition above has just produced.
-        crate::transcript::rows::refresh(&mut self.state, &self.context);
+        turn::refresh(&mut self.state, &self.context);
         // Transcript search reads the rows `rows::refresh` just built and may ask for an older page.
         let effects = crate::extras::settle::settle_search(&mut self.state, &self.context);
         // A "Go to chat" on a Resources item older than the loaded rows scrolls once they hold it.
@@ -784,31 +723,6 @@ impl ChatCore {
         self.document = document;
         self.published_context = self.context.clone();
         self.revision += 1;
-    }
-}
-
-/// One event, or the per-key answers a batch answer stands for.
-///
-/// `composer('asyncQuestionRead')` and `composer('asyncQuestionRetire')` each touch two stores and
-/// answer once, so the core asks for them as one effect and hears back one event. Every family
-/// reads storage per key, so the answer is fanned out here rather than in six settle hooks.
-fn expand(event: Event) -> Vec<Event> {
-    match event {
-        Event::StorageBatchLoaded { records } => records
-            .into_iter()
-            .map(|record| Event::StorageLoaded {
-                key: record.key,
-                value: record.value,
-            })
-            .collect(),
-        Event::StorageBatchWritten { keys, error } => keys
-            .into_iter()
-            .map(|key| Event::StorageWritten {
-                key,
-                error: error.clone(),
-            })
-            .collect(),
-        other => vec![other],
     }
 }
 

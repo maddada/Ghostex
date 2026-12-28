@@ -247,6 +247,7 @@ pub(crate) fn sweep(home: &std::path::Path) {
 /// `passwordRunStart`: the steps the `ghostex` command in the terminal runs now, read again from
 /// the package manager just before (the click may have been a while ago). `run_id` is `None` for a
 /// `ghostex agent-cli update` typed in a terminal of the user's own, which makes its own run.
+#[crate::one_copy]
 pub(crate) async fn start(
     paths: &GxserverPaths,
     run_id: Option<&str>,

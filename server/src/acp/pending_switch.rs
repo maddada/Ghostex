@@ -323,6 +323,7 @@ async fn tick(state: &Arc<AppState>) {
     }
 }
 
+#[crate::one_copy]
 pub(crate) async fn broadcast_state(state: &AppState, project_id: &str, session_id: &str) {
     let paths = state.paths.clone();
     let server_id = state.metadata.server_id.clone();

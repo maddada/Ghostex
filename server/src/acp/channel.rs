@@ -194,6 +194,7 @@ pub(crate) async fn request(
     request_while(project_id, session_id, kind, params, timeout, None).await
 }
 
+#[crate::one_copy]
 async fn request_while(
     project_id: &str,
     session_id: &str,
@@ -511,6 +512,7 @@ pub(crate) fn cached_session_title(project_id: &str, session_id: &str) -> Option
 }
 
 /// Send a user prompt (text + optional image file paths) to an ACP session.
+#[crate::one_copy]
 pub(crate) async fn send(
     paths: &crate::paths::GxserverPaths,
     target: &SessionChatSendTarget,
@@ -614,6 +616,7 @@ pub(crate) async fn send_while(
 /// Steer a running Non-CLI turn (for example delivering an async question answer to Codex via
 /// `turn/steer`), falling back to `send(..., interrupt: true)` if the host does not advertise
 /// `"steer"`.
+#[crate::one_copy]
 pub(crate) async fn steer(
     paths: &crate::paths::GxserverPaths,
     target: &SessionChatSendTarget,
@@ -761,6 +764,7 @@ pub(crate) async fn answer_permission(
 }
 
 /// Answer a pending interactive question prompt on an ACP/Non-CLI session.
+#[crate::one_copy]
 pub(crate) async fn answer_question(
     project_id: &str,
     session_id: &str,
@@ -821,6 +825,7 @@ pub(crate) async fn stage_question(
 /// Change model/effort on a live ACP session, for the agent `family` the pick was made for.
 ///
 /// CDXC:Drafts 2026-11-30 WHY: A new chat switched to another agent keeps the old agent's Native host connected for about 0.3 s after `switchDraftAgent` answers, and a model picked for the new agent reached that old host and was counted as applied (a Cursor model set on Claude, and saved as Cursor's default). A pick whose family is not the connected host's waits as if no host were connected, so it stays pending until the right host is up.
+#[crate::one_copy]
 pub(crate) async fn set_model(
     project_id: &str,
     session_id: &str,
@@ -966,6 +971,7 @@ pub(crate) async fn set_agent(
 
 /// Persist the remembered ACP approval level on the session's `runtimeSettings` in `state.db`,
 /// with `picked` recording whether the user chose it (`acpApprovalLevelPicked`).
+#[crate::one_copy]
 pub(crate) async fn persist_approval_level(
     state: &AppState,
     project_id: &str,
@@ -1027,6 +1033,7 @@ pub(crate) async fn persist_approval_level(
 
 /// Read the session's current ACP approval level (live channel first, then persisted SQLite value,
 /// failing closed to `Ask` when unknown).
+#[crate::one_copy]
 pub(crate) async fn current_approval_level(
     state: &AppState,
     project_id: &str,
@@ -2231,6 +2238,7 @@ pub(crate) fn session_explicitly_terminal(session: &Value) -> bool {
 /// A coordinator's active threads run in their own sessions and their reports queue, so they never
 /// block switching a coordinator between turns. Also requires `can_start_on_its_conversation` so
 /// cycling never discards an unwritten or uncaptured history.
+#[crate::one_copy]
 pub(crate) async fn check_session_safe_to_switch_now(
     state: &AppState,
     project_id: &str,
@@ -2710,6 +2718,7 @@ struct PriorSwitchFields {
 /// and cycling the provider. Rolls back exact prior fields, attempts a best-effort Terminal
 /// re-wake if `/api/wakeSession` failed after `/api/sleepSession`, and always broadcasts
 /// `sessionUpdated` so no client is left with stale state.
+#[crate::one_copy]
 pub(crate) async fn execute_switch_to_acp(
     state: &AppState,
     project_id: &str,

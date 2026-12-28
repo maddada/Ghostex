@@ -384,7 +384,7 @@ export async function collectComponentTagState({ baselines, identities, repo = c
     const platforms = {};
     const prefix = `${tag}-`;
     for (const asset of assets) {
-      if (!asset.name.startsWith(prefix) || !asset.name.endsWith('.tar.gz')) continue;
+      if (!asset.name.startsWith(prefix) || !/\.tar\.[gx]z$/u.test(asset.name)) continue;
       const platform = asset.name.slice(prefix.length, -'.tar.gz'.length);
       if (!platform || platform.includes('.')) continue;
       platforms[platform] = {
