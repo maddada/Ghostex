@@ -2,7 +2,7 @@
 //! drop's writes applied.
 //!
 //! SEE-ALSO: packages/gx-core/src/sidebar_drag/session_drop.rs (the writes),
-//! apps/desktop/src/app/native_sidebar/drag.rs (the line).
+//! apps/desktop/src/app/native_sidebar/drop_lines.rs (the line).
 
 use std::collections::HashMap;
 use std::sync::Arc;

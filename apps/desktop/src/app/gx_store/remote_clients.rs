@@ -938,7 +938,7 @@ impl GhostexGpuiApp {
     /// Drains all active remote clients in one pass before running a single coalesced sidebar and
     /// HUD flush. Leading updates after a quiet period flush immediately (0 ms latency); rapid
     /// bursts of non-urgent remote deltas accumulate in `core` and flush once on a trailing timer.
-    fn gx_store_pump_all_remote(&mut self, cx: &mut gpui::Context<Self>) {
+    pub(super) fn gx_store_pump_all_remote(&mut self, cx: &mut gpui::Context<Self>) {
         let active: Vec<(String, u64)> = self
             .gx_store
             .remote
@@ -1004,7 +1004,6 @@ impl GhostexGpuiApp {
         self.gx_store.remote.flush_scheduled = true;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
-            super::drag_rest::drag_rests(&this, cx).await;
             let _ = this.update(cx, |this, cx| {
                 this.gx_store.remote.flush_scheduled = false;
                 this.gx_store_flush_remote_updates(cx);
@@ -1013,7 +1012,7 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    fn gx_store_flush_remote_updates(&mut self, cx: &mut gpui::Context<Self>) {
+    pub(super) fn gx_store_flush_remote_updates(&mut self, cx: &mut gpui::Context<Self>) {
         let pending = std::mem::take(&mut self.gx_store.remote.pending_flush);
         if pending.is_empty() {
             return;

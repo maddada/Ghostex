@@ -624,25 +624,38 @@ impl GhostexGpuiApp {
 
     pub(crate) fn finish_native_sidebar_drop(&mut self, cx: &mut Context<Self>) {
         if let Some(command) = self.native_sidebar.drop_command.take() {
-            if command["type"] == super::selection_drag::SELECTION_COMMAND {
-                self.finish_native_sidebar_selection_drop(&command, cx);
-            } else if command.get("place").is_some() {
-                self.gx_store_drop_chat_in_place(&command, cx);
-            } else if Self::is_unified_pinned_drop(&command) {
-                self.finish_unified_pinned_drop(&command, cx);
-            } else if command["pinnedReorder"] == true {
-                // A pinned row among the drawn Pinned rows (gx-core sidebar_drag/pinned_order.rs):
-                // performed from the drop plan's own pin calls, like a section move.
-                self.move_native_sidebar_session_to_section(&command, cx);
-            } else if command["type"] == "moveSessionToSection" {
-                self.move_native_sidebar_session_to_section(&command, cx);
-            } else {
-                self.dispatch_native_sidebar_ui(command, cx);
-            }
+            // After the mouse handler: what is taken in first can need the window it runs in.
+            let app = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = app.update(cx, |app, cx| {
+                    #[cfg(not(ghostex_web))]
+                    app.gx_store_take_in_waiting(cx);
+                    app.perform_native_sidebar_drop(command, cx);
+                });
+            });
         }
         // A row drag that crossed an Agents pane hid the pane surfaces for its drop zones; a drop
         // back in the sidebar is the release the window root never sees.
         self.finish_workspace_tab_drag(cx);
+        cx.notify();
+    }
+
+    fn perform_native_sidebar_drop(&mut self, command: Value, cx: &mut Context<Self>) {
+        if command["type"] == super::selection_drag::SELECTION_COMMAND {
+            self.finish_native_sidebar_selection_drop(&command, cx);
+        } else if command.get("place").is_some() {
+            self.gx_store_drop_chat_in_place(&command, cx);
+        } else if Self::is_unified_pinned_drop(&command) {
+            self.finish_unified_pinned_drop(&command, cx);
+        } else if command["pinnedReorder"] == true {
+            // A pinned row among the drawn Pinned rows (gx-core sidebar_drag/pinned_order.rs):
+            // performed from the drop plan's own pin calls, like a section move.
+            self.move_native_sidebar_session_to_section(&command, cx);
+        } else if command["type"] == "moveSessionToSection" {
+            self.move_native_sidebar_session_to_section(&command, cx);
+        } else {
+            self.dispatch_native_sidebar_ui(command, cx);
+        }
         cx.notify();
     }
 

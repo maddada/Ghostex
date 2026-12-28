@@ -9,9 +9,10 @@ use crate::GhostexGpuiApp;
 
 /// A pointer that stood still this long rests.
 const REST: Duration = Duration::from_millis(100);
-/// Nothing waits longer than this, however long the pointer keeps moving: a command of the `ghostex`
-/// CLI comes the same way and waits 8 seconds for its answer (server `APP_TIMEOUT_MS`).
-const LONGEST: Duration = Duration::from_secs(4);
+/// Nothing waits longer than this, however long the pointer keeps moving: what the server asks the
+/// app comes the same way, and the shortest it waits for an answer is 2.5 seconds
+/// (server/src/freefall/remote.rs).
+const LONGEST: Duration = Duration::from_secs(2);
 
 /// Returns once no drag is under way, or the one that is stands still.
 ///
@@ -24,24 +25,35 @@ pub(super) async fn drag_rests(app: &WeakEntity<GhostexGpuiApp>, cx: &mut AsyncA
         let Ok(Some(place)) = app.update(cx, |app, cx| app.dragged_to(cx)) else {
             return;
         };
-        if last.replace(place) == Some(place) {
+        if last.as_ref() == Some(&place) {
             return;
         }
+        last = Some(place);
         cx.background_executor().timer(REST).await;
     }
 }
 
 impl GhostexGpuiApp {
-    /// Where the pointer is during a drag, and how far the sidebar's list is scrolled: held at the
-    /// list's edge, the pointer rests and the list moves.
-    fn dragged_to(&self, cx: &mut Context<Self>) -> Option<(Point<Pixels>, Point<Pixels>)> {
+    /// Where the pointer is during a drag, as each window has it (the revealed sidebar is one of its
+    /// own), and how far the sidebar's list is scrolled: held at the list's edge, the pointer rests
+    /// and the list moves.
+    fn dragged_to(&self, cx: &mut Context<Self>) -> Option<(Vec<Point<Pixels>>, Point<Pixels>)> {
         if !cx.has_active_drag() {
             return None;
         }
-        let pointer = self
-            .main_window_handle?
-            .update(cx, |_, window, _| window.mouse_position())
-            .ok()?;
-        Some((pointer, self.native_sidebar.scroll.offset()))
+        let mut pointers = Vec::new();
+        for window in cx.windows() {
+            pointers.extend(window.update(cx, |_, window, _| window.mouse_position()));
+        }
+        Some((pointers, self.native_sidebar.scroll.offset()))
+    }
+
+    /// Takes in what waited, before a drop is written: it still says the order from before the drop
+    /// and would put the row back until the server answers.
+    pub(crate) fn gx_store_take_in_waiting(&mut self, cx: &mut Context<Self>) {
+        // A client whose thread ended is noticed by its own loop (`start_gx_store_client`).
+        self.gx_store_pump(cx);
+        self.gx_store_pump_all_remote(cx);
+        self.gx_store_flush_remote_updates(cx);
     }
 }

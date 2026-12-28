@@ -572,7 +572,7 @@ impl GhostexGpuiApp {
     /// Applies what the client delivered and follows up on it. Repaints only when the focused or
     /// visible sessions moved, because focus is the only store state the screen reads so far.
     /// Returns `true` when the client's thread is gone.
-    fn gx_store_pump(&mut self, cx: &mut gpui::Context<Self>) -> bool {
+    pub(super) fn gx_store_pump(&mut self, cx: &mut gpui::Context<Self>) -> bool {
         let outcome = self.gx_store.pump();
         let renderer_commands = std::mem::take(&mut self.gx_store.pending_renderer_commands);
         if !renderer_commands.is_empty() {
