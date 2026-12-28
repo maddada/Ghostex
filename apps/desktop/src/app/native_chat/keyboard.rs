@@ -855,7 +855,9 @@ impl NativeChatView {
             window.prevent_default();
         } else if key.key == "escape" && !key.modifiers.shift {
             // Shift+Esc opens the Commands panel (openCommandsPanelSecondKey), never an interrupt.
-            if this.maximized_window.is_some() {
+            // Held down it may just have closed a card (secret_panel.rs), which is no interrupt.
+            if event.is_held {
+            } else if this.maximized_window.is_some() {
                 this.close_maximized(cx);
             } else {
                 this.invoke(

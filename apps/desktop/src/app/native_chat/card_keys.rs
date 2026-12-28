@@ -84,7 +84,8 @@ impl NativeChatView {
             }
             answer if notice => {
                 if let Some(answer) = self.notice_answer(answer) {
-                    self.invoke(answer["command"].clone(), cx);
+                    self.run_row_answer(&answer["command"], window, cx);
+                    self.close_dock_ask_modal(cx);
                 }
             }
             answer => self.answer_question_by_key(&row, answer, window, cx),

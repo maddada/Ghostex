@@ -33,7 +33,7 @@ impl InboxPage {
     /// approval): it takes no answer again until it has been up for a moment, and a press still
     /// held down answers nothing.
     fn note_card_asks(&mut self, row: &Value) {
-        let asks = ["id", "card", "requestId", "title", "command"]
+        let asks = ["id", "title", "offer", "allows"]
             .map(|part| row[part].to_string())
             .join("\n");
         if self.run_view.asks.as_ref() == Some(&asks) {
@@ -151,7 +151,7 @@ impl InboxPage {
             .text_size(at(16.0))
             .line_height(at(24.0))
             .font_weight(FontWeight::MEDIUM)
-            .text_color(hsla(p.foreground))
+            .text_color(colors.strengthened(colors.prose))
             .child(masked_string(run_title(row)));
         let mut frame = CardFrame::new(
             "inbox-notice",

@@ -217,7 +217,7 @@ impl NativeChatView {
             move |this: &mut Self, _, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
                     // An Enter meant for what was there before a floating card came up.
-                    let floats = this.floating_secret().as_ref() == Some(&request_id);
+                    let floats = this.secret_on_card().as_ref() == Some(&request_id);
                     if !floats || this.card_armed() {
                         this.save_secret_request(&request_id, cx);
                     }

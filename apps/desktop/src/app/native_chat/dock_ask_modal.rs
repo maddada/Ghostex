@@ -238,6 +238,47 @@ fn settled_toast(how: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
+/// Gives the panel's window the height `want` about its middle, so a long card stays inside the main
+/// window: about `centre` (in the main window's content) while it is not shown yet, else about where
+/// it is now, or up from its bottom edge (`moved_on`). Where a window cannot be placed (Wayland, the
+/// web build) it only takes the height.
+#[cfg(not(all(target_os = "macos", not(ghostex_web))))]
+fn fit_window(
+    handle: gpui::AnyWindowHandle,
+    chat: &Entity<NativeChatView>,
+    at: gpui::Bounds<gpui::Pixels>,
+    centre: Option<gpui::Point<gpui::Pixels>>,
+    want: f32,
+    moved_on: bool,
+    cx: &mut gpui::App,
+) {
+    let size = gpui::size(at.size.width, px(want));
+    let main = chat.update(cx, |chat, cx| {
+        let parent = chat.child_window_parent(cx);
+        chat.open_main_window(cx).map(|main| (main, parent))
+    });
+    let moved = main.is_some_and(|(main, parent)| {
+        let content = main.update(cx, |_, window, _| {
+            super::child_window::content_bounds(window)
+        });
+        content.is_ok_and(|content| {
+            let top = match centre {
+                Some(centre) => centre.y - size.height / 2.0,
+                None if moved_on => at.bottom() - content.origin.y - size.height,
+                None => at.center().y - content.origin.y - size.height / 2.0,
+            };
+            let left = centre.map_or(at.origin.x - content.origin.x, |centre| {
+                centre.x - size.width / 2.0
+            });
+            let frame = gpui::Bounds::new(gpui::point(left, top), size);
+            super::child_window::move_child_window(handle, parent, frame, cx)
+        })
+    });
+    if !moved {
+        let _ = handle.update(cx, |_, window, _| window.resize(size));
+    }
+}
+
 /// The panel window's view: the chat draws what is in it (`dock_ask_panel`).
 struct DockAskPanel {
     chat: Entity<NativeChatView>,
@@ -258,6 +299,9 @@ struct DockAskPanel {
     border: gpui::Rgba,
     /// The app behind the panel, blurred as it opened; none where the system blurs behind it.
     frozen: Option<crate::app::helpers::FrozenGlass>,
+    /// The middle of the chat's pane in the main window's content, which the panel opens around.
+    #[cfg_attr(all(target_os = "macos", not(ghostex_web)), allow(dead_code))]
+    centre: gpui::Point<gpui::Pixels>,
     /// The main window's height when the panel opened, which caps how tall it fits itself.
     main_height: f32,
     /// The room a suggestion's panel keeps for the longer ones after it, and the row it was worked
@@ -280,6 +324,8 @@ impl DockAskPanel {
         let fit_attempts = self.fit_attempts.clone();
         let border = self.border;
         let main_height = self.main_height;
+        #[cfg(not(all(target_os = "macos", not(ghostex_web))))]
+        let (chat, centre) = (self.chat.clone(), Some(self.centre));
         gpui::canvas(
             move |_, window, cx| {
                 let (head, text, foot) = measured.get();
@@ -353,9 +399,12 @@ impl DockAskPanel {
                     }
                     #[cfg(not(all(target_os = "macos", not(ghostex_web))))]
                     {
-                        let _ = cx;
-                        window.on_next_frame(move |window, _| {
-                            window.resize(gpui::size(width, px(want)));
+                        let handle = window.window_handle();
+                        let at = window.bounds();
+                        let centre = centre.filter(|_| is_held);
+                        let chat = chat.clone();
+                        cx.defer(move |cx| {
+                            fit_window(handle, &chat, at, centre, want, moved_on, cx);
                         });
                     }
                     return;
@@ -776,7 +825,7 @@ impl NativeChatView {
         // The click arrives while the main window is mid-update: its frame is read in the deferred
         // pass (maximized.rs `sync_maximized_window`).
         cx.defer(move |cx| {
-            let Ok((bounds, popup_owner, main_height, frozen)) =
+            let Ok((bounds, centre, popup_owner, main_height, frozen)) =
                 main.update(cx, |_, window, cx| {
                     let content = super::child_window::content_bounds(window);
                     let area = if pane.size.width > px(0.0) {
@@ -796,6 +845,7 @@ impl NativeChatView {
                     let height = px(open_height).min(area.size.height - px(2.0 * CARD_MARGIN));
                     (
                         gpui::Bounds::centered_at(area.center(), gpui::size(width, height)),
+                        area.center() - content.origin,
                         crate::app::window::popup_frame::PopupOwner::of(window, cx),
                         main_height,
                         #[cfg(not(ghostex_web))]
@@ -904,6 +954,7 @@ impl NativeChatView {
                                 fit_attempts: Rc::new(Cell::new(0)),
                                 border,
                                 frozen,
+                                centre,
                                 main_height,
                                 room: Default::default(),
                                 _chat: observed,

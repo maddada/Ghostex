@@ -243,7 +243,7 @@ impl NativeChatView {
                 .flex_shrink_0()
                 .px(px(CARD_PAD_X * s))
                 .pb(px(4.0 * s))
-                .child(title)
+                .child(title.text_color(p.strengthened(p.prose)))
                 .on_mouse_down(gpui::MouseButton::Right, cx.listener(Self::panel_text_menu)),
             None => parts.head,
         };

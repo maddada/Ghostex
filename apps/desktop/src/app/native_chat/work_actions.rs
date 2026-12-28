@@ -399,6 +399,10 @@ impl NativeChatView {
                             this.open_row_reply(&command, window, cx);
                         } else {
                             this.run_row_answer(&command, window, cx);
+                            // Its card goes with it, as a question's does.
+                            if row_key.starts_with(super::notice_card::NOTICE_KEY) {
+                                this.close_dock_ask_modal(cx);
+                            }
                         }
                     }),
                 )

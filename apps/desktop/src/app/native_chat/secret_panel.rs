@@ -52,7 +52,7 @@ impl NativeChatView {
     }
 
     /// The request the card shows now.
-    fn secret_on_card(&self) -> Option<String> {
+    pub(super) fn secret_on_card(&self) -> Option<String> {
         let row = &self.floating_notice()["ask"]["row"];
         (row["kind"] == "secret").then(|| text(row, "requestId"))
     }
