@@ -15,7 +15,7 @@ use gpui_component::ElementExt as _;
 use super::back_forward::BackForwardPlace;
 use super::bar_buttons::{self, SlotLook};
 use super::middle_click::BarButton;
-use super::page_bar::{OUTSIDE, PageAsked, PageFace, PageWish, page_controls_least};
+use super::page_bar::{ADDRESS_MORE, OUTSIDE, PageAsked, PageFace, PageWish, page_controls_least};
 use super::stage::{AddTabAsked, CloseAsked, Face, Favicon, IslandsStage};
 use super::tabs::{BETWEEN, FROM_EDGE, readable, second_of_two};
 use crate::GhostexGpuiApp;
@@ -40,6 +40,10 @@ const END: f32 = 6.0;
 /// What a chat's title or an island's tabs keep beside the header's controls, and the tabs beside a
 /// page's Annotate.
 const NAME_LEAST: f32 = 120.0;
+/// How much of the bar the tab of a page on its own has at least.
+const ONE_LEAST: f32 = 0.2;
+/// How wide each tab stays when a page's address beside them needs room.
+const TAB_READABLE: f32 = 110.0;
 /// Kept free beside an island's tabs, to pick the island up by.
 const GRIP: f32 = 20.0;
 const BAR_GROUP: &str = "island-bar";
@@ -283,7 +287,11 @@ impl IslandsStage {
         // The three dots, fill and the close button.
         let ends = 3.0 * BUTTON + 2.0 * GAP;
         let free = room - ends - GAP;
-        let name = NAME_LEAST + page.map_or(0.0, |_| page_controls_least(true) + GAP);
+        let tabs_least = match tile.tabs.len() == 1 && page.is_some() {
+            true => (room * ONE_LEAST).min(NAME_LEAST),
+            false => NAME_LEAST,
+        };
+        let name = tabs_least + page.map_or(0.0, |_| page_controls_least(true) + GAP);
         let spare = free - name;
         let opens =
             page.is_some_and(|page| page.web || self.typed_address(content, page, cx).is_some());
@@ -322,7 +330,7 @@ impl IslandsStage {
         let slots = self.render_bar_slots(tile, &slots, views, named, window, cx);
         let controls = page_controls_least(true) + outside_room;
         let beside = room - add_tab_room - buttons - 2.0 * GAP - controls;
-        let annotate = beside >= NAME_LEAST;
+        let annotate = beside >= tabs_least;
         let add_tab_btn = adds_tabs.then(|| {
             // The key adds it in the pane the user is in.
             let tip = match current {
@@ -370,6 +378,12 @@ impl IslandsStage {
                     let page =
                         page.map_or(0.0, |_| page_controls_least(annotate) + outside_room + GAP);
                     let room = (room - buttons - GAP - page - add_tab_room - GRIP).max(0.0);
+                    // The address stays readable before the tabs get wider than they need.
+                    let readable_tabs = tile.tabs.len() as f32 * (TAB_READABLE + BETWEEN);
+                    let room = match page > 0.0 {
+                        true => room - (room - readable_tabs).clamp(0.0, ADDRESS_MORE),
+                        false => room,
+                    };
                     let spare = spare_it(false);
                     what.gap(at_scale(BETWEEN))
                         .on_children_prepainted(move |at, _, _| {

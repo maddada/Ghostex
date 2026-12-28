@@ -36,6 +36,8 @@ use crate::app::titlebar::browser_toolbar_buttons::show_address_field_menu;
 const TEXT: f32 = 13.5;
 const BUTTON: f32 = 26.0;
 const ADDRESS_LEAST: f32 = 60.0;
+/// What tabs with room to spare leave it on top, which shows most sites whole.
+pub(super) const ADDRESS_MORE: f32 = 90.0;
 /// What is left of it in the narrowest pane, which has Back and Forward and fill in its bar too.
 const ADDRESS_SHORTEST: f32 = 36.0;
 /// Room for a whole address while it is typed, and as wide before, so a click moves nothing.
