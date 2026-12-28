@@ -331,6 +331,17 @@ pub fn refuses(text: &str) -> bool {
     }
 }
 
+/// Whether `text` is short enough to be an answer to "who is this for?", and doesn't begin like the
+/// rest of a sentence.
+pub fn is_short_answer(text: &str) -> bool {
+    const GOES_ON: [&str; 7] = ["and", "also", "but", "so", "then", "or", "because"];
+    let said = words(text);
+    said.len() <= 3
+        && said
+            .first()
+            .is_some_and(|word| !GOES_ON.contains(&word.letters.as_str()))
+}
+
 /// Whether `text` stops where more has to come: "Don't", and then "send it".
 pub fn stops_short(text: &str) -> bool {
     words(text)
@@ -1297,6 +1308,8 @@ mod tests {
         assert_eq!(id("The Website Coordinator."), Some("1"));
         assert_eq!(id("Yes, send it to the Website Coordinator"), Some("1"));
         assert_eq!(id("The second one"), Some("2"));
+        assert!(is_short_answer("Settings") && is_short_answer("the settings page"));
+        assert!(!is_short_answer("and the settings") && !is_short_answer("the website needs it"));
     }
 
     #[test]

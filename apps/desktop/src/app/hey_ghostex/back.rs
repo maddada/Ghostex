@@ -44,6 +44,7 @@ struct Answering {
     sound_began: Instant,
     heard_to: Duration,
     words: String,
+    answered: String,
     /// `changed`, `written`, `spoken` and `loud`.
     times: (Instant, Instant, Instant, Instant),
     mouse: (bool, Option<Point<Pixels>>),
@@ -319,6 +320,7 @@ impl GhostexGpuiApp {
                 sound_began: talk.sound_began,
                 heard_to: talk.heard_to,
                 words: std::mem::take(&mut talk.words),
+                answered: std::mem::take(&mut talk.answered),
                 times: (talk.changed, talk.written, talk.spoken, talk.loud),
                 mouse: (talk.pointed, talk.mouse),
             });
@@ -337,11 +339,8 @@ impl GhostexGpuiApp {
         talk.by_pause = by_pause;
         talk.words_were_typed = words_were_typed;
         if let Some(answers) = answers {
-            // Whatever opened the list for them answered these words.
-            if !matches!(why, Why::Unsure) {
-                talk.answered = answers.words.clone();
-                talk.went_on = matches!(why, Why::Held { went_on: true });
-            }
+            talk.answered = answers.answered;
+            talk.went_on = matches!(why, Why::Held { went_on: true });
             (talk.recording, talk.words) = (Some(answers.recording), answers.words);
             (talk.sound_began, talk.heard_to) = (answers.sound_began, answers.heard_to);
             (talk.changed, talk.written, talk.spoken, talk.loud) = answers.times;

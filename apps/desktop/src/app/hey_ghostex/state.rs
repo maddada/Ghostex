@@ -285,6 +285,20 @@ impl Talk {
         wait.over_all_seen(&sound, since, now)
     }
 
+    /// The user went on with something that is no answer, or was about to when the card closed.
+    pub(super) fn goes_on(&self) -> bool {
+        let said = words::after_answered(&self.words, &self.answered);
+        self.went_on
+            || self.by_pause
+                && !matches!(self.stage, Stage::Talking)
+                && words::says_something(said)
+                && !words::goes_ahead(said)
+                && !words::wants_change(said)
+                && !words::refuses(said)
+                && words::ending(said) != Ending::Cancel
+                && words::called(said, &self.targets).is_none()
+    }
+
     /// The answer to the picked chat is complete. Words come in pieces, so after "don't" the "send it"
     /// may be on its way.
     pub(super) fn answered_in_full(&self, now: Instant) -> bool {
