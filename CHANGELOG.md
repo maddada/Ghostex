@@ -36,6 +36,7 @@
 - **Panes in Ghostex Flow make room at once.** Hold a pane at the top or the side of another one and the others move right away. Before, there was a short delay, longest at the right side.
 - **Coordinators compact at the size Settings shows.** They started at 175K although Compact chats above said 200K. Now they wait for that size, then compact at the next quiet moment. Reports from their threads still wait until it is done.
 - **No terminal windows flash up on Windows after a crash.** When Ghostex had closed unexpectedly, small black windows could appear for a moment the next time you opened it.
+- **Active projects leaves out old projects.** A chat that waits for you keeps its project there for 24 hours, then only a working chat or using the project brings it back. What waits is still in the Inbox and on the project itself.
 
 ## 14.3.0 - 2026-12-27
 

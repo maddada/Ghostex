@@ -5,7 +5,7 @@
 //! User: "i wanna add a feature called 'active projects' and it should just show the projects that i'm actively working on from all spaces in 1 place so i can jump between them easily without switching spaces". Then, on the design page: a project is active while a session of it works, waits on the user or still runs something in the background, or was used in the last 8 hours (Q2651 B, no pins); the list is flat, in the Spaces row's order and each Space's own project order, with no Space headers (Q2652 D); a project row is the one its own Space draws, unfolded with every session (Q2653 A); a project leaves the list as soon as neither rule holds, with no fade (Q2654 A); and it works in the Project and the Unified sidebar, across every connected computer (Q2655 A). The project holding the session open now always stays, so opening a session from the list never makes it vanish under the pointer. Selecting it never moves another Space's selection, and opening a session from it keeps it selected.
 //!
 //! CDXC:Spaces 2026-12-28 DECISION:
-//! User: "also please let's remove from "active" space old projects if possible even if they have pings/etc". A session that waits on the user keeps its project for 24 hours from when it began to wait or was last used, whichever is later; one that works or still runs something in the background keeps it with no end. Only this list drops the project: the wait stays in the Inbox, on the project itself and on its own Space's tile. Supersedes the part of 2026-11-12 where a waiting session kept its project with no end.
+//! User: "also please let's remove from "active" space old projects if possible even if they have pings/etc". A session that waits on the user keeps its project for 24 hours from when it began to wait or was last used, whichever is later, also while something it started (a dev server) still runs in the background; one that works, or waits for nothing and still runs something in the background, keeps it with no end. Only this list drops the project: the wait stays in the Inbox, on the project itself and on its own Space's tile. Supersedes the part of 2026-11-12 where a waiting session kept its project with no end.
 //! SEE-ALSO: packages/settings-catalog/src/spaces.rs (`ACTIVE_PROJECTS_KEY`), assemble.rs (the list), unified_sidebar/build.rs (the Unified scope), apps/desktop/src/app/native_sidebar/active_projects.rs (the star tile).
 
 use super::inputs::{SidebarInputs, LOCAL_MACHINE_ID};
@@ -34,7 +34,7 @@ pub(crate) fn row_keeps_active(row: &SessionRow, now_ms: u64) -> (bool, Option<u
     if row.is_browser {
         return (false, None);
     }
-    if row.activity == "working" || row.shows_background_work() {
+    if row.activity == "working" {
         return (true, None);
     }
     let ends = if row.needs_you().is_some() {
@@ -47,6 +47,8 @@ pub(crate) fn row_keeps_active(row: &SessionRow, now_ms: u64) -> (bool, Option<u
         .flatten()
         .max()
         .map(|at| at + ACTIVE_WAITING_MS)
+    } else if row.shows_background_work() {
+        return (true, None);
     } else {
         row.timing
             .last_interaction_ms
