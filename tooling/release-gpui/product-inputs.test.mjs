@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, test } from 'vitest';
 import {
   CODE_SERVER_IDENTITY_REVISION,
@@ -18,6 +19,8 @@ import {
 import { createGitTreeReader, normalizePathspec } from './fingerprint.mjs';
 import { defaultScope } from './product-inputs.mjs';
 import { CODE_SERVER_COMPONENT_IDENTITY_REVISION } from './code-server-component-identity.mjs';
+import { computePlan } from './plan.mjs';
+import { THREADED_PLAN_WARN_BYTES, compactPlanForThreading } from './plan-cli.mjs';
 
 const reader = createGitTreeReader({ repoRoot: process.cwd() });
 const entries = reader.listTree('HEAD');
@@ -170,6 +173,163 @@ describe('release product input map', () => {
     }
   });
 
+  test('claims or explicitly ignores every tracked apps/* and packages/* directory', () => {
+    const prefixes = positivePathspecs().map(({ prefix }) => prefix);
+    const ignored = new Set(IGNORED_FOR_RELEASE.map((entry) => entry.path));
+    const subdirs = new Set();
+    for (const entryPath of trackedPaths) {
+      const parts = entryPath.split('/');
+      if ((parts[0] === 'apps' || parts[0] === 'packages') && parts.length >= 2) {
+        subdirs.add(`${parts[0]}/${parts[1]}`);
+      }
+    }
+    const unclassified = [...subdirs].sort().filter((dir) => {
+      if (ignored.has(dir)) return false;
+      return !prefixes.some((prefix) => prefix === dir || prefix.startsWith(`${dir}/`) || dir.startsWith(`${prefix}/`));
+    });
+    expect(unclassified).toEqual([]);
+  });
+
+  /*
+   * Prevents a repeat of missing bundled crates/helpers (e.g. apps/tray-helper, workspace
+   * crates under packages/ or vendored crates under .dependencies/): every shipped Rust crate
+   * and its transitive local Cargo path dependencies must be covered by the products that build
+   * or seal it (directly or via composedFrom).
+   */
+  test('covers every shipped Rust crate and its transitive local Cargo path dependencies', () => {
+    const cfgMatchesOs = (cfgExpr, os) => {
+      const targetOsMatches = [...cfgExpr.matchAll(/target_os\s*=\s*"([^"]+)"/gu)].map((match) => match[1]);
+      if (targetOsMatches.length > 0) return targetOsMatches.includes(os);
+      if (/\bwindows\b/u.test(cfgExpr)) return os === 'windows';
+      if (/\bunix\b/u.test(cfgExpr)) return os === 'macos' || os === 'linux' || os === 'android';
+      return true;
+    };
+
+    const parseWorkspaceDeps = (manifestDir) => {
+      const manifestPath = `${manifestDir}/Cargo.toml`;
+      if (!existsSync(manifestPath)) return new Map();
+      const map = new Map();
+      let inWorkspaceDeps = false;
+      for (const rawLine of readFileSync(manifestPath, 'utf8').split('\n')) {
+        const line = rawLine.replace(/#.*$/u, '').trim();
+        if (!line) continue;
+        if (line.startsWith('[')) {
+          inWorkspaceDeps = line === '[workspace.dependencies]';
+          continue;
+        }
+        if (!inWorkspaceDeps) continue;
+        const match = /^([A-Za-z0-9_-]+)\s*=\s*\{[^}]*\bpath\s*=\s*"([^"]+)"/u.exec(line);
+        if (match) map.set(match[1], path.posix.normalize(path.posix.join(manifestDir, match[2])));
+      }
+      return map;
+    };
+
+    const directLocalDeps = (crateDir, os, workspaceDeps) => {
+      const manifestPath = `${crateDir}/Cargo.toml`;
+      if (!existsSync(manifestPath)) return [];
+      const deps = new Set();
+      let sectionActive = false;
+      for (const rawLine of readFileSync(manifestPath, 'utf8').split('\n')) {
+        const line = rawLine.replace(/#.*$/u, '').trim();
+        if (!line) continue;
+        if (line.startsWith('[')) {
+          if (line === '[dependencies]' || line === '[build-dependencies]' || line.startsWith('[patch.')) {
+            sectionActive = true;
+          } else {
+            const targetMatch = /^\[target\.'cfg\((.+)\)'\.(?:dependencies|build-dependencies)\]$/u.exec(line);
+            sectionActive = targetMatch ? cfgMatchesOs(targetMatch[1], os) : false;
+          }
+          continue;
+        }
+        if (!sectionActive) continue;
+        const pathMatch = /\bpath\s*=\s*"([^"]+)"/u.exec(line);
+        if (pathMatch) {
+          deps.add(path.posix.normalize(path.posix.join(crateDir, pathMatch[1])));
+          continue;
+        }
+        const wsMatch = /^([A-Za-z0-9_-]+)\s*=\s*\{[^}]*\bworkspace\s*=\s*true\b/u.exec(line);
+        if (wsMatch && workspaceDeps.has(wsMatch[1])) deps.add(workspaceDeps.get(wsMatch[1]));
+      }
+      return [...deps];
+    };
+
+    const transitiveLocalCrates = (rootCrateDir, os) => {
+      const workspaceDeps = parseWorkspaceDeps(rootCrateDir);
+      const visited = new Set([rootCrateDir]);
+      const queue = [rootCrateDir];
+      while (queue.length > 0) {
+        const current = queue.shift();
+        for (const dep of directLocalDeps(current, os, workspaceDeps)) {
+          if (visited.has(dep)) continue;
+          visited.add(dep);
+          queue.push(dep);
+        }
+      }
+      return [...visited].sort();
+    };
+
+    const nodeCovers = (nodeId, targetPath, seen = new Set()) => {
+      if (seen.has(nodeId)) return false;
+      seen.add(nodeId);
+      const parsed = nodePathspecs(nodeId).map((declaration) => normalizePathspec(declaration.pathspec));
+      const excluded = parsed
+        .filter((spec) => spec.negative)
+        .some((spec) => targetPath === spec.prefix || targetPath.startsWith(`${spec.prefix}/`));
+      const matchedOwn =
+        !excluded &&
+        parsed
+          .filter((spec) => !spec.negative)
+          .some((spec) => targetPath === spec.prefix || targetPath.startsWith(`${spec.prefix}/`));
+      if (matchedOwn) return true;
+      return (NODES[nodeId].composedFrom ?? []).some((child) => nodeCovers(child, targetPath, seen));
+    };
+
+    const desktopProducts = PRODUCT_IDS.filter(
+      (id) => id === 'macos-arm64' || id.startsWith('linux-') || id.startsWith('windows-')
+    );
+    const gxserverProducts = ['gxserver-linux-x64', 'gxserver-linux-arm64'];
+    const windowsProducts = ['windows-x64', 'windows-arm64'];
+    const shippedCrates = [
+      { crateDir: 'apps/desktop', products: desktopProducts },
+      { crateDir: 'server', products: [...gxserverProducts, 'macos-arm64', ...windowsProducts] },
+      { crateDir: 'apps/tray-helper', products: [...gxserverProducts, ...desktopProducts] },
+      { crateDir: 'apps/screen-helper', products: desktopProducts },
+      { crateDir: 'apps/editor/desktop', products: windowsProducts },
+      { crateDir: 'packages/video-convert', products: desktopProducts },
+      { crateDir: 'tooling/code-grammars-common', products: desktopProducts },
+      { crateDir: 'tooling/diagrams-maths', products: desktopProducts },
+      { crateDir: 'tooling/code-grammars', products: desktopProducts },
+      { crateDir: 'server/collab', products: desktopProducts },
+      { crateDir: 'server/storage-scan', products: desktopProducts },
+      { crateDir: 'packages/gx-chat-wasm', products: ['android'] },
+    ];
+
+    const missing = [];
+    for (const { crateDir, products } of shippedCrates) {
+      for (const productId of products) {
+        const os = productDefinition(productId).platform.os;
+        for (const dep of transitiveLocalCrates(crateDir, os)) {
+          if (!nodeCovers(productId, dep)) missing.push(`${productId} (${crateDir} -> ${dep})`);
+        }
+      }
+    }
+    expect(missing).toEqual([]);
+  });
+
+  test('keeps the threaded release plan within the 128 KiB review threshold', () => {
+    const sha = reader.resolve('HEAD');
+    const plan = computePlan({
+      entries,
+      isAncestor: () => false,
+      readObject: (objectId) => reader.readObject(objectId),
+      scope: defaultScope(),
+      sourceSha: sha,
+      version: '15.0.0',
+    });
+    const threadedBytes = Buffer.byteLength(JSON.stringify(compactPlanForThreading(plan)), 'utf8');
+    expect(threadedBytes).toBeLessThanOrEqual(THREADED_PLAN_WARN_BYTES);
+  });
+
   test('encodes the cross-cutting invalidation rules', () => {
     const specs = (nodeId) => nodePathspecs(nodeId).map((declaration) => declaration.pathspec);
     for (const desktop of [
@@ -188,11 +348,10 @@ describe('release product input map', () => {
       /* Rule 1: protocol coupling and the embedded gxserver payload. */
       expect(specs(desktop)).toContain('server/**');
       expect(specs(desktop)).toContain('apps/tray-helper/**');
-      expect(specs(desktop)).toContain('packages/paths/**');
-      /* Rule 2: CEF surfaces are built from the shared React trees. */
-      expect(specs(desktop)).toContain('packages/shared/**');
-      expect(specs(desktop)).toContain('packages/core-ui/**');
-      expect(specs(desktop)).toContain('packages/components/**');
+      /* Rule 2: workspace Rust crates and shared React trees live under packages/** (minus Android-only WASM crates). */
+      expect(specs(desktop)).toContain('packages/**');
+      expect(specs(desktop)).toContain(':(exclude)packages/gx-chat-wasm');
+      expect(specs(desktop)).toContain(':(exclude)packages/gx-chat-json');
       /* apps/desktop/** already covers apps/desktop/views/**, so it is not declared separately. */
       expect(specs(desktop)).toContain('apps/desktop/**');
       /* Rule 4: patched dependency gitlinks. */
