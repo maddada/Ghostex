@@ -165,7 +165,8 @@ fn sending_page(path: &str) -> Option<&str> {
     let (id, suffix) = path
         .strip_prefix(VISUAL_PAGE_ROUTE_PREFIX)?
         .split_at_checked(32)?;
-    (is_page_id(id) && matches!(suffix, "/answers" | "/card" | "/request-changes")).then_some(id)
+    (is_page_id(id) && matches!(suffix, "/answers" | "/card" | "/hold" | "/request-changes"))
+        .then_some(id)
 }
 
 /// Whether a request must ask [`pass_on`] first.

@@ -270,19 +270,36 @@ impl VoiceAgentTab {
                 rows.push(row);
             }
         }
-        if visible(HOTKEY) {
+        // The hotkey, microphone and spacing are this computer's own.
+        let here = self.dictate.machine.is_none();
+        if here && visible(HOTKEY) {
             rows.push(self.hotkey_row(p, cx));
         }
-        if visible(HOTKEY_MODE) {
+        if here && visible(HOTKEY_MODE) {
             rows.push(self.hotkey_mode_row(p, cx));
         }
-        if visible(MICROPHONE) {
+        if here && visible(MICROPHONE) {
             rows.push(self.microphone_row(p, window, cx));
         }
-        if visible(SPACING) {
+        if here && visible(SPACING) {
             rows.push(self.spacing_row(p, cx));
         }
         rows.extend(remove_hex);
+        // A search that finds only those, with another computer picked, says where they are.
+        let own = [HOTKEY, HOTKEY_MODE, MICROPHONE, SPACING];
+        if !here && rows.is_empty() && own.into_iter().any(|row| visible(row)) {
+            rows.push(
+                div()
+                    .px(px(16.0))
+                    .py(px(12.0))
+                    .text_size(px(12.5))
+                    .text_color(hsla(p.muted))
+                    .child(ghostex_i18n::tr(
+                        "The hotkey, microphone and spacing are each computer's own. Go back to this computer to change them.",
+                    ))
+                    .into_any_element(),
+            );
+        }
         // A search that hides the Engine row still shows the failure, under the rows it found.
         if let Some(card) = action_card {
             rows.push(card_inset(card));

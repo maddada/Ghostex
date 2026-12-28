@@ -3,7 +3,7 @@
 use ghostex_gx_core::{MachineId, SessionKey};
 use serde_json::{Value, json};
 
-use crate::app::gx_store::gx_rpc;
+use crate::app::gx_store::{AskedFrom, gx_rpc};
 use crate::app::helpers::*;
 use crate::app::window::*;
 use crate::*;
@@ -36,10 +36,11 @@ impl GhostexGpuiApp {
             "requestId": request_id,
             "computers": self.computers_beside(remote.as_deref()),
         });
+        let asked = self.gx_store_asked_from();
         cx.spawn(async move |this, cx| {
             let answer = gx_rpc(target, "/api/startProjectChat", params).await;
             let _ = this.update(cx, |this, cx| match answer {
-                Ok(answer) => this.open_project_chat(remote, &answer, cx),
+                Ok(answer) => this.open_project_chat(&asked, remote, &answer, cx),
                 Err(error) => {
                     let older =
                         matches!(error.code.as_deref(), Some("notFound" | "unknownEndpoint"))
@@ -90,6 +91,7 @@ impl GhostexGpuiApp {
 
     fn open_project_chat(
         &mut self,
+        asked: &AskedFrom,
         remote: Option<String>,
         answer: &Value,
         cx: &mut gpui::Context<Self>,
@@ -98,24 +100,18 @@ impl GhostexGpuiApp {
         let (project_id, session_id) = (text("projectId"), text("sessionId"));
         let interface = self.gx_store_preferred_interface(&text("agentId"));
         self.remove_native_app_modal_window(cx);
-        let Some(machine_id) = remote else {
-            self.gx_store_focus_created_session(
-                &project_id,
-                &session_id,
-                true,
-                Some(&interface),
-                cx,
-            );
-            return;
+        let (session, view) = match remote {
+            None => (
+                SessionKey::local(project_id, session_id),
+                Some(interface.as_str()),
+            ),
+            // As a new agent session on a remote project opens (gx_store/create/agent.rs).
+            Some(machine_id) => (
+                SessionKey::remote(machine_id, project_id, session_id),
+                (interface == "chat").then_some("chat"),
+            ),
         };
-        // As a new agent session on a remote project opens (gx_store/create/agent.rs).
-        let session = SessionKey::remote(machine_id, project_id, session_id);
-        let payload = ghostex_gx_core::open_created_remote_session_terminal(
-            &session.to_sidebar_session_id(),
-            true,
-            (interface == "chat").then_some("chat"),
-        );
-        self.receive_sidebar_native_project_path_action_payload(&payload.to_string(), cx);
+        self.gx_store_open_created_session(asked, &session, true, view, cx);
     }
 
     fn ask_agent_failed(&mut self, message: String, cx: &mut gpui::Context<Self>) {

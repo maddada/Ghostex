@@ -287,6 +287,13 @@ pub(crate) fn session_links_visible(is_coordinator: bool) -> bool {
             == Some(true)
 }
 
+/// Whether the row can draw a line under its title at all (`native_session_extra_lines`).
+pub(super) fn can_have_extra_lines(session: &NativeSidebarSession) -> bool {
+    session.links.is_some()
+        || super::threads::worktree_branch_label(session).is_some()
+        || super::threads::thread_project_label(session).is_some()
+}
+
 impl GhostexGpuiApp {
     pub(crate) fn session_links_hidden(&self, key: &ghostex_gx_core::SessionKey) -> bool {
         self.gx_store

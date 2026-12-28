@@ -297,6 +297,12 @@ pub(crate) struct NativeSidebarSpace {
     /// A hidden Space, in the row only while Show Hidden is on, and drawn dimmed there.
     #[serde(default)]
     pub(crate) hidden: bool,
+    /// Muted: no dots (gx-core `SpaceView::muted`).
+    #[serde(default)]
+    pub(crate) muted: bool,
+    /// How many of its chats wait on the user, said only on its hover card.
+    #[serde(default)]
+    pub(crate) muted_waiting: usize,
     /// Another workspace's Space this window shows too: that workspace's id and name (gx-core
     /// `SpaceView::joined_workspace`). Its hover card names that workspace.
     #[serde(default)]

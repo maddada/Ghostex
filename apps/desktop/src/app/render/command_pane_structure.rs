@@ -67,7 +67,7 @@ impl GhostexGpuiApp {
                         false,
                         project_editor_companion_divider_background_color(),
                         WORKSPACE_SPLIT_HANDLE_THICKNESS,
-                        glass_clear(project_editor_shell_background_color()),
+                        pane_ground(project_editor_shell_background_color()),
                     )
                 };
                 h_flex()
@@ -126,7 +126,7 @@ impl GhostexGpuiApp {
                 false,
                 workspace_pane_border_color(),
                 COMMAND_PANE_SPLIT_HANDLE_THICKNESS,
-                glass_clear(command_pane_chrome_color()),
+                terminal_pane_ground(command_pane_chrome_color()),
             )
         };
 
@@ -344,7 +344,7 @@ impl GhostexGpuiApp {
             .bg(if floating {
                 command_pane_chrome_color()
             } else {
-                glass_clear(command_pane_chrome_color())
+                terminal_pane_ground(command_pane_chrome_color())
             })
             .when(floating, |this| {
                 this.absolute()

@@ -3,7 +3,7 @@
 //! source of the copy; these rows only place the key on the right page.
 
 use crate::data::{DEFAULT_EDITOR_COMMAND_OPTIONS, SESSION_TITLE_GENERATION_AGENT_OPTIONS};
-use crate::json::{Opt, opt};
+use crate::json::{opt, Opt};
 
 /// A Settings page as the Help files name it: its id and title.
 pub(crate) type Tab = (&'static str, &'static str);
@@ -190,6 +190,17 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section_title: "Views",
         title: "Hide Changes view",
         subtitle: "Stop offering the Changes view, so it is missing from the view panel tab strip, its + menu and the view picker.",
+        options: &[],
+        user_only: false,
+    },
+    Supplemental {
+        key: "issuesViewTabHidden",
+        tab: EXTENSIONS,
+        group: None,
+        section: "viewOrder",
+        section_title: "Views",
+        title: "Hide Issues view",
+        subtitle: "Stop offering the Issues view, which shows once Linear, Jira or GitHub is connected. Tickets stay linked to your chats.",
         options: &[],
         user_only: false,
     },

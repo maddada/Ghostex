@@ -156,7 +156,9 @@ impl GhostexGpuiApp {
                 self.titlebar_open_targets_popup_content_height()
                     + self.header_menu_unpin_rows_height(kind)
             }
-            GpuiTitlebarPopupKind::Notifications => TITLEBAR_POPUP_NOTIFICATIONS_MAX_HEIGHT,
+            GpuiTitlebarPopupKind::Notifications => {
+                crate::app::window::titlebar_notifications_panel::notifications_dropdown_size().1
+            }
             GpuiTitlebarPopupKind::Jobs => crate::app::window::jobs_popover::jobs_popover_height(
                 self.background_jobs.jobs.len(),
             ),

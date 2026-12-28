@@ -446,6 +446,7 @@ impl Render for AutomationDialog {
         } else {
             "Create automation"
         };
+        crate::app::window::window_name::name_window(window, title, cx);
         let header = modal_header(&self.palette, title, Some(description));
         let body = self.render_body(window, cx);
         let footer = self.render_footer(cx);

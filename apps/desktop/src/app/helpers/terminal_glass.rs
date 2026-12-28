@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use gpui::{Bounds, Hsla, IntoElement, Pixels, Styled as _, Window, canvas, fill, point, px};
 
 use crate::app::helpers::project::colors::*;
+use crate::app::helpers::window_art::art_reading_wash;
 use crate::app::helpers::window_glass::*;
 
 /// CDXC:Terminal 2026-10-14 DECISION:
@@ -36,6 +37,13 @@ pub(crate) fn terminal_glass_cutout_active() -> bool {
 fn terminal_glass_fill() -> Hsla {
     let percent = f32::from(TERMINAL_GLASS_PERCENT.load(Ordering::Relaxed)) / 100.0;
     workspace_background_color().opacity(work_area_glass_alpha() * percent)
+}
+
+/// `pane_ground` for a pane of terminals: Background opacity thins the calm wash over an artwork
+/// as it thins the tint, so a see-through terminal stays one.
+pub(crate) fn terminal_pane_ground(solid: Hsla) -> Hsla {
+    let percent = f32::from(TERMINAL_GLASS_PERCENT.load(Ordering::Relaxed)) / 100.0;
+    art_reading_wash().map_or_else(|| glass_clear(solid), |wash| wash.opacity(percent))
 }
 
 thread_local! {

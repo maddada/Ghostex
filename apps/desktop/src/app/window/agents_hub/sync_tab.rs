@@ -25,20 +25,9 @@ const SYNC_LIST_WIDTH: f32 = 288.0;
 
 /// The two-pane frame the Sharing between agents view draws in (the tabbed Hub's
 /// `.agents-hub-layout`).
-fn hub_layout(hp: &HubPalette) -> gpui::Div {
-    let frame = match hp.backdrop {
-        Some(backdrop) => backdrop.panel(12.0),
-        None => div()
-            .relative()
-            .bg(hsla(hp.panel))
-            .border_1()
-            .border_color(hsla(hp.line))
-            .rounded(px(12.0))
-            .overflow_hidden(),
-    };
-    frame
-        .flex()
-        .flex_row()
+fn hub_layout() -> gpui::Div {
+    h_flex()
+        .relative()
         .flex_1()
         .size_full()
         .min_w_0()
@@ -276,7 +265,7 @@ impl GpuiAgentsHubModalWindow {
                     .child(detail),
             )
             .child(Scrollbar::vertical(&self.sync.detail_scroll));
-        hub_layout(&hp)
+        hub_layout()
             .child(list_pane)
             .child(detail_pane)
             .when(self.sync.sheet.is_some(), |this| {

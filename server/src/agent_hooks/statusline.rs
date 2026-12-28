@@ -267,7 +267,8 @@ fn agent_statusline_command(script: &Path, wrapped: Option<&str>) -> String {
 #[cfg(windows)]
 fn agent_statusline_command(script: &Path, wrapped: Option<&str>) -> String {
     use base64::Engine as _;
-    let executable = std::env::current_exe().unwrap_or_default();
+    let executable =
+        ghostex_paths::chat_link::plain_windows_path(std::env::current_exe().unwrap_or_default());
     let claude = !script
         .file_name()
         .and_then(|name| name.to_str())

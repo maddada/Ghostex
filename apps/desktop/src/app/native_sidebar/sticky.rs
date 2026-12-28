@@ -99,6 +99,7 @@ impl GhostexGpuiApp {
     ) -> Option<AnyElement> {
         let height = px(30.0 * appearance.scale);
         let (group, bounds, y) = self.native_sticky_project_placement(snapshot, appearance)?;
+        self.native_sidebar.drop_lines.note_header(y + height);
         let root = self.native_sidebar.bounds;
         // CDXC:Projects 2026-10-06 WHY:
         // The recorded bounds are the header box's, which already include the chevron slot at its left edge (the box reaches left by a negative margin). The pinned wrapper starts at those bounds, pads its left by that same reach so the header's negative margin lands on the wrapper's edge instead of being clipped, and keeps the header's 3px right margin.
