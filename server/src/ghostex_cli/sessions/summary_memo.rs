@@ -105,7 +105,7 @@ pub(crate) fn begin_summary_run(
 
 /// The modification time in nanoseconds and the size of `state.db` and `state.db-wal`, `-` for a
 /// missing file. One space-free word.
-pub(crate) fn database_stamp() -> String {
+fn database_stamp() -> String {
     let root = gxserver_root();
     ["state.db", "state.db-wal"]
         .iter()
