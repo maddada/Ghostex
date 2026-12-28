@@ -335,6 +335,9 @@ impl IslandsStage {
             .items_center()
             .justify_center()
             .overflow_hidden()
+            .rounded(px(RADIUS * zoom))
+            // On an artwork the text needs the calm the panes give theirs.
+            .when_some(art_reading_wash(), |area, wash| area.bg(wash))
             .opacity(opacity)
             .child(
                 div()
@@ -475,7 +478,7 @@ impl IslandsStage {
                 .rounded(px(radius))
                 .border_1()
                 .border_color(line)
-                .bg(ink.opacity(0.03))
+                .bg(art_reading_wash().unwrap_or(ink.opacity(0.03)))
                 .opacity(opacity)
                 .child(inside.opacity(free))
                 .into_any_element(),
