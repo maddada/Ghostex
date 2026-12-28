@@ -100,10 +100,17 @@ pub(crate) fn chat_context(
     world::context(state)
 }
 
-/// How long what goes to an agent can be taken back, in ms: Settings > Chat > Unsend, 0 while it is
-/// off. One number for the chat box, the Inbox, Catch up and Live pages.
-pub(crate) fn undo_wait_ms() -> u64 {
+/// How long a message can be taken back, in ms: Settings > Chat > Unsend, 0 while it is off.
+pub(crate) fn unsend_wait_ms() -> u64 {
     ghostex_gx_chat_core::composer::unsend::wait_from_settings(
+        crate::shared_settings::shared_sidebar_settings_snapshot().object(),
+    )
+}
+
+/// How long an answer from the Inbox, Catch up or a Live page can be taken back, in ms: as long as
+/// Unsend, 5 seconds while that is off.
+pub(crate) fn undo_wait_ms() -> u64 {
+    ghostex_gx_chat_core::composer::unsend::answer_wait_from_settings(
         crate::shared_settings::shared_sidebar_settings_snapshot().object(),
     )
 }

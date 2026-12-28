@@ -1056,22 +1056,29 @@ fn reset_command(args: &[String]) -> CliResult<()> {
     if !entry.agent_writable {
         return Err(not_writable_error(entry));
     }
-    let default = ghostex_settings_catalog::availability::platform_default(
-        ghostex_settings_catalog::Platform::current(),
-        &entry.key,
-    )
-    .map(|value| ghostex_settings_catalog::ToJson::to_json(value).to_value())
-    .or_else(|| {
-        ghostex_settings_catalog::reset_value(&entry.key)
-            .map(|value| ghostex_settings_catalog::ToJson::to_json(&value).to_value())
-    })
-    .or_else(|| entry.default.clone())
-    .ok_or_else(|| {
-        CliError::Other(format!(
-            "\"{}\" has no catalog default to reset to.",
-            entry.key
-        ))
-    })?;
+    // As in the Settings window: whoever started without Unsend goes back to off.
+    let started_without_unsend = entry.key == ghostex_settings_catalog::unsend::SWITCH_KEY
+        && ghostex_settings_catalog::unsend::started_off(&read_settings_file()?);
+    let default = started_without_unsend
+        .then_some(Value::Bool(false))
+        .or_else(|| {
+            ghostex_settings_catalog::availability::platform_default(
+                ghostex_settings_catalog::Platform::current(),
+                &entry.key,
+            )
+            .map(|value| ghostex_settings_catalog::ToJson::to_json(value).to_value())
+        })
+        .or_else(|| {
+            ghostex_settings_catalog::reset_value(&entry.key)
+                .map(|value| ghostex_settings_catalog::ToJson::to_json(&value).to_value())
+        })
+        .or_else(|| entry.default.clone())
+        .ok_or_else(|| {
+            CliError::Other(format!(
+                "\"{}\" has no catalog default to reset to.",
+                entry.key
+            ))
+        })?;
     apply_setting(entry, default, &parsed.flags, "reset")
 }
 

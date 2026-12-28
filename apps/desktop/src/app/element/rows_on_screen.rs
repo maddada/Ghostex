@@ -12,9 +12,9 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Display, Element, ElementId, FlexDirection,
-    GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, ScrollHandle, Style,
-    Window, point, px, relative, size,
+    AnyElement, App, AvailableSpace, Bounds, DispatchPhase, Display, Element, ElementId,
+    FlexDirection, GlobalElementId, InspectorElementId, IntoElement, LayoutId, MouseMoveEvent,
+    Pixels, ScrollHandle, Style, Window, point, px, relative, size,
 };
 
 use super::on_screen::{FollowsFocus, PAST, follow_focus};
@@ -64,7 +64,10 @@ impl RowKinds {
 
 /// How tall each kind of row is, kept by the view that draws the list.
 #[derive(Clone, Default)]
-pub(crate) struct RowHeights(Rc<RefCell<HashMap<(RowKind, [u32; 2]), Pixels>>>);
+pub(crate) struct RowHeights(Rc<RefCell<HashMap<HeightKey, Pixels>>>);
+
+/// The kind, the screen's scale and the zoom.
+type HeightKey = (RowKind, [u32; 2]);
 
 /// Told where a run of equally tall rows is laid out: which rows, how tall one is, and how far
 /// apart their tops are.
@@ -165,6 +168,12 @@ impl RowsOnScreen {
     }
 }
 
+/// The rows on screen, and where the one under the pointer is.
+pub(crate) struct Built {
+    rows: Vec<AnyElement>,
+    pointed: Option<Bounds<Pixels>>,
+}
+
 impl IntoElement for RowsOnScreen {
     type Element = Self;
 
@@ -175,8 +184,7 @@ impl IntoElement for RowsOnScreen {
 
 impl Element for RowsOnScreen {
     type RequestLayoutState = Vec<Part>;
-    /// The rows on screen.
-    type PrepaintState = Vec<AnyElement>;
+    type PrepaintState = Built;
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -258,9 +266,11 @@ impl Element for RowsOnScreen {
         parts: &mut Vec<Part>,
         window: &mut Window,
         cx: &mut App,
-    ) -> Vec<AnyElement> {
+    ) -> Built {
         let gap = window.pixel_snap(self.gap);
         let seen = window.content_mask().bounds;
+        let pointer = Some(window.mouse_position()).filter(|at| seen.contains(at));
+        let mut pointed = None;
         let mut built = Vec::new();
         for part in parts.drain(..) {
             let (rows, height, layout) = match part {
@@ -297,14 +307,20 @@ impl Element for RowsOnScreen {
                 let mut row = (self.build)(rows.start + row, window, cx);
                 row.layout_as_root(room, window, cx);
                 let focus = row.prepaint_at(at, window, cx);
+                let place = Bounds::new(at, size(lines.size.width, height));
+                if pointer.is_some_and(|pointer| place.contains(&pointer)) {
+                    pointed = Some(place);
+                }
                 if let (Some(focus), Some((scroll, follows))) = (focus, &self.follows) {
-                    let row = Bounds::new(at, size(lines.size.width, height));
-                    follow_focus(scroll, follows, &focus, row, window);
+                    follow_focus(scroll, follows, &focus, place, window);
                 }
                 built.push(row);
             }
         }
-        built
+        Built {
+            rows: built,
+            pointed,
+        }
     }
 
     fn paint(
@@ -313,12 +329,23 @@ impl Element for RowsOnScreen {
         _: Option<&InspectorElementId>,
         _: Bounds<Pixels>,
         _: &mut Vec<Part>,
-        built: &mut Vec<AnyElement>,
+        built: &mut Built,
         window: &mut Window,
         cx: &mut App,
     ) {
-        for row in built {
+        for row in &mut built.rows {
             row.paint(window, cx);
+        }
+        // A row that a scroll brought under a still pointer is drawn as hovered, but gpui only
+        // learns that it was from the next move. When that move already leaves the row, and the row
+        // hovered before the scroll is no longer built, nothing else would draw it at rest again.
+        if let Some(row) = built.pointed {
+            let view = window.current_view();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture && !row.contains(&event.position) {
+                    cx.notify(view);
+                }
+            });
         }
     }
 }

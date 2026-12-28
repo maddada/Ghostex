@@ -21,7 +21,7 @@ use gpui::{
     StatefulInteractiveElement as _, Window, px, size,
 };
 
-use super::super::page_controls::{ControlGlass, control_button};
+use super::super::page_controls::{ControlGlass, size_button};
 use super::{GpuiVisualPageModalWindow, frame};
 
 mod desktop;
@@ -195,12 +195,8 @@ impl GpuiVisualPageModalWindow {
         glass: ControlGlass,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let (icon, label) = if self.window_fit.fills_screen {
-            (crate::TITLEBAR_ICON_WINDOW_RESTORE, "Center over Ghostex")
-        } else {
-            (crate::TITLEBAR_ICON_WINDOW_MAXIMIZE, "Maximize")
-        };
-        control_button("visual-page-window-fit", icon, label, glass)
+        let fills = self.window_fit.fills_screen;
+        size_button("visual-page-window-fit", fills, glass, 1.0)
             .on_click(cx.listener(|this, _, window, cx| this.toggle_window_fit(window, cx)))
     }
 

@@ -183,7 +183,7 @@
     {
       "key": "chatUnsend",
       "title": "Unsend",
-      "subtitle": "Every message you send waits a few seconds before the agent gets it, so you can unsend it. Press Esc or Ctrl+Z (Cmd+Z on a Mac), or the arrow beside the message, to get it back in the chat box. Answers from your Inbox, Catch up and Live pages wait too, with an Undo button. A question you answer in its own chat goes right away. Your phone follows this switch.",
+      "subtitle": "Every message you send waits a few seconds before the agent gets it, so you can unsend it. Press Esc or Ctrl+Z (Cmd+Z on a Mac), or the arrow beside the message, to get it back in the chat box. Answers from your Inbox, Catch up and Live pages wait too, with an Undo button, and 5 seconds also when this is off. A question you answer in its own chat goes right away. Your phone follows this switch.",
       "tab": "chat",
       "tabTitle": "Chat",
       "section": "chat",
@@ -11231,6 +11231,30 @@
       "sectionTitle": "Internal state (not user settings)",
       "type": "string",
       "default": "send",
+      "agentWritable": false
+    },
+    {
+      "key": "chatUnsendAsked",
+      "title": "chatUnsendAsked",
+      "subtitle": "App-managed state saved with the settings; not a user preference.",
+      "tab": "about",
+      "tabTitle": "About",
+      "section": "internalState",
+      "sectionTitle": "Internal state (not user settings)",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
+      "key": "chatUnsendStartedOff",
+      "title": "chatUnsendStartedOff",
+      "subtitle": "App-managed state saved with the settings; not a user preference.",
+      "tab": "about",
+      "tabTitle": "About",
+      "section": "internalState",
+      "sectionTitle": "Internal state (not user settings)",
+      "type": "boolean",
+      "default": false,
       "agentWritable": false
     },
     {

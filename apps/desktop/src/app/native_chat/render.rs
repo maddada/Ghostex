@@ -385,6 +385,7 @@ impl Render for NativeChatView {
             self.refresh_minimized_pages(cx);
         }
         self.note_drawn_in(window, cx);
+        self.note_catch_up_window(window);
         self.settle_catch_up_keys(window, cx);
         self.note_relayed_answers(window, cx);
         if self.maximized_window.is_none() {

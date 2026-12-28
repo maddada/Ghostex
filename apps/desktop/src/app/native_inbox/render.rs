@@ -11,7 +11,7 @@ use gpui::{
     Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::{ElementExt as _, h_flex, v_flex};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::folds::{MUTED, SNOOZED, SUGGESTIONS, URGENT};
 use super::menus::{
@@ -491,7 +491,7 @@ impl InboxPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (of, count, look) = (list.clone(), rows.len(), *p);
-        let mut column = v_flex()
+        let column = v_flex()
             .w_full()
             .py(at(8.0))
             .when(line_under, |column| {
