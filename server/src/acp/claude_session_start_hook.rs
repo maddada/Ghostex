@@ -85,13 +85,41 @@ fn hook_command_for_executable(executable: &Path) -> String {
 
 #[cfg(windows)]
 fn hook_command_for_executable(executable: &Path) -> String {
-    if let Some(short) = crate::agent_hooks::windows::bare_command_path(executable) {
+    let plain = ghostex_paths::chat_link::plain_windows_path(executable.to_path_buf());
+    let short = crate::agent_hooks::windows::bare_command_path(&plain);
+    format_windows_hook_command(&plain, short.as_deref())
+}
+
+/// Formats the Windows `SessionStart`/`PreCompact` hook command.
+///
+/// CDXC:AgentHooks 2026-12-28 WHY (GitHub #2800):
+/// On Windows, `env::current_exe()` can carry the verbatim `\\?\` prefix (`\\?\C:\...`). Passing
+/// that prefix raw to `GetShortPathNameW` returned `//?/...`, which failed the bare-path check
+/// and fell back to `powershell.exe ... -Command "& '\\?\C:\...' acp-claude-session-start"`.
+/// Claude Code runs hook commands through Git Bash when installed, whose double quotes collapse
+/// `\\` to `\`, leaving PowerShell with `\?\C:\...` (command not recognised). Stripping `\\?\`
+/// first lets the fast 8.3 short-path form succeed when available, and encoding the fallback via
+/// `-EncodedCommand` (UTF-16LE base64) keeps backslashes, spaces, and quotes untouched in Git
+/// Bash, cmd.exe, and PowerShell alike.
+#[cfg(any(windows, test))]
+fn format_windows_hook_command(executable: &Path, bare_short_path: Option<&str>) -> String {
+    if let Some(short) = bare_short_path {
         return format!("{short} {NATIVE_CLAUDE_SESSION_START_COMMAND}");
     }
-    let quoted = crate::platform::shell::powershell_single_quote(&executable.to_string_lossy());
+    let plain = ghostex_paths::chat_link::plain_windows_path(executable.to_path_buf());
+    let quoted = crate::platform::shell::powershell_single_quote(&plain.to_string_lossy());
+    let script = format!("& {quoted} {NATIVE_CLAUDE_SESSION_START_COMMAND}");
+    let encoded = encode_powershell_utf16le_base64(&script);
     format!(
-        "powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command \"& {quoted} {NATIVE_CLAUDE_SESSION_START_COMMAND}\""
+        "powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {encoded}"
     )
+}
+
+#[cfg(any(windows, test))]
+fn encode_powershell_utf16le_base64(script: &str) -> String {
+    use base64::Engine as _;
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
 /// Entry point for `<ghostex|gxserver> acp-claude-session-start`.
@@ -264,4 +292,63 @@ fn gxserver_bearer_token() -> Option<String> {
         .ok()
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::Engine as _;
+
+    fn decode_encoded_command(command: &str) -> String {
+        let encoded = command
+            .strip_prefix(
+                "powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ",
+            )
+            .expect("expected powershell -EncodedCommand prefix");
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .expect("valid base64");
+        assert_eq!(bytes.len() % 2, 0, "UTF-16LE byte length must be even");
+        let units: Vec<u16> = bytes
+            .chunks_exact(2)
+            .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+            .collect();
+        String::from_utf16(&units).expect("valid UTF-16LE")
+    }
+
+    #[test]
+    fn windows_hook_strips_verbatim_prefix_and_avoids_shell_backslash_escaping() {
+        let verbatim = Path::new(
+            r"\\?\C:\Users\Alice O'Neil\AppData\Local\Ghostex\current\resources\native\ghostex.exe",
+        );
+        let fallback = format_windows_hook_command(verbatim, None);
+        assert!(!fallback.contains(r"\\?\"), "must strip verbatim prefix");
+        assert!(!fallback.contains(r"\?\"), "must never emit mangled prefix");
+        assert!(
+            !fallback.contains('\\'),
+            "encoded command must contain no raw backslashes"
+        );
+        assert!(
+            !fallback.contains('"'),
+            "encoded command must contain no raw double quotes"
+        );
+        let decoded = decode_encoded_command(&fallback);
+        assert_eq!(
+            decoded,
+            r"& 'C:\Users\Alice O''Neil\AppData\Local\Ghostex\current\resources\native\ghostex.exe' acp-claude-session-start"
+        );
+
+        let unc = Path::new(r"\\?\UNC\fileserver\share\Ghostex\ghostex.exe");
+        let unc_fallback = format_windows_hook_command(unc, None);
+        assert_eq!(
+            decode_encoded_command(&unc_fallback),
+            r"& '\\fileserver\share\Ghostex\ghostex.exe' acp-claude-session-start"
+        );
+
+        let bare = format_windows_hook_command(verbatim, Some("C:/Users/ALICEO~1/ghostex.exe"));
+        assert_eq!(
+            bare,
+            "C:/Users/ALICEO~1/ghostex.exe acp-claude-session-start"
+        );
+    }
 }

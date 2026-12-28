@@ -196,6 +196,7 @@ impl GhostexGpuiApp {
     ) {
         let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
         web_rebind_configured_hotkeys(previous, cx);
+        crate::shared_settings::sync_app_zoom(cx);
         crate::app::helpers::apply_settings_theme_colours();
         crate::app::window::native_modal_kit::refresh_scrollbars_setting(settings.object());
         crate::app::helpers::apply_gpui_component_theme(cx);

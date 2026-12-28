@@ -192,6 +192,10 @@ pub(crate) struct StatusNote {
     /// The coordinator's thread that sent it, by name, when it came from one.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) thread: String,
+    /// `<project>:<session>` of that thread, whose name can change. Additive: an older gxserver
+    /// drops it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) thread_ref: String,
     /// When the user marked it seen; it stays a day in Recent after that.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) seen_at: String,
@@ -1109,6 +1113,7 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
             for (key, words) in [
                 ("detail", &note.whole_detail()),
                 ("thread", &note.thread),
+                ("threadRef", &note.thread_ref),
                 ("seenAt", &note.seen_at),
                 ("kind", &note.kind),
                 ("answer", &note.answer),
@@ -1163,6 +1168,8 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
         }).collect::<Vec<_>>(),
         // This gxserver queues suggestions and sends them together (suggestion_queue.rs).
         "queuesSuggestions": true,
+        // This gxserver sends a Reply from Recent to whoever asked (recent_reply.rs).
+        "repliesFromRecent": true,
         // This gxserver keeps why the user dismissed a suggestion (`op: "seen"` with `text`).
         "dismissReasons": true,
         // This gxserver keeps the Inbox's Review section (review.rs); an older one never says so

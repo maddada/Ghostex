@@ -216,6 +216,16 @@ pub(crate) fn art_reading_wash() -> Option<gpui::Hsla> {
         .then(|| crate::app::helpers::workspace_background_color().opacity(STRENGTH))
 }
 
+/// The ground of a whole pane or view: the chat's calm wash over an ASCII or Dither artwork, clear
+/// over any other glass, `solid` in an opaque window. Whoever draws the pane paints it, once; what
+/// lies inside stays clear (`glass_clear`), because a second wash would hide the artwork.
+///
+/// CDXC:Theming 2026-12-28 DECISION:
+/// User, of the "Open a view" pane beside a chat: "this area here is showing tons of dots and it's hard to read text, please make this bg for the view match how it looks like for the chat!!" Every pane and view on the window's artwork takes the chat's wash from here: Open a view (whose cards let no dots through at all), all views of the side panel and of a Flow pane, their loading, sleeping and error states, and terminals (`terminal_pane_ground`).
+pub(crate) fn pane_ground(solid: gpui::Hsla) -> gpui::Hsla {
+    art_reading_wash().unwrap_or_else(|| crate::app::helpers::glass_clear(solid))
+}
+
 /// How much of the artwork the sidebar's tint covers.
 pub(crate) fn window_art_sidebar_alpha() -> f32 {
     f32::from(ART_SIDEBAR_PERCENT.load(Ordering::Relaxed)) / 100.0

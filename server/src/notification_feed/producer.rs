@@ -9,7 +9,7 @@ use crate::session_status::TURN_COMPLETE_ATTENTION_SOURCE;
 use crate::storage::open_gxserver_database_with_busy_timeout;
 
 use super::api::broadcast_notification_feed_changed;
-use super::body::last_assistant_message_text;
+use super::body::last_assistant_message_words;
 use super::store::{
     bounded_notification_body, insert_notification_feed_row, mark_session_notifications_read,
     notification_agent_icon, NewNotificationFeedRow, NOTIFICATION_FEED_KIND_BELL,
@@ -235,24 +235,15 @@ fn record_attention_row(
     };
     let body = match kind {
         NOTIFICATION_FEED_KIND_BELL => "Terminal bell".to_string(),
-        NOTIFICATION_FEED_KIND_FINISHED => last_assistant_message_text(session)
-            .map(|text| {
-                bounded_notification_body(
-                    &ghostex_gx_chat_core::transcript::reference_words::reference_words(&text),
-                )
-            })
+        NOTIFICATION_FEED_KIND_FINISHED => last_assistant_message_words(session)
+            .map(|text| bounded_notification_body(&text))
             .unwrap_or_else(|| "Finished a turn".to_string()),
         // The menu Claude draws in a terminal after a safety check (model_switch_question.rs).
         _ if params.contains_key(crate::model_switch_question::TERMINAL_MENU_PARAM) => {
             crate::model_switch_question::TERMINAL_MENU_TITLE.to_string()
         }
         _ => approval_body(activity)
-            .or_else(|| {
-                last_assistant_message_text(session).map(|text| {
-                    ghostex_gx_chat_core::transcript::reference_words::reference_words(&text)
-                        .into_owned()
-                })
-            })
+            .or_else(|| last_assistant_message_words(session))
             .map(|text| bounded_notification_body(&text))
             .unwrap_or_else(|| "Waiting for your input".to_string()),
     };

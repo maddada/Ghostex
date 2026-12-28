@@ -143,6 +143,11 @@ impl GhostexGpuiApp {
         false
     }
 
+    /// The desktop's (floating_reveal/pin.rs): here a pin takes the panel away at once.
+    pub(crate) fn floating_sidebar_drawn_docked(&self) -> bool {
+        false
+    }
+
     /// The panel runs from the header's bottom, as on Windows and Linux (full height is macOS only).
     pub(crate) fn floating_sidebar_full_height(&self) -> bool {
         false

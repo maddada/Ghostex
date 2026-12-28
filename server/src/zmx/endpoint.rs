@@ -385,6 +385,9 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                 "session": session,
             })
         }
+        "/api/wakeSession" if params.get("asleep") == Some(&Value::Bool(true)) => {
+            json!({ "session": bring_back_asleep(repository, params)? })
+        }
         "/api/attachSessionMetadata" | "/api/wakeSession" => {
             // Wait for any in-flight background sleep/close teardown for this session before
             // inspecting or starting its provider so a fast sleep -> wake never races a dying
@@ -837,6 +840,26 @@ pub fn dispatch_zmx_lifecycle_endpoint(
         result,
         presentation_session,
     })
+}
+
+/// `/api/wakeSession` with `asleep` (added 2026-12-28): a closed session is listed again, asleep, so
+/// its chat can be read without its agent; the next message sent to it wakes it, as for any sleeping
+/// one (session_chat_send_wake.rs). One that isn't closed stays as it is.
+/// SEE-ALSO: server/src/server/coordinator_open_http.rs (`read`).
+fn bring_back_asleep(
+    repository: &DomainRepository<'_>,
+    params: &Map<String, Value>,
+) -> ZmxEndpointResult<Value> {
+    let lifecycle = read_lifecycle_params(params)?;
+    let session = require_session(repository, &lifecycle)?;
+    if session.get("lifecycleState").and_then(Value::as_str) != Some("stopped") {
+        return Ok(session);
+    }
+    let mut update = Map::new();
+    update.insert("projectId".to_string(), json!(lifecycle.project_id));
+    update.insert("sessionId".to_string(), json!(lifecycle.session_id));
+    update.insert("lifecycleState".to_string(), json!("sleeping"));
+    Ok(repository.update_session_for_lifecycle(&update)?)
 }
 
 /// A row that reads as sleeping while its session's daemon, or a Native chat's `acp-host`, is

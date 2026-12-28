@@ -8,6 +8,8 @@
 //! packages/gx-core/src/sidebar_view/drop_landing.rs,
 //! apps/desktop/src/app/native_sidebar/drag.rs, apps/desktop/src/app/native_sidebar/section_move.rs.
 
+use std::collections::{HashMap, HashSet};
+
 use serde_json::{json, Value};
 
 use crate::core::Core;
@@ -325,10 +327,11 @@ fn plan_drawn_manual_move(
     if at == from || messages.is_empty() {
         return Some(None);
     }
+    let drawn: HashSet<&String> = section.session_ids.iter().collect();
     let order: Vec<&String> = rows
         .iter()
         .map(|(id, _)| id)
-        .filter(|id| section.session_ids.contains(id))
+        .filter(|id| drawn.contains(id))
         .collect();
     let index = order.iter().position(|id| *id == session_id)?;
     let mut planned = command.clone();
@@ -368,16 +371,16 @@ fn is_in_manual_order(section: crate::sidebar_view::SectionId) -> bool {
 pub(super) fn drawn_manual_rows(
     group: &crate::sidebar_view::GroupCore,
 ) -> Vec<(String, Option<i64>)> {
+    let rows = group.sessions.iter().map(|session| &session.row);
+    let rows: HashMap<&str, _> = rows
+        .map(|row| (row.sidebar_session_id.as_str(), row))
+        .collect();
     let sections = group.sections.iter();
     sections
         .filter(|section| is_in_manual_order(section.id))
         .flat_map(|section| section.session_ids.iter())
         .filter_map(|id| {
-            let row = &group
-                .sessions
-                .iter()
-                .find(|session| session.row.sidebar_session_id == *id)?
-                .row;
+            let row = rows.get(id.as_str())?;
             (!row.is_pinned && !row.is_chief).then(|| (id.clone(), row.sidebar_order))
         })
         .collect()

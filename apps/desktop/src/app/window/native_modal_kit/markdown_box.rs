@@ -41,7 +41,8 @@ impl From<&ModalPalette> for MarkdownColors {
 }
 
 /// See the module text. `MarkdownBox::new(id, text, &palette)`, then what applies of
-/// [`Self::typed`], [`Self::web_page`], [`Self::framed`], [`Self::scrolls_within`] and [`Self::text_size`].
+/// [`Self::typed`], [`Self::web_page`], [`Self::framed`], [`Self::scrolls_within`] or
+/// [`Self::fills_page`], [`Self::text_size`] and [`Self::on_computer`].
 #[derive(IntoElement)]
 pub(crate) struct MarkdownBox {
     id: SharedString,
@@ -51,7 +52,16 @@ pub(crate) struct MarkdownBox {
     web_page: bool,
     framed: bool,
     max_height: Option<f32>,
+    page: Option<PageRoom>,
     text_size: f32,
+    computer: Option<String>,
+}
+
+/// The room around a text that is a page of its own ([`MarkdownBox::fills_page`]).
+#[derive(Clone, Copy)]
+struct PageRoom {
+    max_width: f32,
+    side: f32,
 }
 
 /// The box's scroll offset and the text it draws, kept between frames so a long guide is prepared
@@ -79,7 +89,9 @@ impl MarkdownBox {
             web_page: false,
             framed: false,
             max_height: None,
+            page: None,
             text_size: 13.0,
+            computer: None,
         }
     }
 
@@ -109,8 +121,23 @@ impl MarkdownBox {
         self
     }
 
+    /// The text is the page: it takes the height its parent gives and scrolls there, in a centred
+    /// column no wider than `max_width` with `side` free on both sides. The wheel and the scrollbar
+    /// work across the whole width.
+    pub(crate) fn fills_page(mut self, max_width: f32, side: f32) -> Self {
+        self.page = Some(PageRoom { max_width, side });
+        self
+    }
+
     pub(crate) fn text_size(mut self, text_size: f32) -> Self {
         self.text_size = text_size;
+        self
+    }
+
+    /// The other computer (its machine id) the text was written on, whose own localhost its links
+    /// may name; `None` for this one.
+    pub(crate) fn on_computer(mut self, computer: Option<String>) -> Self {
+        self.computer = computer;
         self
     }
 }
@@ -140,6 +167,7 @@ impl RenderOnce for MarkdownBox {
             },
         );
         let max_height = self.max_height;
+        let page = self.page;
         let text_size = self.text_size;
         let (scroll, shown, real, long) = state.update(cx, |state, cx| {
             if state.key != key {
@@ -161,7 +189,8 @@ impl RenderOnce for MarkdownBox {
                 state.long = None;
             }
             // Decided again when a resized window changes the box's height.
-            let long = max_height.is_some_and(|height| overflows(&state.shown, height, text_size));
+            let long = page.is_some()
+                || max_height.is_some_and(|height| overflows(&state.shown, height, text_size));
             if !long {
                 state.long = None;
             } else if state.long.is_none() {
@@ -181,7 +210,8 @@ impl RenderOnce for MarkdownBox {
             move |href: &str| screenshot_mode::real_href(&shown, real.as_deref(), href)
         };
         let menu_href = href.clone();
-        let menu = crate::app::link_menu::text_view_link_menu();
+        let computer = self.computer.clone();
+        let menu = crate::app::link_menu::text_view_link_menu(computer.clone());
         let text = match &long {
             Some(long) => TextView::new(long).scrollable(true).h_full(),
             // Parsed before the first paint, so the box opens at its real height.
@@ -196,7 +226,7 @@ impl RenderOnce for MarkdownBox {
                     .iter()
                     .any(|scheme| link.starts_with(scheme));
                 if event.standard_click() && opens {
-                    cx.open_url(&link);
+                    crate::app::link_menu::open_link(&link, computer.clone(), cx);
                 }
             })
             .on_link_secondary_click(move |link, modifiers, window, cx| {
@@ -214,6 +244,23 @@ impl RenderOnce for MarkdownBox {
             .when(self.framed, |body| body.px(px(16.0)).py(px(12.0)))
             .when(long.is_some(), |body| body.h_full())
             .child(text);
+        if let (Some(page), Some(long)) = (page, long.as_ref()) {
+            let list = long.read(cx).list_state().clone();
+            return div()
+                .relative()
+                .size_full()
+                .min_w_0()
+                .child(
+                    div()
+                        .size_full()
+                        .max_w(px(page.max_width))
+                        .mx_auto()
+                        .px(px(page.side))
+                        .child(padded),
+                )
+                .child(nested_wheel(list.clone()))
+                .child(app_vertical_scrollbar(&list));
+        }
         div()
             .relative()
             .w_full()

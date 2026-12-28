@@ -209,6 +209,11 @@ struct EventHubInner {
     /// Events that can change what `/api/readPresentationSnapshot` returns
     /// (`presentation_change_count`). High-frequency chat streaming events do not bump this.
     presentation_changes: AtomicU64,
+    /// Events that announce a Cloud Box registry update (`cloudBoxesChanged`).
+    cloud_boxes_changes: AtomicU64,
+    /// Notifies listeners (such as `/api/events?stream=sessionsList`) immediately when a
+    /// presentation-relevant or cloud-box event is broadcast without waking on `sessionChat*`.
+    presentation_changes_tx: watch::Sender<u64>,
     /// Client sockets open now that can show a chat (`viewer_count`).
     viewers: AtomicUsize,
     /// Authenticated client event-stream WebSockets open now across all stream modes
@@ -291,12 +296,15 @@ TypeScript keeps renderer-capable WebSocket clients in insertion order and dispa
 impl GxserverEventHub {
     pub fn new(server_id: impl Into<String>) -> Self {
         let (broadcast_tx, _) = broadcast::channel(EVENT_STREAM_QUEUE_CAPACITY);
+        let (presentation_changes_tx, _) = watch::channel(0u64);
         Self {
             inner: Arc::new(EventHubInner {
                 broadcast_tx,
                 broadcasts: AtomicU64::new(0),
                 tray_changes: AtomicU64::new(0),
                 presentation_changes: AtomicU64::new(0),
+                cloud_boxes_changes: AtomicU64::new(0),
+                presentation_changes_tx,
                 viewers: AtomicUsize::new(0),
                 client_sockets: AtomicUsize::new(0),
                 freefall_sockets: AtomicUsize::new(0),
@@ -312,10 +320,23 @@ impl GxserverEventHub {
         if event_affects_tray_status(&event) {
             self.inner.tray_changes.fetch_add(1, Ordering::Relaxed);
         }
+        let mut wake_sessions_list = false;
         if event_affects_presentation_snapshot(&event) {
             self.inner
                 .presentation_changes
                 .fetch_add(1, Ordering::Relaxed);
+            wake_sessions_list = true;
+        }
+        if event.get("type").and_then(Value::as_str) == Some("cloudBoxesChanged") {
+            self.inner
+                .cloud_boxes_changes
+                .fetch_add(1, Ordering::Relaxed);
+            wake_sessions_list = true;
+        }
+        if wake_sessions_list {
+            self.inner
+                .presentation_changes_tx
+                .send_modify(|gen| *gen = gen.wrapping_add(1));
         }
         let _ = self.inner.broadcast_tx.send(event.into());
     }
@@ -338,6 +359,17 @@ impl GxserverEventHub {
     /// notifications so the snapshot cache stays warm while agents stream.
     pub(crate) fn presentation_change_count(&self) -> u64 {
         self.inner.presentation_changes.load(Ordering::Relaxed)
+    }
+
+    /// How many `cloudBoxesChanged` events were broadcast so far.
+    pub(crate) fn cloud_boxes_change_count(&self) -> u64 {
+        self.inner.cloud_boxes_changes.load(Ordering::Relaxed)
+    }
+
+    /// Subscribes to presentation-relevant and cloud-box broadcast wakeups (never fires on
+    /// high-frequency `sessionChat*` streaming frames).
+    pub(crate) fn subscribe_presentation_changes(&self) -> watch::Receiver<u64> {
+        self.inner.presentation_changes_tx.subscribe()
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<EventPayload> {
@@ -429,6 +461,15 @@ impl GxserverEventHub {
             .lock()
             .await
             .retain(|client| client.client_id != client_id);
+    }
+
+    /// Whether a desktop app is connected now, for code that isn't async (`false` while the list
+    /// is in use: the caller asks again in its next round).
+    pub(crate) fn has_open_app(&self) -> bool {
+        self.inner
+            .renderer_clients
+            .try_lock()
+            .is_ok_and(|clients| clients.iter().any(|client| !client.sender.is_closed()))
     }
 
     pub async fn has_renderer_client(&self) -> bool {

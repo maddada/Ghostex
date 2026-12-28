@@ -559,6 +559,7 @@ pub fn open_thread(
     }
     panels.threads_open_request = Some(request_id);
     panels.threads_open_terminal = false;
+    panels.threads_open_at = None;
     let mut params = json!({
         "threadProjectId": project_id,
         "threadSessionId": session_id,
@@ -610,6 +611,10 @@ pub fn settle_open(
             }
             if std::mem::take(&mut panels.threads_open_terminal) {
                 params["view"] = json!("terminal");
+            }
+            // The host scrolls the chat it opens there (`sentHistoryJump`).
+            if let Some(at) = panels.threads_open_at.take() {
+                params["at"] = json!(at);
             }
             Effect::HostAction {
                 action: "openCoordinatorThread".to_string(),

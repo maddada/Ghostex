@@ -193,25 +193,13 @@ fn default_follows_the_folds_the_reader_opened_or_closed() {
         Some("Build the project"),
         "a closed fold leaves the words to the bar"
     );
-    // Summary view: the running turn's Active work starts open and draws as Quiet View does, the
-    // calls folded behind the agent's sentence (2026-11-12, Q2767), so the bar names the call.
+    // Summary view draws the running turn as Normal does (2026-12-28, `reply_folds.rs`).
     let mut state = chat("default", running_turn());
+    items(&mut state, T0 + 6_500);
+    let normal = status_bar(&state);
     state.transcript_view.summary_mode = true;
-    let list = items(&mut state, T0 + 6_500);
-    assert_eq!(status_bar(&state).as_deref(), Some("Build the project"));
-    let summary = list
-        .iter()
-        .rev()
-        .find(|item| item["kind"] == "summary")
-        .and_then(|item| item["id"].as_str())
-        .expect("a summary turn")
-        .to_string();
-    report_folds(&mut state, &[], &[format!("active-work:{summary}")]);
-    assert_eq!(
-        status_bar(&state).as_deref(),
-        Some("Build the project"),
-        "a closed Active work leaves the words to the bar"
-    );
+    items(&mut state, T0 + 6_500);
+    assert_eq!(status_bar(&state), normal);
 }
 
 /// Agent work Quiet: a background command that ends while a foreground call still runs reaches the

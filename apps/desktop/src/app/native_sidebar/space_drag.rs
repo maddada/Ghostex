@@ -6,14 +6,22 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
+/// Where the row's Spaces stand, before the zoom (selectors.rs, `tab_places` in space_tabs.rs).
+#[derive(Clone, Copy)]
+pub(crate) struct SpaceTabPlaces {
+    /// From one tab's start to the next one's: the tabs spread over their row, so it follows the
+    /// sidebar's width.
+    pub(crate) pitch: f32,
+    /// A tab's own width.
+    pub(crate) tab: f32,
+    /// From the sidebar's inset to the first Space the user can move.
+    pub(crate) leading: f32,
+}
+
 #[derive(Clone)]
 pub(crate) struct SpaceDragPreview {
     pub(crate) visible_ids: Vec<String>,
-    /// From one Space tile's start to the next's, before the zoom: the tiles stretch across their
-    /// row (CDXC:Spaces 2026-11-11 DECISION in selectors.rs), so it follows the sidebar's width.
-    pub(crate) pitch: f32,
-    /// What the computers and their hairline take before the first Space tile, before the zoom.
-    pub(crate) leading: f32,
+    pub(crate) places: SpaceTabPlaces,
     pub(crate) icon: String,
     /// The Space's uploaded logo, drawn in place of `icon`.
     pub(crate) logo: Option<String>,
@@ -103,9 +111,13 @@ impl SpaceDragPreview {
         bounds: Bounds<Pixels>,
         scale: f32,
     ) -> Option<Value> {
-        let pitch = self.pitch;
+        let SpaceTabPlaces {
+            pitch,
+            tab,
+            leading,
+        } = self.places;
         let left = if target_kind == "space-row" {
-            bounds.left() + px((super::navigation::SIDEBAR_SIDE_INSET + self.leading) * scale)
+            bounds.left() + px((super::navigation::SIDEBAR_SIDE_INSET + leading) * scale)
         } else {
             let index = self
                 .visible_ids
@@ -114,9 +126,10 @@ impl SpaceDragPreview {
                 .or_else(|| (target_id == "other").then_some(self.visible_ids.len()))?;
             bounds.left() - px(index as f32 * pitch * scale)
         };
-        let candidate = self.visible_ids.iter().enumerate().find(|(index, _)| {
-            pointer.x < left + px(((pitch - 4.0) / 2.0 + *index as f32 * pitch) * scale)
-        });
+        let candidate =
+            self.visible_ids.iter().enumerate().find(|(index, _)| {
+                pointer.x < left + px((tab / 2.0 + *index as f32 * pitch) * scale)
+            });
         let (target_index, target_id, after) = match candidate {
             Some((index, id)) => (index, id, false),
             None => (

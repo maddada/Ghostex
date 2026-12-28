@@ -145,7 +145,7 @@ pub const SIDEBAR_ORGANIZATION_KEYS: &[&str] = &[
 const COORDINATOR_KEYS: &[&str] = &["coordinatorBoardView"];
 
 /// This computer's system, as the Keybindings keys name it.
-fn os_name() -> &'static str {
+pub fn os_name() -> &'static str {
     match Platform::current() {
         Platform::MacOs => "macos",
         Platform::Windows => "windows",
@@ -183,6 +183,7 @@ pub fn category_setting_keys(prefix: &str) -> Vec<&'static str> {
             .chain(swipe_keys::SETTING_KEYS)
             .collect(),
         "coordinator" => COORDINATOR_KEYS.to_vec(),
+        super::EVERYTHING_ELSE_CATEGORY => super::everything_else::everything_else_keys().to_vec(),
         "spaces" => SIDEBAR_ORGANIZATION_KEYS.to_vec(),
         super::ALWAYS_CATEGORY => ALWAYS_SYNCED_KEYS.to_vec(),
         // Settings > Sync's own switches, shared while a primary computer is set (primary.rs).
@@ -325,7 +326,7 @@ pub fn describe_setting_key(conflict: &SyncConflict) -> Option<String> {
 
 /// The setting's title in Settings, else the Help catalog's title for a value without a row of its
 /// own (the custom colours' depths and some agent defaults), else its key.
-fn setting_title(setting: &str) -> String {
+pub fn setting_title(setting: &str) -> String {
     general_sections(Platform::current())
         .into_iter()
         .flat_map(|section| section.settings)

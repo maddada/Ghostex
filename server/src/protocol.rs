@@ -401,6 +401,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/deleteSyncedProjectGroup"
         | "/api/setSettingsSyncPrimary"
         | "/api/answerSettingsSyncOffer"
+        | "/api/previewSettingsSync"
+        | "/api/turnOnSettingsSync"
         | "/api/restoreSettingsSyncBackup" => remote_allowed(path),
         // The phone and a desktop connected to this computer turn Autopilot on and off and read its log too.
         "/api/autopilot" => remote_allowed(path),
@@ -1387,6 +1389,11 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // The Claude logins helper (connectors/claude_logins/): runs this computer's Claude logins.
         | "/api/checkClaudeLoginConnectors"
         | "/api/addServerToClaudeLogin"
+        // Slack for this computer's Claude accounts (connectors/claude_slack/).
+        | "/api/signInClaudeSlack"
+        | "/api/finishClaudeSlackSignIn"
+        | "/api/cancelClaudeSlackSignIn"
+        | "/api/signOutClaudeSlack"
         // Ghostex's own tools (crate::ghostex_tools): a chat's agent runs on this computer.
         | "/api/callGhostexTool"
         | "/api/cancelGhostexToolCall"

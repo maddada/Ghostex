@@ -363,16 +363,15 @@ impl RemoteSitesPanel {
 
     /// "…and close the dropdown", for the rows that open a site.
     fn close(&self, window: &mut Window, cx: &mut gpui::Context<Self>) {
-        // Drawn inside the main window it has no window of its own (titlebar/in_window_popup.rs).
-        // Asked before its place there is cleared: asked after, `window` was taken for its own, and
-        // removing the main window quit Ghostex.
-        let in_main_window = crate::app::titlebar::in_window_popup::drawn_in_main_window(window);
-        let _ = self.main_app.update(cx, |app, cx| {
-            app.clear_gpui_titlebar_popup_from_window(GpuiTitlebarPopupKind::RemoteSites, cx)
-        });
-        if !in_main_window {
-            window.remove_window();
-        }
+        // It may be drawn inside the main window, which must not be removed: removing it quit
+        // Ghostex (titlebar/in_window_popup.rs).
+        super::titlebar_panels::close_titlebar_popup_window(
+            &self.main_app,
+            gpui::Window::window_handle(window),
+            GpuiTitlebarPopupKind::RemoteSites,
+            None,
+            cx,
+        );
     }
 
     fn render_group(&self, group: &MachineGroup, cx: &mut gpui::Context<Self>) -> AnyElement {

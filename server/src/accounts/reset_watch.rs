@@ -9,6 +9,7 @@ use crate::{
     domain::DomainStateError,
     logging::{GxserverLogInput, LogLevel},
     notification_feed::{
+        blocks::BLOCKS_MARK,
         broadcast_notification_feed_changed,
         store::{
             account_notification_session_id, insert_notification_feed_row, mark_notification_read,
@@ -1073,7 +1074,10 @@ fn post_warning(
                 local_time(decision.expires_at)
             ),
             agent_name: Some(saved.provider.id().into()),
-            attention_event_id: None,
+            // Auto-redeem uses it in time; without it, the last day is when it gets lost.
+            attention_event_id: (auto_redeem.is_none()
+                && decision.warning == Some(Threshold::OneDay))
+            .then(|| BLOCKS_MARK.to_string()),
         },
     )?;
     Ok(item["id"].as_str().unwrap_or_default().to_string())
@@ -1124,7 +1128,7 @@ fn notify_redeem(
             subtitle: format!("{provider} · {}", saved.name),
             body,
             agent_name: Some(saved.provider.id().into()),
-            attention_event_id: None,
+            attention_event_id: (kind == "failed").then(|| BLOCKS_MARK.to_string()),
         },
     )?;
     Ok(true)

@@ -17,7 +17,7 @@ use super::bar_buttons::{self, SlotLook};
 use super::middle_click::BarButton;
 use super::page_bar::{OUTSIDE, PageAsked, PageFace, PageWish, page_controls_least};
 use super::stage::{AddTabAsked, CloseAsked, Face, Favicon, IslandsStage};
-use super::tabs::{BETWEEN, FROM_EDGE, readable};
+use super::tabs::{BETWEEN, FROM_EDGE, readable, second_of_two};
 use crate::GhostexGpuiApp;
 use crate::app::consts::{TITLEBAR_ICON_DOTS, TITLEBAR_ICON_MAXIMIZE, TITLEBAR_ICON_TERMINAL};
 use crate::app::helpers::*;
@@ -79,6 +79,7 @@ pub(super) struct BarLook {
     back_forward: Option<GpuiNavigationHistoryState>,
     /// The theme's.
     ink: Hsla,
+    scale: f32,
 }
 
 /// The agent's, a view's, a terminal's for one that runs none, or a page's own.
@@ -123,8 +124,12 @@ pub(super) fn sound(face: &Face) -> Option<TabSound> {
     face.page.as_ref()?.sound
 }
 
-pub(super) fn dot(color: Hsla) -> Div {
-    div().flex_none().size(px(DOT)).rounded_full().bg(color)
+pub(super) fn dot(color: Hsla, scale: f32) -> Div {
+    div()
+        .flex_none()
+        .size(px(DOT * scale))
+        .rounded_full()
+        .bg(color)
 }
 
 /// A line's width, a little more than drawn so that it is not cut in a box this wide.
@@ -144,15 +149,16 @@ pub(super) fn title(face: &Face, size: f32) -> Div {
         .child(face.title.clone())
 }
 
+/// `scale` times as big as `size` and `side` say.
 pub(super) fn button(
     id: &'static str,
     icon: &'static str,
-    size: f32,
-    side: f32,
+    (size, side): (f32, f32),
+    scale: f32,
     label: &'static str,
     keys: &'static str,
 ) -> Stateful<Div> {
-    still_button(id, icon, size, side, label, keys)
+    still_button(id, icon, (size, side), scale, label, keys)
         .hover(|this| this.bg(titlebar_button_hover_color()))
 }
 
@@ -160,8 +166,8 @@ pub(super) fn button(
 pub(super) fn still_button(
     id: &'static str,
     icon: &'static str,
-    size: f32,
-    side: f32,
+    (size, side): (f32, f32),
+    scale: f32,
     label: &'static str,
     keys: &'static str,
 ) -> Stateful<Div> {
@@ -174,15 +180,15 @@ pub(super) fn still_button(
             crate::hotkey_label::terminal_overlay_hotkey_chord_label(keys)
         )
     };
-    button_that_says(id, icon, size, side, label.into(), tip.into())
+    button_that_says(id, icon, (size, side), scale, label.into(), tip.into())
 }
 
 /// The same with a tooltip that is not its name and a fixed key.
 pub(super) fn button_that_says(
     id: &'static str,
     icon: &'static str,
-    size: f32,
-    side: f32,
+    (size, side): (f32, f32),
+    scale: f32,
     label: SharedString,
     tip: SharedString,
 ) -> Stateful<Div> {
@@ -191,15 +197,15 @@ pub(super) fn button_that_says(
         .role(Role::Button)
         .aria_label(label)
         .flex_none()
-        .size(px(side))
-        .rounded(px(RADIUS))
+        .size(px(side * scale))
+        .rounded(px(RADIUS * scale))
         .flex()
         .items_center()
         .justify_center()
         // Pressing a button is not picking up the island.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .tooltip(move |window, cx| titlebar_tooltip(tip.clone(), window, cx))
-        .child(titlebar_svg_icon(icon, size, titlebar_icon_color()))
+        .child(titlebar_svg_icon(icon, size * scale, titlebar_icon_color()))
 }
 
 /// The speaker of a page, and the button it is.
@@ -218,7 +224,8 @@ impl IslandsStage {
             TabSound::Playing => ("mute", "Mute tab"),
             TabSound::Muted => ("unmute", "Unmute tab"),
         };
-        let speaker = button(id, sound(face)?.icon(), SPEAKER_ICON, SPEAKER, label, "");
+        let icon = sound(face)?.icon();
+        let speaker = button(id, icon, (SPEAKER_ICON, SPEAKER), self.scale, label, "");
         Some(speaker.on_click(cx.listener(move |_, _, _, cx| {
             let wish = PageWish::ToggleMuted;
             cx.emit(PageAsked { page, wish });
@@ -226,6 +233,10 @@ impl IslandsStage {
     }
 
     /// Fills `bar`, which is where the bar goes, `width` wide.
+    ///
+    /// CDXC:Islands 2026-12-28 DECISION:
+    /// User: "flow title and buttons on the top right of flow pane and notifications dropdown aren't affected in the main window of ghostex by me doing cmd + = and cmd + - please fix". So all of a pane's bar is drawn at the chat's size (`chat_scale`), its height and what can be pressed too. What fits is worked out in the lengths it has at 100%, `width` too, and only what is drawn is multiplied by `scale`, so at any zoom it looks as it does at 100% in a window that much narrower or wider.
+    /// SEE-ALSO: `Scene::header` in packages/islands-core (the bar's height, for hits and drops).
     pub(super) fn bar(
         &self,
         bar: Div,
@@ -234,6 +245,9 @@ impl IslandsStage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let scale = self.scale;
+        let at_scale = |length: f32| px(length * scale);
+        let width = width / scale;
         let id = tile.id;
         let content = tile.content().id;
         let current = self.is_current(tile);
@@ -245,7 +259,7 @@ impl IslandsStage {
         let alone = tile.tabs.len() == 1;
         let back_forward = self.bar_back_forward(tile, cx).and_then(|_| {
             let buttons = |app: &mut GhostexGpuiApp, cx: &mut Context<GhostexGpuiApp>| {
-                app.render_back_forward_buttons(1.0, cx)
+                app.render_back_forward_buttons(scale, cx)
             };
             self.app.update(cx, buttons).ok()
         });
@@ -279,18 +293,24 @@ impl IslandsStage {
             (None, _) => NAME_LEAST,
         };
         let spare = free - name;
-        let outside = page.is_some_and(|page| page.web) && spare >= OUTSIDE;
+        let opens =
+            page.is_some_and(|page| page.web || self.typed_address(content, page, cx).is_some());
+        let outside = opens && spare >= OUTSIDE;
         let outside_room = if outside { OUTSIDE } else { 0.0 };
         let (slots, named) =
             self.bar_slots_in(tile, width, spare - outside_room, free - marks, window, cx);
+        let taken = bar_buttons::width(&slots, named, window);
+        let views = self.bar_views(tile, spare - outside_room - taken);
         let (more_owner, place, places) = {
             // Its menu has what is not in it.
             let mut bars = self.bars.borrow_mut();
             let drawn = bars.entry(id).or_default();
             drawn.outside = outside;
+            drawn.outside_at.set(None);
             drawn.tabs.borrow_mut().clear();
             drawn.buttons.borrow_mut().clear();
             drawn.slots = slots.iter().map(|(slot, ..)| *slot).collect();
+            drawn.views = views.iter().map(|view| view.mode).collect();
             (
                 drawn.more.clone(),
                 drawn.place.clone(),
@@ -306,21 +326,28 @@ impl IslandsStage {
             .iter()
             .any(|(slot, ..)| *slot == HeaderSlot::SessionDetails);
         let cards = current.then(|| self.cards_hang_from_dots(details_too, cx));
-        let buttons = ends + bar_buttons::width(&slots, named, window);
-        let slots = self.render_bar_slots(tile, &slots, named, window, cx);
+        let buttons = ends + taken + views.len() as f32 * (BUTTON + GAP);
+        let slots = self.render_bar_slots(tile, &slots, views, named, window, cx);
         let controls = page_controls_least(true) + outside_room;
         let beside = room - add_tab_room - buttons - 2.0 * GAP - controls;
         let annotate = beside >= if alone { marks } else { NAME_LEAST };
         let what_least = beside.min(room * LEAST).max(marks);
         let add_tab_btn = has_view.then(|| {
-            button("add-tab", "titlebar/plus.svg", 13.5, BUTTON, "Add tab", "")
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.emit(AddTabAsked(id));
-                }))
-                .on_prepaint({
-                    let spare = spare_it(false);
-                    move |at, _, _| spare(at)
-                })
+            button(
+                "add-tab",
+                "titlebar/plus.svg",
+                (13.5, BUTTON),
+                scale,
+                "Add tab",
+                "",
+            )
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(AddTabAsked(id));
+            }))
+            .on_prepaint({
+                let spare = spare_it(false);
+                move |at, _, _| spare(at)
+            })
         });
         let what = div()
             .min_w_0()
@@ -328,7 +355,7 @@ impl IslandsStage {
             // A page's address is in the middle of the bar, or beside the tabs.
             .map(|what| match page {
                 Some(_) if !alone => what,
-                Some(_) => what.flex_1().min_w(px(what_least)),
+                Some(_) => what.flex_1().min_w(at_scale(what_least)),
                 None => what.flex_1(),
             })
             .flex()
@@ -338,7 +365,7 @@ impl IslandsStage {
                     let Some(face) = self.face(content) else {
                         return what;
                     };
-                    let icon = tab_icon(face, ICON);
+                    let icon = tab_icon(face, ICON * scale);
                     let shows = page.is_none_or(|page| {
                         // It has the space left of a page's buttons and address, which are in the
                         // middle, and a fifth of the bar at least.
@@ -349,10 +376,10 @@ impl IslandsStage {
                         let title = side.max(what_least) - ICON - ICON_GAP;
                         readable(text_width(&face.title, TEXT, window), title)
                     });
-                    what.gap(px(ICON_GAP))
+                    what.gap(at_scale(ICON_GAP))
                         .child(icon)
-                        .when(shows, |what| what.child(title(face, TEXT)))
-                        .children(face.dot.map(dot))
+                        .when(shows, |what| what.child(title(face, TEXT * scale)))
+                        .children(face.dot.map(|color| dot(color, scale)))
                         .children(self.speaker(content, face, cx).map(|speaker| {
                             let spare = spare_it(false);
                             speaker.on_prepaint(move |at, _, _| spare(at))
@@ -363,7 +390,7 @@ impl IslandsStage {
                         page.map_or(0.0, |_| page_controls_least(annotate) + outside_room + GAP);
                     let room = (room - buttons - GAP - page - add_tab_room - GRIP).max(0.0);
                     let spare = spare_it(false);
-                    what.gap(px(BETWEEN))
+                    what.gap(at_scale(BETWEEN))
                         .on_children_prepainted(move |at, _, _| {
                             // With what is between two tabs.
                             if let Some(at) = at.into_iter().reduce(|all, at| all.union(&at)) {
@@ -378,9 +405,9 @@ impl IslandsStage {
             .group(BAR_GROUP)
             .flex()
             .items_center()
-            .pl(px(start))
-            .pr(px(END))
-            .gap(px(GAP))
+            .pl(at_scale(start))
+            .pr(at_scale(END))
+            .gap(at_scale(GAP))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |stage, event, window, cx| {
@@ -400,7 +427,7 @@ impl IslandsStage {
                 let spare = spare_it(false);
                 div()
                     .flex_none()
-                    .mr(px(space))
+                    .mr(at_scale(space))
                     .child(buttons)
                     .on_prepaint(move |at, _, _| spare(at))
             }))
@@ -437,7 +464,7 @@ impl IslandsStage {
                     })
                     .flex()
                     .items_center()
-                    .gap(px(GAP))
+                    .gap(at_scale(GAP))
                     .when(!menu_open && !picking && !current, |buttons| {
                         buttons
                             .opacity(0.0)
@@ -445,17 +472,24 @@ impl IslandsStage {
                     })
                     .child({
                         let anchor = more_owner.clone();
-                        button("more", TITLEBAR_ICON_DOTS, 15.0, BUTTON, "More", "")
-                            .when(menu_open, |more| more.bg(titlebar_button_hover_color()))
-                            .on_click(cx.listener(move |stage, event: &ClickEvent, window, cx| {
-                                stage.show_button_menu(id, anchor.get(), event, window, cx);
-                            }))
-                            .on_prepaint(move |bounds, _, _| {
-                                more_owner.set(Some(bounds));
-                                if let Some(cards) = &cards {
-                                    cards(bounds);
-                                }
-                            })
+                        button(
+                            "more",
+                            TITLEBAR_ICON_DOTS,
+                            (15.0, BUTTON),
+                            scale,
+                            "More",
+                            "",
+                        )
+                        .when(menu_open, |more| more.bg(titlebar_button_hover_color()))
+                        .on_click(cx.listener(move |stage, event: &ClickEvent, window, cx| {
+                            stage.show_button_menu(id, anchor.get(), event, window, cx);
+                        }))
+                        .on_prepaint(move |bounds, _, _| {
+                            more_owner.set(Some(bounds));
+                            if let Some(cards) = &cards {
+                                cards(bounds);
+                            }
+                        })
                     })
                     .children(slots)
                     .child(self.fill_button(id, filled, current, cx))
@@ -465,11 +499,22 @@ impl IslandsStage {
                             (if alone { "Close" } else { "Close tab" }, tile.tab().id);
                         // The keys close in the pane the user is in.
                         let keys = if current { "cmd+w" } else { "" };
-                        button("close", "titlebar/x.svg", 15.0, BUTTON, label, keys).on_click(
-                            cx.listener(move |_, _, _, cx| {
-                                cx.emit(CloseAsked(Action::CloseTab(id, front)));
-                            }),
+                        button(
+                            "close",
+                            "titlebar/x.svg",
+                            (15.0, BUTTON),
+                            scale,
+                            label,
+                            keys,
                         )
+                        .on_click(cx.listener(
+                            move |stage, event: &ClickEvent, _, cx| {
+                                if !second_of_two(event) {
+                                    stage.click_closed = true;
+                                    cx.emit(CloseAsked(Action::CloseTab(id, front)));
+                                }
+                            },
+                        ))
                     }),
             )
     }
@@ -499,7 +544,8 @@ impl IslandsStage {
     ) -> Stateful<Div> {
         let Some(filled) = filled else {
             let label = "Already as wide as the window";
-            return still_button("fill", TITLEBAR_ICON_MAXIMIZE, 15.0, BUTTON, label, "")
+            let side = (15.0, BUTTON);
+            return still_button("fill", TITLEBAR_ICON_MAXIMIZE, side, self.scale, label, "")
                 .opacity(FAINT);
         };
         let (label, icon) = if filled {
@@ -509,7 +555,7 @@ impl IslandsStage {
         };
         // The keys fill the pane the user is in.
         let keys = if current { FILL_KEYS } else { "" };
-        button("fill", icon, 15.0, BUTTON, label, keys).on_click(cx.listener(
+        button("fill", icon, (15.0, BUTTON), self.scale, label, keys).on_click(cx.listener(
             move |stage, _, _, cx| {
                 stage.toggle_fill(id, cx);
             },
@@ -541,6 +587,7 @@ impl IslandsStage {
             filled: self.fills_window(tile.id),
             back_forward: self.bar_back_forward(tile, cx),
             ink: titlebar_text_color(),
+            scale: self.scale,
         }
     }
 
@@ -548,11 +595,13 @@ impl IslandsStage {
     /// however small the island is, and nothing to press.
     pub(super) fn small_bar(&self, bar: Div, width: f32, tile: &Tile, window: &Window) -> Div {
         const PAD: f32 = 8.0;
+        let scale = self.scale;
+        let width = width / scale;
         let bar = bar
             .flex()
             .items_center()
-            .px(px(PAD))
-            .gap(px(SMALL_GAP))
+            .px(px(PAD * scale))
+            .gap(px(SMALL_GAP * scale))
             .overflow_hidden();
         let active = tile.content().id;
         let Some(face) = self.face(active) else {
@@ -583,21 +632,19 @@ impl IslandsStage {
         let more = more.filter(|more| fits(text_width(more, SMALL_TEXT, window)));
         let whole = text_width(&face.title, SMALL_TEXT, window);
         let shows = readable(whole, room - SMALL_GAP);
-        bar.children(face_icon(face, SMALL_ICON))
-            .when(shows, |bar| bar.child(title(face, SMALL_TEXT)))
-            .children(own.map(dot))
-            .children(
-                heard.map(|sound| {
-                    titlebar_svg_icon(sound.icon(), SPEAKER_ICON, titlebar_icon_color())
-                }),
-            )
+        bar.children(face_icon(face, SMALL_ICON * scale))
+            .when(shows, |bar| bar.child(title(face, SMALL_TEXT * scale)))
+            .children(own.map(|color| dot(color, scale)))
+            .children(heard.map(|sound| {
+                titlebar_svg_icon(sound.icon(), SPEAKER_ICON * scale, titlebar_icon_color())
+            }))
             .children(more.map(|more| {
                 div()
                     .flex_none()
-                    .text_size(px(SMALL_TEXT))
+                    .text_size(px(SMALL_TEXT * scale))
                     .text_color(titlebar_text_color())
                     .child(more)
             }))
-            .children(behind.into_iter().map(dot))
+            .children(behind.into_iter().map(|color| dot(color, scale)))
     }
 }

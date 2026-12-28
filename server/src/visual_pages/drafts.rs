@@ -106,9 +106,9 @@ pub(crate) async fn read(state: Arc<AppState>, path: String) -> RoutedResponse {
     let paths = state.paths.clone();
     let server_id = state.metadata.server_id.clone();
     let worker = state.clone();
-    let (record, target, cards) = tokio::task::spawn_blocking(move || {
+    let (record, target, cards, unsend_ms) = tokio::task::spawn_blocking(move || {
         let Some(record) = read_record(&state_dir, &id) else {
-            return (None, None, Value::Null);
+            return (None, None, Value::Null, 0);
         };
         // The cards sent on their own, and how the agent gets on with each (cards.rs).
         let cards = super::cards::live_cards(&worker, &record);
@@ -116,10 +116,10 @@ pub(crate) async fn read(state: Arc<AppState>, path: String) -> RoutedResponse {
             .ok()
             .and_then(|db| super::user_actions::resolve_page_target(&db, &server_id, &record))
             .map(|t| t.to_json());
-        (Some(record), target, cards)
+        (Some(record), target, cards, super::cards::unsend_ms(&paths))
     })
     .await
-    .unwrap_or((None, None, Value::Null));
+    .unwrap_or((None, None, Value::Null, 0));
     let Some(record) = record else {
         return no_such_page();
     };
@@ -134,6 +134,7 @@ pub(crate) async fn read(state: Arc<AppState>, path: String) -> RoutedResponse {
         "draft": record.get("draft").cloned().unwrap_or(Value::Null),
         "editedAt": record.get("draftEditedAt").cloned().unwrap_or(Value::Null),
         "sentCards": cards,
+        "unsendMs": unsend_ms,
     });
     // `replacedBy` and `carried` (draft_carry.rs), so an open page learns of its replacement.
     for (key, value) in super::draft_carry::page_notices(&record) {

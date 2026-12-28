@@ -527,10 +527,18 @@ fn run_browser_context_menu_command(
             popup_open_handler(url, BrowserPopupPlacement::Selected);
             true
         }
-        CEF_CONTEXT_MENU_OPEN_LINK_DEFAULT_BROWSER_COMMAND_ID => target
-            .link_url
-            .as_deref()
-            .is_some_and(crate::app::link_menu::open_link_in_default_browser),
+        CEF_CONTEXT_MENU_OPEN_LINK_DEFAULT_BROWSER_COMMAND_ID => {
+            match (popup_open_handler, target.link_url.clone()) {
+                (Some(open), Some(url))
+                    if crate::app::helpers::gpui_terminal_link_is_web_url(&url) =>
+                {
+                    open(url, BrowserPopupPlacement::DefaultBrowser);
+                    true
+                }
+                (_, Some(url)) => crate::app::link_menu::open_link_in_default_browser(&url),
+                (_, None) => false,
+            }
+        }
         CEF_CONTEXT_MENU_SAVE_LINK_AS_COMMAND_ID => target
             .link_url
             .as_deref()

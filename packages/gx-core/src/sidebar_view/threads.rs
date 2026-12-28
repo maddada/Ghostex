@@ -123,7 +123,7 @@ pub(crate) fn tally_threads<'a>(
         if let Some(key) = row.key.as_ref() {
             parents.insert(key, parent);
         }
-        if row.thread_state.as_deref() != Some("done") && row.awaiting_approval {
+        if row.thread_state.as_deref() != Some("done") && row.awaiting_approval && !row.muted {
             approvals.push(parent);
         }
         let tally = tallies.entry(parent.clone()).or_default();
@@ -461,9 +461,9 @@ pub(crate) fn nest_threads(
                 let row = &sessions[next].row;
                 if row.thread_state.as_deref() != Some("done") {
                     if row.is_worker() {
-                        workers_need_you |= row.needs_user_only;
+                        workers_need_you |= row.worker_needs_you();
                         workers_working |= row.worker_is_working();
-                        badge_is_red |= row.awaiting_approval;
+                        badge_is_red |= row.awaiting_approval && !row.muted;
                     } else {
                         status.add(row);
                         linked = true;
@@ -480,6 +480,9 @@ pub(crate) fn nest_threads(
                 status = dot;
             }
             status.approval |= workers_need_you && !badge_is_red;
+            if sessions[index].row.muted {
+                status = FoldedStatus::default();
+            }
             (index, status)
         })
         .collect();

@@ -40,24 +40,6 @@ pub fn transcript_pictures<'a>(items: impl IntoIterator<Item = &'a TranscriptIte
     for item in items {
         match item {
             TranscriptItem::Message { message } => add(message),
-            TranscriptItem::Summary {
-                user,
-                final_message,
-                earlier_replies,
-                work,
-                outcome,
-                read_images,
-                ..
-            } => {
-                add(user);
-                work.iter().for_each(|message| add(message));
-                add(&read_images_row(read_images));
-                outcome.iter().for_each(|message| add(message));
-                earlier_replies.iter().for_each(|message| add(message));
-                if let Some(message) = final_message {
-                    add(message);
-                }
-            }
             TranscriptItem::CompletedWork {
                 work,
                 artifacts,
@@ -222,20 +204,14 @@ mod tests {
     #[test]
     fn follows_a_turn_in_drawing_order_and_skips_code() {
         let items = vec![
-            TranscriptItem::Summary {
-                id: "t1".into(),
-                user: message("u1", vec![file("/prompt.png")], "hi"),
-                final_message: Some(message("f", vec![], "![done](/final.png)")),
-                earlier_replies: vec![message("e", vec![], "![early](/early.png)")],
-                active: false,
-                work_open: false,
-                work: vec![message("w", vec![file("/work.png")], "")],
-                outcome: vec![],
-                latest_reply: true,
-                cards: vec![],
-                read_images: vec![],
-                earlier_label: String::new(),
-                work_lines: vec![],
+            TranscriptItem::Message {
+                message: message("u1", vec![file("/prompt.png")], "hi"),
+            },
+            TranscriptItem::Message {
+                message: message("w", vec![file("/work.png")], ""),
+            },
+            TranscriptItem::Message {
+                message: message("f", vec![], "![done](/final.png)"),
             },
             TranscriptItem::Message {
                 message: message("a2", vec![], "```md\n![not a picture](/code.png)\n```"),
@@ -243,7 +219,7 @@ mod tests {
         ];
         assert_eq!(
             paths(&transcript_pictures(&items)),
-            ["/prompt.png", "/work.png", "/early.png", "/final.png"]
+            ["/prompt.png", "/work.png", "/final.png"]
         );
     }
 

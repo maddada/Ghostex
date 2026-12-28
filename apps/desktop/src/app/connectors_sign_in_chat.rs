@@ -36,6 +36,7 @@ impl GhostexGpuiApp {
             "surface": "workspace",
             "title": "Connector sign-in",
         });
+        let asked = self.gx_store_asked_from();
         cx.spawn(async move |this, cx| {
             let created = match gx_rpc(None, "/api/createAgentSession", create).await {
                 Ok(response) => created_session(&response, None),
@@ -55,9 +56,9 @@ impl GhostexGpuiApp {
             // In Flow it goes to its popup right away (app/islands/popouts.rs).
             let _ = this.update(cx, |this, cx| {
                 if !this.islands_on() {
-                    this.gx_store_focus_created_session(
-                        &project_id,
-                        &session_id,
+                    this.gx_store_open_created_session(
+                        &asked,
+                        &ghostex_gx_core::SessionKey::local(&project_id, &session_id),
                         false,
                         Some("chat"),
                         cx,

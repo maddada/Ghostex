@@ -983,9 +983,9 @@ wrap_keyboard_handler! {
                 return 1;
             }
             // CDXC:FocusRouting 2026-12-28 WHY:
-            // A windowed page that was clicked holds the keyboard natively, so GPUI never hears a key it leaves alone: Escape did nothing in Catch up until the reader clicked beside its Live page. Taken here and not in `on_pre_key_event`, so the page's own use of Escape comes first.
-            if !self.windowless
-                && let Some(event) = event
+            // A windowed page that was clicked holds the keyboard natively, so GPUI never hears a key it leaves alone: Escape did nothing in Catch up until the reader clicked beside its Live page. Taken here and not in `on_pre_key_event`, so the page's own use of Escape comes first. A windowless page's Escape goes back to GPUI below, which can't tell that it came from a text field and closed the whole Catch up or page window from one, so that one is taken here too.
+            if let Some(event) = event
+                && (!self.windowless || event.focus_on_editable_field != 0)
                 && event.type_ == KeyEventType::RAWKEYDOWN
                 && event.windows_key_code == 0x1B
                 && event.modifiers & key_modifiers() == 0
@@ -1058,6 +1058,10 @@ wrap_keyboard_handler! {
             let alt = cef::sys::cef_event_flags_t::EVENTFLAG_ALT_DOWN.0 as u32;
             let shift = cef::sys::cef_event_flags_t::EVENTFLAG_SHIFT_DOWN.0 as u32;
             let modifiers = event.modifiers & key_modifiers();
+            crate::app::voice_agent::typing::note_typed_in_page(
+                event.windows_key_code,
+                modifiers & command != 0,
+            );
             let (history_key, history_modifier) = if cfg!(target_os = "macos") {
                 (0x59, command)
             } else {

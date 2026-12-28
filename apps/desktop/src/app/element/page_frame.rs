@@ -198,10 +198,10 @@ pub(crate) struct PageFrame {
     /// A frame of the element's own size was drawn: until then frames of another size (the page
     /// was made at a size it no longer has) are not drawn at all.
     matched: bool,
-    /// Tracks whether a direct precise scroll gesture began via GPUI's `TouchPhase::Started` (on
-    /// platforms without native macOS `NSEvent.phase`/`momentumPhase`, so CEF only receives
-    /// coherent `Began -> Changed -> Ended` phase transitions).
-    scroll_gesture_active: bool,
+    /// See `keep_in_middle`.
+    in_middle: bool,
+    /// Where a touchpad's scroll on the page is, on platforms without the native phases of macOS.
+    scroll: PageScroll,
     /// Last non-drag `MouseMove` forwarded to CEF as `(x, y, modifiers, leave)`, used to drop
     /// consecutive identical sub-pixel / high-poll-rate moves.
     last_mouse_move: Option<(i32, i32, u32, bool)>,
@@ -209,11 +209,82 @@ pub(crate) struct PageFrame {
     pub(super) tooltip: super::page_tooltip::PageTooltip,
 }
 
+/// CEF only gets coherent sequences: `Began -> Changed -> Ended`, then the same as momentum.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum PageScroll {
+    #[default]
+    Idle,
+    Fingers,
+    /// The fingers left. On Windows the coasting can follow.
+    Lifted,
+    Coasting,
+}
+
+impl PageScroll {
+    /// The next event of a touchpad: its phase and momentum phase for CEF.
+    ///
+    /// CDXC:CefRuntime 2026-12-28 WHY: Windows sends its coasting as `Moved` after the `Ended`, and at rest a `Moved` of nothing (gpui_windows/src/direct_manipulation.rs). Without any phase Chromium takes that for a new scroll: a list thrown to its end handed the rest of the coasting to the page behind it. On Linux a `Moved` after an `Ended` is a trackpoint, which has no phases.
+    fn next(
+        &mut self,
+        touch: TouchPhase,
+        still: bool,
+    ) -> (OffscreenWheelPhase, OffscreenWheelPhase) {
+        use OffscreenWheelPhase::{Began, Changed, Ended, None};
+        let coasts = cfg!(target_os = "windows");
+        let (next, phases) = match (touch, *self) {
+            (TouchPhase::Started, _) => (Self::Fingers, (Began, None)),
+            (TouchPhase::Moved, Self::Fingers) => (Self::Fingers, (Changed, None)),
+            (TouchPhase::Ended, Self::Fingers) => (Self::Lifted, (Ended, None)),
+            (TouchPhase::Moved, Self::Lifted) if coasts && !still => {
+                (Self::Coasting, (None, Began))
+            }
+            (TouchPhase::Moved, Self::Coasting) if still => (Self::Idle, (None, Ended)),
+            (TouchPhase::Moved, Self::Coasting) => (Self::Coasting, (None, Changed)),
+            (_, state) => (state, (None, None)),
+        };
+        *self = next;
+        phases
+    }
+
+    /// Ends a coasting whose rest the page will not hear of: the pointer went elsewhere, or another
+    /// scroll begins.
+    fn let_go(&mut self, target: &PageTarget, (x, y): (f32, f32)) {
+        if *self != Self::Coasting {
+            return;
+        }
+        *self = Self::Idle;
+        let (screen_x, screen_y) = target.view.screen_origin();
+        target.mouse_wheel(&OffscreenWheelEvent {
+            x,
+            y,
+            screen_x: screen_x as f32 + x,
+            screen_y: screen_y as f32 + y,
+            delta_x: 0.0,
+            delta_y: 0.0,
+            wheel_ticks_x: 0.0,
+            wheel_ticks_y: 0.0,
+            modifiers: 0,
+            precise: true,
+            phase: OffscreenWheelPhase::None,
+            momentum_phase: OffscreenWheelPhase::Ended,
+        });
+    }
+}
+
 pub(crate) type SharedPageFrame = Rc<RefCell<PageFrame>>;
 
 impl PageFrame {
     pub(crate) fn shared() -> SharedPageFrame {
         Rc::new(RefCell::new(Self::default()))
+    }
+
+    /// A picture for an older size is drawn in the middle instead of from the left edge, for a page
+    /// whose content is a column in its middle.
+    ///
+    /// CDXC:SessionChat 2026-12-28 WHY:
+    /// The pictures of a page come a few steps after its size. Drawn from the left edge while a Live page's window grew to fill the screen, its text ran 80 points to the left and back.
+    pub(crate) fn keep_in_middle(&mut self) {
+        self.in_middle = true;
     }
 
     /// The page this element draws; a new page starts from a blank picture.
@@ -243,7 +314,7 @@ impl PageFrame {
         }
         self.file_drag = None;
         self.matched = false;
-        self.scroll_gesture_active = false;
+        self.scroll = PageScroll::Idle;
         self.tooltip = Default::default();
         self.reset_mouse_move_dedup();
     }
@@ -829,7 +900,11 @@ fn paint_picture(
     let (draw_bounds, corners) = if close {
         (bounds, corner_radii)
     } else {
-        (Bounds::new(bounds.origin, frame_size), Corners::default())
+        let mut origin = bounds.origin;
+        if state.in_middle {
+            origin.x += (bounds.size.width - frame_size.width) / 2.0;
+        }
+        (Bounds::new(origin, frame_size), Corners::default())
     };
     let Some(picture) = state.picture.as_ref() else {
         return;
@@ -854,20 +929,36 @@ fn paint_picture(
     });
 }
 
+/// How many of the page's DIPs one point of the window is: a web page does not grow with the app's
+/// zoom (`app_zoom::page_place`), a chat extension's slot does.
+fn page_dips_per_point(target: &PageTarget, window: &Window) -> f32 {
+    let (_, _, page_scale) = target.view.size();
+    window.scale_factor() / page_scale
+}
+
 /// The page's own coordinates (DIPs from its top-left corner) for a window position.
-fn page_point(bounds: Bounds<Pixels>, position: Point<Pixels>) -> (i32, i32) {
-    (
-        (position.x - bounds.origin.x).as_f32().round() as i32,
-        (position.y - bounds.origin.y).as_f32().round() as i32,
-    )
+fn page_point(
+    target: &PageTarget,
+    window: &Window,
+    bounds: Bounds<Pixels>,
+    position: Point<Pixels>,
+) -> (i32, i32) {
+    let (x, y) = page_point_f32(target, window, bounds, position);
+    (x.round() as i32, y.round() as i32)
 }
 
 /// Exact floating-point DIP coordinates relative to the page's top-left corner, for
 /// `SendWheelEvent`.
-fn page_point_f32(bounds: Bounds<Pixels>, position: Point<Pixels>) -> (f32, f32) {
+fn page_point_f32(
+    target: &PageTarget,
+    window: &Window,
+    bounds: Bounds<Pixels>,
+    position: Point<Pixels>,
+) -> (f32, f32) {
+    let dips = page_dips_per_point(target, window);
     (
-        (position.x - bounds.origin.x).as_f32(),
-        (position.y - bounds.origin.y).as_f32(),
+        (position.x - bounds.origin.x).as_f32() * dips,
+        (position.y - bounds.origin.y).as_f32() * dips,
     )
 }
 
@@ -900,7 +991,7 @@ fn register_pointer(
             }
             let hovered = hitbox.is_hovered(window);
             let mut state = frame.borrow_mut();
-            let (x, y) = page_point(bounds, event.position);
+            let (x, y) = page_point(&target, window, bounds, event.position);
             let modifiers = cef::offscreen_modifiers(&event.modifiers, state.pressed);
             if target.view.with_drag(|drag| drag.is_some()) {
                 // A drag the page started: the page is its own drop target until the button
@@ -940,6 +1031,7 @@ fn register_pointer(
                 }
             } else if state.hovered {
                 state.reset_mouse_move_dedup();
+                state.scroll.let_go(&target, (x as f32, y as f32));
                 target.mouse_move(x, y, modifiers, true);
                 target.note_hover();
                 if target.draws_on_input() {
@@ -983,7 +1075,7 @@ fn register_pointer(
                     target.ime_finish();
                 }
                 target.set_focus(true);
-                let (x, y) = page_point(bounds, event.position);
+                let (x, y) = page_point(&target, window, bounds, event.position);
                 if button == OffscreenMouseButton::Left {
                     state.last_click_point = Some((x, y));
                 }
@@ -1006,7 +1098,7 @@ fn register_pointer(
     {
         let frame = frame.clone();
         let target = target.clone();
-        window.on_mouse_event(move |event: &MouseUpEvent, phase, _window, cx| {
+        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
             if phase != DispatchPhase::Bubble {
                 return;
             }
@@ -1019,7 +1111,7 @@ fn register_pointer(
             }
             state.pressed = None;
             state.reset_mouse_move_dedup();
-            let (x, y) = page_point(bounds, event.position);
+            let (x, y) = page_point(&target, window, bounds, event.position);
             let modifiers = cef::offscreen_modifiers(&event.modifiers, None);
             if target.view.with_drag(|drag| drag.is_some()) {
                 target.page_drag_end(&target.view, x, y, modifiers);
@@ -1049,7 +1141,7 @@ fn register_pointer(
                 state.reset_mouse_move_dedup();
                 state.tooltip.dismiss();
             }
-            let (x, y) = page_point_f32(bounds, event.position);
+            let (x, y) = page_point_f32(&target, window, bounds, event.position);
             let (screen_origin_x, screen_origin_y) = target.view.screen_origin();
             let modifiers = cef::offscreen_modifiers(&event.modifiers, None);
             // A trackpad's pixel deltas scroll by exact floating-point DIPs; a discrete wheel's
@@ -1057,8 +1149,9 @@ fn register_pointer(
             const PIXELS_PER_TICK: f32 = 40.0;
             let (delta_x, delta_y, wheel_ticks_x, wheel_ticks_y, precise) = match event.delta {
                 ScrollDelta::Pixels(delta) => {
-                    let dx = delta.x.as_f32();
-                    let dy = delta.y.as_f32();
+                    let dips = page_dips_per_point(&target, window);
+                    let dx = delta.x.as_f32() * dips;
+                    let dy = delta.y.as_f32() * dips;
                     (dx, dy, dx / PIXELS_PER_TICK, dy / PIXELS_PER_TICK, true)
                 }
                 ScrollDelta::Lines(lines) => (
@@ -1069,6 +1162,9 @@ fn register_pointer(
                     false,
                 ),
             };
+            if !precise || event.touch_phase == TouchPhase::Started {
+                frame.borrow_mut().scroll.let_go(&target, (x, y));
+            }
             let (scroll_phase, momentum_phase) =
                 if let Some((raw_phase, raw_momentum)) = cef::current_scroll_wheel_phases() {
                     (
@@ -1076,24 +1172,8 @@ fn register_pointer(
                         OffscreenWheelPhase::from_macos_nsevent_phase(raw_momentum, true),
                     )
                 } else if precise {
-                    // Only send coherent Began -> Changed -> Ended sequences: Wayland sends
-                    // `TouchPhase::Moved` without a `Started`, which stays `None` per CEF's contract.
-                    let mut state = frame.borrow_mut();
-                    let phase = match event.touch_phase {
-                        TouchPhase::Started => {
-                            state.scroll_gesture_active = true;
-                            OffscreenWheelPhase::Began
-                        }
-                        TouchPhase::Moved if state.scroll_gesture_active => {
-                            OffscreenWheelPhase::Changed
-                        }
-                        TouchPhase::Ended if state.scroll_gesture_active => {
-                            state.scroll_gesture_active = false;
-                            OffscreenWheelPhase::Ended
-                        }
-                        _ => OffscreenWheelPhase::None,
-                    };
-                    (phase, OffscreenWheelPhase::None)
+                    let still = (delta_x, delta_y) == (0.0, 0.0);
+                    frame.borrow_mut().scroll.next(event.touch_phase, still)
                 } else {
                     (OffscreenWheelPhase::None, OffscreenWheelPhase::None)
                 };
@@ -1124,11 +1204,14 @@ fn register_pointer(
 pub(super) fn host_display(window: &Window, cx: &App) -> Option<cef::shell::HostDisplay> {
     let display = window.display(cx)?;
     let rect = |b: Bounds<Pixels>| {
+        // In the display's points, as the page itself (`app_zoom::page_place`).
+        let dips =
+            |length: Pixels| crate::app::app_zoom::system_points(length.as_f32()).round() as i32;
         (
-            b.origin.x.as_f32().round() as i32,
-            b.origin.y.as_f32().round() as i32,
-            b.size.width.as_f32().round() as i32,
-            b.size.height.as_f32().round() as i32,
+            dips(b.origin.x),
+            dips(b.origin.y),
+            dips(b.size.width),
+            dips(b.size.height),
         )
     };
     Some(cef::shell::HostDisplay {
@@ -1158,7 +1241,7 @@ where
     E: gpui::InteractiveElement,
 {
     let frame = frame.clone();
-    element.on_pinch(move |event, _window, cx| {
+    element.on_pinch(move |event, window, cx| {
         let (bounds, target) = {
             let mut state = frame.borrow_mut();
             state.reset_mouse_move_dedup();
@@ -1167,7 +1250,7 @@ where
             };
             (state.bounds, target)
         };
-        let (x, y) = page_point_f32(bounds, event.position);
+        let (x, y) = page_point_f32(&target, window, bounds, event.position);
         let (screen_origin_x, screen_origin_y) = target.view.screen_origin();
         let mut modifiers = event.modifiers;
         modifiers.control = true;
@@ -1203,7 +1286,7 @@ where
     let moved = frame.clone();
     let dropped = frame.clone();
     element
-        .on_drag_move::<ExternalPaths>(move |event, _, cx| {
+        .on_drag_move::<ExternalPaths>(move |event, window, cx| {
             let position = event.event.position;
             let inside = event.bounds.contains(&position);
             let mut state = moved.borrow_mut();
@@ -1213,7 +1296,7 @@ where
             let Some(target) = state.target.clone() else {
                 return;
             };
-            let (x, y) = page_point(bounds, position);
+            let (x, y) = page_point(&target, window, bounds, position);
             let modifiers = cef::offscreen_modifiers(&event.event.modifiers, None);
             match (entered, inside) {
                 (false, true) => {
@@ -1232,7 +1315,7 @@ where
                 (false, false) => {}
             }
         })
-        .on_drop::<ExternalPaths>(move |_, _, _| {
+        .on_drop::<ExternalPaths>(move |_, window, _| {
             let mut state = dropped.borrow_mut();
             state.reset_mouse_move_dedup();
             let bounds = state.bounds;
@@ -1240,7 +1323,7 @@ where
             else {
                 return;
             };
-            let (x, y) = page_point(bounds, position);
+            let (x, y) = page_point(&target, window, bounds, position);
             target.file_drag_drop(x, y, 0);
         })
 }
@@ -1480,11 +1563,13 @@ impl gpui::InputHandler for PageInputHandler {
     fn bounds_for_range(
         &mut self,
         range_utf16: Range<usize>,
-        _window: &mut Window,
+        window: &mut Window,
         _cx: &mut App,
     ) -> Option<Bounds<Pixels>> {
         let state = self.frame.borrow();
         let target = state.target.as_ref()?;
+        let dips = page_dips_per_point(target, window);
+        let points = |dip: i32| px(dip as f32 / dips);
         let ime = target.view.ime();
         let comp_start = ime
             .composition_range
@@ -1504,17 +1589,18 @@ impl gpui::InputHandler for PageInputHandler {
         .or(ime.caret)
         .or(ime.selection_bounds)
         .or_else(|| {
+            let (page_w, page_h, _) = target.view.size();
             state.last_click_point.map(|(x, y)| ::cef::Rect {
-                x: x.clamp(0, state.bounds.size.width.as_f32().round().max(1.0) as i32),
-                y: y.clamp(0, state.bounds.size.height.as_f32().round().max(1.0) as i32),
+                x: x.clamp(0, page_w.max(1)),
+                y: y.clamp(0, page_h.max(1)),
                 width: 1,
                 height: 18,
             })
         })?;
         let origin = state.bounds.origin;
         Some(Bounds::new(
-            point(origin.x + px(rect.x as f32), origin.y + px(rect.y as f32)),
-            size(px(rect.width.max(1) as f32), px(rect.height.max(1) as f32)),
+            point(origin.x + points(rect.x), origin.y + points(rect.y)),
+            size(points(rect.width.max(1)), points(rect.height.max(1))),
         ))
     }
 

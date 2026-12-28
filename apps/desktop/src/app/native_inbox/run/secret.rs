@@ -17,7 +17,9 @@ use serde_json::{Value, json};
 
 use super::parts::{Look, RunButton};
 use crate::app::gx_store::InboxItemRef;
+use crate::app::native_chat::appearance::ChatAppearance;
 use crate::app::native_chat::card_deck::CARD_WIDTH;
+use crate::app::native_chat::floating_card::card_button;
 use crate::app::native_inbox::page::InboxPage;
 use crate::app::native_inbox::parts::{ROW_TEXT, at, icon_at};
 use crate::app::native_inbox::rows::text;
@@ -77,7 +79,7 @@ impl InboxPage {
             &input,
             window,
             |this: &mut Self, _, event: &InputEvent, _, cx| match event {
-                InputEvent::PressEnter { .. } => this.save_run_secret(cx),
+                InputEvent::PressEnter { .. } if !this.too_soon() => this.save_run_secret(cx),
                 InputEvent::Change => cx.notify(),
                 _ => {}
             },
@@ -224,8 +226,101 @@ impl InboxPage {
         self.send_run_secret(json!({ "type": "reply", "text": words }), cx);
     }
 
-    /// The form under the request's own words.
+    /// The form under the request's own words, with its two answers.
     pub(super) fn run_secret(
+        &self,
+        row: &Value,
+        p: &ModalPalette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (busy, ready) = self.run_secret_state(cx)?;
+        let field = self.run_secret_field(row, p, window, cx)?;
+        let form = v_flex()
+            .w_full()
+            .max_w(at(CARD_WIDTH))
+            .mx_auto()
+            .gap(at(10.0))
+            .child(field)
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .gap(at(8.0))
+                    .child(div().flex_1())
+                    .child(
+                        RunButton::new("Decline")
+                            .draw("inbox-run-secret-decline", p)
+                            .when(busy, |button| button.opacity(0.45))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.send_run_secret(json!({ "type": "decline" }), cx)
+                            })),
+                    )
+                    .child(
+                        RunButton::new("Save privately")
+                            .icon("titlebar/lock.svg")
+                            .key("\u{21b5}")
+                            .look(Look::Primary)
+                            .draw("inbox-run-secret-save", p)
+                            .when(!ready, |button| button.opacity(0.45))
+                            .when(ready, |button| {
+                                button.on_click(
+                                    cx.listener(|this, _, _, cx| this.save_run_secret(cx)),
+                                )
+                            }),
+                    ),
+            );
+        Some(
+            div()
+                .flex_shrink_0()
+                .w_full()
+                .px(at(24.0))
+                .pb(at(super::bar::ANSWERS_FOOT))
+                .child(form)
+                .into_any_element(),
+        )
+    }
+
+    /// Whether the open request is being answered, and whether it can be saved.
+    fn run_secret_state(&self, cx: &gpui::App) -> Option<(bool, bool)> {
+        let own = self.run_view.secret.as_ref()?;
+        let ready = !own.busy && !own.input.read(cx).value().trim().is_empty();
+        Some((own.busy, ready))
+    }
+
+    /// Decline and Save in the foot of the floating card (floating.rs). A press meant for what was
+    /// there before the card came up answers nothing.
+    pub(super) fn run_secret_buttons(
+        &self,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let Some((busy, ready)) = self.run_secret_state(cx) else {
+            return Vec::new();
+        };
+        let (decline, save) = ("inbox-run-secret-decline", "inbox-run-secret-save");
+        let key = "\u{21b5}".to_string();
+        let lock = Some("titlebar/lock.svg");
+        vec![
+            card_button(decline, "Decline", None, String::new(), false, busy, p)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if this.press_counts() {
+                        this.send_run_secret(json!({ "type": "decline" }), cx)
+                    }
+                }))
+                .into_any_element(),
+            card_button(save, "Save privately", lock, key, false, !ready, p)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if this.press_counts() {
+                        this.save_run_secret(cx)
+                    }
+                }))
+                .into_any_element(),
+        ]
+    }
+
+    /// The private field, what is said about it, and how long it is kept.
+    pub(super) fn run_secret_field(
         &self,
         row: &Value,
         p: &ModalPalette,
@@ -239,7 +334,6 @@ impl InboxPage {
             Some(keep) if keeps.len() > 1 => text(keep, "note"),
             _ => text(secret, "note"),
         };
-        let ready = !own.busy && !own.input.read(cx).value().trim().is_empty();
         let words = |words: String, color: gpui::Rgba| {
             div()
                 .w_full()
@@ -258,115 +352,82 @@ impl InboxPage {
             .collect();
         let replied = text(secret, "replied");
         let focused = self.secret_has_keyboard(window, cx);
-        let form =
-            v_flex()
-                .w_full()
-                .max_w(at(CARD_WIDTH))
-                .mx_auto()
-                .gap(at(10.0))
-                .child(
-                    div()
-                        .w_full()
-                        .px(at(10.0))
-                        .py(at(4.0))
-                        .rounded(at(6.0))
-                        .border_1()
-                        .border_color(hsla(if focused { p.muted } else { p.hairline }))
-                        .bg(hsla(p.raised))
-                        .child(
-                            Input::new(&own.input)
-                                .mask_toggle()
-                                .disabled(own.busy)
-                                .appearance(false)
-                                .bordered(false)
-                                .focus_bordered(false)
-                                .caret_color(hsla(p.foreground))
-                                .w_full()
-                                .px(at(0.0))
-                                .text_size(at(14.0)),
-                        ),
-                )
-                .when(!own.error.is_empty(), |form| {
-                    form.child(words(own.error.clone(), p.destructive))
-                })
-                .when(!replied.is_empty(), |form| {
-                    form.child(words(masked_string(replied), p.muted))
-                })
-                .child(
-                    h_flex()
-                        .w_full()
-                        .items_start()
-                        .gap(at(6.0))
-                        .child(div().flex_shrink_0().pt(at(2.0)).child(icon_at(
-                            "titlebar/shield-check.svg",
-                            13.0,
-                            p.muted,
-                        )))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(words(note.to_string(), p.muted)),
-                        ),
-                )
-                .child(
+        let form = v_flex()
+            .w_full()
+            .gap(at(10.0))
+            .child(
+                div()
+                    .w_full()
+                    .px(at(10.0))
+                    .py(at(4.0))
+                    .rounded(at(6.0))
+                    .border_1()
+                    .border_color(hsla(if focused { p.muted } else { p.hairline }))
+                    .bg(hsla(p.raised))
+                    .child(
+                        Input::new(&own.input)
+                            .mask_toggle()
+                            .disabled(own.busy)
+                            .appearance(false)
+                            .bordered(false)
+                            .focus_bordered(false)
+                            .caret_color(hsla(p.foreground))
+                            .w_full()
+                            .px(at(0.0))
+                            .text_size(at(14.0)),
+                    ),
+            )
+            .when(!own.error.is_empty(), |form| {
+                form.child(words(own.error.clone(), p.destructive))
+            })
+            .when(!replied.is_empty(), |form| {
+                form.child(words(masked_string(replied), p.muted))
+            })
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_start()
+                    .gap(at(6.0))
+                    .child(div().flex_shrink_0().pt(at(2.0)).child(icon_at(
+                        "titlebar/shield-check.svg",
+                        13.0,
+                        p.muted,
+                    )))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(words(note.to_string(), p.muted)),
+                    ),
+            )
+            .when(items.len() > 1, |form| {
+                form.child(
                     h_flex()
                         .w_full()
                         .flex_wrap()
                         .gap(at(8.0))
-                        .when(items.len() > 1, |line| {
-                            line.child(
-                                div()
-                                    .flex_shrink_0()
-                                    .text_size(at(ROW_TEXT))
-                                    .text_color(hsla(p.muted))
-                                    .child(text(secret, "keepLabel").to_string()),
-                            )
-                            .child(div().w(at(270.0)).child(modal_segmented_control(
-                                p,
-                                "inbox-run-secret-keep",
-                                &items,
-                                own.keep,
-                                |this: &mut Self, keep, _, cx| {
-                                    if let Some(own) = &mut this.run_view.secret {
-                                        own.keep = keep;
-                                        cx.notify();
-                                    }
-                                },
-                                cx,
-                            )))
-                        })
-                        .child(div().flex_1())
                         .child(
-                            RunButton::new("Decline")
-                                .draw("inbox-run-secret-decline", p)
-                                .when(own.busy, |button| button.opacity(0.45))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.send_run_secret(json!({ "type": "decline" }), cx)
-                                })),
+                            div()
+                                .flex_shrink_0()
+                                .text_size(at(ROW_TEXT))
+                                .text_color(hsla(p.muted))
+                                .child(text(secret, "keepLabel").to_string()),
                         )
-                        .child(
-                            RunButton::new("Save privately")
-                                .icon("titlebar/lock.svg")
-                                .key("\u{21b5}")
-                                .look(Look::Primary)
-                                .draw("inbox-run-secret-save", p)
-                                .when(!ready, |button| button.opacity(0.45))
-                                .when(ready, |button| {
-                                    button.on_click(
-                                        cx.listener(|this, _, _, cx| this.save_run_secret(cx)),
-                                    )
-                                }),
-                        ),
-                );
-        Some(
-            div()
-                .flex_shrink_0()
-                .w_full()
-                .px(at(24.0))
-                .pb(at(16.0))
-                .child(form)
-                .into_any_element(),
-        )
+                        .child(div().w(at(270.0)).child(modal_segmented_control(
+                            p,
+                            "inbox-run-secret-keep",
+                            &items,
+                            own.keep,
+                            |this: &mut Self, keep, _, cx| {
+                                if let Some(own) = &mut this.run_view.secret {
+                                    own.keep = keep;
+                                    cx.notify();
+                                }
+                            },
+                            cx,
+                        ))),
+                )
+            });
+        Some(form.into_any_element())
     }
 }

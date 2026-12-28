@@ -207,7 +207,7 @@ impl Scene {
             if i.visible.contains(p) {
                 return Hit::Island {
                     tile: i.tile,
-                    bar: p.y - i.rect.y < HEADER_H * i.scale,
+                    bar: p.y - i.rect.y < self.header * i.scale,
                     whole: i.whole,
                 };
             }
@@ -516,7 +516,8 @@ impl Scene {
     /// Lanes changed with nothing focused stay that way, so the next swipe goes on to the next lane
     /// instead of scrolling the chat that happens to be under the pointer.
     fn swipe_to_lane(&mut self, to: i32) {
-        let nothing = self.focused().is_none();
+        // One with nothing open on the way has no focus either, and takes it from none of the others.
+        let nothing = self.unfocused;
         if self.go_lane(to) && nothing {
             self.blur();
         }

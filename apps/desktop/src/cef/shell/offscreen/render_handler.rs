@@ -62,6 +62,8 @@ pub struct OffscreenView {
     drag: Mutex<Option<OffscreenDrag>>,
     rate: PageFrameRate,
     display: Mutex<Option<HostDisplay>>,
+    /// The size in device pixels Chromium was last told and has not painted yet (`place`).
+    unpainted: Mutex<Option<(i32, i32)>>,
     /// The page was made to hand over GPU frames (`accelerated_paint`).
     gpu_frames: AtomicBool,
 }
@@ -72,6 +74,19 @@ pub struct HostDisplay {
     pub window: (i32, i32, i32, i32),
     pub screen: (i32, i32, i32, i32),
     pub work_area: (i32, i32, i32, i32),
+}
+
+/// Where a windowless page stands and how large it is, for `OffscreenView::place`.
+#[derive(Clone, Copy, Debug)]
+pub struct PagePlace {
+    /// The page's size in DIPs (GPUI logical pixels).
+    pub size: (i32, i32),
+    /// The window's scale (device pixels per DIP).
+    pub scale: f32,
+    /// The page's top-left corner on screen, in DIPs.
+    pub screen: (i32, i32),
+    /// The window and its monitor, when the caller knows them.
+    pub display: Option<HostDisplay>,
 }
 
 fn rect_eq(a: &Rect, b: &Rect) -> bool {
@@ -119,22 +134,9 @@ impl OffscreenView {
             drag: Mutex::new(None),
             rate: PageFrameRate::new(driven),
             display: Mutex::new(None),
+            unpainted: Mutex::new(None),
             gpu_frames: AtomicBool::new(false),
         })
-    }
-
-    /// Records the window and monitor the page is shown on; returns whether they changed (the
-    /// caller then tells Chromium: `notify_screen_info_changed`).
-    pub fn set_display(&self, display: HostDisplay) -> bool {
-        let mut current = self
-            .display
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        if *current == Some(display) {
-            return false;
-        }
-        *current = Some(display);
-        true
     }
 
     fn display(&self) -> Option<HostDisplay> {
@@ -172,30 +174,82 @@ impl OffscreenView {
         (geometry.screen_x, geometry.screen_y)
     }
 
-    /// Records a new size (DIPs), scale and screen position; returns whether the size and whether
-    /// the scale changed (the caller tells Chromium: `was_resized`, `notify_screen_info_changed`).
-    pub fn set_geometry(
-        &self,
-        width: i32,
-        height: i32,
-        scale: f32,
-        screen: (i32, i32),
-    ) -> (bool, bool) {
-        let mut geometry = self
-            .geometry
+    /// Gives the page its size, scale, position and monitor, and tells Chromium what changed.
+    /// False when the page keeps its old place for now; the caller asks again on its next paint
+    /// (the frame that is waited for wakes the element).
+    ///
+    /// CDXC:CefRuntime 2026-12-28 WHY:
+    /// CEF takes one size at a time and then waits for a frame of exactly that many pixels (`hold_resize_` in its render_widget_host_view_osr.cc). A new scale told during that wait reaches the renderer at once, so the awaited frame never comes and every later resize waits behind it for good: after a change of Windows' display size, or a move to a monitor with another scale, a page kept its old size until it was reloaded. So the monitor, the size and the scale are told together, never the monitor first with the old scale, and a new scale waits until the size told before was painted.
+    pub fn place(&self, browser: &cef::Browser, place: PagePlace) -> bool {
+        let scale = if place.scale > 0.0 { place.scale } else { 1.0 };
+        let (width, height) = (place.size.0.max(1), place.size.1.max(1));
+        let before = self.geometry();
+        let resized = (before.width, before.height) != (width, height);
+        let rescaled = (before.scale - scale).abs() > f32::EPSILON;
+        let mut unpainted = self
+            .unpainted
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        let scale = if scale > 0.0 { scale } else { 1.0 };
-        let resized = geometry.width != width.max(1) || geometry.height != height.max(1);
-        let rescaled = (geometry.scale - scale).abs() > f32::EPSILON;
-        *geometry = ViewGeometry {
-            width: width.max(1),
-            height: height.max(1),
+        if rescaled && unpainted.is_some() {
+            return false;
+        }
+        *self
+            .geometry
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = ViewGeometry {
+            width,
+            height,
             scale,
-            screen_x: screen.0,
-            screen_y: screen.1,
+            screen_x: place.screen.0,
+            screen_y: place.screen.1,
         };
-        (resized, rescaled)
+        let known = self.display();
+        let display = place.display.or(known);
+        *self
+            .display
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = display;
+        let moved = display != known;
+        // CEF waits for a frame after another monitor too, not after a move on the same one.
+        let monitor = |display: Option<HostDisplay>| display.map(|it| (it.screen, it.work_area));
+        let other_monitor = monitor(display) != monitor(known);
+        if !resized && !rescaled && !moved {
+            return true;
+        }
+        let Some(host) = cef::ImplBrowser::host(browser) else {
+            return true;
+        };
+        if resized || rescaled || other_monitor {
+            // As CEF counts them (`gfx::ScaleToCeiledSize`).
+            let pixels = |dips: i32| (dips as f32 * scale).ceil() as i32;
+            *unpainted = Some((pixels(width), pixels(height)));
+        }
+        // Chromium may ask the handler for the new values during these calls.
+        drop(unpainted);
+        if rescaled || moved {
+            cef::ImplBrowserHost::notify_screen_info_changed(&host);
+        }
+        if resized || rescaled {
+            cef::ImplBrowserHost::was_resized(&host);
+            self.rate.note_load_activity(browser);
+        } else if other_monitor {
+            cef::ImplBrowserHost::invalidate(&host, PaintElementType::VIEW);
+        }
+        true
+    }
+
+    /// Chromium painted a frame of `width` by `height` device pixels.
+    fn note_painted(&self, type_: &PaintElementType, width: i32, height: i32) {
+        if *type_ != PaintElementType::VIEW {
+            return;
+        }
+        let mut unpainted = self
+            .unpainted
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if *unpainted == Some((width, height)) {
+            *unpainted = None;
+        }
     }
 
     pub fn cursor(&self) -> gpui::CursorStyle {
@@ -452,6 +506,7 @@ wrap_render_handler! {
             let source =
                 unsafe { std::slice::from_raw_parts(buffer, width as usize * height as usize * 4) };
             self.view.rate.note_cef_paint(false);
+            self.view.note_painted(&type_, width, height);
             self.view
                 .frames
                 .push_cpu_paint(type_, dirty_rects, source, width as u32, height as u32);
@@ -466,6 +521,8 @@ wrap_render_handler! {
         ) {
             if let (Some(hook), Some(info)) = (accelerated_paint_hook(), info) {
                 self.view.rate.note_cef_paint(true);
+                let painted = &info.extra.coded_size;
+                self.view.note_painted(&type_, painted.width, painted.height);
                 hook(&self.view.frames, type_, dirty_rects, info);
             }
         }
