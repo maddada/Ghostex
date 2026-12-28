@@ -21,7 +21,7 @@ window.fetch=function(address,options){
 addEventListener("message",function(event){
   var m=event.data;if(event.source!==around.parent||!m)return;
   if(m.gx==="reply"&&asked[m.n]){asked[m.n](new Response(m.body,{status:m.status,headers:{"Content-Type":"application/json"}}));delete asked[m.n];}
-  if(m.gx==="arrived"&&window.ghostex)window.ghostex.__arrived(m.why);
+  if(m.gx==="arrived"&&window.ghostex)window.ghostex.__arrived(m.why,m.left);
 });
 /* The frame's own address is not the page's, so a link to a part of the page would load the page around it here. */
 document.addEventListener("click",function(event){

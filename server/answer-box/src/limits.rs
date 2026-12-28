@@ -1,0 +1,110 @@
+//! What one caller may do in a while: buckets in memory, by address. A bucket holds `burst` and gets
+//! `per_hour` back in an hour.
+
+use std::collections::HashMap;
+use std::net::{IpAddr, Ipv6Addr};
+use std::sync::{Mutex, PoisonError};
+use std::time::Instant;
+
+/// Addresses remembered at once; a new one takes the place of the one quiet the longest.
+const MAX_KEYS: usize = 50_000;
+
+#[derive(Clone, Copy)]
+pub struct Rate {
+    pub burst: f64,
+    pub per_hour: f64,
+}
+
+pub struct Limiter {
+    rate: Rate,
+    buckets: Mutex<HashMap<IpAddr, (f64, Instant)>>,
+}
+
+impl Limiter {
+    pub fn new(rate: Rate) -> Self {
+        Limiter {
+            rate,
+            buckets: Mutex::default(),
+        }
+    }
+
+    /// Takes `cost`, or nothing and says how many seconds until it is there.
+    pub fn take(&self, who: IpAddr, cost: f64, now: Instant) -> Result<(), u64> {
+        let mut buckets = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
+        if !buckets.contains_key(&who) && buckets.len() >= MAX_KEYS {
+            let quiet = buckets
+                .iter()
+                .min_by_key(|(_, (_, at))| *at)
+                .map(|(who, _)| *who);
+            if let Some(quiet) = quiet {
+                buckets.remove(&quiet);
+            }
+        }
+        let (left, at) = buckets.entry(who).or_insert((self.rate.burst, now));
+        let hours = now.saturating_duration_since(*at).as_secs_f64() / 3600.0;
+        *left = (*left + hours * self.rate.per_hour).min(self.rate.burst);
+        *at = now.max(*at);
+        if *left >= cost {
+            *left -= cost;
+            return Ok(());
+        }
+        Err(((cost - *left) / self.rate.per_hour * 3600.0)
+            .ceil()
+            .max(1.0) as u64)
+    }
+
+    /// Forgets the full ones.
+    pub fn prune(&self, now: Instant) {
+        let rate = self.rate;
+        let mut buckets = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
+        buckets.retain(|_, (left, at)| {
+            let hours = now.saturating_duration_since(*at).as_secs_f64() / 3600.0;
+            *left + hours * rate.per_hour < rate.burst
+        });
+    }
+}
+
+/// Whoever has one IPv6 address has the whole /64, so that counts as one caller.
+pub fn caller(address: IpAddr) -> IpAddr {
+    match address {
+        IpAddr::V4(_) => address,
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or_else(
+            || {
+                let s = v6.segments();
+                IpAddr::V6(Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+            },
+            IpAddr::V4,
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_bucket_empties_and_fills_again() {
+        let limiter = Limiter::new(Rate {
+            burst: 2.0,
+            per_hour: 60.0,
+        });
+        let (now, who) = (Instant::now(), "192.0.2.1".parse().unwrap());
+        assert!(limiter.take(who, 2.0, now).is_ok());
+        assert_eq!(limiter.take(who, 1.0, now), Err(60));
+        assert!(limiter.take("192.0.2.2".parse().unwrap(), 1.0, now).is_ok());
+        assert!(limiter
+            .take(who, 1.0, now + Duration::from_secs(61))
+            .is_ok());
+        limiter.prune(now + Duration::from_secs(3600));
+        assert!(limiter.buckets.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_whole_ipv6_network_is_one_caller() {
+        let of = |text: &str| caller(text.parse().unwrap());
+        assert_eq!(of("2001:db8:1:2:3::4"), of("2001:db8:1:2:ffff::9"));
+        assert_ne!(of("2001:db8:1:2::1"), of("2001:db8:1:3::1"));
+        assert_eq!(of("::ffff:192.0.2.1"), of("192.0.2.1"));
+    }
+}

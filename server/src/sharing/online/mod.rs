@@ -5,7 +5,7 @@
 //! User (Q3306, Q3307), who wants to send a Live page without Ghostex running: Share link keeps a copy online, "on github pages if possible". The copy goes to their own GitHub account through their own `gh` sign-in. Someone without GitHub keeps the plain Share link.
 //!
 //! CDXC:Sharing 2026-12-28 WHY:
-//! GitHub Pages only gives files out, it can't take any, so answers come back over the share link behind the copy: the page sends them there with a key of its own (proxy.rs `AnswerKey`), and while this computer can't be reached they wait in the visitor's browser.
+//! GitHub Pages only gives files out, it can't take any, so answers come back over the share link behind the copy: the page sends them there with a key of its own (proxy.rs `AnswerKey`), and while this computer can't be reached they wait, locked, on Ghostex's relay (answer_box.rs), or in the visitor's browser when that doesn't take them.
 //! A copy goes online and offline in the background and is tried until it worked, also after a restart: a page the user took back must not stay online because GitHub was busy. So each copy is a file of its own (`sharing/online/<id>.json`), deleted only once GitHub has the page no more.
 
 mod lock;
@@ -85,8 +85,11 @@ pub(super) struct NewCopy<'a> {
     pub(super) html: &'a str,
     pub(super) until_ms: Option<i64>,
     pub(super) passcode: Option<&'a str>,
-    /// Where its answers go; none for a page without questions.
-    pub(super) answers_url: Option<&'a str>,
+    /// What it sends along with a visitor's answers.
+    pub(super) answer_key: &'a str,
+    /// `{url, box}`: where its answers go, and where they wait while this computer is off
+    /// (answer_box.rs); none for a page without questions.
+    pub(super) answers: Option<Value>,
 }
 
 pub(super) struct OnlineCopies {
@@ -153,6 +156,8 @@ impl OnlineCopies {
                 "repository": format!("{account}/{REPOSITORY}"),
                 "first": self.saved_site().is_none_or(|site| site.owner != account),
                 "account": account,
+                // Answers wait on the relay while this computer is off.
+                "answersViaRelay": true,
             }),
             Err(reason) => json!({ "available": false, "reason": reason }),
         }
@@ -185,12 +190,11 @@ impl OnlineCopies {
         let origin = Site::origin(&site.base)
             .ok_or_else(|| "GitHub gave no address for your pages.".to_string())?;
         let id = super::manager::random_hex(16);
-        let answer_key = super::manager::random_hex(32);
         let plain = json!({
             "title": new.title,
             "html": new.html,
             "until": new.until_ms,
-            "answers": new.answers_url.map(|url| json!({ "url": url, "key": answer_key })),
+            "answers": new.answers.as_ref().map(|to| json!({ "url": to["url"], "key": new.answer_key, "box": to["box"] })),
         })
         .to_string();
         let locked = lock::lock(&id, plain.as_bytes(), new.passcode)?;
@@ -219,7 +223,7 @@ impl OnlineCopies {
         Ok(SavedCopy {
             url: format!("{}{id}/#{}", site.base, URL_SAFE_NO_PAD.encode(locked.key)),
             id,
-            answer_key,
+            answer_key: new.answer_key.to_string(),
             origin,
         })
     }

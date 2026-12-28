@@ -114,13 +114,37 @@
       return answer.status >= 500 || answer.status === 429 ? null : { status: answer.status, body: await answer.text() };
     } catch (e) { return null; }
   };
+  // Locks answers for that computer alone and leaves them on Ghostex's relay, which can't read them (server/src/sharing/answer_box.rs opens them).
+  const leave = async (one) => {
+    const there = page.answers.box, plain = text.encode(JSON.stringify({ key: page.answers.key, body: { name: one.name, answers: one.answers } }));
+    // The computer refuses longer ones, which only it can say.
+    if (!there || plain.length > 300000) return false;
+    try {
+      const curve = { name: 'ECDH', namedCurve: 'P-256' }, iv = crypto.getRandomValues(new Uint8Array(12));
+      const mine = await crypto.subtle.generateKey(curve, false, ['deriveBits']);
+      const open = new Uint8Array(await crypto.subtle.exportKey('raw', mine.publicKey));
+      const shared = await crypto.subtle.deriveBits({ name: 'ECDH', public: await crypto.subtle.importKey('raw', bytes(there.key), curve, false, []) }, mine.privateKey, 256);
+      const lock = await crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: open, info: text.encode('ghostex answers 1') }, await crypto.subtle.importKey('raw', shared, 'HKDF', false, ['deriveKey']), { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+      const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: text.encode(there.url.split('/').pop() + '/' + one.submissionId) }, lock, plain);
+      return (await fetch(there.url + '/' + one.submissionId, { method: 'POST', credentials: 'omit', body: new Blob([open, iv, sealed]) })).ok;
+    } catch (e) { return false; }
+  };
+  const done = (one) => write((all) => { all.waiting = all.waiting.filter((other) => other.submissionId !== one.submissionId); });
+  const left = (one) => write((all) => all.waiting.forEach((other) => { if (other.submissionId === one.submissionId) other.left = true; }));
   let sending = false;
   const sendWaiting = async () => {
     if (sending || !page.answers) return;
     sending = true;
     for (const one of (await waiting()).filter((other) => !other.refused)) {
-      const answer = await post(JSON.stringify(one));
-      if (!answer) break;
+      const answer = await post(JSON.stringify(one.left ? { checkDeliveryId: one.submissionId } : one));
+      // Not collected yet.
+      if (one.left && (!answer || answer.status !== 200)) continue;
+      if (!answer) {
+        if (!(await leave(one))) break;
+        await left(one);
+        tell({ gx: 'arrived', left: true });
+        continue;
+      }
       let why = '';
       if (answer.status !== 200) { try { why = JSON.parse(answer.body).error; } catch (e) { /* the words after this */ } why = why || 'The computer did not say why.'; }
       // Refused ones stay, marked: this browser is the only place that has them.
@@ -136,13 +160,22 @@
     const asked = JSON.parse(raw), one = asked.answers === undefined ? null : asked;
     if (!page.answers) return { status: 400, body: JSON.stringify({ ok: false, error: 'This page takes no answers.' }) };
     const mine = (await waiting()).find((other) => other.submissionId === asked.checkDeliveryId);
-    const here = (them) => ({ status: 200, body: JSON.stringify({ ok: true, answers: them.answers, answeredAt: them.at, by: them.name, waitsHere: !them.refused, refused: them.refused }) });
-    if (mine) return here(mine);
+    const here = (them) => ({ status: 200, body: JSON.stringify({ ok: true, answers: them.answers, answeredAt: them.at, by: them.name, waitsHere: !them.refused && !them.left, left: them.left, refused: them.refused }) });
+    if (mine && !mine.left) return here(mine);
     const answered = await post(raw);
+    if (mine) {
+      if (!answered || answered.status !== 200) return here(mine);
+      await done(mine);
+    }
     if (answered) return answered;
     if (!one || !one.submissionId) return { status: 503, body: '{}' };
     one.at = new Date().toISOString();
     const saved = await write((all) => { all.waiting = all.waiting.filter((other) => other.submissionId !== one.submissionId).concat(one); });
+    if (await leave(one)) {
+      one.left = true;
+      await left(one);
+      return here(one);
+    }
     return saved ? here(one) : { status: 400, body: JSON.stringify({ ok: false, error: 'The computer this page came from is off, and this browser could not keep your answers. Try again later.' }) };
   };
   around.contentWindow.addEventListener('message', async (event) => {

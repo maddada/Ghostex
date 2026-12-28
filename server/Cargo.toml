@@ -1,7 +1,7 @@
 [workspace]
 members = ["agent-tools", "core"]
 default-members = [".", "agent-tools", "core"]
-exclude = ["collab", "push-relay", "share-relay", "storage-scan"]
+exclude = ["collab", "answer-box", "push-relay", "share-relay", "storage-scan"]
 resolver = "2"
 
 [package]
@@ -33,6 +33,7 @@ resvg = { workspace = true }
 ghostex-agent-sync = { workspace = true }
 tokio-tungstenite = { workspace = true }
 libc = { workspace = true }
+p256 = { workspace = true }
 rand = { workspace = true }
 ghostex-owner-keys = { workspace = true }
 tungstenite = { workspace = true }
@@ -109,6 +110,8 @@ libc = "0.2"
 markdown = "1"
 md-5 = "0.11"
 percent-encoding = "2"
+# Opens the answers a visitor's browser locked for this computer (sharing/answer_box.rs): ring keeps no private key for later.
+p256 = { version = "0.14", default-features = false, features = ["ecdh", "std"] }
 portable-pty = "0.9"
 rand = "0.10"
 # Reads what a Live page's questions are about (session_chat_finished_pages.rs); already in the tree through ghostex-docs.
