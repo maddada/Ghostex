@@ -31,7 +31,7 @@ pub(crate) struct HubProject {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HubProblem {
     pub id: String,
-    /// `hooksMissing`, `hooksOutdated`, `claudeSkipsAgentsMd`, `brokenSkillLinks`.
+    /// `hooksMissing`, `hooksOutdated`, `claudeSkipsAgentsMd`, `rulesFileCut`, `brokenSkillLinks`.
     pub kind: &'static str,
     pub title: String,
     pub detail: String,
@@ -39,6 +39,39 @@ pub(crate) struct HubProblem {
     /// What the row's button does (`repairHooks`, `addClaudeImport`, `fixBrokenLinks`), if it has one.
     pub action: Option<&'static str>,
     pub action_label: Option<&'static str>,
+    /// `rulesFileCut` only: the file, and how much of it each agent reads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rules_file: Option<HubRulesFile>,
+}
+
+/// A rules file that at least one agent used in the project doesn't read to the end.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HubRulesFile {
+    pub path: String,
+    /// `AGENTS.md`, or a `~/…` path for one outside the project.
+    pub name: String,
+    pub size_bytes: usize,
+    /// The agent that stops first comes first.
+    pub readers: Vec<HubRulesReader>,
+}
+
+/// How far one agent reads a rules file.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HubRulesReader {
+    pub agent_id: String,
+    pub name: String,
+    pub limit_bytes: usize,
+    pub limit_kb: usize,
+    /// How much of the file it reads, rounded down.
+    pub percent: usize,
+    /// The first heading it never sees, when there is one.
+    pub heading: Option<String>,
+    /// That heading's line, or the line where it stops, counted from 1.
+    pub line: usize,
+    /// The other files that fill the same limit.
+    pub with: Vec<String>,
 }
 
 /// One instruction file an agent reads.

@@ -10061,5 +10061,19 @@
  "Ask for a Live page": "Poproś o stronę Live",
  "It shows you a plan, a design or a result.": "Pokaże ci plan, projekt lub wynik.",
  "Use a strong model for coordinators": "Wybierz mocny model dla koordynatorów",
- "Sol, Opus, or Neon, for example.": "Na przykład Sol, Opus lub Neon."
+ "Sol, Opus, or Neon, for example.": "Na przykład Sol, Opus lub Neon.",
+ "Ask an agent to shorten it": "Poproś agenta o skrócenie",
+ "Open it there": "Otwórz w tym miejscu",
+ "Hide for this project": "Ukryj dla tego projektu",
+ "{agent} misses part of {file}": "{agent} nie czyta całego {file}",
+ "{first} and {second} miss part of {file}": "{first} i {second} nie czytają całego {file}",
+ "{agent} reads the first {limit} KB, {percent}% of this file.": "{agent} czyta pierwsze {limit} KB, czyli {percent}% tego pliku.",
+ "{agent} reads {limit} KB of rules in all, so only the first {percent}% of this file.": "{agent} czyta łącznie {limit} KB reguł, więc tylko pierwsze {percent}% tego pliku.",
+ "{agent} reads {limit} KB of rules in all, and other files fill that. It never sees this one.": "{agent} czyta łącznie {limit} KB reguł, a inne pliki już je wypełniają. Tego nigdy nie widzi.",
+ "It never sees “{heading}” and what comes after.": "Nigdy nie widzi „{heading}” ani tego, co dalej.",
+ "It never sees the end.": "Nigdy nie widzi końca.",
+ "Please shorten {file}. {agent} reads only the first {limit} of its {size} bytes, so the rules from “{heading}” on never reach it. Bring it under {limit} bytes.": "Skróć proszę {file}. {agent} czyta tylko pierwsze {limit} z {size} bajtów, więc reguły od „{heading}” nigdy do niego nie docierają. Zejdź poniżej {limit} bajtów.",
+ "Please shorten {file}. {agent} reads only the first {limit} of its {size} bytes, so the end never reaches it. Bring it under {limit} bytes.": "Skróć proszę {file}. {agent} czyta tylko pierwsze {limit} z {size} bajtów, więc koniec nigdy do niego nie dociera. Zejdź poniżej {limit} bajtów.",
+ "Please shorten {file}. {agent} reads only {limit} bytes of rules files in all, and {others} count too, so part of {file} never reaches it. Bring them under {limit} bytes together.": "Skróć proszę {file}. {agent} czyta łącznie tylko {limit} bajtów plików z regułami, a {others} też się liczą, więc część {file} nigdy do niego nie dociera. Zejdź z nimi łącznie poniżej {limit} bajtów.",
+ "Keep what every task needs, with the most important rules first. Move rules for one area into files of their own, and say in {file} when to read each one. Don't drop a rule or change what it means without asking me: show me first what you want to cut.": "Zostaw to, czego potrzebuje każde zadanie, z najważniejszymi regułami na początku. Reguły dotyczące jednego obszaru przenieś do osobnych plików i napisz w {file}, kiedy czytać każdy z nich. Nie usuwaj żadnej reguły ani nie zmieniaj jej sensu bez pytania: najpierw pokaż mi, co chcesz wyciąć."
 }
