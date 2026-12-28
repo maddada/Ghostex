@@ -88,8 +88,7 @@ impl GhostexGpuiApp {
         self.ghostex_capture
             .icon
             .as_ref()
-            .map(|icon| icon.scale)
-            .unwrap_or(1.0)
+            .map_or_else(crate::app::app_zoom::main_window_scale, |icon| icon.scale)
     }
 
     /// The screen the button lives on and its saved spot there.

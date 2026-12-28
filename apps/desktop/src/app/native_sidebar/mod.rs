@@ -51,6 +51,7 @@ mod machines;
 mod menu_state;
 mod menu_tile_fit;
 mod move_to_project;
+mod muted;
 mod own_line;
 /// The sidebar menu's row metrics, which the coordinator board's card menu takes too.
 pub(crate) use menu_state::{

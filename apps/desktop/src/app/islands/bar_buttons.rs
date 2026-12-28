@@ -86,8 +86,8 @@ pub(super) struct DrawnBar {
     /// The tab the strip was last scrolled to, its place, the room the tabs had, and how wide the
     /// strip was when it was last laid out.
     pub(super) revealed: Option<(TabId, usize, f32, Pixels)>,
-    /// The tabs were scrolled by hand since, so a new width leaves them where they are.
-    pub(super) by_hand: bool,
+    /// The active tab was scrolled out of view by hand, so a new width leaves it there.
+    pub(super) scrolled_away: bool,
 }
 
 /// A row that waits for its pane to stand still, for what it opens hangs from the pane's bar.

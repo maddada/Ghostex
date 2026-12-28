@@ -146,6 +146,7 @@ impl GhostexGpuiApp {
             && !group.holds_active_session_group
             && group.summary["inactive"].as_bool() == Some(true)
             && hud["settings"]["dimInactiveProjects"].as_bool() == Some(true);
+        let muted = group.summary["muted"] == true;
         let (drag_kind, drags_as) = match &lane {
             Some(lane) => ("session", lane.lead.clone()),
             None => ("group", id.clone()),
@@ -514,6 +515,9 @@ impl GhostexGpuiApp {
                 })
             })
             .when(dim_inactive, |row| row.opacity(0.5))
+            .when(muted && !hovered && !dim_inactive, |row| {
+                row.opacity(super::muted::MUTED_OPACITY)
+            })
             .when(collapsed_active, |row| {
                 row.bg(appearance.selected)
                     .child(super::decorations::selected_outline(appearance))
@@ -526,6 +530,9 @@ impl GhostexGpuiApp {
                 row.child(self.native_sidebar.drop_lines.note(header, scale, 0.0, 0.0))
             })
             .child(title)
+            .when(muted && !hovered, |row| {
+                row.child(super::muted::crossed_bell(13.0 * scale, appearance.muted))
+            })
             .when_some(bot_status, |row, status| {
                 row.child(super::bots::bot_status_dot(status, appearance))
             })

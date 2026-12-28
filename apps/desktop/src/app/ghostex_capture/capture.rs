@@ -49,12 +49,7 @@ impl GhostexGpuiApp {
         self.commit_open_ghostex_capture_editor(cx);
         self.ghostex_capture.capturing = true;
         self.hide_ghostex_capture_windows(cx);
-        let scale = self
-            .ghostex_capture
-            .icon
-            .as_ref()
-            .map(|icon| icon.scale)
-            .unwrap_or(1.0);
+        let scale = self.ghostex_capture_scale();
         let frontmost = self.ghostex_capture.frontmost;
         let pointer = platform::pointer(scale);
         let screens = placement::screens(cx);

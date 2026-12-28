@@ -205,6 +205,8 @@ pub fn indicator_candidates(
                 if row.is_borrowed_thread() {
                     continue;
                 }
+                // A muted project's sessions stay in the list, waiting on nothing.
+                let muted = row.muted;
                 let session_number = numbers
                     .get(row.sidebar_session_id.as_str())
                     .copied()
@@ -225,12 +227,13 @@ pub fn indicator_candidates(
                     icon_data_url: icon_data_url.clone(),
                     last_interaction_at: row.last_interaction_at.clone(),
                     order: candidates.len(),
-                    pending_question: row.has_question(),
+                    pending_question: !muted && row.has_question(),
                     project_id,
                     project_title,
                     session_id: row.sidebar_session_id.clone(),
                     // An approval waits on the user even under a title that settled to idle.
                     status: match row.activity.as_str() {
+                        _ if muted => "available",
                         _ if row.awaiting_approval => "attention",
                         "attention" => "attention",
                         "working" => "working",
