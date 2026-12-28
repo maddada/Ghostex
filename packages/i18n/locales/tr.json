@@ -10470,7 +10470,7 @@
  "About ${price} an hour for a build box, to the service you pick and not to Ghostex. In our runs a 4 minute build cost half a cent.": "Derleme kutusu için saati yaklaşık {price} $; Ghostex'e değil, seçtiğiniz hizmete ödenir. Bizim denemelerimizde 4 dakikalık bir derleme yarım sente mal oldu.",
  "Accounts your boxes may use": "Kutularınızın kullanabileceği hesaplar",
  "Advanced: your own server and more clouds": "Gelişmiş: kendi sunucunuz ve diğer bulutlar",
- "Agents run commands on it. It goes to sleep 5 minutes after the last one, and is deleted after 3 hours without one.": "Ajanlar burada komut çalıştırır. Son komuttan 5 dakika sonra uykuya geçer, 3 saat komut gelmezse silinir.",
+ "Agents run commands on it. It goes to sleep 5 minutes after the last one, and is deleted after 45 minutes without one.": "Ajanlar burada komut çalıştırır. Son komuttan 5 dakika sonra uykuya geçer, 45 dakika komut gelmezse silinir.",
  "Agents stop at ${limit} a day until you allow more, and idle boxes stop by themselves.": "Siz daha fazlasına izin verene kadar ajanlar günde {limit} $ sınırında durur, boştaki kutular kendiliğinden durur.",
  "Agents stop at a daily limit until you allow more, and idle boxes stop by themselves.": "Siz daha fazlasına izin verene kadar ajanlar günlük sınırda durur, boştaki kutular kendiliğinden durur.",
  "All Prices": "Tüm fiyatlar",

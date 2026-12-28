@@ -10468,7 +10468,7 @@
  "About ${price} an hour for a build box, to the service you pick and not to Ghostex. In our runs a 4 minute build cost half a cent.": "Sekitar ${price} per jam untuk box build, dibayar ke layanan pilihan Anda dan bukan ke Ghostex. Pada percobaan kami, build 4 menit berbiaya setengah sen.",
  "Accounts your boxes may use": "Akun yang boleh dipakai box Anda",
  "Advanced: your own server and more clouds": "Lanjutan: server Anda sendiri dan cloud lainnya",
- "Agents run commands on it. It goes to sleep 5 minutes after the last one, and is deleted after 3 hours without one.": "Agen menjalankan perintah di sana. Box tidur 5 menit setelah perintah terakhir, dan dihapus setelah 3 jam tanpa perintah.",
+ "Agents run commands on it. It goes to sleep 5 minutes after the last one, and is deleted after 45 minutes without one.": "Agen menjalankan perintah di sana. Box tidur 5 menit setelah perintah terakhir, dan dihapus setelah 45 menit tanpa perintah.",
  "Agents stop at ${limit} a day until you allow more, and idle boxes stop by themselves.": "Agen berhenti di ${limit} per hari sampai Anda mengizinkan lebih, dan box yang menganggur berhenti sendiri.",
  "Agents stop at a daily limit until you allow more, and idle boxes stop by themselves.": "Agen berhenti di batas harian sampai Anda mengizinkan lebih, dan box yang menganggur berhenti sendiri.",
  "All Prices": "Semua Harga",
