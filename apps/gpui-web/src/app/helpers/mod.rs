@@ -8,6 +8,8 @@ pub(crate) mod clipboard_read;
 #[allow(dead_code)]
 pub(crate) mod drag_ghost;
 pub(crate) mod even_tabs;
+#[allow(dead_code)]
+pub(crate) mod file_dialog;
 pub(crate) mod floating_glass;
 pub(crate) mod frozen_glass;
 pub(crate) mod indicator_animation;

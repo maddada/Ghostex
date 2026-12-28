@@ -209,6 +209,11 @@ pub(crate) fn ended_ids(transcript: &Path) -> HashSet<String> {
 }
 
 impl ClaudeBackgroundLaunches {
+    /// Whether any shell/monitor/TaskStop call is still awaiting its `tool_result` record.
+    pub(crate) fn has_pending(&self) -> bool {
+        !self.pending.is_empty() || !self.stops.is_empty()
+    }
+
     /// Reads one parent transcript record.
     pub(crate) fn observe(&mut self, record: &Value, at: i64) {
         // An old transcript's hook line; Ghostex's own process starts arrive through

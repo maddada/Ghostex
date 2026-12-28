@@ -413,9 +413,12 @@ async function validateUnbundledCefComponent({ appPath, arch, appName, onDemandM
   const helperApps = (await readdir(path.join(appPath, 'Contents', 'Frameworks'), { withFileTypes: true })).filter(
     (entry) => entry.isDirectory() && helperPattern.test(entry.name)
   );
-  if (helperApps.length !== 5) {
+  // The four build-macos-app.sh makes (helper_names); it leaves "Helper (Alerts)" out on purpose.
+  const expected = ['', ' (GPU)', ' (Plugin)', ' (Renderer)'].map((kind) => `${appName} Helper${kind}.app`);
+  const found = helperApps.map((entry) => entry.name).sort();
+  if (found.join('\n') !== expected.sort().join('\n')) {
     throw new MacosAppBundleValidationError(
-      `${arch} on-demand app must retain all five CEF helper apps; found ${helperApps.length}.`
+      `${arch} on-demand app must hold exactly these CEF helper apps: ${expected.join(', ')}; found: ${found.join(', ') || 'none'}.`
     );
   }
   const component = onDemandManifest.components?.cef;
