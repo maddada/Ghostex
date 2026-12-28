@@ -126,7 +126,13 @@ pub(super) fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_h
     // The title and the text share the panel's full width.
     let body_col = unscaled_width - 2.0 * PANEL_PAD_X;
     let title_lines = wrapped_lines(&text(row, "title"), 7.8, body_col).max(1.0);
-    let head = band_height(scale) + (title_lines * title_line + 10.0) * scale;
+    // An answered one names its sender under the title.
+    let from = if row["readOnly"].is_object() && row["sender"].is_object() {
+        PROSE_LINE_HEIGHT + 4.0
+    } else {
+        0.0
+    };
+    let head = band_height(scale) + (title_lines * title_line + from + 10.0) * scale;
 
     let mut body_unscaled = 0.0;
     let has_chips = row["waitedBy"].is_array()
@@ -200,7 +206,9 @@ pub(super) fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_h
 
     let has_answers = row["buttons"].as_array().is_some_and(|b| !b.is_empty());
     let has_action = !has_answers && row["needs"] == true;
-    let has_reply = row["reply"].is_object();
+    let has_reply = row["reply"].is_object()
+        || row["replyTo"].is_object()
+        || row["readOnly"].is_object() && row["showInChat"].is_object();
     let has_pills = row["itemPills"].as_array().is_some_and(|p| !p.is_empty());
     let has_status_action = row["statusAction"].is_object();
     let has_threads = !row["waitedBy"].is_array()
@@ -963,6 +971,17 @@ impl NativeChatView {
                     entry["heading"] != true
                         && entry["action"] != "seen"
                         && entry["action"] != "reply"
+                });
+            }
+        }
+        // An answered one has Reply, Show in chat and its sender's chat on the card.
+        if row["readOnly"].is_object() {
+            if let Some(entries) = row["menu"].as_array_mut() {
+                entries.retain(|entry| {
+                    entry["heading"] != true
+                        && entry["action"] != "replyTo"
+                        && entry["action"] != "showInChat"
+                        && entry["action"] != "openThread"
                 });
             }
         }

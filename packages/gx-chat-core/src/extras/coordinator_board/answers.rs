@@ -449,7 +449,7 @@ fn holds_answer(refusal: &str, label: &str) -> bool {
 
 /// A Reply that did not go: the card unlocks, and the Reply box opens again with the words and
 /// why (desktop `workReplyFailed`), so nothing typed is lost.
-pub(super) fn reply_failed(key: &str, label: &str, message: &str) -> crate::effect::Effect {
+pub(in crate::extras) fn reply_failed(key: &str, label: &str, message: &str) -> crate::effect::Effect {
     crate::effect::Effect::HostAction {
         action: "workReplyFailed".to_string(),
         params: Box::new(json!({ "key": key, "text": label, "message": message })),

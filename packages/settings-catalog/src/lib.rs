@@ -674,7 +674,21 @@ pub fn pin_flow_on_saved_rail_pins(
 pub fn pin_all_panes_on_saved_rail_pins(
     settings: &mut serde_json::Map<String, serde_json::Value>,
 ) -> bool {
-    pin_first_and_keep(settings, "allPanes", Some("flow"))
+    // Builds of 2026-12-28 pinned it above Flow; their rails get this step once more.
+    let mut moved = false;
+    for key in ["sidebarRailPins", "sidebarRailKept"] {
+        let Some(serde_json::Value::Array(keys)) = settings.get_mut(key) else {
+            continue;
+        };
+        if let Some(at) = keys
+            .windows(2)
+            .position(|two| two[0] == "allPanes" && two[1] == "flow")
+        {
+            keys.swap(at, at + 1);
+            moved = true;
+        }
+    }
+    pin_first_and_keep(settings, "allPanes", Some("flow")) || moved
 }
 
 /// Pins `item` first, or right under `below` where that is pinned.
