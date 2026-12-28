@@ -33,8 +33,8 @@ use std::time::Duration;
 
 use gpui::{
     AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, div, point, prelude::FluentBuilder as _, px, rgb, size,
+    ParentElement as _, Pixels, Render, Styled as _, Subscription, TitlebarOptions, Window,
+    WindowBounds, WindowOptions, div, point, prelude::FluentBuilder as _, px, rgb, size,
 };
 use serde_json::{Value, json};
 
@@ -729,7 +729,13 @@ impl GhostexGpuiApp {
         );
         let background = cx.background_executor().clone();
         let ending = Ending::default();
-        let handle = open_window(title, name, server.clone(), ending.clone(), cx);
+        let place = crate::app::window::opener_screen::centered_on_screen_of(
+            self.main_window_popup_owner(),
+            crate::app::app_zoom::main_window_scale(),
+            size(px(DEFAULT_WIDTH), px(DEFAULT_HEIGHT)),
+            cx,
+        );
+        let handle = open_window(title, name, server.clone(), ending.clone(), place, cx);
         let viewer_url_given = viewer_url.clone();
         cx.spawn(async move |_this, cx| {
             let starter = server.clone();
@@ -1277,20 +1283,19 @@ impl Ending {
 }
 
 /// Opens the window with its waiting card. Closing it stops the stream there, once this window
-/// started one. `name` is the computer's, for the top bar.
+/// started one. `name` is the computer's, for the top bar, and `bounds` the middle of the screen it
+/// was opened from.
 fn open_window(
     title: String,
     name: String,
     server: ScreenServer,
     ending: Ending,
+    (bounds, display_id): (Bounds<Pixels>, Option<gpui::DisplayId>),
     cx: &mut gpui::App,
 ) -> Option<gpui::WindowHandle<RemoteScreenWindowRoot>> {
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            None,
-            size(px(DEFAULT_WIDTH), px(DEFAULT_HEIGHT)),
-            cx,
-        ))),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        display_id,
         titlebar: Some(TitlebarOptions {
             title: Some(title.clone().into()),
             // The top bar is the title bar (top_bar.rs): the Mac's traffic lights sit in it,

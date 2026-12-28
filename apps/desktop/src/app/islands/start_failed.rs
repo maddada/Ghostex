@@ -21,6 +21,9 @@ impl GhostexGpuiApp {
         front: bool,
         cx: &mut Context<Self>,
     ) {
+        if !front && self.islands_fill_waiting_pane(key, None, cx) {
+            return;
+        }
         let before = self.islands.focused.filter(|_| !front);
         self.islands_open(key.clone(), None, false, cx);
         if let (Some(before), Some(stage)) = (before, self.islands.stage.clone()) {
