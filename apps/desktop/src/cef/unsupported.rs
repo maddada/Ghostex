@@ -55,6 +55,7 @@ pub fn focus_gpui_root_view(_native_view: *mut std::ffi::c_void) {}
 pub enum BrowserPopupPlacement {
     Selected,
     Background,
+    DefaultBrowser,
 }
 
 pub type BrowserPopupOpenHandler = Rc<dyn Fn(String, BrowserPopupPlacement)>;

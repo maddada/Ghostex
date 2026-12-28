@@ -143,6 +143,7 @@ pub(crate) mod notice_modal_window;
 pub(crate) mod onboarding_modal_lifecycle;
 pub(crate) mod onboarding_permissions;
 pub(crate) mod onboarding_wrap_up;
+pub(crate) mod open_link_outside;
 pub(crate) mod open_outside;
 pub(crate) mod open_outside_notice;
 pub(crate) mod os_integration;

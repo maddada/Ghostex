@@ -302,7 +302,11 @@ impl GhostexGpuiApp {
                 );
             }
             "importAnswers" => self.import_answers_to_page(remote, cx),
-            "openInBrowser" | "exportPage" => {
+            "openInBrowser" => {
+                let url = page["url"].as_str().unwrap_or_default();
+                self.open_link_outside(url, machine.remote_id(), cx);
+            }
+            "exportPage" => {
                 let url = match self.resolve_machine_visual_page_url(
                     machine.remote_id().unwrap_or_default(),
                     command["projectId"].as_str().unwrap_or_default(),
@@ -320,11 +324,7 @@ impl GhostexGpuiApp {
                         return;
                     }
                 };
-                if action == "exportPage" {
-                    self.export_visual_page_to_file(url, cx);
-                } else {
-                    let _ = crate::app::helpers::gpui_open_external_http_url(&url);
-                }
+                self.export_visual_page_to_file(url, cx);
             }
             _ => {}
         }

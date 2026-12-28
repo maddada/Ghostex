@@ -120,6 +120,9 @@ pub(crate) struct IslandsStage {
     pub(super) middle_pressed: Option<TileId>,
     /// Where the middle button closed a tab, until the pointer moves away.
     pub(super) middle_closed_tab: Option<gpui::Point<Pixels>>,
+    /// The last click closed a tab or a pane. A second one right after it is no double-click on
+    /// the bar that is under the pointer then.
+    pub(super) click_closed: bool,
     /// The last swipe or turn of the wheel was for a bar's tabs.
     pub(super) tabs_scrolled: bool,
     /// The sidebar's row that is over the strip.
@@ -193,6 +196,7 @@ impl IslandsStage {
             held: None,
             middle_pressed: None,
             middle_closed_tab: None,
+            click_closed: false,
             tabs_scrolled: false,
             carried: None,
             escape_used: false,

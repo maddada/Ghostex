@@ -69,7 +69,16 @@ impl Render for MaximizedComposer {
                 .capture_action(cx.listener(NativeChatView::chat_zoom_in_action))
                 .capture_action(cx.listener(NativeChatView::chat_zoom_out_action))
                 .capture_action(cx.listener(NativeChatView::chat_zoom_reset_action))
-                .capture_key_down(cx.listener(NativeChatView::composer_key_down))
+                .capture_key_down(cx.listener(|chat, event, window, cx| {
+                    #[cfg(not(ghostex_web))]
+                    if let Some(main) = chat.main_window
+                        && crate::app::islands::overview_key_over_the_strip(event, main, cx)
+                    {
+                        cx.stop_propagation();
+                        return;
+                    }
+                    chat.composer_key_down(event, window, cx);
+                }))
                 .composer_input_actions(cx)
                 .capture_key_up(cx.listener(|chat, _, _, _| chat.composer_held_key = None))
                 .on_modifiers_changed(

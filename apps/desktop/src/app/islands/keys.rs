@@ -5,7 +5,9 @@
 //! These run before the app's own handlers (render/root_actions.rs).
 
 use ghostex_islands_core::{Action, ContentId};
-use gpui::{App, Context, Div, InteractiveElement as _, KeyDownEvent, Keystroke, Window};
+use gpui::{
+    AnyWindowHandle, App, Context, Div, InteractiveElement as _, KeyDownEvent, Keystroke, Window,
+};
 use gpui_component::Root;
 
 use super::page_bar::PageWish;
@@ -157,6 +159,53 @@ pub(crate) fn key_goes_where_a_swipe_stops(
             news
         })
     })
+}
+
+/// Whether the strip's own modifiers are held: Command and Option (Ctrl and Alt off a Mac), or Alt
+/// and Shift alone.
+fn strip_modifiers(event: &KeyDownEvent, cx: &App) -> (bool, bool) {
+    let keys = event.keystroke.modifiers;
+    let command = keys.secondary(cx);
+    let others = keys.function
+        || if MAC_KEYS {
+            keys.control
+        } else {
+            keys.platform
+        };
+    // AltGr comes as Ctrl and Alt on Windows, and what it types goes to the text: AltGr+M is a µ
+    // on a German keyboard.
+    let with_option_too = command && keys.alt && !others && !event.prefer_character_input;
+    let with_shift_only = !MAC_KEYS && keys.alt && keys.shift && !command && !others;
+    (with_option_too, with_shift_only)
+}
+
+/// The overview's key in a window of its own over `strip_window`, which never hears it (the enlarged
+/// message box). Returns whether it was that key and Flow is on there.
+pub(crate) fn overview_key_over_the_strip(
+    event: &KeyDownEvent,
+    strip_window: AnyWindowHandle,
+    cx: &mut App,
+) -> bool {
+    let key = event.keystroke.key.as_str();
+    let action = match strip_modifiers(event, cx) {
+        (true, _) => with_command_and_option(key, event.keystroke.modifiers.shift),
+        (_, true) => with_alt_and_shift(key),
+        _ => None,
+    };
+    if action != Some(Action::ToggleOverview) {
+        return false;
+    }
+    let app = strip_window.update(cx, |_, window, cx| {
+        let root = window.root::<Root>().flatten()?;
+        let app = root.read(cx).view().clone();
+        app.downcast::<GhostexGpuiApp>().ok()
+    });
+    let Some(app) = app.ok().flatten().filter(|app| app.read(cx).islands_on()) else {
+        return false;
+    };
+    // The overview takes that window down, and it is in use until the key is done with.
+    cx.defer(move |cx| app.update(cx, |app, cx| app.islands_act(Action::ToggleOverview, cx)));
+    true
 }
 
 impl GhostexGpuiApp {
@@ -355,16 +404,7 @@ impl GhostexGpuiApp {
         if key == "z" && with_command && (MAC_KEYS || free) {
             return self.run_sidebar_undo(None, cx);
         }
-        let others = keys.function
-            || if MAC_KEYS {
-                keys.control
-            } else {
-                keys.platform
-            };
-        // AltGr comes as Ctrl and Alt on Windows, and what it types goes to the text: AltGr+M is a µ
-        // on a German keyboard.
-        let with_option_too = command && keys.alt && !others && !event.prefer_character_input;
-        let with_shift_only = !MAC_KEYS && keys.alt && keys.shift && !command && !others;
+        let (with_option_too, with_shift_only) = strip_modifiers(event, cx);
         let of_the_strip = with_option_too || with_shift_only && with_alt_and_shift(key).is_some();
         if MAC_KEYS
             && with_option_too
