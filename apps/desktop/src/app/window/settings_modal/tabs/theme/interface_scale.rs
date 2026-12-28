@@ -316,7 +316,8 @@ fn display_scale_field(
 
     let percent = |scale: f32| format!("{}%", (scale * 100.0).round() as i64);
     // X11 gives the whole app one scale, so the Settings window's is the app's.
-    let running = window.scale_factor();
+    // Without Scale, which is drawn on top of it.
+    let running = window.scale_factor() / window.zoom();
     let detected = detected_scale();
     let automatic = detected
         .and_then(|found| found.automatic)

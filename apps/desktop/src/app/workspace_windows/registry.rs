@@ -313,6 +313,17 @@ pub(super) fn other_workspace_window_where(
     })
 }
 
+/// Every open workspace window's app.
+pub(crate) fn workspace_window_apps() -> Vec<Entity<GhostexGpuiApp>> {
+    WORKSPACE_WINDOWS.with(|windows| {
+        let windows = windows.borrow();
+        windows
+            .iter()
+            .filter_map(|entry| entry.app.upgrade())
+            .collect()
+    })
+}
+
 /// Every other open workspace window's app, for changes all windows must follow (a saved setting).
 pub(crate) fn other_workspace_window_apps(except: gpui::EntityId) -> Vec<Entity<GhostexGpuiApp>> {
     WORKSPACE_WINDOWS.with(|windows| {

@@ -61,7 +61,7 @@ enum Fit {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct KeptFit {
     fit: Fit,
-    /// The screen the page window was on.
+    /// The screen the page window was on (`Screen::kept`).
     screen: Screen,
     /// It filled another screen than the main window's, and goes back to that one.
     apart: bool,
@@ -110,7 +110,7 @@ impl KeptFit {
         let own = desktop
             .screens
             .iter()
-            .find(|screen| self.apart && same_screen(screen.usable, self.screen.usable));
+            .find(|screen| self.apart && same_screen(screen.usable, self.screen.now().usable));
         let screen =
             own.or_else(|| desktop.screen_of(desktop.main_on_screen().unwrap_or(desktop.page)))?;
         Some(screen.usable)
@@ -128,7 +128,7 @@ pub(crate) fn opening_frame(
     cx: &App,
 ) -> Option<Bounds<Pixels>> {
     let kept = frame::PAGE_WINDOW.fit()?;
-    let desktop = desktop::before_opening(main_native, main, by_offset, kept.screen, cx);
+    let desktop = desktop::before_opening(main_native, main, by_offset, kept.screen.now(), cx);
     desktop.main_on_screen()?;
     let target = kept.frame(&desktop)?;
     let unit = desktop.screen_of(target)?.unit;
@@ -266,7 +266,7 @@ impl GpuiVisualPageModalWindow {
             .and_then(|main| desktop.screen_of(main));
         let kept = KeptFit {
             fit,
-            screen,
+            screen: screen.kept(),
             apart: fit == Fit::FillsScreen && main_screen != Some(&screen),
         };
         // In the place of a move by hand from just before, which must not be saved after it.

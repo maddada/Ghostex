@@ -35,8 +35,22 @@ pub(crate) fn sync_app_zoom(cx: &mut App) {
     let percent = PENDING_INTERFACE_SCALE_PERCENT
         .with(Cell::get)
         .unwrap_or(app_zoom_percent(settings.object()) as f32);
-    crate::app::app_zoom::set(percent / 100.0);
-    cx.set_zoom(percent / 100.0);
+    let zoom = percent / 100.0;
+    let by = zoom / cx.zoom();
+    crate::app::app_zoom::set(zoom);
+    cx.set_zoom(zoom);
+    if by != 1.0 {
+        // The app may be the one asking.
+        cx.defer(move |cx| {
+            for app in crate::app::workspace_windows::workspace_window_apps() {
+                app.update(cx, |app, cx| {
+                    app.zoom_ghostex_capture(by, cx);
+                    app.zoom_hey_ghostex(by, cx);
+                    app.native_docs_forget_window_places();
+                });
+            }
+        });
+    }
 }
 
 /// The chords in a window with no zoom of its own (Settings, a dialog, Search): what has the focus
@@ -68,6 +82,10 @@ impl GhostexGpuiApp {
         let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
         if scale_areas_separately(settings.object()) {
             return false;
+        }
+        if self.ghostex_capture.capturing || self.hey_ghostex_covers_screens() {
+            // What is on the screen is a picture of it, which has to stay the size it has.
+            return true;
         }
         let current = PENDING_INTERFACE_SCALE_PERCENT
             .with(Cell::get)

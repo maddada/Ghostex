@@ -622,6 +622,8 @@ pub(crate) struct NativeChatView {
     pub(super) search_pending_query: Option<String>,
     /// The chat zoom this view's transcript rows were last measured at (zoom.rs).
     pub(super) drawn_zoom_percent: Option<f32>,
+    /// The app's zoom its floating controls were last placed at.
+    pub(super) drawn_app_zoom: f32,
     pub(crate) draft: String,
     /// True once the user changed any setup option (model, effort, worktree, branch, agent,
     /// account, attachments, etc.) on this draft, so leaving it keeps the draft instead of
@@ -1197,6 +1199,7 @@ impl NativeChatView {
             search_pending_open: None,
             search_pending_query: None,
             drawn_zoom_percent: None,
+            drawn_app_zoom: crate::app::app_zoom::app_zoom(),
             draft: String::new(),
             draft_revision: 0,
             pending_send: false,

@@ -71,6 +71,14 @@ impl FrostedOverlayWindows {
         }
     }
 
+    /// The app's zoom changed: the same numbers are another place now.
+    pub(in crate::app::native_chat) fn forget_places(&mut self) {
+        for state in [&mut self.scroll_bottom, &mut self.jump_down] {
+            state.measured.set(None);
+            state.frame = state.frame.map(|_| Bounds::default());
+        }
+    }
+
     /// The in-window placeholder's control, measured at its last paint (`None` while it is hidden).
     pub(in crate::app::native_chat) fn measured(
         &self,

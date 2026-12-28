@@ -773,9 +773,11 @@ fn captured_desktop(display: Bounds<Pixels>, source: &str, cx: &App) -> Option<V
         cx.background_executor()
             .spawn(async move {
                 let center = display.center();
-                let jpeg =
-                    screen_capture_jpeg(f32::from(center.x) as f64, f32::from(center.y) as f64)
-                        .and_then(|capture| screen_shaped_jpeg(&capture, display.size));
+                let jpeg = screen_capture_jpeg(
+                    crate::app::app_zoom::system_points(f32::from(center.x)),
+                    crate::app::app_zoom::system_points(f32::from(center.y)),
+                )
+                .and_then(|capture| screen_shaped_jpeg(&capture, display.size));
                 let picture = jpeg.map(|jpeg| softened(&jpeg, f32::from(display.size.width)));
                 if let Ok(mut capture) = CAPTURE.lock() {
                     if let Some(picture) = picture {

@@ -209,6 +209,11 @@ impl NativeChatView {
     /// row and only re-measures them when the list's width changes, which a zoom does not. A
     /// parked view catches up the next time it draws.
     pub(super) fn sync_chat_zoom(&mut self) {
+        let app_zoom = crate::app::app_zoom::app_zoom();
+        if self.drawn_app_zoom != app_zoom {
+            self.drawn_app_zoom = app_zoom;
+            self.frosted_overlays.forget_places();
+        }
         let percent = current_chat_zoom_percent();
         if self.drawn_zoom_percent == Some(percent) {
             return;

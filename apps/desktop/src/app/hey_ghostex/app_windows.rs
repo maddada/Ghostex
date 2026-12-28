@@ -154,8 +154,14 @@ mod system {
                     .to_string_lossy()
                     .into_owned(),
                 bounds: Bounds::new(
-                    point(px(found.x as f32), px(found.y as f32)),
-                    size(px(found.width as f32), px(found.height as f32)),
+                    point(
+                        px(crate::app::app_zoom::from_system_points(found.x)),
+                        px(crate::app::app_zoom::from_system_points(found.y)),
+                    ),
+                    size(
+                        px(crate::app::app_zoom::from_system_points(found.width)),
+                        px(crate::app::app_zoom::from_system_points(found.height)),
+                    ),
                 ),
             })
             .collect()

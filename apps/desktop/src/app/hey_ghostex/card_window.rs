@@ -286,6 +286,24 @@ impl GhostexGpuiApp {
         });
     }
 
+    /// The app's zoom is `by` times what it was, with Hey Ghostex on the screen.
+    pub(crate) fn zoom_hey_ghostex(&mut self, by: f32, cx: &mut Context<Self>) {
+        self.zoom_hey_ghostex_tab(by, cx);
+        let card = &mut self.hey_ghostex.card;
+        let Some(window) = card.window.as_mut() else {
+            return;
+        };
+        window.follow_zoom(by, cx);
+        card.frame = Some(window.frame);
+        let native = Some((window.native, window.scale));
+        if let Some(view) = &card.view {
+            view.update(cx, |view, cx| {
+                view.native = native;
+                cx.notify();
+            });
+        }
+    }
+
     /// The card has faded away: its window closes, unless it is to come back.
     fn hey_ghostex_card_gone(&mut self, cx: &mut Context<Self>) {
         let hey = &mut self.hey_ghostex;

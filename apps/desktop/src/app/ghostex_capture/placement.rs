@@ -54,11 +54,11 @@ pub(crate) fn home_screen(saved_key: Option<&str>, cx: &App) -> Option<Screen> {
 /// A first-run spot: floating near the right edge, a little below the middle.
 pub(crate) fn default_placement(screen: &Screen) -> SavedPlacement {
     let visible = screen.visible;
-    SavedPlacement {
-        x: f32::from(visible.right() - screen.bounds.left()) - ICON_SIZE - 72.0,
-        y: f32::from(visible.top() - screen.bounds.top()) + f32::from(visible.size.height) * 0.62,
-        dock: None,
-    }
+    let icon = point(
+        visible.right() - px(ICON_SIZE + 72.0),
+        visible.top() + visible.size.height * 0.62,
+    );
+    placement_for(screen, icon, None)
 }
 
 fn digits(value: u64) -> usize {

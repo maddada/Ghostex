@@ -15,7 +15,8 @@ use std::cell::Cell;
 
 pub(crate) struct RemoteScreenWebView {
     backend: backend::Backend,
-    frame: Cell<Option<Bounds<Pixels>>>,
+    /// And the app's zoom it was given at.
+    frame: Cell<Option<(Bounds<Pixels>, f32)>>,
 }
 
 /// A page from before `clipboardHost` writes what was copied there on this computer's clipboard, and
@@ -95,10 +96,10 @@ impl RemoteScreenWebView {
 
     /// Moves the view onto `bounds` (window coordinates, logical pixels); unchanged bounds cost nothing.
     pub(crate) fn place(&self, bounds: Bounds<Pixels>) {
-        if self.frame.get() == Some(bounds) {
+        let frame = Some((bounds, crate::app::app_zoom::app_zoom()));
+        if self.frame.replace(frame) == frame {
             return;
         }
-        self.frame.set(Some(bounds));
         self.backend.set_frame(
             crate::app::app_zoom::system_points(bounds.origin.x.as_f32()),
             crate::app::app_zoom::system_points(bounds.origin.y.as_f32()),

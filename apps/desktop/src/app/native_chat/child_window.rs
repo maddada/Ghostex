@@ -459,15 +459,16 @@ pub(super) fn pane_dialog_blur_region(glass: bool, radius: Pixels) -> Option<gpu
         return None;
     }
     thread_local! {
-        static APPLIED: std::cell::RefCell<std::collections::HashMap<gpui::WindowId, Bounds<Pixels>>> =
+        static APPLIED: std::cell::RefCell<std::collections::HashMap<gpui::WindowId, (Bounds<Pixels>, f32)>> =
             Default::default();
     }
     Some(
         gpui::canvas(
             move |bounds, window, _| {
                 let id = window.window_handle().window_id();
+                let region = (bounds, window.zoom());
                 let changed =
-                    APPLIED.with(|applied| applied.borrow_mut().insert(id, bounds) != Some(bounds));
+                    APPLIED.with(|applied| applied.borrow_mut().insert(id, region) != Some(region));
                 if changed {
                     window.set_background_blur_region(vec![(bounds, radius)]);
                 }

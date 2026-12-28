@@ -130,6 +130,16 @@ impl<V: Render + 'static> Floating<V> {
         });
     }
 
+    /// The app's zoom is `by` times what it was: the window keeps its corner on the screen and
+    /// grows with what it shows.
+    pub(super) fn follow_zoom(&mut self, by: f32, cx: &mut App) {
+        self.scale *= by;
+        let frame = Bounds::new(self.frame.origin.map(|side| side / by), self.frame.size);
+        // The same numbers are another place now.
+        self.frame = Bounds::default();
+        self.place(frame, cx);
+    }
+
     pub(super) fn place(&mut self, frame: Bounds<Pixels>, cx: &mut App) {
         if self.frame == frame {
             return;
