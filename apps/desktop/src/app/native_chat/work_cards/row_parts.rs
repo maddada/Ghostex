@@ -26,7 +26,7 @@ fn menu_action(action: &str, label: &str, row: &Value) -> Option<Value> {
             "Write to the agent about this in your own words.",
             write(&row["reply"]),
         ),
-        // Under Recent (gx-chat-core extras/recent_menu.rs): the line under it says who gets it.
+        // Under Recent (gx-chat-core extras/recent_menu.rs): the label says who gets it.
         "replyTo" => (
             "titlebar/arrow-back-up.svg",
             "Write to whoever sent this. They get its title and your answer with your words.",
@@ -244,8 +244,8 @@ impl NativeChatView {
                     return action;
                 }
                 let mut item = menu_action(&text(entry, "action"), &text(entry, "label"), row)?;
-                if entry["hint"].is_string() {
-                    item["description"] = entry["hint"].clone();
+                if entry["letter"].is_string() {
+                    item["letter"] = entry["letter"].clone();
                 }
                 Some(item)
             })
@@ -762,8 +762,8 @@ impl NativeChatView {
         let in_main = self
             .open_main_window(cx)
             .is_none_or(|main| main == window.window_handle());
-        // Reply in Recent says under it which thread it goes to: its name needs the room.
-        let named = rows.iter().any(|row| row["description"].is_string());
+        // Reply in Recent names the thread it goes to, which needs the room.
+        let named = (rows.iter()).any(|row| row["letter"].is_string());
         let widest = if named { 320.0 } else { 180.0 };
         if in_main {
             self.show_chat_menu_at(rows, at, widest, window, cx);

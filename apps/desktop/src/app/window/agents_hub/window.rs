@@ -1,23 +1,26 @@
 //! The Agents Hub window entity: its state, the commands it hands the app, the answers the app
 //! delivers back, and the keyboard contract.
 use super::editor::new_editor_state;
+use super::library_read::HubReading;
 use super::model::*;
 use super::palette::HubPalette;
 use super::sync_model::*;
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, FocusHandle, InteractiveElement as _,
-    IntoElement, KeyDownEvent, Keystroke, ParentElement as _, Render, ScrollHandle, Styled as _,
-    Subscription, Window, WindowId, div, px,
+    IntoElement, KeyDownEvent, Keystroke, ParentElement as _, Pixels, Point, Render, ScrollHandle,
+    SharedString, Styled as _, Subscription, Window, WindowId, div, px,
 };
 use gpui_component::input::{EditorState, InputEvent, InputState};
 use gpui_component::v_flex;
 use serde_json::Value;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 use web_time::Instant;
 
 use super::super::native_modal_kit::{ModalPalette, hsla};
+use crate::app::element::FollowsFocus;
 
 /// `APP_MODAL_HOST_WINDOW_WIDTH` x `APP_MODAL_HOST_WINDOW_HEIGHT`: the React Hub filled the
 /// shared Settings-sized child window.
@@ -255,6 +258,12 @@ pub(crate) struct HubEditor {
     _change: Subscription,
 }
 
+/// How far a view was scrolled when another opened over it, and what had the keyboard.
+pub(crate) struct LeftAt {
+    pub(crate) scroll: Point<Pixels>,
+    pub(crate) focus: Option<FocusHandle>,
+}
+
 /// The file the editor view shows: gxserver's revision of it (a save names it, so a change made
 /// on disk meanwhile is caught), and what was on disk when a save found it changed.
 #[derive(Clone, Debug, Default)]
@@ -355,6 +364,11 @@ pub(crate) struct GpuiAgentsHubModalWindow {
     pub(crate) focus_handle: FocusHandle,
     /// The views: Home at the bottom, the one shown on top.
     pub(crate) views: Vec<HubView>,
+    /// Where each view under the shown one was left, for Back.
+    pub(crate) left_at: Vec<LeftAt>,
+    /// The rows Back can give the keyboard to again, by their id.
+    pub(crate) row_focus: RefCell<HashMap<SharedString, FocusHandle>>,
+    pub(crate) follows_focus: FollowsFocus,
     pub(crate) library: Option<HubAnswer>,
     pub(crate) library_error: Option<String>,
     /// Rules files cut short in the open project, when that is on another computer.
@@ -362,6 +376,8 @@ pub(crate) struct GpuiAgentsHubModalWindow {
     pub(crate) loading: bool,
     pub(crate) skill_detail: Option<HubSkillDetail>,
     pub(crate) file: Option<HubFileState>,
+    /// The built-in skill being read.
+    pub(crate) reading: Option<HubReading>,
     pub(crate) dialog: Option<HubDialog>,
     /// Actions waiting on gxserver, by key, so their buttons show busy and a second click waits.
     pub(crate) busy: HashSet<String>,
@@ -519,12 +535,16 @@ impl GpuiAgentsHubModalWindow {
             embedded,
             focus_handle,
             views,
+            left_at: Vec::new(),
+            row_focus: RefCell::default(),
+            follows_focus: FollowsFocus::default(),
             library: None,
             library_error: None,
             elsewhere: Vec::new(),
             loading: false,
             skill_detail: None,
             file: None,
+            reading: None,
             dialog: None,
             busy: HashSet::new(),
             all_skills_open: false,
@@ -733,7 +753,15 @@ impl GpuiAgentsHubModalWindow {
         let found = by_path
             .or_else(|| library.skill(&name))
             .map(|skill| skill.name.clone());
-        if let Some(name) = found {
+        // A skill an agent brought with it isn't in the library: its reading page opens instead.
+        let built_in = path
+            .as_deref()
+            .filter(|_| by_path.is_none())
+            .and_then(|path| library.built_in_at(path));
+        if let Some(target) = built_in {
+            self.open_view(HubView::BuiltIn(target.agent_id.clone()), window, cx);
+            self.open_view(HubView::BuiltInSkill(target), window, cx);
+        } else if let Some(name) = found {
             self.open_view(HubView::Skill(name), window, cx);
         }
     }

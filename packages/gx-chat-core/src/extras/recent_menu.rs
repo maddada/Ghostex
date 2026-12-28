@@ -2,7 +2,8 @@
 //! answer, and the ways back to it. `inbox_menu.rs` puts them in order.
 //!
 //! CDXC:Coordinators 2026-12-28 DECISION:
-//! User, of a question answered a moment ago: "i answered this card in my inbox but now i can't see which worker sent this or reply about it or anything please give me 3 dots on those "Recent" ones with a menu of actions". So the card a row under Recent opens names its sender (`sender`), and the row has a menu: Reply first, then another answer, then what puts it back in the Inbox, then the chat it came from and Copy. What can't work for a row is left out. A Reply goes to the thread that sent it and opens it again when it was closed; `goesTo` under Reply says so, or that it goes to this chat when that thread is gone, had its worktree cleaned up or runs on another computer. Asked whether the name also stands on the row, the user picked "Yes, but the name only on the card" (Q3300).
+//! User, of a question answered a moment ago: "i answered this card in my inbox but now i can't see which worker sent this or reply about it or anything please give me 3 dots on those "Recent" ones with a menu of actions". So the card a row under Recent opens names its sender (`sender`), and the row has a menu: Reply first, then another answer, then what puts it back in the Inbox, then the chat it came from and Copy. What can't work for a row is left out. A Reply goes to the thread that sent it and opens it again when it was closed, or to this chat when that thread is gone, had its worktree cleaned up or runs on another computer. Asked whether the name also stands on the row, the user picked "Yes, but the name only on the card" (Q3300).
+//! User, later that day, of the thread's name on a second line under Reply: "let's not have the name of the actual worker agent show up under the word reply. It should be like reply to. It should be one word, one line for all of this." So every row of the menu is one line: "Reply to" and the name of who reads it (`replyLabel`), cut at its end when it is long.
 //! SEE-ALSO: server/src/session_needs_you/recent_reply.rs sends the words.
 
 use serde_json::{json, Value};
@@ -42,7 +43,6 @@ fn fill(state: &ChatState, threads: &Threads, replies: bool, row: &mut Value) {
         && !session.is_empty()
         && threads.say(thread, "serverId").is_empty()
         && threads.say(thread, "noReply").is_empty();
-    let closed = threads.is_closed(thread);
     // Asked further up than what is loaded: the jump loads its way there.
     if own && !row["showInChat"].is_object() {
         if let Some(at) = origin.at {
@@ -79,14 +79,12 @@ fn fill(state: &ChatState, threads: &Threads, replies: bool, row: &mut Value) {
         });
         reply[super::inbox_undo::PARAM] = json!(key);
         row["replyTo"] = reply;
-        row["goesTo"] = json!(if own {
-            String::new()
-        } else if !takes_words {
-            "To this chat".to_string()
-        } else if closed {
-            format!("Opens {title} again")
+        row["replyLabel"] = json!(if own || (takes_words && title.is_empty()) {
+            "Reply".to_string()
+        } else if takes_words {
+            format!("Reply to {title}")
         } else {
-            format!("To {title}")
+            "Reply to this chat".to_string()
         });
         let others: Vec<Value> = (row["changes"].as_array().into_iter().flatten())
             .filter_map(Value::as_str)

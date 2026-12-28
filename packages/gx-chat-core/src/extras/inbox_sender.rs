@@ -53,14 +53,6 @@ impl<'a> Threads<'a> {
             .to_string()
     }
 
-    pub(super) fn is_closed(&self, thread: &Value) -> bool {
-        let closed =
-            |thread: &Value| thread["closed"] == true || !text(thread, "resolvedAt").is_empty();
-        closed(thread)
-            || (self.0.get(text(thread, "sessionId")))
-                .is_some_and(|known| known.iter().any(|thread| closed(thread)))
-    }
-
     /// The one thread called `title`: a status from before 2026-12-28 names its thread by title.
     fn titled(&self, title: &str) -> Option<&'a Value> {
         let title = title.trim();
