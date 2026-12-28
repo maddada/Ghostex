@@ -218,6 +218,25 @@ impl GpuiVisualPageModalWindow {
         )
     }
 
+    /// The window's edges on a desktop that gives it none. A press on one is the reader's, so the
+    /// frame it makes counts as theirs at once.
+    #[cfg(all(target_os = "linux", not(ghostex_web)))]
+    pub(super) fn edge_strips(
+        &self,
+        width: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::Div> {
+        crate::app::render::linux_window_edges::window_edge_strips(px(width), window)
+            .into_iter()
+            .map(|strip| {
+                strip.capture_any_mouse_down(
+                    cx.listener(|this, _, _, _| this.window_fit.grabbed = true),
+                )
+            })
+            .collect()
+    }
+
     pub(super) fn toggle_window_fit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.hidden || self.beside() {
             return;

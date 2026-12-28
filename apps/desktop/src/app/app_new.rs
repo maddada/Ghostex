@@ -470,6 +470,7 @@ impl GhostexGpuiApp {
                 pending_keyboard_handoff: None,
                 keyboard_handoff_requested_at: None,
                 pending_keyboard_handoff_returns_from_modal: false,
+                pending_keyboard_handoff_over_dialog: false,
                 composited_terminal_keyboard_owner: None,
                 agents_terminal_startup_body_slot_geometries: HashMap::new(),
                 agents_terminal_runtime_sessions: AgentsTerminalRuntimeSessionRegistry::new(),

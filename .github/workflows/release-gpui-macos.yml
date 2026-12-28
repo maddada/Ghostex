@@ -13,6 +13,11 @@ on:
         required: false
         default: true
         type: boolean
+      build_only:
+        description: Upload 3-day Actions artifacts only; publish no components, attest nothing
+        required: false
+        default: false
+        type: boolean
       plan:
         description: Resolved release plan JSON from the prepare job
         required: false
@@ -20,6 +25,8 @@ on:
         type: string
     secrets:
       GHOSTEX_COMPONENT_SIGNING_KEY:
+        required: false
+      COMPONENTS_GITHUB_TOKEN:
         required: false
       APPLE_DEVELOPER_ID_P12_BASE64:
         required: true
@@ -48,11 +55,7 @@ on:
         required: true
         type: string
 
-permissions:
-  attestations: write
-  contents: write
-  id-token: write
-
+# Permissions come from the caller job (read-only for build-only runs; attestations + id-token for releases).
 # Ghostex's component signing key (tooling/release-gpui/component-signing.mjs): publish-component.mjs
 # signs every component archive it records; GHOSTEX_REQUIRE_COMPONENT_SIGNATURES makes it, and the seal, refuse unsigned ones (#495).
 # The key itself is set only on the steps that publish or seal a component, never workflow-wide, so
@@ -92,6 +95,7 @@ jobs:
       # github.token cannot write; fail before any build work when the PAT is
       # missing (see tooling/release-gpui/components-repo-setup.md).
       - name: Require the components publishing token
+        if: ${{ !inputs.build_only }}
         shell: bash
         env:
           COMPONENTS_GITHUB_TOKEN: ${{ secrets.COMPONENTS_GITHUB_TOKEN }}
@@ -281,14 +285,23 @@ jobs:
           done
           # Record the Collab component (release-gpui-collab.yml, tooling/collab/seal-component.sh) before sealing.
           echo "GHOSTEX_COLLAB_SEAL=1" >> "$GITHUB_ENV"
+          echo "GHOSTEX_COLLAB_OPTIONAL=${{ inputs.build_only && '1' || '0' }}" >> "$GITHUB_ENV"
           # And the Storage extension's scanner (release-gpui-storage.yml, tooling/storage/seal-component.sh).
           echo "GHOSTEX_STORAGE_SEAL=1" >> "$GITHUB_ENV"
+          echo "GHOSTEX_STORAGE_OPTIONAL=${{ inputs.build_only && '1' || '0' }}" >> "$GITHUB_ENV"
           # And the language files (release-gpui-languages.yml, tooling/i18n/seal-languages.sh).
           echo "GHOSTEX_LANGUAGES_SEAL=1" >> "$GITHUB_ENV"
+          echo "GHOSTEX_LANGUAGES_OPTIONAL=${{ inputs.build_only && '1' || '0' }}" >> "$GITHUB_ENV"
           # Likewise the code-grammars component (release-gpui-code-grammars.yml, tooling/code-grammars/seal-component.sh).
           echo "GHOSTEX_CODE_GRAMMARS_SEAL=1" >> "$GITHUB_ENV"
+          echo "GHOSTEX_CODE_GRAMMARS_OPTIONAL=${{ inputs.build_only && '1' || '0' }}" >> "$GITHUB_ENV"
           # Leave out and record the parts that download on first use (release-gpui-first-use-parts.yml, tooling/first-use-parts/parts.mjs).
           echo "GHOSTEX_FIRST_USE_PARTS_SEAL=1" >> "$GITHUB_ENV"
+          echo "GHOSTEX_FIRST_USE_PARTS_OPTIONAL=${{ inputs.build_only && '1' || '0' }}" >> "$GITHUB_ENV"
+          echo "GHOSTEX_RELEASE_BUILD_ONLY=${{ inputs.build_only && '1' || '0' }}" >> "$GITHUB_ENV"
+          if [[ "${{ inputs.build_only }}" == "true" && "${{ inputs.runtime_artifacts_ready }}" == "true" ]]; then
+            echo "GHOSTEX_FIRST_USE_PARTS_LOCAL_DIR=${{ github.workspace }}/build/first-use-parts/local-assets" >> "$GITHUB_ENV"
+          fi
       - name: Prepare references
         env:
           GH_TOKEN: ${{ github.token }}
@@ -412,6 +425,28 @@ jobs:
             server/target/aarch64-apple-darwin/release/gxserver \
             .dependencies/zmx/zig-out/bin/zmx \
             apps/tray-helper/target/aarch64-apple-darwin/release/ghostex-tray
+      - name: Await the first-use parts of this run (build-only)
+        if: ${{ inputs.build_only && inputs.runtime_artifacts_ready }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NAMES="$(node tooling/first-use-parts/parts.mjs artifacts darwin-arm64)"
+          node tooling/release-gpui/await-run-artifacts.mjs \
+            --names "$NAMES" \
+            --producer-pattern '^(first-use-parts|first_use_parts_build_only) / (plan|.*\((darwin-arm64|any)\))$' \
+            --timeout-minutes 60
+      - uses: actions/download-artifact@v8
+        if: ${{ inputs.build_only && inputs.runtime_artifacts_ready }}
+        with:
+          pattern: first-use-part-*-darwin-arm64
+          path: build/first-use-parts/local-assets
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        if: ${{ inputs.build_only && inputs.runtime_artifacts_ready }}
+        with:
+          pattern: first-use-part-*-any
+          path: build/first-use-parts/local-assets
+          merge-multiple: true
       - name: Stage macOS runtime (code-server, zmx, gxserver package)
         env:
           GHOSTEX_COMPONENT_SIGNATURES_DEFERRED: '1'
@@ -454,13 +489,20 @@ jobs:
           name: ghostex-symbols-${{ inputs.version }}-macos-arm64-${{ steps.symbols.outputs.build_id }}
           path: build/release-symbols/macos-arm64/
           if-no-files-found: error
-          # The longest a public repository may keep an artifact.
-          retention-days: 90
+          # The longest a public repository may keep an artifact (3 days for build-only runs).
+          retention-days: ${{ inputs.build_only && 3 || 90 }}
       - name: Publish the CEF and Source components
+        if: ${{ !inputs.build_only }}
         env:
           GHOSTEX_COMPONENT_SIGNING_KEY: ${{ secrets.GHOSTEX_COMPONENT_SIGNING_KEY }}
           GH_TOKEN: ${{ github.token }}
           COMPONENTS_GITHUB_TOKEN: ${{ secrets.COMPONENTS_GITHUB_TOKEN }}
+        run: tooling/release-gpui/macos.sh --phase publish-components "${{ inputs.version }}"
+      - name: Record the CEF and Source component metadata (build-only)
+        if: ${{ inputs.build_only }}
+        env:
+          GHOSTEX_COMPONENT_SIGNING_KEY: ${{ secrets.GHOSTEX_COMPONENT_SIGNING_KEY }}
+          GH_TOKEN: ${{ github.token }}
         run: tooling/release-gpui/macos.sh --phase publish-components "${{ inputs.version }}"
       - name: Create DMG
         env:
@@ -471,11 +513,34 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: tooling/release-gpui/macos.sh --phase notarize "${{ inputs.version }}"
       - name: Generate appcast and write release manifest
+        if: ${{ !inputs.build_only }}
         env:
           GH_TOKEN: ${{ github.token }}
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: tooling/release-gpui/macos.sh --phase finalize "${{ inputs.version }}"
+      - name: Write release manifest (build-only)
+        if: ${{ inputs.build_only }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tooling/release-gpui/macos.sh --phase finalize "${{ inputs.version }}"
+      - name: Check attestation permission
+        id: attest_ready
+        if: ${{ !inputs.build_only }}
+        shell: bash
+        env:
+          HAS_PLAN: ${{ inputs.plan != '' && '1' || '' }}
+        run: |
+          if [[ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          elif [[ -n "$HAS_PLAN" ]]; then
+            echo "::error::Build provenance attestation requires id-token: write permission."
+            exit 1
+          else
+            echo "::notice::Skipping build provenance attestation on standalone dispatch without id-token: write."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Attest build provenance
+        if: ${{ !inputs.build_only && steps.attest_ready.outputs.enabled == 'true' }}
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
@@ -502,20 +567,31 @@ jobs:
             apps/desktop/target/cargo-timings/
             server/target/cargo-timings/
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}
       - uses: actions/upload-artifact@v7
         with:
           name: release-macos-arm64
           path: build/release-gpui/${{ inputs.version }}/macos-arm64/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}
       - uses: actions/upload-artifact@v7
         if: ${{ inputs.plan != '' }}
         with:
           name: release-provenance-macos-arm64
           path: build/release-gpui/${{ inputs.version }}/macos-arm64/provenance.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}
+      # A build-only run publishes no component, so a tester serves this sealed
+      # archive through GHOSTEX_ON_DEMAND_BASE_URL (<base>/<downloadTag>/<asset>).
+      - uses: actions/upload-artifact@v7
+        if: ${{ inputs.build_only }}
+        with:
+          name: release-macos-cef-component-arm64
+          path: |
+            build/on-demand-components/assets/cef-*-darwin-arm64.tar.?z
+            build/on-demand-components/components.json
+          if-no-files-found: error
+          retention-days: 3
 
   # CDXC:Release 2026-12-27 WHY:
   # The native macOS runtime (gxserver, zmx, ghostex-tray) used
@@ -639,7 +715,7 @@ jobs:
             build/release-symbols/helper-symbols/
           include-hidden-files: true
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}
       - name: Report kache statistics
         if: ${{ always() }}
         run: kache stats
@@ -649,4 +725,4 @@ jobs:
           name: cargo-timings-macos-arm64-runtime
           path: server/target/cargo-timings/
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}

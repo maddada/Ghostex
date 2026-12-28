@@ -306,13 +306,57 @@ fn settle(snapshot: &Snapshot, mut result: Value) -> Result<Step, String> {
                     "isError": true,
                 })));
             }
-            _ => return Ok(Step::Done(result)),
+            _ => return Ok(Step::Done(flatten_audio_content(result))),
         }
     }
     Err(
         "Executor kept asking for input Ghostex can't collect, so the call was stopped."
             .to_string(),
     )
+}
+
+/// CDXC:Connectors 2026-12-28 DECISION:
+/// User (Q3355, "Add the two small extras too"): flatten raw audio blocks in Executor connector
+/// results, matching `servers/tools.rs` and `composio/tools.rs`. Raw MCP `audio` blocks (and
+/// `audio/*` binary `resource` blobs) returned by an Executor app stay in Codex's thread history
+/// and break every later message under plans or models that reject audio input; text, images,
+/// non-audio resources, and `structuredContent` stay untouched.
+pub(crate) fn flatten_audio_content(mut result: Value) -> Value {
+    let Some(blocks) = result.get_mut("content").and_then(Value::as_array_mut) else {
+        return result;
+    };
+    for block in blocks {
+        if is_raw_audio_content_block(block) {
+            *block = json!({ "type": "text", "text": "[audio]" });
+        }
+    }
+    result
+}
+
+fn is_raw_audio_content_block(block: &Value) -> bool {
+    let Some(kind) = block.get("type").and_then(Value::as_str) else {
+        return false;
+    };
+    if kind.eq_ignore_ascii_case("audio") || kind.eq_ignore_ascii_case("input_audio") {
+        return true;
+    }
+    if kind.eq_ignore_ascii_case("resource") {
+        if let Some(resource) = block.get("resource").and_then(Value::as_object) {
+            let is_audio_mime = resource
+                .get("mimeType")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .is_some_and(|mime| mime.to_ascii_lowercase().starts_with("audio/"));
+            let has_blob = resource
+                .get("blob")
+                .and_then(Value::as_str)
+                .is_some_and(|blob| !blob.is_empty());
+            if is_audio_mime && has_blob {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Calls one of Executor's MCP tools for an agent (`tool` without the `executor_` prefix).
@@ -350,4 +394,72 @@ pub(crate) fn resume(request_id: &str, approve: bool) -> Result<Step, String> {
         service::forget_pause(request_id);
     }
     settle(&snapshot, result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flatten_audio_content_replaces_audio_blocks_and_preserves_other_content() {
+        let raw = json!({
+            "content": [
+                { "type": "text", "text": "Transcript ready." },
+                { "type": "audio", "data": "UklGRiQAAABXQVZF", "mimeType": "audio/wav" },
+                { "type": "input_audio", "data": "SUQzAw==", "mimeType": "audio/mpeg" },
+                { "type": "image", "data": "iVBORw0KGgo=", "mimeType": "image/png" },
+                {
+                    "type": "resource",
+                    "resource": {
+                        "uri": "file:///voice-note.mp3",
+                        "mimeType": "audio/mpeg",
+                        "blob": "SUQzAw=="
+                    }
+                },
+                {
+                    "type": "resource",
+                    "resource": {
+                        "uri": "file:///voice-note.txt",
+                        "mimeType": "audio/wav",
+                        "text": "Plain transcript text"
+                    }
+                },
+                {
+                    "type": "resource",
+                    "resource": {
+                        "uri": "file:///report.json",
+                        "mimeType": "application/json",
+                        "blob": "e30="
+                    }
+                }
+            ],
+            "structuredContent": { "ok": true, "durationSec": 42 },
+            "isError": false
+        });
+
+        let flattened = flatten_audio_content(raw);
+        let content = flattened["content"].as_array().expect("content array");
+        assert_eq!(content.len(), 7);
+        assert_eq!(
+            content[0],
+            json!({ "type": "text", "text": "Transcript ready." })
+        );
+        assert_eq!(content[1], json!({ "type": "text", "text": "[audio]" }));
+        assert_eq!(content[2], json!({ "type": "text", "text": "[audio]" }));
+        assert_eq!(content[3]["type"], "image");
+        assert_eq!(content[3]["data"], "iVBORw0KGgo=");
+        assert_eq!(content[4], json!({ "type": "text", "text": "[audio]" }));
+        assert_eq!(content[5]["type"], "resource");
+        assert_eq!(content[5]["resource"]["text"], "Plain transcript text");
+        assert_eq!(content[6]["type"], "resource");
+        assert_eq!(content[6]["resource"]["mimeType"], "application/json");
+        assert_eq!(
+            flattened["structuredContent"],
+            json!({ "ok": true, "durationSec": 42 })
+        );
+        assert_eq!(flattened["isError"], false);
+
+        // Idempotent when called on both hub and caller sides.
+        assert_eq!(flatten_audio_content(flattened.clone()), flattened);
+    }
 }

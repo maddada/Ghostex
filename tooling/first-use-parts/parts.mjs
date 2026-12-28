@@ -9,10 +9,12 @@
 //
 // Usage:
 //   parts.mjs names <platform>                  the parts that platform has, one a line
+//   parts.mjs artifacts <platform>              Actions artifact names that platform needs
 //   parts.mjs version <part>                    its version
 //   parts.mjs archive <part> <platform>         its archive's file name
 //   parts.mjs left-out <part> <platform>        exit 0 when a package leaves the part out, 1 when it carries it
-//   parts.mjs seal <platform> <components.json> records every left-out part (waits until it is published)
+//   parts.mjs seal <platform> <components.json> records every left-out part (waits until it is published,
+//                                               or seals from GHOSTEX_FIRST_USE_PARTS_LOCAL_DIR in build-only runs)
 //   parts.mjs check <platform> <on-demand-resources.json> <part>=<path>...
 //                                               fails unless each part is in the package at that path or sealed, never both
 //   parts.mjs matrix [--all]                    the workflow's build jobs, as JSON (only what is not published yet)
@@ -25,7 +27,7 @@
 // carries the parts nobody has published yet.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -113,6 +115,10 @@ function platformOf(part, platform) {
 
 export function namesFor(platform) {
   return parts.filter((part) => platformOf(part, platform)).map((part) => part.name);
+}
+
+export function artifactsFor(platform) {
+  return namesFor(platform).map((name) => `first-use-part-${name}-${platformOf(find(name), platform)}`);
 }
 
 /** What a build leaves in the source folders (`.build` is Swift's): with it, a part would have another name after it was built than before. */
@@ -217,6 +223,7 @@ const isPublished = (name, platform) => publishedAssets(name).includes(`${archiv
 /** Whether a package for `platform` leaves `name` out (it is sealed and downloads on first use). */
 export function leftOut(name, platform) {
   if (process.env.GHOSTEX_FIRST_USE_PARTS_SEAL !== '1' || !platformOf(find(name), platform)) return false;
+  if (process.env.GHOSTEX_FIRST_USE_PARTS_LOCAL_DIR?.trim()) return true;
   if (process.env.GHOSTEX_FIRST_USE_PARTS_OPTIONAL !== '1') return true;
   // Asked once per build: the steps that stage and the one that seals must agree.
   const answer = join(root, 'build/first-use-parts', `left-out-${archiveName(name, platform)}.json`);
@@ -228,39 +235,55 @@ export function leftOut(name, platform) {
 }
 
 async function seal(platform, manifest) {
+  const localDir = process.env.GHOSTEX_FIRST_USE_PARTS_LOCAL_DIR?.trim() || '';
   const deadline = Date.now() + Number(process.env.GHOSTEX_FIRST_USE_PARTS_WAIT_SECONDS ?? 2700) * 1000;
   for (const name of namesFor(platform).filter((part) => leftOut(part, platform))) {
-    while (!isPublished(name, platform)) {
-      if (Date.now() >= deadline) {
-        throw new Error(`${archiveName(name, platform)} was not published in time (release-gpui-first-use-parts.yml)`);
-      }
-      await new Promise((resolve) => setTimeout(resolve, 20_000));
-    }
     const published = platformOf(find(name), platform);
-    const recorded = spawnSync(
-      process.execPath,
-      [
-        join(root, 'tooling/release-gpui/publish-component.mjs'),
-        '--reuse-published',
-        '--metadata-only',
-        '--require-sha256-sidecars',
-        '--component',
-        name,
-        '--version',
-        versionOf(name),
-        '--platform',
-        published,
-        '--extension',
-        'tar.xz',
-        '--asset-dir',
-        join(root, 'build/on-demand-components', `${name}-${published}`),
-        '--output',
-        manifest,
-      ],
-      { stdio: 'inherit' }
+    const assetDir = join(root, 'build/on-demand-components', `${name}-${published}`);
+    const publishArgs = [join(root, 'tooling/release-gpui/publish-component.mjs')];
+    if (localDir) {
+      const archive = archiveName(name, platform);
+      const sidecar = `${archive}.sha256`;
+      const sourceArchive = join(localDir, archive);
+      const sourceSidecar = join(localDir, sidecar);
+      if (!existsSync(sourceArchive) || !existsSync(sourceSidecar)) {
+        throw new Error(
+          `Missing local first-use part archive or checksum in ${localDir}: expected ${archive} and ${sidecar}`
+        );
+      }
+      mkdirSync(assetDir, { recursive: true });
+      copyFileSync(sourceArchive, join(assetDir, archive));
+      copyFileSync(sourceSidecar, join(assetDir, sidecar));
+    } else {
+      while (!isPublished(name, platform)) {
+        if (Date.now() >= deadline) {
+          throw new Error(
+            `${archiveName(name, platform)} was not published in time (release-gpui-first-use-parts.yml)`
+          );
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20_000));
+      }
+      publishArgs.push('--reuse-published');
+    }
+    publishArgs.push(
+      '--metadata-only',
+      '--require-sha256-sidecars',
+      '--component',
+      name,
+      '--version',
+      versionOf(name),
+      '--platform',
+      published,
+      '--extension',
+      'tar.xz',
+      '--asset-dir',
+      assetDir,
+      '--output',
+      manifest
     );
+    const recorded = spawnSync(process.execPath, publishArgs, { stdio: 'inherit' });
     if (recorded.status !== 0) throw new Error(`Could not record ${name} for ${platform}`);
-    console.log(`Sealed ${name} ${versionOf(name)} for ${platform}.`);
+    console.log(`Sealed ${name} ${versionOf(name)} for ${platform}${localDir ? ' (local build-only artifact)' : ''}.`);
   }
 }
 
@@ -312,6 +335,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const [command, first, second] = process.argv.slice(2);
   const print = (value) => process.stdout.write(`${value}\n`);
   if (command === 'names') print(namesFor(first).join('\n'));
+  else if (command === 'artifacts') print(artifactsFor(first).join(','));
   else if (command === 'version') print(versionOf(first));
   else if (command === 'archive') print(archiveName(first, second));
   else if (command === 'contract') print(find(first).contract);
