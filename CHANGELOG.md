@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A project can stay empty in Ghostex Flow.** Close its last pane and no new chat opens any more. The project keeps its place when you swipe and in the overview, and shows its 4 last used sessions to open again. Remove from Flow takes it out.
 - **New users start with fewer views.** Storybook, Jira and Canvas are off on a new install. Turn them on in Settings > Extensions. If you already use Ghostex, nothing changes.
 - **Ghostex is a smaller download on every computer,** and takes up less space once it is installed.
 - **Some parts download the first time you use them:** screen sharing, the prompt editor (Ctrl+G, Mac and Windows), the colours in code, diagrams and maths, the notification sounds that aren't a default, and the Mac's video converter. Each is under 10 MB and comes once. If a download fails, Ghostex says why and you can try again.
@@ -13,6 +14,7 @@
 - **New pane in Ghostex Flow opens a chat, a terminal or a web page too.** Its menu and an empty pane now offer the same list, and an entry that can't open says why.
 - **Flow's button on the rail goes both ways.** In Ghostex Flow a click on it shows Classic, in Classic it shows Flow.
 - **Live pages remember how you left them.** Maximize one and the next opens maximized. Center it and the next opens centered over Ghostex, now a little wider and taller. Drag or resize a page and that is what the next one takes.
+- **On a Mac, a Live page grows and centers smoothly.** Its size button and the double click on its top edge now move it the way macOS moves a window that fills the screen.
 - **You can type in a Live page in the Inbox's Catch up again.** With Windowless web views on, the text box lost the keyboard as soon as you clicked it. The first Esc in a text box now only leaves the box there too.
 - **Esc closes Catch up after you click in its Live page.** It did nothing until you clicked beside the page. While you type in the page, the first Esc only leaves the text box.
 - **Keys work in a Live page on Windows as soon as it opens.** Esc and Page Down did nothing until you clicked in the page, and Catch up's own keys stopped when it showed one.
@@ -24,6 +26,7 @@
 - **No more white flash when a Live page opens on Linux.** The page now shows once it is drawn.
 - **Agents Hub says when an agent misses part of your rules.** Codex and Antigravity stop reading a long AGENTS.md partway. A card now names the agent and the first part it never sees, and can start a chat to shorten the file. On the phone too.
 - **On a Mac, what you drag stays closer to the pointer.** It shows about a hundredth of a second sooner than before.
+- **Panes in Ghostex Flow make room at once.** Hold a pane at the top or the side of another one and the others move right away. Before, there was a short delay.
 
 ## 14.3.0 - 2026-12-27
 

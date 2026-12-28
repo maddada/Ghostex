@@ -1147,6 +1147,7 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Keybindings** `syncKeybindings` (boolean, default false): Keep keyboard shortcuts the same on your computers of the same system (a Mac with a Mac, Windows with Windows). On for new installs.
 - **Coordinator** `syncCoordinator` (boolean, default false): Keep coordinator settings and your playbook overrides the same on your computers. On for new installs.
 - **Autopilot** `syncAutopilot` (boolean, default false): Keep Autopilot's settings the same on your computers: what it answers and after how long, its hard limits, GitHub commands and the supervisor model. Turning Autopilot on, which projects and sessions it covers, its allowed folders and using limit resets stay on each computer. On for new installs.
+- **Everything else** `syncEverythingElse` (boolean, default false): Keep the settings no switch above covers the same on your computers: how chats look and behave, the sidebar's look, sessions, the terminal, the browser, the voice agent and which extensions are on. Agent permissions, power and startup, storage clean-up, folders, programs, the microphone and other things of one computer stay on each. On for new installs, and once you have a main computer Ghostex shows what would change on the others before turning it on.
 ### Your computers
 
 - **Computers that sync** `syncComputerList` (Settings UI row without a settings key; use `ghostex settings open`): Every computer connected to this one (Remote machines, Easy Connect, Tailscale) joins. Remove one to stop syncing with it; Add back lets it sync again.
@@ -1259,9 +1260,11 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Insert with spacing** `dictateInsertSpacing` (boolean, default true): Adds a space before or after the text when the characters next to the caret need one.
 ### Hey Ghostex
 
-- **Listen for “Hey Ghostex”** `heyGhostexEnabled` (boolean, default false) [not agent-writable]: Say the name in any app, talk, point at things on the screen with arrows and boxes, and end with “over”. It goes to the right coordinator, with your pictures. Your microphone stays on, and only this computer listens.
+- **Listen for “Hey Ghostex”** `heyGhostexEnabled` (boolean, default false) [not agent-writable]: Say the name in any app, talk, point at things on the screen with arrows and boxes, and end with “over” or just stop talking. It goes to the right coordinator, with your pictures. Your microphone stays on, and only this computer listens.
 - **Open with a shortcut** `heyGhostexShortcutOn` (boolean, default false): Press it in any app and type what you want. Enter sends it, and nothing you say goes into it until you press the microphone button. Works without listening for the name.
 - **Shortcut** `heyGhostexShortcut` (text, default cmd+ctrl+d): Click it and press the keys you want.
+- **Send after a pause** `heyGhostexSendAfterPause` (one of off | 5 | 7 | 10; default 7): When you stop talking for this long, your message is done, as if you had said “over”. Every word starts the time again, and so does typing, drawing or a click on the card. The Send button counts down the last three seconds. Off: only “over” or the Send button ends it. Option labels: off = Off, 5 = 5 s, 7 = 7 s, 10 = 10 s.
+- **Send to the picked chat** `heyGhostexSendToPicked` (one of off | 5; default 5): Ghostex picks the chat, and without a word from you the message goes there after this long. Say “send it” to send it at once, “no” or “wait” to stop it, or another chat’s name. It never goes by itself when nothing you said points to a chat. Off: it waits for “send it”, unless you said “over” and the chat is clear. Option labels: off = Off, 5 = 5 s.
 - **Your voice** `heyGhostexSetup` (Settings UI row without a settings key; use `ghostex settings open`): Say the name three times again, for example when it often misses you.
 ### Past recordings
 

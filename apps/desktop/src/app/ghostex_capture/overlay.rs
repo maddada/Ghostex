@@ -75,11 +75,7 @@ impl GhostexGpuiApp {
             self.finish_ghostex_capture(cx);
             return;
         }
-        let pointer = self
-            .ghostex_capture
-            .icon
-            .as_ref()
-            .and_then(|icon| platform::pointer(icon.scale));
+        let pointer = platform::pointer(self.ghostex_capture_scale());
         let frames: Vec<(usize, Screen)> = screens
             .iter()
             .enumerate()
@@ -508,8 +504,8 @@ impl Render for AreaOverlayView {
                             .text_color(rgb(0xe8e8e8))
                             .child(format!(
                                 "{} × {}",
-                                selection.width().round(),
-                                selection.height().round()
+                                crate::app::app_zoom::system_points(selection.width()).round(),
+                                crate::app::app_zoom::system_points(selection.height()).round()
                             )),
                     );
                 for handle in BOX_HANDLES {
