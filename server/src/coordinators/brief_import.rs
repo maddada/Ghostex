@@ -19,7 +19,9 @@ use serde_json::Value;
 
 use super::records::{now_iso, read_coordinator, read_thread, SessionKey};
 use super::session_work::{read_topic, write_topic, TOPIC_MAX_CHARS, WORK_ITEMS_EXTENSION};
-use super::work::{next_item_number, write_work_item, WorkEvent, WorkItem, WorkWait};
+use super::work::{
+    insert_new_work_item_in_tx, note_work_items_written, WorkEvent, WorkItem, WorkWait,
+};
 
 /// Set once this gxserver has looked: the conversion runs at most once per start.
 static LOOKED: AtomicBool = AtomicBool::new(false);
@@ -114,10 +116,9 @@ fn import_brief(db: &Connection, key: &SessionKey, brief: &Value) -> Result<usiz
     let mut written = 0;
     let mut add =
         |title: String, status: &str, reason: &str, wait: Option<String>| -> Result<(), ()> {
-            let number = next_item_number(db, key).map_err(|_| ())?;
             let finished = status == "finished";
-            let item = WorkItem {
-                number,
+            let mut item = WorkItem {
+                number: 0,
                 title: title.chars().take(200).collect(),
                 status: status.to_string(),
                 reason: reason.to_string(),
@@ -147,7 +148,7 @@ fn import_brief(db: &Connection, key: &SessionKey, brief: &Value) -> Result<usiz
                 finished_at: finished.then(|| converted_at.clone()),
                 ..WorkItem::default()
             };
-            write_work_item(db, key, &item).map_err(|_| ())?;
+            insert_new_work_item_in_tx(db, key, &mut item).map_err(|_| ())?;
             written += 1;
             Ok(())
         };
@@ -293,6 +294,9 @@ pub(super) fn import_briefs_once(db: &Connection) {
     if noted.is_err() || transaction.commit().is_err() {
         put_back();
         return;
+    }
+    if items > 0 {
+        note_work_items_written();
     }
     let _ = std::fs::rename(&converting, converted_name(&data));
     eprintln!(

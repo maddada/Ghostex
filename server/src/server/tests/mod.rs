@@ -57,6 +57,7 @@ mod theme_save;
 mod tracker_sign_in_gate;
 mod unattended_chat;
 mod voice_remote_sessions;
+mod work_item_number_race;
 #[cfg(unix)]
 mod work_mode_pass;
 mod worktree_projects;
