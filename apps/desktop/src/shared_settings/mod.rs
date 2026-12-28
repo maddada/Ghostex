@@ -59,6 +59,8 @@ pub(crate) mod startup_migrations;
 pub(crate) mod terminal_layout;
 pub(crate) mod types;
 pub(crate) mod working_line_default;
+#[cfg(target_os = "windows")]
+pub(crate) mod wsl_profile;
 
 pub use defaults::*;
 pub use ghostty_config_file::*;

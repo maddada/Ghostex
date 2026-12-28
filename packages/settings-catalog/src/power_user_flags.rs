@@ -7,8 +7,8 @@
 //! CDXC:Settings 2026-12-27 DECISION:
 //! User: "remove chill regular advanced please and just focus on optimizing advanced", then the
 //! page's "Power User Flags: a closed fold at the end of each page". The section no longer waits
-//! for a level: every page that has flags shows its closed fold, Window & Layout is always listed,
-//! and Queue while working is an ordinary flag. Supersedes the parts of 2026-11-27, 2026-12-05
+//! for a level: every page that has flags shows its closed fold, and Queue while working is an
+//! ordinary flag. Supersedes the parts of 2026-11-27, 2026-12-05
 //! (Q565), 2026-12-12 (Q1459), 2026-12-21 (Q2195) and 2026-12-22 that hid flags outside Advanced.
 //! What stays of 2026-11-27: "call it "Power User Flags" not advanced settings", and "no moving
 //! stuff": the picks are the rows of the research page the user ticked, each on the page it lives
@@ -55,24 +55,11 @@ pub struct PageFlags {
 /// User: "also we need to move a lot of stuff under power user flags so the area above is simpler pls". The rows they ticked on the picker page (Q1150-Q1163: Chat box buttons and looks, Sidebar card details and extras, parking details, terminal font tuning, window chrome knobs, Agents' quick-task, compaction and Ghostex AI rows, and the rest below) joined their pages' flags; Accounts and Remote stay as they were.
 pub const PAGES: &[PageFlags] = &[
     PageFlags {
-        page: "theme",
+        page: "experience",
         keys: &[
-            "windowGlassMenuBlurRadius",
-            "windowGlassMenuBlurRadiusLight",
-            "themeRoles",
-        ],
-    },
-    PageFlags {
-        page: "textFonts",
-        keys: &["sessionChatTextStrengthPercent", "sessionChatMutedThinking"],
-    },
-    PageFlags {
-        page: "sizeZoom",
-        keys: &["sidebarDefaultWidthPx"],
-    },
-    PageFlags {
-        page: "windowLayout",
-        keys: &[
+            "sessionChatTextStrengthPercent",
+            "sessionChatMutedThinking",
+            "sidebarDefaultWidthPx",
             "workspacePaneGap",
             "sidebarCollapseAnimationDurationMs",
             "closeSidePanelWithLastTab",
@@ -83,6 +70,14 @@ pub const PAGES: &[PageFlags] = &[
             "showActivePaneOutline",
             "workspaceActivePaneBorderColor",
             "workspaceActivePaneBorderColorLight",
+        ],
+    },
+    PageFlags {
+        page: "theme",
+        keys: &[
+            "windowGlassMenuBlurRadius",
+            "windowGlassMenuBlurRadiusLight",
+            "themeRoles",
         ],
     },
     PageFlags {
@@ -354,10 +349,6 @@ pub const PAGES: &[PageFlags] = &[
             "gxserver",
             "rawStatus",
         ],
-    },
-    PageFlags {
-        page: "debugging",
-        keys: &["debuggingMode", "diagnosticLogging"],
     },
 ];
 

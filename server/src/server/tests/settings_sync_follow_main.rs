@@ -50,7 +50,7 @@ impl Computer {
         serde_json::from_slice(&fs::read(self.file()).expect("settings file")).expect("settings")
     }
 
-    async fn call(&self, path: &str, params: Value) -> Value {
+    pub(super) async fn call(&self, path: &str, params: Value) -> Value {
         self.send(path, json!({ "params": params })).await
     }
 
@@ -89,7 +89,16 @@ impl Computer {
     }
 
     /// The desktop app: saves every patch the server hands it, as the real one does.
-    async fn app_saves(&mut self) {
+    pub(super) async fn app_saves(&mut self) {
+        self.app_answers(true).await;
+    }
+
+    /// The app closed before it saved what the server handed it.
+    pub(super) async fn app_saves_nothing(&mut self) {
+        self.app_answers(false).await;
+    }
+
+    async fn app_answers(&mut self, saves: bool) {
         while let Ok(Some(event)) = timeout(Duration::from_millis(400), self.app.recv()).await {
             let command = &event["command"];
             if command["action"] != json!("updateSettingsPatch") {
@@ -99,14 +108,16 @@ impl Computer {
             for (key, value) in command["payload"]["patch"].as_object().expect("patch") {
                 settings[key] = value.clone();
             }
-            self.write(settings);
+            if saves {
+                self.write(settings);
+            }
             let id = command["commandId"].as_str().expect("command id");
             self.state
                 .event_hub
                 .handle_renderer_command_result(&serde_json::Map::from_iter([
                     ("commandId".to_string(), json!(id)),
-                    ("ok".to_string(), json!(true)),
-                    ("result".to_string(), json!({ "ok": true })),
+                    ("ok".to_string(), json!(saves)),
+                    ("result".to_string(), json!({ "ok": saves })),
                 ]))
                 .await;
         }
@@ -170,7 +181,7 @@ fn decided_long_ago(computer: &Computer) {
 
 /// `main` picked as the main computer and met by `other`, with Everything else still undecided, as
 /// on an install from before it existed.
-async fn follow(main: &mut Computer, other: &mut Computer) {
+pub(super) async fn follow(main: &mut Computer, other: &mut Computer) {
     decided_long_ago(main);
     decided_long_ago(other);
     meet(main, other).await;

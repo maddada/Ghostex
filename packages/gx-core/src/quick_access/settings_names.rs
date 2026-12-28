@@ -35,9 +35,6 @@ fn general_page(section: &Section) -> Option<(&'static str, &'static str)> {
     let group = GENERAL_GROUPS
         .iter()
         .find(|group| group.sections.contains(&section.id))?;
-    if group.id == "appearance" {
-        return Some((section.id, section.title));
-    }
     let title = general_navigation()
         .into_iter()
         .find(|item| item.id == group.id)

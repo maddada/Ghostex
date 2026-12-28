@@ -25,7 +25,7 @@ pub(crate) fn terminal(platform: Platform) -> Section {
     }
     settings.extend([
         row("terminalFontFamily", "Monospace font", "Font family for terminals, code in the Files view, diffs, code blocks and tool output in chat. Pick an installed monospace font, or type a Ghostty font-family name, then press Apply."),
-        row("terminalFontSize", "Terminal font size", "The terminal text size in points. It follows Interface > Size & Zoom > Scale until you change it here, which turns on Scale areas separately and leaves the sidebar, chat and Files at the size they have. Cmd+= and Cmd+- in a terminal change it for that terminal only until it restarts. Default: 13."),
+        row("terminalFontSize", "Terminal font size", "The terminal text size in points. It follows General > Scale until you change it here, which turns on Scale areas separately and leaves the sidebar, chat and Files at the size they have. Cmd+= and Cmd+- in a terminal change it for that terminal only until it restarts. Default: 13."),
         row("terminalCursorStyle", "Cursor style", "Choose the cursor shape.").options(&[opt("Line", "bar"), opt("Block", "block"), opt("Underline", "underline")]),
     ]);
     section("terminal", "Terminal", settings)
@@ -162,7 +162,7 @@ pub(crate) fn terminal_behavior(platform: Platform) -> Section {
             row(
                 "terminalScrollbar",
                 "Scrollbar",
-                "System shows the terminal's scrollbar the way Interface > Window & Layout > Scrollbars says; Never hides it.",
+                "System shows the terminal's scrollbar the way General > Power User Flags > Scrollbars says; Never hides it.",
             )
             .options(GHOSTTY_SCROLLBAR_OPTIONS),
             row("clickToWakeSleepingSessions", "Keep sleeping tabs asleep until clicked", "Select sleeping pane tabs without waking them until the empty pane is clicked."),
