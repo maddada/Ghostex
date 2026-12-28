@@ -1230,6 +1230,7 @@ impl GhostexGpuiApp {
             self.account_switch_progress.remove(&key);
             self.forget_session_chat_presentation(&key);
             self.pending_session_chat_composer_insert.remove(&key);
+            self.session_chats_typed_ahead.remove(&key);
         }
         self.agents_chat_mode_sessions.remove(&session_id);
         self.agents_chat_notice_admitted_sessions
