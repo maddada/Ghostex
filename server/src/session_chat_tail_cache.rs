@@ -133,9 +133,36 @@ fn slice_cached_page(
     requested_limit: usize,
     before_offset: Option<u64>,
     file_size: u64,
+    strip_live_fields: bool,
 ) -> std::sync::Arc<SessionChatTailPage> {
+    let strip =
+        |page: &std::sync::Arc<SessionChatTailPage>| -> std::sync::Arc<SessionChatTailPage> {
+            if !strip_live_fields {
+                return page.clone();
+            }
+            match &**page {
+                SessionChatTailPage::NotFound => page.clone(),
+                SessionChatTailPage::Page {
+                    codex_stats: None,
+                    lifecycle: None,
+                    ..
+                } => page.clone(),
+                SessionChatTailPage::Page {
+                    messages,
+                    has_more,
+                    before_offset,
+                    ..
+                } => std::sync::Arc::new(SessionChatTailPage::Page {
+                    codex_stats: None,
+                    messages: messages.clone(),
+                    lifecycle: None,
+                    has_more: *has_more,
+                    before_offset: *before_offset,
+                }),
+            }
+        };
     if agent == SessionChatTranscriptAgent::Codex || requested_limit >= cached_limit {
-        return page.clone();
+        return strip(page);
     }
     match &**page {
         SessionChatTailPage::NotFound => page.clone(),
@@ -148,9 +175,17 @@ fn slice_cached_page(
         } => {
             if requested_limit == 0 {
                 return std::sync::Arc::new(SessionChatTailPage::Page {
-                    codex_stats: codex_stats.clone(),
+                    codex_stats: if strip_live_fields {
+                        None
+                    } else {
+                        codex_stats.clone()
+                    },
                     messages: Vec::new(),
-                    lifecycle: lifecycle.clone(),
+                    lifecycle: if strip_live_fields {
+                        None
+                    } else {
+                        lifecycle.clone()
+                    },
                     has_more: false,
                     before_offset: before_offset.unwrap_or(file_size).min(file_size),
                 });
@@ -165,7 +200,7 @@ fn slice_cached_page(
                 }
             }
             if skip == 0 {
-                return page.clone();
+                return strip(page);
             }
             let sliced = messages[skip..].to_vec();
             let sliced_before = sliced
@@ -173,9 +208,17 @@ fn slice_cached_page(
                 .and_then(|message| message.byte_offset)
                 .unwrap_or(*cached_before);
             std::sync::Arc::new(SessionChatTailPage::Page {
-                codex_stats: codex_stats.clone(),
+                codex_stats: if strip_live_fields {
+                    None
+                } else {
+                    codex_stats.clone()
+                },
                 messages: sliced,
-                lifecycle: lifecycle.clone(),
+                lifecycle: if strip_live_fields {
+                    None
+                } else {
+                    lifecycle.clone()
+                },
                 has_more: true,
                 before_offset: sliced_before,
             })
@@ -216,31 +259,78 @@ pub(crate) fn tail_page(
         codex_limit: (agent == SessionChatTranscriptAgent::Codex).then_some(limit),
     };
     if let Ok(mut kept) = kept().lock() {
-        if let Some(entry) = kept.get_mut(&key).filter(|entry| {
+        let hit_key = if kept.get(&key).is_some_and(|entry| {
             entry.version == version
                 && entry.rewinds == rewinds
                 && entry.omp_sidecar_len == omp_sidecar_len
                 && can_satisfy_limit(agent, entry, limit)
         }) {
-            entry.used = Instant::now();
-            entry.asked = entry.asked.max(limit);
-            let cached_limit = entry.limit;
-            let page = entry.page.clone();
-            drop(kept);
-            note_read(path, caller, false, tail);
-            return Ok(slice_cached_page(
-                agent,
-                &page,
-                cached_limit,
-                limit,
-                before_offset,
-                version.size,
-            ));
+            Some((key.clone(), false))
+        } else if before_offset == Some(version.size)
+            && agent != SessionChatTranscriptAgent::Codex
+            && !(agent == SessionChatTranscriptAgent::Pi && omp_sidecar_len > 0)
+        {
+            // A `read_history(..., before = file_len)` request (e.g. `session_links` incremental
+            // tail scan) asks for the newest rows ending at EOF with live fields omitted; reuse
+            // the live tail cache entry directly instead of re-reading from disk.
+            let live_key = Key {
+                before_offset: None,
+                ..key.clone()
+            };
+            kept.get(&live_key)
+                .is_some_and(|entry| {
+                    entry.version == version
+                        && entry.rewinds == rewinds
+                        && entry.omp_sidecar_len == omp_sidecar_len
+                        && can_satisfy_limit(agent, entry, limit)
+                })
+                .then_some((live_key, true))
+        } else {
+            None
+        };
+        if let Some((hit_key, strip_live_fields)) = hit_key {
+            if let Some(entry) = kept.get_mut(&hit_key) {
+                entry.used = Instant::now();
+                entry.asked = entry.asked.max(limit);
+                let cached_limit = entry.limit;
+                let page = entry.page.clone();
+                drop(kept);
+                note_read(path, caller, false, tail);
+                return Ok(slice_cached_page(
+                    agent,
+                    &page,
+                    cached_limit,
+                    limit,
+                    before_offset,
+                    version.size,
+                    strip_live_fields,
+                ));
+            }
         }
     }
     note_read(path, caller, true, tail);
     if let Some(page) = grow(agent, limit, &key, &version, rewinds) {
         return Ok(page);
+    }
+    if before_offset == Some(version.size)
+        && agent != SessionChatTranscriptAgent::Codex
+        && !(agent == SessionChatTranscriptAgent::Pi && omp_sidecar_len > 0)
+    {
+        let live_key = Key {
+            before_offset: None,
+            ..key.clone()
+        };
+        if let Some(page) = grow(agent, limit, &live_key, &version, rewinds) {
+            return Ok(slice_cached_page(
+                agent,
+                &page,
+                limit,
+                limit,
+                before_offset,
+                version.size,
+                true,
+            ));
+        }
     }
     let (page, growth) = read()?;
     let shared = std::sync::Arc::new(page);
@@ -333,7 +423,7 @@ fn grow(
         .ok()
         .filter(|now| now.identity == version.identity && now.size >= version.size)?;
     let page = std::sync::Arc::new(page);
-    let answer = slice_cached_page(agent, &page, kept_limit, limit, None, version.size);
+    let answer = slice_cached_page(agent, &page, kept_limit, limit, None, version.size, false);
     let bytes = page_bytes(&page);
     if bytes > KEPT_BYTES {
         return Some(answer);
@@ -344,7 +434,7 @@ fn grow(
             entry.version.identity == version.identity && entry.version.size >= version.size
         });
         if !newer {
-            kept.retain(|existing, _| existing.path != key.path);
+            retain_compatible_historical_entries(&mut kept, key, from, version, rewinds);
             let entry = Kept {
                 version: version.clone(),
                 rewinds,
@@ -362,6 +452,33 @@ fn grow(
         }
     }
     Some(answer)
+}
+
+/// `grown_page` proved the append was strictly linear (same inode, matching seam, no branch
+/// retraction, no leaf marker, no queue op, same rewind generation), so cached historical pages
+/// strictly before `from` remain exact for `version` while stale live/mismatched entries drop.
+fn retain_compatible_historical_entries(
+    kept: &mut HashMap<Key, Kept>,
+    key: &Key,
+    from: u64,
+    version: &TranscriptFileVersion,
+    rewinds: u64,
+) {
+    kept.retain(|existing_key, existing| {
+        if existing_key.path != key.path {
+            return true;
+        }
+        if existing_key.agent == key.agent
+            && existing_key.before_offset.is_some_and(|off| off <= from)
+            && existing.version.identity == version.identity
+            && existing.version.size == from
+            && existing.rewinds == rewinds
+        {
+            existing.version = version.clone();
+            return true;
+        }
+        false
+    });
 }
 
 /// Drops answers past the budgets while ensuring historical (`before_offset: Some(_)`) backward
@@ -528,4 +645,131 @@ fn logger() -> &'static GxserverLogger {
         let home = None;
         GxserverLogger::new(crate::paths::get_gxserver_paths(home))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session_chat_tail::read_session_chat_tail_page;
+    use serde_json::json;
+
+    #[test]
+    fn before_offset_at_eof_reuses_live_tail_cache_with_live_fields_stripped() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("eof-reuse.jsonl");
+        let u1 = json!({
+            "type": "user",
+            "uuid": "u1",
+            "parentUuid": null,
+            "timestamp": "2026-12-28T10:00:00.000Z",
+            "message": {"role": "user", "content": "hello"}
+        });
+        let a1 = json!({
+            "type": "assistant",
+            "uuid": "a1",
+            "parentUuid": "u1",
+            "timestamp": "2026-12-28T10:00:01.000Z",
+            "message": {"role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": "world"}]}
+        });
+        let content = format!("{u1}\n{a1}\n");
+        std::fs::write(&path, &content).unwrap();
+        let len = content.len() as u64;
+
+        let live = read_session_chat_tail_page(SessionChatTranscriptAgent::Claude, &path, 10, None)
+            .unwrap();
+        let at_eof =
+            read_session_chat_tail_page(SessionChatTranscriptAgent::Claude, &path, 10, Some(len))
+                .unwrap();
+        let (
+            SessionChatTailPage::Page {
+                messages: live_msgs,
+                ..
+            },
+            SessionChatTailPage::Page {
+                messages: eof_msgs,
+                lifecycle,
+                codex_stats,
+                ..
+            },
+        ) = (&*live, &*at_eof)
+        else {
+            panic!("expected Page");
+        };
+        assert_eq!(live_msgs.len(), eof_msgs.len());
+        assert!(lifecycle.is_none());
+        assert!(codex_stats.is_none());
+    }
+
+    #[test]
+    fn retain_compatible_historical_entries_keeps_exact_historical_pages_and_drops_mismatched() {
+        let path = PathBuf::from("/tmp/linear-growth.jsonl");
+        let agent = std::mem::discriminant(&SessionChatTranscriptAgent::Claude);
+        let v1 = TranscriptFileVersion {
+            identity: "1:42".to_string(),
+            size: 1000,
+            mtime_ms: 10,
+            ctime_ms: 10,
+        };
+        let v2 = TranscriptFileVersion {
+            identity: "1:42".to_string(),
+            size: 1200,
+            mtime_ms: 20,
+            ctime_ms: 20,
+        };
+        let make_kept = |version: TranscriptFileVersion, rewinds: u64| Kept {
+            version,
+            rewinds,
+            omp_sidecar_len: 0,
+            limit: 20,
+            page: std::sync::Arc::new(SessionChatTailPage::NotFound),
+            bytes: 0,
+            growth: None,
+            asked: 20,
+            used: Instant::now(),
+        };
+        let live_key = Key {
+            agent,
+            path: path.clone(),
+            before_offset: None,
+            codex_limit: None,
+        };
+        let hist_ok = Key {
+            agent,
+            path: path.clone(),
+            before_offset: Some(500),
+            codex_limit: None,
+        };
+        let hist_stale_rewinds = Key {
+            agent,
+            path: path.clone(),
+            before_offset: Some(600),
+            codex_limit: None,
+        };
+        let hist_wrong_inode = Key {
+            agent,
+            path: path.clone(),
+            before_offset: Some(700),
+            codex_limit: None,
+        };
+        let mut map = HashMap::new();
+        map.insert(live_key.clone(), make_kept(v1.clone(), 3));
+        map.insert(hist_ok.clone(), make_kept(v1.clone(), 3));
+        map.insert(hist_stale_rewinds.clone(), make_kept(v1.clone(), 2));
+        map.insert(
+            hist_wrong_inode.clone(),
+            make_kept(
+                TranscriptFileVersion {
+                    identity: "1:99".to_string(),
+                    ..v1
+                },
+                3,
+            ),
+        );
+
+        retain_compatible_historical_entries(&mut map, &live_key, 1000, &v2, 3);
+        assert!(!map.contains_key(&live_key));
+        assert_eq!(map.get(&hist_ok).map(|e| &e.version), Some(&v2));
+        assert!(!map.contains_key(&hist_stale_rewinds));
+        assert!(!map.contains_key(&hist_wrong_inode));
+    }
 }

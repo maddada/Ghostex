@@ -826,7 +826,13 @@ fn guest_row<V: 'static>(
 
 fn copy_label(model: &ShareModel, what: &str, label: &'static str) -> (&'static str, &'static str) {
     if model.copied == Some(what) {
-        ("Copied", ICON_CHECK)
+        // The Share link popover's words (share_link_popover.rs).
+        let copied = if what == "link" {
+            "Link copied"
+        } else {
+            "Copied"
+        };
+        (copied, ICON_CHECK)
     } else {
         (label, ICON_COPY)
     }

@@ -196,150 +196,156 @@ impl UsageSummaryRuntime {
         }
         let generation = self.current().generation;
         let runtime = Arc::clone(self);
-        std::thread::spawn(move || {
-            let today = Utc::now().date_naive();
-            // A day's margin each way for the caller's time zone.
-            let first = today - chrono::Duration::days(WINDOW_DAYS + 1);
-            let oldest = (Utc::now() - chrono::Duration::days(WINDOW_DAYS + 2)).timestamp();
-            let mut by_source: Vec<(Source, Arc<Vec<Entry>>)> =
-                Vec::with_capacity(Source::ALL.len());
-            let mut partial = false;
-            for source in Source::ALL {
-                let (found, walk_partial) = agent_files(source, &scope, first);
-                let found_len = found.len();
-                let mut source_changed = false;
-                files.retain(|(s, path), _| {
-                    if *s != source {
-                        return true;
-                    }
-                    let keep = found.contains_key(path);
-                    if !keep {
-                        source_changed = true;
-                    }
-                    keep
-                });
-                // For Antigravity, read JSONL step logs before `.db` stores so any conversation
-                // already covered by its step log is not double-counted from `conversations/*.db`.
-                let mut ordered: Vec<(PathBuf, std::fs::Metadata)> = found.into_iter().collect();
-                if source == Source::Antigravity {
-                    ordered.sort_by_key(|(path, _)| history_antigravity::is_db_file(path));
-                }
-                let mut source_partial = walk_partial;
-                for (path, metadata) in &ordered {
-                    let is_new = !files.contains_key(&(source, path.clone()));
-                    let cached = files.entry((source, path.clone())).or_default();
-                    let is_antigravity_db =
-                        source == Source::Antigravity && history_antigravity::is_db_file(path);
-                    let (size, modified) = if source.shared_store() || is_antigravity_db {
-                        history_opencode::stamp(path, metadata)
-                    } else {
-                        (metadata.len(), metadata.modified().ok())
-                    };
-                    if is_new || cached.size != size || cached.modified != modified {
-                        source_changed = true;
-                        let read = if source.read_whole() || is_antigravity_db {
-                            // Rewritten or a database: read whole, in place of what was read
-                            // (added to it where the agent deletes old usage).
-                            read_whole(source, path, oldest).map(|(read, replaces)| {
-                                if !source.keeps_pruned() {
-                                    *cached = CachedFile::default();
-                                }
-                                if let Some(sessions) = replaces {
-                                    cached
-                                        .entries
-                                        .retain(|_, entry| !sessions.contains(&entry.session));
-                                }
-                                for entry in read {
-                                    merge(&mut cached.entries, entry);
-                                }
-                            })
-                        } else {
-                            // Logs that only grow go on from where the last read stopped.
-                            if size <= cached.size {
-                                *cached = CachedFile::default();
-                            }
-                            update_file(source, path, size, cached)
-                        };
-                        if read.is_err() {
-                            source_partial = true;
-                        } else {
-                            cached.size = size;
-                            cached.modified = modified;
+        let spawned = std::thread::Builder::new()
+            .name("gx-usage-summary".to_string())
+            .spawn(move || {
+                let today = Utc::now().date_naive();
+                // A day's margin each way for the caller's time zone.
+                let first = today - chrono::Duration::days(WINDOW_DAYS + 1);
+                let oldest = (Utc::now() - chrono::Duration::days(WINDOW_DAYS + 2)).timestamp();
+                let mut by_source: Vec<(Source, Arc<Vec<Entry>>)> =
+                    Vec::with_capacity(Source::ALL.len());
+                let mut partial = false;
+                for source in Source::ALL {
+                    let (found, walk_partial) = agent_files(source, &scope, first);
+                    let found_len = found.len();
+                    let mut source_changed = false;
+                    files.retain(|(s, path), _| {
+                        if *s != source {
+                            return true;
                         }
-                    }
-                    source_partial |= cached.partial;
-                }
-                // Reuse this source's merged 90-day entry list when no file was added, removed,
-                // or modified and no cached entry aged past `oldest`.
-                let can_reuse = !source_changed
-                    && sources.get(&source).is_some_and(|cached| {
-                        cached.file_count == found_len
-                            && cached.partial == source_partial
-                            && cached.min_at.is_none_or(|min_at| min_at >= oldest)
+                        let keep = found.contains_key(path);
+                        if !keep {
+                            source_changed = true;
+                        }
+                        keep
                     });
-                let source_entries = if can_reuse {
-                    Arc::clone(&sources[&source].entries)
-                } else {
-                    let mut unique: HashMap<String, Entry> = HashMap::new();
-                    let mut antigravity_log_sessions: HashSet<String> = HashSet::new();
-                    for (path, _) in &ordered {
-                        let Some(cached) = files.get_mut(&(source, path.clone())) else {
-                            continue;
-                        };
+                    // For Antigravity, read JSONL step logs before `.db` stores so any conversation
+                    // already covered by its step log is not double-counted from `conversations/*.db`.
+                    let mut ordered: Vec<(PathBuf, std::fs::Metadata)> =
+                        found.into_iter().collect();
+                    if source == Source::Antigravity {
+                        ordered.sort_by_key(|(path, _)| history_antigravity::is_db_file(path));
+                    }
+                    let mut source_partial = walk_partial;
+                    for (path, metadata) in &ordered {
+                        let is_new = !files.contains_key(&(source, path.clone()));
+                        let cached = files.entry((source, path.clone())).or_default();
                         let is_antigravity_db =
                             source == Source::Antigravity && history_antigravity::is_db_file(path);
-                        cached.entries.retain(|_, entry| entry.at >= oldest);
-                        for entry in cached.entries.values() {
-                            // A shared store holds every conversation; the others' files were
-                            // already chosen by conversation.
-                            if source.shared_store()
-                                && !scope.is_all()
-                                && !scope.allows(&entry.session)
-                            {
-                                continue;
+                        let (size, modified) = if source.shared_store() || is_antigravity_db {
+                            history_opencode::stamp(path, metadata)
+                        } else {
+                            (metadata.len(), metadata.modified().ok())
+                        };
+                        if is_new || cached.size != size || cached.modified != modified {
+                            source_changed = true;
+                            let read = if source.read_whole() || is_antigravity_db {
+                                // Rewritten or a database: read whole, in place of what was read
+                                // (added to it where the agent deletes old usage).
+                                read_whole(source, path, oldest).map(|(read, replaces)| {
+                                    if !source.keeps_pruned() {
+                                        *cached = CachedFile::default();
+                                    }
+                                    if let Some(sessions) = replaces {
+                                        cached
+                                            .entries
+                                            .retain(|_, entry| !sessions.contains(&entry.session));
+                                    }
+                                    for entry in read {
+                                        merge(&mut cached.entries, entry);
+                                    }
+                                })
+                            } else {
+                                // Logs that only grow go on from where the last read stopped
+                                // (`update_file` verifies identity + head/tail seam and resets on
+                                // shrink, swap, or in-place rewrite).
+                                update_file(source, path, size, cached)
+                            };
+                            if read.is_err() {
+                                source_partial = true;
+                            } else {
+                                cached.size = size;
+                                cached.modified = modified;
                             }
-                            if is_antigravity_db
-                                && antigravity_log_sessions.contains(&entry.session)
-                            {
-                                continue;
-                            }
-                            if source == Source::Antigravity && !is_antigravity_db {
-                                antigravity_log_sessions.insert(entry.session.clone());
-                            }
-                            merge(&mut unique, entry.clone());
                         }
+                        source_partial |= cached.partial;
                     }
-                    let merged: Vec<Entry> = unique.into_values().collect();
-                    let min_at = merged.iter().map(|entry| entry.at).min();
-                    let shared = Arc::new(merged);
-                    sources.insert(
-                        source,
-                        CachedSource {
-                            entries: Arc::clone(&shared),
-                            partial: source_partial,
-                            min_at,
-                            file_count: found_len,
-                        },
-                    );
-                    shared
-                };
-                partial |= source_partial;
-                by_source.push((source, source_entries));
-            }
-            {
-                let mut records = runtime.records.write().unwrap_or_else(|e| e.into_inner());
-                *records = Arc::new(Records {
-                    by_source,
-                    partial,
-                    scanned_at: Some(SystemTime::now()),
-                    generation: generation + 1,
-                });
-            }
-            let mut scan = runtime.scan.lock().unwrap_or_else(|e| e.into_inner());
-            scan.files = files;
-            scan.sources = sources;
+                    // Reuse this source's merged 90-day entry list when no file was added, removed,
+                    // or modified and no cached entry aged past `oldest`.
+                    let can_reuse = !source_changed
+                        && sources.get(&source).is_some_and(|cached| {
+                            cached.file_count == found_len
+                                && cached.partial == source_partial
+                                && cached.min_at.is_none_or(|min_at| min_at >= oldest)
+                        });
+                    let source_entries = if can_reuse {
+                        Arc::clone(&sources[&source].entries)
+                    } else {
+                        let mut unique: HashMap<String, Entry> = HashMap::new();
+                        let mut antigravity_log_sessions: HashSet<String> = HashSet::new();
+                        for (path, _) in &ordered {
+                            let Some(cached) = files.get_mut(&(source, path.clone())) else {
+                                continue;
+                            };
+                            let is_antigravity_db = source == Source::Antigravity
+                                && history_antigravity::is_db_file(path);
+                            cached.entries.retain(|_, entry| entry.at >= oldest);
+                            for entry in cached.entries.values() {
+                                // A shared store holds every conversation; the others' files were
+                                // already chosen by conversation.
+                                if source.shared_store()
+                                    && !scope.is_all()
+                                    && !scope.allows(&entry.session)
+                                {
+                                    continue;
+                                }
+                                if is_antigravity_db
+                                    && antigravity_log_sessions.contains(&entry.session)
+                                {
+                                    continue;
+                                }
+                                if source == Source::Antigravity && !is_antigravity_db {
+                                    antigravity_log_sessions.insert(entry.session.clone());
+                                }
+                                merge(&mut unique, entry.clone());
+                            }
+                        }
+                        let merged: Vec<Entry> = unique.into_values().collect();
+                        let min_at = merged.iter().map(|entry| entry.at).min();
+                        let shared = Arc::new(merged);
+                        sources.insert(
+                            source,
+                            CachedSource {
+                                entries: Arc::clone(&shared),
+                                partial: source_partial,
+                                min_at,
+                                file_count: found_len,
+                            },
+                        );
+                        shared
+                    };
+                    partial |= source_partial;
+                    by_source.push((source, source_entries));
+                }
+                {
+                    let mut records = runtime.records.write().unwrap_or_else(|e| e.into_inner());
+                    *records = Arc::new(Records {
+                        by_source,
+                        partial,
+                        scanned_at: Some(SystemTime::now()),
+                        generation: generation + 1,
+                    });
+                }
+                let mut scan = runtime.scan.lock().unwrap_or_else(|e| e.into_inner());
+                scan.files = files;
+                scan.sources = sources;
+                scan.running = false;
+            });
+        if spawned.is_err() {
             scan.running = false;
-        });
+            return None;
+        }
         Some(generation)
     }
 

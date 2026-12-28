@@ -22,7 +22,7 @@ use super::session_keep_open::{
 };
 use crate::session_git_status::run_git_probe_command_with_status;
 
-const SCAN_CACHE_MAX_ENTRIES: usize = 64;
+const SCAN_CACHE_MAX_ENTRIES: usize = 512;
 const SCAN_CACHE_MAX_EDITED_PER_ENTRY: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

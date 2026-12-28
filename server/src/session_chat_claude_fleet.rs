@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -15,6 +15,9 @@ use crate::session_chat::{
 };
 use crate::session_chat_agent_fleet::{SessionChatAgentFleet, SessionChatSubAgent};
 use crate::session_chat_fleet_transcript::{latest_child_turn, parse_time, timestamp, ChildTurn};
+use crate::transcript_incremental::{
+    adaptive_buf_reader_capacity, read_bounded_jsonl_line, BoundedLine, PathSlots, TranscriptSeam,
+};
 
 #[derive(Clone, Default)]
 struct Launch {
@@ -52,6 +55,7 @@ struct Parent {
 struct ParentCacheEntry {
     version: TranscriptFileVersion,
     consumed_to: u64,
+    seam: TranscriptSeam,
     applied_starts: Vec<crate::hookless_activity::ClaudeProcessStart>,
     parent: Arc<Parent>,
 }
@@ -458,6 +462,30 @@ fn read_parent_record(parent: &mut Parent, record: &Value) {
     }
 }
 
+/// Cheap prefilter matching every marker that `read_parent_record` or
+/// `ClaudeBackgroundLaunches::observe` can inspect. Lines without any of these markers cannot
+/// change `Parent` (and any pending process starts are applied on the next matching record or
+/// at `i64::MAX` after the loop), so giant `Read`/`Grep`/`progress` rows skip `serde_json`.
+fn parent_line_may_be_relevant(line: &[u8], has_pending_background: bool) -> bool {
+    let text = String::from_utf8_lossy(line);
+    const MARKERS: &[&str] = &[
+        "SessionStart:",
+        "toolUseResult",
+        "task-notification",
+        "stopped by the user",
+        "idle_notification",
+        "\"Agent\"",
+        "\"Task\"",
+        "\"Workflow\"",
+        "\"TaskStop\"",
+        "\"Bash\"",
+        "\"PowerShell\"",
+        "\"Monitor\"",
+    ];
+    MARKERS.iter().any(|marker| text.contains(marker))
+        || (has_pending_background && text.contains("\"tool_result\""))
+}
+
 /// The lead's transcript read from where the last read stopped.
 ///
 /// CDXC:SessionStatus 2026-11-04 WHY:
@@ -465,6 +493,16 @@ fn read_parent_record(parent: &mut Parent, record: &Value) {
 ///
 /// CDXC:SessionStatus 2026-12-08 WHY:
 /// The read state is kept per transcript, one reader at a time, and only the least recently read transcript is dropped when the cache is full. The cache used to empty itself completely at 128 transcripts and let every caller start its own read: with 139 Claude sessions the option detector's sweep emptied it every pass, so 598 MB and 357 MB coordinator transcripts were parsed again from the first byte by several readers at once (about 48 MB/s read for hours, 4 GB of memory, and requests stalled 16 to 160 s behind the CPU and memory pressure). Measured on a test server with the 598 MB transcript and 150 sessions: 34.7 GB read by this function in 3 minutes.
+///
+/// CDXC:SessionStatus 2026-12-28 WHY:
+/// Three residual re-read loops survived that fix (W130, Refs #2587): (1) a line over 16 MiB
+/// returned `Err` without advancing `consumed_to`, so every 5s poll re-read the same 16 MiB via
+/// 2,048 8 KiB syscalls forever — complete oversized lines are now skipped cleanly like non-JSON
+/// lines via `read_bounded_jsonl_line`; (2) a same-size mtime/ctime bump failed the strict
+/// `entry.version.size < version.size` check and re-read from byte 0 — resuming now checks
+/// `consumed_to <= version.size` plus `TranscriptSeam` head+tail bytes so rewrites/swaps/shrinks
+/// still reset while unchanged bytes do not; (3) `read_parent_records` now uses a 256 KiB adaptive
+/// `BufReader` and prefilters irrelevant lines before `serde_json::from_slice`.
 fn read_parent(path: &Path) -> anyhow::Result<Arc<Parent>> {
     let slot = parent_slot(path);
     let mut guard = slot
@@ -478,33 +516,40 @@ fn read_parent(path: &Path) -> anyhow::Result<Arc<Parent>> {
         .map(crate::hookless_activity::read_claude_process_starts)
         .unwrap_or_default();
     if let Some(entry) = guard.as_ref() {
-        if entry.version == version
-            && entry.consumed_to >= version.size
-            && entry.applied_starts == starts
-        {
+        if entry.version == version && entry.applied_starts == starts {
             return Ok(Arc::clone(&entry.parent));
         }
     }
-    let entry = guard
-        .take()
-        .filter(|entry| {
-            entry.version == version
-                || (entry.version.identity == version.identity && entry.version.size < version.size)
-        })
-        .unwrap_or_else(|| ParentCacheEntry {
-            version: version.clone(),
+    let mut file = File::open(path)?;
+    let can_resume = guard.as_ref().is_some_and(|entry| {
+        entry.version.identity == version.identity
+            && entry.consumed_to <= version.size
+            && entry.seam.matches(&file, entry.consumed_to)
+    });
+    let entry = if can_resume {
+        guard.take().expect("checked above")
+    } else {
+        ParentCacheEntry {
+            version: TranscriptFileVersion {
+                identity: version.identity.clone(),
+                size: 0,
+                mtime_ms: i128::MIN,
+                ctime_ms: i128::MIN,
+            },
             consumed_to: 0,
+            seam: TranscriptSeam::default(),
             applied_starts: Vec::new(),
             parent: Arc::new(Parent::default()),
-        });
+        }
+    };
     // What was read before an error is kept, so the next read goes on from there.
     let entry = guard.insert(entry);
     let size = version.size;
-    entry.version = version;
     if entry.consumed_to < size {
-        read_parent_records(path, entry, size, &starts)?;
+        read_parent_records(&mut file, entry, size, &starts)?;
     }
-    if entry.applied_starts != starts {
+    entry.version = version;
+    if entry.applied_starts != starts || !can_resume {
         let parent = Arc::make_mut(&mut entry.parent);
         // Starts after the newest record: the process has written nothing since.
         apply_process_starts(parent, &starts, i64::MAX);
@@ -514,7 +559,7 @@ fn read_parent(path: &Path) -> anyhow::Result<Arc<Parent>> {
 }
 
 fn read_parent_records(
-    path: &Path,
+    file: &mut File,
     entry: &mut ParentCacheEntry,
     size: u64,
     starts: &[crate::hookless_activity::ClaudeProcessStart],
@@ -522,37 +567,49 @@ fn read_parent_records(
     if entry.consumed_to >= size {
         return Ok(());
     }
+    let remaining = size.saturating_sub(entry.consumed_to);
     let parent = Arc::make_mut(&mut entry.parent);
-    let mut file = File::open(path)?;
     file.seek(SeekFrom::Start(entry.consumed_to))?;
-    let mut reader = BufReader::new(file.take(size.saturating_sub(entry.consumed_to)));
+    let mut reader = BufReader::with_capacity(
+        adaptive_buf_reader_capacity(remaining),
+        file.by_ref().take(remaining),
+    );
     let mut bytes = Vec::new();
+    let mut read_result = Ok(());
     loop {
-        bytes.clear();
-        let read = reader
-            .by_ref()
-            .take(MAX_SESSION_CHAT_TRANSCRIPT_RECORD_BYTES as u64 + 1)
-            .read_until(b'\n', &mut bytes)?;
-        if read == 0 {
-            break;
-        }
-        anyhow::ensure!(
-            read <= MAX_SESSION_CHAT_TRANSCRIPT_RECORD_BYTES,
-            "Subagent parent record is too large"
-        );
-        if bytes.last() != Some(&b'\n') {
-            break;
-        }
-        // A complete line that is not JSON never becomes JSON, so it is passed over like a blank one.
-        if let Ok(record) = serde_json::from_slice::<Value>(&bytes) {
-            if let Some(at) = timestamp(&record) {
-                apply_process_starts(parent, starts, at);
+        match read_bounded_jsonl_line(
+            &mut reader,
+            &mut bytes,
+            MAX_SESSION_CHAT_TRANSCRIPT_RECORD_BYTES,
+        ) {
+            Ok(BoundedLine::Eof) => break,
+            Ok(BoundedLine::Oversized { bytes_read }) => {
+                // Complete oversized lines (e.g. >16 MiB file-history snapshots) hold no fleet
+                // lifecycle signal; advance past them so later turns are not blocked forever.
+                entry.consumed_to += bytes_read;
             }
-            read_parent_record(parent, &record);
+            Ok(BoundedLine::Line { bytes_read }) => {
+                if parent_line_may_be_relevant(&bytes, parent.background.has_pending()) {
+                    // A complete line that is not JSON never becomes JSON, so it is passed over like a blank one.
+                    if let Ok(record) = serde_json::from_slice::<Value>(&bytes) {
+                        if let Some(at) = timestamp(&record) {
+                            apply_process_starts(parent, starts, at);
+                        }
+                        read_parent_record(parent, &record);
+                    }
+                }
+                entry.consumed_to += bytes_read;
+            }
+            Err(error) => {
+                read_result = Err(error.into());
+                break;
+            }
         }
-        entry.consumed_to += read as u64;
     }
-    Ok(())
+    if let Ok(seam) = TranscriptSeam::capture(file, entry.consumed_to) {
+        entry.seam = seam;
+    }
+    read_result
 }
 
 type ParentSlot = Arc<Mutex<Option<ParentCacheEntry>>>;
@@ -717,40 +774,12 @@ fn read_subagent_meta(meta_path: &Path) -> anyhow::Result<Option<CachedSubagentM
 
 /// The transcript's read state; callers of one transcript take turns on it.
 fn parent_slot(path: &Path) -> ParentSlot {
-    static SLOTS: OnceLock<Mutex<ParentSlots>> = OnceLock::new();
-    let mut slots = SLOTS
-        .get_or_init(Mutex::default)
+    static SLOTS: OnceLock<Mutex<PathSlots<Option<ParentCacheEntry>>>> = OnceLock::new();
+    SLOTS
+        .get_or_init(|| Mutex::new(PathSlots::new(PARENT_CACHE_CAPACITY)))
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    slots.clock += 1;
-    let clock = slots.clock;
-    if let Some((slot, used)) = slots.entries.get_mut(path) {
-        *used = clock;
-        return slot.clone();
-    }
-    if slots.entries.len() >= PARENT_CACHE_CAPACITY {
-        // Least recently read first; a transcript someone is reading right now stays.
-        let oldest = slots
-            .entries
-            .iter()
-            .filter(|(_, (slot, _))| Arc::strong_count(slot) == 1)
-            .min_by_key(|(_, (_, used))| *used)
-            .map(|(path, _)| path.clone());
-        if let Some(oldest) = oldest {
-            slots.entries.remove(&oldest);
-        }
-    }
-    let slot = ParentSlot::default();
-    slots
-        .entries
-        .insert(path.to_path_buf(), (slot.clone(), clock));
-    slot
-}
-
-#[derive(Default)]
-struct ParentSlots {
-    clock: u64,
-    entries: HashMap<PathBuf, (ParentSlot, u64)>,
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .slot(path)
 }
 
 /// The Workflow launches the parent transcript recorded, for the chat's workflow cards.
@@ -1047,5 +1076,173 @@ mod tests {
         let mut with_hook = records.to_vec();
         with_hook.insert(2, hook);
         assert_eq!(titles(&read(&with_hook, &[])), vec!["new-shell"]);
+    }
+
+    fn bump_mtime(path: &Path, secs: u64) {
+        let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+            .unwrap();
+    }
+
+    #[test]
+    fn read_parent_skips_oversized_lines_and_handles_mtime_rewrite_swap_and_rewind() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("parent.jsonl");
+
+        let shell_line = |second: u32, id: &str, task: &str| {
+            format!(
+                "{}\n{}\n",
+                json!({"type": "assistant", "timestamp": at(second), "message": {"content": [{"type": "tool_use", "id": id, "name": "Bash", "input": {"command": "sleep 600", "description": task, "run_in_background": true}}]}}),
+                json!({"type": "user", "timestamp": at(second + 1), "message": {"content": [{"type": "tool_result", "tool_use_id": id}]}, "toolUseResult": {"backgroundTaskId": task}}),
+            )
+        };
+        let running_ids = |parent: &Parent| {
+            let mut ids: Vec<String> = parent
+                .background
+                .running(10, 0, &Default::default())
+                .into_iter()
+                .map(|t| t.title)
+                .collect();
+            ids.sort();
+            ids
+        };
+
+        {
+            let mut f = File::create(&path).unwrap();
+            f.write_all(shell_line(1, "toolu_1", "before-huge").as_bytes())
+                .unwrap();
+            // >16 MiB line must be skipped cleanly rather than erroring forever.
+            f.write_all(b"{\"type\":\"file-history-snapshot\",\"blob\":\"")
+                .unwrap();
+            let block = vec![b'B'; 64 * 1024];
+            for _ in 0..264 {
+                f.write_all(&block).unwrap();
+            }
+            f.write_all(b"\"}\n").unwrap();
+            f.write_all(shell_line(10, "toolu_2", "after-huge").as_bytes())
+                .unwrap();
+        }
+        bump_mtime(&path, 1_798_402_000);
+
+        let p1 = read_parent(&path).expect("oversized line must not fail read_parent");
+        assert_eq!(running_ids(&p1), vec!["after-huge", "before-huge"]);
+
+        // Steady-state hit returns identical Arc.
+        let p1_cached = read_parent(&path).unwrap();
+        assert!(Arc::ptr_eq(&p1, &p1_cached));
+
+        // Same-size mtime bump keeps the cached Arc (no full re-scan).
+        bump_mtime(&path, 1_798_402_010);
+        let p1_bumped = read_parent(&path).unwrap();
+        assert!(Arc::ptr_eq(&p1, &p1_bumped));
+
+        // Partial UTF-8 line write followed by completion finishes the task cleanly.
+        let notif = format!(
+            "{}\n",
+            json!({
+                "type": "user",
+                "timestamp": at(20),
+                "origin": {"kind": "task-notification"},
+                "message": {"content": "<task-notification><task-id>before-huge</task-id><status>completed</status><summary>完了 🎉</summary></task-notification>"}
+            })
+        );
+        let split = notif.find('🎉').unwrap() + 1;
+        {
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap();
+            f.write_all(&notif.as_bytes()[..split]).unwrap();
+        }
+        bump_mtime(&path, 1_798_402_020);
+        let p_partial = read_parent(&path).unwrap();
+        assert_eq!(running_ids(&p_partial), vec!["after-huge", "before-huge"]);
+        // Unchanged file with trailing partial line hits fast path without re-reading.
+        assert!(Arc::ptr_eq(&p_partial, &read_parent(&path).unwrap()));
+        {
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap();
+            f.write_all(&notif.as_bytes()[split..]).unwrap();
+        }
+        bump_mtime(&path, 1_798_402_030);
+        assert_eq!(
+            running_ids(&read_parent(&path).unwrap()),
+            vec!["after-huge"]
+        );
+
+        // Rewind (shrink) drops everything past the truncated point.
+        let short_a = shell_line(1, "toolu_a", "task-aaaa");
+        std::fs::write(&path, &short_a).unwrap();
+        bump_mtime(&path, 1_798_402_040);
+        assert_eq!(running_ids(&read_parent(&path).unwrap()), vec!["task-aaaa"]);
+
+        // Same-size in-place rewrite caught by seam verification.
+        let short_b = shell_line(1, "toolu_b", "task-bbbb");
+        assert_eq!(short_a.len(), short_b.len());
+        std::fs::write(&path, &short_b).unwrap();
+        bump_mtime(&path, 1_798_402_050);
+        assert_eq!(running_ids(&read_parent(&path).unwrap()), vec!["task-bbbb"]);
+
+        // Atomic swap (inode replacement) with identical size and mtime.
+        let short_c = shell_line(1, "toolu_c", "task-cccc");
+        assert_eq!(short_b.len(), short_c.len());
+        let tmp = dir.path().join("swap-parent.tmp");
+        std::fs::write(&tmp, &short_c).unwrap();
+        bump_mtime(&tmp, 1_798_402_050);
+        std::fs::rename(&tmp, &path).unwrap();
+        assert_eq!(running_ids(&read_parent(&path).unwrap()), vec!["task-cccc"]);
+    }
+
+    #[test]
+    fn prefilter_preserves_every_parent_record_signal() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("prefilter.jsonl");
+        let [t_launch, t_spawned] = spawn_teammate(1);
+        let idle = json!({"type": "user", "timestamp": at(9), "message": {"content": format!(
+            "<teammate-message teammate_id=\"quick\">\n{{\"type\":\"idle_notification\",\"from\":\"quick\",\"timestamp\":\"{}\"}}\n</teammate-message>",
+            at(8)
+        )}});
+        let noise_read = json!({"type": "assistant", "timestamp": at(11), "message": {"content": [{"type": "tool_use", "id": "toolu_r", "name": "Read", "input": {"file_path": "/tmp/foo"}}]}} );
+        let noise_res = json!({"type": "user", "timestamp": at(12), "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_r", "content": "x".repeat(4096)}]}} );
+        let bash_call = json!({"type": "assistant", "timestamp": at(13), "message": {"content": [{"type": "tool_use", "id": "toolu_sh", "name": "Bash", "input": {"command": "sleep 60", "description": "bg-sh", "run_in_background": true}}]}} );
+        let bash_res = json!({"type": "user", "timestamp": at(14), "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_sh"}]}, "toolUseResult": {"backgroundTaskId": "sh1"}} );
+        let stop_call = json!({"type": "assistant", "timestamp": at(15), "message": {"content": [{"type": "tool_use", "id": "toolu_stop", "name": "TaskStop", "input": {"task_id": "sh1"}}]}} );
+        let stop_res = json!({"type": "user", "timestamp": at(16), "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_stop"}]}, "toolUseResult": {"task_id": "sh1", "task_type": "local_bash"}} );
+        let wf_call = json!({"type": "assistant", "timestamp": at(17), "message": {"content": [{"type": "tool_use", "id": "toolu_wf", "name": "Workflow", "input": {"script": "echo hi"}}]}} );
+        let wf_res = json!({"type": "user", "timestamp": at(18), "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_wf"}]}, "toolUseResult": {"taskType": "local_workflow", "status": "async_launched", "taskId": "wf1", "runId": "run1", "workflowName": "demo"}} );
+        let records = [
+            t_launch, t_spawned, idle, noise_read, noise_res, bash_call, bash_res, stop_call,
+            stop_res, wf_call, wf_res,
+        ];
+        let body: String = records.iter().map(|r| format!("{r}\n")).collect();
+        std::fs::write(&path, body).unwrap();
+
+        let expected = read(&records, &[]);
+        let actual = read_parent(&path).unwrap();
+        assert_eq!(actual.children.len(), expected.children.len());
+        assert_eq!(
+            actual.children["aquick-1f17"]
+                .turn
+                .as_ref()
+                .map(|t| (t.working, t.timestamp)),
+            expected.children["aquick-1f17"]
+                .turn
+                .as_ref()
+                .map(|t| (t.working, t.timestamp))
+        );
+        assert_eq!(
+            actual.background.running(10, 0, &Default::default()).len(),
+            expected
+                .background
+                .running(10, 0, &Default::default())
+                .len()
+        );
+        assert_eq!(
+            actual.workflows.launches().count(),
+            expected.workflows.launches().count()
+        );
     }
 }
