@@ -213,6 +213,8 @@ pub struct PanelsState {
     /// Replies from Recent and answers to a status or suggestion gxserver never answered, waiting to
     /// go again with those: the change, its call's parameters, and the RPC id it went under.
     pub board_changes_waiting: Vec<(PendingBoardChange, serde_json::Value, u64)>,
+    /// The answers above on this device's record (`coordinator_board/on_record.rs`).
+    pub answers_record: crate::extras::coordinator_board::AnswersRecord,
     /// The records of [`Self::board_answer_requests`] that are repeats of one gxserver never
     /// answered, which it may have taken all the same.
     pub board_answer_resent: std::collections::BTreeSet<u64>,
@@ -323,6 +325,7 @@ impl Default for PanelsState {
             board_answer_calls: Default::default(),
             board_answer_waiting: Default::default(),
             board_changes_waiting: Default::default(),
+            answers_record: Default::default(),
             board_answer_resent: Default::default(),
             page_question_counts: Default::default(),
             answered_page_ids: Default::default(),

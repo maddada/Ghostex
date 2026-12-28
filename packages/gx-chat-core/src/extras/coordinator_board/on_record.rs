@@ -1,17 +1,24 @@
-//! The answers from the Inbox that gxserver has not taken yet, for this device's record
-//! (`composer/unsend.rs`): the chat opened again sends them again.
+//! The answers from the Inbox that gxserver has not taken yet, on this device's record: the chat
+//! opened again sends them again.
 //!
 //! CDXC:Inbox 2026-12-29 WHY:
 //! An answer that met a lost connection waited in this core alone (`wait_out_answer`), while its
 //! bubble was kept with the chat as a sent message. Closing the app before the connection was back
 //! lost the answer, and the chat still showed it as sent. What is on the record is the call itself,
 //! under the ids it had, so gxserver takes it once whether or not an earlier try arrived.
+//!
+//! Every window of the chat writes the same record, so each reads it first and changes only its own
+//! answers in it ([`merged`]). An answer another window can still undo is only read here, and looked
+//! up again when its Undo is over: written back, it would outlive that Undo and go out.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::arm_retry;
+use crate::composer::storage::UNSEND_STORE;
 use crate::effect::Effect;
+use crate::event::{Event, StorageKey};
+use crate::extras::inbox_catch_up::held;
 use crate::session::persistence::KeptSend;
 use crate::session::sends;
 use crate::state::{CardSend, ChatContext, ChatState, PendingBoardChange, PendingSend};
@@ -19,6 +26,12 @@ use crate::state::{CardSend, ChatContext, ChatState, PendingBoardChange, Pending
 /// After this long the words come back instead: gxserver forgets which sends it has taken after a
 /// day (server/src/session_chat_send_requests.rs), and the answer may be about something long over.
 const SEND_AGAIN_FOR_MS: i64 = 12 * 60 * 60 * 1_000;
+/// How long after an Undo is over its answer is looked up: the window it was given in has sent it
+/// by then, or is gone.
+const LOOK_AGAIN_AFTER_MS: i64 = 4_000;
+/// The longest a record can make an answer wait, should the clock have been set back.
+const LONGEST_WAIT_MS: i64 = 64_000;
+const LATER_TIMER: &str = "extras.answersLater";
 
 /// One answer on its way, or waiting out its Undo.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,7 +45,48 @@ pub struct OnRecord {
     /// What the reader typed, empty for a pick.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     typed: String,
-    since_ms: i64,
+}
+
+/// An answer on the record.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Entry {
+    id: String,
+    pressed_ms: i64,
+    /// When it is looked at again, while it can be undone.
+    #[serde(default)]
+    until_ms: i64,
+    /// Without it only `typed` is left, as the record may show it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    answer: Option<OnRecord>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    typed: String,
+    /// Its bubble.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    row: Option<KeptSend>,
+}
+
+/// This window's side of the record.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AnswersRecord {
+    asked: bool,
+    read: bool,
+    /// A read is out that a write follows.
+    merging: bool,
+    /// The answers this window put on the record or took over from it: id, card, press, and
+    /// whether it has its bubble there.
+    own: Vec<Own>,
+    /// Those another window may still undo.
+    later: Vec<Entry>,
+    looking: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Own {
+    id: String,
+    key: String,
+    pressed_ms: i64,
+    row: bool,
 }
 
 /// What a call's answer is settled by.
@@ -68,25 +122,9 @@ impl OnRecord {
     }
 
     /// Tells one answer on the record from another, and an answer's record from its message.
-    pub(crate) fn id(&self) -> String {
+    fn id(&self) -> String {
         let name = self.call["sendRequestId"].as_str();
-        format!("answer:{}:{}", self.key(), name.unwrap_or_default())
-    }
-
-    pub(crate) fn typed(&self) -> &str {
-        &self.typed
-    }
-
-    /// Without its call and words, for a record that may not hold them.
-    pub(crate) fn without_words(self) -> Self {
-        let key = self.key().to_string();
-        Self {
-            call: Value::Null,
-            way: Way::Status { key, reply: true },
-            shown: None,
-            typed: String::new(),
-            since_ms: self.since_ms,
-        }
+        format!("{}:{}", self.key(), name.unwrap_or_default())
     }
 
     /// As gxserver's copy `hold` of it goes, which this call then replaces.
@@ -100,11 +138,6 @@ impl OnRecord {
 /// again.
 fn unsettled(state: &ChatState) -> Vec<(u64, OnRecord, Option<String>)> {
     let panels = &state.extras.panels;
-    let since = |bubble: &Option<String>| {
-        (bubble.as_ref())
-            .and_then(|id| state.pending.sends.iter().find(|entry| &entry.id == id))
-            .map_or(0, |entry| entry.sent_at_ms)
-    };
     let shown = |key: &str| {
         let answer = panels.board_answers.get(key)?.clone();
         Some((answer, panels.board_answer_versions.get(key).cloned()))
@@ -149,7 +182,6 @@ fn unsettled(state: &ChatState) -> Vec<(u64, OnRecord, Option<String>)> {
             },
             way,
             typed,
-            since_ms: since(&bubble),
         };
         Some((request, on_record, bubble))
     };
@@ -174,7 +206,6 @@ fn unsettled(state: &ChatState) -> Vec<(u64, OnRecord, Option<String>)> {
             } else {
                 String::new()
             },
-            since_ms: since(&bubble),
         };
         (request, on_record, bubble)
     };
@@ -230,14 +261,6 @@ pub(crate) fn of_requests(state: &ChatState, requests: &[u64]) -> Vec<Option<OnR
         .collect()
 }
 
-/// Every unsettled answer with its bubble, oldest first.
-pub(crate) fn on_their_way(state: &ChatState) -> Vec<(OnRecord, Option<KeptSend>)> {
-    unsettled(state)
-        .into_iter()
-        .map(|(_, on_record, bubble)| (on_record, bubble.and_then(|id| row(state, &id))))
-        .collect()
-}
-
 /// The bubble `id` for the record.
 pub(crate) fn row(state: &ChatState, id: &str) -> Option<KeptSend> {
     let sends = &state.pending.sends;
@@ -261,8 +284,177 @@ pub(crate) fn bubbles_on_their_way(state: &ChatState) -> Vec<String> {
         .collect()
 }
 
-/// Draws the bubble of an answer that another window may still undo ([`restore`] comes after).
-pub(crate) fn draw_waiting(state: &mut ChatState, row: KeptSend) {
+fn record_key(state: &ChatState) -> StorageKey {
+    StorageKey {
+        store: UNSEND_STORE.to_string(),
+        suffix: format!("{}:answers", state.identity.session_key),
+    }
+}
+
+fn masked(text: &str) -> String {
+    crate::composer::secret_like::mask_key_fragments(text).unwrap_or_else(|| text.to_string())
+}
+
+/// What this window has to say on the record: its answers that wait out their Undo, and those
+/// gxserver has not taken yet.
+fn own_entries(state: &ChatState, now: i64) -> Vec<Entry> {
+    let own = &state.extras.panels.answers_record.own;
+    let on_their_way = unsettled(state).into_iter().map(|(_, answer, bubble)| {
+        let row = bubble.and_then(|id| row(state, &id));
+        (answer, row, 0)
+    });
+    held::waiting_on_record(state)
+        .into_iter()
+        .map(|(answer, row, until_ms)| (answer, row, until_ms + LOOK_AGAIN_AFTER_MS))
+        .chain(on_their_way)
+        .map(|(answer, row, until_ms)| {
+            let id = answer.id();
+            // The message that follows a card's record has an id of its own and the same press.
+            let pressed = (own.iter().find(|own| own.id == id))
+                .or_else(|| own.iter().find(|own| own.key == answer.key()));
+            let typed = masked(&answer.typed);
+            // Words the record may not hold can't go out again: the reader gets them back masked.
+            let whole = typed == answer.typed
+                && row.as_ref().is_none_or(|row| masked(&row.text) == row.text);
+            Entry {
+                id,
+                pressed_ms: pressed.map_or(now, |own| own.pressed_ms),
+                until_ms,
+                typed,
+                row: row.filter(|_| whole),
+                answer: whole.then_some(answer),
+            }
+        })
+        .collect()
+}
+
+fn own_of(entries: &[Entry]) -> Vec<Own> {
+    (entries.iter())
+        .map(|entry| Own {
+            id: entry.id.clone(),
+            key: entry
+                .answer
+                .as_ref()
+                .map_or(&entry.id[..], OnRecord::key)
+                .to_string(),
+            pressed_ms: entry.pressed_ms,
+            row: entry.row.is_some(),
+        })
+        .collect()
+}
+
+/// The record with this window's answers as they are now: another window's stay as they stand.
+fn merged(stored: Vec<Entry>, had: &[Own], now: Vec<Entry>) -> Vec<Entry> {
+    let mine = |id: &str| had.iter().any(|own| own.id == id) || now.iter().any(|e| e.id == id);
+    let mut merged: Vec<Entry> = (stored.into_iter())
+        .filter(|entry| !mine(&entry.id))
+        .collect();
+    merged.extend(now);
+    merged
+}
+
+/// Reads the record when the chat opens, looks again when an Undo elsewhere is over, and writes it
+/// when this window's answers changed. Runs after every other family, whose settling changes them.
+pub fn settle_record(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Effect> {
+    let mut effects = Vec::new();
+    let now = context.now_millis();
+    let key = record_key(state);
+    match event {
+        Event::ComposerBootRead(_) if !state.extras.panels.answers_record.asked => {
+            state.extras.panels.answers_record.asked = true;
+            effects.push(Effect::ReadStorage { key: key.clone() });
+        }
+        Event::StorageLoaded { key: read, value } if *read == key => {
+            let stored: Vec<Entry> = (value.as_deref())
+                .and_then(|value| serde_json::from_str(value).ok())
+                .unwrap_or_default();
+            effects.extend(loaded(state, context, stored));
+        }
+        _ => {}
+    }
+    let record = &mut state.extras.panels.answers_record;
+    if state.core.timer_fired(LATER_TIMER) && !record.later.is_empty() {
+        record.looking = true;
+        effects.push(Effect::ReadStorage { key: key.clone() });
+    }
+    if !state.extras.panels.answers_record.merging && has_changed(state, now) {
+        state.extras.panels.answers_record.merging = true;
+        effects.push(Effect::ReadStorage { key });
+    }
+    effects
+}
+
+fn has_changed(state: &ChatState, now: i64) -> bool {
+    let panels = &state.extras.panels;
+    let idle = panels.answers_record.own.is_empty()
+        && panels.inbox_catch_up.held.is_empty()
+        && panels.board_answer_calls.is_empty()
+        && panels.board_changes_waiting.is_empty()
+        && panels.board_answer_waiting.is_empty();
+    !idle && own_of(&own_entries(state, now)) != panels.answers_record.own
+}
+
+fn loaded(state: &mut ChatState, context: &ChatContext, stored: Vec<Entry>) -> Vec<Effect> {
+    let now = context.now_millis();
+    let mut effects = Vec::new();
+    let record = &mut state.extras.panels.answers_record;
+    let first = !std::mem::replace(&mut record.read, true);
+    if std::mem::take(&mut record.looking) {
+        for entry in std::mem::take(&mut record.later) {
+            if stored.iter().any(|still| still.id == entry.id) {
+                effects.extend(take_over(state, context, entry));
+            } else if let Some(row) = &entry.row {
+                // Undone, or sent by the window it was given in.
+                sends::drop_send(state, &row.id);
+            }
+        }
+    }
+    if first {
+        let known = unsettled(state);
+        let known = |id: &str| known.iter().any(|(_, answer, _)| answer.id() == id);
+        let entries: Vec<Entry> = (stored.iter())
+            .filter(|entry| !known(&entry.id))
+            .cloned()
+            .collect();
+        let mut wait = 0;
+        for entry in entries {
+            let left = (entry.until_ms - now).min(LONGEST_WAIT_MS);
+            if left <= 0 {
+                effects.extend(take_over(state, context, entry));
+                continue;
+            }
+            if let Some(row) = &entry.row {
+                draw_waiting(state, row.clone());
+            }
+            wait = wait.max(left);
+            state.extras.panels.answers_record.later.push(entry);
+        }
+        if wait > 0 {
+            let timers = &mut state.core.timers;
+            timers.arm(LATER_TIMER, context.now_ms, wait as f64);
+        }
+    }
+    let entries = own_entries(state, now);
+    let own = own_of(&entries);
+    let record = &mut state.extras.panels.answers_record;
+    let merges = std::mem::take(&mut record.merging) || own != record.own;
+    if merges {
+        let had = std::mem::replace(&mut record.own, own);
+        let value = merged(stored.clone(), &had, entries);
+        if value != stored {
+            effects.push(Effect::WriteStorage {
+                key: record_key(state),
+                value: (!value.is_empty())
+                    .then(|| serde_json::to_string(&value).unwrap_or_default()),
+                durable: true,
+            });
+        }
+    }
+    effects
+}
+
+/// Draws the bubble of an answer that another window may still undo.
+fn draw_waiting(state: &mut ChatState, row: KeptSend) {
     let id = draw(state, row);
     if let Some(entry) = state.pending.sends.iter_mut().find(|entry| entry.id == id) {
         entry.card = Some(CardSend::Undoable);
@@ -271,33 +463,25 @@ pub(crate) fn draw_waiting(state: &mut ChatState, row: KeptSend) {
 }
 
 /// Takes an answer an earlier run of this chat left behind: its bubble stands in the chat and it
-/// goes again. `text` is what was typed, as the record may show it; when that is not the whole of
-/// it, or it is too old, the words come back to the chat box instead.
-pub(crate) fn restore(
-    state: &mut ChatState,
-    context: &ChatContext,
-    kept: OnRecord,
-    row: Option<KeptSend>,
-    text: &str,
-) -> Vec<Effect> {
-    let known = unsettled(state)
-        .iter()
-        .any(|(_, on, _)| on.id() == kept.id());
-    if known {
-        return Vec::new();
-    }
-    let since = (row.as_ref()).map_or(kept.since_ms, |row| row.sent_at_ms);
-    let old = since > 0 && context.now_millis() - since > SEND_AGAIN_FOR_MS;
-    if old || kept.call.is_null() {
-        if let Some(row) = &row {
+/// goes again. One that is too old, or whose words the record could not hold, comes back to the
+/// chat box instead.
+fn take_over(state: &mut ChatState, context: &ChatContext, entry: Entry) -> Vec<Effect> {
+    state.extras.panels.answers_record.own.push(Own {
+        id: entry.id.clone(),
+        key: (entry.answer.as_ref())
+            .map_or(&entry.id[..], OnRecord::key)
+            .to_string(),
+        pressed_ms: entry.pressed_ms,
+        row: entry.row.is_some(),
+    });
+    let old = context.now_millis() - entry.pressed_ms > SEND_AGAIN_FOR_MS;
+    let Some(kept) = entry.answer.filter(|_| !old) else {
+        if let Some(row) = &entry.row {
             sends::drop_send(state, &row.id);
         }
-        return crate::extras::inbox_catch_up::held::not_sent(
-            text,
-            crate::extras::inbox_catch_up::held::MAYBE_SENT,
-        );
-    }
-    let bubble = row.map(|row| draw(state, row));
+        return held::not_sent(&entry.typed, held::MAYBE_SENT);
+    };
+    let bubble = entry.row.map(|row| draw(state, row));
     let panels = &mut state.extras.panels;
     let key = kept.key().to_string();
     if let Some((answer, version)) = kept.shown {

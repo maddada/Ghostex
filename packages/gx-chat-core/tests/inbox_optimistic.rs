@@ -37,7 +37,7 @@ struct TestHost {
     host_actions: Vec<(String, Value)>,
     /// How long an answer waits behind its Undo; `None` for a client without one.
     undo_ms: Option<u64>,
-    /// This device's record of what has not left yet (`UNSEND_STORE`), as last written.
+    /// This device's record of the answers gxserver has not taken yet, as last written.
     record: Option<String>,
 }
 
@@ -81,7 +81,7 @@ impl TestHost {
         host.drive(Event::StorageLoaded {
             key: StorageKey {
                 store: "unsend".to_string(),
-                suffix: "local:proj-1:coord-1".to_string(),
+                suffix: "local:proj-1:coord-1:answers".to_string(),
             },
             value: self.record.clone(),
         });
@@ -141,12 +141,14 @@ impl TestHost {
             let mut next = Vec::new();
             for effect in std::mem::take(&mut effects) {
                 let follow = match effect {
-                    Effect::ReadStorage { key } if key.store == "unsend" => Event::StorageLoaded {
-                        key,
-                        value: self.record.clone(),
-                    },
+                    Effect::ReadStorage { key } if key.suffix.ends_with(":answers") => {
+                        Event::StorageLoaded {
+                            key,
+                            value: self.record.clone(),
+                        }
+                    }
                     Effect::WriteStorage { key, value, .. } => {
-                        if key.store == "unsend" {
+                        if key.suffix.ends_with(":answers") {
                             self.record = value;
                         }
                         Event::StorageWritten { key, error: None }
@@ -2401,29 +2403,74 @@ fn a_reply_without_a_connection_survives_closing_the_app() {
 }
 
 /// A second window opened on the chat while a reply can still be undone in the first: it shows the
-/// reply, and sends it only if the first is gone by then without having undone it.
+/// reply, and sends it only if the first is gone by then without having undone it. A reply of its
+/// own in between puts nothing back on the record they share, and takes nothing off it.
 #[test]
 fn a_second_window_never_sends_a_reply_undone_in_the_first() {
-    for undone in [true, false] {
+    let frame = json!({ "inboxVersion": 1, "needsYou": { "items": [], "statuses": [{
+        "id": "S3", "title": "Finished: Clean up", "sentAt": "2026-12-20T09:50:00Z",
+        "kind": "done", "replyable": true,
+    }] } });
+    for (undone, answers_too) in [(true, false), (true, true), (false, false), (false, true)] {
         let mut first = chat_with_recent_answer(Some(5_000), Value::Null);
-        let frame = json!({ "inboxVersion": 1, "needsYou": { "items": [] } });
         first.action(recent_reply("fix this"));
         first.lose_calls();
-        let mut second = first.second_window(frame, 1_000.0);
+        let mut second = first.second_window(frame.clone(), 1_000.0);
         assert_eq!(second.user_messages(), [REPLIED]);
         if undone {
             second.record = None;
         }
-        second.wait(7_000);
-        assert!(second.all_rpcs.is_empty(), "it can still be undone");
-        second.wait(6_000);
-        if undone {
-            assert!(second.all_rpcs.is_empty() && second.user_messages().is_empty());
-        } else {
-            let (_, params) = second.board_call();
-            assert_eq!(params["text"], "fix this");
-            assert_eq!(second.user_messages(), [REPLIED]);
+        if answers_too {
+            second.action(json!({
+                "type": "inboxStatuses", "op": "answer", "id": "S3", "answer": "reply",
+                "text": "and this", "undoable": "needs-you-status:s3",
+            }));
+            second.lose_calls();
+            let record = second.record.clone().unwrap_or_default();
+            assert_eq!(record.contains("fix this"), !undone, "{record}");
+            assert!(record.contains("and this"));
         }
+        second.wait(13_000);
+        let sent = |words: &str| {
+            let mut calls = second.all_rpcs.iter();
+            calls.any(|(_, method, params)| {
+                *method == ChatRpcMethod::CoordinatorBoard && params["text"] == words
+            })
+        };
+        assert_eq!(sent("fix this"), !undone);
+        assert_eq!(sent("and this"), answers_too);
+        let shown = second.user_messages();
+        assert_eq!(shown.contains(&REPLIED.to_string()), !undone);
+        assert_eq!(shown.len(), usize::from(!undone) + usize::from(answers_too));
+    }
+}
+
+/// An answer that waited for days does not go out by itself: gxserver no longer knows whether it
+/// had it. A reply to a thread has no message in this chat to tell its age by.
+#[test]
+fn an_old_reply_comes_back_as_words() {
+    let thread = json!({ "projectId": "proj-1", "sessionId": "thread-1", "title": "Colours" });
+    for (days, asker) in [(8.0, thread.clone()), (8.0, Value::Null), (0.1, thread)] {
+        let mut host = chat_with_recent_answer(Some(5_000), asker);
+        host.action(recent_reply("fix this"));
+        for _ in 0..9 {
+            host.lose_calls();
+            host.wait(1_000);
+        }
+        let frame = json!({ "inboxVersion": 1, "needsYou": { "items": [] } });
+        let mut host = host.second_window(frame, days * 86_400_000.0);
+        host.wait(3_000);
+        if days < 0.5 {
+            assert_eq!(host.board_call().1["text"], "fix this");
+            continue;
+        }
+        assert!(host.all_rpcs.is_empty() && host.user_messages().is_empty());
+        let (action, params) = &host.host_actions[0];
+        assert_eq!(
+            (action.as_str(), &params["text"]),
+            ("workReplyFailed", &json!("fix this"))
+        );
+        assert_eq!(host.record, None);
     }
 }
 

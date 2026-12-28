@@ -62,7 +62,6 @@ use crate::composer::storage::{encode_stored_draft, StoredDraftRecord, UNSEND_ST
 use crate::composer::submission::SubmissionMode;
 use crate::effect::Effect;
 use crate::event::{Event, StorageKey};
-use crate::extras::coordinator_board::{self, OnRecord};
 use crate::session::constants::PENDING_ID_PREFIX;
 use crate::session::persistence::{KeptSend, KEPT_SEND_MAX_AGE_MS};
 use crate::session::sends;
@@ -114,8 +113,6 @@ const CANCEL_RETRY_MS: f64 = 1_000.0;
 /// When to ask what became of the messages an earlier run left waiting.
 const CHECK_TIMER: &str = "composer.unsendCheck";
 const CHECK_RETRY_MS: f64 = 5_000.0;
-/// When to look at the record again for the answers that could still be undone.
-const LATER_TIMER: &str = "composer.unsendLater";
 /// The id prefix of a waiting message's row in the queue strip.
 pub const UNSENDING_PROMPT_ID_PREFIX: &str = "unsending:";
 
@@ -201,11 +198,6 @@ struct Kept {
     /// bubble.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     moved: Option<KeptSend>,
-    /// It is an answer from the Inbox that gxserver has not taken yet, and `row` its bubble.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    answer: Option<OnRecord>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    row: Option<KeptSend>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -222,9 +214,6 @@ pub struct UnsendState {
     cancels: Vec<Cancel>,
     /// What an earlier run left waiting.
     left_over: Vec<LeftOver>,
-    /// The answers on the record as it was read whose Undo was not over yet: another window may
-    /// have this chat open, and its Undo takes them off the record ([`take_later`]).
-    later: Vec<Kept>,
     record_read: bool,
     /// The ids on the record as it was last written, their words, and whether each failed.
     recorded: Vec<(String, String, bool)>,
@@ -1156,14 +1145,7 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
             });
         }
         Event::StorageLoaded { key, value } if key.store == UNSEND_STORE => {
-            let stored: Vec<Kept> = (value.as_deref())
-                .and_then(|value| serde_json::from_str(value).ok())
-                .unwrap_or_default();
-            effects.extend(if state.composer.unsend.later.is_empty() {
-                adopt_record(state, context, stored)
-            } else {
-                take_later(state, context, &stored)
-            });
+            adopt_record(state, context, value.as_deref());
         }
         Event::RpcSettled {
             request_id,
@@ -1181,11 +1163,6 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
             }
         }
     }
-    if state.core.timer_fired(LATER_TIMER) {
-        effects.push(Effect::ReadStorage {
-            key: record_key(state),
-        });
-    }
     if state.core.timer_fired(CHECK_TIMER) {
         effects.extend(check_left_over(state, context));
     }
@@ -1196,11 +1173,6 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
     effects.extend(drop_parked_copies(state));
     effects.extend(sync_record(state));
     effects
-}
-
-/// Runs after every other family, so the record also has what the answers' own settling changed.
-pub fn settle_record(state: &mut ChatState, _: &Event, _: &ChatContext) -> Vec<Effect> {
-    sync_record(state)
 }
 
 fn release_due(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
@@ -1274,8 +1246,6 @@ fn kept(state: &ChatState) -> Vec<Kept> {
                 until_ms: 0,
                 unsent: None,
                 moved: None,
-                answer: None,
-                row: None,
             })
         });
     let not_sent = composer.unsent.iter().map(|unsent| {
@@ -1294,8 +1264,6 @@ fn kept(state: &ChatState) -> Vec<Kept> {
             until_ms: 0,
             unsent: whole.then(|| KeptUnsent::of(unsent)),
             moved: None,
-            answer: None,
-            row: None,
         }
     });
     let waiting = composer.unsend.waiting.iter().map(|waiting| Kept {
@@ -1306,8 +1274,6 @@ fn kept(state: &ChatState) -> Vec<Kept> {
         until_ms: waiting.due_ms + COPY_GRACE_MS,
         unsent: None,
         moved: None,
-        answer: None,
-        row: None,
     });
     composer
         .unsend
@@ -1317,60 +1283,13 @@ fn kept(state: &ChatState) -> Vec<Kept> {
         .chain(not_sent)
         .chain(on_their_way)
         .chain(waiting)
-        .chain(composer.unsend.later.iter().cloned())
-        .chain(kept_answers(state))
         .collect()
-}
-
-/// The answers from the Inbox that wait out their Undo or that gxserver has not taken yet.
-fn kept_answers(state: &ChatState) -> impl Iterator<Item = Kept> {
-    crate::extras::inbox_catch_up::held::waiting_on_record(state)
-        .into_iter()
-        .map(|(answer, row, until_ms)| (answer, row, until_ms + COPY_GRACE_MS))
-        .chain(
-            (coordinator_board::on_their_way(state).into_iter())
-                .map(|(answer, row)| (answer, row, 0)),
-        )
-        .map(|(answer, row, until_ms)| {
-            // Words the record may not hold can't go out again: the reader gets them back masked.
-            let typed = answer.typed();
-            let text = masked(typed);
-            let whole = text == typed
-                && !row
-                    .as_ref()
-                    .is_some_and(|row| masked(&row.text) != row.text);
-            Kept {
-                id: answer.id(),
-                text,
-                version: None,
-                echo: None,
-                until_ms,
-                unsent: None,
-                moved: None,
-                answer: Some(if whole {
-                    answer
-                } else {
-                    answer.without_words()
-                }),
-                row: row.map(|row| KeptSend {
-                    text: masked(&row.text),
-                    ..row
-                }),
-            }
-        })
 }
 
 /// What tells one state of the record from the next.
 fn marks(kept: &[Kept]) -> Vec<(String, String, bool)> {
     kept.iter()
-        .map(|kept| {
-            let failed = kept.unsent.is_some();
-            (
-                kept.id.clone(),
-                kept.text.clone(),
-                failed || kept.row.is_some(),
-            )
-        })
+        .map(|kept| (kept.id.clone(), kept.text.clone(), kept.unsent.is_some()))
         .collect()
 }
 
@@ -1383,8 +1302,6 @@ fn sync_record(state: &mut ChatState) -> Vec<Effect> {
         && composer.submitting.is_none()
         && composer.waiting.is_empty()
         && composer.unsent.is_empty()
-        && composer.unsend.later.is_empty()
-        && kept_answers(state).next().is_none()
     {
         return Vec::new();
     }
@@ -1438,8 +1355,6 @@ pub fn hand_over(
                     queued_prompt_id: prompt_id.clone(),
                     ..KeptSend::of(echo)
                 }),
-                answer: None,
-                row: None,
             })
         })
         .collect();
@@ -1485,41 +1400,14 @@ fn take_over(state: &mut ChatState, moved: KeptSend, at: usize) -> bool {
 
 /// Takes in what an earlier run of this chat left waiting. gxserver is asked only once its copy
 /// had time to go out, so a chat opened again at once does not take a message back that goes.
-/// Sends the answers that waited for their Undo to end elsewhere, those still on the record; one
-/// that is gone was undone or sent by the window it was given in.
-fn take_later(state: &mut ChatState, context: &ChatContext, stored: &[Kept]) -> Vec<Effect> {
-    let mut effects = Vec::new();
-    for kept in std::mem::take(&mut state.composer.unsend.later) {
-        if stored.iter().any(|now| now.id == kept.id) {
-            effects.extend(restore_answer(state, context, kept));
-            continue;
-        }
-        state
-            .composer
-            .unsend
-            .recorded
-            .retain(|(id, ..)| *id != kept.id);
-        if let Some(row) = &kept.row {
-            sends::drop_send(state, &row.id);
-        }
-    }
-    effects
-}
-
-fn restore_answer(state: &mut ChatState, context: &ChatContext, kept: Kept) -> Vec<Effect> {
-    match kept.answer {
-        Some(answer) => coordinator_board::restore(state, context, answer, kept.row, &kept.text),
-        None => Vec::new(),
-    }
-}
-
-fn adopt_record(state: &mut ChatState, context: &ChatContext, stored: Vec<Kept>) -> Vec<Effect> {
-    let mut effects = Vec::new();
+fn adopt_record(state: &mut ChatState, context: &ChatContext, value: Option<&str>) {
+    let stored: Vec<Kept> = value
+        .and_then(|value| serde_json::from_str(value).ok())
+        .unwrap_or_default();
     let now = context.now_millis();
     let mut wait: i64 = 0;
     let mut restored = false;
     let mut taken_over = 0;
-    let mut later: i64 = 0;
     for kept in stored {
         let known = state.composer.taken_send_ids.contains(&kept.id)
             || state
@@ -1541,22 +1429,6 @@ fn adopt_record(state: &mut ChatState, context: &ChatContext, stored: Vec<Kept>)
             }
             continue;
         }
-        if kept.answer.is_some() {
-            // On the record as it was read, so it leaves it too when it is settled.
-            let mark = (kept.id.clone(), kept.text.clone(), kept.row.is_some());
-            state.composer.unsend.recorded.push(mark);
-            let left = (kept.until_ms - now).min(MAX_WAIT_MS as i64 + COPY_GRACE_MS);
-            if left <= 0 {
-                effects.extend(restore_answer(state, context, kept));
-                continue;
-            }
-            if let Some(row) = &kept.row {
-                coordinator_board::draw_waiting(state, row.clone());
-            }
-            state.composer.unsend.later.push(kept);
-            later = later.max(left);
-            continue;
-        }
         if known || kept.text.trim().is_empty() {
             continue;
         }
@@ -1576,17 +1448,12 @@ fn adopt_record(state: &mut ChatState, context: &ChatContext, stored: Vec<Kept>)
     if left_over || restored {
         state.composer.unsend.recorded = marks(&kept(state));
     }
-    if later > 0 {
-        let timers = &mut state.core.timers;
-        timers.arm(LATER_TIMER, context.now_ms, later as f64);
-    }
     if left_over {
         state
             .core
             .timers
             .arm(CHECK_TIMER, context.now_ms, (wait + 500) as f64);
     }
-    effects
 }
 
 fn check_left_over(state: &mut ChatState, _context: &ChatContext) -> Vec<Effect> {

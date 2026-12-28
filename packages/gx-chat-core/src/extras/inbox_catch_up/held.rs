@@ -258,7 +258,9 @@ pub(crate) fn hold(
             run_now(&mut probe, &before, context);
         }
     }
-    let drawn_before = probe.pending.send_counter;
+    let drawn_before: Vec<String> = (probe.pending.sends.iter())
+        .map(|entry| entry.id.clone())
+        .collect();
     let effects = run_now(&mut probe, action, context);
     if effects.is_empty() || effects.iter().any(|e| matches!(e, Effect::Toast { .. })) {
         return None;
@@ -294,7 +296,7 @@ pub(crate) fn hold(
         .filter(|_| action.kind == ActionKind::CoordinatorBoardAnswer && wait > 0)
         .filter(|key| coordinator_board::show_answered(state, &probe, key))
         .map(str::to_string);
-    let bubbles = (messages_since(&probe, drawn_before).iter())
+    let bubbles = (messages_since(&probe, &drawn_before).iter())
         .filter_map(|text| sends::hold_card(state, context, text))
         .collect();
     let now = context.now_millis();
@@ -381,12 +383,11 @@ pub(crate) fn hold(
     Some(effects)
 }
 
-/// The messages drawn in the chat of `probe` since its counter was at `before`.
-fn messages_since(probe: &ChatState, before: u64) -> Vec<String> {
-    let number = |id: &str| id.rsplit('-').next()?.parse::<u64>().ok();
+/// The messages in the chat of `probe` that are not among those `before`. Never told by the number
+/// in their ids: one an earlier run of this chat sent keeps the number it had there.
+fn messages_since(probe: &ChatState, before: &[String]) -> Vec<String> {
     (probe.pending.sends.iter())
-        .filter(|entry| !entry.id.starts_with("startup:"))
-        .filter(|entry| number(&entry.id).is_some_and(|number| number > before))
+        .filter(|entry| !entry.id.starts_with("startup:") && !before.contains(&entry.id))
         .map(|entry| entry.text.clone())
         .collect()
 }

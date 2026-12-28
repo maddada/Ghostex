@@ -93,7 +93,7 @@ const SETTLE: [Settle; 11] = [
     crate::composer::settle::restore_returned_effect,
     crate::questions::model_switch::open_new_chat,
     crate::extras::settle,
-    crate::composer::unsend::settle_record,
+    crate::extras::coordinator_board::settle_record,
 ];
 
 /// The event's own owner, before any family settles.

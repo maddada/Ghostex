@@ -35,9 +35,8 @@ pub use answers::*;
 pub use build::*;
 pub use changes::*;
 pub use kept::*;
-pub(crate) use on_record::{
-    bubbles_on_their_way, draw_waiting, of_requests, on_their_way, restore, row, OnRecord,
-};
+pub(crate) use on_record::{bubbles_on_their_way, of_requests, row, OnRecord};
+pub use on_record::{settle_record, AnswersRecord};
 pub use pills::*;
 use questions::*;
 pub use row::*;
