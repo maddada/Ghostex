@@ -47,12 +47,7 @@ pub(super) fn prepare_code(rows: &ghostex_gx_chat_core::ItemsSplice) {
     }
     let _ = std::thread::Builder::new()
         .name("code-colours".into())
-        .spawn(move || {
-            crate::app::native_docs::grammars::register();
-            for name in found {
-                gpui_component::highlighter::prepare_language(&name);
-            }
-        });
+        .spawn(move || crate::app::native_docs::code_grammars::prepare(found));
 }
 
 /// How this computer writes dates and times, for the chat's timestamps (GitHub #1417).

@@ -184,6 +184,7 @@ pub(crate) async fn current_state_frame(state: &AppState) -> Value {
 
 /// Broadcasts `freefallStateChanged` to `stream=freefall` subscribers, the only ones who read it;
 /// with none, nothing is put together (while somebody talks a report comes several times a second).
+#[crate::one_copy]
 pub(super) async fn broadcast_state_changed(state: &AppState, client: Client) {
     if !state.event_hub.freefall_watched() {
         return;
@@ -298,6 +299,7 @@ fn map_desktop_error_code(raw: &str) -> &'static str {
     }
 }
 
+#[crate::one_copy]
 async fn dispatch_to_desktop(
     state: &AppState,
     payload: Map<String, Value>,

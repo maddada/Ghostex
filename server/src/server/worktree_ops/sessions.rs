@@ -188,6 +188,7 @@ fn place_worktree_session_create(
     Ok(params)
 }
 
+#[crate::one_copy]
 pub(crate) async fn create_worktree_session(
     state: &AppState,
     params: &Map<String, Value>,
@@ -474,6 +475,7 @@ path is never trusted as given: it has to appear in THIS project family's curren
 `git worktree list`, which is the same authority `openProjectWorktree` uses, so a
 renderer cannot point a session at an arbitrary directory.
 */
+#[crate::one_copy]
 pub(crate) async fn prepare_worktree_session_checkout(
     state: &AppState,
     context: &ProjectWorktreeOperationContext,
@@ -627,6 +629,7 @@ pub(crate) async fn prepare_worktree_session_checkout(
 
 /// The project's own `worktreeCommand`, run with the new (unregistered) worktree
 /// as cwd. A project without one resolves to a no-op inside the typed operation.
+#[crate::one_copy]
 pub(crate) async fn run_worktree_session_setup_command(
     context: &ProjectWorktreeOperationContext,
     worktree_path: &str,
@@ -748,6 +751,7 @@ independently useful: the checkout may exist without the branch being reachable,
 `git worktree add` may have left a registration behind, and the caller has
 already failed, so a cleanup failure must not replace the real error.
 */
+#[crate::one_copy]
 pub(crate) async fn rollback_worktree_session_checkout(
     context: &ProjectWorktreeOperationContext,
     prepared: &PreparedWorktreeCheckout,
@@ -1246,6 +1250,7 @@ branch gxserver itself minted (`ghostex/<8hex>` or the `ghostex/<slug>` it was
 renamed to). Unlike `deleteWorktreeProject` it does not require the worktree to
 be a registered project, because Sidebar V2 never registers one.
 */
+#[crate::one_copy]
 pub(crate) async fn remove_session_worktree(
     state: &AppState,
     params: &Map<String, Value>,

@@ -46,7 +46,7 @@ cargo_args=(build --release --bin ghostex-gpui --bin ghostex-gpui-cef-helper)
 # full non-incremental release compile of it (~27s) even for a one-line edit.
 # A per-package profile override turns incremental codegen on for that crate
 # only: dependencies keep their profile hash and stay served by kache, and
-# release packaging (no GHOSTEX_LOCAL_START) keeps the plain release profile.
+# release packaging (no GHOSTEX_LOCAL_START) reads release-size.toml instead.
 # Do not move this into Cargo.toml or the release build inherits it.
 if [[ "${GHOSTEX_LOCAL_START:-0}" == "1" ]]; then
 	cargo_args+=(--config "$GPUI_DIR/local-start/incremental.toml")
@@ -60,6 +60,8 @@ if [[ "${GHOSTEX_LOCAL_START:-0}" == "1" ]]; then
 	if [[ "${GHOSTEX_START_OPTIMIZED:-0}" != "1" ]]; then
 		cargo_args+=(--config "$GPUI_DIR/local-start/opt0.toml")
 	fi
+else
+	cargo_args+=(--config "$GPUI_DIR/release-size.toml")
 fi
 case "$(printf '%s' "${GHOSTEX_CARGO_TIMINGS:-0}" | tr '[:upper:]' '[:lower:]')" in
 1 | true | yes | on)

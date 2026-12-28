@@ -13,7 +13,10 @@
 //! Enter answers nothing, and no answer is ever selected beforehand.
 
 use super::chat_text_look::{PROSE_LINE_HEIGHT, PROSE_SIZE};
-use super::floating_card::{CARD_PAD_X, CARD_WIDTH, CardFrame, CardHeights, foot_wraps};
+use super::floating_card::{
+    CARD_BUTTON_ROOM, CARD_PAD_X, CARD_TITLE_LINE, CARD_TITLE_SIZE, CARD_TITLE_WEIGHT, CARD_WIDTH,
+    CardFrame, CardHeights, foot_wraps,
+};
 use super::inbox_catch_up::answers;
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use gpui::prelude::FluentBuilder as _;
@@ -253,20 +256,20 @@ impl NativeChatView {
             p,
             cx,
         );
-        let head = match answers::approval_head(
-            &ask["approval"],
-            PROSE_SIZE + 2.0,
-            PROSE_LINE_HEIGHT + 3.0,
-            p,
-        ) {
-            Some(title) => div()
-                .flex_shrink_0()
-                .px(px(CARD_PAD_X * s))
-                .pb(px(4.0 * s))
-                .child(title.text_color(p.strengthened(p.prose)))
-                .on_mouse_down(gpui::MouseButton::Right, cx.listener(Self::panel_text_menu)),
-            None => parts.head,
-        };
+        let head =
+            match answers::approval_head(&ask["approval"], CARD_TITLE_SIZE, CARD_TITLE_LINE, p) {
+                Some(title) => div()
+                    .flex_shrink_0()
+                    .px(px(CARD_PAD_X * s))
+                    .pb(px(4.0 * s))
+                    .child(
+                        title
+                            .font_weight(CARD_TITLE_WEIGHT)
+                            .text_color(p.strengthened(p.prose)),
+                    )
+                    .on_mouse_down(gpui::MouseButton::Right, cx.listener(Self::panel_text_menu)),
+                None => parts.head,
+            };
         let mut body: Vec<AnyElement> = Vec::new();
         if parts.has_body {
             body.push(parts.column.into_any_element());
@@ -303,7 +306,7 @@ impl NativeChatView {
                     PROSE_SIZE * s,
                     cx,
                 ) / s
-                    + 24.0
+                    + CARD_BUTTON_ROOM
                     + star
             })
             .chain(row["reply"].is_object().then_some(40.0))

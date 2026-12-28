@@ -29,7 +29,6 @@ fn section_of(key: &str) -> &'static str {
     match key {
         "terminalFontFamily" | "terminalFontSize" => "terminal",
         "commandsPanelSide" | "commandsPanelDefaultHeightPx" => "terminalCommandsPane",
-        "terminalShadersEnabled" => "terminalColours",
         key if TERMINAL_THEME_KEYS.contains(&key) => "terminalColours",
         _ => "terminalText",
     }

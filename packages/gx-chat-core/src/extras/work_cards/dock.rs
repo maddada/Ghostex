@@ -25,16 +25,17 @@ pub fn dock(state: &ChatState, context: &ChatContext) -> Value {
 /// rows: "says 3 more needs me but they're all done not needs you wtf?". The line counts each kind
 /// among the hidden rows and never says "need you" of a row that does not (`needs` is false for
 /// finished work). The phone's copy is `dockMoreLabel` in WorkCards.tsx.
-pub fn dock_more_label(hidden_rows: &[Value]) -> String {
-    let needs = hidden_rows
-        .iter()
-        .filter(|row| row["needs"] == true)
-        .count();
-    let blocked = hidden_rows
-        .iter()
-        .filter(|row| row["needs"] != true && text(row, "kind") == "blocked")
-        .count();
-    let done = hidden_rows.len() - needs - blocked;
+pub fn dock_more_label<'a>(hidden_rows: impl IntoIterator<Item = &'a Value>) -> String {
+    let (mut needs, mut blocked, mut done) = (0, 0, 0);
+    for row in hidden_rows {
+        if row["needs"] == true {
+            needs += 1;
+        } else if text(row, "kind") == "blocked" {
+            blocked += 1;
+        } else {
+            done += 1;
+        }
+    }
     let mut parts: Vec<String> = Vec::new();
     if needs > 0 {
         parts.push(crate::extras::work_panel::asks_more_label(needs));

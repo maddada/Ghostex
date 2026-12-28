@@ -50,7 +50,7 @@ async fn playable_copy(file: PathBuf) -> Copy {
         tokio::task::spawn_blocking(move || {
             // Held to the end of the conversion, also when the wait below gives up on it.
             let _turn = turn;
-            files::stream_link(&normal_range_copy(&Converter::find()?, &file)?)
+            files::stream_link(&normal_range_copy(&Converter::here()?, &file)?)
         })
         .await
         .ok()

@@ -170,7 +170,6 @@ How to use this file:
 - **Terminal background opacity (%)** `terminalBackgroundOpacity` (number default 100) [power user flag]: How much of the work area's glass tint terminals keep while transparency is on (Interface > Themes > Transparency). 100% matches the rest of the work area; lower shows more of what is behind the window. Off while transparency is off.
 - **Terminal background image** `terminalBackgroundImage` (text, default (empty)) [power user flag]: Absolute path to an image drawn behind terminal panes.
 - **Background image opacity** `terminalBackgroundImageOpacity` (number default 1) [power user flag]: Blend the background image toward the terminal background color.
-- **Terminal shaders** `terminalShadersEnabled` (boolean, default false) [power user flag]: Apply the shaders from Ghostex's terminal config in order. They draw the background too, so Terminal background is hidden while this is on. Tested on Apple Silicon, not yet on Intel Macs. Turn off to restore ordinary rendering in the same sessions. Off by default. Only on macOS.
 ### Text and cursor
 
 - **Font weight** `terminalFontWeight` (number default 300) [power user flag]: Set terminal text weight.
@@ -521,6 +520,7 @@ How to use this file:
 ### Flow
 
 - **Ghostex Flow** `islandsEnabled` (boolean, default false): Your chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Turn it off for Classic, the window with one chat and its tabs.
+- **Ask before closing the window** `flowAskBeforeWindowClose` (boolean, default true): With a pane in view, the X in the window's corner asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once. Only on Windows and Linux.
 - **Back and forward buttons** `flowBackForwardButtons` (boolean, default false) [power user flag]: Show Back and Forward in Flow, as in Classic. They go to the pane you were in before, in any project. They are at the top of the sidebar, or of the pane you are in while the sidebar is closed.
 ### Moving around
 

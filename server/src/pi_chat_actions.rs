@@ -41,6 +41,7 @@ fn label(session: &Value) -> &'static str {
 /// `kind` through the session's channel when it is open and has `capability`. `None` (logged as
 /// a fallback for `action`) when the screen path is still safe: no channel, a command this
 /// extension cannot run, or one nobody picked up.
+#[crate::one_copy]
 async fn request(
     target: &SessionChatSendTarget,
     action: &str,
@@ -227,6 +228,7 @@ pub(crate) async fn place_editor_draft(
 /// every `ctx.ui.select` / `input` / `confirm`, chat_channel_source.rs `watchDialogs`), so no
 /// arrow keys are aligned against the screen. `None` sends it to the key plan: no channel, no
 /// dialog open, or a multi-choice answer (OMP's multi-select dialog keeps its own ticks).
+#[crate::one_copy]
 pub(crate) async fn answer_questions(
     target: &SessionChatSendTarget,
     questions: &[crate::session_chat::SessionChatQuestion],

@@ -39,6 +39,7 @@ through the response file. Running it here rather than in each client is what
 lets remote gpui sessions and the phone use it at all; they have no filesystem
 on the agent's machine.
 */
+#[crate::one_copy]
 pub(super) async fn preserve_terminal_draft(
     state_dir: &Path,
     project_id: &str,

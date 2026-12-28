@@ -81,6 +81,7 @@ pub(super) fn start(
     started
 }
 
+#[crate::one_copy]
 async fn run(state: &AppState, id: &str, source: &'static str) {
     store::set_phase(id, "Updating…");
     let result = if let Some(agent) = id.strip_prefix("agent:") {

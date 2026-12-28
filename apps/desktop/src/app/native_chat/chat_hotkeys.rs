@@ -178,7 +178,7 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> bool {
         // The pings the Inbox draws: beside the docked Work panel, not the ones it lists.
-        let has_rows = !self.inbox_rows_shown().0.is_empty();
+        let has_rows = !self.inbox_rows_shown().is_empty();
         if !has_rows {
             return false;
         }
