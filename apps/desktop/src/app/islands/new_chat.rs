@@ -24,6 +24,9 @@ impl GhostexGpuiApp {
             .as_ref()
             .and_then(|its| self.island_waits_unused(its));
         if let Some(unused) = unused {
+            if let Some(row) = self.island_waits_for(unused).cloned() {
+                self.islands_user_opened(&row);
+            }
             self.islands_go_to(unused, cx);
             return;
         }
@@ -48,6 +51,7 @@ impl GhostexGpuiApp {
     pub(crate) fn islands_go_to_unused(&mut self, chat: &SessionKey, cx: &mut Context<Self>) {
         let pane = self.islands.contents.id_of(chat);
         if let Some(pane) = pane.filter(|pane| !self.is_popped_out(*pane)) {
+            self.islands_user_opened(chat);
             self.islands_go_to(pane, cx);
         }
     }

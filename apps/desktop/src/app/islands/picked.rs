@@ -144,6 +144,9 @@ impl GhostexGpuiApp {
             return;
         }
         picked[at].row = Some(row.clone());
+        if self.islands.focused == Some(picked[at].pane) {
+            self.islands_user_opened(row);
+        }
     }
 
     /// The row is the session `real` now, which opens next. In Classic that is not in the strip, and
@@ -159,6 +162,9 @@ impl GhostexGpuiApp {
             return;
         };
         picked.row = Some(real.clone());
+        if self.islands.opened.as_ref() == Some(row) {
+            self.islands.opened = Some(real.clone());
+        }
         if !self.islands_on() {
             self.islands_pick_ended(Some(real), cx);
             return;
@@ -354,10 +360,14 @@ impl GhostexGpuiApp {
         asked: Option<RowOpen>,
         cx: &mut Context<Self>,
     ) {
+        let has_row = !row.session_id.is_empty();
+        match has_row {
+            true => self.islands_user_opened(row),
+            false => self.islands_opened_group(&row.project_key().to_sidebar_group_id()),
+        }
         self.islands_uncover();
         let stage = self.islands_stage(cx);
         let content = self.islands.contents.view_opened(None);
-        let has_row = !row.session_id.is_empty();
         self.islands.picked.push(Picked {
             pane: content.id,
             terminal,
