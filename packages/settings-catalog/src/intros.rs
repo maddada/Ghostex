@@ -56,7 +56,7 @@ pub const PAGE_INTROS: &[(&str, &str)] = &[
     ("about", "Your version, links and privacy."),
     ("extensions", "Turn built-in features and extensions on or off."),
     ("workspaces", "Separate setups for work and personal projects, each with its colour, Claude and Codex accounts and keys."),
-    ("cloudBoxes", "Run agents in cloud sandboxes: where they run, the monthly cap and your boxes."),
+    ("cloudBoxes", "Let heavy work run on computers in the cloud, and see what it costs."),
     ("connectors", "Let agents use your other apps' accounts, with your say on anything that changes something."),
     ("actions", "Buttons that run a command or open a page, for every project or just one."),
     ("openTargets", "The editors and apps a project or file can open in."),

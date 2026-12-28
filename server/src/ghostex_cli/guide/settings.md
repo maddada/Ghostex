@@ -792,32 +792,30 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Send to Grok Bot** `grokBotSends` (one of asks | asksAndBlockers | everything; default asksAndBlockers): Which of your agents' notes reach Grok Bot: Asks only (questions and approvals), Asks and blockers (also a blocker only you can clear; the default) or Everything (finished-work notes too). The rest stay in Ghostex: the agent's chat, Needs you and the Work panel. Notes sent within a minute of each other arrive as one summary. Option labels: asks = Asks only, asksAndBlockers = Asks and blockers, everything = Everything.
 ## Cloud Boxes (tab `cloudBoxes`)
 
-### Providers
+### What it costs
+
+- **Daily limit** `cloudBoxesDailyLimit` (Settings UI row without a settings key; use `ghostex settings open`): What the boxes agents run commands on (ghostex cloud run) and the chat boxes agents start cost today, and what they may cost together in a day, $20 unless you change it. The commands stop there, and an agent has to ask you before it starts another box. Only you can raise it.
+- **This month** `cloudBoxesSpend` (Settings UI row without a settings key; use `ghostex settings open`): What your Cloud Boxes cost this month, per service and in total. Instabox and Agent 37 count the whole account. Boat counts only Ghostex boxes.
+- **Monthly limit** `cloudBoxesMonthlyCapUsd` (number 0 to 10000 step 1 default 0): Ghostex warns at 80% of this many dollars a month and starts no new box at 100%. Running boxes keep running. 0 turns the limit off.
+### Your boxes
+
+- **Your boxes** `cloudBoxesBoxes` (Settings UI row without a settings key; use `ghostex settings open`): Every box with its state, project and cost: the ones your chats run on, and the ones agents run builds and tests on. Open its chat, stop a box, or delete it; a box with work that isn't pushed asks first.
+### Services
 
 - **Instabox** `cloudBoxesInstabox` (Settings UI row without a settings key; use `ghostex settings open`): Connect your Instabox.sh account in the browser, or paste an API key. Boxes run on your account and bill to it.
-- **Agent 37** `cloudBoxesAgent37` (Settings UI row without a settings key; use `ghostex settings open`): Paste an API key from your Agent 37 dashboard. Agent 37 bills for running time and disk space.
 - **Boat** `cloudBoxesBoat` (Settings UI row without a settings key; use `ghostex settings open`): Connect your Boat.dev account: Ghostex asks for your email, opens Boat's page and shows a 6-digit code to type there. Or paste an API key.
+- **Agent 37** `cloudBoxesAgent37` (Settings UI row without a settings key; use `ghostex settings open`): Paste an API key from your Agent 37 dashboard. Agent 37 bills for running time and disk space.
 - **AgentBox** `agentboxStatus` (Settings UI row without a settings key; use `ghostex settings open`): A free, open-source command that makes boxes in Docker on this computer or on your own server, with no account. Install it here, see its version and whether Docker is running, and run its check.
-### Prices
+- **All prices** `cloudBoxesPrices` (Settings UI row without a settings key; use `ghostex settings open`): What a box costs an hour at Instabox, Boat and Agent 37 for every size, what each service's plan costs, and what a new account gets for free. Each service's row shows the price of one normal box.
+### Accounts your boxes may use
 
-- **Prices** `cloudBoxesPrices` (Settings UI row without a settings key; use `ghostex settings open`): What a box costs an hour at Instabox, Boat and Agent 37 for every size, what each service's plan costs, and what a new account gets for free.
-### Spending
-
-- **This month** `cloudBoxesSpend` (Settings UI row without a settings key; use `ghostex settings open`): What your Cloud Boxes cost this month, per provider and in total. Instabox and Agent 37 count the whole account. Boat counts only Ghostex boxes.
-- **Daily limit** `cloudBoxesDailyLimit` (Settings UI row without a settings key; use `ghostex settings open`): What the boxes agents run commands on (ghostex cloud run) and the chat boxes agents start may cost together in a day, $20 unless you change it. The commands stop there, and an agent has to ask you before it starts another box. Only you can raise it.
-- **Monthly cap** `cloudBoxesMonthlyCapUsd` (number 0 to 10000 step 1 default 0): Ghostex warns at 80% of this many dollars a month and starts no new box at 100%. Running boxes keep running. 0 turns the cap off.
-### Stopping and deleting
+- **Claude on cloud boxes** `cloudBoxesClaudeLogins` (Settings UI row without a settings key; use `ghostex settings open`): Allow a Claude account on boxes: it makes a one-year box token after one approval in your browser, so Claude on this computer stays signed in.
+- **Codex on cloud boxes** `cloudBoxesCodexLogins` (Settings UI row without a settings key; use `ghostex settings open`): Allow a Codex account on boxes: each box gets a fresh copy of its login and sends refreshed sign-ins back to this computer.
+### When boxes start and stop
 
 - **Stop idle boxes after** `cloudBoxesIdleStopMinutes` (number 1 to 1440 step 1 one of 5 | 10 | 15 | 30 | 60 | 120; default 15): A box with no agent working and no terminal open pauses (Instabox or Agent 37) or stops (Boat) after this long. Sending a message wakes it. Option labels: 5 = 5 minutes, 10 = 10 minutes, 15 = 15 minutes, 30 = 30 minutes, 60 = 1 hour, 120 = 2 hours.
 - **Delete archived boxes after** `cloudBoxesDeleteStoppedAfterDays` (number 1 to 365 step 1 one of 1 | 3 | 7 | 14 | 30; default 7): When every session on a box is archived, the box stops and is deleted after this many days. A box with unpushed work is kept until you push or delete it. Option labels: 1 = 1 day, 3 = 3 days, 7 = 7 days, 14 = 14 days, 30 = 30 days.
 - **Start boxes from your phone** `cloudBoxesPhoneStartEnabled` (boolean, default false): Keep your provider key, agent logins, Default snapshots and picked secrets on your paired phones, so they can start a box while this computer is off.
-### Your boxes
-
-- **Your boxes** `cloudBoxesBoxes` (Settings UI row without a settings key; use `ghostex settings open`): Every box with its state, project, age and cost. Stop a box, or delete it; a box with unpushed work asks first.
-### Agent logins for boxes
-
-- **Claude on cloud boxes** `cloudBoxesClaudeLogins` (Settings UI row without a settings key; use `ghostex settings open`): Allow a Claude account on boxes: it makes a one-year box token after one approval in your browser, so Claude on this computer stays signed in.
-- **Codex on cloud boxes** `cloudBoxesCodexLogins` (Settings UI row without a settings key; use `ghostex settings open`): Allow a Codex account on boxes: each box gets a fresh copy of its login and sends refreshed sign-ins back to this computer.
 ### More providers (agentbox)
 
 - **Set it up for me** `agentboxSetUpForMe` (Settings UI row without a settings key; use `ghostex settings open`): Start an agent that installs agentbox, asks which clouds you want, creates the API tokens in your browser, and signs Claude and Codex in for boxes. Only on macOS and Linux.
