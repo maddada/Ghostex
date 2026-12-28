@@ -202,7 +202,8 @@ pub fn usd_words(usd: f64) -> String {
     if usd <= 0.0 {
         "$0.00".to_string()
     } else if usd < 0.001 {
-        "under $0.001".to_string()
+        // Said after "about", so a smaller price is rounded up.
+        "$0.001".to_string()
     } else if usd < 0.1 {
         format!("${usd:.3}")
     } else {
