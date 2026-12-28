@@ -7,6 +7,7 @@ the endpoint bodies live in session_chat_queue.rs; server.rs supplies only the
 three things that module deliberately does not know about — the state-database
 path, the delivery path, and the live follower stream a state frame rides.
 */
+#[crate::one_copy]
 pub(crate) async fn handle_session_chat_queue_http(
     state: &Arc<AppState>,
     endpoint_path: String,
@@ -167,6 +168,7 @@ pub(crate) async fn handle_session_chat_queue_http(
 Enter. `sent: false` therefore means the send itself FAILED and the row is now
 `failed` with an errorMessage — it never means "deferred".
 */
+#[crate::one_copy]
 pub(crate) async fn handle_send_session_chat_queued_prompt_http(
     state: &Arc<AppState>,
     endpoint_path: String,

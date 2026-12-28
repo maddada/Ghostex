@@ -300,8 +300,8 @@ impl Start {
                 ),
             ]);
         }
-        // CDXC:Build 2026-11-14 DECISION: Linux local starts get the macOS dev build too (user, Q51 "Both platforms"): ghostex-gpui and gxserver at opt-level 0 with incremental codegen, `--optimized` for opt-level 3; releases keep the plain release profile. Linux reads it in build-linux-rust.sh and through package-remote-linux.mjs --local-start.
-        // CDXC:Build 2026-11-25 DECISION: native Windows local starts get it too (user asked to speed up the Windows start, which compiled both leaf crates at opt-level 3 on every run). build-windows-app.ps1 reads it; the release workflow runs that script without GHOSTEX_LOCAL_START and keeps the plain release profile. The WSL script does not read it yet.
+        // CDXC:Build 2026-11-14 DECISION: Linux local starts get the macOS dev build too (user, Q51 "Both platforms"): ghostex-gpui and gxserver at opt-level 0 with incremental codegen, `--optimized` for opt-level 3; releases build the app with release-size.toml instead. Linux reads it in build-linux-rust.sh and through package-remote-linux.mjs --local-start.
+        // CDXC:Build 2026-11-25 DECISION: native Windows local starts get it too (user asked to speed up the Windows start, which compiled both leaf crates at opt-level 3 on every run). build-windows-app.ps1 reads it; the release workflow runs that script without GHOSTEX_LOCAL_START and builds the app with release-size.toml instead. The WSL script does not read it yet.
         self.build_env
             .push(("GHOSTEX_LOCAL_START".into(), "1".into()));
         if self.opts.optimized || truthy(env_var("GHOSTEX_START_OPTIMIZED")) {

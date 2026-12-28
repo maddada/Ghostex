@@ -123,7 +123,8 @@ prepare_cef_component() {
 	asset_dir="${GHOSTEX_ON_DEMAND_COMPONENT_ASSET_DIR:-$component_root/assets}"
 	component_manifest="${GHOSTEX_ON_DEMAND_COMPONENTS_MANIFEST:-$component_root/components.json}"
 	stage_root="$(mktemp -d "$GPUI_DIR/build/cef-linux-component-XXXXXX")"
-	archive_path="$asset_dir/cef-$CEF_COMPONENT_VERSION-linux-$CEF_COMPONENT_ARCH.tar.gz"
+	archive_path="$asset_dir/$(node "$REPO_ROOT/tooling/release-gpui/component-archive-name.mjs" \
+		cef "$CEF_COMPONENT_VERSION" "linux-$CEF_COMPONENT_ARCH")"
 	mkdir -p "$asset_dir"
 	printf '{"components":{}}\n' >"$component_manifest"
 	cp -R "$CEF_PAYLOAD/." "$stage_root/"
@@ -181,6 +182,8 @@ prepare_cef_component() {
 	"$REPO_ROOT/tooling/i18n/seal-languages.sh" "$component_manifest"
 	# The grammars of the ten heaviest languages, downloaded on first use (apps/desktop/src/app/native_docs/code_grammars.rs); release builds only.
 	"$REPO_ROOT/tooling/code-grammars/seal-component.sh" "linux-$CEF_COMPONENT_ARCH" "$component_manifest"
+	# The parts that download on first use (packages/first-use/parts.json); release builds only.
+	node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" seal "linux-$CEF_COMPONENT_ARCH" "$component_manifest"
 	# The Easy Connect helper, which this package leaves out and gxserver downloads the first time
 	# Easy Connect needs it (CDXC:RemotePairing 2026-12-03 in server/src/tailcat/install.rs). It is
 	# the gxserver package's own prebuilt tailcat; linux-publish-components.sh publishes it.
@@ -267,7 +270,23 @@ cp -R "$GPUI_DIR/dist/sidebar" "$APP_DIR/dist/sidebar"
 # executable. Keep in step with build-windows-app.ps1, build-windows-app-wsl.sh
 # and the macOS asset list in build-macos-app.sh.
 mkdir -p "$APP_DIR/resources/sounds"
-cp "$REPO_ROOT"/media/sounds/*.mp3 "$APP_DIR/resources/sounds/"
+node "$REPO_ROOT/tooling/first-use-parts/sounds.mjs" app "linux-$CEF_COMPONENT_ARCH" "$APP_DIR/resources/sounds"
+# The code-colouring languages the app used to build in: a release downloads them the first time one
+# is needed (packages/first-use/parts.json), any other build carries the library.
+rm -rf "$APP_DIR/resources/code-grammars-common"
+if [[ "${GHOSTEX_LOCAL_CODE_GRAMMARS:-1}" == "1" ]] &&
+	! node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" left-out code-grammars-common "linux-$CEF_COMPONENT_ARCH"; then
+	mkdir -p "$APP_DIR/resources/code-grammars-common"
+	"$REPO_ROOT/tooling/first-use-parts/recipes/code-grammars-common.sh" "linux-$CEF_COMPONENT_ARCH" \
+		"$APP_DIR/resources/code-grammars-common" local >&2
+fi
+# What draws Mermaid diagrams and maths formulas, the same way.
+rm -rf "$APP_DIR/resources/diagrams-maths"
+if ! node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" left-out diagrams-maths "linux-$CEF_COMPONENT_ARCH"; then
+	mkdir -p "$APP_DIR/resources/diagrams-maths"
+	"$REPO_ROOT/tooling/first-use-parts/recipes/diagrams-maths.sh" "linux-$CEF_COMPONENT_ARCH" \
+		"$APP_DIR/resources/diagrams-maths" local >&2
+fi
 # The licence notices of the bundled third-party parts (the theme preset palettes among them).
 cp "$REPO_ROOT/THIRD_PARTY_NOTICES.md" "$APP_DIR/resources/"
 

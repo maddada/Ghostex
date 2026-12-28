@@ -1720,9 +1720,9 @@ async fn real_changes_emit_immediately_on_sessions_list_stream() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stream_handles_hud_error_cursor_config_and_bounded_external_reanchor() {
     use crate::server::sessions_list_stream::{
-        build_summary_for_test, expire_slot_origin_for_test, set_cursor_config_path_for_test,
-        shared_summary_for_test, slot_is_cached_for_test, stream_stamp_matches_for_test,
-        SummaryShape,
+        build_summary_for_test, expire_slot_origin_for_test, keyed_fallbacks_for_test,
+        set_cursor_config_path_for_test, shared_summary_for_test, slot_is_cached_for_test,
+        stream_stamp_matches_for_test, SummaryShape,
     };
 
     let _guard = super::presentation_overlay_test_lock().lock().await;
@@ -1849,23 +1849,19 @@ async fn stream_handles_hud_error_cursor_config_and_bounded_external_reanchor() 
         )
         .expect("insert parked missing pin");
     }
-    // First build warms the cached full snapshot for the updated sessions table.
-    let _ = build_summary_for_test(state.clone(), shape)
-        .await
-        .expect("warm with parked pin");
-    let builds_after_warm = full_snapshot_build_count_for_db(&db_path);
-    let overlays_before_recheck = crate::presentation::PresentationSnapshotOverlays::read();
-    // Second build with warm cache must NOT invoke the uncached keyed fallback (`build_snapshot`).
-    let _ = build_summary_for_test(state.clone(), shape)
-        .await
-        .expect("recheck with parked pin");
-    if crate::presentation::PresentationSnapshotOverlays::read() == overlays_before_recheck {
-        assert_eq!(
-            full_snapshot_build_count_for_db(&db_path),
-            builds_after_warm,
-            "pinned/missing row in a parked recent project must not trigger keyed snapshot fallback"
-        );
+    // Counts the fallback itself. The number of snapshot builds also moves when a test running
+    // beside this one changes an overlay or fills the snapshot cache, which all of them share.
+    let fallbacks_before = keyed_fallbacks_for_test(&state);
+    for _ in 0..2 {
+        let _ = build_summary_for_test(state.clone(), shape)
+            .await
+            .expect("build with parked pin");
     }
+    assert_eq!(
+        keyed_fallbacks_for_test(&state),
+        fallbacks_before,
+        "pinned/missing row in a parked recent project must not trigger keyed snapshot fallback"
+    );
 
     // 4. Global Actions read failure must deliver full inventory omitting optional HUD fields AND
     // must NOT cache the degraded build into the shared slot.

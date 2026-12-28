@@ -228,20 +228,6 @@ fn download_base_url() -> Option<String> {
     (cfg!(debug_assertions) || base.starts_with("https://")).then_some(base)
 }
 
-/// The public key component signatures are checked with: Ghostex's, or (debug builds only, for
-/// tests) `GHOSTEX_COMPONENT_SIGNING_PUBLIC_KEY`.
-pub(crate) fn signing_public_key() -> Option<[u8; 32]> {
-    use ghostex_gx_protocol::component_signing::{
-        decode_public_key, COMPONENT_SIGNING_PUBLIC_KEY_HEX,
-    };
-    if cfg!(debug_assertions) {
-        if let Ok(hex) = std::env::var("GHOSTEX_COMPONENT_SIGNING_PUBLIC_KEY") {
-            return decode_public_key(&hex);
-        }
-    }
-    decode_public_key(COMPONENT_SIGNING_PUBLIC_KEY_HEX)
-}
-
 /// Checks Ghostex's signature on the archive the release sealed. A release build refuses an
 /// unsigned archive; a development build lets one through with a warning (local dev manifests
 /// carry none), but never a wrong signature.
@@ -254,41 +240,36 @@ fn verify_signature_allowing_unsigned(
     title: &str,
     allow_unsigned: bool,
 ) -> Result<(), String> {
-    use base64::Engine as _;
-    let Some(signature) = component.signature.as_deref() else {
-        if allow_unsigned {
+    use ghostex_first_use::signature::{check, Refused, Signed};
+    let refused = check(&Signed {
+        name: &component.name,
+        version: &component.component_version,
+        platform: &component.platform,
+        asset_name: &component.asset_name,
+        sha256: &component.sha256,
+        size_bytes: component.size_bytes,
+        signature: component.signature.as_deref(),
+    });
+    match refused {
+        Ok(()) => Ok(()),
+        Err(Refused::Unsigned) if allow_unsigned => {
             eprintln!(
                 "[components] {} {} is unsigned; a release build would refuse it",
                 component.name, component.component_version
             );
-            return Ok(());
+            Ok(())
         }
-        return Err(format!(
+        Err(Refused::Unsigned) => Err(format!(
             "The {title} download isn't signed by Ghostex, so it wasn't installed."
-        ));
-    };
-    let key =
-        signing_public_key().ok_or_else(|| "Ghostex's signing key is unreadable.".to_string())?;
-    let signature = base64::engine::general_purpose::STANDARD
-        .decode(signature.trim())
-        .map_err(|_| {
-            format!("The {title} download's signature is unreadable, so it wasn't installed.")
-        })?;
-    let statement = ghostex_gx_protocol::component_signing::component_signing_statement(
-        &component.name,
-        &component.component_version,
-        &component.platform,
-        &component.asset_name,
-        &component.sha256,
-        component.size_bytes,
-    );
-    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
-        .verify(statement.as_bytes(), &signature)
-        .map_err(|_| {
-            format!(
-                "The {title} download's signature doesn't match Ghostex's, so it wasn't installed."
-            )
-        })
+        )),
+        Err(Refused::NoKey) => Err("Ghostex's signing key is unreadable.".to_string()),
+        Err(Refused::Unreadable) => Err(format!(
+            "The {title} download's signature is unreadable, so it wasn't installed."
+        )),
+        Err(Refused::Mismatch) => Err(format!(
+            "The {title} download's signature doesn't match Ghostex's, so it wasn't installed."
+        )),
+    }
 }
 
 pub(crate) fn unique() -> u128 {
@@ -393,75 +374,13 @@ pub(crate) fn unpack_into_place(
     title: &str,
     check: &dyn Fn(&Path) -> Result<(), String>,
 ) -> Result<(), String> {
-    unpack_archive(archive, staging)
+    // tooling/collab/build-component.sh and tooling/tailcat/build-component.sh make the archives.
+    ghostex_first_use::packing::unpack_plain(archive, staging)
         .map_err(|error| format!("Could not unpack {title}: {error}"))?;
     check(staging)?;
     integrity::record_and_flush_staging(staging)
         .map_err(|error| format!("Could not save {title}: {error}"))?;
     integrity::replace_directory_atomically(staging, destination, title)
-}
-
-/// Unpacks a checked `.tar.gz` into a new `staging` folder, in process.
-///
-/// CDXC:RemotePairing 2026-12-03 WHY: a component archive holds plain folders and files only
-/// (tooling/collab/build-component.sh, tooling/tailcat/build-component.sh). Running `tar` from
-/// PATH, or letting the archive make links, special files or names outside `staging`, would let
-/// what writes the files differ from what the signature checked, so any other entry fails the
-/// install.
-fn unpack_archive(archive: &Path, staging: &Path) -> Result<(), String> {
-    use std::path::Component;
-    std::fs::create_dir(staging).map_err(|error| error.to_string())?;
-    let file = std::fs::File::open(archive).map_err(|error| error.to_string())?;
-    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
-    let entries = archive.entries().map_err(|error| error.to_string())?;
-    for entry in entries {
-        let mut entry = entry.map_err(|error| error.to_string())?;
-        let name = entry
-            .path()
-            .map_err(|error| error.to_string())?
-            .into_owned();
-        let plain = name
-            .components()
-            .all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
-        if !plain {
-            return Err(format!(
-                "the archive names {} outside its folder",
-                name.display()
-            ));
-        }
-        let target = staging.join(&name);
-        match entry.header().entry_type() {
-            tar::EntryType::Directory => {
-                std::fs::create_dir_all(&target).map_err(|error| error.to_string())?;
-            }
-            tar::EntryType::Regular => {
-                if let Some(parent) = target.parent() {
-                    std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-                }
-                let mut output = std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&target)
-                    .map_err(|error| format!("{}: {error}", name.display()))?;
-                std::io::copy(&mut entry, &mut output).map_err(|error| error.to_string())?;
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt as _;
-                    let mode = entry.header().mode().unwrap_or(0o644) & 0o755;
-                    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(mode))
-                        .map_err(|error| error.to_string())?;
-                }
-            }
-            tar::EntryType::XGlobalHeader | tar::EntryType::XHeader => {}
-            other => {
-                return Err(format!(
-                    "the archive holds {} as {other:?}, which a component never has",
-                    name.display()
-                ));
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Downloads the sealed `component` and installs it at `destination`, through a download and a
@@ -479,7 +398,7 @@ pub(crate) fn download_and_install(
         DownloadError::other(format!("Could not make {}: {error}", root.display()))
     })?;
     let stamp = format!("{}-{}", std::process::id(), unique());
-    let archive = root.join(format!(".download-{stamp}.tar.gz"));
+    let archive = root.join(format!(".download-{stamp}"));
     let staging = root.join(format!(".install-{stamp}"));
     let result = fetch_verified(component, title, &archive, progress).and_then(|()| {
         installing();

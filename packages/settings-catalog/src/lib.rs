@@ -307,7 +307,7 @@ const EXPERIMENTAL_FEATURE_SWITCHES: &[(&str, bool, bool)] = &[
 /// instead", with each new switch off by default and someone who had the old switch on keeping
 /// everything it showed. The settings file stores every default, so most files carry
 /// `showBetaFeatures: false` and `connectorsHidden: false`: the old effective state is computed
-/// from both rather than left to the new defaults. Terminal shaders, GBots and Main Hub kept their
+/// from both rather than left to the new defaults. GBots and Main Hub kept their
 /// own switch under the old one and are not touched. The desktop saves this once at start
 /// (shared_settings/experimental_switches.rs); gxserver applies it to every settings read and
 /// before saving the file itself, so a gxserver that starts before the app, or runs without one,

@@ -396,6 +396,7 @@ impl Render for NativeChatView {
         self.sync_catch_up_find(window, cx);
         super::card_deck::CardDeck::sync_catch_up_look(self, window, cx);
         self.sync_chat_zoom();
+        self.sync_drawings();
         let p = ChatAppearance::current_with_glass(
             &self.snapshot,
             crate::app::helpers::window_glass_active_for(self.main_window),

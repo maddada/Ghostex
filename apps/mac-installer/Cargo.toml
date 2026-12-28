@@ -1,0 +1,46 @@
+# CDXC:Release 2026-12-26 DECISION:
+# User, on "Should the Mac download use a small installer so it can be about 57 MB?": "Yes, build and test it". The Mac download is a disk image with this small app in it, which unpacks Ghostex into Applications and opens it. Nothing ships it before it passed on a real Mac (ai/mac-installer.md has the test list), and updates and Homebrew keep today's disk image.
+# It is a crate of its own, not a binary of apps/desktop, so it links nothing of the desktop app and its Mac code can be type-checked on any computer (`cargo check --target aarch64-apple-darwin`).
+[package]
+name = "ghostex-mac-installer"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+description = "Unpacks the tightly packed Ghostex.app into Applications and opens it"
+
+[lib]
+name = "ghostex_mac_installer"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ghostex-mac-installer"
+path = "src/main.rs"
+
+[[bin]]
+name = "ghostex-mac-installer-pack"
+path = "src/bin/pack.rs"
+
+[dependencies]
+# macOS has no public way to read xz, so the decoder is built in (the same crate the Windows installer uses).
+liblzma = { version = "0.4", default-features = false, features = ["static"] }
+tar = { version = "0.4", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+libc = "0.2"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "libc", "objc2-core-foundation", "NSAlert", "NSApplication", "NSButton", "NSCell", "NSColor", "NSControl", "NSFont", "NSFontDescriptor", "NSGraphics", "NSImage", "NSImageCell", "NSImageView", "NSMenu", "NSMenuItem", "NSProgressIndicator", "NSResponder", "NSRunningApplication", "NSTextField", "NSView", "NSWindow", "NSWorkspace"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes", "CFError", "CFString", "CFURL"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSArray", "NSBundle", "NSDictionary", "NSEnumerator", "NSError", "NSFileManager", "NSGeometry", "NSNotification", "NSObject", "NSPathUtilities", "NSRunLoop", "NSString", "NSTimer", "NSURL"] }
+objc2-security = { version = "0.3", default-features = false, features = ["std", "bitflags", "CSCommon", "SecBase", "SecRequirement", "SecStaticCode"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+
+# The decoder is the part people wait for.
+[profile.release.package.liblzma-sys]
+opt-level = 3

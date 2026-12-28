@@ -224,6 +224,7 @@ pub(super) fn checks() -> (Option<i64>, Vec<&'static str>) {
 /// catalog) could not hold; each kind keeps its own check now. A check that ran across an
 /// update's end (`changed`), or that read a row mid-update, is read again at the next list when its
 /// kind is on a schedule (the 2026-11-07 "Waiting…" fix: those rows change within seconds).
+#[crate::one_copy]
 pub(super) async fn list(state: &AppState, fresh: bool) -> Vec<Value> {
     let asked_at = Instant::now();
     let settings = crate::shared_settings_file::read_shared_settings(&state.paths);

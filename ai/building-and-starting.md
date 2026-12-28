@@ -21,6 +21,7 @@ A small edit rebuilds and relaunches in about 10 seconds on macOS and 20 on Linu
 - **Files are copied only when they changed**, so signatures are reused: in `build-macos-app.sh` use `stage_file_if_changed` and `stage_tree_if_changed`, never `rm -rf` and `cp`.
 - **A running gxserver is kept** when its build is unchanged.
 - **New work on the start path** goes behind a content-hash stamp (`build-cache.sh`), so an unchanged start stays under 10 seconds. Measure before and after with `--build-only`.
+- **`cargo xtask build` and releases build the app's own crate for size** (`apps/desktop/release-size.toml`), which `--optimized` doesn't. Measure code that runs for every terminal cell or every chat change with that file before it lands.
 - Release packaging never sets `GHOSTEX_LOCAL_START` or `--local-start`.
 
 ## App bundles on a Mac

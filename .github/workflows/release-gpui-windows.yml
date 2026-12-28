@@ -172,6 +172,9 @@ jobs:
       # Likewise the code-grammars component (release-gpui-code-grammars.yml, tooling/code-grammars/seal-component.sh).
       GHOSTEX_CODE_GRAMMARS_SEAL: '1'
       GHOSTEX_CODE_GRAMMARS_OPTIONAL: ${{ inputs.collab_optional && '1' || '0' }}
+      # Leave out and record the parts that download on first use (release-gpui-first-use-parts.yml, tooling/first-use-parts/parts.mjs).
+      GHOSTEX_FIRST_USE_PARTS_SEAL: '1'
+      GHOSTEX_FIRST_USE_PARTS_OPTIONAL: ${{ inputs.collab_optional && '1' || '0' }}
       # CDXC:Release 2026-10-19 DECISION: "Turn signing off for now": releases ship Windows unsigned until SignPath imports the production certificate (supersedes the 2026-10-17 choice of test-signing every release, which added about 10 minutes per Windows job for a certificate Windows does not trust). The switch is the repository variable SIGNPATH_SIGNING_POLICY_SLUG: `bun run release:actions` (--windows-signing auto) signs only when it is release-signing and the SIGNPATH_API_TOKEN secret exists, so `gh variable set SIGNPATH_SIGNING_POLICY_SLUG --body release-signing` turns signing back on with the production policy, and `--windows-signing required` still test-signs a single dispatch. The SignPath steps below stay in place for a signed build; without the token the build is packaged unsigned with a notice instead of failing. Setup steps: docs/code-signing.md.
       SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID || 'ba647e4a-b517-4fc1-b133-5817d7de0c68' }}
       SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG || 'Ghostex' }}
@@ -505,7 +508,6 @@ jobs:
             .dependencies/wmx/target/release/wmx.exe \
             apps/tray-helper/target/release/ghostex-tray.exe \
             apps/editor/desktop/target/release/ghostex-editor.exe \
-            build/windows-screen-helper/ghostex-screen.exe \
             apps/editor/dist/web/index.html; do
             [[ -s "$output" ]] || { echo "::error::The native runtime artifact is missing $output" >&2; exit 1; }
           done
@@ -800,6 +802,9 @@ jobs:
       OUTPUT_DIR: build/release-gpui/${{ inputs.version }}/windows-${{ inputs.arch }}
       KACHE_STORE_SET: windows-${{ inputs.arch }}-1
       CARGO_INCREMENTAL: '0'
+      # Leave out and record the parts that download on first use (release-gpui-first-use-parts.yml, tooling/first-use-parts/parts.mjs).
+      GHOSTEX_FIRST_USE_PARTS_SEAL: '1'
+      GHOSTEX_FIRST_USE_PARTS_OPTIONAL: ${{ inputs.collab_optional && '1' || '0' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -868,19 +873,30 @@ jobs:
           GHOSTEX_CARGO_TIMINGS: '1'
         run: |
           & (Join-Path $env:GITHUB_WORKSPACE 'tooling/release-gpui/windows-build-watchdog.ps1') -Phase compile-runtime -Version '${{ inputs.version }}' -Arch '${{ inputs.arch }}'
-      # vcpkg builds x264, libyuv and Opus for the remote screen helper (about 5 minutes) and keeps
-      # the results in its archives folder, keyed by its own hash of the compiler and sources.
+      # Only a build-only run carries the remote screen helper: a release seals it as a first-use part
+      # (release-gpui-first-use-parts.yml). vcpkg builds x264, libyuv and Opus for it (about 5 minutes)
+      # and keeps the results in its archives folder, keyed by its own hash of the compiler and sources.
       - name: Resolve the vcpkg cache key
         id: vcpkg_key
         shell: bash
-        run: echo "image=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "image=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+          if node tooling/first-use-parts/parts.mjs left-out screen-helper 'windows-${{ inputs.arch }}'; then
+            echo "screen_helper=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "screen_helper=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Restore the vcpkg package cache
+        if: ${{ steps.vcpkg_key.outputs.screen_helper == 'true' }}
         uses: actions/cache@v6
         with:
           path: ~/AppData/Local/vcpkg/archives
           key: vcpkg-screen-helper-${{ inputs.arch }}-${{ steps.vcpkg_key.outputs.image }}
           restore-keys: vcpkg-screen-helper-${{ inputs.arch }}-
       - name: Build the remote screen helper
+        if: ${{ steps.vcpkg_key.outputs.screen_helper == 'true' }}
         shell: pwsh
         run: tooling/build-screen-helper.ps1 -Arch '${{ inputs.arch }}'
       - name: Record the native runtime checksums
@@ -891,7 +907,7 @@ jobs:
             echo '```'
             sha256sum server/target/release/gxserver.exe server/target/release/ghostex.exe \
               .dependencies/wmx/target/release/wmx.exe apps/tray-helper/target/release/ghostex-tray.exe \
-              apps/editor/desktop/target/release/ghostex-editor.exe build/windows-screen-helper/ghostex-screen.exe
+              apps/editor/desktop/target/release/ghostex-editor.exe
             echo '```'
             echo "- Cargo registry cache: ${{ steps.cargo_cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }}"
           } >> "$GITHUB_STEP_SUMMARY"

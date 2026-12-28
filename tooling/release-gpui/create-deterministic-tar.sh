@@ -30,7 +30,7 @@ PLATFORM_MODE="${3:-}"
 	exit 2
 }
 [[ -n "$OUTPUT" ]] || {
-	echo "Usage: create-deterministic-tar.sh SOURCE_DIR OUTPUT.tar.gz [--windows-component]" >&2
+	echo "Usage: create-deterministic-tar.sh SOURCE_DIR OUTPUT.tar.gz|OUTPUT.tar.xz [--windows-component]" >&2
 	exit 2
 }
 [[ -z "$PLATFORM_MODE" || "$PLATFORM_MODE" == "--windows-component" ]] || {
@@ -66,4 +66,12 @@ fi
 		tar --owner=0 --group=0 --numeric-owner --null --files-from "$FILE_LIST" -cf "$ARCHIVE"
 	fi
 )
-gzip -n -c "$ARCHIVE" >"$OUTPUT"
+# CDXC:FirstUseParts 2026-12-26 WHY: xz packs a component much smaller, and the apps read both
+# (packages/first-use/src/packing.rs), but an archive that is already published keeps its packing: a
+# new one would be a new file, and everyone would download that component again for nothing. One
+# thread, so the bytes do not depend on the computer; 64 MiB of dictionary is what they unpack with.
+if [[ "$OUTPUT" == *.tar.xz ]]; then
+	xz --format=xz --check=crc64 --threads=1 -9e -c "$ARCHIVE" >"$OUTPUT"
+else
+	gzip -n -c "$ARCHIVE" >"$OUTPUT"
+fi
