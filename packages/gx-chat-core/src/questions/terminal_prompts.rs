@@ -333,9 +333,9 @@ pub fn terminal_notice_action_answer(
 
 /// `terminalNoticeActionShortcutEligible`: whether the primary shortcut may trigger the action.
 /// Trust and Remember, every Sign in (and its Cancel), Reconnect, "Don't show again for this
-/// agent" and Update Codex are deliberately click-only: a shortcut meant to accept one prompt must
-/// not also change what happens on every later one, start or stop a sign-in, or update the Codex
-/// every chat runs.
+/// agent", Update Codex, and "Rewind last message" are deliberately click-only: a shortcut meant
+/// to accept one prompt must not also change what happens on every later one, start or stop a
+/// sign-in, update the Codex every chat runs, or rewind the conversation by accident.
 pub fn terminal_notice_action_shortcut_eligible(action: &TerminalNoticeAction) -> bool {
     action.kind != "trustAndRemember"
         && !matches!(
@@ -348,5 +348,38 @@ pub fn terminal_notice_action_shortcut_eligible(action: &TerminalNoticeAction) -
                 | "signInTerminal"
                 | "neverShowIgnoredFlags"
                 | "updateCodexToStart"
+                | "rewindLastMessage"
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rewind_last_message_action_is_click_only_and_uses_restart_agent_lane() {
+        let action = TerminalNoticeAction {
+            id: "rewindLastMessage".to_string(),
+            label: "Rewind last message".to_string(),
+            kind: "restartAgent".to_string(),
+            send: None,
+        };
+        assert!(!terminal_notice_action_shortcut_eligible(&action));
+
+        let notice = TerminalNotice::parse(Some(&json!({
+            "kind": "inputRejected",
+            "severity": "error",
+            "title": "Codex rejected an input",
+            "source": "watchdog",
+            "detectedAt": "2026-12-28T10:00:00.000Z"
+        })))
+        .expect("parse notice");
+        assert_eq!(
+            terminal_notice_action_answer(&notice, &action),
+            Some(json!({
+                "kind": "restartAgent",
+                "actionId": "rewindLastMessage",
+            }))
+        );
+    }
 }

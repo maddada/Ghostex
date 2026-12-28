@@ -58,7 +58,7 @@ fn forget_unsend(state: &mut Value) {
     assert!(baseline.len() < before);
 }
 
-fn synced(computer: &Computer, key: &str) -> Option<Value> {
+pub(super) fn synced(computer: &Computer, key: &str) -> Option<Value> {
     let state = sync_state(computer);
     let entry = &state["entries"][key];
     (!entry["value"].is_null()).then(|| entry["value"].clone())

@@ -3,15 +3,17 @@
 //! that opens a session (a sidebar row, a notification, Quick Access, `ghostex focus`, one just
 //! created) ends here instead of in a tab of today's window.
 
+use std::time::Duration;
+
 use ghostex_gx_core::{
     MachineId, SessionKey, session_chat_view_unavailable_showing_cloud_pages,
     session_claude_cloud_page,
 };
-use ghostex_islands_core::{Action, Content, ContentId, ContentKind};
+use ghostex_islands_core::{Action, Content, ContentId, ContentKind, TileId};
 use gpui::{Context, Entity};
 use serde_json::json;
 
-use super::chats::{content_id, shell_id, workspace_key, workspace_project_id};
+use super::chats::{News, content_id, shell_id, workspace_key, workspace_project_id};
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::gx_rpc;
 use crate::app::helpers::{GpuiRemoteAttachSessionReference, gpui_sidebar_agent_icon};
@@ -22,6 +24,9 @@ use crate::app::model::{
 use crate::app::native_chat::state::{NativeChatView, PendingDraftSend};
 use crate::app::row_open::RowOpen;
 use crate::app::session_chat_surfaces::session_chat_agent_for_icon;
+
+/// How long a pane keeps the place for what was picked in its empty tab.
+const TAB_WAITS: Duration = Duration::from_secs(20);
 
 impl GhostexGpuiApp {
     /// Takes a request to show a local session. `false` when this window shows today's window,
@@ -154,12 +159,17 @@ impl GhostexGpuiApp {
             self.islands.lanes.message_boxes.insert(content.id);
         }
         let (row, order) = self.islands_row_for(&session, Some(content.id), cx);
+        let tab_of = self.tab_that_waits(open.is_some(), asked).filter(|tile| {
+            let lane = stage.read(cx).scene.lanes.lane_of(*tile);
+            lane.is_some_and(|lane| lane.id == row.lane)
+        });
         let over = match asked {
             Some(RowOpen::InPlace) => self.islands_chats_by_use(cx),
             Some(RowOpen::Beside) | None => Vec::new(),
         };
-        stage.update(cx, |stage, cx| {
-            stage.open_content(content, &row, &order, &over, cx)
+        stage.update(cx, |stage, cx| match tab_of {
+            Some(tile) => stage.open_tab_in(tile, content, cx),
+            None => stage.open_content(content, &row, &order, &over, cx),
         });
         if wake && kind == ContentKind::Terminal {
             self.ensure_island_terminal(content.id, cx);
@@ -171,6 +181,54 @@ impl GhostexGpuiApp {
             self.islands_focus_moved(cx);
         }
         Some(content)
+    }
+
+    /// The pane in whose empty tab the user picked the chat or terminal that opens now. A row of the
+    /// sidebar opened meanwhile is not that one.
+    fn tab_that_waits(&mut self, open: bool, asked: Option<RowOpen>) -> Option<TileId> {
+        let waits = self.islands.tab_waits.take_if(|_| asked.is_none());
+        let (tile, since) = waits.filter(|_| !open)?;
+        (since.elapsed() < TAB_WAITS).then_some(tile)
+    }
+
+    /// Opens a side chat, or goes to it, as a pane of its own right of its main chat.
+    ///
+    /// CDXC:SideChats 2026-12-28 WHY:
+    /// Flow opened Classic's side panel view of side chats as a pane. That view draws the tab Classic has on screen, which is none while Flow shows, so the pane stayed empty. In Flow every chat is a pane, and a side chat is one too.
+    pub(crate) fn islands_open_side_chat(
+        &mut self,
+        side_chat: SessionKey,
+        main: Option<SessionKey>,
+        cx: &mut Context<Self>,
+    ) {
+        let open = self.islands.contents.id_of(&side_chat);
+        if open.and_then(|id| self.island_content(id, cx)).is_none() {
+            let main = main.or_else(|| self.gx_store_main_chat_of(&side_chat));
+            let main = main.and_then(|main| self.islands.contents.id_of(&main));
+            let content = self.island_opened(side_chat.clone(), ContentKind::Chat);
+            if let Some(main) = main {
+                self.islands.contents.came_from(content.id, main);
+                if !self.is_popped_out(main) {
+                    let stage = self.islands_stage(cx);
+                    stage.update(cx, |stage, cx| {
+                        stage.open_beside(content, Some(main), true, cx)
+                    });
+                }
+            }
+        }
+        let chat = Some(GpuiPreferredAgentInterface::Chat);
+        self.islands_open(side_chat, chat, true, cx);
+    }
+
+    /// The side chat was deleted: its pane closes at once, before the lists say so.
+    pub(crate) fn islands_close_side_chat(
+        &mut self,
+        side_chat: &SessionKey,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(id) = self.islands.contents.id_of(side_chat) {
+            self.islands_take_news(News::gone(id), cx);
+        }
     }
 
     /// The chats open in the strips, the one used last first: what a click in the sidebar opens a
@@ -268,6 +326,7 @@ impl GhostexGpuiApp {
             }
             // Its first message starts it, and that is typed in the chat.
             Some(row) if row.claude_cloud.is_some() => false,
+            Some(row) if row.side_chat_parent_session_id.is_some() => false,
             Some(row) if row.non_cli_mode || row.is_draft => {
                 session_chat_view_unavailable_showing_cloud_pages(&self.gx_store.core, session)
             }

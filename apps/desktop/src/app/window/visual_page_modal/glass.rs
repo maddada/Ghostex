@@ -21,7 +21,8 @@
 //! SEE-ALSO: .dependencies/zed/crates/gpui_macos/src/window_wallpaper.rs (`jpeg`), app/helpers/window_art.rs (`window_art_snapshot`), server/src/visual_pages/theme.rs (`data-gx-glass`, `--gx-glass-tint-dark` / `-light`, `--gx-backdrop-top`).
 
 use super::{
-    CONTROL_INSET, GpuiVisualPageModalWindow, PAGE_BAND_HEIGHT, RESIZE_EDGE, controls_side_attr,
+    CONTROL_INSET, GpuiVisualPageModalWindow, PAGE_BAND_HEIGHT, controls_side_attr,
+    page_resize_edge,
 };
 use crate::app::helpers::{LivePageGlass, PageBackdrop};
 use base64::Engine as _;
@@ -289,6 +290,7 @@ impl GpuiVisualPageModalWindow {
                 controls_on_left,
                 glass.as_ref().map(|glass| (glass.rect, glass.tint)),
                 page_zoom_factor(surface.read(cx).zoom_level()),
+                page_resize_edge(self.beside()),
             );
             if keep && self.glass.kept_look.as_ref() != Some(&look) {
                 surface.read(cx).add_page_script(&look);
@@ -1261,7 +1263,7 @@ pub(crate) fn page_zoom_factor(zoom_level: f64) -> f32 {
 
 /// The app's theme (unless the reader or the page itself chose one, `data-gx-theme-from`, kit.rs),
 /// which side of the band holds the window controls and their inset (`CONTROL_INSET`), and with a
-/// picture where it lies (`rect`, in the window's coordinates; the page starts under the header)
+/// picture where it lies (`rect`, in the window's coordinates; the page starts under the header and `edge` from the side)
 /// and the tint for that theme; the other theme's tint is left to the page's default.
 ///
 /// CDXC:SessionChat 2026-11-29 WHY:
@@ -1271,6 +1273,7 @@ fn look_script(
     controls_on_left: bool,
     glass: Option<(Bounds<Pixels>, Rgba)>,
     zoom: f32,
+    edge: f32,
 ) -> String {
     let other = if theme == "light" { "dark" } else { "light" };
     let controls = controls_side_attr(controls_on_left);
@@ -1282,7 +1285,7 @@ fn look_script(
 s.setProperty(\"--gx-glass-tint-{theme}\",\"{}\");s.removeProperty(\"--gx-glass-tint-{other}\");",
             page_px(rect.size.width),
             page_px(rect.size.height),
-            page_px(rect.origin.x - px(RESIZE_EDGE)),
+            page_px(rect.origin.x - px(edge)),
             page_px(rect.origin.y - px(PAGE_BAND_HEIGHT)),
             css_rgba(tint),
         ),
@@ -1361,10 +1364,11 @@ mod tests {
                 },
             )),
             1.0,
+            6.0,
         );
         // The page starts under the header (and inside the resize edge), so its picture starts
         // that much higher (and further left).
-        let left = -400.0 - RESIZE_EDGE;
+        let left = -406.0;
         let top = -150.0 - PAGE_BAND_HEIGHT;
         assert!(
             look.contains(&format!("\"--gx-glass-position\",\"{left}px {top}px\"")),
@@ -1492,7 +1496,7 @@ mod tests {
         for script in [
             picture_script(b"jpeg"),
             picture_script(&[]),
-            look_script("light", true, None, 1.0),
+            look_script("light", true, None, 1.0, 0.0),
         ] {
             assert!(script.contains("var d=document.documentElement;if(d){run(d);return;}"));
             assert!(script.contains("new MutationObserver"));

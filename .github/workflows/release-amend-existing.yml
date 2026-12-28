@@ -371,8 +371,9 @@ jobs:
     if: ${{ needs.prepare.outputs.job_macos == 'build' }}
     needs: prepare
     permissions:
+      actions: read
       attestations: write
-      contents: write
+      contents: read
       id-token: write
     uses: ./.github/workflows/release-gpui-macos.yml
     with:
@@ -386,8 +387,9 @@ jobs:
     if: ${{ needs.prepare.outputs.job_linux_x64 == 'build' }}
     needs: prepare
     permissions:
+      actions: read
       attestations: write
-      contents: write
+      contents: read
       id-token: write
     uses: ./.github/workflows/release-gpui-linux.yml
     with:
@@ -400,6 +402,7 @@ jobs:
     if: ${{ needs.prepare.outputs.job_wsl_x64 == 'build' }}
     needs: prepare
     permissions:
+      actions: read
       attestations: write
       contents: read
       id-token: write
@@ -413,6 +416,7 @@ jobs:
     if: ${{ needs.prepare.outputs.job_wsl_arm64 == 'build' }}
     needs: prepare
     permissions:
+      actions: read
       attestations: write
       contents: read
       id-token: write
@@ -501,6 +505,9 @@ jobs:
       - android
       - gxserver_wsl_windows_x64
       - gxserver_wsl_windows_arm64
+    permissions:
+      actions: read
+      contents: write
     uses: ./.github/workflows/release-gpui-publish.yml
     with:
       version: ${{ inputs.version }}

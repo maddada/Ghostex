@@ -27,6 +27,8 @@ pub(crate) enum Kind {
     Real,
     /// A mise shim: mise installs a missing tool version when it runs one.
     MiseShim,
+    /// An asdf shim with at least one installed tool version.
+    AsdfShim,
     /// An asdf shim whose tool versions are all missing.
     AsdfShimMissing,
     /// A small script that installs or fetches its tool (`mise use`, `mise x`, `npx`, `bunx`…).
@@ -39,6 +41,19 @@ pub(crate) fn probe_target(path: &str, binary: &str, home: &Path) -> Option<Stri
     probe_target_with(path, home, || mise_installed(binary, home))
 }
 
+/// Like [`probe_target`], but resolves mise and asdf shims to the installed binary they run.
+///
+/// CDXC:AgentProviders 2026-12-28 WHY:
+/// Probes that run with a private `HOME` (such as Antigravity's isolated usage read, which keeps MCP servers and user settings out) cannot run a mise or asdf shim: with `HOME` pointing at the empty folder, mise fails with "<tool> is not a valid shim" (issue #3011), and passing `MISE_*` or `ASDF_*` config directories into the read would let the user's manager settings inject environment variables. Resolving the shim with `mise which` or `asdf which` in the real home lets the isolated probe run the real binary directly.
+pub(crate) fn direct_probe_target(path: &str, binary: &str, home: &Path) -> Option<String> {
+    direct_probe_target_with(
+        path,
+        home,
+        || mise_installed(binary, home),
+        || asdf_installed(binary, home),
+    )
+}
+
 /// `probe_target` with the `mise which` lookup passed in.
 fn probe_target_with(
     path: &str,
@@ -46,14 +61,40 @@ fn probe_target_with(
     mise_installed: impl FnOnce() -> Option<String>,
 ) -> Option<String> {
     match classify(Path::new(path), home) {
-        Kind::Real => Some(path.to_string()),
+        Kind::Real | Kind::AsdfShim => Some(path.to_string()),
         // Installed: keep running the shim, which gives the tool the environment mise sets up.
         Kind::MiseShim => mise_installed().map(|_| path.to_string()),
         Kind::AsdfShimMissing => None,
-        Kind::Wrapper => mise_installed()
-            .filter(|installed| classify(Path::new(installed), home) == Kind::Real)
-            .filter(|installed| !same_file(Path::new(installed), Path::new(path))),
+        Kind::Wrapper => {
+            mise_installed().filter(|installed| real_replacement(installed, path, home))
+        }
     }
+}
+
+/// `direct_probe_target` with the `mise which` and `asdf which` lookups passed in.
+fn direct_probe_target_with(
+    path: &str,
+    home: &Path,
+    mise_installed: impl FnOnce() -> Option<String>,
+    asdf_installed: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    match classify(Path::new(path), home) {
+        Kind::Real => Some(path.to_string()),
+        Kind::MiseShim | Kind::Wrapper => {
+            mise_installed().filter(|installed| real_replacement(installed, path, home))
+        }
+        Kind::AsdfShim => {
+            asdf_installed().filter(|installed| real_replacement(installed, path, home))
+        }
+        Kind::AsdfShimMissing => None,
+    }
+}
+
+fn real_replacement(installed: &str, path: &str, home: &Path) -> bool {
+    let installed_path = Path::new(installed);
+    installed_path.is_file()
+        && classify(installed_path, home) == Kind::Real
+        && !same_file(installed_path, Path::new(path))
 }
 
 pub(crate) fn probe_target_path(path: PathBuf, binary: &str, home: &Path) -> Option<PathBuf> {
@@ -73,7 +114,7 @@ pub(crate) fn classify(path: &Path, home: &Path) -> Kind {
                 .iter()
                 .any(|dir| dir.join("installs").join(plugin).join(version).is_dir())
         }) {
-            Kind::Real
+            Kind::AsdfShim
         } else {
             Kind::AsdfShimMissing
         };
@@ -205,40 +246,84 @@ fn command_name(word: &str) -> String {
     name
 }
 
-const MISE_WHICH_CACHE_TTL: Duration = Duration::from_secs(60);
-const MISE_WHICH_NEGATIVE_CACHE_TTL: Duration = Duration::from_secs(15);
+const TOOL_WHICH_CACHE_TTL: Duration = Duration::from_secs(60);
+const TOOL_WHICH_NEGATIVE_CACHE_TTL: Duration = Duration::from_secs(15);
 
-fn mise_which_cache() -> &'static std::sync::Mutex<
-    std::collections::HashMap<(String, PathBuf), (std::time::Instant, Option<String>)>,
-> {
-    static CACHE: std::sync::OnceLock<
-        std::sync::Mutex<
-            std::collections::HashMap<(String, PathBuf), (std::time::Instant, Option<String>)>,
-        >,
-    > = std::sync::OnceLock::new();
+type ToolWhichCache = std::collections::HashMap<
+    (&'static str, String, PathBuf),
+    (std::time::Instant, Option<String>),
+>;
+
+fn tool_which_cache() -> &'static std::sync::Mutex<ToolWhichCache> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<ToolWhichCache>> =
+        std::sync::OnceLock::new();
     CACHE.get_or_init(Default::default)
+}
+
+pub(crate) fn clear_cache() {
+    if let Ok(mut cache) = tool_which_cache().lock() {
+        cache.clear();
+    }
 }
 
 /// The installed binary mise runs for `binary`; `mise which` only reads, it never installs.
 fn mise_installed(binary: &str, home: &Path) -> Option<String> {
-    let key = (binary.to_string(), home.to_path_buf());
+    tool_manager_installed(
+        "mise",
+        || super::probing::resolve_cli_command("mise", home),
+        binary,
+        home,
+    )
+}
+
+/// The installed binary asdf runs for `binary`; `asdf which` only reads, it never installs.
+fn asdf_installed(binary: &str, home: &Path) -> Option<String> {
+    tool_manager_installed("asdf", || resolve_asdf_command(home), binary, home)
+}
+
+fn resolve_asdf_command(home: &Path) -> Option<String> {
+    if let Some(asdf) = super::probing::resolve_cli_command("asdf", home) {
+        return Some(asdf);
+    }
+    let dirs = std::env::var_os("ASDF_DIR")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .into_iter()
+        .chain(asdf_data_dirs(home))
+        .map(|dir| dir.join("bin"))
+        .collect::<Vec<_>>();
+    crate::platform::live_path::find_in("asdf", &dirs)
+        .map(|path| path.to_string_lossy().into_owned())
+}
+
+fn tool_manager_installed(
+    manager: &'static str,
+    resolve_manager: impl FnOnce() -> Option<String>,
+    binary: &str,
+    home: &Path,
+) -> Option<String> {
+    let key = (manager, binary.to_string(), home.to_path_buf());
     if !cfg!(test) {
-        if let Ok(cache) = mise_which_cache().lock() {
+        if let Ok(cache) = tool_which_cache().lock() {
             if let Some((checked_at, cached)) = cache.get(&key) {
                 let ttl = if cached.is_some() {
-                    MISE_WHICH_CACHE_TTL
+                    TOOL_WHICH_CACHE_TTL
                 } else {
-                    MISE_WHICH_NEGATIVE_CACHE_TTL
+                    TOOL_WHICH_NEGATIVE_CACHE_TTL
                 };
-                if checked_at.elapsed() < ttl {
+                if checked_at.elapsed() < ttl
+                    && cached
+                        .as_deref()
+                        .is_none_or(|path| Path::new(path).exists())
+                {
                     return cached.clone();
                 }
             }
         }
     }
     let result = (|| {
-        let mise = super::probing::resolve_cli_command("mise", home)?;
-        let mut command = crate::platform::process::background_command(&mise);
+        let executable = resolve_manager()?;
+        let mut command = crate::platform::process::background_command(&executable);
         command
             .args(["which", binary])
             .current_dir(home)
@@ -254,9 +339,14 @@ fn mise_installed(binary: &str, home: &Path) -> Option<String> {
         super::probing::run_command_stdout_with_timeout(command, Duration::from_secs(3))
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty() && !value.contains(['\r', '\n']))
+            .map(|value| crate::platform::live_path::runnable(&value))
+            .filter(|value| {
+                let path = Path::new(value);
+                path.is_absolute() && path.is_file()
+            })
     })();
     if !cfg!(test) {
-        if let Ok(mut cache) = mise_which_cache().lock() {
+        if let Ok(mut cache) = tool_which_cache().lock() {
             cache.insert(key, (std::time::Instant::now(), result.clone()));
         }
     }

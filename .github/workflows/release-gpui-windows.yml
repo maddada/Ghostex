@@ -71,6 +71,11 @@ on:
         required: false
         default: false
         type: boolean
+      build_only:
+        description: Upload 3-day Actions artifacts only; publish no components, attest nothing
+        required: false
+        default: false
+        type: boolean
     secrets:
       GHOSTEX_COMPONENT_SIGNING_KEY:
         required: false
@@ -100,12 +105,7 @@ on:
         default: false
         type: boolean
 
-permissions:
-  actions: read
-  attestations: write
-  contents: write
-  id-token: write
-
+# Permissions come from the caller job (read-only for build-only runs; attestations + id-token for releases).
 # Ghostex's component signing key (tooling/release-gpui/component-signing.mjs): publish-component.mjs
 # signs every component archive it records; GHOSTEX_REQUIRE_COMPONENT_SIGNATURES makes it, and the seal, refuse unsigned ones (#495).
 # The key itself is set only on the steps that publish or seal a component, never workflow-wide, so
@@ -174,7 +174,9 @@ jobs:
       GHOSTEX_CODE_GRAMMARS_OPTIONAL: ${{ inputs.collab_optional && '1' || '0' }}
       # Leave out and record the parts that download on first use (release-gpui-first-use-parts.yml, tooling/first-use-parts/parts.mjs).
       GHOSTEX_FIRST_USE_PARTS_SEAL: '1'
-      GHOSTEX_FIRST_USE_PARTS_OPTIONAL: ${{ inputs.collab_optional && '1' || '0' }}
+      GHOSTEX_FIRST_USE_PARTS_OPTIONAL: ${{ (inputs.collab_optional || inputs.build_only) && '1' || '0' }}
+      GHOSTEX_FIRST_USE_PARTS_LOCAL_DIR: ${{ inputs.build_only && inputs.runtime_artifacts_ready && format('{0}/build/first-use-parts/local-assets', github.workspace) || '' }}
+      GHOSTEX_RELEASE_BUILD_ONLY: ${{ inputs.build_only && '1' || '0' }}
       # CDXC:Release 2026-10-19 DECISION: "Turn signing off for now": releases ship Windows unsigned until SignPath imports the production certificate (supersedes the 2026-10-17 choice of test-signing every release, which added about 10 minutes per Windows job for a certificate Windows does not trust). The switch is the repository variable SIGNPATH_SIGNING_POLICY_SLUG: `bun run release:actions` (--windows-signing auto) signs only when it is release-signing and the SIGNPATH_API_TOKEN secret exists, so `gh variable set SIGNPATH_SIGNING_POLICY_SLUG --body release-signing` turns signing back on with the production policy, and `--windows-signing required` still test-signs a single dispatch. The SignPath steps below stay in place for a signed build; without the token the build is packaged unsigned with a notice instead of failing. Setup steps: docs/code-signing.md.
       SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID || 'ba647e4a-b517-4fc1-b133-5817d7de0c68' }}
       SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG || 'Ghostex' }}
@@ -222,6 +224,7 @@ jobs:
       # github.token cannot write; fail before any build work when the PAT is
       # missing (see tooling/release-gpui/components-repo-setup.md).
       - name: Require the components publishing token
+        if: ${{ !inputs.build_only }}
         shell: bash
         env:
           COMPONENTS_GITHUB_TOKEN: ${{ secrets.COMPONENTS_GITHUB_TOKEN }}
@@ -514,6 +517,29 @@ jobs:
           sha256sum server/target/release/gxserver.exe server/target/release/ghostex.exe \
             .dependencies/wmx/target/release/wmx.exe apps/tray-helper/target/release/ghostex-tray.exe \
             apps/editor/desktop/target/release/ghostex-editor.exe
+      - name: Await the first-use parts of this run (build-only)
+        if: ${{ inputs.build_only && inputs.runtime_artifacts_ready }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NAMES="$(node tooling/first-use-parts/parts.mjs artifacts 'windows-${{ inputs.arch }}')"
+          node tooling/release-gpui/await-run-artifacts.mjs \
+            --names "$NAMES" \
+            --producer-pattern '^(first-use-parts|first_use_parts_build_only) / (plan|.*\((windows-${{ inputs.arch }}|any)\))$' \
+            --timeout-minutes 60
+      - uses: actions/download-artifact@v8
+        if: ${{ inputs.build_only && inputs.runtime_artifacts_ready }}
+        with:
+          pattern: first-use-part-*-windows-${{ inputs.arch }}
+          path: build/first-use-parts/local-assets
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        if: ${{ inputs.build_only && inputs.runtime_artifacts_ready }}
+        with:
+          pattern: first-use-part-*-any
+          path: build/first-use-parts/local-assets
+          merge-multiple: true
       - name: Stage the app
         shell: pwsh
         env:
@@ -541,12 +567,22 @@ jobs:
             build/on-demand-components/components.json \
             apps/desktop/build/windows/Ghostex/resources/on-demand-resources.json
       - name: Publish the CEF and Source components
+        if: ${{ !inputs.build_only }}
         shell: pwsh
         env:
           GHOSTEX_COMPONENT_SIGNING_KEY: ${{ secrets.GHOSTEX_COMPONENT_SIGNING_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ github.token }}
           COMPONENTS_GITHUB_TOKEN: ${{ secrets.COMPONENTS_GITHUB_TOKEN }}
+        run: |
+          & (Join-Path $env:GITHUB_WORKSPACE 'tooling/release-gpui/windows.ps1') -Phase publish-components -Version '${{ inputs.version }}' -Arch '${{ inputs.arch }}'
+      - name: Record the CEF and Source component metadata (build-only)
+        if: ${{ inputs.build_only }}
+        shell: pwsh
+        env:
+          GHOSTEX_COMPONENT_SIGNING_KEY: ${{ secrets.GHOSTEX_COMPONENT_SIGNING_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           & (Join-Path $env:GITHUB_WORKSPACE 'tooling/release-gpui/windows.ps1') -Phase publish-components -Version '${{ inputs.version }}' -Arch '${{ inputs.arch }}'
       # Certum's private key stays in its cloud; SimplySign Desktop mounts it
@@ -725,7 +761,24 @@ jobs:
         env:
           GHOSTEX_RELEASE_PLAN: ${{ inputs.plan }}
         run: node tooling/release-gpui/write-provenance.mjs --dir "$OUTPUT_DIR"
+      - name: Check attestation permission
+        id: attest_ready
+        if: ${{ !inputs.build_only }}
+        shell: bash
+        env:
+          HAS_PLAN: ${{ inputs.plan != '' && '1' || '' }}
+        run: |
+          if [[ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          elif [[ -n "$HAS_PLAN" ]]; then
+            echo "::error::Build provenance attestation requires id-token: write permission."
+            exit 1
+          else
+            echo "::notice::Skipping build provenance attestation on standalone dispatch without id-token: write."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Attest build provenance
+        if: ${{ !inputs.build_only && steps.attest_ready.outputs.enabled == 'true' }}
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
@@ -758,20 +811,31 @@ jobs:
           name: cargo-timings-windows-${{ inputs.arch }}
           path: apps/desktop/target/cargo-timings/
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}
       - uses: actions/upload-artifact@v7
         with:
           name: release-windows-${{ inputs.arch }}
           path: build/release-gpui/${{ inputs.version }}/windows-${{ inputs.arch }}/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}
       - uses: actions/upload-artifact@v7
         if: ${{ inputs.plan != '' }}
         with:
           name: release-provenance-windows-${{ inputs.arch }}
           path: build/release-gpui/${{ inputs.version }}/windows-${{ inputs.arch }}/provenance.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}
+      # A build-only run publishes no component, so a tester serves this sealed
+      # archive through GHOSTEX_ON_DEMAND_BASE_URL (<base>/<downloadTag>/<asset>).
+      - uses: actions/upload-artifact@v7
+        if: ${{ inputs.build_only }}
+        with:
+          name: release-windows-cef-component-${{ inputs.arch }}
+          path: |
+            build/on-demand-components/assets/cef-*-windows-${{ inputs.arch }}.tar.?z
+            build/on-demand-components/components.json
+          if-no-files-found: error
+          retention-days: 3
 
   # CDXC:Release 2026-10-07 WHY:
   # The native Windows runtime (gxserver.exe, ghostex.exe, wmx.exe, the prompt
@@ -804,7 +868,8 @@ jobs:
       CARGO_INCREMENTAL: '0'
       # Leave out and record the parts that download on first use (release-gpui-first-use-parts.yml, tooling/first-use-parts/parts.mjs).
       GHOSTEX_FIRST_USE_PARTS_SEAL: '1'
-      GHOSTEX_FIRST_USE_PARTS_OPTIONAL: ${{ inputs.collab_optional && '1' || '0' }}
+      GHOSTEX_FIRST_USE_PARTS_OPTIONAL: ${{ (inputs.collab_optional || inputs.build_only) && '1' || '0' }}
+      GHOSTEX_FIRST_USE_PARTS_LOCAL_DIR: ${{ inputs.build_only && inputs.runtime_artifacts_ready && format('{0}/build/first-use-parts/local-assets', github.workspace) || '' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -927,7 +992,7 @@ jobs:
             build/windows-screen-helper/
           include-hidden-files: true
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}
       - name: Report kache statistics
         if: ${{ always() }}
         shell: pwsh
@@ -942,4 +1007,4 @@ jobs:
             apps/editor/desktop/target/cargo-timings/
           include-hidden-files: true
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}

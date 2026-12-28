@@ -95,6 +95,7 @@ on:
         type: string
 
 permissions:
+  actions: read
   contents: write
 
 concurrency:
@@ -112,6 +113,19 @@ jobs:
         with:
           fetch-depth: 0
           submodules: false
+      - name: Refuse to publish a build-only source run
+        if: ${{ inputs.source_run_id != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        run: |
+          node --input-type=module -e '
+            import { listRunJobs } from "./tooling/release-gpui/await-run-artifacts.mjs";
+            import { assertSourceRunNotBuildOnly } from "./tooling/release-gpui/publish-provenance.mjs";
+            const runId = process.env.SOURCE_RUN_ID;
+            const jobs = listRunJobs({ repo: process.env.GITHUB_REPOSITORY, runId });
+            assertSourceRunNotBuildOnly(jobs, { runId });
+          '
       # A stage downloads only its own products (plus the plan and the
       # provenance records); the whole-scope publish downloads everything.
       - name: Resolve the artifacts this publish needs

@@ -18,11 +18,17 @@ function setup(root){
   /* Before the reader touches anything: the picks the agent marked `picked`, else each question's recommended choices (one for pick one; none with `preselect="false"`), and each menu's `selected` option, so a page can be sent as it opens. */
   function prefill(){questions.forEach(function(q){q.prefill();});}
   /* CDXC:LivePages 2026-12-17 DECISION: User, on a Live page whose agent labelled the button "Send": "button should say something else if i don't write something in the text boxes there. also after clicking that button it shouldn't say sent. We already show the correct text for other live pages just use that text so it's consistent". A question page's button is the kit's own, whatever `submit` the page sets: Submit (Seen on a page that asks nothing) while every text box is empty, Send to agent once the reader typed something, Answered after the click (the answered banner's word). */
+  /* CDXC:LivePages 2026-12-28 DECISION: User, of the (i) at the left end of a Live page's bar, whose tooltip said "Marks the page seen when blank, or sends your reply to the agent and marks it seen.": "why we show this i icon here can we remove it? i feel not useful". So no Live page's bar has one, and what it said is in the main button's own tooltip, only where the button's words don't say it already. Supersedes, for Live pages, the (i) of the SessionChat 2026-10-24 DECISION in apps/desktop/src/app/native_chat/ask_card.rs. */
+  function sendTip(words){
+    if(seen)return exported?"Exports that you saw the page, with your reply if you write one":words==="Seen"?"Mark as seen":"Sends your reply and marks the page seen";
+    return questions.some(function(q){return !q.el.classList.contains("gx-has-answer");})?"Questions you leave blank are "+(exported?"exported":"sent")+" as skipped":words;
+  }
   function syncAnswerButton(){
-    if(exported||button.disabled)return;
+    if(exported){button.setAttribute("data-gx-tip",sendTip("Export answers"));return;}
+    if(button.disabled)return;
     var typed=boxes().some(function(b){return !b.readOnly&&!!b.value.trim();}),left=one&&one.left(),text=left?(left===1?"Submit the last one":"Submit the other "+left):typed?"Send to agent":seen?"Seen":"Submit";
-    if(label.__gxLong===text)return;
-    barText(label,text,left?"Submit "+left:typed?"Send":text);button.setAttribute("data-gx-tip",text==="Seen"?"Mark as seen":text);
+    var says=sendTip(text);if(label.__gxLong===text&&button.getAttribute("data-gx-tip")===says)return;
+    barText(label,text,left?"Submit "+left:typed?"Send":text);button.setAttribute("data-gx-tip",says);
     if(tipFor===button)showTip(button);
   }
   /* The reader's picks so far are kept on the host (PAGE_API's draft), so closing and reopening the page loses nothing. */
@@ -82,10 +88,8 @@ function setup(root){
     notes=el("textarea","gx-text");notes.setAttribute("aria-labelledby","gx-notes-title");notes.placeholder=seen?"Write a reply about the page, or paste images (optional)":"Write anything more, or paste images (optional)";notes.__gxThumbs=true;
     notes.addEventListener("input",changed);notesHead.append(notesTitle);notesCard.append(notesHead,notes);
   }else if(last&&last.text)last.el.setAttribute("data-gx-own-notes","");
-  var bar=el("div","gx-send"),button=el("button","gx-send-button"),label=el("span"),status=el("span","gx-send-status"),sendCount=el("span","gx-send-count"),info=el("button","gx-send-info");
-  /* The sentence about blank questions is an (i) icon with the quick tooltip, not a line of text beside the buttons (the SessionChat 2026-10-24 DECISION in apps/desktop/src/app/native_chat/ask_card.rs `ask_info_hint`). Any status message replaces the icon. */
-  var infoText=seen?"Marks the page seen when blank, or sends your reply to the agent and marks it seen.":"Questions you leave blank are sent as skipped.";info.type="button";info.setAttribute("aria-label",infoText);info.setAttribute("data-gx-tip",infoText);info.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0"/><path d="M12 9h.01"/><path d="M11 12h1v4h1"/></svg>';
-  [[sendCount,"count"],[status,"status"],[info,"info"],[button,"send"]].forEach(function(i){i[0].setAttribute("data-gx-item",i[1]);});
+  var bar=el("div","gx-send"),button=el("button","gx-send-button"),label=el("span"),status=el("span","gx-send-status"),sendCount=el("span","gx-send-count");
+  [[sendCount,"count"],[status,"status"],[button,"send"]].forEach(function(i){i[0].setAttribute("data-gx-item",i[1]);});
   var panels=el("div");
   var mac=/Mac|iPhone|iPad/.test(navigator.platform||"");
   /* The shortcuts show in the kit's tooltip as key caps, the keys this platform uses, not on the buttons. */
@@ -210,9 +214,9 @@ function setup(root){
   function pressed(){return !window.ghostex||!ghostex.__pressed||ghostex.__pressed();}
   function stillPressed(){if(window.ghostex&&ghostex.__press)ghostex.__press();}
   var canShowAskChanges=!(window.ghostex&&(ghostex.exported||ghostex.shared))&&!window.__gxReadOnly;
-  button.type="button";button.append(label);button.hidden=info.hidden=bare;bar.append(sendCount,status,info);if(canShowAskChanges)bar.append(askChanges);bar.append(button);if(notesCard)root.append(notesCard);
+  button.type="button";button.append(label);button.hidden=bare;bar.append(sendCount,status);if(canShowAskChanges)bar.append(askChanges);bar.append(button);if(notesCard)root.append(notesCard);
   document.body.append(changeDrawer);barText(label,seen?"Seen":"Submit");
-  var row=root.__gxRow=sendBar(root,bar,button,label,sendCount,status,info,panels);
+  var row=root.__gxRow=sendBar(root,bar,button,label,sendCount,status,panels);
   /* `long` is what the bar says instead of the count, `short` its few words for a tight row, `full` the whole sentence, shown under the row. */
   function say(long,short,full,error){row.say(long,short,full,error);}
   var dictStop=null;
@@ -225,7 +229,6 @@ function setup(root){
     syncOptions();allPills();
     button.disabled=askChanges.disabled=true;
     askChanges.remove();
-    info.remove();
     button.removeAttribute("data-gx-tip");
     if(row)row.close();
     if(one)one.close();
@@ -449,7 +452,7 @@ function setup(root){
   document.addEventListener("gx-answers-restored",function(){restore(ghostex.answers||{});lock();showDelivery();});
   /* An exported page has no Ghostex to send to: Send becomes Export answers, which shows the answers to copy or download, and the page stays open for more (exported.rs). */
   exported=!!ghostex.exported;
-  if(exported){askChanges.remove();changeDrawer.remove();barText(label,"Export answers","Export");button.setAttribute("data-gx-tip","Export answers");infoText=seen?"Exports that you saw the page, with your reply if you write one.":"Questions you leave blank are exported as skipped.";info.setAttribute("aria-label",infoText);info.setAttribute("data-gx-tip",infoText);}
+  if(exported){askChanges.remove();changeDrawer.remove();barText(label,"Export answers","Export");button.setAttribute("data-gx-tip",sendTip("Export answers"));}
   prefill();questions.forEach(function(q){q.suggested=answerOf(q);});
   var saved=ghostex.__draft&&ghostex.__draft("kit");if(saved&&typeof saved==="object")restore(saved,true);opened();syncOptions();
   syncAnswerButton();

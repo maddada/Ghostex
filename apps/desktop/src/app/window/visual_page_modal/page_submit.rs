@@ -120,7 +120,10 @@ impl GpuiVisualPageModalWindow {
                         Some("close") => (this.host)(super::VisualPageModalCommand::Close, cx),
                         _ => {}
                     },
-                    Some("htmlReady") => this.html_arrived(message["path"].as_str(), cx),
+                    Some("htmlReady") => {
+                        this.expect_send_bar(cx);
+                        this.html_arrived(message["path"].as_str(), cx);
+                    }
                     _ => {}
                 });
                 if alive.is_err() {
