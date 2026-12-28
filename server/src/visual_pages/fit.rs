@@ -73,9 +73,11 @@ html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))
 :where(gx-page,gx-questions,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))) :where(h1){font-size:26px}
 :where(gx-page,gx-questions,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))) :where(h2){margin-top:18px;font-size:20px}
 .gx-lede{font-size:16px}
+gx-question{padding:12px 12px 12px}
+.gx-choice{gap:10px;padding:10px 32px 10px 10px}
 .gx-send{gap:8px;padding:10px 12px}
 .gx-ask-changes,.gx-send-button{padding:0 10px}
-[data-question][data-choice]:not(h1,h2,h3,h4,h5,h6){padding:12px}
+[data-question][data-choice]:not(h1,h2,h3,h4,h5,h6){padding:10px}
 :where([data-question][data-choice]:not(h1,h2,h3,h4,h5,h6)){max-width:calc(100% - 24px)}
 }
 </style>"#;

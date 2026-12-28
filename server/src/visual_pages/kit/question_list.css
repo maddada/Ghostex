@@ -18,7 +18,7 @@
 .gx-ql-row[aria-current]{background:color-mix(in srgb,var(--gx-fg) 7%,transparent)}
 .gx-ql-row:hover{background:color-mix(in srgb,var(--gx-fg) 11%,transparent)}
 .gx-ql-row:focus-visible{outline:2px solid var(--gx-muted);outline-offset:-2px}
-/* An answered question has a check, like its own card; an open one has a ring. */
+/* The check is the one a question's own title gets; an open question has a ring. */
 .gx-ql-dot{display:grid;flex:none;place-items:center;width:13px;height:18px;color:var(--success);font-weight:650}
 .gx-ql-row[data-state=answered] .gx-ql-dot::before{content:"\2713"}
 .gx-ql-row:not([data-state=answered]) .gx-ql-dot::before{content:"";box-sizing:border-box;width:10px;height:10px;border:1.5px solid color-mix(in srgb,var(--gx-muted) 75%,transparent);border-radius:50%}

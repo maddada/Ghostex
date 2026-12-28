@@ -954,6 +954,21 @@ impl NativeChatView {
                 );
             }
             let choices = question["choices"].as_array().cloned().unwrap_or_default();
+            let starred_list = choices.iter().any(|choice| choice["recommended"] == true);
+            // The transcript and the form's floating card are lists of their own.
+            let place = if self.form_in_modal.get() {
+                "modal"
+            } else {
+                "chat"
+            };
+            let list = (!multiple).then(|| format!("form:{id}:{index}:{place}"));
+            if let Some(list) = &list {
+                self.answer_pieces.borrow_mut().observe(
+                    list,
+                    picked.first().map(|at| *at as usize),
+                    crate::app::helpers::gpui_macos_reduce_motion_enabled(),
+                );
+            }
             let row = |number: usize,
                        label: String,
                        detail: String,
@@ -972,8 +987,9 @@ impl NativeChatView {
                         key: Some(choice_letter(number)),
                         key_hidden: false,
                         recommended,
+                        starred_list,
+                        slides: list.clone().map(|list| (list, number)),
                         enabled,
-                        answered,
                         stepped: stepped_answer == Some(number),
                         permission: false,
                         action: json!({"type":"formChoice","form":id,"question":index,"choice":number}),
@@ -1013,6 +1029,9 @@ impl NativeChatView {
                     choice["recommended"] == true,
                     picked.contains(&(choice_index as u64)),
                 ));
+            }
+            if let Some(list) = &list {
+                column = column.children(self.answer_pieces.borrow().moving(list, p));
             }
         }
         let written = text(draft, "other");

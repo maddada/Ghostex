@@ -46,9 +46,7 @@ macro_rules! light_tokens {
             "--gx-glass-shadow:0 14px 36px rgba(89,89,89,0.12);--gx-glass-dim:var(--gx-glass-tint-light,rgba(247,247,247,0.7));",
             "--gx-backdrop:radial-gradient(60% 50% at 85% 100%,rgba(185,185,185,0.28),transparent 70%),radial-gradient(55% 45% at 5% 0%,rgba(165,165,165,0.3),transparent 70%),radial-gradient(40% 35% at 100% 0%,rgba(163,163,163,0.16),transparent 70%),linear-gradient(180deg,#f0f0f0 0%,#eeeeee 45%,#eeeeee 100%);--gx-backdrop-top:#f0f0f0;",
             "--gx-card-muted:#71717b;--gx-control:#18181b;",
-            "--gx-q-fill:rgba(255,255,255,0.74);--gx-q-muted:#55555e;--gx-q-line:rgba(24,24,24,0.1);--gx-q-well:rgba(24,24,24,0.055);",
-            "--gx-q-rim:inset 0 0 0 1.5px #fff,0 0 0 1px rgba(24,24,24,0.13);--gx-q-lift:0 12px 30px rgba(60,60,60,0.13);",
-            "--gx-soft:#fff;--gx-soft-edge:0 1px 4px rgba(24,24,24,0.2),0 0 0 0.5px rgba(24,24,24,0.12);",
+            "--gx-q-muted:#5b5b62;--gx-piece:rgba(24,24,24,0.075);--gx-piece-line:rgba(24,24,24,0.5);",
             "--gx-tick:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23fff' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.9 8.4l2.7 2.7 5.5-6.1'/%3E%3C/svg%3E\");",
             "--gx-tip-bg:rgba(252,252,252,0.78);--gx-tip-fg:#292929;--gx-tip-border:rgba(67,67,67,0.14);--gx-tip-shadow:0 10px 28px rgba(89,89,89,0.18)"
         )
@@ -122,10 +120,8 @@ pub(super) const THEME_STYLE: &str = concat!(
     "--gx-glass-shadow:0 16px 40px rgba(5,5,5,0.32);--gx-glass-dim:var(--gx-glass-tint-dark,rgba(12,12,12,0.68));",
     "--gx-backdrop:radial-gradient(60% 50% at 82% 100%,rgba(160,160,160,0.11),transparent 70%),radial-gradient(55% 45% at 8% 0%,rgba(122,122,122,0.13),transparent 70%),radial-gradient(40% 35% at 100% 0%,rgba(113,113,113,0.08),transparent 70%),linear-gradient(180deg,#131313 0%,#151515 32%,#161616 60%,#181818 84%,#191919 100%);--gx-backdrop-top:#131313;",
     "--gx-card-muted:#b4b8bf;--gx-control:#e5e5e5;",
-    // The question card (kit/question_card.css): its glass, small print, band line, note boxes, bright rim, the soft piece of a pick, and the check drawn on a pick's mark.
-    "--gx-q-fill:rgba(16,16,16,0.68);--gx-q-muted:#c3c8cf;--gx-q-line:rgba(255,255,255,0.13);--gx-q-well:rgba(255,255,255,0.07);",
-    "--gx-q-rim:inset 0 1px 0 rgba(255,255,255,0.48),inset 0 0 0 1px rgba(255,255,255,0.15);--gx-q-lift:0 14px 34px rgba(0,0,0,0.24);",
-    "--gx-soft:linear-gradient(180deg,rgba(255,255,255,0.18),rgba(255,255,255,0.13));--gx-soft-edge:inset 0 1px 0 rgba(255,255,255,0.24),inset 0 0 0 1px rgba(255,255,255,0.08);",
+    // The question card (kit/question_card.css): its small print, the piece under the picked answer with its line, and the check drawn on a pick's mark.
+    "--gx-q-muted:#b4b8bf;--gx-piece:rgba(255,255,255,0.09);--gx-piece-line:rgba(255,255,255,0.5);",
     "--gx-tick:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23141414' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.9 8.4l2.7 2.7 5.5-6.1'/%3E%3C/svg%3E\");",
     // The tooltip bubble: the app's tooltip under window glass, the frosted menus' material (the menu
     // colour #171717 over a blur), on the page's neutral glass (CDXC:SessionChat 2026-11-04 DECISION on KIT_STYLE's `#gx-tip`, kit.rs).
