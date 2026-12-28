@@ -68,6 +68,8 @@ impl NativeChatView {
         self.pane_hidden = false;
         self.cancel_hidden_image_trim();
         self.sync_pane_modal_windows(cx);
+        // A form that came while another chat was in front.
+        self.sync_resource_card(cx);
     }
 
     /// Stops or restarts this view's document (the runtime's `set_paused`).

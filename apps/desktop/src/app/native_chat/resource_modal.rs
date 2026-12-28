@@ -197,11 +197,13 @@ impl NativeChatView {
             .font_weight(FontWeight::MEDIUM)
             .text_color(p.strengthened(p.prose))
             .child(title.clone());
+        // For later, Snooze and Send take most of a small card's width.
+        let narrow = f32::from(window.bounds().size.width) / s < 440.0;
         let frame = CardFrame::new("resource-card", title, band, head)
             .body(body)
             .track_scroll(self.modal_form_scroll.clone())
             .on_text_menu(cx.listener(Self::panel_text_menu))
-            .foot(lead, buttons, false);
+            .foot(lead, buttons, narrow);
         let card = frame.draw(Some(heights), p);
         Some(if sends {
             self.with_form_send_key(id, card, cx).into_any_element()

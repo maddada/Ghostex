@@ -104,6 +104,8 @@ impl InboxPage {
             if row["secret"].is_object() {
                 body.extend(self.run_secret_field(row, p, window, cx));
                 buttons.extend(self.run_secret_buttons(&colors, cx));
+                // Decline and Save privately.
+                widths.extend([76.0, 140.0]);
             } else {
                 body.extend(self.card_ticks(run, entry, p, cx));
                 if row["choices"].as_array().is_none_or(Vec::is_empty) && row["multiple"] != true {

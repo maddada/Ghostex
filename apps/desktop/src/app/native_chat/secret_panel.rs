@@ -176,8 +176,11 @@ impl NativeChatView {
             cx.notify();
             return true;
         }
-        if self.type_on_card(id, keystroke, cx) {
+        if self.type_on_card(id.clone(), keystroke, cx) {
             return true;
+        }
+        if keystroke.key == "backspace" {
+            self.erase_early_secret(&id);
         }
         match keystroke.key.as_str() {
             "enter" => !super::keyboard::is_question_step_keystroke(keystroke),
@@ -206,6 +209,15 @@ impl NativeChatView {
             self.type_for_floating_secret(id, &pasted, cx);
         }
         true
+    }
+
+    /// Backspace before the field took what was typed: it takes the last character back. False when
+    /// nothing waits for the field.
+    fn erase_early_secret(&mut self, id: &str) -> bool {
+        match &mut self.secret_request_inputs.panel.early {
+            Some((of, typed)) if of == id => typed.pop().is_some(),
+            _ => false,
+        }
     }
 
     fn type_for_floating_secret(&mut self, id: String, words: &str, cx: &mut Context<Self>) {
@@ -253,6 +265,9 @@ impl NativeChatView {
         let Some(id) = self.secret_on_card() else {
             return false;
         };
+        if keystroke.key == "backspace" && self.erase_early_secret(&id) {
+            return true;
+        }
         self.type_on_card(id, keystroke, cx) || keystroke.key == "enter"
     }
 

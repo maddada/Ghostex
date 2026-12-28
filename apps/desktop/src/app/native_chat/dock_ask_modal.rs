@@ -534,21 +534,23 @@ impl Render for DockAskPanel {
                 }
             }
         });
-        // The question keys (issue #1069) act in the chat's own window, whose chat steps the form
-        // this one shows.
+        // The question keys (issue #1069) step the form this card shows, in the chat it belongs to:
+        // another chat of the window may have the keyboard by now.
         let step_chat = self.chat.clone();
         let panel = panel.on_action(
             move |action: &crate::app::hotkeys::RunConfiguredGhostexHotkey, _, cx| {
-                let steps =
-                    crate::app::hotkeys::gpui_question_step_for_action(&action.action_id).is_some();
-                let Some(main) = step_chat.read(cx).main_window.filter(|_| steps) else {
+                let step = crate::app::hotkeys::gpui_question_step_for_action(&action.action_id);
+                let main = step_chat.read(cx).main_window;
+                let (Some(step), Some(main)) = (step, main) else {
                     cx.propagate();
                     return;
                 };
-                let action = action.clone();
+                let chat = step_chat.clone();
                 cx.defer(move |cx| {
                     let _ = main.update(cx, |_, window, cx| {
-                        window.dispatch_action(Box::new(action), cx)
+                        chat.update(cx, |chat, cx| {
+                            chat.question_step_from_hotkey(step, window, cx)
+                        })
                     });
                 });
             },
