@@ -124,8 +124,6 @@ impl GhostexGpuiApp {
                 .gap(px(3.0 * scale))
                 .items_center()
                 .rounded(px(9.0 * scale))
-                .border_1()
-                .border_color(muted.opacity(0.35))
                 .cursor_pointer()
                 .role(gpui::Role::Button)
                 .aria_label(gpui::SharedString::from(tooltip))
