@@ -67,8 +67,6 @@ struct Picture {
     taken: Instant,
     /// The chat changed since.
     stale: bool,
-    /// The window's scale factor then. Zooming changes it.
-    factor: f32,
 }
 
 impl Picture {
@@ -150,6 +148,10 @@ enum How {
 #[derive(Default)]
 pub(super) struct Pictures {
     sliding: bool,
+    /// The window's scale factor in the last frame, and whether this one has another (zooming, or
+    /// another display). Nothing from before fits then, so every chat is laid out once.
+    factor: f32,
+    rescaled: bool,
     kept: HashMap<ContentId, Picture>,
     /// The pictures of chats that are live again. Held until those have been drawn, because a
     /// picture also holds its chat's scroll position and the like.
@@ -179,9 +181,21 @@ pub(super) struct Pictures {
 }
 
 impl Pictures {
-    pub(super) fn begin(&mut self, sliding: bool, focused: Option<ContentId>, chats: &[Coming]) {
+    pub(super) fn begin(
+        &mut self,
+        sliding: bool,
+        focused: Option<ContentId>,
+        chats: &[Coming],
+        factor: f32,
+    ) {
         self.sliding = sliding;
         self.leaving.clear();
+        self.rescaled = std::mem::replace(&mut self.factor, factor) != factor;
+        if self.rescaled {
+            self.leaving
+                .extend(self.kept.drain().map(|(_, picture)| picture));
+            self.bars.drop_all();
+        }
         self.live = std::mem::take(&mut self.live_now);
         self.turn = self.whose_turn(focused, chats);
         if self.turn.is_some() {
@@ -391,26 +405,27 @@ impl Pictures {
 
     /// How this frame shows the chat. For `How::Picture` it has one now.
     fn how(&mut self, look: &Look, window: &mut Window, view: &AnyView) -> How {
-        if look.small() {
-            return self.how_small(look, window, view);
-        }
-        if self.turn == Some(look.id) {
-            if look.opacity == 1.0 {
+        if self.rescaled || (self.turn == Some(look.id) && !look.small()) {
+            if look.opacity == 1.0 && !look.small() {
                 return How::Live;
             }
             // What fades in or out is never whole on screen, so it has to be drawn for its picture.
-            self.keep(look.id, look.place, None, window);
+            self.keep(look.id, look.place, None);
             return How::Picture;
         }
+        if look.small() {
+            return self.how_small(look, window, view);
+        }
         if let Some(picture) = self.kept.get(&look.id) {
-            if !picture.is_whole() || picture.factor != window.scale_factor() {
+            if !picture.is_whole() {
                 return How::Live;
             }
             let fits = same_size(picture.place.size, look.place.size);
             if self.sliding && !fits {
                 self.due_in(self.turn_in());
             } else if self.sliding && picture.stale {
-                self.due_in(FRESH.saturating_sub(picture.taken.elapsed()));
+                let fresh = FRESH.saturating_sub(picture.taken.elapsed());
+                self.due_in(fresh.max(self.turn_in()));
             }
             return How::Picture;
         }
@@ -423,9 +438,9 @@ impl Pictures {
         };
         let group = window.capture_view(look.id.0, view);
         if group.is_some() {
-            self.keep(look.id, place, group, window);
+            self.keep(look.id, place, group);
         } else if look.opacity < 1.0 {
-            self.keep(look.id, look.place, None, window);
+            self.keep(look.id, look.place, None);
         } else {
             return How::Live;
         }
@@ -438,8 +453,8 @@ impl Pictures {
         let kept = self.kept.get(&look.id);
         if let Some(picture) = kept {
             let wait = FRESH_SMALL.saturating_sub(picture.taken.elapsed());
-            let as_it_is = picture.is_whole() && picture.factor == window.scale_factor();
-            if as_it_is && same_size(&picture.place) && (!picture.stale || !wait.is_zero()) {
+            let fresh = !picture.stale || !wait.is_zero();
+            if fresh && picture.is_whole() && same_size(&picture.place) {
                 if picture.stale {
                     self.due_in(wait);
                 }
@@ -450,24 +465,18 @@ impl Pictures {
         if let Some(place) = last.filter(same_size)
             && let Some(group) = window.capture_view(look.id.0, view)
         {
-            self.keep(look.id, place, Some(group), window);
+            self.keep(look.id, place, Some(group));
         } else if std::mem::replace(&mut self.spent, true) {
             self.due_in(Duration::ZERO);
             return if known { How::Picture } else { How::Later };
         } else {
-            self.keep(look.id, look.place, None, window);
+            self.keep(look.id, look.place, None);
         }
         How::Picture
     }
 
     /// Without a `group` the frame being drawn records it.
-    fn keep(
-        &mut self,
-        id: ContentId,
-        place: Bounds<Pixels>,
-        group: Option<PaintedGroup>,
-        window: &Window,
-    ) {
+    fn keep(&mut self, id: ContentId, place: Bounds<Pixels>, group: Option<PaintedGroup>) {
         let changed = self.changed.remove(&id);
         let stale = changed && group.is_some();
         if stale {
@@ -478,7 +487,6 @@ impl Pictures {
             place,
             taken: Instant::now(),
             stale,
-            factor: window.scale_factor(),
         };
         self.leaving.extend(self.kept.insert(id, picture));
     }
