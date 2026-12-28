@@ -2291,9 +2291,14 @@ impl NativeChatView {
                     self.draft_revision = entry["version"]["revision"].as_u64().unwrap_or(1);
                     let restored = if entry["parked"] == true || entry["submitted"] == true { String::new() } else { entry["text"].as_str().unwrap_or_default().to_string() };
                     // Text that went in before the chat box was ready (typed keys or a review
-                    // comment pill) joins the restored draft the way a later one would.
+                    // comment pill) joins the restored draft.
                     let draft = match &local_draft {
-                        Some(local) => ghostex_gx_chat_core::composer::review_comments::append_to_draft(&restored, local),
+                        Some(local) => ghostex_gx_chat_core::composer::view_drafts::join_early_text(
+                            &restored,
+                            entry["updatedAt"].as_f64(),
+                            local,
+                            crate::app::gx_chat::now_millis() as f64,
+                        ),
                         None => restored,
                     };
                     let current_text = live_input.as_deref().unwrap_or(self.draft.as_str());
