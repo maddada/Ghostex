@@ -197,7 +197,7 @@ impl SettingsValues {
     /// (off) for that setup.
     ///
     /// CDXC:Theming 2026-12-03 WHY:
-    /// The Themes page, the Theme editor and the Window & Layout outline row read and save the look under the keys they always used; the store gives them the shown setup's values and saves to that setup (`setup_patch`), so every row edits one setup without each row knowing about the light-mode twins (packages/settings-catalog/src/setups.rs).
+    /// The Themes page, the Theme editor and General's pane outline row read and save the look under the keys they always used; the store gives them the shown setup's values and saves to that setup (`setup_patch`), so every row edits one setup without each row knowing about the light-mode twins (packages/settings-catalog/src/setups.rs).
     pub(crate) fn setup_view(&self, light: bool) -> SettingsValues {
         use ghostex_settings_catalog::setups;
         let mut map = (*self.settings).clone();
@@ -291,7 +291,7 @@ impl SettingsValues {
     /// contents: the normalizers hand back the default's own array when a list is empty, and the
     /// rows that care about a list's order pass their own comparison.
     pub(crate) fn is_modified(&self, key: &str) -> bool {
-        let Some(default) = settings_catalog().reset_value(key) else {
+        let Some(default) = self.reset_value(key) else {
             return false;
         };
         let value = self.value(key);
@@ -299,6 +299,15 @@ impl SettingsValues {
             (Value::Number(left), Value::Number(right)) => left.as_f64() != right.as_f64(),
             _ => value != default,
         }
+    }
+
+    /// What resetting `key` saves here: off for Unsend on an install that started without it.
+    fn reset_value(&self, key: &str) -> Option<Value> {
+        use ghostex_settings_catalog::unsend::{STARTED_OFF_KEY, SWITCH_KEY};
+        if key == SWITCH_KEY && self.bool(STARTED_OFF_KEY) {
+            return Some(Value::Bool(false));
+        }
+        settings_catalog().reset_value(key)
     }
 }
 
@@ -378,8 +387,8 @@ pub(crate) struct SettingsStore {
     /// tabs/extensions/page_tabs.rs), reopened next time (User, Q2044).
     extensions_tab: String,
     /// Settings > Cloud Boxes (`cloudServices` in `settingsModalNavigation`): the services the last
-    /// visit found set up, and whether the user left the fold of the others open
-    /// (tabs/cloud_boxes/service_groups.rs).
+    /// visit found set up, and whether the user opened or closed the fold of the others during this
+    /// one (not saved, tabs/cloud_boxes/service_groups.rs).
     cloud_services_on: Option<Vec<String>>,
     cloud_services_open: Option<bool>,
     /// Bumped whenever page content may have changed (never on scroll-only updates), so
@@ -486,7 +495,6 @@ impl SettingsStore {
                 .map(str::to_string)
                 .collect()
         });
-        store.cloud_services_open = cloud_services["open"].as_bool();
         store.extensions_tab = store
             .value("settingsModalNavigation")
             .get("extensionsTab")
@@ -840,7 +848,7 @@ impl SettingsStore {
 
     /// `resetSetting(key)`: back to `DEFAULT_ghostex_SETTINGS[key]`.
     pub(crate) fn reset_setting(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(default) = settings_catalog().reset_value(key) else {
+        let Some(default) = self.settings.reset_value(key) else {
             return;
         };
         self.update_setting(key, default, cx);
@@ -1365,7 +1373,7 @@ impl SettingsStore {
     /// section deep link (`initialSection: "power"`, `"sidebarTags"` with `createTag`) opens the
     /// page that renders that section, whichever General page (or `settings`) the message named.
     /// A Terminal section wins over any page named: Terminal colours was on Themes and Terminal
-    /// text on Text & Fonts until 2026-12-27, and links that name those pages still work.
+    /// text on General (then Text & Fonts) until 2026-12-27, and links that name them still work.
     fn initial_tab(&self) -> SettingsTabId {
         let section_page = self
             .request
@@ -1824,10 +1832,9 @@ impl SettingsStore {
         if !self.dismissed_row_cards.is_empty() {
             state["dismissedRowCards"] = json!(self.dismissed_row_cards);
         }
-        if self.cloud_services_on.is_some() || self.cloud_services_open.is_some() {
+        if self.cloud_services_on.is_some() {
             state["cloudServices"] = json!({
                 "on": self.cloud_services_on,
-                "open": self.cloud_services_open,
             });
         }
         state
@@ -1894,14 +1901,14 @@ impl SettingsStore {
         self.persist_navigation(cx);
     }
 
-    /// The fold of the other services as the user left it; `None` until they touch it.
+    /// The fold of the other services as the user left it since Settings opened; `None` until they
+    /// touch it.
     pub(crate) fn cloud_services_open(&self) -> Option<bool> {
         self.cloud_services_open
     }
 
     pub(crate) fn set_cloud_services_open(&mut self, open: bool, cx: &mut Context<Self>) {
         self.cloud_services_open = Some(open);
-        self.persist_navigation(cx);
         self.notify_content(cx);
     }
 

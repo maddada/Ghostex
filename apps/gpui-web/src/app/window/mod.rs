@@ -88,6 +88,7 @@ pub(crate) fn attach_gpui_app_modal_window_to_main_window(
 /// The Space editor dialog (the desktop's file): Settings' icon pickers and searchable lists use
 /// its icon allowlist and scorer.
 pub(crate) mod space_editor_modal;
+pub(crate) mod window_name;
 
 /// Where the Settings window was last left (the desktop's `visual_page_modal/frame.rs`, which moves
 /// native windows across displays). A page's Settings opens centred over the page each time, so

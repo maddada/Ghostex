@@ -5,6 +5,7 @@ use super::seats::{SEATS_GAP, seat_sizes};
 use super::*;
 
 pub(super) const BAR_HEIGHT: f32 = 60.0;
+pub(super) const BAR_FOOT: f32 = 14.0;
 /// What the bar keeps free at its sides.
 const BAR_EDGE: f32 = 18.0;
 
@@ -154,7 +155,7 @@ impl NativeChatView {
                     .gap(px(SEATS_GAP * s))
                     .px(px(BAR_EDGE * s))
                     .pt(px(12.0 * s))
-                    .pb(px(14.0 * s))
+                    .pb(px(BAR_FOOT * s))
                     .children(bar),
             )
             .into_any_element()
@@ -170,7 +171,6 @@ impl NativeChatView {
     ) -> Vec<AnyElement> {
         let s = p.scale;
         let seats = &value["seats"];
-        let alone = value["solo"] == true;
         // The panel's edges take a pixel each.
         let sizes = seat_sizes((room - 2.0) / s - 2.0 * BAR_EDGE);
         let empty = |width: f32| {
@@ -201,7 +201,7 @@ impl NativeChatView {
                 seat.on_click(cx.listener(move |this, _, _, cx| this.invoke(command.clone(), cx)))
             })
         };
-        let mut bar: Vec<Option<(bool, AnyElement)>> = Vec::new();
+        let mut bar: Vec<Option<AnyElement>> = Vec::new();
         let later = &seats["later"];
         bar.push(later.is_object().then(|| {
             let seat = Seat {
@@ -209,8 +209,7 @@ impl NativeChatView {
                 icon: (text(later, "label") == "Later").then_some("titlebar/clock.svg"),
                 ..plain("inbox-catch-up-later", later)
             };
-            let has = later["command"].is_object();
-            (has, runs(seat, &later["command"], cx).into_any_element())
+            runs(seat, &later["command"], cx).into_any_element()
         }));
         let snooze = &seats["snooze"];
         bar.push(snooze.is_object().then(|| {
@@ -229,20 +228,18 @@ impl NativeChatView {
                     cx.notify();
                 }))
             });
-            (has, button.into_any_element())
+            button.into_any_element()
         }));
         let reply = &seats["reply"];
         bar.push(reply.is_object().then(|| {
-            let has = reply["reply"].is_object();
             let seat = Seat {
                 hotkey: Some("catchUpReply"),
                 ..plain("inbox-catch-up-reply", reply)
             };
-            (has, self.catch_up_reply_seat(reply, seat, p, cx))
+            self.catch_up_reply_seat(reply, seat, p, cx)
         }));
         let fourth = &seats["fourth"];
         bar.push(fourth.is_object().then(|| {
-            let has = fourth["command"].is_object();
             let link = fourth["link"] == true;
             let seat = Seat {
                 hotkey: link.then_some("catchUpOpenLink"),
@@ -266,7 +263,7 @@ impl NativeChatView {
                     }),
                 )
             });
-            (has, button.into_any_element())
+            button.into_any_element()
         }));
         let next = &seats["next"];
         let ends = text(value, "phase") == "end";
@@ -289,19 +286,18 @@ impl NativeChatView {
                     this.invoke(command.clone(), cx);
                 }
             }));
-            (true, button.into_any_element())
+            button.into_any_element()
         }));
         let last = bar.len() - 1;
         bar.into_iter()
             .enumerate()
-            .filter_map(|(place, seat)| match seat {
-                Some((has, seat)) => (has || !alone).then_some(seat),
-                None if alone => None,
-                None => Some(empty(if place == last {
+            .map(|(place, seat)| match seat {
+                Some(seat) => seat,
+                None => empty(if place == last {
                     sizes.last
                 } else {
                     sizes.seat
-                })),
+                }),
             })
             .collect()
     }

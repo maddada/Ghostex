@@ -313,6 +313,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "790800c06ddd21fb",
         changes: "- **Check scoped Claude resets (such as `Fable`) before spending them:** never spend a limit reset (`ghostex accounts use-reset`) on your own. A `scope`-labeled Claude reset like `Fable` (`clears: [\"seven_day_overage_included\"]`) only clears Fable's weekly bucket — it does not reset regular weekly (`7d`) usage for Opus or Sonnet. Before running `use-reset` on a scoped reset (even when the user asks to use a reset), check that bucket's current usage first (`ghostex accounts status` / `--json`); if Fable is at 0% or only regular `7d` is full, do not spend it silently — tell the user plainly that it only clears Fable (currently 0%) and won't give Opus or Sonnet any room, so using it would waste the reset.",
     },
+    CoordinatorRelease {
+        version: "2.49",
+        instructions: "78a2147ddcea77fc",
+        changes: "- **Typed answers in `item show` / `item list`:** free-text answers on settled asks now show a short placeholder by default instead of printing the user's whole typed reply. Pass `--answers` when you actually need the full text.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

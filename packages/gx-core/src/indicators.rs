@@ -23,6 +23,8 @@
 //! The app runtime port (family F2) moves the derivation here, fed from the store, so the status
 //! item no longer waits on the runtime's projection.
 
+use std::collections::HashMap;
+
 use serde_json::{Map, Value};
 
 use crate::core::Core;
@@ -190,6 +192,10 @@ pub fn indicator_candidates(
                         || url.starts_with("data:image/svg+xml;base64,")
                 })
                 .map(str::to_string);
+            let mut numbers: HashMap<&str, usize> = HashMap::with_capacity(unsorted.len());
+            for (index, row) in unsorted.iter().enumerate() {
+                numbers.entry(&row.sidebar_session_id).or_insert(index + 1);
+            }
             for session in &core_group.sessions {
                 if candidates.len() >= MAX_CANDIDATES {
                     return candidates;
@@ -199,11 +205,12 @@ pub fn indicator_candidates(
                 if row.is_borrowed_thread() {
                     continue;
                 }
-                let session_number = unsorted
-                    .iter()
-                    .position(|candidate| candidate.sidebar_session_id == row.sidebar_session_id)
-                    .unwrap_or_default()
-                    + 1;
+                // A muted project's sessions stay in the list, waiting on nothing.
+                let muted = row.muted;
+                let session_number = numbers
+                    .get(row.sidebar_session_id.as_str())
+                    .copied()
+                    .unwrap_or(1);
                 // `parseGxserverPresentationProjectSessionId` reads only this computer's ids, so a
                 // remote row outside a project group counts nowhere, as there.
                 let row_project = row
@@ -220,12 +227,13 @@ pub fn indicator_candidates(
                     icon_data_url: icon_data_url.clone(),
                     last_interaction_at: row.last_interaction_at.clone(),
                     order: candidates.len(),
-                    pending_question: row.has_question(),
+                    pending_question: !muted && row.has_question(),
                     project_id,
                     project_title,
                     session_id: row.sidebar_session_id.clone(),
                     // An approval waits on the user even under a title that settled to idle.
                     status: match row.activity.as_str() {
+                        _ if muted => "available",
                         _ if row.awaiting_approval => "attention",
                         "attention" => "attention",
                         "working" => "working",

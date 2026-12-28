@@ -1,23 +1,19 @@
-//! Who sent an Inbox item, as the row, its card and the notice card show it, and the way back from
+//! Who sent an Inbox item, as its cards show it, and the way back from
 //! the chat it opened (gx-chat-core extras/inbox_sender.rs has the user's words and the rule).
 
 use gpui::{AnyElement, Context, FontWeight, Window, div, prelude::*, px, svg};
 use serde_json::{Value, json};
 
 use super::appearance::ChatAppearance;
+use super::chat_text_look::{PROSE_LINE_HEIGHT, PROSE_SIZE};
 use super::cursor::ChatCursor as _;
+use super::floating_card::CARD_PAD_X;
 use super::state::NativeChatView;
 use super::transcript::text;
-use super::work_cards::dock_text_width;
 
 /// The words of the jump, wherever it is offered.
 const OPEN_CHAT: &str = "Open the chat";
-/// A longer name is cut on a row, and below the least the logo stands alone.
-const NAME_MAX: f32 = 170.0;
-const NAME_LEAST: f32 = 80.0;
 const ICON: f32 = 13.0;
-const GAP: f32 = 5.0;
-const PAD: f32 = 7.0;
 
 /// The Inbox item a chat was opened from.
 #[derive(Clone, Debug)]
@@ -47,24 +43,6 @@ pub(super) fn has_sender(row: &Value) -> bool {
     row["openThread"].is_object() && row["sender"]["own"] == false
 }
 
-/// How wide the sender's name may be on a row that has `room` for the sender: cut when it needs more,
-/// 0 for the logo alone.
-pub(super) fn sender_name_width(row: &Value, room: f32, p: &ChatAppearance, cx: &gpui::App) -> f32 {
-    let whole = dock_text_width(&text(&row["sender"], "title"), 13.0, p, cx).ceil() + 1.0;
-    let left = room - (ICON + 2.0 * PAD + GAP);
-    if whole.min(NAME_LEAST) > left {
-        0.0
-    } else {
-        whole.min(NAME_MAX).min(left)
-    }
-}
-
-/// The room the sender takes among a row's buttons with a name of `name`
-/// (`sender_name_width`).
-pub(super) fn sender_width(name: f32) -> f32 {
-    ICON + 2.0 * PAD + if name > 0.0 { GAP + name } else { 0.0 }
-}
-
 impl NativeChatView {
     /// Opens the chat that sent `row`, where it sent it; `beside` in a pane of its own (Option or
     /// Alt). What the row stood on (its card, Catch up, the Work panel) closes first.
@@ -89,63 +67,6 @@ impl NativeChatView {
             self.invoke(catch_up, cx);
         }
         self.open_work_target(open, window, cx);
-    }
-
-    /// The sender on a row: the agent's logo and the chat's name; without room for it (`name`, `sender_name_width`) the
-    /// logo alone, with the name in its tooltip.
-    pub(super) fn row_sender(
-        &self,
-        id: &str,
-        row: &Value,
-        name_width: f32,
-        p: &ChatAppearance,
-        cx: &Context<Self>,
-    ) -> Option<AnyElement> {
-        if !has_sender(row) {
-            return None;
-        }
-        let s = p.scale;
-        let name = crate::app::screenshot_mode::masked_string(text(&row["sender"], "title"));
-        let tip = format!("{OPEN_CHAT}: {name}");
-        let row = row.clone();
-        Some(
-            div()
-                .id(gpui::SharedString::from(format!("inbox-sender:{id}")))
-                .role(gpui::Role::Button)
-                .aria_label(tip.clone())
-                .flex_shrink_0()
-                .h(px(22.0 * s))
-                .flex()
-                .items_center()
-                .gap(px(GAP * s))
-                .px(px(PAD * s))
-                .rounded(px(6.0 * s))
-                .text_size(px(13.0 * s))
-                .line_height(px(19.0 * s))
-                .text_color(p.card_muted)
-                .chat_cursor_pointer()
-                .hover(|style| {
-                    style
-                        .bg(p.foreground.opacity(0.08))
-                        .text_color(p.foreground)
-                })
-                .tooltip(move |window, cx| {
-                    crate::app::screenshot_mode::tooltip(tip.clone())
-                        .keys(super::composer::hotkey_chord(Some("inboxOpenChat")))
-                        .build(window, cx)
-                })
-                .child(sender_logo(&row["sender"], p))
-                .when(name_width > 0.0, |chip| {
-                    chip.child(div().max_w(px(name_width * s)).truncate().child(name))
-                })
-                .on_click(
-                    cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                        cx.stop_propagation();
-                        this.open_sender_chat(&row, event.modifiers().alt, window, cx);
-                    }),
-                )
-                .into_any_element(),
-        )
     }
 
     /// "From", the sender's logo and name, on a card: a click opens its chat where this was sent.
@@ -208,6 +129,32 @@ impl NativeChatView {
                 )
                 .into_any_element(),
         )
+    }
+
+    /// A floating card's title with its sender under it (floating_card.rs).
+    pub(super) fn head_with_sender(
+        &self,
+        head: impl IntoElement,
+        row: &Value,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let s = p.scale;
+        let sender = self.sender_line(row, p, cx).map(|line| {
+            div()
+                .px(px(CARD_PAD_X * s))
+                .pb(px(10.0 * s))
+                .text_size(px(PROSE_SIZE * 0.93 * s))
+                .line_height(px(PROSE_LINE_HEIGHT * s))
+                .child(line)
+        });
+        div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .child(head)
+            .children(sender)
+            .into_any_element()
     }
 
     /// The Inbox item this chat was opened from; its pill stands at the chat box until it is used or

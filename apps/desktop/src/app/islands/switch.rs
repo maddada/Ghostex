@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use ghostex_gx_core::sidebar_rail::{RAIL_CLASSIC_ITEM, RAIL_FLOW_ITEM, rail_kept, rail_layout};
 use ghostex_gx_core::{ProjectKey, SessionKey};
-use ghostex_islands_core::{ContentId, LaneId};
+use ghostex_islands_core::{ContentId, LaneId, TileId};
 use ghostex_settings_catalog::built_in_extensions::ISLANDS;
 use ghostex_settings_catalog::flow;
 use gpui::{
@@ -16,6 +16,7 @@ use serde_json::Value;
 use super::bar_buttons::AskedSlot;
 use super::chats::{IslandChat, shell_id};
 use super::comeback::Closed;
+use super::empty_project::EmptyProjectAsked;
 use super::flow::LaneBook;
 use super::lanes::TakenAway;
 use super::page_bar::PageAsked;
@@ -108,6 +109,8 @@ pub(crate) struct Islands {
     /// What the views show (`view_project_snapshot`); `None` while Classic shows.
     pub(super) project: Option<GpuiProjectSnapshot>,
     pub(super) asked_slot: Option<AskedSlot>,
+    /// Whose menu of New pane was opened last.
+    pub(super) new_pane_menu: Option<Option<TileId>>,
     /// Classic came back and the keyboard is still with what the strip last drew.
     keyboard_left_behind: bool,
 }
@@ -160,6 +163,7 @@ impl Islands {
             chat_in_front: None,
             project: None,
             asked_slot: None,
+            new_pane_menu: None,
             keyboard_left_behind: false,
         }
     }
@@ -214,7 +218,7 @@ impl GhostexGpuiApp {
             ));
             let stage = self.islands_stage(cx);
             self.islands.lanes.back = true;
-            if stage.read(cx).scene.lanes.contents().next().is_none() {
+            if stage.read(cx).scene.lanes.all().next().is_none() {
                 self.islands_start_with_classics_chat(cx);
             }
             self.session_popup_settle(cx);
@@ -237,6 +241,7 @@ impl GhostexGpuiApp {
         self.persist_shell_layout_state();
         // What waited for the islands to stand still shows, and the strips start or stop.
         self.gx_store_flow_after_slide(cx);
+        self.failed_starts_change_layout(cx);
         self.gx_store_unified_sidebar_changed(&Default::default(), cx);
         cx.notify();
     }
@@ -378,7 +383,7 @@ impl GhostexGpuiApp {
         self.agents_workspace.active_session_in_pane(pane)
     }
 
-    /// With nothing open here, the first time for one, the strip starts with the chat or terminal
+    /// Without any strip, the first time for one, the first strip starts with the chat or terminal
     /// that is open in Classic, as it shows there. Who has none open gets the empty message box.
     fn islands_start_with_classics_chat(&mut self, cx: &mut Context<Self>) {
         let Some(shell) = self.classics_open_session() else {
@@ -437,6 +442,8 @@ impl GhostexGpuiApp {
             self.gx_store_space_stays_for(&session);
             self.gx_store_select_opened_session(&session, cx);
         } else if let Some(session) = self.strips_last_session() {
+            // Classic has a side chat beside its main chat, never in its place.
+            let session = self.gx_store_main_chat_of(&session).unwrap_or(session);
             self.gx_store_space_stays_for(&session);
             self.gx_store_focus_session_row(
                 &session.to_sidebar_session_id(),
@@ -521,6 +528,10 @@ impl GhostexGpuiApp {
         .detach();
         cx.subscribe(&stage, |this, _, taken: &TakenAway, cx| {
             this.islands_moved(&taken.0, cx);
+        })
+        .detach();
+        cx.subscribe(&stage, |this, _, asked: &EmptyProjectAsked, cx| {
+            this.empty_project_asked(asked, cx);
         })
         .detach();
         cx.subscribe(&stage, |this, _, asked: &AddTabAsked, cx| {
@@ -610,11 +621,15 @@ impl GhostexGpuiApp {
         {
             let news = self.islands_news(cx);
             let faces = self.island_faces();
+            // What a project offers is asked for the strip's.
+            let views = self.in_view_scope(Some(&Default::default()), |app| app.pinned_views());
             let chat_comes = self.islands_chat_comes();
-            stage.update(cx, |stage, _| {
+            let empty = self.empty_projects(&stage, cx);
+            stage.update(cx, |stage, cx| {
+                stage.show_empty(empty, cx);
                 stage.chat_comes = chat_comes;
                 stage.open_menu_trigger = open_menu_trigger;
-                stage.show(faces, place);
+                stage.show(faces, views, place);
             });
             window.render_view_this_frame(stage.entity_id());
             let news = (first || !news.is_empty()).then_some(news);

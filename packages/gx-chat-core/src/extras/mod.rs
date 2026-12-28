@@ -32,6 +32,7 @@ pub mod dock_stack;
 pub mod docs_question;
 pub mod document;
 pub mod gbot_desk;
+pub(crate) mod inbox_actions;
 pub mod inbox_catch_up;
 pub mod inbox_dismiss_all;
 pub mod inbox_fold;

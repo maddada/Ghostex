@@ -299,6 +299,8 @@ impl IslandsStage {
         let outside_room = if outside { OUTSIDE } else { 0.0 };
         let (slots, named) =
             self.bar_slots_in(tile, width, spare - outside_room, free - marks, window, cx);
+        let taken = bar_buttons::width(&slots, named, window);
+        let views = self.bar_views(tile, spare - outside_room - taken);
         let (more_owner, place, places) = {
             // Its menu has what is not in it.
             let mut bars = self.bars.borrow_mut();
@@ -308,6 +310,7 @@ impl IslandsStage {
             drawn.tabs.borrow_mut().clear();
             drawn.buttons.borrow_mut().clear();
             drawn.slots = slots.iter().map(|(slot, ..)| *slot).collect();
+            drawn.views = views.iter().map(|view| view.mode).collect();
             (
                 drawn.more.clone(),
                 drawn.place.clone(),
@@ -323,8 +326,8 @@ impl IslandsStage {
             .iter()
             .any(|(slot, ..)| *slot == HeaderSlot::SessionDetails);
         let cards = current.then(|| self.cards_hang_from_dots(details_too, cx));
-        let buttons = ends + bar_buttons::width(&slots, named, window);
-        let slots = self.render_bar_slots(tile, &slots, named, window, cx);
+        let buttons = ends + taken + views.len() as f32 * (BUTTON + GAP);
+        let slots = self.render_bar_slots(tile, &slots, views, named, window, cx);
         let controls = page_controls_least(true) + outside_room;
         let beside = room - add_tab_room - buttons - 2.0 * GAP - controls;
         let annotate = beside >= if alone { marks } else { NAME_LEAST };

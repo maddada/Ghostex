@@ -393,6 +393,7 @@ impl GhostexGpuiApp {
                     );
                     settings.insert(INTERFACE_SCALE_SETTING.into(), f64::from(next).into());
                     crate::shared_settings::install(settings);
+                    crate::shared_settings::sync_app_zoom(cx);
                     cx.refresh_windows();
                 }
             }

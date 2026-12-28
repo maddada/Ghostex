@@ -401,6 +401,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/deleteSyncedProjectGroup"
         | "/api/setSettingsSyncPrimary"
         | "/api/answerSettingsSyncOffer"
+        | "/api/previewSettingsSync"
+        | "/api/turnOnSettingsSync"
         | "/api/restoreSettingsSyncBackup" => remote_allowed(path),
         // The phone and a desktop connected to this computer turn Autopilot on and off and read its log too.
         "/api/autopilot" => remote_allowed(path),
@@ -456,8 +458,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // The GPUI web build's settings (server/shared_settings_watch.rs): this computer's own clients.
         "/api/readSharedSettings" => full_local(path),
         // The "How Ghostex works" Live page this computer's app opens after onboarding
-        // (ghostex_way_page.rs).
-        "/api/openGhostexWayPage" => full_local(path),
+        // (ghostex_way_page.rs) and the onboarding pictures it shares with the desktop modal.
+        "/api/openGhostexWayPage" | "/api/ghostexWayAsset" => full_local(path),
         // The tray icon's status and its rows for connected computers' sessions (server/src/tray/):
         // only this computer's tray helper.
         crate::tray::TRAY_STATUS_ENDPOINT | crate::tray::TRAY_SHOW_SESSION_ENDPOINT => {

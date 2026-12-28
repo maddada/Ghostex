@@ -87,7 +87,7 @@ export function codeGrammarsComponentIdentity(platform) {
   return {
     componentVersion,
     downloadTag: `code-grammars-${componentVersion}`,
-    archiveName: platform ? `code-grammars-${componentVersion}-${platform}.tar.gz` : undefined,
+    archiveName: platform ? `code-grammars-${componentVersion}-${platform}.tar.xz` : undefined,
     artifactName: platform ? `code-grammars-component-${platform}` : undefined,
   };
 }

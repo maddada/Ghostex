@@ -1,11 +1,12 @@
 //! The tabs in the bar of an island that holds several.
 
 use ghostex_islands_core::metrics::{HEADER_H, RADIUS as ISLAND_RADIUS};
-use ghostex_islands_core::{Action, DragSource, Hit, Phase, TabId, Tile, TileId};
+use ghostex_islands_core::{Action, DragSource, Hit, Phase, TabId, TabSpot, Tile, TileId};
 use gpui::{
-    AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement as _, MouseButton,
-    MouseDownEvent, ParentElement as _, Pixels, Point, Role, StatefulInteractiveElement as _,
-    Styled as _, Window, div, point, prelude::FluentBuilder as _, px,
+    AnyElement, Bounds, ClickEvent, Context, Div, InteractiveElement as _, IntoElement as _,
+    MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Role,
+    StatefulInteractiveElement as _, Styled as _, Window, div, point, prelude::FluentBuilder as _,
+    px,
 };
 use gpui_component::ElementExt as _;
 
@@ -13,6 +14,7 @@ use super::bar::{SPEAKER, TEXT, button, dot, sound, tab_icon, text_width, title}
 use super::stage::{CloseAsked, IslandsStage, on_stage};
 use crate::app::consts::WORKAREA_VIEW_TAB_GAP;
 use crate::app::helpers::*;
+use crate::app::render::view_tab_strip::view_strip_drop_line;
 
 /// The second click of a double-click on a close button. The next tab's button is under the pointer
 /// by then, and a double-click closes one tab, not two.
@@ -80,7 +82,13 @@ impl IslandsStage {
             // After the mouse closed a tab they stay where they are.
             let held = drawn.strip.held_width().is_some();
             let same = before.map(|(id, ..)| id) == shown;
-            if before != drawn.revealed && !(held && same) {
+            // Nor when only the room changed after the active one was scrolled out of view: a pane
+            // that is no longer the focused one shows other buttons, and its tabs would jump back.
+            let place = before.map(|(id, index, ..)| (id, index));
+            if place != shown.map(|id| (id, tile.active)) {
+                drawn.scrolled_away = false;
+            }
+            if before != drawn.revealed && !(held && same) && !drawn.scrolled_away {
                 drawn.scroll.scroll_to_item(tile.active);
             }
             (drawn.strip.clone(), drawn.scroll.clone())
@@ -90,6 +98,7 @@ impl IslandsStage {
         strip.drew(width);
         let tabs = (0..count).filter_map(|i| self.tab(tile, i, width, window, cx));
         let tabs = tabs.collect::<Vec<_>>();
+        let mark = self.scene.tab_mark().filter(|(into, _)| *into == tile.id);
         div()
             .id("tabs")
             .flex_none()
@@ -106,6 +115,7 @@ impl IslandsStage {
                 }
             }))
             .children(tabs)
+            .children(mark.map(|(_, index)| self.drop_line(index, count, width)))
             .into_any_element()
     }
 
@@ -122,9 +132,9 @@ impl IslandsStage {
         if phase == Phase::Momentum && !self.tabs_scrolled {
             return false;
         }
-        let scroll = self.tabs_under(position);
-        self.tabs_scrolled = scroll.is_some();
-        let Some(scroll) = scroll else {
+        let under = self.tabs_under(position);
+        self.tabs_scrolled = under.is_some();
+        let Some((tile, scroll)) = under else {
             return false;
         };
         let by = if dx.abs() > dy.abs() { dx } else { dy };
@@ -132,12 +142,20 @@ impl IslandsStage {
         let x = (at.x + px(by)).clamp(-scroll.max_offset().x, px(0.0));
         if x != at.x {
             scroll.set_offset(point(x, at.y));
+            if let Some(bar) = self.bars.borrow_mut().get_mut(&tile) {
+                let active = self.scene.lanes.tile(tile).map_or(0, |tile| tile.active);
+                let view = scroll.bounds();
+                bar.scrolled_away = scroll.bounds_for_item(active).is_some_and(|tab| {
+                    tab.left() + x < view.left() - px(1.0)
+                        || tab.right() + x > view.right() + px(1.0)
+                });
+            }
             cx.notify();
         }
         true
     }
 
-    fn tabs_under(&self, position: Point<Pixels>) -> Option<gpui::ScrollHandle> {
+    fn tabs_under(&self, position: Point<Pixels>) -> Option<(TileId, gpui::ScrollHandle)> {
         if self.scene.swiping() || self.scene.in_overview() {
             return None;
         }
@@ -153,7 +171,48 @@ impl IslandsStage {
         let scroll = &bars.get(&tile)?.scroll;
         let several = self.scene.lanes.tile(tile)?.tabs.len() > 1;
         (several && scroll.max_offset().x > px(0.0) && scroll.bounds().contains(&position))
-            .then(|| scroll.clone())
+            .then(|| (tile, scroll.clone()))
+    }
+
+    /// Tells the scene where the tabs are, for what is dragged over them.
+    pub(super) fn note_tab_spots(&mut self) {
+        let bars = self.bars.borrow();
+        let spots = bars.iter().filter_map(|(id, bar)| {
+            let tile = self.scene.lanes.tile(*id)?;
+            let from = bar.place.get()?.left();
+            let tabs = bar.tabs.borrow();
+            let spot = |(id, at): &(TabId, Bounds<Pixels>)| {
+                let index = tile.tabs.iter().position(|tab| tab.id == *id)?;
+                // Those that are scrolled away have no width.
+                (at.size.width > px(0.0)).then(|| TabSpot {
+                    index,
+                    left: (at.left() - from).as_f32(),
+                    right: (at.right() - from).as_f32(),
+                })
+            };
+            let spots = tabs.iter().filter_map(spot).collect::<Vec<_>>();
+            (!spots.is_empty()).then_some((*id, spots))
+        });
+        let spots = spots.collect();
+        drop(bars);
+        self.scene.set_tab_spots(spots);
+    }
+
+    /// The line where a dragged tab would land, as Classic draws it (CDXC:Workarea 2026-09-21
+    /// DECISION on `view_strip_drop_line`): before tab `index`, or behind the last one.
+    fn drop_line(&self, index: usize, count: usize, width: f32) -> Div {
+        let at_scale = |length: f32| px(length * self.scale);
+        let mut x = at_scale(index as f32 * (width + BETWEEN));
+        if index >= count {
+            // It has no gap there, and past the strip's end it would be cut off.
+            x += px(WORKAREA_VIEW_TAB_GAP - 1.0) - at_scale(BETWEEN);
+        }
+        div()
+            .absolute()
+            .left(x)
+            .top(at_scale(FROM_EDGE))
+            .h(at_scale(HEIGHT))
+            .child(view_strip_drop_line(index == 0))
     }
 
     /// The tab of `tile` that is drawn there.

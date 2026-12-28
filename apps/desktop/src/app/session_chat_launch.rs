@@ -23,8 +23,16 @@ impl GhostexGpuiApp {
     ) {
         let background = cx.background_executor().clone();
         let asked = self.gx_store_asked_from();
+        let start = self.gx_store_start_of_agent(
+            &message.project_id,
+            &message.agent_id,
+            message.account_id.as_deref(),
+            message.first_input_draft.as_deref(),
+            draft_move.clone(),
+        );
         cx.spawn(async move |this, cx| {
             let request_id = message.request_id;
+            let opens_with_text = message.first_input_draft.is_some();
             let created = background.spawn(async move {
                 gpui_create_local_project_workspace_agent_record(
                     &message.project_id,
@@ -42,10 +50,11 @@ impl GhostexGpuiApp {
                     attach_key = Some(key.clone());
                     // CDXC:AgentLauncher 2026-10-04 WHY:
                     // The agent CLI's own startup is the longest wait before a new chat's composer can show its model and status line, so the provider start (inside the attach plan) runs beside the read that mounts the chat instead of after it.
-                    let plan_key = key.clone();
-                    let plan = background.spawn(async move {
-                        gpui_prepare_local_workspace_attach_terminal_plan(&plan_key, GpuiLocalWorkspaceAttachIntent::Attach).map(|plan| (plan_key, plan))
+                    let start_agent = |plan_key: GpuiLocalWorkspaceSessionKey| background.spawn(async move {
+                        gpui_prepare_local_workspace_attach_terminal_plan(&plan_key, GpuiLocalWorkspaceAttachIntent::Attach).map(|plan| (plan_key, plan)).map_err(GpuiGxserverRpcError::from)
                     });
+                    // CDXC:Drafts 2026-12-28 WHY: gxserver types a text that no chat has claimed into the agent's terminal. A chat that stays behind for a user who went elsewhere was then empty when they opened it, so its agent waits for that.
+                    let plan = (!opens_with_text).then(|| start_agent(key.clone()));
                     let preview_key = key.clone();
                     let metadata = background.spawn(async move {
                         gpui_gxserver_rpc_result("/api/attachSessionMetadata", &serde_json::json!({
@@ -53,13 +62,14 @@ impl GhostexGpuiApp {
                         }), std::time::Duration::from_secs(15))
                     }).await;
                     let _ = this.update(cx, |this, cx| {
+                        // Its text is in the new chat now, wherever the user is.
+                        this.gx_store_finish_draft_move(draft_move.take(), cx);
                         // It waits in the sidebar for a user who went elsewhere.
                         opens = this.gx_store_created_session_opens(&asked, &key);
                         if !opens {
                             return;
                         }
                         this.gx_store_take_created_session(&key, cx);
-                        this.gx_store_finish_draft_move(draft_move.take(), cx);
                         this.local_workspace_latest_focus_key = Some(key.clone());
                         this.local_workspace_attach_pending.insert(key.clone());
                         let workspace_key = GpuiWorkspaceTerminalSessionKey::Local(key.clone());
@@ -68,7 +78,11 @@ impl GhostexGpuiApp {
                             this.show_pending_agents_chat_launch(workspace_key, &metadata, this.agents_workspace.focused_pane, true, cx);
                         }
                     });
-                    plan.await
+                    match plan {
+                        Some(plan) => plan.await.map(Some),
+                        None if opens => start_agent(key).await.map(Some),
+                        None => Ok(None),
+                    }
                 }
                 Err(error) => Err(error),
             };
@@ -77,8 +91,9 @@ impl GhostexGpuiApp {
                     this.local_workspace_attach_pending.remove(key);
                 }
                 let outcome = match result {
-                    Ok(_) if !opens => Ok(()),
-                    Ok((key, plan)) => {
+                    Ok(None) => Ok(()),
+                    Ok(Some(_)) if !opens => Ok(()),
+                    Ok(Some((key, plan))) => {
                         if this.local_workspace_latest_focus_key.as_ref() != Some(&key) {
                             return;
                         }
@@ -86,16 +101,19 @@ impl GhostexGpuiApp {
                         if opened {
                             Ok(())
                         } else {
-                            Err("Ghostex could not open the new agent session.".to_string())
+                            Err("Ghostex could not open the new agent session.".to_string().into())
                         }
                     }
                     Err(error) => Err(error),
                 };
-                if let Err(error) = &outcome {
-                    this.show_agent_launch_failure(error, cx);
+                match &outcome {
+                    // It was made, and its chat is there to say so.
+                    Err(error) if attach_key.is_some() => this.show_agent_launch_failure(&start, &error.message, cx),
+                    Err(error) => this.gx_store_native_start_failed(start, error, cx),
+                    Ok(()) => {}
                 }
                 if let Some(request_id) = request_id.as_deref() {
-                    this.dispatch_gpui_first_launch_create_project_session_result(request_id, outcome.is_ok(), outcome.as_ref().err().map(String::as_str), cx);
+                    this.dispatch_gpui_first_launch_create_project_session_result(request_id, outcome.is_ok(), outcome.as_ref().err().map(|error| error.message.as_str()), cx);
                 }
             });
         }).detach();

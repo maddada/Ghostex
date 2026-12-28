@@ -363,10 +363,12 @@ fn read_cached(
 /// Compatibility fallback for any older peer that does not expose `/api/readPresentationSnapshot`.
 fn read_legacy_lists(computer: &ConnectedComputer, broadcast: bool) -> ReadOutcome {
     let list = |key: &str, answer: Option<Value>| answer?.get(key)?.as_array().cloned();
-    let projects = list(
-        "projects",
-        crate::server::remote_rpc(computer, "/api/listProjects", json!({ "slim": true })),
-    );
+    let projects = crate::server::remote_rpc(
+        computer,
+        "/api/listProjects",
+        json!({ "slim": true, "mutes": true }),
+    )
+    .and_then(crate::inbox_list::take_marked_projects);
     let sessions = list(
         "sessions",
         crate::server::remote_rpc(
@@ -641,6 +643,10 @@ struct TrayPresentationProject<'a> {
     title: Option<Cow<'a, str>>,
     #[serde(borrow, default)]
     name: Option<Cow<'a, str>>,
+    #[serde(default)]
+    muted: Option<bool>,
+    #[serde(rename = "mutedBySpace", default)]
+    muted_by_space: Option<bool>,
 }
 
 #[derive(Default)]
@@ -808,7 +814,10 @@ fn grouped_from_snapshot(
     broadcast: bool,
 ) -> super::status::Grouped {
     let mut project_names: HashMap<&str, &str> = HashMap::with_capacity(snapshot.projects.len());
-    for project in &snapshot.projects {
+    let shown = |project: &&TrayPresentationProject<'_>| {
+        project.muted != Some(true) && project.muted_by_space != Some(true)
+    };
+    for project in snapshot.projects.iter().filter(shown) {
         let Some(project_id) = project
             .project_id
             .as_deref()

@@ -140,6 +140,15 @@ pub(crate) fn is_no_connection_failure(message: &str) -> bool {
     message.contains(NO_CONNECTION_MARK)
 }
 
+/// Marks a download whose bytes could not be written on this computer (a full disk, a folder that
+/// can't be written to), which is not the server's fault. It travels like [`NO_CONNECTION_MARK`].
+const NOT_SAVED_MARK: &str = "(not saved)";
+
+/// Whether a component store error is a download this computer could not save.
+pub(crate) fn is_not_saved_failure(message: &str) -> bool {
+    message.contains(NOT_SAVED_MARK)
+}
+
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 fn ureq_error_is_no_connection(error: &ureq::Error) -> bool {
     match error {
@@ -194,6 +203,19 @@ fn velopack_error_is_no_connection(error: &velopack::Error) -> bool {
         velopack::Error::Io(error) => io_error_is_no_connection(error),
         _ => false,
     }
+}
+
+/// Whether the Windows downloader failed at its file: the system's own error, and not one of the
+/// connection's.
+#[cfg(target_os = "windows")]
+fn velopack_error_is_not_saved(error: &velopack::Error) -> bool {
+    matches!(error, velopack::Error::Io(io) if io.raw_os_error().is_some() && !io_error_is_no_connection(io))
+}
+
+/// curl's exit code for a file it could not write.
+#[cfg(target_os = "macos")]
+fn curl_exit_is_not_saved(status: &std::process::ExitStatus) -> bool {
+    status.code() == Some(23)
 }
 
 /// curl's exit codes for a transfer that never reached the server or lost it: no proxy or host
@@ -252,10 +274,12 @@ pub(crate) fn download(
                     return Ok(());
                 }
                 Err(error) => {
-                    last_error = Some(format!(
-                        "HTTPS request failed{}: {error}",
+                    let mark = if velopack_error_is_not_saved(&error) {
+                        format!(" {NOT_SAVED_MARK}")
+                    } else {
                         no_connection_mark(velopack_error_is_no_connection(&error))
-                    ));
+                    };
+                    last_error = Some(format!("HTTPS request failed{mark}: {error}"));
                     if attempt < 3 {
                         thread::sleep(Duration::from_millis(500 * attempt));
                     }
@@ -299,7 +323,7 @@ pub(crate) fn download(
                 })?;
                 let mut file = File::create(destination).map_err(|error| {
                     format!(
-                        "Could not create component download {}: {error}",
+                        "Could not create component download {} {NOT_SAVED_MARK}: {error}",
                         destination.display()
                     )
                 })?;
@@ -317,13 +341,15 @@ pub(crate) fn download(
                     if count == 0 {
                         break;
                     }
-                    file.write_all(&buffer[..count])
-                        .map_err(|error| format!("Component download write failed: {error}"))?;
+                    file.write_all(&buffer[..count]).map_err(|error| {
+                        format!("Component download write failed {NOT_SAVED_MARK}: {error}")
+                    })?;
                     downloaded_bytes = downloaded_bytes.saturating_add(count as u64);
                     progress(downloaded_bytes);
                 }
-                file.sync_all()
-                    .map_err(|error| format!("Could not finish component download: {error}"))?;
+                file.sync_all().map_err(|error| {
+                    format!("Could not finish component download {NOT_SAVED_MARK}: {error}")
+                })?;
                 Ok(())
             })();
 
@@ -404,6 +430,8 @@ pub(crate) fn download(
                 "Could not download component asset from {url}: downloader exited with {status}{}",
                 if curl_exit_is_no_connection(&status) {
                     format!(" {NO_CONNECTION_MARK}")
+                } else if curl_exit_is_not_saved(&status) {
+                    format!(" {NOT_SAVED_MARK}")
                 } else {
                     String::new()
                 }

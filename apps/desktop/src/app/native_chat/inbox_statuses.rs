@@ -13,8 +13,8 @@
 //! (apps/mobile/app/src/chat/native/cards/InboxStatuses.tsx).
 
 use super::work_cards::{
-    DOCK_GAP, DOCK_ROW_PAD_X, dock_group_label, dock_group_line, dock_rows_width, dock_text_cut,
-    dock_text_width, dock_trail_button,
+    DOCK_GAP, DOCK_ROW_PAD_X, StatusSection, dock_group_label, dock_group_line, dock_rows_width,
+    dock_text_cut, dock_text_width, dock_trail_button,
 };
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::native_chat::cursor::ChatCursor as _;
@@ -114,6 +114,11 @@ fn statuses_kind(id: &str) -> StatusesKind {
     }
 }
 
+/// What the fold of the section `id` goes by here.
+pub(super) fn section_name(id: &str) -> &'static str {
+    statuses_kind(id).section
+}
+
 /// A status row's mark and colour, shared by its Inbox row and its opened card so the two always
 /// match: a to-do style status the to-do's checkbox (a suggestion its type's icon), a page the file, in
 /// Finished's green when the row sits under Finished, else gray.
@@ -200,55 +205,19 @@ impl NativeChatView {
             .into_any_element()
     }
 
-    /// Statuses split by kind (Suggestions and Finished; the user's W243 and W261 decisions in
-    /// gx-chat-core `inbox_statuses::KINDS`), each its own section; a core from before the split
-    /// sends one. `value` is the dock's `statuses` with its rows held (inbox_hold.rs), so each
-    /// kind takes its rows from it, in their held order.
-    pub(super) fn work_dock_status_sections(
-        &self,
-        value: &Value,
-        above: bool,
-        open_above: &mut bool,
-        p: &ChatAppearance,
-        cx: &mut Context<Self>,
-    ) -> Vec<Vec<AnyElement>> {
-        let sections = value["sections"].as_array().cloned().unwrap_or_default();
-        if sections.is_empty() {
-            return vec![self.work_dock_statuses(value, "", above, open_above, p, cx)];
-        }
-        let mut above = above;
-        let mut out = Vec::new();
-        for mut section in sections {
-            let id = text(&section, "id");
-            section["rows"] = Value::Array(
-                value["rows"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter(|row| text(row, "section") == id)
-                    .cloned()
-                    .collect(),
-            );
-            ghostex_gx_chat_core::extras::inbox_hold::only_drawn(&mut section);
-            out.push(self.work_dock_statuses(&section, &id, above, open_above, p, cx));
-            above = true;
-        }
-        out
-    }
-
     /// A Statuses header and, unfolded, its rows and "N more". With rows `above` it, the groups'
     /// hairline runs along its top edge while it is open or moving.
-    fn work_dock_statuses(
+    pub(super) fn work_dock_statuses(
         &self,
-        value: &Value,
-        kind: &str,
+        section: &StatusSection,
         above: bool,
         open_above: &mut bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let s = p.scale;
-        let kind = statuses_kind(kind);
+        let value = &section.value;
+        let kind = statuses_kind(&section.id);
         let core_open = value["folded"] != true;
         let open = self.effective_dock_section_open(kind.section, core_open);
         let (motion, turn) = self.dock_fold(kind.motion, open, cx);
@@ -341,16 +310,11 @@ impl NativeChatView {
                 turn,
                 p,
             ))
-            .when(line_above, |header| {
-                header.child(dock_group_line(p))
-            })
+            .when(line_above, |header| header.child(dock_group_line(p)))
+            .child(self.board.dock_opened.row())
             .on_click(cx.listener(move |this, _, _, cx| {
-                let next_open = this.toggle_optimistic_dock_section(kind.section, core_open, cx);
-                let mut command = serde_json::json!({ "type": "inboxStatuses", "op": if next_open { "unfold" } else { "fold" } });
-                if let Some(id) = kind.id {
-                    command["section"] = serde_json::json!(id);
-                }
-                this.invoke(command, cx);
+                let open = this.effective_dock_section_open(kind.section, core_open);
+                this.press_dock_section(kind.section, open, cx);
             }));
         let mut out = vec![header.into_any_element()];
         if open || motion.is_some() {
@@ -358,18 +322,18 @@ impl NativeChatView {
             let shown = value["shown"]
                 .as_u64()
                 .map_or(usize::MAX, |shown| shown as usize);
-            for (index, row) in value["rows"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .take(shown)
-                .enumerate()
-            {
-                body = body.child(if row["review"].is_object() {
-                    self.dock_review_row(row, index, p, cx)
-                } else {
-                    self.dock_status_row(row, index, kind.ink == StatusesInk::Finished, p, cx)
-                });
+            let rows = 0..shown.min(section.rows.len());
+            if !rows.is_empty() {
+                let green = kind.ink == StatusesInk::Finished;
+                body = body.child(self.dock_lines(&section.rows, rows, p, cx, {
+                    move |chat, row, index, p, cx| {
+                        if row["review"].is_object() {
+                            chat.dock_review_row(row, index, p, cx)
+                        } else {
+                            chat.dock_status_row(row, index, green, p, cx)
+                        }
+                    }
+                }));
             }
             if value["more"].is_object() {
                 let more = value["more"]["command"].clone();
@@ -462,12 +426,7 @@ impl NativeChatView {
             None => (0.0, None),
         };
         let seen = if buttons.is_some() { Value::Null } else { seen };
-        let (sender_room, sender) = if at_rest {
-            (0.0, None)
-        } else {
-            self.status_row_sender(&key, row, whole - buttons_room, p, cx)
-        };
-        let title_room = whole - buttons_room - sender_room;
+        let title_room = whole - buttons_room;
         // The whole title when it is cut, and always the thread that sent it.
         let title_tip = if !thread.is_empty() {
             Some(format!("{title} \u{b7} {thread}"))
@@ -600,7 +559,6 @@ impl NativeChatView {
                 line.child(div().flex_shrink_0().text_color(p.muted).child(word))
             })
             .child(label)
-            .children(sender)
             // They take the time's place, as the Seen check does.
             .when(buttons.is_none(), |line| line.child(end))
             .children(buttons)
@@ -612,26 +570,6 @@ impl NativeChatView {
                 }
             }))
             .into_any_element()
-    }
-
-    /// Who sent a finished item, a suggestion or a review, and the room it takes of `room`.
-    fn status_row_sender(
-        &self,
-        key: &str,
-        row: &Value,
-        room: f32,
-        p: &ChatAppearance,
-        cx: &Context<Self>,
-    ) -> (f32, Option<AnyElement>) {
-        if !super::item_sender::has_sender(row) {
-            return (0.0, None);
-        }
-        // The title keeps half.
-        let name = super::item_sender::sender_name_width(row, room / 2.0 - DOCK_GAP, p, cx);
-        (
-            super::item_sender::sender_width(name) + DOCK_GAP,
-            self.row_sender(key, row, name, p, cx),
-        )
     }
 
     /// Opens a Review row the way its button or a press on it does, and tells the core it was
@@ -692,12 +630,6 @@ impl NativeChatView {
         // In a narrow chat the pill gives its room to the title; the item's card says the rest.
         let pill_shown = !at_rest && !pill.is_empty() && whole - pill_room >= LEAST_TITLE;
         let title_room = if pill_shown { whole - pill_room } else { whole };
-        let (sender_room, sender) = if at_rest {
-            (0.0, None)
-        } else {
-            self.status_row_sender(&key, row, title_room, p, cx)
-        };
-        let title_room = title_room - sender_room;
         let title_cut = dock_text_cut(&title, 14.0, medium, title_room, p, cx);
         let label = div()
             .id(gpui::SharedString::from(format!("dock-review-title:{key}")))
@@ -788,7 +720,6 @@ impl NativeChatView {
             .child(mark)
             .child(label)
             .children(why)
-            .children(sender)
             .when(!at_rest, |line| line.child(act).child(stamp))
             .when(at_rest, |line| {
                 line.child(

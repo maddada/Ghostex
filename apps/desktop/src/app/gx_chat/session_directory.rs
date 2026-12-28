@@ -7,10 +7,12 @@
 //! (`apps/mobile/app/src/chat/rust/sessionDirectory.ts`).
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use crate::app::window::native_modal_kit::ComputerGlyph;
 use ghostex_gx_chat_core::KnownSession;
-use ghostex_gx_core::{MachineId, MachineTabInput, PresentationStore};
+use ghostex_gx_core::{MachineId, MachineTabInput, PresentationStore, SessionKey};
+use web_time::Instant;
 
 /// The published list, its revision, and what it was built from.
 #[derive(Default)]
@@ -31,7 +33,14 @@ struct Published {
     /// it: a stream names the gxserver after a read of the cache did, at the same revision, and the
     /// home computer and the rows' refs must follow it then.
     built_from: Vec<(MachineId, i64, usize, String, bool, String)>,
+    built_at: Option<Instant>,
 }
+
+/// How long a change that names no session anew waits, so that several share one rebuild.
+///
+/// CDXC:SessionChat 2026-12-28 WHY:
+/// The list was built anew for every state change of any session, all of them each time (3,000 sessions: a sixth of what one change cost the UI thread, which dropped frames while the user dragged a row). The chats take those fields every two seconds at most (`LIVE_DIRECTORY_EVERY` in world.rs); a session's name, and one that comes or goes, still goes out at once.
+const LIVE_FIELDS_WAIT: Duration = Duration::from_secs(1);
 
 /// Each computer's icon and full name, by machine id, as the sidebar draws them
 /// (`gx_store_computer_marks`, gx-core computer_icons.rs); empty with only this computer, and in
@@ -207,8 +216,14 @@ fn machine_label(machine: &MachineId, tabs: &[MachineTabInput]) -> String {
 
 /// Rebuilds the list from the store when a machine's rows moved, for the chat host to pick up.
 /// `tabs` names each machine for the composer's `+` picker, which offers sessions on the other
-/// connected computers (`session_mentions.rs` in gx-chat-core).
-pub(crate) fn publish(store: &PresentationStore, tabs: &[MachineTabInput]) {
+/// connected computers (`session_mentions.rs` in gx-chat-core). `changed` are the sessions that
+/// moved since the last call, `None` where the host can't say. Returns how long to wait before
+/// calling again, when what moved can wait for more (`LIVE_FIELDS_WAIT`).
+pub(crate) fn publish(
+    store: &PresentationStore,
+    tabs: &[MachineTabInput],
+    changed: Option<&[SessionKey]>,
+) -> Option<Duration> {
     let mut published = PUBLISHED
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -216,6 +231,7 @@ pub(crate) fn publish(store: &PresentationStore, tabs: &[MachineTabInput]) {
     if current.revision > 0 {
         let mut iter = current.built_from.iter();
         let mut unchanged = true;
+        let mut only_rows = true;
         for (machine, _) in store.machines() {
             let Some(loaded) = store.loaded(machine) else {
                 continue;
@@ -223,23 +239,35 @@ pub(crate) fn publish(store: &PresentationStore, tabs: &[MachineTabInput]) {
             let Some((prev_machine, prev_rev, prev_count, prev_label, prev_shown, prev_server)) =
                 iter.next()
             else {
-                unchanged = false;
+                only_rows = false;
                 break;
             };
             if prev_machine != machine
-                || *prev_rev != loaded.revision
                 || *prev_count != loaded.session_count()
                 || prev_label.as_str() != machine_label_str(machine, tabs)
                 || *prev_shown
                     != ghostex_gx_core::unified_sidebar::unified_shows_machine(store, machine)
                 || prev_server.as_str() != loaded.server_id.as_str()
             {
-                unchanged = false;
+                only_rows = false;
                 break;
             }
+            unchanged &= *prev_rev == loaded.revision;
         }
-        if unchanged && iter.next().is_none() {
-            return;
+        only_rows &= iter.next().is_none();
+        if only_rows && unchanged {
+            return None;
+        }
+        let waits = current
+            .built_at
+            .and_then(|at| LIVE_FIELDS_WAIT.checked_sub(at.elapsed()));
+        if let Some(waits) = waits.filter(|_| only_rows)
+            && let Some(changed) = changed
+            && changed
+                .iter()
+                .all(|key| named_as_before(store, tabs, &current.sessions, key))
+        {
+            return Some(waits);
         }
     }
     drop(published);
@@ -272,59 +300,16 @@ pub(crate) fn publish(store: &PresentationStore, tabs: &[MachineTabInput]) {
         // The Unified sidebar's test: a computer whose rows are a kept copy, or whose stream is
         // down, shows no cards, and the `+` picker offers none of its sessions.
         let offline = !ghostex_gx_core::unified_sidebar::unified_shows_machine(store, machine);
-        for session in loaded.server_sessions() {
-            sessions.push(KnownSession {
-                global_ref: if loaded.server_id.is_empty() {
-                    String::new()
-                } else {
-                    format!(
-                        "{}:{}:{}",
-                        loaded.server_id, session.project_id, session.session_id
-                    )
-                },
-                project_id: session.project_id.clone(),
-                session_id: session.session_id.clone(),
-                title: row_title(session),
-                agent_id: session.agent_id.clone().unwrap_or_default(),
-                agent_name: session.agent_name.clone().unwrap_or_default(),
-                // The same test as the sidebar's crown (`is_coordinator` in gx-core's rows).
-                coordinator: session.coordinator_role.as_deref() == Some("coordinator"),
-                main_coordinator: session.is_main_coordinator,
-                // The phone's `isCoordinatorWorker`: started or linked by a coordinator, and no
-                // coordinator itself (gx-chat-core `extras::agent_message_bubbles`).
-                coordinator_worker: session.coordinator_role.as_deref() != Some("coordinator")
-                    && (session.started_by_coordinator
-                        || session
-                            .coordinator_session_id
-                            .as_deref()
-                            .is_some_and(|id| !id.trim().is_empty())),
-                // The composer's `+` picker shows each session's state, newest first.
-                activity: session.activity.as_str().to_string(),
-                // A released Native chat reads like any idle chat (CDXC:SessionSleep 2026-11-27 in gx-core selectors.rs).
-                lifecycle_state: if session.non_cli_mode
-                    && session.lifecycle_state == ghostex_gx_protocol::LifecycleState::Sleeping
-                {
-                    "running".to_string()
-                } else {
-                    session.lifecycle_state.as_str().to_string()
-                },
-                active_at: session
-                    .meaningful_activity_at
-                    .clone()
-                    .or_else(|| session.last_active_at.clone())
-                    .unwrap_or_default(),
-                computer: computer.clone(),
-                project_name: loaded
-                    .project(&session.project_id)
-                    .map(|project| project.title.trim().to_string())
-                    .unwrap_or_default(),
-                offline,
-            });
-        }
+        sessions.extend(
+            loaded
+                .server_sessions()
+                .map(|session| known_session(loaded, session, &computer, offline)),
+        );
     }
     let mut published = PUBLISHED.lock().unwrap_or_else(|e| e.into_inner());
     let current = published.get_or_insert_with(Published::default);
     current.built_from = built_from;
+    current.built_at = Some(Instant::now());
     current.machines_by_server = machines_by_server;
     current.home_server = store
         .loaded(&MachineId::Local)
@@ -336,6 +321,88 @@ pub(crate) fn publish(store: &PresentationStore, tabs: &[MachineTabInput]) {
         }
         current.sessions = Arc::new(sessions);
         current.revision += 1;
+    }
+    None
+}
+
+/// Whether the published list names this session the way the store does now.
+fn named_as_before(
+    store: &PresentationStore,
+    tabs: &[MachineTabInput],
+    published: &[KnownSession],
+    key: &SessionKey,
+) -> bool {
+    let Some(loaded) = store.loaded(&key.machine) else {
+        return false;
+    };
+    let Some(session) = loaded.server_session(&key.project_id, &key.session_id) else {
+        return false;
+    };
+    let now = known_session(
+        loaded,
+        session,
+        machine_label_str(&key.machine, tabs),
+        false,
+    );
+    published.iter().any(|before| {
+        before.session_id == now.session_id
+            && before.global_ref == now.global_ref
+            && KnownSession::same_names(std::slice::from_ref(before), std::slice::from_ref(&now))
+    })
+}
+
+fn known_session(
+    loaded: &ghostex_gx_core::LoadedPresentation,
+    session: &ghostex_gx_core::protocol::PresentationSession,
+    computer: &str,
+    offline: bool,
+) -> KnownSession {
+    KnownSession {
+        global_ref: if loaded.server_id.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "{}:{}:{}",
+                loaded.server_id, session.project_id, session.session_id
+            )
+        },
+        project_id: session.project_id.clone(),
+        session_id: session.session_id.clone(),
+        title: row_title(session),
+        agent_id: session.agent_id.clone().unwrap_or_default(),
+        agent_name: session.agent_name.clone().unwrap_or_default(),
+        // The same test as the sidebar's crown (`is_coordinator` in gx-core's rows).
+        coordinator: session.coordinator_role.as_deref() == Some("coordinator"),
+        main_coordinator: session.is_main_coordinator,
+        // The phone's `isCoordinatorWorker`: started or linked by a coordinator, and no
+        // coordinator itself (gx-chat-core `extras::agent_message_bubbles`).
+        coordinator_worker: session.coordinator_role.as_deref() != Some("coordinator")
+            && (session.started_by_coordinator
+                || session
+                    .coordinator_session_id
+                    .as_deref()
+                    .is_some_and(|id| !id.trim().is_empty())),
+        // The composer's `+` picker shows each session's state, newest first.
+        activity: session.activity.as_str().to_string(),
+        // A released Native chat reads like any idle chat (CDXC:SessionSleep 2026-11-27 in gx-core selectors.rs).
+        lifecycle_state: if session.non_cli_mode
+            && session.lifecycle_state == ghostex_gx_protocol::LifecycleState::Sleeping
+        {
+            "running".to_string()
+        } else {
+            session.lifecycle_state.as_str().to_string()
+        },
+        active_at: session
+            .meaningful_activity_at
+            .clone()
+            .or_else(|| session.last_active_at.clone())
+            .unwrap_or_default(),
+        computer: computer.to_string(),
+        project_name: loaded
+            .project(&session.project_id)
+            .map(|project| project.title.trim().to_string())
+            .unwrap_or_default(),
+        offline,
     }
 }
 

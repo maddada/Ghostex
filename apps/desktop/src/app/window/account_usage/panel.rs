@@ -489,6 +489,10 @@ impl AccountUsagePanel {
                 "Offline"
             } else if self.account["signedOutHere"] == true && !old && !stale {
                 "Signed out here"
+            } else if !self.account["longToken"].is_null() {
+                // A one-year token has nothing to refresh, so nothing failed: amber, the computer
+                // and the age say it, and the age isn't cut off.
+                ""
             } else if stale && self.account["provider"] == "claude" {
                 "Refresh failed"
             } else if old {

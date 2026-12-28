@@ -140,3 +140,18 @@ impl ViewDrafts {
         self.views.insert(view, held);
     }
 }
+
+/// How long after its last letter a stored draft is still being typed.
+const STILL_TYPING_MS: f64 = 10_000.0;
+
+/// What a chat box holds that was typed in (`early`) before its stored draft was read. A draft
+/// written a moment ago came over from another chat in the middle of a sentence
+/// (`menus/draft_worktree_along.rs`), so the letters go on right behind it. An older one the user
+/// did not see while typing, and a pill, stay apart from it.
+pub fn join_early_text(draft: &str, written_at: Option<f64>, early: &str, now_ms: f64) -> String {
+    let still_typing = written_at.is_some_and(|at| now_ms - at < STILL_TYPING_MS);
+    if still_typing && !early.starts_with('[') {
+        return format!("{draft}{early}");
+    }
+    crate::composer::review_comments::append_to_draft(draft, early)
+}

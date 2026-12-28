@@ -408,6 +408,7 @@ export function computePlan({
   attestationVerified,
   baselineCount = DEFAULT_BASELINE_COUNT,
   baselines = [],
+  buildOnly = false,
   componentIdentities = {},
   componentTagState = {},
   entries,
@@ -467,6 +468,7 @@ export function computePlan({
     baselineTags: usedBaselines.map((baseline) => baseline.tag).filter(Boolean),
     baselinesInspected: baselines.length,
     baselinesWithProvenance: usedBaselines.filter((baseline) => Boolean(baseline.provenance)).length,
+    ...(buildOnly ? { buildOnly: true } : {}),
     components,
     computedAt: new Date(now).toISOString(),
     estimates: planEstimates({ products }),
@@ -495,6 +497,7 @@ export function validatePlan(input) {
   if (plan.schemaVersion !== PLAN_SCHEMA_VERSION) bad('schemaVersion must equal 1');
   if (!versionPatternOk(plan.version)) bad('version must be MAJOR.MINOR.PATCH');
   if (typeof plan.algorithmRevision !== 'string' || !plan.algorithmRevision) bad('algorithmRevision is required');
+  if (plan.buildOnly !== undefined && typeof plan.buildOnly !== 'boolean') bad('buildOnly must be a boolean');
   for (const productId of PRODUCT_IDS) {
     const entry = plan.products?.[productId];
     if (!entry) bad(`products.${productId} is missing`);

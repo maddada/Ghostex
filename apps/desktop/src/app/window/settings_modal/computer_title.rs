@@ -7,20 +7,23 @@
 //! A picked computer that disconnects stays picked and the page is locked until it is back; it no longer falls back to this computer (2026-11-10, Q2108), which put a button meant for the other computer under the pointer for this one. The list still shows only connected computers.
 //! SEE-ALSO: tabs/machine_picker.rs, apps/mobile/app/src/settings/settingsComputer.ts.
 use super::super::native_modal_kit::*;
+use super::fields::primary_line::main_computer;
 use super::fields::{
     ComputerDropdownLook, SizedButtonSize, SizedButtonVariant, computer_dropdown, settings_icon,
     settings_list_item, settings_section, settings_sized_button, title_badge,
 };
 use super::model::SettingsTabId;
 use super::off_page::page_is_off;
-use super::page::{CONTENT_GUTTER, CONTENT_MAX_WIDTH};
+use super::page::{CONTENT_GUTTER, CONTENT_MAX_WIDTH, TITLE_ROW_HEIGHT};
 use super::palette::SettingsPalette;
 use super::shell::{BODY_PADDING, GpuiSettingsModalWindow};
 use super::store::SettingsStore;
 use super::tabs::machine_picker::{
     MachineChoice, THIS_COMPUTER, machine_status, states_known, store_choices,
 };
-use ghostex_gx_core::settings_sync::{ALWAYS_CATEGORY, SYNC_CATEGORIES, category_setting_keys};
+use ghostex_gx_core::settings_sync::{
+    ALWAYS_CATEGORY, EVERYTHING_ELSE_CATEGORY, SYNC_CATEGORIES, category_setting_keys,
+};
 use ghostex_settings_catalog::{
     Platform, defaults, extra_pages, general_sections, layout::general_group,
 };
@@ -31,6 +34,9 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 use std::collections::HashSet;
+
+/// Space above the title row, below the search field.
+pub(crate) const TITLE_TOP: f32 = 8.0;
 
 const PICKER_ID: &str = "settings-machine-picker";
 
@@ -63,14 +69,36 @@ fn reach(store: &SettingsStore, tab: SettingsTabId) -> Reach {
         | "voiceAgent" => Reach::Picked,
         // Each lists its computers itself, or is one setting for all of them.
         "broadcastMode" | "cloudBoxes" | "mediaGen" | "sync" => Reach::AllComputers,
-        "theme" | "textFonts" | "windowLayout" => synced("syncAppearance"),
+        "theme" => synced("syncAppearance"),
         "sidebar" => synced("syncSpaces"),
         "boosts" => synced("syncBoosts"),
         "hotkeys" => synced("syncKeybindings"),
         "backgroundModel" => synced("syncAgentDefaults"),
         "notifications" => synced("syncSoundsAndNotifications"),
+        "browser" | "chat" | "chatBox" | "chatTranscript" | "experience" | "sessions"
+        | "sidebarLook" | "terminal" | "tools" => synced("syncEverythingElse"),
         _ => Reach::ThisComputer,
     }
+}
+
+/// [`reach`], with Everything else on only while a main computer is set.
+fn reach_now(store: &SettingsStore, tab: SettingsTabId, has_main: bool) -> Reach {
+    let everything_else = matches!(
+        tab.id(),
+        "browser"
+            | "chat"
+            | "chatBox"
+            | "chatTranscript"
+            | "experience"
+            | "sessions"
+            | "sidebarLook"
+            | "terminal"
+            | "tools"
+    );
+    if everything_else && !has_main {
+        return Reach::ThisComputer;
+    }
+    reach(store, tab)
 }
 
 /// Whether the window draws `tab`'s title, with its computer, so the page leaves its own out.
@@ -80,9 +108,12 @@ pub(crate) fn draws_title(store: &SettingsStore, tab: SettingsTabId) -> bool {
     if store.request().air {
         return super::air::page_title(tab).is_none() && other_computer(store, tab).is_some();
     }
-    true && !tab.is_devices_page()
-        && tab != SettingsTabId::MacPermissions
-        && store_choices(store).len() > 1
+    !tab.is_devices_page() && tab != SettingsTabId::MacPermissions && names_computers(store)
+}
+
+/// Whether the pages' titles name a computer: there is more than one.
+pub(crate) fn names_computers(store: &SettingsStore) -> bool {
+    !store.request().air && store_choices(store).len() > 1
 }
 
 /// The name of the other computer `tab` changes; `None` while it changes this one.
@@ -165,13 +196,18 @@ fn own_page_settings(tab: SettingsTabId) -> Vec<&'static str> {
 }
 
 fn read_rows_elsewhere(store: &Entity<SettingsStore>, tab: SettingsTabId, cx: &mut App) {
+    let has_main = main_computer(cx).is_some();
     let (reach, switches) = {
         let store = store.read(cx);
         (
-            draws_title(store, tab).then(|| reach(store, tab)),
+            draws_title(store, tab).then(|| reach_now(store, tab, has_main)),
             SYNC_CATEGORIES
                 .iter()
-                .map(|category| category.available && store.bool(category.setting_key))
+                .map(|category| {
+                    category.available
+                        && store.bool(category.setting_key)
+                        && (has_main || category.prefix != EVERYTHING_ELSE_CATEGORY)
+                })
                 .collect::<Vec<bool>>(),
         )
     };
@@ -258,7 +294,7 @@ pub(crate) fn title_line(
     };
     h_flex()
         .w_full()
-        .min_h(px(34.0))
+        .min_h(px(TITLE_ROW_HEIGHT))
         .px(px(2.0))
         .gap_x(px(9.0))
         .gap_y(px(6.0))
@@ -383,7 +419,7 @@ impl GpuiSettingsModalWindow {
                 return None;
             }
             (
-                reach(store, tab),
+                reach_now(store, tab, main_computer(cx).is_some()),
                 store.picked_machine().map(str::to_string),
             )
         };
@@ -395,7 +431,7 @@ impl GpuiSettingsModalWindow {
         let back = (reach == Reach::Picked && picked.is_some())
             .then(|| back_to_this_computer(p, &store, cx));
         let line = title_line(p, tab, word, computer, back);
-        Some(self.title_column(line.mt(px(8.0)).into_any_element()))
+        Some(self.title_column(line.mt(px(TITLE_TOP)).into_any_element()))
     }
 
     fn computer_list(

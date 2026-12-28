@@ -184,9 +184,7 @@ impl GhostexGpuiApp {
         self.note_opened_session(crate::app::claude_web::OpenedSession::Created, cx);
         let message = created_message(project_id, session_id, keep_view, preferred_interface);
         let key = GpuiLocalWorkspaceSessionKey::from(&message);
-        let attaches = &mut self.gx_store.create.created_attaches.entries;
-        attaches.retain(|(held, at)| *held != key && at.elapsed() < CREATED_ATTACH_WINDOW);
-        attaches.push((key.clone(), Instant::now()));
+        self.note_created_attach(key.clone());
         self.gx_store.create.counters.created_focuses += 1;
         // A launch staged an instant composer for this project; the created session takes it over,
         // exactly as the runtime's focus post did on arrival.
@@ -245,6 +243,23 @@ impl GhostexGpuiApp {
             ghostex_gx_core::SessionKey::local(key.project_id.as_str(), key.session_id.as_str());
         self.gx_store.unified_sidebar.note_new_session(&session);
         self.gx_store_select_opened_session(&session, cx);
+    }
+
+    fn note_created_attach(&mut self, key: GpuiLocalWorkspaceSessionKey) {
+        let attaches = &mut self.gx_store.create.created_attaches.entries;
+        attaches.retain(|(held, at)| *held != key && at.elapsed() < CREATED_ATTACH_WINDOW);
+        attaches.push((key, Instant::now()));
+    }
+
+    /// The same for one that goes on in the place of a start that failed before.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn gx_store_note_created_attach(&mut self, session: &ghostex_gx_core::SessionKey) {
+        if session.machine.is_local() {
+            self.note_created_attach(GpuiLocalWorkspaceSessionKey {
+                project_id: session.project_id.clone(),
+                session_id: session.session_id.clone(),
+            });
+        }
     }
 
     /// Whether this attach belongs to a session a create here just made.

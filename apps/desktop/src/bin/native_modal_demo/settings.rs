@@ -15,6 +15,7 @@
 //! `browser-profiles`, `browser-profiles-edit` and `browser-profiles-delete` are Settings ›
 //! Browser Profiles (settings_browser_profiles.rs).
 //! `agents-advanced` is Settings › Agents scrolled to its open Advanced fold.
+//! `sounds-downloading` and `sounds-failed` are Settings › Notifications after a sound that isn't here was played.
 //! `about-reset-confirm` is Settings › About with the Reset all settings? confirmation open.
 //! `GHOSTEX_NATIVE_MODAL_DEMO_GLASS=1` previews the frosted palette.
 //! `GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS_WIDTH=<points>` opens the dialog narrower or wider than its
@@ -61,6 +62,8 @@ mod settings_voice;
 mod settings_web_runtime;
 #[path = "settings_workspaces.rs"]
 mod settings_workspaces;
+#[path = "settings_year.rs"]
+mod settings_year;
 
 type Slot = Rc<RefCell<Option<(WindowHandle<Root>, Entity<GpuiSettingsModalWindow>)>>>;
 
@@ -201,6 +204,25 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         settings.borrow_mut().extend(server);
     }
     let slot: Slot = Rc::new(RefCell::new(None));
+    // Settings > Notifications while the sounds download (`sounds-downloading`) and after they
+    // didn't (`sounds-failed`).
+    if let Some(phase) = state.strip_prefix("sounds-") {
+        let failed = phase == "failed";
+        let payload = json!({
+            "failed": failed,
+            "says": if failed {
+                format!(
+                    "The sounds didn't download. {}",
+                    ghostex_gx_protocol::download_failure::DownloadFailureReason::Offline.sentence_without_details()
+                )
+            } else {
+                "Loading the sounds (42%). This happens once.".to_string()
+            },
+            "sound": "two-tone-1",
+            "type": "soundsDownload",
+        });
+        deliver(&slot, payload, cx);
+    }
     let host_slot = slot.clone();
     let host_settings = settings.clone();
     let host_state = state.clone();
@@ -619,6 +641,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         }
         // Settings > Permissions scrolled to its security log, unfolded (the bell's deep link).
         "security-log" => json!({ "initialTab": "permissions", "initialSection": "log" }),
+        "sounds-downloading" | "sounds-failed" => json!({ "initialTab": "notifications" }),
         // Settings > Permissions scrolled to Approvals for this computer (the merged Security rows).
         "permissions-approvals" => {
             json!({ "initialTab": "permissions", "initialSection": "approvals" })
@@ -641,15 +664,27 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             json!({ "initialTab": "theme", "initialSection": "themeColours" })
         }
         // `page-<id>`: that rail page (`page-connectors`, `page-tools`), for pages with no state of their own.
-        // The state arrives lowercased (`env`), so `page-textfonts` finds `textFonts`.
+        // The state arrives lowercased (`env`), so `page-chatbox` finds `chatBox`.
         state if state.starts_with("page-") => {
             let wanted = &state["page-".len()..];
             let id = crate::settings_modal::model::SettingsTabId::RAIL_ORDER
                 .iter()
                 .map(|tab| tab.id())
+                // A page's old id opens as an old link does (`page-textfonts`).
+                .chain(
+                    ghostex_settings_catalog::OLD_SETTINGS_PAGES
+                        .iter()
+                        .map(|(old, _)| *old),
+                )
                 .find(|id| id.eq_ignore_ascii_case(wanted))
                 .unwrap_or(wanted);
-            json!({ "initialTab": id })
+            // `GHOSTEX_NATIVE_MODAL_DEMO_QUERY` opens the page with that Settings search.
+            let query = super::env("GHOSTEX_NATIVE_MODAL_DEMO_QUERY");
+            if query.is_empty() {
+                json!({ "initialTab": id })
+            } else {
+                json!({ "initialTab": id, "initialSearchQuery": query })
+            }
         }
         "tags" => {
             json!({ "initialSection": "sidebarTags", "initialSidebarTagsAction": "createTag" })

@@ -54,6 +54,7 @@ Phase 1 must be a real foreground daemon, not a mock harness. Startup creates Ty
 CDXC:ServerDaemon 2026-06-22-04:53:
 Foreground Rust startup must own the selected loopback port like TypeScript: reuse the same build, stop and replace a same-protocol build mismatch, and surface protocol mismatches before binding so selected-port failures are explicit instead of falling through to generic EADDRINUSE.
 */
+#[crate::one_copy]
 pub async fn run_gxserver_foreground(
     options: GxserverForegroundOptions,
 ) -> Result<GxserverForegroundResult> {
@@ -110,6 +111,7 @@ pub async fn run_gxserver_foreground(
         eprintln!("gxserver: the security upgrade notice could not be prepared: {error:#}");
     }
     let new_database = matches!(paths.state_db_file.try_exists(), Ok(false));
+    crate::first_use::note_install(!new_database);
     let storage = initialize_gxserver_storage(&paths)?;
     crate::storage::hold_gxserver_database_open(&paths)?;
     crate::native_mode_default::seed_fresh_install_native_mode_once(&paths, new_database);
@@ -625,6 +627,8 @@ pub async fn run_gxserver_foreground(
     // What the first snapshots show of Issues Workflow, so the first pass sends only real changes.
     super::work_mode_sync::record_work_mode_baseline_at_startup(&state);
     startup_gate.step("starting its background runtimes");
+    // Before anything below can tell the user something.
+    super::inbox_http::publish_mutes(&state);
     state.automation_runtime.attach_app_state(&state);
     state.automation_runtime.start(shutdown_tx.subscribe());
     state.delayed_send_runtime.start(

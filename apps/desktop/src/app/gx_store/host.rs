@@ -448,7 +448,11 @@ impl GhostexGpuiApp {
         // The sidebar's own state and this computer's stored rows, read before the first frame so
         // it is drawn settled (local_last_seen.rs); then the asynchronous read, which only acts
         // when that one failed and books the retries.
+        #[cfg(not(ghostex_web))]
+        self.restore_failed_starts(cx);
         self.gx_store_warm_start(cx);
+        #[cfg(not(ghostex_web))]
+        self.stand_failed_rows(cx);
         self.gx_store_restore_sidebar_ui(cx);
         // A machine may already have connected before the store came up, and the machine tabs are
         // built here whether or not one has. The first time, the remote computers' last-seen
@@ -517,12 +521,16 @@ impl GhostexGpuiApp {
         }
         cx.spawn(async move |this, cx| {
             while wakes.next().await.is_some() {
+                super::drag_rest::drag_rests(&this, super::drag_rest::LONGEST, cx).await;
+                super::pump_yield::wait_for_turn(cx).await;
                 while wakes.try_recv().is_ok() {}
+                let started = Instant::now();
                 let alive = this.update(cx, |this, cx| {
                     if this.gx_store_pump(cx) {
                         this.gx_store_client_thread_ended(generation, cx);
                     }
                 });
+                super::pump_yield::finish_turn(started.elapsed(), cx);
                 if alive.is_err() {
                     return;
                 }
@@ -571,7 +579,7 @@ impl GhostexGpuiApp {
     /// Applies what the client delivered and follows up on it. Repaints only when the focused or
     /// visible sessions moved, because focus is the only store state the screen reads so far.
     /// Returns `true` when the client's thread is gone.
-    fn gx_store_pump(&mut self, cx: &mut gpui::Context<Self>) -> bool {
+    pub(super) fn gx_store_pump(&mut self, cx: &mut gpui::Context<Self>) -> bool {
         let outcome = self.gx_store.pump();
         let renderer_commands = std::mem::take(&mut self.gx_store.pending_renderer_commands);
         if !renderer_commands.is_empty() {
@@ -645,7 +653,7 @@ impl GhostexGpuiApp {
         self.gx_store_place_added_project(cx);
         // The list reads the store, so it is brought up to date once per burst rather than per
         // event, and does nothing at all when the burst changed nothing it draws.
-        self.gx_store_update_sidebar_list(cx);
+        self.gx_store_update_sidebar_list_after_drag(cx);
         // A draft whose first message started its agentbox box leaves Chat View for its terminal.
         self.leave_chat_view_for_unavailable_sessions(cx);
         outcome.thread_ended

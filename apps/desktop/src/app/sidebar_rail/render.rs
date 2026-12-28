@@ -120,7 +120,7 @@ pub(crate) fn window_lights_tab(left: f32, top: f32) -> crate::app::element::Wor
     }
 }
 
-/// The straight 2px horizontal drop-reorder line (matching `native_sidebar/drag.rs::drop_line`).
+/// The straight 2px horizontal drop-reorder line (matching `native_sidebar/drop_lines.rs`).
 const RAIL_DROP_LINE_HEIGHT: f32 = 2.0;
 const RAIL_DROP_LINE_COLOR: u32 = 0x60a5fa;
 /// Padding above and below each rail slot so `pb + border_t + pt == RAIL_GAP` and the 2px drop
@@ -146,7 +146,7 @@ const RAIL_DASHED_LINE: f32 = 7.0;
 /// CDXC:Sidebar 2026-11-22 DECISION:
 /// User: the curved drop-position line (from `border_t_2` on a rounded rail button) looked wrong;
 /// use a plain straight horizontal line between icons (and separators), matching the sidebar's
-/// drag-reorder line (`native_sidebar/drag.rs::drop_line`).
+/// drag-reorder line (`native_sidebar/drop_lines.rs`).
 pub(super) fn rail_drop_slot(
     child: AnyElement,
     drop_target: Option<RailDropTarget>,
@@ -1008,11 +1008,18 @@ impl GhostexGpuiApp {
             .when(key == "remote", |button| {
                 // Preserve Remote's keyboard focus stop and visible ring when moved.
                 let ring = appearance.ring;
-                button.focusable().tab_stop(true).focus_visible(move |v| {
-                    v.shadow(crate::app::native_sidebar::focus_order::sidebar_focus_ring(
-                        ring, 1., true,
-                    ))
-                })
+                button
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(move |v| {
+                        v.shadow(crate::app::native_sidebar::focus_order::sidebar_focus_ring(
+                            ring, 1., true,
+                        ))
+                    })
+                    // A press leaves the keyboard where it is, as `rail_plain_button` does.
+                    .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                        window.prevent_default();
+                    })
             })
             .relative()
             .flex_shrink_0()

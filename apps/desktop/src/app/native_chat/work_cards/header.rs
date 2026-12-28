@@ -1,5 +1,6 @@
 //! The Inbox's header: its title, counts, buttons and menu.
 
+use super::dock_lists::DockLists;
 use super::*;
 
 impl NativeChatView {
@@ -11,13 +12,12 @@ impl NativeChatView {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn work_dock_header(
         &self,
-        rows: &[Value],
+        lists: &DockLists,
         collapsible: bool,
         open: bool,
         hidden_in_core: bool,
         folded_for_room: bool,
         turned: f32,
-        beside_panel: bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -25,6 +25,7 @@ impl NativeChatView {
             ASKS_GROUP_NAME, ASKS_GROUP_PLURAL, ASKS_GROUP_SINGULAR, INBOX_FULL_NAME, INBOX_NAME,
         };
         let s = p.scale;
+        let beside_panel = lists.beside_panel;
         let board = &self.snapshot["coordinatorBoard"];
         let counts: Vec<(&'static str, u64)> = if board.is_object() {
             let count_of = |id: &str| {
@@ -44,17 +45,12 @@ impl NativeChatView {
             // The core's count leaves out the pings marked read (gx-chat-core `inbox_pings`).
             let needs = self.snapshot["workDock"]["pingCount"]
                 .as_u64()
-                .unwrap_or_else(|| {
-                    rows.iter()
-                        .filter(|row| row["needs"] == true && row["opened"] != true)
-                        .count() as u64
-                });
-            let of_kind = |kind: &str| rows.iter().filter(|row| row["kind"] == kind).count() as u64;
+                .unwrap_or(lists.needs as u64);
             // What only the user may allow is a ping that counts as blocked, once.
-            let asks = of_kind(ghostex_gx_chat_core::extras::owner_asks::KIND);
+            let asks = lists.owner_asks as u64;
             vec![
                 ("needs", needs.saturating_sub(asks)),
-                ("blocked", of_kind("blocked") + asks),
+                ("blocked", lists.blocked as u64 + asks),
             ]
         };
         // CDXC:Coordinators 2026-12-08 DECISION:
@@ -108,6 +104,7 @@ impl NativeChatView {
             _ => "in progress",
         };
         let has_menu = self.snapshot["workDock"]["clearInbox"].is_object();
+        let fold_all = (open.then(|| self.work_dock_fold_all_button(lists, p, cx))).flatten();
         let bar_font = crate::assets::chat_working::VISUAL.font_size;
         let catch_up = catch_up_button(&self.snapshot["workDock"], beside_panel);
         let catch_up_width = if catch_up.is_object() {
@@ -177,6 +174,11 @@ impl NativeChatView {
             - if collapsible { 24.0 + HEAD_GAP } else { 0.0 }
             - if has_menu {
                 crate::app::window::page_band_geometry::CONTROL_SIZE + HEAD_GAP
+            } else {
+                0.0
+            }
+            - if fold_all.is_some() {
+                22.0 + HEAD_GAP
             } else {
                 0.0
             }
@@ -378,6 +380,7 @@ impl NativeChatView {
         let mut head = div()
             .id("work-dock-head")
             .w_full()
+            .flex_shrink_0()
             .min_w_0()
             .flex()
             .items_center()
@@ -402,13 +405,13 @@ impl NativeChatView {
             .text_color(p.card_muted)
             .map(|head| {
                 if open {
-                    head.h(px(34.0 * s + 1.0))
+                    head.h(px(DOCK_BAR_HEIGHT * s + 1.0))
                         .border_b_1()
                         .border_color(p.composer_border)
                         .bg(p.foreground.opacity(super::pills_strip::STRIP_TINT))
                         .rounded_t(px(11.0 * s))
                 } else {
-                    head.h(px(34.0 * s)).rounded(px(11.0 * s))
+                    head.h(px(DOCK_BAR_HEIGHT * s)).rounded(px(11.0 * s))
                 }
             })
             .child(
@@ -438,7 +441,8 @@ impl NativeChatView {
             .when(catch_up.is_object(), |head| {
                 head.child(self.work_dock_catch_up_button(&catch_up, HEAD_CHIP_PAD, p, cx))
             })
-            .children(self.work_dock_header_menu(p, cx));
+            .children(self.work_dock_header_menu(p, cx))
+            .children(fold_all);
         if collapsible {
             head = head
                 .role(gpui::Role::Button)

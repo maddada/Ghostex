@@ -71,6 +71,11 @@ const SIGNED_OUT: &str =
     "The Antigravity CLI on this computer is signed out. Sign in to Antigravity, then try again.";
 const NO_USAGE: &str = "Ghostex couldn't read Antigravity usage. Try again in a moment.";
 const STOPPED: &str = "The Antigravity CLI stopped as soon as it started. Ghostex tries again later; Details shows what it said.";
+const STOPPED_SILENTLY: &str =
+    "The Antigravity CLI stopped as soon as it started. Check that it works in a terminal, then try again.";
+const COULD_NOT_START: &str =
+    "The Antigravity CLI couldn't start. Check that it works in a terminal, then try again.";
+const TIMED_OUT: &str = "The Antigravity CLI didn't answer in time. Try again in a moment.";
 const NO_FOLDER: &str = "Ghostex couldn't prepare the folder it reads Antigravity usage in.";
 const NOT_HERE: &str = "Antigravity usage works only on Linux, macOS and Windows computers.";
 
@@ -453,14 +458,32 @@ fn kept_variables() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
 }
 
 /// Keep even the version probe in the isolated home.
-fn usage_agy_version(program: &str, folder: &Folder, home: &Path) -> Option<String> {
+fn usage_agy_version(program: &str, folder: &Folder, home: &Path) -> Result<String, Failure> {
     let mut command = crate::platform::process::background_command(program);
     command
         .arg("--version")
         .current_dir(&folder.work)
         .env_clear()
         .envs(folder.environment(home));
-    crate::agent_hooks::probing::run_command_stdout_with_timeout(command, Duration::from_secs(5))
+    match crate::managed_tools::run::output_within(command, Duration::from_secs(5)) {
+        Ok(finished) if finished.status.success() => Ok(finished.stdout),
+        Ok(finished) => {
+            let combined = format!("{}\n{}", finished.stderr, finished.stdout);
+            Err(match first_error_line(&combined) {
+                Some(said) => Failure::Stopped {
+                    message: STOPPED.into(),
+                    said,
+                },
+                None => Failure::Unavailable(STOPPED_SILENTLY.into()),
+            })
+        }
+        Err(crate::managed_tools::run::Unfinished::Start) => {
+            Err(Failure::Unavailable(COULD_NOT_START.into()))
+        }
+        Err(crate::managed_tools::run::Unfinished::TimedOut(_)) => {
+            Err(Failure::Unavailable(TIMED_OUT.into()))
+        }
+    }
 }
 
 /// Prefer the status line for identity, the usage command for routine refreshes.
@@ -471,19 +494,21 @@ fn read_status(paths: &GxserverPaths, need_identity: bool, adding: bool) -> Resu
     }
     let _one = ONE_AGY.lock().unwrap_or_else(|e| e.into_inner());
     let home = crate::resume_lookup::home_dir();
-    let program = crate::agent_hooks::probing::resolve_probe_command("agy", &home)
+    let program = crate::agent_hooks::probing::resolve_direct_probe_command("agy", &home)
         .ok_or_else(|| Failure::Unavailable(NOT_INSTALLED.into()))?;
     let folder =
         Folder::prepare(paths, &home).ok_or_else(|| Failure::Unavailable(NO_FOLDER.into()))?;
-    let version = usage_agy_version(&program, &folder, &home);
+    let version = usage_agy_version(&program, &folder, &home)?;
     if let Some(message) =
-        crate::acp::startup_error::antigravity_older_than(version.as_deref(), OLDEST_AGY)
+        crate::acp::startup_error::antigravity_older_than(Some(version.as_str()), OLDEST_AGY)
     {
         return Err(Failure::Unavailable(message));
     }
-    let has_usage_command =
-        crate::acp::startup_error::antigravity_older_than(version.as_deref(), USAGE_COMMAND_AGY)
-            .is_none();
+    let has_usage_command = crate::acp::startup_error::antigravity_older_than(
+        Some(version.as_str()),
+        USAGE_COMMAND_AGY,
+    )
+    .is_none();
     let status_line = || status_line_read(&program, &folder, &home);
     if !has_usage_command {
         return status_line();
@@ -824,7 +849,8 @@ fn first_error_line(screen: &str) -> Option<String> {
     });
     error
         .or(lines.first())
-        .map(|line| line.chars().take(300).collect())
+        .map(|line| crate::session_chat_send_failure::displayable_reason(line))
+        .filter(|line| !line.is_empty())
 }
 
 fn has_quota(status: &Value) -> bool {

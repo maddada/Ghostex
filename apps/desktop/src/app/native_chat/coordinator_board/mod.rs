@@ -5,7 +5,7 @@
 //! decides where the board goes and draws it.
 //!
 //! The same board also opens as columns over the chat, one per group with its rows as cards: a
-//! large chat menu window like the Chat Resources modal (resource_modal.rs). Which of the two the
+//! large chat menu window. Which of the two the
 //! Board pill opens is the `coordinatorBoardView` setting, which the switch at the top of either
 //! view changes.
 //!

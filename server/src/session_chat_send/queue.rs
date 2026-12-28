@@ -228,6 +228,7 @@ pub(crate) fn enqueue_session_write_sequence_with_completion(
 /// sends, but resolves only after every preservation/write step has completed.
 /// Chat message HTTP calls use this so the composer is cleared only after the
 /// terminal draft is safe and the new prompt was actually submitted.
+#[crate::one_copy]
 pub async fn execute_session_chat_send(
     project_id: &str,
     session_id: &str,

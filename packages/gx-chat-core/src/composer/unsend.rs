@@ -10,6 +10,8 @@
 //! default. with button like 3 dots next to it to "disable undo""; and "even interrupt and send
 //! should have this undo thing please", so the agent is stopped only when the wait is over. The
 //! default is 5 seconds since 2026-12-24 ("looks great make it 5s by default"), 3 before that.
+//! Since 2026-12-28 a new user starts with it off, and whoever has it on is asked once whether to
+//! keep it (packages/settings-catalog/src/unsend.rs).
 //!
 //! CDXC:SessionChat 2026-12-24 DECISION:
 //! User: "clicking on the timer itself, like hovering on it, should show an up arrow, and if you
@@ -84,6 +86,19 @@ pub fn wait_from_settings(settings: &serde_json::Map<String, Value>) -> u64 {
         .filter(|seconds| seconds.is_finite())
         .unwrap_or(DEFAULT_SECONDS);
     (seconds * 1_000.0).clamp(MIN_WAIT_MS, MAX_WAIT_MS) as u64
+}
+
+/// How long an answer from the Inbox, Catch up or a Live page can be taken back: as long as Unsend,
+/// and 5 seconds while Unsend is off.
+///
+/// CDXC:Inbox 2026-12-28 DECISION:
+/// User, on the page about Unsend being off for new users, picked "Merge it, and keep a 5 second Undo in the Inbox", so a new user can still take back a wrong answer. Supersedes "with Unsend off it goes out at once" for these answers; a message from a chat box still goes at once then.
+/// SEE-ALSO: apps/mobile/app/src/settingsSync/unsend.ts (`answerUndoMs`).
+pub fn answer_wait_from_settings(settings: &serde_json::Map<String, Value>) -> u64 {
+    match wait_from_settings(settings) {
+        0 => (DEFAULT_SECONDS * 1_000.0) as u64,
+        wait => wait,
+    }
 }
 
 /// The shortest and longest wait, whatever the setting says.
@@ -322,7 +337,14 @@ pub fn intercept(
     // And a new chat's first one until it is known where the chat runs.
     let asks_where =
         action.kind == ActionKind::Send && crate::menus::draft_worktree_ask::waits(state);
-    if wait.is_none() && state.composer.unsend.waiting.is_empty() && !moves_whole && !asks_where {
+    // And a later one until gxserver has the start of its worktree ([`release`]).
+    let starting = state.menus.draft_worktree.start_request.is_some();
+    if wait.is_none()
+        && state.composer.unsend.waiting.is_empty()
+        && !moves_whole
+        && !asks_where
+        && !starting
+    {
         return None;
     }
     if asks_where {
@@ -514,6 +536,7 @@ fn keep_copy(state: &mut ChatState, context: &ChatContext, at: usize) -> Vec<Eff
     {
         body["interrupt"] = json!(true);
     }
+    crate::menus::draft_worktree_along::mark(state, &mut body);
     let method = if queues {
         ChatRpcMethod::QueueSessionChatPrompt
     } else {
@@ -834,6 +857,8 @@ fn release(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         .first()
         .is_some_and(|head| head.due_ms <= now && head.attaching.is_none())
         && !crate::menus::draft_worktree_ask::waits(state)
+        // Until gxserver has the start, it would hand a later message to this draft's own agent.
+        && state.menus.draft_worktree.start_request.is_none()
     {
         let waiting = state.composer.unsend.waiting.remove(0);
         effects.extend(leave(state, context, waiting));
@@ -918,6 +943,7 @@ pub fn take_echo(state: &mut ChatState) -> Option<String> {
 /// Names gxserver's copy on the delivery call that takes its place. Only the first attempt: a
 /// repeat goes by its `sendRequestId` alone, or it would be answered with what the copy got.
 pub fn name_copy(state: &mut ChatState, context: &ChatContext, params: &mut Value) {
+    crate::menus::draft_worktree_along::mark(state, params);
     let Some(ticket) = state
         .composer
         .submitting
@@ -1292,8 +1318,8 @@ fn sync_record(state: &mut ChatState) -> Vec<Effect> {
     }]
 }
 
-/// Puts the bubble `pending_id` on the record of the session this chat's message moved to, which
-/// draws it on its first frame.
+/// Puts `bubbles`, each an id in `pending.sends` with its queue row, on the record of the session
+/// this chat's messages moved to, which draws them on its first frame.
 ///
 /// CDXC:Worktrees 2026-12-26 WHY: the new chat has the message in its queue, but only learns so from
 /// gxserver's first answer; until then it was blank, then faded in, so the message blinked at the
@@ -1303,37 +1329,44 @@ pub fn hand_over(
     state: &ChatState,
     project_id: &str,
     session_id: &str,
-    pending_id: &str,
-    prompt_id: Option<String>,
+    bubbles: &[(String, Option<String>)],
 ) -> Option<Effect> {
     let identity = &state.identity;
     let computer = identity
         .session_key
         .strip_suffix(&format!("{}:{}", identity.project_id, identity.session_id))?;
-    let echo = state
-        .pending
-        .sends
+    let kept: Vec<Kept> = bubbles
         .iter()
-        .find(|entry| entry.id == pending_id)
-        .filter(|entry| masked(&entry.text) == entry.text)?;
-    let kept = Kept {
-        id: echo.id.clone(),
-        text: echo.text.clone(),
-        version: None,
-        echo: None,
-        until_ms: 0,
-        unsent: None,
-        moved: Some(KeptSend {
-            queued_prompt_id: prompt_id,
-            ..KeptSend::of(echo)
-        }),
-    };
+        .filter_map(|(pending_id, prompt_id)| {
+            let echo = state
+                .pending
+                .sends
+                .iter()
+                .find(|entry| &entry.id == pending_id)
+                .filter(|entry| masked(&entry.text) == entry.text)?;
+            Some(Kept {
+                id: echo.id.clone(),
+                text: echo.text.clone(),
+                version: None,
+                echo: None,
+                until_ms: 0,
+                unsent: None,
+                moved: Some(KeptSend {
+                    queued_prompt_id: prompt_id.clone(),
+                    ..KeptSend::of(echo)
+                }),
+            })
+        })
+        .collect();
+    if kept.is_empty() {
+        return None;
+    }
     Some(Effect::WriteStorage {
         key: StorageKey {
             store: UNSEND_STORE.to_string(),
             suffix: format!("{computer}{project_id}:{session_id}"),
         },
-        value: Some(serde_json::to_string(&[kept]).ok()?),
+        value: Some(serde_json::to_string(&kept).ok()?),
         durable: true,
     })
 }
@@ -1341,7 +1374,7 @@ pub fn hand_over(
 /// Draws the bubble a move brought here, unless the queue already did. A gxserver from before
 /// `firstPromptId` doesn't say which row of the queue it is, so there the words and the number of
 /// pictures tell, as in `session/startup_sends.rs`.
-fn take_over(state: &mut ChatState, moved: KeptSend) {
+fn take_over(state: &mut ChatState, moved: KeptSend, at: usize) -> bool {
     use crate::session::text::normalize_pending_text;
     let drawn = state.pending.sends.iter().any(|entry| {
         entry.id == moved.id
@@ -1356,11 +1389,13 @@ fn take_over(state: &mut ChatState, moved: KeptSend) {
             }
     });
     if drawn {
-        return;
+        return false;
     }
-    state.pending.sends.insert(0, moved.echo());
+    let at = at.min(state.pending.sends.len());
+    state.pending.sends.insert(at, moved.echo());
     state.messages.new_composition_identity();
     state.core.request_publish();
+    true
 }
 
 /// Takes in what an earlier run of this chat left waiting. gxserver is asked only once its copy
@@ -1372,6 +1407,7 @@ fn adopt_record(state: &mut ChatState, context: &ChatContext, value: Option<&str
     let now = context.now_millis();
     let mut wait: i64 = 0;
     let mut restored = false;
+    let mut taken_over = 0;
     for kept in stored {
         let known = state.composer.taken_send_ids.contains(&kept.id)
             || state
@@ -1388,7 +1424,8 @@ fn adopt_record(state: &mut ChatState, context: &ChatContext, value: Option<&str
                 .push((kept.id, kept.text, false));
             // A chat first opened here much later has its message in the transcript.
             if ((now - moved.sent_at_ms) as f64) < KEPT_SEND_MAX_AGE_MS {
-                take_over(state, moved);
+                // In the order they were sent.
+                taken_over += usize::from(take_over(state, moved, taken_over));
             }
             continue;
         }

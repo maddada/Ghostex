@@ -475,6 +475,7 @@ async fn restart_agent(state: &Arc<AppState>, candidate: Candidate) {
     }
 }
 
+#[crate::one_copy]
 async fn stop_session(state: &Arc<AppState>, candidate: Candidate) {
     let body = json!({ "params": { "projectId": candidate.key.0, "sessionId": candidate.key.1 } });
     let routed = super::zmx_http::handle_zmx_lifecycle_http(

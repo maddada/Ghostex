@@ -99,6 +99,11 @@ pub fn category_follows(
     if !category.available {
         return false;
     }
+    // Everything else is the main computer's (CDXC:SettingsSync 2026-12-28 in
+    // everything_else.rs): without one, two computers that meet would take each other's.
+    if category.prefix == super::EVERYTHING_ELSE_CATEGORY && primary_of(entries).is_none() {
+        return false;
+    }
     shared_switch(category, entries).unwrap_or_else(|| category_enabled(category, settings))
 }
 

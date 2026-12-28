@@ -166,7 +166,7 @@ fn menu_of(row: &Value) -> Value {
         return Value::Null;
     };
     let mut rows = rows.clone();
-    // Open the chat is the item's own `openThread` there, which a phone from before 2026-12-28
+    // The sender's row is made from the item's own `openThread` there, which a phone from before 2026-12-28
     // doesn't know either.
     rows.retain(|entry| {
         let action = &entry["action"];

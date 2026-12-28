@@ -148,10 +148,7 @@ impl NativeChatView {
     /// CDXC:SessionChat 2026-11-09 DECISION:
     /// User: opening a sidebar shrank the chat's content while empty margins stayed on both sides. The percentage was a share of the chat pane, so every panel beside it narrowed the text; it is now a share of the window and only a maximum, like Auto's 768px, so the chosen width no longer changes when a panel opens. Approved by the maintainer on 2026-11-09.
     pub(super) fn transcript_column_cap(&self, p: &ChatAppearance) -> f32 {
-        match p.transcript_width {
-            Some(ratio) => self.window_width * ratio,
-            None => 768.0 * p.scale,
-        }
+        p.transcript_column_cap(self.window_width)
     }
 
     /// The transcript list's own width: the pane less the minimap's column and its mirror
@@ -210,6 +207,8 @@ impl NativeChatView {
             p.work_open = false;
             p.collapse_page_cards = false;
         }
+        // The newest reply and the rows after it draw as in Normal (reply_folds.rs).
+        p.collapse_page_cards &= self.page_cards_small_at(index);
         let p = p;
         let s = p.scale;
         self.begin_row_find(index, main, &p);
@@ -269,194 +268,7 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = p.clone();
-        let s = p.scale;
         match item {
-            TranscriptItem::Summary {
-                id,
-                user,
-                final_message,
-                earlier_replies,
-                active,
-                work_open,
-                work,
-                outcome,
-                latest_reply,
-                cards,
-                read_images,
-                earlier_label,
-                work_lines,
-            } => {
-                let reply = final_message.as_deref().filter(|reply| reply.is_object());
-                // A running turn's "Active work" fold starts open and has a key of its own, so
-                // closing it holds for that turn without closing the reply fold that replaces it
-                // (gx-chat-core `summary_mode_turns`).
-                let key = if reply.is_some() {
-                    format!("summary:{id}")
-                } else {
-                    format!("active-work:{id}")
-                };
-                let expanded = self.is_expanded(&key, *latest_reply || *work_open);
-                let motion = self.disclosure_frame(&key, expanded, cx);
-                self.in_summary_turn = true;
-                // The gap between the turn's parts shrinks at Message spacing Compact (message_spacing.rs).
-                let part_gap = p.inner_gap(8.0) * s;
-                let mut row = div()
-                    .flex()
-                    .flex_col()
-                    .w_full()
-                    .gap(px(part_gap))
-                    .child(self.message_row(user, &p, window, cx));
-                for output in outcome {
-                    row = row.child(self.message_row(output, &p, window, cx));
-                }
-                // The turn's pages and charts, and the questions still waiting on the reader,
-                // drawn in full and never folded; the folds below leave them out (gx-chat-core
-                // `summary_cards`, where the user's decision lives).
-                let content: Vec<&str> = cards
-                    .iter()
-                    .filter_map(|card| card["id"].as_str())
-                    .collect();
-                for card in cards {
-                    row = row.child(self.message_row(card, &p, window, cx));
-                }
-                let folded = |message: &&std::sync::Arc<serde_json::Value>| {
-                    !message["id"]
-                        .as_str()
-                        .is_some_and(|id| content.contains(&id))
-                };
-                let earlier: Vec<&std::sync::Arc<serde_json::Value>> =
-                    earlier_replies.iter().filter(folded).collect();
-                // The newest reply, or a running turn's work, keeps the turn's earlier replies and
-                // the reports between them behind one closed line ("2 earlier replies · 1 report",
-                // gx-chat-core `turns::earlier_label`).
-                let earlier_key = format!("summary-earlier:{id}");
-                let earlier_line =
-                    (!earlier_label.is_empty() && !earlier.is_empty()).then(|| {
-                        let open = self.is_expanded(&earlier_key, false);
-                        let frame = self.disclosure_frame(&earlier_key, open, cx);
-                        let mut part = div().flex().flex_col().w_full().gap(px(part_gap)).child(
-                            self.disclosure(
-                                earlier_key.clone(),
-                                earlier_label.clone().into(),
-                                open,
-                                None,
-                                &p,
-                                cx,
-                            ),
-                        );
-                        if open || frame.is_some() {
-                            let mut body = div().flex().flex_col().w_full().gap(px(part_gap));
-                            for message in &earlier {
-                                body = body.child(self.message_row(message, &p, window, cx));
-                            }
-                            part = part.child(self.disclosure_body_motion(
-                                &earlier_key,
-                                frame,
-                                part_gap,
-                                body.into_any_element(),
-                            ));
-                        }
-                        part.into_any_element()
-                    });
-                let (earlier_line, earlier_in_fold) = match (earlier_line, reply.is_some()) {
-                    // Above a running turn's "Active work".
-                    (Some(line), false) => (Some(line), None),
-                    (line, _) => (None, line),
-                };
-                let fold_rows: Vec<&std::sync::Arc<serde_json::Value>> = match reply {
-                    Some(_) if earlier_in_fold.is_some() => {
-                        final_message.iter().filter(folded).collect()
-                    }
-                    Some(_) => earlier
-                        .iter()
-                        .copied()
-                        .chain(final_message.iter().filter(folded))
-                        .collect(),
-                    None => work.iter().filter(folded).collect(),
-                };
-                if let Some(line) = earlier_line {
-                    row = row.child(line);
-                }
-                if (reply.is_some() || *active)
-                    && (!fold_rows.is_empty() || earlier_in_fold.is_some())
-                {
-                    row = row.child(
-                        self.disclosure(
-                            key.clone(),
-                            if reply.is_some() {
-                                "Agent reply"
-                            } else {
-                                "Active work"
-                            }
-                            .into(),
-                            expanded,
-                            None,
-                            &p,
-                            cx,
-                        ),
-                    );
-                    // The closed fold keeps the pictures its rows read in view (gx-chat-core
-                    // `read_images.rs`).
-                    if !expanded && motion.is_none() {
-                        let pictures = serde_json::Value::Array(read_images.clone());
-                        if let Some(strip) = self.read_picture_strip(
-                            &format!("{key}:read"),
-                            &pictures,
-                            0.0,
-                            p.background,
-                            &p,
-                            cx,
-                        ) {
-                            row = row.child(strip);
-                        }
-                    }
-                    if expanded || motion.is_some() {
-                        let mut body = div().flex().flex_col().w_full().gap(px(part_gap));
-                        if let Some(line) = earlier_in_fold {
-                            body = body.child(line);
-                        }
-                        if reply.is_some() || work_lines.is_empty() {
-                            for message in fold_rows {
-                                body = body.child(self.message_row(message, &p, window, cx));
-                            }
-                        } else {
-                            // The running work as Quiet View draws it (gx-chat-core
-                            // `quiet_view::summary_work_lines`): what the reader reads in full,
-                            // each run of the rest as one counted line.
-                            let mut at = 0;
-                            while at < work.len() {
-                                match work_lines.iter().find(|line| line.start == at) {
-                                    Some(line) => {
-                                        let end = line.end.clamp(at + 1, work.len());
-                                        let rows: Vec<&std::sync::Arc<serde_json::Value>> =
-                                            work[at..end].iter().filter(folded).collect();
-                                        body = body.child(
-                                            self.summary_quiet_run(line, &rows, &p, window, cx),
-                                        );
-                                        at = end;
-                                    }
-                                    None => {
-                                        if folded(&&work[at]) {
-                                            body = body
-                                                .child(self.message_row(&work[at], &p, window, cx));
-                                        }
-                                        at += 1;
-                                    }
-                                }
-                            }
-                        }
-                        row = row.child(self.disclosure_body_motion(
-                            &key,
-                            motion,
-                            part_gap,
-                            body.into_any_element(),
-                        ));
-                    }
-                }
-                self.in_summary_turn = false;
-                // Work item cards stay out of the Summary view (gx-chat-core `summary_cards`).
-                row.into_any_element()
-            }
             TranscriptItem::CompletedWork { .. } => self.completed_work_row(item, &p, window, cx),
             TranscriptItem::GroupedWork { .. } => self.grouped_work_row(item, &p, window, cx),
             TranscriptItem::Message { message } => {
@@ -602,8 +414,9 @@ impl NativeChatView {
         self.rich_markdown_real(id, content, real, references, p, cx)
     }
 
-    /// A message row; the agent's reply that just arrived fades in (reply_arrival.rs).
-    pub(super) fn message_row(
+    /// A message row in full (`message_row`, reply_folds.rs, may draw it shut); the agent's reply
+    /// that just arrived fades in (reply_arrival.rs).
+    pub(super) fn message_row_open(
         &mut self,
         message: &std::sync::Arc<Value>,
         p: &ChatAppearance,
@@ -672,8 +485,8 @@ impl NativeChatView {
             _ => row,
         };
         // A coordinator's work item cards sit under the reply of the turn that changed them
-        // (work_cards/); a summary-mode turn draws them under the whole turn instead.
-        if self.in_summary_turn || self.in_subagent || message["role"] != "assistant" {
+        // (work_cards/).
+        if self.in_subagent || message["role"] != "assistant" {
             return row;
         }
         let mut cards = self.work_cards_under(&text(message, "id"));
@@ -934,7 +747,7 @@ impl NativeChatView {
                 tools_rendered = message["thinkingCard"]["calls"].is_string();
             } else if reasoning && tools {
                 let key = format!("reasoning:{id}");
-                // A running summary turn's newest row opens its tools (gx-chat-core `summary_mode_turns`).
+                // A call waiting on an approval opens its tools (gx-chat-core `approval_wait.rs`).
                 let expanded = self.is_expanded(&key, p.work_open || message["toolsOpen"] == true);
                 let motion = self.disclosure_frame(&key, expanded, cx);
                 let thought = p.muted_thinking.then(|| p.thinking_lane());

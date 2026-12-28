@@ -40,7 +40,7 @@ case "$platform" in
 esac
 
 component_version="$(node "$root/tooling/storage/component-identity.mjs")"
-archive_name="storage-$component_version-$platform.tar.gz"
+archive_name="storage-$component_version-$platform.tar.xz"
 protocol="$(sed -n 's/^pub const STORAGE_PROTOCOL_VERSION: u32 = \([0-9]*\);/\1/p' "$root/packages/gx-protocol/src/storage_component.rs")"
 [ -n "$protocol" ] || { echo "no STORAGE_PROTOCOL_VERSION in storage_component.rs" >&2; exit 1; }
 

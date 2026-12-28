@@ -251,28 +251,7 @@ impl NativeChatView {
             && !settled
             && !self.row_pointed_at(&rest_name)
             && !self.row_menu_open(&key);
-        // Who sent it stands before the buttons (item_sender.rs); it never folds the answers.
-        let sent_by = !settled && super::super::item_sender::has_sender(row);
         let mut buttons: Vec<AnyElement> = Vec::new();
-        if sent_by {
-            let answers = if fold {
-                choose_width
-            } else {
-                buttons_width(&widths)
-            };
-            // The whole title stays readable beside the name; a longer one leaves the logo alone.
-            let title = dock_text_width(&text(row, "title"), PROSE_SIZE, p, cx)
-                + dock_text_width(&text(row, "count"), PROSE_SIZE, p, cx)
-                + 2.0 * DOCK_GAP;
-            let room = beside_room.max(row_width - DOCK_LEAD - age_width - title);
-            let room = if wrap {
-                row_width
-            } else {
-                room - answers - reply_width - 6.0
-            };
-            let name = super::super::item_sender::sender_name_width(row, room, p, cx);
-            buttons.extend(self.row_sender(&key, row, name, p, cx));
-        }
         buttons.extend(match &action {
             _ if look.buttons.is_some() => look.buttons.into_iter().collect::<Vec<_>>(),
             Some(_) => self
@@ -285,8 +264,8 @@ impl NativeChatView {
         if has_details_button {
             buttons.push(self.dock_details_button(&key, p, cx));
         }
-        // Reply is always the rightmost button, whatever stands before it (who sent it, answers,
-        // Details), so it never shifts between rows.
+        // Reply is always the rightmost button, whatever stands before it (answers, Details),
+        // so it never shifts between rows.
         //
         // CDXC:Coordinators 2026-11-20 DECISION:
         // User, of a thread to-do whose Jump to context sat right of Reply: "switch it so Reply is
@@ -331,7 +310,7 @@ impl NativeChatView {
             let sources_count = row["sourcesCount"]
                 .as_u64()
                 .unwrap_or((duplicates.len() + 1) as u64);
-            let toggle_key = dupes_key.clone();
+            let (toggle_key, own_key) = (dupes_key.clone(), key.clone());
             div()
                 .id(gpui::SharedString::from(format!("dock-row-sources:{key}")))
                 .role(gpui::Role::Button)
@@ -363,6 +342,8 @@ impl NativeChatView {
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
+                    this.note_dock_opening();
+                    this.board.dock_lists.sources_opened.insert(own_key.clone());
                     if !this.expanded.remove(&toggle_key) {
                         this.expanded.insert(toggle_key.clone());
                     }

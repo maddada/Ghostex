@@ -31,8 +31,18 @@ pub(super) const FOR_AGENTS: &str = "forAgents";
 /// Dismisses a suggestion with the user's reason (`suggestion_reports::dismiss_why`).
 pub(super) const DISMISS_WHY: &str = "dismissWhy";
 
-/// Opens the chat that sent the row (`inbox_sender.rs`), the same words wherever it is offered.
-pub(crate) const OPEN_THREAD: &str = "Open the chat";
+/// First in every menu: the chat that sent the row, by name (`inbox_sender.rs` has the user's words).
+fn sender_entry(row: &Value) -> Option<Value> {
+    if !row["openThread"].is_object() {
+        return None;
+    }
+    // The same words as in the Inbox of every project (native_inbox/sender.rs `menu_row`).
+    let label = format!("Go to {}", text(&row["sender"], "title"));
+    let mut sender = entry("openThread", &label);
+    // Its label holds a name, which the shared list of letters can't know.
+    sender["letter"] = json!("g");
+    Some(sender)
+}
 
 fn entry(action: &str, label: &str) -> Value {
     json!({ "action": action, "label": label })
@@ -45,7 +55,8 @@ fn for_agents(row: &Value) -> Option<Value> {
 /// Puts `menu` on each of `rows`: `[{heading, label} | {action, label}]`.
 pub(super) fn add(rows: &mut [Value]) {
     for row in rows {
-        row["menu"] = json!(rows_of(row));
+        let sender = sender_entry(row).into_iter();
+        row["menu"] = json!(sender.chain(rows_of(row)).collect::<Vec<_>>());
     }
 }
 
@@ -62,9 +73,6 @@ fn rows_of(row: &Value) -> Vec<Value> {
     }
     if has("reply") {
         tell.push(entry("reply", "Reply\u{2026}"));
-    }
-    if has("openThread") {
-        tell.push(entry("openThread", OPEN_THREAD));
     }
     if has("askForChanges") && !review {
         tell.push(entry("askForChanges", "Ask for changes\u{2026}"));
@@ -128,9 +136,6 @@ fn recent_rows_of(row: &Value, answer: Vec<Value>, page: Vec<Value>) -> Vec<Valu
         // Its label holds a name, which the shared list of letters can't know.
         reply["letter"] = json!("r");
         tell.push(reply);
-    }
-    if has("openThread") {
-        tell.push(entry("openThread", OPEN_THREAD));
     }
     if row["changeAnswer"].is_array() {
         tell.push(entry("changeAnswer", "Change my answer"));

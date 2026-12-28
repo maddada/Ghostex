@@ -1,6 +1,5 @@
-//! Who sent an item of the Inbox of every project: the agent's logo and the chat's name, on its row
-//! under the pointer or the keyboard and on its card. A click opens that chat where the item was
-//! sent (CDXC:Coordinators 2026-12-28 DECISION in gx-chat-core extras/inbox_sender.rs).
+//! Who sent an item of the Inbox of every project: the agent's logo and the chat's name, first in its
+//! menu and on its card. A click opens that chat where the item was sent (CDXC:Coordinators 2026-12-28 DECISION in gx-chat-core extras/inbox_sender.rs).
 
 use gpui::{AnyElement, Context, SharedString, div, prelude::*};
 use serde_json::{Value, json};
@@ -41,6 +40,26 @@ fn agent_color(agent: &str, light: bool) -> gpui::Rgba {
         0xffffff | 0xedecec if light => gpui::rgb(0x27272a),
         color => gpui::rgb(color),
     }
+}
+
+/// The first row of the item's menu.
+pub(super) fn menu_row(row: &Value, command: Value) -> Value {
+    let (name, agent) = named(row);
+    let mut item = json!({
+        "label": format!("Go to {}", masked_string(name)),
+        "letter": "g",
+        "tooltip": "Open the chat that sent this, where it was sent. Its agent isn't started.",
+        "command": command,
+    });
+    match crate::app::helpers::workspace_tab_agent_icon_path(agent) {
+        Some(logo) => {
+            let color = crate::app::helpers::workspace_tab_agent_icon_accent_color(agent);
+            item["iconPath"] = json!(logo);
+            item["iconColor"] = json!(format!("#{color:06x}"));
+        }
+        None => item["iconPath"] = json!("titlebar/message.svg"),
+    }
+    item
 }
 
 impl InboxPage {

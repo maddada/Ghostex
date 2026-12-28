@@ -231,6 +231,15 @@ pub(crate) fn resolve_probe_command(command: &str, home_dir: &Path) -> Option<St
     super::on_demand::probe_target(&path, command, home_dir)
 }
 
+/// Like [`resolve_probe_command`], but resolves mise and asdf shims to the installed binary they
+/// run. Use only for self-contained binaries (such as `agy`) that run with a different `HOME`,
+/// where a shim cannot find its install; CLIs whose runtime (Node, Python) comes from the
+/// manager's shims still need the shim.
+pub(crate) fn resolve_direct_probe_command(command: &str, home_dir: &Path) -> Option<String> {
+    let path = resolve_cli_command(command, home_dir)?;
+    super::on_demand::direct_probe_target(&path, command, home_dir)
+}
+
 /// The PATH entries the user's login shell sets up, which is what a new session's shell starts with.
 /// Waits longer for a slow shell than the quick probe agent launches use, because it backs decisions
 /// that change the user's setup.
@@ -241,6 +250,7 @@ pub(crate) fn login_shell_path_patient(home_dir: &Path) -> Vec<String> {
 
 pub(crate) fn refresh_cli_environment(home_dir: &Path) {
     super::probe_cache::invalidate_login_shell_path(home_dir);
+    super::on_demand::clear_cache();
     crate::platform::live_path::clear_cache();
 }
 

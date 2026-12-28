@@ -1,16 +1,13 @@
-//! Settings > Terminal's Colors: Terminal theme, the palette of the setup on show, the terminal's
-//! background (terminal_background.rs) and, on macOS, Terminal shaders. A group of Themes
-//! (Terminal colours) and a switch of Extensions until CDXC:Settings 2026-12-27 in the settings
-//! catalog's general/terminal.rs.
+//! Settings > Terminal's Colors: Terminal theme, the palette of the setup on show and the terminal's
+//! background (terminal_background.rs). A group of Themes (Terminal colours) until CDXC:Settings
+//! 2026-12-27 in the settings catalog's general/terminal.rs.
 use super::super::super::catalog::{SettingOption, module, settings_catalog};
-use super::super::super::fields::{reset_key, searchable_select_field, toggle_field};
+use super::super::super::fields::{reset_key, searchable_select_field};
 use super::{
     GHOSTTY_THEME_UNMANAGED_VALUE, ThemeCx, ThemeTab, palette_dark_dropdown, palette_light_dropdown,
 };
 use gpui::{AnyElement, Context, Window};
 use serde_json::json;
-
-const SHADERS_KEY: &str = "terminalShadersEnabled";
 
 impl ThemeTab {
     pub(super) fn terminal_colour_rows(
@@ -102,20 +99,6 @@ impl ThemeTab {
             ));
         }
         rows.extend(self.terminal_background_rows(t, window, cx));
-        if t.visible(SHADERS_KEY) {
-            rows.push(toggle_field(
-                self,
-                &p,
-                SHADERS_KEY,
-                t.spec(
-                    SHADERS_KEY,
-                    "Terminal shaders",
-                    "Apply the shaders from Ghostex's terminal config in order. They draw the background too, so Terminal background is hidden while this is on. Tested on Apple Silicon, not yet on Intel Macs. Turn off to restore ordinary rendering in the same sessions.",
-                ),
-                values.bool(SHADERS_KEY),
-                cx,
-            ));
-        }
         rows
     }
 }

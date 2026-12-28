@@ -88,6 +88,7 @@ pub(crate) struct PresentationDbWriteTrack {
     global_sidebar_commands_write_gen: AtomicU64,
     global_sidebar_commands_active_writers: AtomicUsize,
     any_pooled_write_gen: AtomicU64,
+    revision_write_gen: AtomicU64,
 }
 
 impl PresentationDbWriteTrack {
@@ -98,6 +99,7 @@ impl PresentationDbWriteTrack {
             global_sidebar_commands_write_gen: AtomicU64::new(1),
             global_sidebar_commands_active_writers: AtomicUsize::new(0),
             any_pooled_write_gen: AtomicU64::new(1),
+            revision_write_gen: AtomicU64::new(1),
         }
     }
 
@@ -161,6 +163,12 @@ impl PresentationDbWriteTrack {
     pub(crate) fn any_pooled_write_gen(&self) -> u64 {
         self.any_pooled_write_gen.load(Ordering::Acquire)
     }
+
+    /// Moves with every presentation revision this process wrote to this database.
+    /// `presentation_revision_write_generation` moves with every database's.
+    pub(crate) fn revision_write_gen(&self) -> u64 {
+        self.revision_write_gen.load(Ordering::Acquire)
+    }
 }
 
 pub(crate) fn presentation_db_write_track(db_path: &str) -> Arc<PresentationDbWriteTrack> {
@@ -222,6 +230,7 @@ pub(crate) struct PresentationSnapshotOverlays {
     secret_requests_gen: u64,
     autopilot_gen: u64,
     dismissed_cards_gen: u64,
+    mutes_gen: u64,
     gbots_shown: bool,
     gx_air_enabled: bool,
     worker_alerts: crate::worker_alerts::WorkerAlerts,
@@ -242,6 +251,7 @@ impl PresentationSnapshotOverlays {
             secret_requests_gen: crate::secret_requests::generation(),
             autopilot_gen: crate::autopilot::presentation_generation(),
             dismissed_cards_gen: crate::coordinators::dismissed_cards_generation(),
+            mutes_gen: crate::inbox_list::mutes_generation(),
             gbots_shown: crate::gbots::gbots_shown(),
             gx_air_enabled: crate::coordinators::gx_air_on(),
             worker_alerts: crate::worker_alerts::worker_alerts(),
@@ -1327,6 +1337,11 @@ pub(crate) fn reserve_presentation_revisions(
             message: format!("SQLite presentation error: {error}"),
         })?;
     PRESENTATION_REVISION_WRITE_GEN.fetch_add(1, Ordering::AcqRel);
+    if let Some(db_path) = db.path().filter(|path| !path.is_empty()) {
+        presentation_db_write_track(db_path)
+            .revision_write_gen
+            .fetch_add(1, Ordering::AcqRel);
+    }
     invalidate_presentation_snapshot_cache(db);
     Ok(revision)
 }
@@ -1594,6 +1609,9 @@ pub fn presentation_capabilities(sidebar_v2_selected: bool) -> Value {
         SEE-ALSO: apps/mobile/app/src/settingsSync/sidebarOrganization.ts (`takesProjectSessionOrder`).
         */
         "projectSessionOrder": true,
+        // Mutes hide dots here and a Space can be muted (inbox_list/mutes.rs): a phone offers neither
+        // Mute for an older computer.
+        "mutes": true,
         /*
         CDXC:Spaces 2026-08-27:
         `spaces` promises `/api/readSidebarSpaces` and `/api/updateSidebarSpaces`

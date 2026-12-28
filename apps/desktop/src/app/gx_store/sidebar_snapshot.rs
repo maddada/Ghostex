@@ -27,8 +27,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use ghostex_gx_core::{
-    CollectionView, GroupCore, GroupView, MenuHost, SessionView, SidebarHiddenItems, SidebarMenus,
-    SidebarSettings, SidebarView, TagPresentation, colored_agent_logo, menu_to_json,
+    CollectionView, GroupCore, GroupView, LOCAL_MACHINE_ID, MachineLauncher, MenuHost, SessionView,
+    SidebarHiddenItems, SidebarMenus, SidebarSettings, SidebarView, TagPresentation,
+    colored_agent_logo, menu_to_json,
 };
 use serde_json::{Map, Value, json};
 
@@ -49,6 +50,8 @@ use crate::app::native_sidebar::model::{
 /// no other row can ever be given its address.
 struct CachedRow {
     row: Arc<ghostex_gx_core::SessionRow>,
+    /// Whether the containing group belongs to a remote machine (`MenuGroup::is_remote`).
+    is_remote: bool,
     is_focused: bool,
     is_visible: bool,
     is_multi_selected: bool,
@@ -63,20 +66,23 @@ struct CachedRow {
     /// A thread drawn apart from its coordinator's tree names that coordinator, which can be
     /// renamed without the row changing.
     thread_of: Option<String>,
+    /// Main Hub per-computer fold chip (`MachineFold::Lead` / `Child`).
+    machine_fold: Option<ghostex_gx_core::MachineFold>,
     element: Arc<NativeSidebarSession>,
 }
 
 impl CachedRow {
     fn matches(
         &self,
-        row: &Arc<ghostex_gx_core::SessionRow>,
+        group: &GroupView,
         session: &SessionView,
         focus: (bool, bool),
         is_snoozed: bool,
         timer_label: &Option<String>,
         last_interaction_label: &Option<String>,
     ) -> bool {
-        Arc::ptr_eq(&self.row, row)
+        Arc::ptr_eq(&self.row, &session.row)
+            && self.is_remote == group.core.remote_machine.is_some()
             && self.is_snoozed == is_snoozed
             && (self.is_focused, self.is_visible) == focus
             && self.is_multi_selected == session.is_multi_selected
@@ -84,6 +90,7 @@ impl CachedRow {
             && self.last_interaction_label == *last_interaction_label
             && self.nesting == session.nesting
             && self.thread_of == session.thread_of
+            && self.machine_fold == session.machine_fold
     }
 }
 
@@ -101,6 +108,19 @@ struct CachedGroupMenus {
     /// The collection a project belongs to decides its Add to Group ticks, and it is not part of
     /// `GroupCore`.
     collection_id: Option<String>,
+    /// The resolved project id from `GroupView::space_project` read by
+    /// `AgentChoicePlace::for_group`, which sits outside `GroupCore`.
+    space_project_key: Option<String>,
+    /// Whether this project group is currently hidden (`hidden_items.hides_group`).
+    hidden_group: bool,
+    /// Whether this group's computer supports muting (`SidebarMenus::project_can_be_muted`).
+    mutes: bool,
+    /// Per-group `(sleeps_nothing, closes_nothing)` from `SidebarMenus::group_takes_nothing`, so
+    /// an idle/working flip in one project only rebuilds that project's menu.
+    takes_nothing: (bool, bool),
+    /// The remote computer's launcher HUD for this group's action target (when remote), so a
+    /// remote HUD arrival only rebuilds that computer's groups.
+    remote_launcher: Option<MachineLauncher>,
     menu: Arc<Value>,
     header_actions: Arc<Vec<Value>>,
 }
@@ -123,20 +143,46 @@ struct CachedCollectionMenu {
 /// The more menu, kept until what it reads moves. It is one panel, but it walks the tag list and
 /// every drawn group.
 struct CachedMoreMenu {
-    /// The drawn project group ids, whether any of them is expanded, Show Hidden, and the ticked
-    /// filters: everything it reads beyond the shared key.
-    identity: (u64, bool, bool, Vec<String>, (bool, bool, bool, bool, bool)),
+    /// The drawn project group ids, whether any of them is expanded, Show Hidden, local-tab flag,
+    /// ticked filters, and the More-menu store context fingerprint.
+    identity: (u64, bool, bool, bool, Vec<String>, u64),
+    settings: SidebarSettings,
+    host: MenuHost,
     menu: Value,
 }
 
-/// What every cached menu was built from besides the group or row it belongs to. A difference in
-/// any of it drops the whole cache, which is right: all of them are user actions, not traffic.
+/// Shared key for cached session rows (`cache.rows`): only `SidebarSettings` and this machine's
+/// custom tag catalog (`row_context_fingerprint`). Keeping this separate from [`GroupMenuKey`]
+/// prevents HUD/host, Spaces, collections, workspaces, hidden-items, server-id and `takes_nothing`
+/// updates from evicting thousands of unchanged session rows.
+///
+/// CDXC:Sidebar 2026-12-28 WHY: Previously a single `MenuKey` controlled rows, groups, collections and the more menu together, so every startup wave (`lastSeen` -> `live`, remote HUD `remote_launchers`, `server_ids`) and every live idle/working session flip (`takes_nothing`) flushed and rebuilt every cached row and group menu on the UI thread. Splitting row, group, collection and more-menu keys keeps unchanged rows and unrelated groups cached across those updates while preserving exact output.
 #[derive(Clone, PartialEq)]
-struct MenuKey {
+struct RowCacheKey {
     settings: SidebarSettings,
-    hidden_items: SidebarHiddenItems,
+    row_context: u64,
+}
+
+/// Shared key for cached project/group menus (`cache.groups`). Per-group inputs (`hidden_group`,
+/// `takes_nothing`, and `remote_launcher`) are checked directly on [`CachedGroupMenus`].
+#[derive(Clone)]
+struct GroupMenuKey {
+    settings: SidebarSettings,
     host: MenuHost,
-    /// The tag catalog, the Spaces and the collections, as `SidebarMenus` derived them.
+    context: u64,
+}
+
+impl GroupMenuKey {
+    fn matches(&self, settings: &SidebarSettings, host: &MenuHost, context: u64) -> bool {
+        self.context == context && self.settings == *settings && self.host.eq_group_shared(host)
+    }
+}
+
+/// Shared key for cached collection menus (`cache.collections`), which depend on neither
+/// `MenuHost` nor `takes_nothing`.
+#[derive(Clone, PartialEq)]
+struct CollectionMenuKey {
+    settings: SidebarSettings,
     context: u64,
 }
 
@@ -167,9 +213,9 @@ pub(super) struct SnapshotCache {
     groups: HashMap<String, CachedGroupMenus>,
     collections: HashMap<String, CachedCollectionMenu>,
     more_menu: Option<CachedMoreMenu>,
-    /// What the cached menus were built from. A settings change does not touch a row or a group
-    /// in the view model, so nothing else would invalidate them.
-    key: Option<MenuKey>,
+    row_key: Option<RowCacheKey>,
+    group_key: Option<GroupMenuKey>,
+    collection_key: Option<CollectionMenuKey>,
     /// Where the newest install's time went, and how much of it the caches saved.
     pub(super) phases: InstallPhases,
 }
@@ -300,49 +346,48 @@ pub(super) fn snapshot_groups_from_view(
 
     let started = web_time::Instant::now();
     cache.phases = InstallPhases::default();
-    let context = menus.context_fingerprint();
-    let same_key = cache.key.as_ref().is_some_and(|key| {
-        key.context == context
-            && key.settings == *input.settings
-            && key.hidden_items == *input.hidden_items
-            && key.host == *input.host
-    });
-    cache.phases.key_reused = same_key;
-    let mut retired: Option<RetiredSnapshotCache> = None;
-    if !same_key {
-        cache.key = Some(MenuKey {
+    let row_context = menus.row_context_fingerprint();
+    let same_row_key = cache
+        .row_key
+        .as_ref()
+        .is_some_and(|key| key.row_context == row_context && key.settings == *input.settings);
+    let group_context = menus.context_fingerprint();
+    let same_group_key = cache
+        .group_key
+        .as_ref()
+        .is_some_and(|key| key.matches(input.settings, input.host, group_context));
+    cache.phases.key_reused = same_row_key && same_group_key;
+    let mut retired = RetiredSnapshotCache::default();
+    if !same_row_key {
+        cache.row_key = Some(RowCacheKey {
             settings: input.settings.clone(),
-            hidden_items: input.hidden_items.clone(),
-            host: input.host.clone(),
-            context,
+            row_context,
         });
         #[cfg(not(ghostex_web))]
         {
-            let old_rows = std::mem::take(&mut cache.rows);
-            let old_groups = std::mem::take(&mut cache.groups);
-            let old_collections = std::mem::take(&mut cache.collections);
-            let old_more = cache.more_menu.take();
-            if !old_rows.is_empty()
-                || !old_groups.is_empty()
-                || !old_collections.is_empty()
-                || old_more.is_some()
-            {
-                retired = Some(RetiredSnapshotCache {
-                    rows: old_rows,
-                    groups: old_groups,
-                    collections: old_collections,
-                    more_menu: old_more,
-                });
-            }
+            retired.rows = std::mem::take(&mut cache.rows);
         }
         #[cfg(ghostex_web)]
-        {
-            cache.rows.clear();
-            cache.groups.clear();
-            cache.collections.clear();
-            cache.more_menu = None;
-        }
+        cache.rows.clear();
     }
+    if !same_group_key {
+        cache.group_key = Some(GroupMenuKey {
+            settings: input.settings.clone(),
+            host: input.host.clone(),
+            context: group_context,
+        });
+        #[cfg(not(ghostex_web))]
+        {
+            retired.groups = std::mem::take(&mut cache.groups);
+        }
+        #[cfg(ghostex_web)]
+        cache.groups.clear();
+    }
+    let retired = (!retired.rows.is_empty()
+        || !retired.groups.is_empty()
+        || !retired.collections.is_empty()
+        || retired.more_menu.is_some())
+    .then_some(retired);
     cache.phases.key_us = started.elapsed().as_micros() as u64;
     let phase = web_time::Instant::now();
     let mut used: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -362,7 +407,7 @@ pub(super) fn snapshot_groups_from_view(
                 })
                 .collect();
             let rows_us = rows_started.elapsed().as_micros() as u64;
-            let built = native_group(group, menus, sessions, cache);
+            let built = native_group(group, input, menus, sessions, cache);
             cache.phases.rows_us += rows_us;
             built
         })
@@ -390,13 +435,35 @@ pub(super) fn snapshot_from_view(
     input: &SnapshotInput<'_>,
     cache: &mut SnapshotCache,
 ) -> (NativeSidebarSnapshot, Option<RetiredSnapshotCache>) {
-    let (groups, retired) = snapshot_groups_from_view(view, input, cache);
+    let (groups, mut retired) = snapshot_groups_from_view(view, input, cache);
     let menus = input.menus;
     let phase = web_time::Instant::now();
+    let collection_context = menus.collection_context_fingerprint();
+    let same_collection_key = cache
+        .collection_key
+        .as_ref()
+        .is_some_and(|key| key.context == collection_context && key.settings == *input.settings);
+    if !same_collection_key {
+        cache.collection_key = Some(CollectionMenuKey {
+            settings: input.settings.clone(),
+            context: collection_context,
+        });
+        #[cfg(not(ghostex_web))]
+        {
+            let old_collections = std::mem::take(&mut cache.collections);
+            if !old_collections.is_empty() {
+                retired
+                    .get_or_insert_with(RetiredSnapshotCache::default)
+                    .collections = old_collections;
+            }
+        }
+        #[cfg(ghostex_web)]
+        cache.collections.clear();
+    }
     let collections: Vec<NativeSidebarCollection> = view
         .collections
         .iter()
-        .map(|collection| native_collection(collection, view, menus, cache))
+        .map(|collection| native_collection(collection, view, input, menus, cache))
         .collect();
     let drawn_collections: std::collections::HashSet<&str> = view
         .collections
@@ -468,6 +535,8 @@ pub(super) fn snapshot_from_view(
                     approval_count: space.approval_count,
                     failed_count: space.failed_count,
                     hidden: space.hidden,
+                    muted: space.muted,
+                    muted_waiting: space.muted_waiting,
                     joined_workspace: space.joined_workspace.clone(),
                     logo: space.logo.clone(),
                     logo_is_project: space
@@ -526,7 +595,7 @@ pub(super) fn snapshot_from_view(
     (snapshot, retired)
 }
 
-/// The sidebar's own menu, kept until one of the four things it reads beyond the shared key moves.
+/// The sidebar's own menu, kept until one of the inputs it reads moves.
 fn more_menu(
     view: &SidebarView,
     input: &SnapshotInput<'_>,
@@ -537,6 +606,9 @@ fn more_menu(
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     let mut any_expanded = false;
     for group in &view.groups {
+        if ghostex_gx_core::owner_project_group_id(&group.core.group_id).is_some() {
+            continue;
+        }
         group.core.group_id.hash(&mut hasher);
         any_expanded |= !input.collapsed_groups.contains(&group.core.group_id);
     }
@@ -544,17 +616,14 @@ fn more_menu(
         hasher.finish(),
         any_expanded,
         input.show_hidden,
+        view.selected_machine_id == LOCAL_MACHINE_ID,
         input.selected_tag_filters.to_vec(),
-        (
-            input.settings.unified_sidebar,
-            input.settings.unified_group_by_project,
-            input.settings.unified_working_section,
-            input.settings.hide_projects_without_sessions,
-            input.settings.group_sessions_by_tags,
-        ),
+        menus.more_menu_context_fingerprint(),
     );
     if let Some(cached) = &cache.more_menu
         && cached.identity == identity
+        && cached.settings == *input.settings
+        && cached.host.eq_more_menu(input.host)
     {
         return cached.menu.clone();
     }
@@ -562,6 +631,8 @@ fn more_menu(
     cache.phases.more_menu_built = true;
     cache.more_menu = Some(CachedMoreMenu {
         identity,
+        settings: input.settings.clone(),
+        host: input.host.clone(),
         menu: menu.clone(),
     });
     menu
@@ -569,11 +640,12 @@ fn more_menu(
 
 fn native_group(
     group: &GroupView,
+    input: &SnapshotInput<'_>,
     menus: &SidebarMenus<'_>,
     sessions: Vec<Arc<NativeSidebarSession>>,
     cache: &mut SnapshotCache,
 ) -> NativeSidebarGroup {
-    let buttons = group_menus(group, menus, cache);
+    let buttons = group_menus(group, input, menus, cache);
     group_element(group, menus, sessions, buttons)
 }
 
@@ -598,6 +670,7 @@ pub(super) fn group_element(
             "approvalCount": core.summary.approval_count,
             "awakeCount": core.summary.awake_count,
             "inactive": core.summary.inactive,
+            "muted": core.project_context.as_ref().is_some_and(|project| project.muted || project.muted_by_space),
         }),
         collapsed: core.collapsed,
         hover_actions_expanded: core.hover_actions_expanded,
@@ -682,17 +755,41 @@ pub(super) fn group_element(
     }
 }
 
-/// One group's menu and header buttons, kept until the group or one of the menu inputs moves.
+/// One group's menu and header buttons, kept until the group or one of its per-group menu inputs
+/// moves. Builds `project_menu` and serializes it to JSON once, reusing the JSON for the header
+/// ⋯ ("More") button's `children`.
 fn group_menus(
     group: &GroupView,
+    input: &SnapshotInput<'_>,
     menus: &SidebarMenus<'_>,
     cache: &mut SnapshotCache,
 ) -> (Arc<Value>, Arc<Vec<Value>>) {
     let core = &group.core;
+    let hidden_group = input.hidden_items.hides_group(&core.group_id);
+    let mutes = menus.project_can_be_muted(&core.group_id);
+    let takes_nothing = menus.group_takes_nothing(&core.group_id);
+    let space_project_key = group.space_project.as_ref().map(|project| {
+        project
+            .parent_project_id
+            .as_deref()
+            .unwrap_or(&project.project_id)
+    });
+    let action_group_id = core
+        .action_target
+        .as_ref()
+        .map_or(core.group_id.as_str(), |target| target.group_id.as_str());
+    let remote_launcher = input.host.remote_launcher_for_group(action_group_id);
     match cache.groups.get(&core.group_id) {
         None => cache.phases.groups_missing += 1,
         Some(cached) => {
-            if Arc::ptr_eq(&cached.core, core) && cached.collection_id == group.collection_id {
+            if Arc::ptr_eq(&cached.core, core)
+                && cached.collection_id == group.collection_id
+                && cached.space_project_key.as_deref() == space_project_key
+                && cached.hidden_group == hidden_group
+                && cached.mutes == mutes
+                && cached.takes_nothing == takes_nothing
+                && cached.remote_launcher.as_ref() == remote_launcher
+            {
                 cache.phases.groups_reused += 1;
                 return (cached.menu.clone(), cached.header_actions.clone());
             }
@@ -705,18 +802,32 @@ fn group_menus(
     }
     cache.phases.groups_built += 1;
     let menu = Arc::new(menu_to_json(&menus.project_menu(group)));
-    let header_actions = Arc::new(
-        menus
-            .header_actions(group)
-            .iter()
-            .map(ghostex_gx_core::MenuItem::to_json)
-            .collect::<Vec<Value>>(),
-    );
+    let (has_more, actions) = menus.header_actions_without_more(group);
+    let mut header_actions_vec = Vec::with_capacity(actions.len() + usize::from(has_more));
+    if has_more {
+        let mut more_item = ghostex_gx_core::MenuItem {
+            label: Some("More".to_string()),
+            icon: Some("dots".to_string()),
+            ..ghostex_gx_core::MenuItem::default()
+        }
+        .to_json();
+        if let Value::Object(ref mut object) = more_item {
+            object.insert("children".to_string(), menu.as_ref().clone());
+        }
+        header_actions_vec.push(more_item);
+    }
+    header_actions_vec.extend(actions.iter().map(ghostex_gx_core::MenuItem::to_json));
+    let header_actions = Arc::new(header_actions_vec);
     cache.groups.insert(
         core.group_id.clone(),
         CachedGroupMenus {
             core: core.clone(),
             collection_id: group.collection_id.clone(),
+            space_project_key: space_project_key.map(str::to_string),
+            hidden_group,
+            mutes,
+            takes_nothing,
+            remote_launcher: remote_launcher.cloned(),
             menu: menu.clone(),
             header_actions: header_actions.clone(),
         },
@@ -805,6 +916,7 @@ fn project_context(group: &GroupView) -> Option<Value> {
 fn native_collection(
     collection: &CollectionView,
     view: &SidebarView,
+    input: &SnapshotInput<'_>,
     menus: &SidebarMenus<'_>,
     cache: &mut SnapshotCache,
 ) -> NativeSidebarCollection {
@@ -821,7 +933,7 @@ fn native_collection(
         background_work_count: collection.background_work_count,
         question_count: collection.question_count,
         approval_count: collection.approval_count,
-        menu: collection_menu(collection, view, menus, cache),
+        menu: collection_menu(collection, view, input, menus, cache),
     }
 }
 
@@ -830,6 +942,7 @@ fn native_collection(
 fn collection_menu(
     collection: &CollectionView,
     view: &SidebarView,
+    input: &SnapshotInput<'_>,
     menus: &SidebarMenus<'_>,
     cache: &mut SnapshotCache,
 ) -> Arc<Value> {
@@ -843,10 +956,7 @@ fn collection_menu(
         collection.collection_id.clone(),
         collection.color.clone(),
         collection.group_ids.clone(),
-        cache
-            .key
-            .as_ref()
-            .is_some_and(|key| key.hidden_items.hides_collection(&collection.storage_id)),
+        input.hidden_items.hides_collection(&collection.storage_id),
     );
     if let Some(cached) = cache.collections.get(&collection.collection_id)
         && cached.identity == identity
@@ -894,7 +1004,7 @@ fn session_element(
         .is_some_and(|wake_at| wake_at > now_ms as i64);
     if let Some(cached) = cache.rows.get(&row.sidebar_session_id)
         && cached.matches(
-            row,
+            group,
             session,
             focus,
             is_snoozed,
@@ -918,6 +1028,7 @@ fn session_element(
         row.sidebar_session_id.clone(),
         CachedRow {
             row: row.clone(),
+            is_remote: group.core.remote_machine.is_some(),
             is_focused,
             is_visible,
             is_multi_selected: session.is_multi_selected,
@@ -926,6 +1037,7 @@ fn session_element(
             last_interaction_label,
             nesting: session.nesting,
             thread_of: session.thread_of.clone(),
+            machine_fold: session.machine_fold.clone(),
             element: element.clone(),
         },
     );
@@ -1325,3 +1437,7 @@ fn insert_optional(object: &mut Map<String, Value>, key: &str, value: Option<imp
         }
     }
 }
+
+#[cfg(all(test, not(ghostex_web)))]
+#[path = "sidebar_snapshot_tests.rs"]
+mod tests;

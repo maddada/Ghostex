@@ -227,7 +227,7 @@ pub(crate) enum Seen {
     Reading {
         state: Use,
         since: Option<i64>,
-        memory_free: u64,
+        memory_free: Option<u64>,
         storage_free: Option<u64>,
     },
     /// It is connected but its Ghostex can't say.
@@ -290,7 +290,7 @@ pub(crate) fn new_work(
             ..
         } => {
             let (memory, storage) = rules.keep_free(host);
-            if *memory_free < memory {
+            if memory_free.is_some_and(|free| free < memory) {
                 NewWork::No(REASON_MEMORY)
             } else if storage_free.is_some_and(|free| free < storage) {
                 NewWork::No(REASON_STORAGE)
@@ -355,12 +355,16 @@ pub(crate) fn refusal(
         }
         NewWork::No(REASON_RULE) => format!("Not started. {name} is set to Never."),
         NewWork::No(REASON_MEMORY) => {
-            let Seen::Reading { memory_free, .. } = seen else {
+            let Seen::Reading {
+                memory_free: Some(free),
+                ..
+            } = seen
+            else {
                 return None;
             };
             format!(
                 "Not started. {name} has {} of memory free, and {} stays free for you.",
-                super::view::size(*memory_free),
+                super::view::size(*free),
                 gb(memory)
             )
         }

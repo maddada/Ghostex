@@ -24,8 +24,6 @@ const COMMON_ACTIONS: &[(&[&str], &str)] = &[
     // Never in one menu with Mark answered: Review's and Pings' own.
     (&["approve"], "a"),
     (&["mark unread", "mark as unread"], "u"),
-    // The chat that sent an Inbox item.
-    (&["open the chat"], "o"),
     (&["mark read", "mark as read"], "r"),
     // The clipboard and text.
     (
@@ -444,7 +442,6 @@ mod tests {
         assert_eq!(
             marked(&[
                 "Reply…",
-                "Open the chat",
                 "Ask for changes…",
                 "Mark answered",
                 "Snooze",
@@ -455,7 +452,6 @@ mod tests {
             ]),
             [
                 "[R]eply…",
-                "[O]pen the chat",
                 "As[k] for changes…",
                 "Mark [a]nswered",
                 "[S]nooze",

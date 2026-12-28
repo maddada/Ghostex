@@ -285,6 +285,17 @@ wrap_load_handler! {
                 {
                     host.set_focus(1);
                 }
+                // CDXC:FocusRouting 2026-12-28 WHY:
+                // On Windows a new page's window takes the keyboard while it is made, before its first navigation, whose own focus request is refused (lifecycle.rs `on_set_focus`). Chromium then thinks the page has no focus and drops every key: Escape and Page Down did nothing in a Live page's window until the first click in it.
+                #[cfg(target_os = "windows")]
+                if let Some(host) = browser.host()
+                    && !is_windowless_view_key(host_view_key(&host))
+                    && platform::native_view_owns_first_responder(platform::native_view_ptr(
+                        host.window_handle(),
+                    ))
+                {
+                    host.set_focus(1);
+                }
             }
         }
 

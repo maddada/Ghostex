@@ -21,6 +21,10 @@ impl NativeChatView {
     /// that is still short or still near the top continues without another
     /// wheel event.
     pub(super) fn load_earlier_if_near_top(&mut self, cx: &mut Context<Self>) {
+        // The rows of a last picture are not the chat's own yet (last_picture.rs).
+        if self.opening.is_some() {
+            return;
+        }
         self.release_history_at_tail(cx);
         if self.snapshot["hasMore"] != true || self.snapshot["loadingEarlier"] == true {
             return;
@@ -136,34 +140,12 @@ impl NativeChatView {
     }
 }
 
-/// A transcript row's identities: its own id first (the message id, or the id of a turn summary
-/// or a completed-work group), then the ids of the messages it holds.
+/// A transcript row's identities: its own id first (the message id, or the id of a completed-work
+/// group), then the ids of the messages it holds.
 pub(super) fn row_ids(item: &TranscriptItem) -> Vec<String> {
     let id = |message: &serde_json::Value| message["id"].as_str().map(str::to_owned);
     match item {
         TranscriptItem::Message { message } => id(message).into_iter().collect(),
-        TranscriptItem::Summary {
-            id: own,
-            user,
-            final_message,
-            earlier_replies,
-            work,
-            outcome,
-            cards,
-            ..
-        } => std::iter::once(Some(own.clone()))
-            .chain([id(user)])
-            .chain(final_message.iter().map(|message| id(message)))
-            .chain(
-                earlier_replies
-                    .iter()
-                    .chain(work)
-                    .chain(outcome)
-                    .chain(cards)
-                    .map(|message| id(message)),
-            )
-            .flatten()
-            .collect(),
         TranscriptItem::CompletedWork {
             id: own,
             work,

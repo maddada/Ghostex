@@ -78,9 +78,19 @@ pub(super) fn choices(session: &SessionKey, row: &Value) -> Vec<Value> {
         .collect()
 }
 
-/// What a row's ⋯ and right-click have, and with `on_screen` the ⋯ of the item that is open in
-/// Catch up, whose bar has Approve, Reply, Snooze and Seen, and whose page has its own Ask for
-/// changes. `key` names the item; `gone` when it was answered somewhere else; `agents_shown` when its
+/// Whose ⋯ an item's menu is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum MenuPlace {
+    /// A row's, and its right click's.
+    Row,
+    /// The item's that is open in Catch up, whose bar has Approve, Reply, Snooze and Seen, and whose
+    /// page has its own Ask for changes.
+    CatchUp,
+    /// The card's its row opened, whose foot has the same but Snooze.
+    Card,
+}
+
+/// What an item's ⋯ has at `place`. `key` names the item; `gone` when it was answered somewhere else; `agents_shown` when its
 /// card shows its links and numbers.
 ///
 /// Which rows and in what order is the item's own `menu` (gx-chat-core `extras/inbox_menu.rs`), the
@@ -89,10 +99,11 @@ pub(super) fn item_menu(
     session: &SessionKey,
     row: &Value,
     key: &str,
-    on_screen: bool,
+    place: MenuPlace,
     gone: bool,
     agents_shown: bool,
 ) -> Vec<Value> {
+    let on_screen = place != MenuPlace::Row;
     let command = |op: &str| {
         json!({
             "type": "inboxMenu",
@@ -156,12 +167,7 @@ pub(super) fn item_menu(
             command["projectId"] = json!(session.project_id);
             command["sessionId"] = json!(session.session_id);
             command["machineId"] = json!(session.machine.remote_id());
-            json!({
-                "label": "Open the chat",
-                "icon": "message-circle",
-                "tooltip": "Open the chat that sent this, where it was sent. Its agent isn't started.",
-                "command": command,
-            })
+            super::sender::menu_row(row, command)
         });
     // What its row has no button for: Always allow.
     let mut more_answers: Vec<Value> = (row["answers"].as_array().into_iter().flatten())
@@ -191,7 +197,8 @@ pub(super) fn item_menu(
         let (_, page) = page_menu::row_entries(row);
         let elsewhere = json!({ "label": page_menu::ELSEWHERE, "heading": true });
         return done(
-            (more_answers.into_iter())
+            (open_sender.into_iter())
+                .chain(more_answers)
                 .chain(dismiss)
                 .chain([elsewhere])
                 .chain(item("Show in chat", "message-share", chat))
@@ -210,11 +217,12 @@ pub(super) fn item_menu(
             return Some(entry.clone());
         }
         let action = text(entry, "action");
-        // The entry Open the chat stands for it, further up (`open_sender`).
-        if open_sender.is_some() && action == "openChat" {
+        // The chat that lists the item sent it itself: its row stands at the top (`open_sender`).
+        if open_sender.is_some() && !row["openThread"].is_object() && action == "openChat" {
             return None;
         }
-        let in_bar = matches!(action, "approve" | "reply" | "snooze" | "askForChanges")
+        let in_bar = matches!(action, "approve" | "reply" | "askForChanges")
+            || (action == "snooze" && place == MenuPlace::CatchUp)
             || (action == "seen" && !row["review"].is_object());
         if on_screen && in_bar {
             return None;
@@ -241,7 +249,7 @@ pub(super) fn item_menu(
             }
             "seen" => item(label, "check", run("read", "Seen", &row["read"])),
             // Catch up's bar has it.
-            "dismiss" if on_screen && row["link"].is_null() => None,
+            "dismiss" if place == MenuPlace::CatchUp && row["link"].is_null() => None,
             "dismiss" => {
                 let dismiss = &row["dismiss"]["command"];
                 item(label, "x", run("notNeeded", "Dismissed", dismiss))
@@ -266,8 +274,8 @@ pub(super) fn item_menu(
     });
     let first = open_sender.clone();
     done(
-        (more_answers.into_iter())
-            .chain(first)
+        (first.into_iter())
+            .chain(more_answers)
             .chain(rows)
             .chain(own_page)
             .chain(for_agents)
@@ -292,7 +300,7 @@ pub(super) fn done_menu(
         })
     });
     (restore.into_iter())
-        .chain(item_menu(session, row, "", false, true, false))
+        .chain(item_menu(session, row, "", MenuPlace::Row, true, false))
         .collect()
 }
 
@@ -487,7 +495,7 @@ pub(super) fn suggestions_menu<'a>(
         .collect()
 }
 
-/// The top bar's ⋯: what goes for every project shown.
+/// The ⋯ above the list: what goes for every project shown.
 pub(super) fn all_menu(list: &InboxList) -> Vec<Value> {
     let shown: Vec<&InboxProject> = list.shown().collect();
     sweep_rows(shown.iter().copied(), json!({ "all": true }))
@@ -505,7 +513,7 @@ pub(super) fn project_menu(list: &InboxList, project: &InboxProject) -> Vec<Valu
     let mut rows: Vec<Value> = snooze.into_iter().chain(sweeps).collect();
     let mute = json!({
         "label": "Mute project",
-        "icon": "volume-off",
+        "icon": "bell-off",
         "command": {
             "type": "inboxMenu",
             "op": "mute",
@@ -814,11 +822,14 @@ impl GhostexGpuiApp {
                 };
                 self.gx_store_snooze_inbox(section, command, cx);
             }
-            "mute" => self.gx_store_choose_inbox_project(
-                machine,
-                json!({ "op": "mute", "projectId": project_id, "muted": true }),
-                cx,
-            ),
+            "mute" => {
+                let project_id = project_id.to_string();
+                let project = ghostex_gx_core::ProjectKey {
+                    machine,
+                    project_id,
+                };
+                self.gx_store_mute_project(project, true, cx)
+            }
             "project" => self.gx_store_choose_inbox_project(
                 machine,
                 json!({ "op": "projects", "leftOut": { project_id: command["leftOut"] } }),

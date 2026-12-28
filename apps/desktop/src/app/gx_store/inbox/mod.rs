@@ -36,8 +36,8 @@ use super::gx_rpc;
 use crate::GhostexGpuiApp;
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
 
-/// How long an answer can be taken back: as long as Unsend is set to (Settings > Chat), zero while
-/// it is off, as in a chat's own Inbox (gx-chat-core `inbox_catch_up/held.rs`). What tells no agent
+/// How long an answer can be taken back: as long as Unsend is set to (Settings > Chat), five seconds
+/// while it is off, as in a chat's own Inbox (gx-chat-core `inbox_catch_up/held.rs`). What tells no agent
 /// (Seen, Snooze, Dismiss) has at least the five seconds it always had.
 fn undo_for(answers: &[InboxAnswer]) -> Duration {
     const QUIET: Duration = Duration::from_millis(5_000);
@@ -149,6 +149,8 @@ pub(crate) struct InboxHost {
     /// Each computer's name and its projects' order, as the last join had them.
     ordered: Vec<(String, Vec<String>)>,
     joined: Rc<InboxList>,
+    /// The sections folded away on the full page.
+    pub(crate) folds: crate::app::native_inbox::InboxFolds,
 }
 
 impl InboxHost {
@@ -466,7 +468,13 @@ impl GhostexGpuiApp {
         let wait_ms = if undo.is_some() { wait.as_millis() } else { 0 };
         let way_back = answers.iter().all(is_seen).then_some("restores");
         let reply = match answers.as_slice() {
-            [answer] => answer.command["text"].as_str().map(str::to_string),
+            // An answer that was picked carries words of its own, for the agent.
+            [answer]
+                if answer.command["type"]
+                    == ghostex_gx_chat_core::extras::inbox_catch_up::items::REPLY =>
+            {
+                answer.command["text"].as_str().map(str::to_string)
+            }
             _ => None,
         };
         let mut held = Vec::new();

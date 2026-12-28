@@ -45,10 +45,6 @@ impl PageTarget {
         ::cef::ImplBrowser::identifier(&self.browser)
     }
 
-    pub(crate) fn view(&self) -> &Arc<OffscreenView> {
-        &self.view
-    }
-
     pub(crate) fn note_interaction(&self) {
         self.view.frame_rate().note_interaction(&self.browser);
     }
@@ -58,13 +54,20 @@ impl PageTarget {
     }
 
     /// The page's caret may have moved, for the input method's list (cef/shell/offscreen/page_caret.rs).
-    fn ask_caret(&self) {
+    pub(crate) fn ask_caret(&self) {
         self.view.ask_caret(&self.browser);
     }
 
     /// The page paints only when GPUI draws it, so input has to have it drawn.
     pub(crate) fn draws_on_input(&self) -> bool {
         self.view.frame_rate().external_begin_frame()
+    }
+
+    pub(crate) fn wake_for_input(&self) {
+        self.note_interaction();
+        if self.draws_on_input() {
+            self.view.frames().wake();
+        }
     }
 }
 
@@ -118,6 +121,50 @@ thread_local! {
     static RETIRED_TEXTURES: RefCell<Vec<DynamicTexture>> = const { RefCell::new(Vec::new()) };
 }
 
+/// Active IME / dead-key composition tracked alongside Chromium's UTF-16 document offsets.
+struct PageComposition {
+    /// Document UTF-16 offset where the composition started.
+    start: usize,
+    text: String,
+    /// Selection inside `text`, in UTF-16 units relative to `start`.
+    selection: Range<usize>,
+}
+
+impl PageComposition {
+    fn utf16_len(&self) -> usize {
+        self.text.encode_utf16().count()
+    }
+
+    fn marked_range(&self) -> Range<usize> {
+        self.start..(self.start + self.utf16_len())
+    }
+}
+
+/// Windows `WM_KEYDOWN` metadata kept briefly so the immediately-following `WM_CHAR` from
+/// `TranslateMessage` pairs with it as `CEF_KEYEVENT_CHAR` (preserving `keydown` `preventDefault`,
+/// dead keys and AltGr while keeping unpaired `VK_PACKET` / IME commits on `ime_commit`).
+#[cfg(target_os = "windows")]
+pub(crate) struct PendingWinChar {
+    pub(crate) browser_id: i32,
+    pub(crate) vk: i32,
+    pub(crate) native_key_code: i32,
+    pub(crate) modifiers: u32,
+    pub(crate) is_altgr: bool,
+    pub(crate) sent_at: std::time::Instant,
+}
+
+#[cfg(target_os = "windows")]
+const PENDING_WIN_CHAR_TTL: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// Transient single character just typed on macOS (for Press-and-Hold's
+/// `attributedSubstringForProposedRange:` lookup); tied to its expected confirmed UTF-16 document
+/// range so a canceled keydown or script-moved caret never serves stale text. Never logged.
+#[cfg(target_os = "macos")]
+struct LastTypedChar {
+    text: String,
+    expected_range: Option<Range<usize>>,
+}
+
 /// One page's element state between frames.
 #[derive(Default)]
 pub(crate) struct PageFrame {
@@ -127,11 +174,20 @@ pub(crate) struct PageFrame {
     picture: Option<Picture>,
     pressed: Option<OffscreenMouseButton>,
     click_count: i32,
+    /// Last left-click inside the page (DIPs), fallback anchor when Chromium has not reported a
+    /// caret or IME box yet.
+    last_click_point: Option<(i32, i32)>,
     hovered: bool,
     /// What the page was last told about keyboard focus.
     focused: bool,
     /// An input method's text being composed.
-    composing: Option<String>,
+    composing: Option<PageComposition>,
+    /// Transient single character just typed (for macOS Press-and-Hold); cleared on click/blur/key.
+    #[cfg(target_os = "macos")]
+    last_typed: Option<LastTypedChar>,
+    /// Windows `WM_KEYDOWN` awaiting its paired `WM_CHAR`.
+    #[cfg(target_os = "windows")]
+    pending_win_char: Option<PendingWinChar>,
     /// Files from the system over the page: where they were last.
     file_drag: Option<Point<Pixels>>,
     /// The owner keeps the page's frames off screen (a page held until its first paint).
@@ -142,6 +198,8 @@ pub(crate) struct PageFrame {
     /// A frame of the element's own size was drawn: until then frames of another size (the page
     /// was made at a size it no longer has) are not drawn at all.
     matched: bool,
+    /// See `keep_in_middle`.
+    in_middle: bool,
     /// Where a touchpad's scroll on the page is, on platforms without the native phases of macOS.
     scroll: PageScroll,
     /// Last non-drag `MouseMove` forwarded to CEF as `(x, y, modifiers, leave)`, used to drop
@@ -220,6 +278,15 @@ impl PageFrame {
         Rc::new(RefCell::new(Self::default()))
     }
 
+    /// A picture for an older size is drawn in the middle instead of from the left edge, for a page
+    /// whose content is a column in its middle.
+    ///
+    /// CDXC:SessionChat 2026-12-28 WHY:
+    /// The pictures of a page come a few steps after its size. Drawn from the left edge while a Live page's window grew to fill the screen, its text ran 80 points to the left and back.
+    pub(crate) fn keep_in_middle(&mut self) {
+        self.in_middle = true;
+    }
+
     /// The page this element draws; a new page starts from a blank picture.
     pub(crate) fn set_target(&mut self, target: Option<PageTarget>) {
         let same = match (&self.target, &target) {
@@ -233,9 +300,18 @@ impl PageFrame {
         self.target = target;
         self.retire_picture();
         self.pressed = None;
+        self.last_click_point = None;
         self.hovered = false;
         self.focused = false;
         self.composing = None;
+        #[cfg(target_os = "macos")]
+        {
+            self.last_typed = None;
+        }
+        #[cfg(target_os = "windows")]
+        {
+            self.pending_win_char = None;
+        }
         self.file_drag = None;
         self.matched = false;
         self.scroll = PageScroll::Idle;
@@ -324,14 +400,72 @@ impl PageFrame {
         self.focused = focused;
         self.reset_mouse_move_dedup();
         if let Some(target) = self.target.as_ref() {
-            if !focused && self.composing.take().is_some() {
-                target.ime_finish();
+            if !focused {
+                #[cfg(target_os = "macos")]
+                {
+                    self.last_typed = None;
+                }
+                #[cfg(target_os = "windows")]
+                {
+                    self.pending_win_char = None;
+                }
+                if self.composing.take().is_some() {
+                    target.ime_finish();
+                }
             }
             target.set_focus(focused);
             if focused {
                 target.ask_caret();
             }
         }
+    }
+
+    /// Commits any active composition before running a frame edit or text command.
+    pub(crate) fn finish_composition_before_command(&mut self) {
+        #[cfg(target_os = "macos")]
+        {
+            self.last_typed = None;
+        }
+        #[cfg(target_os = "windows")]
+        {
+            self.pending_win_char = None;
+        }
+        if self.composing.take().is_some()
+            && let Some(target) = self.target.as_ref()
+        {
+            target.ime_finish();
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn note_typed_char(&mut self, text: Option<&str>) {
+        self.last_typed = text.map(|text| {
+            let utf16_len = text.encode_utf16().count();
+            let expected_range = self
+                .target
+                .as_ref()
+                .and_then(|target| target.view.ime().selection_range)
+                .map(|(sel, _)| sel.start..(sel.start + utf16_len));
+            LastTypedChar {
+                text: text.to_string(),
+                expected_range,
+            }
+        });
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) fn note_typed_char(&mut self, _text: Option<&str>) {}
+
+    #[cfg(target_os = "windows")]
+    pub(crate) fn note_pending_win_char(&mut self, pending: Option<PendingWinChar>) {
+        self.pending_win_char = pending;
+    }
+
+    #[cfg(target_os = "windows")]
+    fn take_fresh_pending_win_char(&mut self, browser_id: i32) -> Option<PendingWinChar> {
+        self.pending_win_char.take().filter(|pending| {
+            pending.browser_id == browser_id && pending.sent_at.elapsed() <= PENDING_WIN_CHAR_TTL
+        })
     }
 
     /// Takes the newest frame from the page's slot into the picture. True when something was
@@ -696,6 +830,9 @@ pub(crate) fn paint_page_frame(
     if needs_frame || keep_pumping {
         window.request_animation_frame();
     }
+    if focused && target.view.take_ime_bounds_changed() {
+        window.invalidate_character_coordinates();
+    }
     window.set_cursor_style(cursor, hitbox);
     window.handle_input(
         focus,
@@ -763,7 +900,11 @@ fn paint_picture(
     let (draw_bounds, corners) = if close {
         (bounds, corner_radii)
     } else {
-        (Bounds::new(bounds.origin, frame_size), Corners::default())
+        let mut origin = bounds.origin;
+        if state.in_middle {
+            origin.x += (bounds.size.width - frame_size.width) / 2.0;
+        }
+        (Bounds::new(origin, frame_size), Corners::default())
     };
     let Some(picture) = state.picture.as_ref() else {
         return;
@@ -788,20 +929,36 @@ fn paint_picture(
     });
 }
 
+/// How many of the page's DIPs one point of the window is: a web page does not grow with the app's
+/// zoom (`app_zoom::page_place`), a chat extension's slot does.
+fn page_dips_per_point(target: &PageTarget, window: &Window) -> f32 {
+    let (_, _, page_scale) = target.view.size();
+    window.scale_factor() / page_scale
+}
+
 /// The page's own coordinates (DIPs from its top-left corner) for a window position.
-fn page_point(bounds: Bounds<Pixels>, position: Point<Pixels>) -> (i32, i32) {
-    (
-        (position.x - bounds.origin.x).as_f32().round() as i32,
-        (position.y - bounds.origin.y).as_f32().round() as i32,
-    )
+fn page_point(
+    target: &PageTarget,
+    window: &Window,
+    bounds: Bounds<Pixels>,
+    position: Point<Pixels>,
+) -> (i32, i32) {
+    let (x, y) = page_point_f32(target, window, bounds, position);
+    (x.round() as i32, y.round() as i32)
 }
 
 /// Exact floating-point DIP coordinates relative to the page's top-left corner, for
 /// `SendWheelEvent`.
-fn page_point_f32(bounds: Bounds<Pixels>, position: Point<Pixels>) -> (f32, f32) {
+fn page_point_f32(
+    target: &PageTarget,
+    window: &Window,
+    bounds: Bounds<Pixels>,
+    position: Point<Pixels>,
+) -> (f32, f32) {
+    let dips = page_dips_per_point(target, window);
     (
-        (position.x - bounds.origin.x).as_f32(),
-        (position.y - bounds.origin.y).as_f32(),
+        (position.x - bounds.origin.x).as_f32() * dips,
+        (position.y - bounds.origin.y).as_f32() * dips,
     )
 }
 
@@ -834,7 +991,7 @@ fn register_pointer(
             }
             let hovered = hitbox.is_hovered(window);
             let mut state = frame.borrow_mut();
-            let (x, y) = page_point(bounds, event.position);
+            let (x, y) = page_point(&target, window, bounds, event.position);
             let modifiers = cef::offscreen_modifiers(&event.modifiers, state.pressed);
             if target.view.with_drag(|drag| drag.is_some()) {
                 // A drag the page started: the page is its own drop target until the button
@@ -906,8 +1063,22 @@ fn register_pointer(
                 */
                 state.focused = true;
                 state.reset_mouse_move_dedup();
+                #[cfg(target_os = "macos")]
+                {
+                    state.last_typed = None;
+                }
+                #[cfg(target_os = "windows")]
+                {
+                    state.pending_win_char = None;
+                }
+                if state.composing.take().is_some() {
+                    target.ime_finish();
+                }
                 target.set_focus(true);
-                let (x, y) = page_point(bounds, event.position);
+                let (x, y) = page_point(&target, window, bounds, event.position);
+                if button == OffscreenMouseButton::Left {
+                    state.last_click_point = Some((x, y));
+                }
                 let modifiers = cef::offscreen_modifiers(&event.modifiers, None);
                 target.mouse_click(x, y, button, false, event.click_count as i32, modifiers);
                 target.note_interaction();
@@ -927,7 +1098,7 @@ fn register_pointer(
     {
         let frame = frame.clone();
         let target = target.clone();
-        window.on_mouse_event(move |event: &MouseUpEvent, phase, _window, cx| {
+        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
             if phase != DispatchPhase::Bubble {
                 return;
             }
@@ -940,7 +1111,7 @@ fn register_pointer(
             }
             state.pressed = None;
             state.reset_mouse_move_dedup();
-            let (x, y) = page_point(bounds, event.position);
+            let (x, y) = page_point(&target, window, bounds, event.position);
             let modifiers = cef::offscreen_modifiers(&event.modifiers, None);
             if target.view.with_drag(|drag| drag.is_some()) {
                 target.page_drag_end(&target.view, x, y, modifiers);
@@ -970,7 +1141,7 @@ fn register_pointer(
                 state.reset_mouse_move_dedup();
                 state.tooltip.dismiss();
             }
-            let (x, y) = page_point_f32(bounds, event.position);
+            let (x, y) = page_point_f32(&target, window, bounds, event.position);
             let (screen_origin_x, screen_origin_y) = target.view.screen_origin();
             let modifiers = cef::offscreen_modifiers(&event.modifiers, None);
             // A trackpad's pixel deltas scroll by exact floating-point DIPs; a discrete wheel's
@@ -978,8 +1149,9 @@ fn register_pointer(
             const PIXELS_PER_TICK: f32 = 40.0;
             let (delta_x, delta_y, wheel_ticks_x, wheel_ticks_y, precise) = match event.delta {
                 ScrollDelta::Pixels(delta) => {
-                    let dx = delta.x.as_f32();
-                    let dy = delta.y.as_f32();
+                    let dips = page_dips_per_point(&target, window);
+                    let dx = delta.x.as_f32() * dips;
+                    let dy = delta.y.as_f32() * dips;
                     (dx, dy, dx / PIXELS_PER_TICK, dy / PIXELS_PER_TICK, true)
                 }
                 ScrollDelta::Lines(lines) => (
@@ -1032,11 +1204,14 @@ fn register_pointer(
 pub(super) fn host_display(window: &Window, cx: &App) -> Option<cef::shell::HostDisplay> {
     let display = window.display(cx)?;
     let rect = |b: Bounds<Pixels>| {
+        // In the display's points, as the page itself (`app_zoom::page_place`).
+        let dips =
+            |length: Pixels| crate::app::app_zoom::system_points(length.as_f32()).round() as i32;
         (
-            b.origin.x.as_f32().round() as i32,
-            b.origin.y.as_f32().round() as i32,
-            b.size.width.as_f32().round() as i32,
-            b.size.height.as_f32().round() as i32,
+            dips(b.origin.x),
+            dips(b.origin.y),
+            dips(b.size.width),
+            dips(b.size.height),
         )
     };
     Some(cef::shell::HostDisplay {
@@ -1047,6 +1222,9 @@ pub(super) fn host_display(window: &Window, cx: &App) -> Option<cef::shell::Host
 }
 
 pub(crate) fn page_key_up(frame: &SharedPageFrame, event: &KeyUpEvent) {
+    if event.keystroke.key.is_empty() {
+        return;
+    }
     let state = frame.borrow();
     if let Some(target) = state.target.as_ref() {
         for key in cef::offscreen_key_events(&event.keystroke, false) {
@@ -1063,7 +1241,7 @@ where
     E: gpui::InteractiveElement,
 {
     let frame = frame.clone();
-    element.on_pinch(move |event, _window, cx| {
+    element.on_pinch(move |event, window, cx| {
         let (bounds, target) = {
             let mut state = frame.borrow_mut();
             state.reset_mouse_move_dedup();
@@ -1072,7 +1250,7 @@ where
             };
             (state.bounds, target)
         };
-        let (x, y) = page_point_f32(bounds, event.position);
+        let (x, y) = page_point_f32(&target, window, bounds, event.position);
         let (screen_origin_x, screen_origin_y) = target.view.screen_origin();
         let mut modifiers = event.modifiers;
         modifiers.control = true;
@@ -1108,7 +1286,7 @@ where
     let moved = frame.clone();
     let dropped = frame.clone();
     element
-        .on_drag_move::<ExternalPaths>(move |event, _, cx| {
+        .on_drag_move::<ExternalPaths>(move |event, window, cx| {
             let position = event.event.position;
             let inside = event.bounds.contains(&position);
             let mut state = moved.borrow_mut();
@@ -1118,7 +1296,7 @@ where
             let Some(target) = state.target.clone() else {
                 return;
             };
-            let (x, y) = page_point(bounds, position);
+            let (x, y) = page_point(&target, window, bounds, position);
             let modifiers = cef::offscreen_modifiers(&event.event.modifiers, None);
             match (entered, inside) {
                 (false, true) => {
@@ -1137,7 +1315,7 @@ where
                 (false, false) => {}
             }
         })
-        .on_drop::<ExternalPaths>(move |_, _, _| {
+        .on_drop::<ExternalPaths>(move |_, window, _| {
             let mut state = dropped.borrow_mut();
             state.reset_mouse_move_dedup();
             let bounds = state.bounds;
@@ -1145,25 +1323,15 @@ where
             else {
                 return;
             };
-            let (x, y) = page_point(bounds, position);
+            let (x, y) = page_point(&target, window, bounds, position);
             target.file_drag_drop(x, y, 0);
         })
 }
 
 /// The page's side of the platform's text input: what an input method composes goes to the page
-/// as a composition, what it commits as text. Positions come from the page's IME boxes.
+/// as a composition, what it commits as text. Positions come from the page's IME boxes and caret.
 struct PageInputHandler {
     frame: SharedPageFrame,
-}
-
-impl PageInputHandler {
-    fn composing_len(&self) -> usize {
-        self.frame
-            .borrow()
-            .composing
-            .as_ref()
-            .map_or(0, |text| text.encode_utf16().count())
-    }
 }
 
 impl gpui::InputHandler for PageInputHandler {
@@ -1173,19 +1341,32 @@ impl gpui::InputHandler for PageInputHandler {
         _window: &mut Window,
         _cx: &mut App,
     ) -> Option<UTF16Selection> {
-        let end = self.composing_len();
+        let state = self.frame.borrow();
+        if let Some(composing) = state.composing.as_ref() {
+            let start = composing.start + composing.selection.start;
+            let end = composing.start + composing.selection.end;
+            return Some(UTF16Selection {
+                range: start..end,
+                reversed: false,
+            });
+        }
+        if let Some(target) = state.target.as_ref()
+            && let Some((range, reversed)) = target.view.ime().selection_range
+        {
+            return Some(UTF16Selection { range, reversed });
+        }
         Some(UTF16Selection {
-            range: end..end,
+            range: 0..0,
             reversed: false,
         })
     }
 
     fn marked_text_range(&mut self, _window: &mut Window, _cx: &mut App) -> Option<Range<usize>> {
-        let state = self.frame.borrow();
-        state
+        self.frame
+            .borrow()
             .composing
             .as_ref()
-            .map(|text| 0..text.encode_utf16().count())
+            .map(PageComposition::marked_range)
     }
 
     fn text_for_range(
@@ -1196,79 +1377,230 @@ impl gpui::InputHandler for PageInputHandler {
         _cx: &mut App,
     ) -> Option<String> {
         let state = self.frame.borrow();
-        let units: Vec<u16> = state.composing.as_ref()?.encode_utf16().collect();
-        let start = range_utf16.start.min(units.len());
-        let end = range_utf16.end.clamp(start, units.len());
-        *adjusted_range = Some(start..end);
-        String::from_utf16(&units[start..end]).ok()
+        if let Some(composing) = state.composing.as_ref() {
+            let marked = composing.marked_range();
+            let start = range_utf16.start.clamp(marked.start, marked.end);
+            let end = range_utf16.end.clamp(start, marked.end);
+            if start < end {
+                let units: Vec<u16> = composing.text.encode_utf16().collect();
+                *adjusted_range = Some(start..end);
+                return String::from_utf16(&units[(start - marked.start)..(end - marked.start)])
+                    .ok();
+            }
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(last_typed) = state.last_typed.as_ref()
+            && let Some(target) = state.target.as_ref()
+            && let Some((selection, _)) = target.view.ime().selection_range
+        {
+            let units: Vec<u16> = last_typed.text.encode_utf16().collect();
+            let confirmed_range = match last_typed.expected_range.as_ref() {
+                Some(expected) => (selection.start == expected.end
+                    && selection.end == expected.end)
+                    .then(|| expected.clone()),
+                None => (selection.end >= units.len())
+                    .then(|| (selection.end - units.len())..selection.end),
+            };
+            if let Some(base_range) = confirmed_range
+                && range_utf16.start >= base_range.start
+                && range_utf16.end <= base_range.end
+                && range_utf16.start < range_utf16.end
+            {
+                *adjusted_range = Some(range_utf16.clone());
+                return String::from_utf16(
+                    &units[(range_utf16.start - base_range.start)
+                        ..(range_utf16.end - base_range.start)],
+                )
+                .ok();
+            }
+        }
+        None
     }
 
     fn replace_text_in_range(
         &mut self,
-        _replacement_range: Option<Range<usize>>,
+        replacement_range: Option<Range<usize>>,
         text: &str,
         _window: &mut Window,
         _cx: &mut App,
     ) {
-        let mut state = self.frame.borrow_mut();
-        state.composing = None;
-        if let Some(target) = state.target.as_ref() {
-            target.ime_commit(text);
-            target.ask_caret();
+        #[cfg(target_os = "macos")]
+        if !text.is_empty() {
+            let units: Vec<u16> = text.encode_utf16().collect();
+            if cef::text_is_stray_key_character(&units) {
+                return;
+            }
         }
+        let mut state = self.frame.borrow_mut();
+        #[cfg(target_os = "macos")]
+        {
+            state.last_typed = None;
+        }
+        let prev_composing = state.composing.take();
+        let Some(target) = state.target.clone() else {
+            return;
+        };
+
+        // Windows: pair `WM_CHAR` from `TranslateMessage` with its preceding `WM_KEYDOWN`
+        // `RawKeyDown` so dead keys, AltGr and `keydown` `preventDefault()` match Chrome.
+        #[cfg(target_os = "windows")]
+        if prev_composing.is_none()
+            && replacement_range.is_none()
+            && text.encode_utf16().count() == 1
+            && let Some(pending) = state.take_fresh_pending_win_char(target.browser_id())
+        {
+            let unit = text.encode_utf16().next().unwrap_or(0);
+            let modifiers = if pending.is_altgr {
+                cef::offscreen_altgr_char_modifiers(pending.modifiers)
+            } else {
+                pending.modifiers
+            };
+            let event =
+                cef::offscreen_char_event(pending.vk, pending.native_key_code, unit, modifiers);
+            drop(state);
+            target.key(&event);
+            target.ask_caret();
+            target.wake_for_input();
+            return;
+        }
+        #[cfg(target_os = "windows")]
+        {
+            state.pending_win_char = None;
+        }
+
+        let has_real_selection = target.view.ime().selection_range.is_some();
+        let replaces_marked = replacement_range.as_ref().is_none_or(|range| {
+            prev_composing
+                .as_ref()
+                .is_some_and(|comp| *range == comp.marked_range())
+        });
+        drop(state);
+
+        if text.is_empty() {
+            if prev_composing.is_some() && replaces_marked {
+                target.ime_cancel();
+            } else if has_real_selection && replacement_range.is_some() {
+                target.ime_commit("", replacement_range);
+            } else {
+                return;
+            }
+        } else {
+            let cef_replace = replacement_range.filter(|_| has_real_selection && !replaces_marked);
+            target.ime_commit(text, cef_replace);
+        }
+        target.ask_caret();
+        target.wake_for_input();
     }
 
     fn replace_and_mark_text_in_range(
         &mut self,
-        _range_utf16: Option<Range<usize>>,
+        range_utf16: Option<Range<usize>>,
         new_text: &str,
         new_selected_range: Option<Range<usize>>,
         _window: &mut Window,
         _cx: &mut App,
     ) {
         let mut state = self.frame.borrow_mut();
+        #[cfg(target_os = "macos")]
+        {
+            state.last_typed = None;
+        }
+        #[cfg(target_os = "windows")]
+        {
+            state.pending_win_char = None;
+        }
         let Some(target) = state.target.clone() else {
             return;
         };
         if new_text.is_empty() {
-            state.composing = None;
+            if state.composing.take().is_none() {
+                return;
+            }
+            drop(state);
             target.ime_cancel();
+            target.ask_caret();
+            target.wake_for_input();
         } else {
-            state.composing = Some(new_text.to_string());
-            target.ime_set_composition(new_text, new_selected_range);
+            let ime = target.view.ime();
+            let has_real_selection = ime.selection_range.is_some();
+            let prev_marked = state.composing.as_ref().map(PageComposition::marked_range);
+            let start = range_utf16
+                .as_ref()
+                .map(|range| range.start)
+                .or_else(|| state.composing.as_ref().map(|comp| comp.start))
+                .or_else(|| ime.selection_range.as_ref().map(|(range, _)| range.start))
+                .unwrap_or(0);
+            let cef_replace = range_utf16.filter(|range| {
+                has_real_selection && prev_marked.as_ref().is_none_or(|marked| marked != range)
+            });
+            let utf16_len = new_text.encode_utf16().count();
+            let selection = new_selected_range.clone().unwrap_or(utf16_len..utf16_len);
+            state.composing = Some(PageComposition {
+                start,
+                text: new_text.to_string(),
+                selection,
+            });
+            drop(state);
+            target.ime_set_composition(new_text, cef_replace, new_selected_range);
+            target.wake_for_input();
         }
     }
 
     fn unmark_text(&mut self, _window: &mut Window, _cx: &mut App) {
         let mut state = self.frame.borrow_mut();
         if state.composing.take().is_some()
-            && let Some(target) = state.target.as_ref()
+            && let Some(target) = state.target.clone()
         {
+            drop(state);
             target.ime_finish();
+            target.ask_caret();
+            target.wake_for_input();
         }
     }
 
-    /// Where the candidate window goes: the composed character's box on the page, else the caret.
+    /// Where the candidate window, Press-and-Hold accent popup or Emoji picker goes: the composed
+    /// character's box on the page, else the caret, else the last click inside the page.
     fn bounds_for_range(
         &mut self,
         range_utf16: Range<usize>,
-        _window: &mut Window,
+        window: &mut Window,
         _cx: &mut App,
     ) -> Option<Bounds<Pixels>> {
         let state = self.frame.borrow();
         let target = state.target.as_ref()?;
+        let dips = page_dips_per_point(target, window);
+        let points = |dip: i32| px(dip as f32 / dips);
         let ime = target.view.ime();
-        let rect = ime
-            .character_bounds
-            .get(range_utf16.start)
-            .or_else(|| ime.character_bounds.last())
-            .or(ime.caret.as_ref())
-            .or(ime.selection_bounds.as_ref())
-            .cloned()?;
+        let comp_start = ime
+            .composition_range
+            .as_ref()
+            .map(|range| range.start)
+            .or_else(|| state.composing.as_ref().map(|comp| comp.start))
+            .unwrap_or(0);
+        let rect = if !ime.character_bounds.is_empty() {
+            let rel = range_utf16.start.saturating_sub(comp_start);
+            ime.character_bounds
+                .get(rel)
+                .or_else(|| ime.character_bounds.last())
+                .cloned()
+        } else {
+            None
+        }
+        .or(ime.caret)
+        .or(ime.selection_bounds)
+        .or_else(|| {
+            let (page_w, page_h, _) = target.view.size();
+            state.last_click_point.map(|(x, y)| ::cef::Rect {
+                x: x.clamp(0, page_w.max(1)),
+                y: y.clamp(0, page_h.max(1)),
+                width: 1,
+                height: 18,
+            })
+        })?;
         let origin = state.bounds.origin;
         Some(Bounds::new(
-            point(origin.x + px(rect.x as f32), origin.y + px(rect.y as f32)),
-            size(px(rect.width.max(1) as f32), px(rect.height.max(1) as f32)),
+            point(origin.x + points(rect.x), origin.y + points(rect.y)),
+            size(points(rect.width.max(1)), points(rect.height.max(1))),
         ))
     }
 
@@ -1282,6 +1614,10 @@ impl gpui::InputHandler for PageInputHandler {
     }
 
     fn prefers_ime_for_printable_keys(&mut self, _window: &mut Window, _cx: &mut App) -> bool {
+        true
+    }
+
+    fn prefers_platform_text_input(&mut self, _window: &mut Window, _cx: &mut App) -> bool {
         true
     }
 }

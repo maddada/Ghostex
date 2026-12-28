@@ -259,8 +259,13 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
     let view = read_view(&coordinator_row, &flags)?;
     let (launch, picked_because) = resolve_launch(&coordinator_row, &view, &flags, parsed)?;
     let parsed = &launch.parsed;
+    // `--computer` runs the thread on a connected computer; the coordinator stays here.
+    let local_flags = flags.clone();
+    let (flags, remote_server_id) = thread_computer_flags(parsed, &local_flags)?;
     let coordinator = &view["coordinator"];
     let custom_obj = &coordinator["customization"];
+    let owns_ticket =
+        remote_server_id.is_none() && agents::text(coordinator, "version").trim().starts_with('2');
     let build_brief = |task: &str| {
         crate::coordinators::thread_brief_with_custom(
             &BriefContext {
@@ -273,22 +278,20 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
                 worker_rules: agents::text(custom_obj, "workerRules"),
                 work_items: custom_obj["workItems"].as_bool().unwrap_or(true),
                 inbox_and_pages: custom_obj["inboxAndPages"].as_bool().unwrap_or(true),
+                owns_ticket,
             },
             task,
         )
     };
     let brief = build_brief(&task);
     let mut sender_row = coordinator_row.clone();
-    agents::resolve_names(std::slice::from_mut(&mut sender_row), &flags);
+    agents::resolve_names(std::slice::from_mut(&mut sender_row), &local_flags);
     let message = agent_message(&sender(&sender_row), &brief);
     if message.len() > crate::zmx::GXSERVER_ZMX_SEND_TEXT_LIMIT_BYTES {
         return Err(CliError::Other(
             "The task with its standing instructions is too long to send. Put the details in a file and point the thread at it.".into(),
         ));
     }
-    // `--computer` runs the thread on a connected computer; the coordinator stays here.
-    let local_flags = flags.clone();
-    let (flags, remote_server_id) = thread_computer_flags(parsed, &local_flags)?;
     // `--path <folder>`: gxserver adds the folder as a project (on the `--computer` one too) and
     // starts the thread there (gbots/project.rs `add_create_project_path`).
     let folder = flag_text(&parsed.flags, "path");

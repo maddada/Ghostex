@@ -151,21 +151,27 @@ on:
         required: false
         default: ''
         type: string
-      # CDXC:Release 2026-10-19 WHY:
-      # Linux ARM64 had to be proven on real hardware before it reached a
-      # release page. A build-only run builds the scoped products and uploads
-      # them as Actions artifacts, and nothing else: every publish stage is
-      # skipped, the Linux job seals its CEF component without uploading it,
-      # and preflight refuses any scope whose build jobs publish on their own
-      # (macOS, Windows, Android, WSL, a code-server component build).
+      # CDXC:Release 2026-10-19 WHY (extended 2026-12-28):
+      # A build-only run builds the scoped products on all platforms (including
+      # signed/notarized macOS, signed Windows, signed Android APK, Linux packages,
+      # gxserver/WSL runtimes and first-use parts) and uploads 3-day Actions
+      # artifacts only — publishing nothing anywhere. That guarantee is enforced
+      # by GitHub Actions permissions and secrets, not only by step conditions:
+      # every build-only job runs through dedicated `*_build_only` caller jobs
+      # with read-only permissions (no contents/attestations/id-token write) and
+      # an explicit non-publishing secrets allowlist (no COMPONENTS_GITHUB_TOKEN,
+      # SPARKLE_PRIVATE_KEY, store/AUR/OTA upload tokens). Every publish stage is
+      # skipped, code-server builds are refused, desktop jobs seal CEF and the
+      # run's own first-use-parts artifacts metadata-only, and CEF archives are
+      # uploaded as 3-day artifacts for GHOSTEX_ON_DEMAND_BASE_URL verification.
       build_only:
-        description: Build and upload Actions artifacts only; publish nothing (Linux packages and gxserver runtimes)
+        description: Build and upload 3-day Actions artifacts only; publish nothing anywhere
         required: false
         default: false
         type: boolean
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   # A build-only run must never queue behind, or cancel the pending slot of, a real release of the same version.
@@ -178,6 +184,9 @@ jobs:
     # `gates` in parallel so the builds start about 90 seconds earlier.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
     outputs:
       expected_platforms: ${{ steps.plan.outputs.expected_platforms }}
       feeds_sparkle: ${{ steps.plan.outputs.feeds_sparkle }}
@@ -232,6 +241,7 @@ jobs:
           fetch-depth: 0
           submodules: false
       - name: Validate immutable release inputs
+        if: ${{ !inputs.build_only }}
         env:
           GH_TOKEN: ${{ github.token }}
           APPLE_DEVELOPER_ID_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
@@ -253,6 +263,28 @@ jobs:
           CERTUM_SIMPLYSIGN_EMAIL: ${{ secrets.CERTUM_SIMPLYSIGN_EMAIL }}
           CERTUM_SIMPLYSIGN_TOTP: ${{ secrets.CERTUM_SIMPLYSIGN_TOTP }}
           COMPONENTS_GITHUB_TOKEN: ${{ secrets.COMPONENTS_GITHUB_TOKEN }}
+        run: node tooling/release-gpui/preflight.mjs "${{ inputs.version }}"
+      - name: Validate build-only release inputs
+        if: ${{ inputs.build_only }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPLE_DEVELOPER_ID_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+          APPLE_KEYCHAIN_PASSWORD: ${{ secrets.APPLE_KEYCHAIN_PASSWORD }}
+          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+          APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+          APPLE_NOTARY_APP_PASSWORD: ${{ secrets.APPLE_NOTARY_APP_PASSWORD }}
+          ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          ANDROID_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+          GHOSTEX_MOBILE_DEPLOY_KEY: ${{ secrets.GHOSTEX_MOBILE_DEPLOY_KEY }}
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          CERTUM_SIMPLYSIGN_EMAIL: ${{ secrets.CERTUM_SIMPLYSIGN_EMAIL }}
+          CERTUM_SIMPLYSIGN_TOTP: ${{ secrets.CERTUM_SIMPLYSIGN_TOTP }}
         run: node tooling/release-gpui/preflight.mjs "${{ inputs.version }}"
       - name: Verify clean GPUI release reference contract
         if: ${{ inputs.macos || inputs.linux_deb || inputs.linux_rpm || inputs.linux_tar || inputs.linux_appimage || inputs.linux_deb_arm64 || inputs.linux_rpm_arm64 || inputs.linux_tar_arm64 || inputs.linux_appimage_arm64 || inputs.windows_x64 || inputs.windows_arm64 }}
@@ -291,6 +323,9 @@ jobs:
           if [[ -n "$RELEASE_REUSE_FROM_RUN_ID" ]]; then
             ARGS+=(--reuse-from-run "$RELEASE_REUSE_FROM_RUN_ID")
           fi
+          if [[ "${{ inputs.build_only }}" == "true" ]]; then
+            ARGS+=(--build-only)
+          fi
           node tooling/release-gpui/plan-cli.mjs "$RELEASE_VERSION" \
             --source-sha "${{ github.sha }}" \
             --output build/release-gpui/release-plan.json \
@@ -304,7 +339,7 @@ jobs:
           name: release-plan
           path: build/release-gpui/release-plan.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}
 
   # The expensive source gates, off the critical path of every build. Only the
   # publish stages need this job, so a failing test never wastes a build that
@@ -366,7 +401,7 @@ jobs:
             directory: server
             kache_store_set: gxserver-linux-x64-1
     env:
-      CEF_PATH: ${{ github.workspace }}/apps/desktop/build/cef-cache
+      CEF_PATH: ${{ github.workspace }}/apps/desktop/build/cef-cache/codecs
       CARGO_INCREMENTAL: '0'
       ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/build/zig-global-cache
     steps:
@@ -395,7 +430,7 @@ jobs:
         id: cache_keys
         run: |
           {
-            printf 'cef=%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)"
+            printf 'cef=%s-%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)" "$(git rev-parse --short=12 HEAD:apps/desktop/cef-distribution.json)"
             printf 'zig=%s\n' "$(git rev-parse HEAD:.dependencies/ghostty)"
           } >> "$GITHUB_OUTPUT"
       - name: Restore Cargo registry cache
@@ -480,7 +515,7 @@ jobs:
   # of windows_x64, windows_arm64, or publish.
 
   gxserver_x64:
-    if: ${{ needs.prepare.outputs.job_gxserver_x64 == 'build' }}
+    if: ${{ !inputs.build_only && needs.prepare.outputs.job_gxserver_x64 == 'build' }}
     needs: prepare
     permissions:
       attestations: write
@@ -490,11 +525,23 @@ jobs:
     with:
       version: ${{ inputs.version }}
       arch: x64
-      build_only: ${{ inputs.build_only }}
+      build_only: false
+      plan: ${{ needs.prepare.outputs.plan }}
+
+  gxserver_x64_build_only:
+    if: ${{ inputs.build_only && needs.prepare.outputs.job_gxserver_x64 == 'build' }}
+    needs: prepare
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-gpui-gxserver.yml
+    with:
+      version: ${{ inputs.version }}
+      arch: x64
+      build_only: true
       plan: ${{ needs.prepare.outputs.plan }}
 
   gxserver_arm64:
-    if: ${{ needs.prepare.outputs.job_gxserver_arm64 == 'build' }}
+    if: ${{ !inputs.build_only && needs.prepare.outputs.job_gxserver_arm64 == 'build' }}
     needs: prepare
     permissions:
       attestations: write
@@ -504,15 +551,27 @@ jobs:
     with:
       version: ${{ inputs.version }}
       arch: arm64
-      build_only: ${{ inputs.build_only }}
+      build_only: false
+      plan: ${{ needs.prepare.outputs.plan }}
+
+  gxserver_arm64_build_only:
+    if: ${{ inputs.build_only && needs.prepare.outputs.job_gxserver_arm64 == 'build' }}
+    needs: prepare
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-gpui-gxserver.yml
+    with:
+      version: ${{ inputs.version }}
+      arch: arm64
+      build_only: true
       plan: ${{ needs.prepare.outputs.plan }}
 
   code_server_x64:
-    if: ${{ needs.prepare.outputs.job_code_server_x64 != 'skip' }}
+    if: ${{ !inputs.build_only && needs.prepare.outputs.job_code_server_x64 != 'skip' }}
     needs: prepare
     permissions:
       attestations: write
-      contents: write
+      contents: read
       id-token: write
     uses: ./.github/workflows/release-gpui-code-server.yml
     with:
@@ -520,42 +579,80 @@ jobs:
       arch: x64
     secrets: inherit
 
+  code_server_x64_build_only:
+    if: ${{ inputs.build_only && needs.prepare.outputs.job_code_server_x64 != 'skip' }}
+    needs: prepare
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-gpui-code-server.yml
+    with:
+      version: ${{ inputs.version }}
+      arch: x64
+      build_only: true
+    secrets:
+      GHOSTEX_COMPONENT_SIGNING_KEY: ${{ secrets.GHOSTEX_COMPONENT_SIGNING_KEY }}
+
   code_server_arm64:
-    if: ${{ needs.prepare.outputs.job_code_server_arm64 != 'skip' }}
+    if: ${{ !inputs.build_only && needs.prepare.outputs.job_code_server_arm64 != 'skip' }}
     needs: prepare
     permissions:
       attestations: write
-      contents: write
+      contents: read
       id-token: write
     uses: ./.github/workflows/release-gpui-code-server.yml
     with:
       version: ${{ inputs.version }}
       arch: arm64
     secrets: inherit
+
+  code_server_arm64_build_only:
+    if: ${{ inputs.build_only && needs.prepare.outputs.job_code_server_arm64 != 'skip' }}
+    needs: prepare
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-gpui-code-server.yml
+    with:
+      version: ${{ inputs.version }}
+      arch: arm64
+      build_only: true
+    secrets:
+      GHOSTEX_COMPONENT_SIGNING_KEY: ${{ secrets.GHOSTEX_COMPONENT_SIGNING_KEY }}
 
   # The macOS Code-tab component, built off the macOS job's critical path.
   # The macOS job awaits this job's artifact just in time before staging.
   code_server_darwin_arm64:
-    if: ${{ needs.prepare.outputs.job_code_server_darwin_arm64 != 'skip' }}
+    if: ${{ !inputs.build_only && needs.prepare.outputs.job_code_server_darwin_arm64 != 'skip' }}
     needs: prepare
     permissions:
       attestations: write
-      contents: write
+      contents: read
       id-token: write
     uses: ./.github/workflows/release-gpui-code-server-macos.yml
     with:
       version: ${{ inputs.version }}
     secrets: inherit
 
+  code_server_darwin_arm64_build_only:
+    if: ${{ inputs.build_only && needs.prepare.outputs.job_code_server_darwin_arm64 != 'skip' }}
+    needs: prepare
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-gpui-code-server-macos.yml
+    with:
+      version: ${{ inputs.version }}
+      build_only: true
+    secrets:
+      GHOSTEX_COMPONENT_SIGNING_KEY: ${{ secrets.GHOSTEX_COMPONENT_SIGNING_KEY }}
+
   # The native Windows editor component (VS Code REH for win32), one job per
   # architecture, built off the Windows jobs' critical path. Each Windows job
   # awaits its architecture's artifact just in time before packaging.
   code_server_windows_x64:
-    if: ${{ needs.prepare.outputs.job_code_server_windows_x64 != 'skip' }}
+    if: ${{ !inputs.build_only && needs.prepare.outputs.job_code_server_windows_x64 != 'skip' }}
     needs: prepare
     permissions:
       attestations: write
-      contents: write
+      contents: read
       id-token: write
     uses: ./.github/workflows/release-gpui-code-server-windows.yml
     with:
@@ -563,12 +660,25 @@ jobs:
       arch: x64
     secrets: inherit
 
+  code_server_windows_x64_build_only:
+    if: ${{ inputs.build_only && needs.prepare.outputs.job_code_server_windows_x64 != 'skip' }}
+    needs: prepare
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-gpui-code-server-windows.yml
+    with:
+      version: ${{ inputs.version }}
+      arch: x64
+      build_only: true
+    secrets:
+      GHOSTEX_COMPONENT_SIGNING_KEY: ${{ secrets.GHOSTEX_COMPONENT_SIGNING_KEY }}
+
   code_server_windows_arm64:
-    if: ${{ needs.prepare.outputs.job_code_server_windows_arm64 != 'skip' }}
+    if: ${{ !inputs.build_only && needs.prepare.outputs.job_code_server_windows_arm64 != 'skip' }}
     needs: prepare
     permissions:
       attestations: write
-      contents: write
+      contents: read
       id-token: write
     uses: ./.github/workflows/release-gpui-code-server-windows.yml
     with:
@@ -576,9 +686,23 @@ jobs:
       arch: arm64
     secrets: inherit
 
+  code_server_windows_arm64_build_only:
+    if: ${{ inputs.build_only && needs.prepare.outputs.job_code_server_windows_arm64 != 'skip' }}
+    needs: prepare
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-gpui-code-server-windows.yml
+    with:
+      version: ${{ inputs.version }}
+      arch: arm64
+      build_only: true
+    secrets:
+      GHOSTEX_COMPONENT_SIGNING_KEY: ${{ secrets.GHOSTEX_COMPONENT_SIGNING_KEY }}
+
   # Collab, the on-demand sharing component (release-gpui-collab.yml). The macOS, Linux and Windows
   # jobs wait for its published archive right before they seal, so this is no `needs:` edge of theirs.
   collab:
+    if: ${{ !inputs.build_only }}
     needs: prepare
     permissions:
       attestations: write
@@ -586,12 +710,13 @@ jobs:
       id-token: write
     uses: ./.github/workflows/release-gpui-collab.yml
     with:
-      publish: ${{ !inputs.build_only }}
+      publish: true
     secrets: inherit
 
   # The Storage extension's disk scanner, an on-demand component (release-gpui-storage.yml). Like
   # Collab, the macOS, Linux and Windows jobs wait for its published archive right before they seal.
   storage:
+    if: ${{ !inputs.build_only }}
     needs: prepare
     permissions:
       attestations: write
@@ -599,12 +724,13 @@ jobs:
       id-token: write
     uses: ./.github/workflows/release-gpui-storage.yml
     with:
-      publish: ${{ !inputs.build_only }}
+      publish: true
     secrets: inherit
 
   # The language files, one on-demand component per language (release-gpui-languages.yml). Like
   # Collab, the macOS, Linux and Windows jobs wait for them right before they seal.
   languages:
+    if: ${{ !inputs.build_only }}
     needs: prepare
     permissions:
       attestations: write
@@ -612,12 +738,13 @@ jobs:
       id-token: write
     uses: ./.github/workflows/release-gpui-languages.yml
     with:
-      publish: ${{ !inputs.build_only }}
+      publish: true
     secrets: inherit
 
   # The grammars of the ten heaviest languages, downloaded on first use (release-gpui-code-grammars.yml).
   # Like Collab, the OS jobs wait for its published archive right before they seal.
   code-grammars:
+    if: ${{ !inputs.build_only }}
     needs: prepare
     permissions:
       attestations: write
@@ -625,12 +752,48 @@ jobs:
       id-token: write
     uses: ./.github/workflows/release-gpui-code-grammars.yml
     with:
-      publish: ${{ !inputs.build_only }}
+      publish: true
     secrets: inherit
+
+  # The parts of the desktop app that download on first use (release-gpui-first-use-parts.yml).
+  # Like Collab, the OS jobs wait for the published archives right before they seal.
+  first-use-parts:
+    if: ${{ !inputs.build_only }}
+    needs: prepare
+    permissions:
+      actions: read
+      attestations: write
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/release-gpui-first-use-parts.yml
+    with:
+      publish: true
+    secrets: inherit
+
+  first_use_parts_build_only:
+    if: ${{ inputs.build_only }}
+    needs: prepare
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-gpui-first-use-parts.yml
+    with:
+      publish: false
+    secrets:
+      APPLE_DEVELOPER_ID_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
+      APPLE_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+      APPLE_KEYCHAIN_PASSWORD: ${{ secrets.APPLE_KEYCHAIN_PASSWORD }}
+      APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+      APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+      APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+      APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+      APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+      APPLE_NOTARY_APP_PASSWORD: ${{ secrets.APPLE_NOTARY_APP_PASSWORD }}
 
   reuse:
     if: ${{ needs.prepare.outputs.reuse_count != '0' }}
     needs: prepare
+    permissions:
+      contents: read
     strategy:
       fail-fast: true
       matrix:
@@ -640,28 +803,57 @@ jobs:
       version: ${{ inputs.version }}
       product: ${{ matrix.product }}
       plan: ${{ needs.prepare.outputs.plan }}
+      build_only: ${{ inputs.build_only }}
 
   macos:
-    if: ${{ needs.prepare.outputs.job_macos == 'build' }}
+    if: ${{ !inputs.build_only && needs.prepare.outputs.job_macos == 'build' }}
     needs: prepare
     permissions:
+      actions: read
       attestations: write
-      contents: write
+      contents: read
       id-token: write
     uses: ./.github/workflows/release-gpui-macos.yml
     with:
       version: ${{ inputs.version }}
       runtime_artifacts_ready: true
       update_sparkle: ${{ inputs.update_sparkle }}
+      build_only: false
       plan: ${{ needs.prepare.outputs.plan }}
     secrets: inherit
 
-  linux_x64:
-    if: ${{ needs.prepare.outputs.job_linux_x64 == 'build' }}
+  macos_build_only:
+    if: ${{ inputs.build_only && needs.prepare.outputs.job_macos == 'build' }}
     needs: prepare
     permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/release-gpui-macos.yml
+    with:
+      version: ${{ inputs.version }}
+      runtime_artifacts_ready: true
+      update_sparkle: false
+      build_only: true
+      plan: ${{ needs.prepare.outputs.plan }}
+    secrets:
+      GHOSTEX_COMPONENT_SIGNING_KEY: ${{ secrets.GHOSTEX_COMPONENT_SIGNING_KEY }}
+      APPLE_DEVELOPER_ID_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
+      APPLE_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+      APPLE_KEYCHAIN_PASSWORD: ${{ secrets.APPLE_KEYCHAIN_PASSWORD }}
+      APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+      APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+      APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+      APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+      APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+      APPLE_NOTARY_APP_PASSWORD: ${{ secrets.APPLE_NOTARY_APP_PASSWORD }}
+
+  linux_x64:
+    if: ${{ !inputs.build_only && needs.prepare.outputs.job_linux_x64 == 'build' }}
+    needs: prepare
+    permissions:
+      actions: read
       attestations: write
-      contents: write
+      contents: read
       id-token: write
     uses: ./.github/workflows/release-gpui-linux.yml
     with:
@@ -669,20 +861,40 @@ jobs:
       arch: x64
       packages: ${{ needs.prepare.outputs.linux_packages }}
       runtime_artifacts_ready: true
-      build_only: ${{ inputs.build_only }}
+      build_only: false
       plan: ${{ needs.prepare.outputs.plan }}
     secrets: inherit
+
+  linux_x64_build_only:
+    if: ${{ inputs.build_only && needs.prepare.outputs.job_linux_x64 == 'build' }}
+    needs: prepare
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/release-gpui-linux.yml
+    with:
+      version: ${{ inputs.version }}
+      arch: x64
+      packages: ${{ needs.prepare.outputs.linux_packages }}
+      runtime_artifacts_ready: true
+      build_only: true
+      plan: ${{ needs.prepare.outputs.plan }}
+    secrets:
+      GHOSTEX_COMPONENT_SIGNING_KEY: ${{ secrets.GHOSTEX_COMPONENT_SIGNING_KEY }}
+      GHOSTEX_APPIMAGE_SIGNING_KEY: ${{ secrets.GHOSTEX_APPIMAGE_SIGNING_KEY }}
+      GHOSTEX_APPIMAGE_SIGNING_PASSPHRASE: ${{ secrets.GHOSTEX_APPIMAGE_SIGNING_PASSPHRASE }}
 
   # Same workflow and scripts as linux_x64, built natively on ubuntu-22.04-arm.
   # gxserver_source is `run` (await this run's gxserver-linux-arm64 artifact)
   # unless the runtime is out of scope on an existing release, then `release`
   # (embed that release's live gxserver-linux-arm64.tar.gz; plan.mjs).
   linux_arm64:
-    if: ${{ needs.prepare.outputs.job_linux_arm64 == 'build' }}
+    if: ${{ !inputs.build_only && needs.prepare.outputs.job_linux_arm64 == 'build' }}
     needs: prepare
     permissions:
+      actions: read
       attestations: write
-      contents: write
+      contents: read
       id-token: write
     uses: ./.github/workflows/release-gpui-linux.yml
     with:
@@ -691,14 +903,35 @@ jobs:
       packages: ${{ needs.prepare.outputs.linux_arm64_packages }}
       runtime_artifacts_ready: true
       gxserver_source: ${{ needs.prepare.outputs.linux_arm64_gxserver_source }}
-      build_only: ${{ inputs.build_only }}
+      build_only: false
       plan: ${{ needs.prepare.outputs.plan }}
     secrets: inherit
 
-  gxserver_wsl_windows_x64:
-    if: ${{ needs.prepare.outputs.job_wsl_x64 == 'build' }}
+  linux_arm64_build_only:
+    if: ${{ inputs.build_only && needs.prepare.outputs.job_linux_arm64 == 'build' }}
     needs: prepare
     permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/release-gpui-linux.yml
+    with:
+      version: ${{ inputs.version }}
+      arch: arm64
+      packages: ${{ needs.prepare.outputs.linux_arm64_packages }}
+      runtime_artifacts_ready: true
+      gxserver_source: ${{ needs.prepare.outputs.linux_arm64_gxserver_source }}
+      build_only: true
+      plan: ${{ needs.prepare.outputs.plan }}
+    secrets:
+      GHOSTEX_COMPONENT_SIGNING_KEY: ${{ secrets.GHOSTEX_COMPONENT_SIGNING_KEY }}
+      GHOSTEX_APPIMAGE_SIGNING_KEY: ${{ secrets.GHOSTEX_APPIMAGE_SIGNING_KEY }}
+      GHOSTEX_APPIMAGE_SIGNING_PASSPHRASE: ${{ secrets.GHOSTEX_APPIMAGE_SIGNING_PASSPHRASE }}
+
+  gxserver_wsl_windows_x64:
+    if: ${{ !inputs.build_only && needs.prepare.outputs.job_wsl_x64 == 'build' }}
+    needs: prepare
+    permissions:
+      actions: read
       attestations: write
       contents: read
       id-token: write
@@ -706,12 +939,27 @@ jobs:
     with:
       version: ${{ inputs.version }}
       arch: x64
+      build_only: false
+      plan: ${{ needs.prepare.outputs.plan }}
+
+  gxserver_wsl_windows_x64_build_only:
+    if: ${{ inputs.build_only && needs.prepare.outputs.job_wsl_x64 == 'build' }}
+    needs: prepare
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/release-gpui-wsl-runtime.yml
+    with:
+      version: ${{ inputs.version }}
+      arch: x64
+      build_only: true
       plan: ${{ needs.prepare.outputs.plan }}
 
   gxserver_wsl_windows_arm64:
-    if: ${{ needs.prepare.outputs.job_wsl_arm64 == 'build' }}
+    if: ${{ !inputs.build_only && needs.prepare.outputs.job_wsl_arm64 == 'build' }}
     needs: prepare
     permissions:
+      actions: read
       attestations: write
       contents: read
       id-token: write
@@ -719,10 +967,24 @@ jobs:
     with:
       version: ${{ inputs.version }}
       arch: arm64
+      build_only: false
+      plan: ${{ needs.prepare.outputs.plan }}
+
+  gxserver_wsl_windows_arm64_build_only:
+    if: ${{ inputs.build_only && needs.prepare.outputs.job_wsl_arm64 == 'build' }}
+    needs: prepare
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/release-gpui-wsl-runtime.yml
+    with:
+      version: ${{ inputs.version }}
+      arch: arm64
+      build_only: true
       plan: ${{ needs.prepare.outputs.plan }}
 
   windows_x64:
-    if: ${{ needs.prepare.outputs.job_windows_x64 == 'build' }}
+    if: ${{ !inputs.build_only && needs.prepare.outputs.job_windows_x64 == 'build' }}
     # `prepare` only. The gxserver tarball, the code-server component, and the
     # native editor component are real data dependencies, but they are awaited
     # just in time inside the job (await-run-artifacts.mjs), after the Rust
@@ -731,11 +993,12 @@ jobs:
     permissions:
       actions: read
       attestations: write
-      contents: write
+      contents: read
       id-token: write
     uses: ./.github/workflows/release-gpui-windows.yml
     with:
-      collab_optional: ${{ inputs.build_only }}
+      collab_optional: false
+      build_only: false
       version: ${{ inputs.version }}
       arch: x64
       sign: ${{ inputs.sign_windows }}
@@ -743,19 +1006,41 @@ jobs:
       plan: ${{ needs.prepare.outputs.plan }}
     secrets: inherit
 
+  windows_x64_build_only:
+    if: ${{ inputs.build_only && needs.prepare.outputs.job_windows_x64 == 'build' }}
+    needs: prepare
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/release-gpui-windows.yml
+    with:
+      collab_optional: true
+      build_only: true
+      version: ${{ inputs.version }}
+      arch: x64
+      sign: ${{ inputs.sign_windows }}
+      runtime_artifacts_ready: true
+      plan: ${{ needs.prepare.outputs.plan }}
+    secrets:
+      GHOSTEX_COMPONENT_SIGNING_KEY: ${{ secrets.GHOSTEX_COMPONENT_SIGNING_KEY }}
+      CERTUM_SIMPLYSIGN_EMAIL: ${{ secrets.CERTUM_SIMPLYSIGN_EMAIL }}
+      CERTUM_SIMPLYSIGN_TOTP: ${{ secrets.CERTUM_SIMPLYSIGN_TOTP }}
+      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+
   windows_arm64:
-    if: ${{ needs.prepare.outputs.job_windows_arm64 == 'build' }}
+    if: ${{ !inputs.build_only && needs.prepare.outputs.job_windows_arm64 == 'build' }}
     # See windows_x64: the runtime artifacts are awaited just in time, not via
     # a `needs:` edge.
     needs: prepare
     permissions:
       actions: read
       attestations: write
-      contents: write
+      contents: read
       id-token: write
     uses: ./.github/workflows/release-gpui-windows.yml
     with:
-      collab_optional: ${{ inputs.build_only }}
+      collab_optional: false
+      build_only: false
       version: ${{ inputs.version }}
       arch: arm64
       sign: ${{ inputs.sign_windows }}
@@ -763,8 +1048,29 @@ jobs:
       plan: ${{ needs.prepare.outputs.plan }}
     secrets: inherit
 
+  windows_arm64_build_only:
+    if: ${{ inputs.build_only && needs.prepare.outputs.job_windows_arm64 == 'build' }}
+    needs: prepare
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/release-gpui-windows.yml
+    with:
+      collab_optional: true
+      build_only: true
+      version: ${{ inputs.version }}
+      arch: arm64
+      sign: ${{ inputs.sign_windows }}
+      runtime_artifacts_ready: true
+      plan: ${{ needs.prepare.outputs.plan }}
+    secrets:
+      GHOSTEX_COMPONENT_SIGNING_KEY: ${{ secrets.GHOSTEX_COMPONENT_SIGNING_KEY }}
+      CERTUM_SIMPLYSIGN_EMAIL: ${{ secrets.CERTUM_SIMPLYSIGN_EMAIL }}
+      CERTUM_SIMPLYSIGN_TOTP: ${{ secrets.CERTUM_SIMPLYSIGN_TOTP }}
+      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+
   android:
-    if: ${{ needs.prepare.outputs.job_android == 'build' }}
+    if: ${{ !inputs.build_only && needs.prepare.outputs.job_android == 'build' }}
     needs: prepare
     permissions:
       attestations: write
@@ -773,8 +1079,26 @@ jobs:
     uses: ./.github/workflows/release-gpui-android.yml
     with:
       version: ${{ inputs.version }}
+      build_only: false
       plan: ${{ needs.prepare.outputs.plan }}
     secrets: inherit
+
+  android_build_only:
+    if: ${{ inputs.build_only && needs.prepare.outputs.job_android == 'build' }}
+    needs: prepare
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-gpui-android.yml
+    with:
+      version: ${{ inputs.version }}
+      build_only: true
+      plan: ${{ needs.prepare.outputs.plan }}
+    secrets:
+      ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+      ANDROID_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+      ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+      ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+      GHOSTEX_MOBILE_DEPLOY_KEY: ${{ secrets.GHOSTEX_MOBILE_DEPLOY_KEY }}
 
   # Stage gates keep the shape of the old atomicity gate for their own
   # products: a `build` or `reuse` action must have produced a successful job
@@ -802,6 +1126,9 @@ jobs:
       - gxserver_arm64
       - reuse
       - macos
+    permissions:
+      actions: read
+      contents: write
     uses: ./.github/workflows/release-gpui-publish.yml
     with:
       version: ${{ inputs.version }}
@@ -835,6 +1162,9 @@ jobs:
       - linux_check
       - reuse
       - android
+    permissions:
+      actions: read
+      contents: write
     uses: ./.github/workflows/release-gpui-publish.yml
     with:
       version: ${{ inputs.version }}
@@ -899,6 +1229,9 @@ jobs:
       - gxserver_x64
       - reuse
       - linux_x64
+    permissions:
+      actions: read
+      contents: write
     uses: ./.github/workflows/release-gpui-publish.yml
     with:
       version: ${{ inputs.version }}
@@ -930,6 +1263,9 @@ jobs:
       - gxserver_arm64
       - reuse
       - linux_arm64
+    permissions:
+      actions: read
+      contents: write
     uses: ./.github/workflows/release-gpui-publish.yml
     with:
       version: ${{ inputs.version }}
@@ -965,6 +1301,9 @@ jobs:
       - reuse
       - windows_x64
       - gxserver_wsl_windows_x64
+    permissions:
+      actions: read
+      contents: write
     uses: ./.github/workflows/release-gpui-publish.yml
     with:
       version: ${{ inputs.version }}
@@ -998,6 +1337,9 @@ jobs:
       - reuse
       - windows_arm64
       - gxserver_wsl_windows_arm64
+    permissions:
+      actions: read
+      contents: write
     uses: ./.github/workflows/release-gpui-publish.yml
     with:
       version: ${{ inputs.version }}

@@ -1256,6 +1256,7 @@ impl PickerDriver<'_> {
     }
 }
 
+#[crate::one_copy]
 pub(crate) async fn run_codex_model_picker_job(
     project_id: &str,
     session_id: &str,
@@ -1324,6 +1325,7 @@ pub(crate) async fn run_codex_model_picker_job(
     }
 }
 
+#[crate::one_copy]
 pub(crate) async fn run_claude_model_picker_job(
     project_id: &str,
     session_id: &str,

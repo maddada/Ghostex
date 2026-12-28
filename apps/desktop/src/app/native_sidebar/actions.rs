@@ -149,6 +149,21 @@ impl GhostexGpuiApp {
             self.gx_store_drop_sidebar_command_before_ready(&command);
             return;
         }
+        // What opens low in the list scrolls into view (scroll.rs).
+        match command["type"].as_str() {
+            Some("toggleGroup") => self.note_native_sidebar_opening(true),
+            Some(
+                "toggleSection"
+                | "toggleCoordinator"
+                | "toggleCoordinatorOlder"
+                | "toggleProjectFolders"
+                | "toggleMachineFold",
+            ) => self.note_native_sidebar_opening(false),
+            Some("collectionAction") if command["action"] == "toggle" => {
+                self.note_native_sidebar_opening(false)
+            }
+            _ => {}
+        }
         // The session menu's Open in a Popup, a desktop-only row (app/session_popup/).
         if command["type"] == "sessionAction"
             && command["action"] == crate::app::session_popup::OPEN_IN_NEW_WINDOW_ACTION
@@ -407,6 +422,9 @@ impl GhostexGpuiApp {
         // those projects have open, and hands the rows to the bulk path below as one
         // `setSessionsSleeping` (gx_store/space_sleep.rs).
         if self.gx_store_run_sidebar_space_sleep(&command, cx) {
+            return;
+        }
+        if self.gx_store_run_mute(&command, cx) {
             return;
         }
         // A Space menu's Hide Space and Unhide Space (gx_store/space_hide.rs).

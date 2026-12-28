@@ -750,7 +750,7 @@ pub(crate) fn browser_feedback_js_string_literal(value: &str) -> String {
 }
 
 /// The Annotate script's Agentation: Ghostex's fork, bundled (see `cargo xtask build-agentation`).
-const ANNOTATE_AGENTATION_BUNDLE: &str =
+pub(crate) const ANNOTATE_AGENTATION_BUNDLE: &str =
     include_str!("../../../vendor/agentation/agentation.generated.js");
 
 /// What a screenshot reference in Annotate's Send markdown points at until the app has saved the

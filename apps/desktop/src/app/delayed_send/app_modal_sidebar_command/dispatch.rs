@@ -286,7 +286,7 @@ impl GhostexGpuiApp {
             "searchPreviousSessionsByText" => {
                 self.handle_gpui_app_modal_previous_sessions_command(command_type, command, cx);
             }
-            // Settings > Browser Profiles (app/browser_profile_settings.rs).
+            // Settings > Browser > Browser Profiles (app/browser_profile_settings.rs).
             "browserProfiles" => {
                 self.handle_browser_profiles_command(command, cx);
             }

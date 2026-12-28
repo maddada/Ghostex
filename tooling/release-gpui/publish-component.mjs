@@ -28,6 +28,9 @@ import {
   requireComponentsGithubToken,
 } from './components-repo.mjs';
 
+/** How a component archive can be packed. A new one is `.tar.xz`; a published one keeps its own. */
+const archiveExtensions = ['.tar.xz', '.tar.gz', '.tgz'];
+
 const identifierPattern = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 function requireIdentifier(value, label) {
@@ -46,10 +49,10 @@ export function componentAssetsFromDirectory({ assetDir, component, componentVer
       (entry) =>
         entry.isFile() &&
         entry.name.startsWith(prefix) &&
-        (entry.name.endsWith('.tar.gz') || entry.name.endsWith('.tgz'))
+        archiveExtensions.some((extension) => entry.name.endsWith(extension))
     )
     .map((entry) => {
-      const suffixLength = entry.name.endsWith('.tar.gz') ? '.tar.gz'.length : '.tgz'.length;
+      const suffixLength = archiveExtensions.find((extension) => entry.name.endsWith(extension)).length;
       const platform = entry.name.slice(prefix.length, -suffixLength);
       requireIdentifier(platform, `platform parsed from ${entry.name}`);
       const filePath = path.resolve(assetDir, entry.name);
@@ -63,7 +66,7 @@ export function componentAssetsFromDirectory({ assetDir, component, componentVer
     })
     .sort((left, right) => left.platform.localeCompare(right.platform));
   if (assets.length === 0) {
-    throw new Error(`No ${prefix}<platform>.tar.gz assets found in ${assetDir}`);
+    throw new Error(`No ${prefix}<platform> archives found in ${assetDir}`);
   }
   return assets;
 }
@@ -224,9 +227,9 @@ export function requireGhostexAttestation(filePath, assetName) {
  * bytes must equal ours. The local bytes are what get sealed; a different published file stops the
  * release instead of silently replacing what was built.
  */
-function requirePublishedMatch({ assetDir, component, componentVersion, platform, repo }) {
+function requirePublishedMatch({ assetDir, component, componentVersion, extension, platform, repo }) {
   const tag = `${component}-${componentVersion}`;
-  const assetName = `${component}-${componentVersion}-${platform}.tar.gz`;
+  const assetName = `${component}-${componentVersion}-${platform}.${extension}`;
   const localPath = path.resolve(assetDir, assetName);
   if (!existsSync(localPath)) throw new Error(`The locally built component ${assetName} is missing`);
   const release = inspectRelease({ repo, tag });
@@ -248,9 +251,17 @@ function requirePublishedMatch({ assetDir, component, componentVersion, platform
   }
 }
 
-function reusePublishedAsset({ assetDir, component, componentVersion, platform, repo, requireSha256Sidecar = false }) {
+function reusePublishedAsset({
+  assetDir,
+  component,
+  componentVersion,
+  extension,
+  platform,
+  repo,
+  requireSha256Sidecar = false,
+}) {
   const tag = `${component}-${componentVersion}`;
-  const assetName = `${component}-${componentVersion}-${platform}.tar.gz`;
+  const assetName = `${component}-${componentVersion}-${platform}.${extension}`;
   const sidecarName = `${assetName}.sha256`;
   const release = inspectRelease({ repo, tag });
   if (!release.exists) return false;
@@ -467,6 +478,8 @@ async function main() {
   const tag = options.tag ?? `${component}-${componentVersion}`;
   requireIdentifier(tag, 'tag');
   if (!options['asset-dir']) throw new Error('--asset-dir is required');
+  const extension = options.extension ?? 'tar.gz';
+  if (!archiveExtensions.includes(`.${extension}`)) throw new Error(`Unknown archive extension ${extension}`);
   if (options.reusePublished && options.requirePublishedMatch) {
     throw new Error('--reuse-published and --require-published-match are exclusive');
   }
@@ -475,6 +488,7 @@ async function main() {
       assetDir: options['asset-dir'],
       component,
       componentVersion,
+      extension,
       platform: requireIdentifier(options.platform, 'platform'),
       repo,
     });
@@ -485,6 +499,7 @@ async function main() {
       assetDir: options['asset-dir'],
       component,
       componentVersion,
+      extension,
       platform,
       repo,
       requireSha256Sidecar: options.requireSha256Sidecars,
