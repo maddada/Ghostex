@@ -67,6 +67,7 @@ export const SPARKLE_FEED_URL = 'https://raw.githubusercontent.com/maddada/Ghost
  * cannot silently escape the fingerprint.
  */
 export const IGNORED_FOR_RELEASE = Object.freeze([
+  { path: '.agents', why: 'Links to the ai/ rule files for Antigravity; agent instructions only.' },
   { path: '.beads', why: 'Project board database; never compiled into an artifact.' },
   { path: '.cargo', why: 'Local dev profile settings; release builds use their own profiles.' },
   { path: '.claude', why: 'Agent skills for repo maintainers (the release procedure); dev tooling only.' },
@@ -84,6 +85,10 @@ export const IGNORED_FOR_RELEASE = Object.freeze([
   { path: 'CHANGELOG.md', why: 'Release notes source; metadata only (§4.11 rule 8).' },
   { path: 'CLAUDE.md', why: 'Agent instructions; metadata only.' },
   { path: 'CONTRIBUTING.md', why: 'Contributor guide; metadata only.' },
+  {
+    path: 'bunfig.toml',
+    why: 'Only sets how old a version must be for bun add and update; frozen release installs ignore it.',
+  },
   { path: 'deny.toml', why: 'cargo-deny policy for the Dependency checks workflow; changes no artifact.' },
   { path: 'docs', why: 'Design and implementation documentation; never compiled into a release artifact.' },
   { path: 'LICENSE', why: 'Metadata only.' },

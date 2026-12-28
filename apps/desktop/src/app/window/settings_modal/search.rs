@@ -403,7 +403,7 @@ pub(crate) fn general_scroll_anchor(target: &str) -> &str {
         "tools" => "fileOpening",
         "browser" => "browserAgents",
         "system" => "autoSleep",
-        "sounds" => "notifications",
+        "sounds" | "muted" => "notifications",
         "advanced" => "sleepingSessions",
         other => other,
     }

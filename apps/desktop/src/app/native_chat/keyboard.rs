@@ -225,6 +225,21 @@ impl NativeChatView {
             self.page_box_key_down(event, window, cx);
             return;
         }
+        // The card over the box of a chat that did not start answers its own keys, and Tab goes to it.
+        if let Some(card) = &self.start_failure {
+            let card = card.read(cx).focus_handle();
+            if card.contains_focused(window, cx) {
+                return;
+            }
+            let keys = &event.keystroke;
+            let others = keys.modifiers.control || keys.modifiers.alt || keys.modifiers.platform;
+            if keys.key == "tab" && !others {
+                card.focus(window, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
+        }
         // That box under Catch up's Live page is a view of its own inside this one, and its keys
         // pass here first.
         if self.board.catch_up_page.change_box.has_keyboard(window, cx) {

@@ -2,7 +2,6 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ghostex_hey_ghostex::guess::Used;
@@ -14,7 +13,6 @@ use super::back::{Held, Shown};
 use super::card_window::CardWindow;
 use super::chats::Look;
 use super::drawing::{Drawing, Picture, Stroke, Tool};
-use super::early::Early;
 use super::floating::Redraw;
 use super::listening::Listening;
 use super::pen::PenScreen;
@@ -48,8 +46,6 @@ pub(crate) struct HeyGhostex {
     pub(super) deaf: bool,
     /// The name was heard and Hex is checking it.
     pub(super) checking: bool,
-    /// Follows the mouse until the pen is there, once the name was heard.
-    pub(super) early: Option<Early>,
     pub(super) tab: Tab,
     pub(super) redraw: Option<Entity<Redraw>>,
     /// For the pictures that are drawn on.

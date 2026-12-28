@@ -53,6 +53,8 @@ export interface SessionChatQueuedPrompt {
   waitReason?: string;
   /** The status chip's few words for `waitReason` (server wait_reason.rs). */
   waitLabel?: string;
+  /** The agent it waits for is slow to start: that agent's name (server session_chat_slow_start.rs). */
+  slowStart?: string;
   /** It waits for an account and can go in anyway: its card in the chat offers Send now. */
   sendNow?: boolean;
   /**

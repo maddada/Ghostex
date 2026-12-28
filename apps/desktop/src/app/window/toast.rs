@@ -9,7 +9,10 @@ mod card;
 mod placement;
 mod switch_request;
 
-pub(crate) use card::{StandingUndo, standing_toast, standing_toast_room};
+pub(crate) use card::{
+    StandingUndo, TOAST_CARD_HEIGHT, list_behind_toast, standing_toast, standing_toast_corner,
+    standing_toast_room,
+};
 use card::{
     behind_divider, one_line, toast_detail_line, toast_dot, toast_row, toast_surface,
     toast_title_line, toast_word,
@@ -174,6 +177,15 @@ pub(crate) struct GpuiChatUndoToast {
 }
 
 impl GpuiChatUndoToast {
+    /// Whether what it takes back goes out by itself when the toast is over: it is then too late, so
+    /// the toast doesn't wait for the pointer.
+    pub(crate) fn ends_on_time(&self) -> bool {
+        ["undoPageSend", "undoCaptureSend"]
+            .iter()
+            .any(|own| self.command[own].is_string())
+            || matches!(self.command["op"].as_str(), Some("undoHeld" | "undoPage"))
+    }
+
     pub(crate) fn run(&self, cx: &mut gpui::App) {
         if let Some(run) = &self.run {
             run(cx);

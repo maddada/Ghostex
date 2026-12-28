@@ -92,6 +92,11 @@ pub struct SessionChatQueuedPrompt {
     /// the chat offers Send now. Written only then; a client from before it shows no button.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub send_now: bool,
+    /// The message waits for an agent that is slow to start: that agent's name, for the card with
+    /// Retry (session_chat_slow_start.rs). A client from before it shows `waitReason`, once there
+    /// is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slow_start: Option<String>,
     pub created_at: String,
     pub updated_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -124,12 +129,13 @@ impl SessionChatQueuedPrompt {
     }
 }
 
-/// What a waiting row shows: the full sentence and the status chip's short label.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What a waiting row shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct QueueWait {
-    pub text: String,
-    pub label: String,
+    /// The full sentence and the status chip's short label.
+    pub words: Option<(String, String)>,
     pub send_now: bool,
+    pub slow_start: Option<String>,
 }
 
 /// The waiting reasons the scheduler shows, by prompt id. In memory only: a reason is a reading
@@ -454,6 +460,11 @@ impl SessionChatQueueSnapshot {
             revision.push_str(prompt.error_message.as_deref().unwrap_or(""));
             revision.push(':');
             revision.push_str(prompt.wait_reason.as_deref().unwrap_or(""));
+            revision.push_str(if prompt.slow_start.is_some() {
+                ":slow"
+            } else {
+                ""
+            });
             revision.push_str(if prompt.paused { ":paused" } else { "" });
             revision.push('|');
         }
@@ -689,6 +700,7 @@ pub fn handle_session_chat_queue_endpoint(
                     wait_reason: None,
                     wait_label: None,
                     send_now: false,
+                    slow_start: None,
                     created_at: now_iso(),
                     updated_at: now_iso(),
                     version: None,
@@ -1675,6 +1687,17 @@ pub(crate) fn with_write_tx<T>(
     if !db.is_autocommit() {
         return f(db);
     }
+    // Release any fair-busy turn even when `BEGIN IMMEDIATE` commits or rolls back with 0 modified
+    // rows (SQLite skips commit/rollback hooks on empty transactions, which would otherwise stall
+    // queued writers for 500 ms `HOLDER_GONE`). Declared before `transaction` so the transaction
+    // commits/rolls back before the turn is released.
+    struct ReleaseFairBusyOnDrop;
+    impl Drop for ReleaseFairBusyOnDrop {
+        fn drop(&mut self) {
+            crate::storage::release_fair_busy_turn();
+        }
+    }
+    let _release_fair_busy = ReleaseFairBusyOnDrop;
     let transaction =
         rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
             .map_err(sql_error)?;
@@ -1800,11 +1823,15 @@ pub(crate) fn read_snapshot(
         )?;
         let mut queue = stored.prompts.clone();
         for prompt in &mut queue {
-            let wait = if prompt.paused && prompt.state != SESSION_CHAT_QUEUE_STATE_FAILED {
+            // A new chat's message that waits for its worktree is held too, but goes on by itself.
+            let paused_by_user = prompt.paused && !prompt.startup_send;
+            let wait = if paused_by_user && prompt.state != SESSION_CHAT_QUEUE_STATE_FAILED {
                 Some(QueueWait {
-                    text: PAUSED_WAIT_REASON.to_string(),
-                    label: PAUSED_WAIT_LABEL.to_string(),
-                    send_now: false,
+                    words: Some((
+                        PAUSED_WAIT_REASON.to_string(),
+                        PAUSED_WAIT_LABEL.to_string(),
+                    )),
+                    ..QueueWait::default()
                 })
             } else {
                 queue_wait_reason(&prompt.id).or_else(|| {
@@ -1813,9 +1840,10 @@ pub(crate) fn read_snapshot(
                         .then(entry_wait)
                 })
             };
-            prompt.send_now = wait.as_ref().is_some_and(|wait| wait.send_now);
-            (prompt.wait_reason, prompt.wait_label) =
-                wait.map(|wait| (wait.text, wait.label)).unzip();
+            let wait = wait.unwrap_or_default();
+            prompt.send_now = wait.send_now;
+            prompt.slow_start = wait.slow_start;
+            (prompt.wait_reason, prompt.wait_label) = wait.words.unzip();
         }
         for at in 0..queue.len() {
             if held_behind_failed(&queue, at) {
@@ -1942,6 +1970,7 @@ pub(crate) fn append_prompt(
             wait_reason: None,
             wait_label: None,
             send_now: false,
+            slow_start: None,
             created_at: now_iso(),
             updated_at: now_iso(),
             version: Some(next_version),
@@ -2856,9 +2885,8 @@ pub(crate) fn split_restart_mark(
 fn entry_wait() -> QueueWait {
     use crate::session_chat_queue_suggestions::{WAIT_LABEL, WAIT_REASON};
     QueueWait {
-        text: WAIT_REASON.to_string(),
-        label: WAIT_LABEL.to_string(),
-        send_now: false,
+        words: Some((WAIT_REASON.to_string(), WAIT_LABEL.to_string())),
+        ..QueueWait::default()
     }
 }
 
@@ -2879,14 +2907,14 @@ pub(crate) fn read_prompt(
         |row| {
             let id: String = row.get(0)?;
             let version: i64 = row.get(8)?;
-            let wait = queue_wait_reason(&id);
-            let send_now = wait.as_ref().is_some_and(|wait| wait.send_now);
-            let (wait_reason, wait_label) = wait.map(|wait| (wait.text, wait.label)).unzip();
+            let wait = queue_wait_reason(&id).unwrap_or_default();
+            let (wait_reason, wait_label) = wait.words.unzip();
             let state: String = row.get(2)?;
             let (error_message, after_restart) = split_restart_mark(&state, row.get(3)?);
             let (last_suggestion_at, suggestions) = Entry::decode_parts(row.get(11)?);
             Ok(SessionChatQueuedPrompt {
-                send_now,
+                send_now: wait.send_now,
+                slow_start: wait.slow_start,
                 wait_reason,
                 wait_label,
                 id,

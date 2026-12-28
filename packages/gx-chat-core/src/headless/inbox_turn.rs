@@ -36,6 +36,8 @@ pub(super) fn press(
     action: &UserAction,
     context: &ChatContext,
 ) -> Vec<Effect> {
+    // A row's mark for its Undo is no part of its command (`crate::dispatch` takes it off too).
+    let action = &*crate::extras::inbox_undo::plain(action);
     if press_guard::ignores(state, action, context) {
         return Vec::new();
     }

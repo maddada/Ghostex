@@ -618,11 +618,14 @@ impl GhostexGpuiApp {
         }
         let open_value = gpui_terminal_markdown_image_reference_path(trimmed).unwrap_or(trimmed);
         if gpui_terminal_link_is_web_url(open_value) {
-            if self.try_open_remote_loopback_link(open_value, target, cx) {
+            if !shared_settings::shared_sidebar_settings_snapshot().web_links_open_in_app() {
+                let machine_id = self
+                    .remote_project_for_terminal_target(target)
+                    .map(|project| project.remote_machine_id);
+                self.open_link_outside(open_value, machine_id.as_deref(), cx);
                 return;
             }
-            if !shared_settings::shared_sidebar_settings_snapshot().web_links_open_in_app() {
-                let _ = gpui_open_terminal_action_url(open_value);
+            if self.try_open_remote_loopback_link(open_value, target, cx) {
                 return;
             }
             /*

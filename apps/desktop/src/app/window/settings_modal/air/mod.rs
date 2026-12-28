@@ -57,7 +57,7 @@ const PAGES: [(SettingsTabId, &str, &str); 5] = [
 /// The first page.
 pub(crate) const GENERAL: SettingsTabId = SettingsTabId::Experience;
 
-fn page_title(tab: SettingsTabId) -> Option<&'static str> {
+pub(crate) fn page_title(tab: SettingsTabId) -> Option<&'static str> {
     PAGES
         .iter()
         .find(|(page, ..)| *page == tab)

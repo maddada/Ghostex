@@ -172,6 +172,7 @@ fn read_from_database(
                 let (last_suggestion_at, suggestions) = Entry::decode_parts(row.get(11)?);
                 Ok(SessionChatQueuedPrompt {
                     send_now: false,
+                    slow_start: None,
                     wait_reason: None,
                     wait_label: None,
                     id: row.get(0)?,

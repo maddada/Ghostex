@@ -141,6 +141,14 @@ impl GhostexGpuiApp {
         self.islands_uncover();
         let stage = self.islands_stage(cx);
         let content = self.island_opened(session.clone(), kind);
+        // CDXC:Drafts 2026-12-28 WHY:
+        // An island has no Agents tab, so the Chat launch intent that claims a new chat's first text never runs for it: a chat that a card started with text opened with an empty box. The island asks itself when it opens. A chat that is no draft any more has outlived that text.
+        if open.is_none() && kind == ContentKind::Chat {
+            let row = self.gx_store.core.presentation().session(&session);
+            if row.is_none_or(|row| row.is_draft) {
+                self.request_session_chat_launch_draft(shell_id(content.id), cx);
+            }
+        }
         let (row, order) = self.islands_row_for(&session, Some(content.id), cx);
         let over = match asked {
             Some(RowOpen::InPlace) => self.islands_chats_by_use(cx),
@@ -174,6 +182,9 @@ impl GhostexGpuiApp {
             ContentKind::Terminal => self.island_agent_icon(shell_id(content.id)).is_some(),
             ContentKind::Page | ContentKind::View => false,
         };
+        // The card of one that did not start stays until it is closed.
+        let is_chat =
+            |content: &Content| is_chat(content) && !self.island_is_failed_start(content.id);
         let mut chats: Vec<_> = lanes.contents().filter(is_chat).map(|c| c.id).collect();
         // After a start nothing was used yet, and each strip stands at the island it was left at.
         let left_at = lanes.contents_in_front();
@@ -315,6 +326,15 @@ impl GhostexGpuiApp {
     ) {
         let stage = self.islands_stage(cx);
         let closing = stage.read(cx).closing(close);
+        if closing
+            .iter()
+            .any(|content| self.island_is_failed_start(content.id))
+        {
+            if self.islands_close_failed_starts(&closing, cx) {
+                self.islands_close(close, source, cx);
+            }
+            return;
+        }
         let pages = closing
             .iter()
             .filter_map(|content| {

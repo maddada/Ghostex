@@ -95,12 +95,14 @@ impl GhostexGpuiApp {
                 let index = screens
                     .iter()
                     .position(|entry| entry.screen.key == last.display)?;
+                // Saved in the display's points.
+                let ours = |length: f32| crate::app::app_zoom::from_system_points(length.into());
                 let bounds = screens[index].screen.bounds;
                 let area = Area {
-                    left: last.left,
-                    top: last.top,
-                    right: last.right,
-                    bottom: last.bottom,
+                    left: ours(last.left),
+                    top: ours(last.top),
+                    right: ours(last.right),
+                    bottom: ours(last.bottom),
                 }
                 .clamp_to(f32::from(bounds.size.width), f32::from(bounds.size.height));
                 (area.width() >= 3.0 && area.height() >= 3.0).then_some((index, area))
@@ -318,10 +320,10 @@ impl GhostexGpuiApp {
         let screen = entry.screen.clone();
         self.ghostex_capture.saved.last_area = Some(super::persistence::SavedArea {
             display: screen.key.clone(),
-            left: selection.left,
-            top: selection.top,
-            right: selection.right,
-            bottom: selection.bottom,
+            left: crate::app::app_zoom::system_points(selection.left) as f32,
+            top: crate::app::app_zoom::system_points(selection.top) as f32,
+            right: crate::app::app_zoom::system_points(selection.right) as f32,
+            bottom: crate::app::app_zoom::system_points(selection.bottom) as f32,
         });
         super::persistence::save(&self.ghostex_capture.saved);
         self.close_ghostex_capture_area(cx);

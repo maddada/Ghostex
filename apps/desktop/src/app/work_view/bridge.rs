@@ -312,6 +312,7 @@ impl GhostexGpuiApp {
         let mut params = Map::new();
         ticket_params(request, &mut params);
         params.remove("pullRequest");
+        let asked = self.gx_store_asked_from();
         let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let params = Value::Object(params);
@@ -325,9 +326,9 @@ impl GhostexGpuiApp {
                     && let (Some(project_id), Some(session_id)) =
                         (text(answer, "projectId"), text(answer, "sessionId"))
                 {
-                    this.gx_store_focus_created_session(
-                        &project_id,
-                        &session_id,
+                    this.gx_store_open_created_session(
+                        &asked,
+                        &ghostex_gx_core::SessionKey::local(&project_id, &session_id),
                         true,
                         Some("chat"),
                         cx,
@@ -385,6 +386,7 @@ impl GhostexGpuiApp {
             &project_id,
             &title,
         );
+        let asked = self.gx_store_asked_from();
         let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let result = background
@@ -400,9 +402,9 @@ impl GhostexGpuiApp {
                         )?;
                     let created_project = created_project.unwrap_or_else(|| project_id.clone());
                     // Like Start chat: the Work view stays, and the session shows its terminal.
-                    this.gx_store_focus_created_session(
-                        &created_project,
-                        &session_id,
+                    this.gx_store_open_created_session(
+                        &asked,
+                        &ghostex_gx_core::SessionKey::local(&created_project, &session_id),
                         true,
                         Some("terminal"),
                         cx,

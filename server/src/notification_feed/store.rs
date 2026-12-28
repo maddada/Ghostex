@@ -54,6 +54,10 @@ pub(crate) const NOTIFICATION_FEED_KIND_SEND_FAILED: &str = "sendFailed";
 /// CDXC:Coordinators 2026-11-10 WHY:
 /// The row is `sendFailed` so the desktop and phones already in use draw it red as "Not sent" and open the coordinator, but it is not a chat message that failed: a chat-send failure on the same coordinator must not delete it or mark it read, and it must not delete theirs. Only its owner replaces it (`insert_coordinator_reports_notice`) and marks it read (`mark_coordinator_reports_notice_read`); retention and the user reading or dismissing it treat it like any row.
 pub(crate) const COORDINATOR_REPORTS_NOTICE_MARK: &str = "coordinator-reports";
+/// The `attentionEventId` (never sent to clients) of a row filed under a chat that a mute of its
+/// project doesn't hide: an account that is signed out, a guest who joined (inbox_list/mutes.rs).
+/// It isn't about the chat's turn, so the chat's next row or the end of its attention leaves it.
+pub(crate) const NEVER_MUTED_MARK: &str = "never-muted";
 /// The `attentionEventId` prefix (never sent raw to clients) marking a coordinator-owned
 /// `needsInput` row fired directly from a worker question filed into the coordinator's Inbox
 /// (CDXC:Notifications 2026-12-23, GitHub #2069, Q1126/Q1127). Clients receive only the additive
@@ -154,14 +158,15 @@ pub(crate) fn insert_notification_feed_row(
     // A newer row of any other kind (finished, needs input, failed) therefore sits next to an unread
     // Not sent row: a session can hold two unread rows, Not sent and the newer one.
     db.execute(
-        "DELETE FROM notification_feed WHERE sessionId = ?1 AND readAt IS NULL AND (kind <> ?2 OR ?3 = ?2) AND COALESCE(attentionEventId, '') <> ?4 AND COALESCE(attentionEventId, '') NOT LIKE 'live-page-delivery:%' AND NOT (?3 = ?5 AND COALESCE(attentionEventId, '') LIKE ?6)",
+        "DELETE FROM notification_feed WHERE sessionId = ?1 AND readAt IS NULL AND (kind <> ?2 OR ?3 = ?2) AND COALESCE(attentionEventId, '') <> ?4 AND COALESCE(attentionEventId, '') NOT LIKE 'live-page-delivery:%' AND COALESCE(attentionEventId, '') <> ?7 AND NOT (?3 = ?5 AND COALESCE(attentionEventId, '') LIKE ?6)",
         params![
             row.session_id,
             NOTIFICATION_FEED_KIND_SEND_FAILED,
             row.kind,
             COORDINATOR_REPORTS_NOTICE_MARK,
             NOTIFICATION_FEED_KIND_FINISHED,
-            format!("{WORKER_ASK_NOTIFICATION_PREFIX}%")
+            format!("{WORKER_ASK_NOTIFICATION_PREFIX}%"),
+            NEVER_MUTED_MARK
         ],
     )
     .map_err(sql_error)?;
@@ -371,6 +376,27 @@ pub(crate) fn notification_session_id(db: &Connection, id: &str) -> DomainResult
     .map_err(sql_error)
 }
 
+/// A project was unmuted (inbox_list/mutes.rs): its finished and failed turns are old news, so they
+/// are read. What still waits stays as it was: a question, a message that was not sent, a worker's
+/// question, and a row the user pushed back.
+pub(crate) fn mark_project_notifications_read(
+    db: &Connection,
+    project_id: &str,
+) -> DomainResult<usize> {
+    db.execute(
+        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE projectId = ?2 AND readAt IS NULL AND deferredAt IS NULL AND kind NOT IN (?3, ?4) AND COALESCE(attentionEventId, '') NOT LIKE ?5 AND COALESCE(attentionEventId, '') <> ?6",
+        params![
+            now_iso(),
+            project_id,
+            NOTIFICATION_FEED_KIND_NEEDS_INPUT,
+            NOTIFICATION_FEED_KIND_SEND_FAILED,
+            format!("{WORKER_ASK_NOTIFICATION_PREFIX}%"),
+            NEVER_MUTED_MARK
+        ],
+    )
+    .map_err(sql_error)
+}
+
 /// Mark the session's unread rows read. Automatic activity transitions preserve deferred rows; explicit acknowledgement includes them.
 pub(crate) fn mark_session_notifications_read(
     db: &Connection,
@@ -383,7 +409,7 @@ pub(crate) fn mark_session_notifications_read(
         // Attention ending on its own says nothing about a message that was not sent, nor about a
         // worker's question: that one is read once it is answered, snoozed or marked read
         // (`mark_worker_ask_notifications_read`).
-        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE sessionId = ?2 AND readAt IS NULL AND deferredAt IS NULL AND kind <> 'sendFailed' AND COALESCE(attentionEventId, '') NOT LIKE 'worker-ask:%'"
+        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE sessionId = ?2 AND readAt IS NULL AND deferredAt IS NULL AND kind <> 'sendFailed' AND COALESCE(attentionEventId, '') NOT LIKE 'worker-ask:%' AND COALESCE(attentionEventId, '') <> 'never-muted'"
     };
     db.execute(sql, params![now_iso(), session_id])
         .map_err(sql_error)
@@ -893,7 +919,7 @@ pub(crate) fn read_notification_feed_item(
 /// `nextUnreadDeferredAt` rides with the jump target when that row was pushed back: a desktop that shows remote computers in its bell merges every daemon's jump target into one order, and ranks deferred targets last the way this query does within one machine.
 ///
 /// CDXC:Notifications 2026-11-02 DECISION:
-/// User: "when we have permissions request. it has to stay shown in notifications until it's answered ... we're marking it as read even if not dealt with, this is wrong" and "show red on the notifications to indicate this pls". An open approval is unread in the feed even if focus, a screen read or Mark all read wrote readAt. Dismiss and Clear all preserve its row. When the agent answers it, the stored read state applies again.
+/// User: "when we have permissions request. it has to stay shown in notifications until it's answered ... we're marking it as read even if not dealt with, this is wrong" and "show red on the notifications to indicate this pls". An open approval is unread in the feed even if focus, a screen read or Mark all read wrote readAt. Dismiss and Clear all preserve its row. When the agent answers it, the stored read state applies again. In a muted project it is left out like the rest (CDXC:Mute in inbox_list/mutes.rs).
 pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Value> {
     drop_orphaned_notification_feed_rows(db)?;
     prune_notification_feed(db)?;
@@ -920,13 +946,14 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
     }
     let mut statement = db
         .prepare(
-            "SELECT id, projectId, sessionId, readAt, deferredAt, seenAt, kind FROM notification_feed \
+            "SELECT id, projectId, sessionId, readAt, deferredAt, seenAt, kind, \
+             COALESCE(attentionEventId, '') = ?1 FROM notification_feed \
              ORDER BY (deferredAt IS NOT NULL) ASC, \
              CASE WHEN deferredAt IS NULL THEN createdAt END DESC, deferredAt ASC, id DESC",
         )
         .map_err(sql_error)?;
     let rows = statement
-        .query_map([], |row| {
+        .query_map([NEVER_MUTED_MARK], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -935,6 +962,7 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
                 row.get::<_, Option<String>>(4)?,
                 row.get::<_, Option<String>>(5)?,
                 row.get::<_, String>(6)?,
+                row.get::<_, bool>(7)?,
             ))
         })
         .map_err(sql_error)?
@@ -947,7 +975,17 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
     let mut unseen_count = 0usize;
     let mut next_unread: Option<(String, Option<String>)> = None;
     let mut quiet_rows = std::collections::HashSet::new();
-    for (id, project, session, read_at, deferred_at, seen_at, kind) in rows {
+    let mut plain_notices = std::collections::HashSet::new();
+    // CDXC:Mute 2026-12-28 WHY:
+    // A muted project's rows count nowhere, but they are still sent, read and with `muted`, and the apps leave them out of the bell. A row that went away and came back would be new to a phone, which would then notify of an old request on every unmute; and apps that predate mute show it as read.
+    let muted_projects: std::collections::HashSet<String> = DomainRepository::new(db, "")
+        .with_project_metadata(|projects| {
+            (crate::inbox_list::muted_ids(projects).into_iter())
+                .map(str::to_string)
+                .collect()
+        })?;
+    let mut muted_rows = std::collections::HashMap::new();
+    for (id, project, session, read_at, deferred_at, seen_at, kind, never_muted) in rows {
         let approval = match approvals.get(&session) {
             Some(approval) => *approval,
             None => {
@@ -956,10 +994,19 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
                 approval
             }
         };
+        let muted = muted_projects.contains(&project);
+        // A muted chat's approval must not come through on the notice that sits on top of it.
         let approval_row = approval
+            && !(never_muted && muted)
             && newest_by_session
                 .get(&session)
                 .is_some_and(|newest| newest == &id);
+        if never_muted && muted {
+            plain_notices.insert(id.clone());
+        } else if muted {
+            muted_rows.insert(id, approval_row);
+            continue;
+        }
         if approval_row || (read_at.is_none() && kind == NOTIFICATION_FEED_KIND_NEEDS_INPUT) {
             let quiet = match snoozed.get(&session) {
                 Some(quiet) => *quiet,
@@ -987,6 +1034,15 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
         }
     }
     for item in &mut items {
+        if let Some(approval) = item["id"].as_str().and_then(|id| muted_rows.get(id)) {
+            item["read"] = Value::Bool(true);
+            item["seen"] = Value::Bool(true);
+            item["muted"] = Value::Bool(true);
+            if *approval {
+                item["awaitingApproval"] = Value::Bool(true);
+            }
+            continue;
+        }
         // Stored as it was, so it is unread again when the snooze ends.
         if item["id"]
             .as_str()
@@ -996,13 +1052,15 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
             item["seen"] = Value::Bool(true);
             continue;
         }
-        let active = item["sessionId"].as_str().is_some_and(|session| {
-            approvals.get(session) == Some(&true)
-                && newest_by_session
-                    .get(session)
-                    .and_then(|id| item["id"].as_str().map(|row| id == row))
-                    == Some(true)
-        });
+        let plain = (item["id"].as_str()).is_some_and(|id| plain_notices.contains(id));
+        let active = !plain
+            && item["sessionId"].as_str().is_some_and(|session| {
+                approvals.get(session) == Some(&true)
+                    && newest_by_session
+                        .get(session)
+                        .and_then(|id| item["id"].as_str().map(|row| id == row))
+                        == Some(true)
+            });
         if active {
             let is_seen = item["id"]
                 .as_str()

@@ -355,6 +355,7 @@ pub(crate) mod session_chat_sent;
 pub(crate) mod session_chat_skill_invocation;
 pub(crate) mod session_chat_skill_variants;
 pub mod session_chat_skills;
+pub(crate) mod session_chat_slow_start;
 pub(crate) mod session_chat_start_failure;
 pub(crate) mod session_chat_status_line;
 pub mod session_chat_stream;

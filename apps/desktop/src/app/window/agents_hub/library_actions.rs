@@ -2,8 +2,10 @@
 //! mode, comparing and removing copies, adding skills and the one-click fixes. Each is one
 //! gxserver call (server/src/agents_hub/), then the library is read again.
 use super::model::*;
-use super::window::{AddStep, GpuiAgentsHubModalWindow, HubAddDialog, HubDialog, HubFileState};
-use gpui::{Context, Window, point, px};
+use super::window::{
+    AddStep, GpuiAgentsHubModalWindow, HubAddDialog, HubDialog, HubFileState, LeftAt,
+};
+use gpui::{Context, FocusHandle, Focusable as _, Window, point, px};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -38,11 +40,18 @@ impl GpuiAgentsHubModalWindow {
     pub(crate) fn open_view(&mut self, view: HubView, window: &mut Window, cx: &mut Context<Self>) {
         match &view {
             HubView::Skill(name) => self.load_skill(name.clone(), cx),
-            HubView::File(target) => self.load_file(target.path.clone(), window, cx),
+            HubView::File(target) => self.load_file(target.clone(), window, cx),
+            HubView::BuiltInSkill(target) => self.load_reading(target, cx),
             _ => {}
         }
         let sharing = view == HubView::Sharing;
+        self.left_at.push(LeftAt {
+            scroll: self.page_scroll.offset(),
+            focus: self.lasting_focus(window, cx),
+        });
         self.views.push(view);
+        // What had the keyboard may leave the screen with its view, and Escape would go with it.
+        self.focus_handle.focus(window, cx);
         if sharing {
             self.request_sync_report_if_needed(cx);
             self.ensure_sync_filter();
@@ -50,6 +59,15 @@ impl GpuiAgentsHubModalWindow {
         self.copied_at = None;
         self.page_scroll.set_offset(point(px(0.0), px(0.0)));
         cx.notify();
+    }
+
+    /// What has the keyboard, when Back can give it that again: a row the Hub keeps the handle of, or
+    /// Home's search.
+    fn lasting_focus(&self, window: &Window, cx: &Context<Self>) -> Option<FocusHandle> {
+        let focused = window.focused(cx)?;
+        let search = self.inputs.search.focus_handle(cx);
+        let rows = self.row_focus.borrow();
+        (focused == search || rows.values().any(|row| *row == focused)).then_some(focused)
     }
 
     /// Back one view; an edited file asks first.
@@ -68,6 +86,7 @@ impl GpuiAgentsHubModalWindow {
         }
         match self.views.pop() {
             Some(HubView::File(_)) => self.file = None,
+            Some(HubView::BuiltInSkill(_)) => self.reading = None,
             Some(HubView::Sharing) => {
                 self.sync.reset_view();
                 self.sync_search
@@ -80,7 +99,14 @@ impl GpuiAgentsHubModalWindow {
             self.load_skill(name, cx);
         }
         self.copied_at = None;
-        self.page_scroll.set_offset(point(px(0.0), px(0.0)));
+        // The view shows where it was left, with the keyboard on what opened the one above it.
+        let left = self.left_at.pop();
+        let scroll = left.as_ref().map(|left| left.scroll);
+        self.page_scroll
+            .set_offset(scroll.unwrap_or_else(|| point(px(0.0), px(0.0))));
+        left.and_then(|left| left.focus)
+            .unwrap_or_else(|| self.focus_handle.clone())
+            .focus(window, cx);
         cx.notify();
     }
 
@@ -99,9 +125,16 @@ impl GpuiAgentsHubModalWindow {
 
     // ---- files ------------------------------------------------------------------------------
 
-    fn load_file(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn load_file(&mut self, target: HubFileTarget, window: &mut Window, cx: &mut Context<Self>) {
+        let HubFileTarget {
+            path, line, place, ..
+        } = target;
+        self.file_openings += 1;
+        let opening = self.file_openings;
         self.file = Some(HubFileState {
+            opening,
             path: path.clone(),
+            place: place.clone(),
             loading: true,
             ..HubFileState::default()
         });
@@ -110,12 +143,13 @@ impl GpuiAgentsHubModalWindow {
             let state = editor.state.clone();
             state.update(cx, |state, cx| state.set_value("", window, cx));
         }
-        let params = self.with_project(json!({ "path": path }));
-        self.rpc(
+        let params = self.with_project_at(place.as_ref(), json!({ "path": path }));
+        self.rpc_at(
+            place.as_ref(),
             "/api/readAgentsHubFile",
             params,
             move |this, result, window, cx| {
-                let Some(file) = this.file.as_mut().filter(|file| file.path == path) else {
+                let Some(file) = this.file.as_mut().filter(|file| file.opening == opening) else {
                     return;
                 };
                 file.loading = false;
@@ -125,6 +159,9 @@ impl GpuiAgentsHubModalWindow {
                         file.exists = answer["exists"].as_bool().unwrap_or(false);
                         let content = answer["content"].as_str().unwrap_or("").to_string();
                         this.set_editor_text(&path, content, window, cx);
+                        if let Some(line) = line {
+                            this.show_editor_line(line, window, cx);
+                        }
                     }
                     Err(error) => file.error = Some(error),
                 }
@@ -146,20 +183,25 @@ impl GpuiAgentsHubModalWindow {
         if content == editor.saved && file.exists {
             return;
         }
-        let path = file.path.clone();
-        let params = self.with_project(json!({
-            "path": path,
-            "content": content,
-            "baseRevision": file.revision,
-        }));
+        let (path, opening) = (file.path.clone(), file.opening);
+        let place = file.place.clone();
+        let params = self.with_project_at(
+            place.as_ref(),
+            json!({
+                "path": path,
+                "content": content,
+                "baseRevision": file.revision,
+            }),
+        );
         if let Some(file) = self.file.as_mut() {
             file.saving = true;
         }
-        self.rpc(
+        self.rpc_at(
+            place.as_ref(),
             "/api/saveAgentsHubFile",
             params,
             move |this, result, _window, cx| {
-                let Some(file) = this.file.as_mut().filter(|file| file.path == path) else {
+                let Some(file) = this.file.as_mut().filter(|file| file.opening == opening) else {
                     return;
                 };
                 file.saving = false;
@@ -417,6 +459,17 @@ impl GpuiAgentsHubModalWindow {
 
     /// One of gxserver's fixes (`/api/fixAgentsHubProblem`).
     pub(crate) fn fix(&mut self, action: String, id: Option<String>, cx: &mut Context<Self>) {
+        self.fix_at(None, action, id, cx);
+    }
+
+    /// [`Self::fix`] on the computer `place` names.
+    pub(crate) fn fix_at(
+        &mut self,
+        place: Option<&HubPlace>,
+        action: String,
+        id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         if !self.busy.insert(action.clone()) {
             return;
         }
@@ -424,8 +477,9 @@ impl GpuiAgentsHubModalWindow {
         if let Some(id) = id {
             params["id"] = Value::String(id);
         }
-        let params = self.with_project(params);
-        self.rpc(
+        let params = self.with_project_at(place, params);
+        self.rpc_at(
+            place,
             "/api/fixAgentsHubProblem",
             params,
             move |this, result, _window, cx| {
@@ -478,6 +532,7 @@ impl GpuiAgentsHubModalWindow {
                                 subtitle: "~/.agents/main.md".into(),
                                 readers,
                                 instructions: true,
+                                ..HubFileTarget::default()
                             }),
                             window,
                             cx,
@@ -730,6 +785,7 @@ impl GpuiAgentsHubModalWindow {
                             subtitle: name,
                             readers: Vec::new(),
                             instructions: false,
+                            ..HubFileTarget::default()
                         }),
                         window,
                         cx,

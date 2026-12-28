@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{AppContext as _, Context, Entity, Window, px};
+use gpui::{AppContext as _, Context, Entity, Pixels, Window, px};
 use serde_json::json;
 use zorite_editor::{EditorEvent, EditorState};
 
@@ -161,7 +161,10 @@ impl GhostexGpuiApp {
             }
             EditorEvent::OpenLink(target) => self.native_docs_open_link(&path, target, window, cx),
             EditorEvent::LinkMenu { url, position } => {
-                crate::app::link_menu::show_link_menu(url, *position, window, cx);
+                let computer = self
+                    .native_docs_remote_project()
+                    .map(|project| project.remote_machine_id);
+                crate::app::link_menu::show_link_menu(url, computer, *position, window, cx);
             }
             EditorEvent::OpenWikiLink(target) => {
                 let wanted = target
@@ -206,7 +209,8 @@ impl GhostexGpuiApp {
             return;
         }
         if crate::app::helpers::gpui_terminal_link_is_web_url(target) {
-            self.open_session_chat_link(target, None, false, false, window, cx);
+            let remote_project = self.native_docs_remote_project();
+            self.open_web_link(target, remote_project, false, false, window, cx);
             return;
         }
         let is_file_url = target
@@ -258,6 +262,14 @@ impl GhostexGpuiApp {
             self.native_docs_persist_open_files(cx);
             self.native_docs_notify(cx);
         }
+    }
+
+    /// The project Files shows, when it is on another computer.
+    fn native_docs_remote_project(
+        &self,
+    ) -> Option<crate::app::helpers::remote::types::GpuiRemoteProjectReference> {
+        let project = self.native_docs.project.as_ref()?;
+        crate::app::helpers::gpui_remote_project_reference_from_project_id(&project.project_id)
     }
 
     /// Opens a linked file (or folder) in this computer's default app for it, as Option-click
@@ -354,30 +366,70 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        cx.on_next_frame(window, |this, _, cx| {
-            let Some(document) = this.native_docs.active_document() else {
-                return;
-            };
-            let Some(live) = document.live.as_ref() else {
-                return;
-            };
-            let Some(caret) = live.read(cx).caret_screen_bounds() else {
-                return;
-            };
-            let scroll = document.scroll.clone();
-            let viewport = scroll.bounds();
-            let mut offset = scroll.offset();
-            let (top_margin, bottom_margin) = (px(24.0), px(96.0));
-            if caret.bottom() + bottom_margin > viewport.bottom() {
-                offset.y -= caret.bottom() + bottom_margin - viewport.bottom();
-            } else if caret.top() - top_margin < viewport.top() {
-                offset.y = (offset.y + (viewport.top() - (caret.top() - top_margin))).min(px(0.0));
-            } else {
+        self.native_docs.caret_follows += 1;
+        let asked = self.native_docs.caret_follows;
+        cx.on_next_frame(window, move |this, window, cx| {
+            // Once per picture: each key since the last one would scroll from the same old place.
+            if this.native_docs.caret_follows != asked {
                 return;
             }
-            scroll.set_offset(offset);
-            cx.notify();
+            // CDXC:Docs 2026-12-28 WHY: a line far from the view has a place and a height, but its text is laid out only once it comes near, so the caret's place in it is unknown. Giving up there left the page where it was after Ctrl+End and typing at once, or an undo further down: the line comes into view first, and the caret in it on the picture after.
+            if !this.native_docs_scroll_to_caret(cx) && this.native_docs_scroll_to_caret_line(cx) {
+                cx.on_next_frame(window, |this, _, cx| {
+                    this.native_docs_scroll_to_caret(cx);
+                });
+            }
         });
+    }
+
+    /// Whether the caret's place is known; then it is on screen now.
+    fn native_docs_scroll_to_caret(&mut self, cx: &mut Context<Self>) -> bool {
+        let caret = (self.native_docs.active_document())
+            .and_then(|document| document.live.as_ref())
+            .and_then(|live| live.read(cx).caret_screen_bounds());
+        let Some(caret) = caret else {
+            return false;
+        };
+        self.native_docs_scroll_into_view(caret.top(), caret.bottom(), cx);
+        true
+    }
+
+    fn native_docs_scroll_to_caret_line(&mut self, cx: &mut Context<Self>) -> bool {
+        let top = (self.native_docs.active_document())
+            .and_then(|document| document.live.as_ref())
+            .and_then(|live| {
+                let state = live.read(cx);
+                state.offset_screen_top(state.cursor())
+            });
+        let Some(top) = top else {
+            return false;
+        };
+        self.native_docs_scroll_into_view(top, top, cx);
+        true
+    }
+
+    fn native_docs_scroll_into_view(
+        &mut self,
+        top: Pixels,
+        bottom: Pixels,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(document) = self.native_docs.active_document() else {
+            return;
+        };
+        let scroll = document.scroll.clone();
+        let viewport = scroll.bounds();
+        let mut offset = scroll.offset();
+        let (top_margin, bottom_margin) = (px(24.0), px(96.0));
+        if bottom + bottom_margin > viewport.bottom() {
+            offset.y -= bottom + bottom_margin - viewport.bottom();
+        } else if top - top_margin < viewport.top() {
+            offset.y = (offset.y + (viewport.top() - (top - top_margin))).min(px(0.0));
+        } else {
+            return;
+        }
+        scroll.set_offset(offset);
+        cx.notify();
     }
 
     /// Live or Source for a Markdown document: the same editor, with or without its rendering.

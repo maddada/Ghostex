@@ -178,11 +178,9 @@ impl GpuiSettingsModalWindow {
         // Runs after the update that opened the window has finished, so the app is free again.
         cx.defer_in(window, |shell, _window, cx| {
             shell.devices_ready = true;
-            // Which connected computers are Macs decides whether Permissions is listed here
-            // (tabs/mac_permissions.rs); on a Mac it always is.
-            if !cfg!(target_os = "macos") {
-                super::tabs::machine_picker::request_machine_states(&shell.store, cx);
-            }
+            // Which computers are connected: for the list in the title, and for whether
+            // Permissions is listed here (tabs/mac_permissions.rs).
+            super::tabs::machine_picker::request_machine_states(&shell.store, cx);
             cx.notify();
         });
         // However the window goes away, the forms it had open are kept for the next open, and
@@ -235,7 +233,11 @@ impl GpuiSettingsModalWindow {
             }
             return;
         }
-        if self.tabs.contains_key(&tab) || self.draws_devices_page(tab, cx) {
+        // A page whose computer is away is opened once it is back, so it reads it then.
+        if self.tabs.contains_key(&tab)
+            || self.draws_devices_page(tab, cx)
+            || self.waits_for_computer(tab, cx)
+        {
             return;
         }
         let view = if tab == super::air::GENERAL && self.store.read(cx).request().air {
@@ -248,6 +250,17 @@ impl GpuiSettingsModalWindow {
             self._subscriptions.push(subscription);
         }
         self.tabs.insert(tab, view);
+    }
+
+    pub(crate) fn open_tabs(&self) -> impl Iterator<Item = SettingsTabId> + '_ {
+        self.tabs.keys().copied()
+    }
+
+    /// A page with a form not finished yet (a new agent, a custom view) stays: its draft is this
+    /// computer's, and the page is drawn again when its computer is.
+    pub(crate) fn close_tabs(&mut self, tabs: &[SettingsTabId], cx: &App) {
+        self.tabs
+            .retain(|tab, view| !tabs.contains(tab) || settings_tab_open_form(view, cx).is_some());
     }
 
     /// A page with a form notified: save the open forms once its typing settles.
@@ -620,8 +633,14 @@ impl Render for GpuiSettingsModalWindow {
             let store = self.store.read(cx);
             (store.palette(), rail_pages(store), store.active_tab())
         };
+        self.settle_computer(active_tab, cx);
         self.ensure_tab_view(active_tab, window, cx);
-        let page = self.page_element(active_tab, window, cx);
+        let page = match self.computer_away_card(&p, active_tab, cx) {
+            Some(card) if self.waits_for_computer(active_tab, cx) => {
+                Some(super::computer_title::away_body(card))
+            }
+            _ => self.page_element(active_tab, window, cx),
+        };
         if self.store.read(cx).request().air {
             return self
                 .render_air(&p, active_tab, page, cx)
@@ -630,6 +649,7 @@ impl Render for GpuiSettingsModalWindow {
         }
         let rail = render_rail(self, &p, pages, active_tab, window, cx);
         let search = self.render_search(&p, window, cx);
+        let title = self.render_computer_title(&p, active_tab, window, cx);
         // Extensions that are off whose page or rows the search matches (search_hits.rs), laid out
         // at the foot of the result pane, aligned with the search field.
         let hidden_hits = self.render_hidden_search_hits(&p, window, cx).map(|hits| {
@@ -665,6 +685,7 @@ impl Render for GpuiSettingsModalWindow {
                     .min_w_0()
                     .h_full()
                     .child(search)
+                    .children(title)
                     .child(div().flex_1().min_h_0().w_full().children(page))
                     .children(hidden_hits),
             ))

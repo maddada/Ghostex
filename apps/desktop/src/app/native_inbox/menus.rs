@@ -18,7 +18,8 @@ use super::parts::{icon_button, small_button};
 use super::rows::text;
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::{
-    InboxItemRef, InboxSweep, InboxWrite, SnoozeSection, can_read_pings, can_sweep, offered,
+    InboxItemRef, InboxSweep, InboxWrite, SnoozeSection, can_read_pings, can_sweep, done_words,
+    offered,
 };
 use crate::app::native_sidebar::menus::{
     MenuOwner, SidebarMenuAlign, SidebarMenuOpener, press_position, record_menu_owner,
@@ -48,7 +49,7 @@ fn answer_command(session: &SessionKey, row: &Value, command: &Value, words: &st
         "item": row["id"],
         "offer": row["offer"],
         "command": command,
-        "words": format!("{words}: {}", text(row, "title")),
+        "words": done_words(words, text(row, "title")),
     })
 }
 
@@ -65,7 +66,7 @@ pub(super) fn choices(session: &SessionKey, row: &Value) -> Vec<Value> {
                 "label": label,
                 "detail": description,
                 "twoLineRow": true,
-                "command": answer_command(session, row, &answer["command"], label),
+                "command": answer_command(session, row, &answer["command"], &format!("Sent: {label}")),
             });
             // An answer that goes on in its chat (an expiring reset's prepared prompt).
             item["command"]["opensChat"] = json!(answer["opensChat"] == true);
@@ -482,7 +483,7 @@ pub(super) fn project_menu(list: &InboxList, project: &InboxProject) -> Vec<Valu
     let mut rows: Vec<Value> = snooze.into_iter().chain(sweeps).collect();
     let mute = json!({
         "label": "Mute project",
-        "icon": "volume-off",
+        "icon": "bell-off",
         "command": {
             "type": "inboxMenu",
             "op": "mute",
@@ -782,11 +783,14 @@ impl GhostexGpuiApp {
                 };
                 self.gx_store_snooze_inbox(section, command, cx);
             }
-            "mute" => self.gx_store_choose_inbox_project(
-                machine,
-                json!({ "op": "mute", "projectId": project_id, "muted": true }),
-                cx,
-            ),
+            "mute" => {
+                let project_id = project_id.to_string();
+                let project = ghostex_gx_core::ProjectKey {
+                    machine,
+                    project_id,
+                };
+                self.gx_store_mute_project(project, true, cx)
+            }
             "project" => self.gx_store_choose_inbox_project(
                 machine,
                 json!({ "op": "projects", "leftOut": { project_id: command["leftOut"] } }),

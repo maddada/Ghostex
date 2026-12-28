@@ -127,7 +127,7 @@ describe('gpui/src/main.rs rename bridge', () => {
   test('registers the renameWorktree app-modal kind', () => {
     expect(gpuiModalKindSource).toContain('"renameWorktree" => Some(Self::RenameWorktree)');
     expect(gpuiModalKindSource).toContain('Self::RenameWorktree => "renameWorktree"');
-    expect(gpuiModalKindSource).toContain('Self::RenameWorktree => "Ghostex Rename Worktree"');
+    expect(gpuiModalKindSource).toContain('Self::RenameWorktree => "Rename Worktree"');
   });
 });
 

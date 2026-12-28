@@ -39,7 +39,6 @@ pub(super) enum ShareKind {
     },
     Port {
         port: u16,
-        /// Set on a link that came back after a restart.
         guard: Option<Arc<PortGuard>>,
     },
 }
@@ -413,7 +412,8 @@ impl ShareManager {
             passcode,
             told_lost: false,
         };
-        self.list_new_share(&state, provider, saved, proxy).await
+        self.list_new_share(&state, provider, saved, None, proxy)
+            .await
     }
 
     /// Keeps the new link on disk and lists it. A link that could not be kept is not made: it would
@@ -423,9 +423,10 @@ impl ShareManager {
         state: &AppState,
         provider: Arc<dyn TunnelProvider>,
         saved: SavedShare,
+        guard: Option<Arc<PortGuard>>,
         proxy: RunningShareProxy,
     ) -> Result<Value, String> {
-        let active = ActiveShare::new(&saved, provider.id(), None, Ok(proxy));
+        let active = ActiveShare::new(&saved, provider.id(), guard, Ok(proxy));
         let share_json = active.to_json();
         let links = self.links.clone();
         let kept = tokio::task::spawn_blocking(move || links.save(&saved))
@@ -509,18 +510,22 @@ impl ShareManager {
             )
         };
 
-        // What runs on the port, if the system says.
+        // What runs on the port. Not known, it could be a program that must never be shared.
         let (process_name, program) = tokio::task::spawn_blocking(move || {
-            let listeners = crate::tcp_listeners::listener_discovery::read_all_tcp_listeners()
-                .unwrap_or_default();
+            let listeners =
+                crate::tcp_listeners::listener_discovery::read_all_tcp_listeners().ok()?;
             let name = listeners
                 .iter()
                 .find(|entry| entry.port == port)
                 .and_then(|entry| entry.command.clone());
-            (name, program_on(&listeners, port))
+            Some((name, program_on(&listeners, port)))
         })
         .await
-        .unwrap_or_default();
+        .ok()
+        .flatten()
+        .ok_or_else(|| {
+            format!("Ghostex can't tell what is running on port {port}. Try again in a moment.")
+        })?;
 
         check_port_allowed(
             port,
@@ -546,9 +551,10 @@ impl ShareManager {
             .unwrap_or_else(|| format!("localhost:{port}"));
 
         let target = SavedTarget::Port { port, program };
+        let guard = Arc::new(PortGuard::of_new_link(port, self.gxserver_port));
         let proxy = spawn_share_proxy(
             state.clone(),
-            proxy_target(&target, &label, None),
+            proxy_target(&target, &label, Some(guard.clone())),
             expires_at_ms,
             passcode.clone(),
         )
@@ -577,7 +583,8 @@ impl ShareManager {
             passcode,
             told_lost: false,
         };
-        self.list_new_share(&state, provider, saved, proxy).await
+        self.list_new_share(&state, provider, saved, Some(guard), proxy)
+            .await
     }
 
     /// Gets the tunnel ready for the next link while sharing is on (the Share link popover opened,
@@ -721,10 +728,14 @@ async fn offline_reason(
     }
     match kind {
         ShareKind::Page { .. } => None,
-        ShareKind::Port {
-            guard: Some(guard), ..
-        } => guard.problem().await,
-        ShareKind::Port { port, guard: None } => port_problem(*port).await,
+        ShareKind::Port { port, guard } => {
+            if let Some(guard) = guard {
+                if let Some(problem) = guard.problem().await {
+                    return Some(problem);
+                }
+            }
+            port_problem(*port).await
+        }
     }
 }
 

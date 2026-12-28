@@ -7,7 +7,7 @@
 // replayed below the terminal with no composer box around it, so flipping a
 // session between Chat and Terminal keeps the same controls in the same place.
 //
-// Layout discipline (AGENTS.md "Native layout and hit-testing"): the bar is a
+// Layout discipline (ai/ui-rules.md "Native layout and hit-testing"): the bar is a
 // normal sibling of the terminal body inside the pane's vertical flex, not an
 // overlay. The terminal never renders underneath it, so no transparent shield,
 // hit-test override, or synthetic routing is involved. The one element that

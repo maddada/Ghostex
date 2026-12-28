@@ -17,6 +17,7 @@ use crate::app::helpers::browser::*;
 use crate::app::helpers::chrome_palette::*;
 use crate::app::helpers::project::terminal_state_types::*;
 use crate::app::helpers::sidebar::env_and_bridge::*;
+use crate::app::helpers::terminal_glass::terminal_pane_ground;
 use crate::app::helpers::theme_roles::*;
 use crate::app::helpers::titlebar::chrome_colors::*;
 use crate::app::helpers::titlebar::chrome_tints::*;
@@ -403,8 +404,9 @@ pub(crate) fn workspace_terminal_body_color(
         // Under window glass the grid paints no default background either, so the pane shows the
         // frosted column all the way to its padding. The other states and an empty work area
         // show glass too: their cards are glass washes (`workspace_terminal_placeholder_card_color`),
-        // and a solid body here would keep the work area opaque whatever its tint.
-        _ if window_glass_active() => gpui::transparent_black(),
+        // and a solid body here would keep the work area opaque whatever its tint. Over an artwork
+        // all of them lie on the chat's calm wash.
+        _ if window_glass_active() => terminal_pane_ground(gpui::transparent_black()),
         // A sleeping or starting terminal shows the colour it will paint once running, in light
         // and dark alike, so waking it does not flash.
         Some(

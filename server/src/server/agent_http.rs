@@ -133,6 +133,16 @@ pub(crate) fn dispatch_agent_http_blocking(
     mut params: Map<String, Value>,
 ) -> RoutedResponse {
     let is_hook_event = endpoint_path == "/api/ingestAgentHookEvent";
+    // Eagerly invalidate any cached ACP `channel_state` snapshot as soon as an activity or hook
+    // transition arrives so concurrent or follow-up readers observe the new status with 0 ms delay.
+    if is_hook_event || endpoint_path == "/api/updateAgentActivity" {
+        if let (Some(project_id), Some(session_id)) = (
+            params.get("projectId").and_then(Value::as_str),
+            params.get("sessionId").and_then(Value::as_str),
+        ) {
+            crate::acp::channel::invalidate_channel_state(project_id, session_id);
+        }
+    }
     // Capture arrival time before any lock wait (including `session_hook_mutex`) so a
     // timestamp-less event waiting behind another request keeps its true arrival timestamp and
     // never stamps itself newer than a later event.
@@ -161,6 +171,14 @@ pub(crate) fn dispatch_agent_http_blocking(
     let _session_hook_guard = hook_mutex
         .as_ref()
         .map(|lock| lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+    if is_hook_event && _session_hook_guard.is_some() {
+        if let (Some(project_id), Some(session_id)) = (
+            params.get("projectId").and_then(Value::as_str),
+            params.get("sessionId").and_then(Value::as_str),
+        ) {
+            crate::acp::channel::invalidate_channel_state(project_id, session_id);
+        }
+    }
     let db = match open_gxserver_database_for_agent_http(&state.paths, is_hook_event) {
         Ok(db) => db,
         Err(error) => {
@@ -271,6 +289,27 @@ pub(crate) fn dispatch_agent_http_blocking(
     match dispatch_result {
         Ok(output) => {
             let presentation_session = output.presentation_session.clone();
+            if endpoint_path == "/api/updateAgentActivity" {
+                if let (Some(project_id), Some(session_id)) = (
+                    params.get("projectId").and_then(Value::as_str),
+                    params.get("sessionId").and_then(Value::as_str),
+                ) {
+                    crate::acp::channel::invalidate_channel_state(project_id, session_id);
+                }
+                if let Some((project_id, session_id)) = presentation_session.as_ref() {
+                    crate::acp::channel::invalidate_channel_state(project_id, session_id);
+                }
+            } else if endpoint_path == "/api/ingestAgentHookEvent" {
+                if let Some((project_id, session_id)) = presentation_session.as_ref() {
+                    let same_as_params = params.get("projectId").and_then(Value::as_str)
+                        == Some(project_id.as_str())
+                        && params.get("sessionId").and_then(Value::as_str)
+                            == Some(session_id.as_str());
+                    if !same_as_params {
+                        crate::acp::channel::invalidate_channel_state(project_id, session_id);
+                    }
+                }
+            }
             let mut result = output.result;
             let fork_initial_rename = fork_initial_rename_target(&endpoint_path, &result);
             log_agent_hook_passive_identity_conflict(state, &endpoint_path, &params, &result);

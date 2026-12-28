@@ -98,12 +98,14 @@ pub(crate) fn pause_project_update(
 
 impl<'a> DomainRepository<'a> {
     pub fn create_project(&self, params: &Map<String, Value>) -> DomainResult<Value> {
-        let project_id = self.create_unique_project_id()?;
         let timestamp = now_iso();
-        let project = normalize_project_input(&project_id, &timestamp, params)?;
-        self.db
-            .execute(
-                r#"
+        crate::coordinators::in_write_transaction(self.db, |db| {
+            let tx_repo = DomainRepository::new(db, self.server_id.as_str());
+            for _ in 0..MAX_ID_GENERATION_ATTEMPTS {
+                let project_id = tx_repo.create_unique_project_id()?;
+                let project = normalize_project_input(&project_id, &timestamp, params)?;
+                match db.execute(
+                    r#"
                 INSERT INTO projects (
                   projectId, name, path, identityIconJson, isPinned, isFavorite, isRecentProject, recentClosedAt, defaultCommand, worktreeJson,
                   customAgentsJson, customAgentOrderJson, customCommandsJson, customCommandOrderJson,
@@ -118,11 +120,22 @@ impl<'a> DomainRepository<'a> {
                   ?23, ?24, ?25, ?26, ?27, ?28
                 )
                 "#,
-                project_insert_params(&project)?,
-            )
-            .map_err(sql_error)?;
-        self.record_id_allocation("project", "", &project_id, &timestamp)?;
-        Ok(project)
+                    project_insert_params(&project)?,
+                ) {
+                    Ok(_) => {
+                        tx_repo.record_id_allocation("project", "", &project_id, &timestamp)?;
+                        return Ok(project);
+                    }
+                    Err(error) if crate::coordinators::is_unique_constraint_error(&error) => {
+                        continue;
+                    }
+                    Err(error) => return Err(sql_error(error)),
+                }
+            }
+            Err(DomainStateError::bad_request(
+                "Unable to generate a unique gxserver project ID.",
+            ))
+        })
     }
 
     /// Writes the merged row only while its placement and agent columns still hold what was read, so an

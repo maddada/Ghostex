@@ -13,6 +13,12 @@ OPUS_NO_PKG_CONFIG = "1"
 # CDXC:SessionChat 2026-12-12 WHY: the libopus source bundled with audiopus_sys asks for CMake < 3.5 compatibility, which CMake 4 (Homebrew's current cmake) refuses to configure.
 CMAKE_POLICY_VERSION_MINIMUM = "3.5"
 
+# CDXC:Deps 2026-12-28 DECISION: `cargo update` and `cargo add` leave out versions younger than 10 days (user: new packages wait 10 days). Builds still use what the lockfile has, whatever its age. Cargo below 1.100 only prints a warning and ignores this.
+# A plain `cargo update` also moves younger versions already in the lockfile back to an older one, even a security fix. While there are any, update by name: `cargo update -p <package>`.
+# SEE-ALSO: tooling/check-package-age.mjs, the check on pull requests; its message says how to take an accepted exception.
+[registry]
+global-min-publish-age = "10 days"
+
 [profile.dev]
 debug = false
 strip = "symbols"
