@@ -328,6 +328,10 @@ The licence files are LICENSE.ghostex-screen (the GPL, versions 2 and 3, and whe
 - Opus, <https://opus-codec.org>, BSD-3-Clause, Copyright (c) the Xiph.Org Foundation and the Opus contributors. It comes from the same places as x264. The Linux app also contains it (the copy in the opusic-sys crate), to play the sound of the computer it views; LICENSE.opus covers both.
 - libyuv, <https://chromium.googlesource.com/libyuv/libyuv>, BSD-3-Clause, Copyright 2011 The LibYuv Project Authors. Windows only, from vcpkg.
 
+## Chromium Embedded Framework (the built-in browser)
+
+The browser component Ghostex downloads is the Chromium Embedded Framework, <https://github.com/chromiumembedded/cef>, BSD-3-Clause, with Chromium, <https://www.chromium.org>, BSD-3-Clause and the licences listed at `chrome://credits`. The exact version and the archives it is packed from are in `apps/desktop/cef-distribution.json`. The build is made by <https://github.com/anomalyco/cef-builds> from the unchanged sources of that version, with the H.264 and AAC decoders of Chromium's FFmpeg turned on. FFmpeg, <https://ffmpeg.org>, is under the LGPL, version 2.1 or later; its source is the `third_party/ffmpeg` of that Chromium version, and the build settings are the `.args.gn` files beside the archives.
+
 ## Ghostex terminal palettes
 
 The Ghostex terminal palettes (Settings > Terminal > Customize the terminal), from the theme projects below. The files, their sources and how the adapted ones were written are listed in `.dependencies/theme-presets/README.md`.
