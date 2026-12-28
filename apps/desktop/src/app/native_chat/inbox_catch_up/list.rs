@@ -2,13 +2,15 @@
 use super::super::inbox_pings::dock_header_all;
 use super::super::work_cards::{dock_group_label, dock_row_mark, status_look};
 use super::*;
-use crate::app::window::toast::TOAST_CARD_HEIGHT;
+use crate::app::window::toast::{TOAST_CARD_HEIGHT, list_behind_toast};
 use ghostex_gx_chat_core::extras::inbox_hints;
 
 pub(super) const LIST_WIDTH: f32 = 252.0;
 /// What is free at the sides of its rows.
 pub(super) const ROWS_LEFT: f32 = 12.0;
 pub(super) const ROWS_RIGHT: f32 = 8.0;
+/// What is free under the notice over their bottom.
+pub(super) const NOTICE_FOOT: f32 = 8.0;
 
 impl NativeChatView {
     /// The core keeps the queue in Inbox order even after a jump. Use the very same rows as
@@ -152,10 +154,9 @@ impl NativeChatView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(
+                    .child(list_behind_toast(
                         div()
                             .id("inbox-catch-up-list")
-                            .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.board.catch_up_list_scroll)
                             .child(
@@ -175,7 +176,8 @@ impl NativeChatView {
                                         .into_any_element(),
                                 ),
                             ),
-                    )
+                        notice.is_some().then_some(NOTICE_FOOT * s),
+                    ))
                     .children(notice),
             )
             .children(footer)

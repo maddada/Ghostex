@@ -210,6 +210,20 @@ pub(crate) fn standing_toast_corner(
         .into_any_element()
 }
 
+/// The scrolled `list` that fills its parent. With a [`standing_toast`] `foot` over its bottom its
+/// rows end behind that, so no half row is seen under it; none moves when it comes or goes.
+pub(crate) fn list_behind_toast(list: gpui::Stateful<gpui::Div>, foot: Option<f32>) -> gpui::Div {
+    let cut = px(foot.map_or(0.0, |foot| foot + 16.0));
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .w_full()
+        .bottom(cut)
+        .overflow_hidden()
+        .child(list.absolute().top_0().left_0().w_full().bottom(-cut))
+}
+
 /// The room a [`standing_toast`] has over a bar.
 pub(crate) fn standing_toast_room(side: f32, toast: Option<AnyElement>) -> gpui::Div {
     div()

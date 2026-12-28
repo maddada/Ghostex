@@ -16,7 +16,7 @@ use gpui::{
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{ElementExt as _, h_flex, v_flex};
 
-use super::bar::NoticePlace;
+use super::bar::{BAR_FOOT, NoticePlace};
 use super::parts::{key_of, tick_box};
 use super::{LIST_WIDTH, LIST_WIDTH_NARROW};
 use crate::app::element::{count_badge, on_screen};
@@ -35,6 +35,7 @@ use crate::app::screenshot_mode::masked_string;
 use crate::app::window::native_modal_kit::{
     ModalPalette, app_vertical_scrollbar, hsla, rgba_of, ui_focus_ring_inset, ui_hover_wash,
 };
+use crate::app::window::toast::list_behind_toast;
 
 const HEAD: f32 = 32.0;
 const ROW: f32 = 30.0;
@@ -79,6 +80,8 @@ impl InboxPage {
                     .children(self.run_section(run, section, &place, p, cx)),
             );
         }
+        let notice = self.run_notice(NoticePlace::List, run, p, window, cx);
+        let foot = notice.is_some().then(|| BAR_FOOT * chat_scale());
         div()
             .relative()
             .flex_shrink_0()
@@ -86,10 +89,9 @@ impl InboxPage {
             // On its way the room it is in is as wide as the edge leaves it.
             .when(split.moving(), |list| list.w_full())
             .when(!split.moving(), |list| list.w(at(width)))
-            .child(
+            .child(list_behind_toast(
                 div()
                     .id("inbox-run-list")
-                    .size_full()
                     .overflow_y_scroll()
                     .track_scroll(&self.run_view.list_scroll)
                     .child(self.run_view.steady.content(
@@ -97,9 +99,10 @@ impl InboxPage {
                         !split.moving(),
                         place.content(column),
                     )),
-            )
+                foot,
+            ))
             .child(app_vertical_scrollbar(&self.run_view.list_scroll))
-            .children(self.run_notice(NoticePlace::List, run, p, window, cx))
+            .children(notice)
             .into_any_element()
     }
 

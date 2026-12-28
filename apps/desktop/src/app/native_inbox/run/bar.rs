@@ -36,7 +36,7 @@ const REPLY_ROWS: usize = 7;
 const BAR_EDGE: f32 = 24.0;
 /// The bar's buttons' distance from the item over them, and from the page's bottom.
 const BAR_GAP: f32 = 12.0;
-const BAR_FOOT: f32 = 14.0;
+pub(super) const BAR_FOOT: f32 = 14.0;
 const BAR_BUTTON: f32 = 34.0;
 /// What the last thing done keeps free at its sides: it is as wide as the list's rows.
 const NOTICE_SIDE: f32 = 8.0;
