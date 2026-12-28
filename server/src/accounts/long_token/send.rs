@@ -1,15 +1,15 @@
 //! The computer that made a token: tells the ticked computers to save it and the unticked ones to
-//! drop it, and hands the usage it reads to the computers whose chats run on it.
+//! drop it.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{mpsc, Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 
 use super::receive::ENDPOINT;
-use crate::accounts::{endpoint::account_id, model::*, store};
+use super::usage;
+use crate::accounts::store;
 use crate::cloud_boxes::long_token::{self as tokens, ComputerState, Errand};
 use crate::connected_computers::ConnectedComputer;
 use crate::constants::{GXSERVER_PROTOCOL_HEADER, GXSERVER_PROTOCOL_VERSION};
@@ -21,7 +21,7 @@ const LOOK_EVERY: Duration = Duration::from_secs(30);
 const ASK_AGAIN_AFTER: Duration = Duration::from_secs(5 * 60);
 /// One that didn't answer, or where a chat still runs on the token.
 const TRY_AGAIN_AFTER: Duration = Duration::from_secs(60);
-/// Claude Swap there goes by a reading for 15 minutes (receive.rs), so one lost push costs nothing.
+/// Claude Swap there goes by a reading for 15 minutes (usage.rs), so one lost push costs nothing.
 const USAGE_EVERY: Duration = Duration::from_secs(4 * 60);
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a tick waits for the computer before it answers "sending".
@@ -29,7 +29,8 @@ const TELL_WAIT: Duration = Duration::from_secs(12);
 
 static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
-type Key = (String, String);
+/// An account's id and a computer's server id.
+pub(super) type Key = (String, String);
 
 /// The computers being told something now, so a tick and the loop never tell one twice at once.
 static TELLING: LazyLock<Mutex<HashSet<Key>>> = LazyLock::new(Default::default);
@@ -53,17 +54,22 @@ pub(super) fn start(state: Arc<AppState>) {
                 _ = WAKE.notified() => {}
             }
             let usage_due = usage_at.is_none_or(|at| at.elapsed() >= USAGE_EVERY);
-            if usage_due {
-                usage_at = Some(Instant::now());
-            }
             let pass_state = state.clone();
-            let _ = tokio::task::spawn_blocking(move || {
+            let sent = tokio::task::spawn_blocking(move || {
                 tell_waiting(&pass_state);
                 if usage_due {
-                    push_usage(&pass_state, &tokens::computers_on_tokens(&pass_state.paths));
+                    super::about::ask_now(&pass_state);
                 }
+                let send = usage::someone_new(&pass_state) || usage_due;
+                if send {
+                    usage::push(&pass_state);
+                }
+                send
             })
             .await;
+            if sent.unwrap_or(true) {
+                usage_at = Some(Instant::now());
+            }
         }
     });
 }
@@ -201,18 +207,24 @@ fn tell(state: &AppState, account_id: &str, server_id: &str) {
             (Errand::Send { .. }, Ok(answer)) => {
                 let noted =
                     tokens::note_answer(&state.paths, account_id, server_id, &errand, answer, None);
-                if answer == ComputerState::Ready {
+                if matches!(
+                    answer,
+                    ComputerState::Ready | ComputerState::Changing | ComputerState::StandsBy
+                ) {
                     crate::audit::record(
                         crate::audit::Action::new(
                             "accounts.longTokenSend",
-                            "Sent a Claude account's token to another computer",
+                            "Sent a Claude account's one-year sign-in to another computer",
                         )
                         .target(computer.name.clone()),
                         crate::audit::Actor::Ghostex,
                         crate::audit::Outcome::Done,
                         None,
                     );
-                    push_usage(state, std::slice::from_ref(&key));
+                    usage::offer_again(&key);
+                }
+                if answer == ComputerState::Ready {
+                    usage::push(state);
                 }
                 noted
             }
@@ -231,22 +243,29 @@ fn run(
     errand: &Errand,
 ) -> Result<ComputerState, (ComputerState, String)> {
     let params = match errand {
-        Errand::Drop => json!({ "op": "drop", "accountId": account_id }),
+        Errand::Drop => json!({
+            "op": "drop",
+            "accountId": account_id,
+            "madeAt": tokens::sent_made_at(&state.paths, account_id, &computer.server_id),
+        }),
         Errand::Send {
             made_at,
             sealed,
             ends_at,
+            uses,
+            picked_at,
         } => {
             let token = crate::vault::unseal(&state.paths, sealed).map_err(|_| {
                 (
                     ComputerState::Error,
-                    "This computer can't open the saved token. Make a new one.".to_string(),
+                    "This computer can't open the saved sign-in. Approve this account again."
+                        .to_string(),
                 )
             })?;
             let mut params = login_params(state, account_id).ok_or_else(|| {
                 (
                     ComputerState::Error,
-                    "This account isn't signed in on this computer, so its token can't be sent."
+                    "This account isn't in Claude Swap on this computer, so it can't be sent."
                         .to_string(),
                 )
             })?;
@@ -254,6 +273,9 @@ fn run(
             params["accountId"] = json!(account_id);
             params["madeAt"] = json!(made_at);
             params["endsAt"] = json!(ends_at.map(|at| at.to_rfc3339()));
+            params["use"] = json!(uses);
+            params["pickedAt"] = json!(picked_at);
+            params["sure"] = json!(tokens::is_sure(&state.paths, account_id));
             params["token"] = json!(token);
             params
         }
@@ -280,11 +302,22 @@ fn run(
     };
     match (errand, answer["state"].as_str().unwrap_or_default()) {
         (Errand::Send { .. }, "saved") => Ok(ComputerState::Ready),
-        (Errand::Send { .. }, "signedInThere") => Ok(ComputerState::SignedInThere),
-        (Errand::Send { .. }, "signInEnded") => Err((
-            ComputerState::Error,
+        (Errand::Send { .. }, "changing") => Ok(ComputerState::Changing),
+        (Errand::Send { .. }, "standsBy") => Ok(ComputerState::StandsBy),
+        // Only from a Ghostex older than the wizard, which kept nothing.
+        (Errand::Send { .. }, "signedInThere" | "signInEnded") => Err((
+            ComputerState::SignedInThere,
             format!(
-                "The sign-in {} has for this account ended. Sign in again there, or remove the account in Claude Swap there and tick it again.",
+                "Update Ghostex on {} first. Until then its normal sign-in goes on.",
+                computer.name
+            ),
+        )),
+        // Ghostex 14.3.0 doesn't know that a later one kept the token there, so its "not here" is
+        // no proof. That computer is asked again once it is up to date.
+        (Errand::Drop, "notHeld") if answer["keeps"] != true => Err((
+            ComputerState::Older,
+            format!(
+                "Update Ghostex on {}, then it's removed there.",
                 computer.name
             ),
         )),
@@ -303,18 +336,19 @@ fn run(
 /// The names Claude Swap files the account under, as this computer's list has them.
 fn login_params(state: &AppState, account_id: &str) -> Option<Value> {
     let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
-    let identity = store::read(&db)
+    let account = store::read(&db)
         .ok()?
         .accounts
         .into_iter()
-        .find(|account| account.id == account_id)?
-        .identity;
-    let row = super::receive::swap_row(&state.paths.home_dir, &identity)?;
+        .find(|account| account.id == account_id)?;
+    let row = super::receive::swap_row(&state.paths.home_dir, &account.identity)?;
     Some(json!({
         "email": row.email,
         "organizationUuid": row.organization,
         "organizationName": row.organization_name,
         "accountUuid": row.account_uuid,
+        "manual": !account.eligible && account.disabled.is_none(),
+        "rigid": account.rigid,
     }))
 }
 
@@ -342,7 +376,7 @@ pub(super) fn reachable(computer: &ConnectedComputer) -> Result<(), String> {
     Ok(())
 }
 
-enum Failed {
+pub(super) enum Failed {
     Away(String),
     Older,
     Refused(String),
@@ -350,7 +384,7 @@ enum Failed {
 
 /// One call to `/api/accountTokenRemote` there; its answer's `result`. The request carries the
 /// token, so an error says only what the other computer answered.
-fn call(computer: &ConnectedComputer, params: Value) -> Result<Value, Failed> {
+pub(super) fn call(computer: &ConnectedComputer, params: Value) -> Result<Value, Failed> {
     let away = || {
         Failed::Away(format!(
             "{} didn't answer. Ghostex tries again.",
@@ -393,65 +427,4 @@ fn call(computer: &ConnectedComputer, params: Value) -> Result<Value, Failed> {
         return Err(away());
     }
     Err(Failed::Refused(format!("{}: {message}", computer.name)))
-}
-
-/// Hands this computer's newest usage reading of each account to the computers on its token: a
-/// token may not read usage itself.
-fn push_usage(state: &AppState, computers: &[Key]) {
-    if computers.is_empty() {
-        return;
-    }
-    let snapshot = state.accounts.refresh(&state.paths.home_dir, false);
-    for (id, server_id) in computers {
-        let Some((usage, age)) = snapshot
-            .accounts
-            .iter()
-            .find(|found| found.provider == Provider::Claude && account_id(found) == *id)
-            .and_then(|found| reading(found, Utc::now()))
-        else {
-            continue;
-        };
-        let Some(computer) = crate::connected_computers::find(server_id)
-            .filter(|computer| reachable(computer).is_ok())
-        else {
-            continue;
-        };
-        let params = json!({ "op": "usage", "accountId": id, "usage": usage, "ageSeconds": age });
-        // A reading that didn't arrive is followed by the next one.
-        if let Ok(answer) = call(&computer, params) {
-            if answer["state"] == "notHeld" {
-                let _ = tokens::note_gone(&state.paths, id, server_id);
-                crate::cloud_boxes::logins_changed(state);
-            }
-        }
-    }
-}
-
-/// The account's live reading in `cswap list`'s shape, and its age in seconds.
-fn reading(account: &DiscoveredAccount, now: DateTime<Utc>) -> Option<(Value, f64)> {
-    if account.status != "ready" || account.usage_error.is_some() || account.usage_stale {
-        return None;
-    }
-    let read_at = DateTime::parse_from_rfc3339(account.usage_updated_at.as_deref()?).ok()?;
-    let age = (now - read_at.with_timezone(&Utc)).num_milliseconds() as f64 / 1000.;
-    let window =
-        |window: &UsageWindow| json!({ "pct": window.used_percent, "resetsAt": window.resets_at });
-    let mut usage = json!({});
-    let mut scoped = Vec::new();
-    for item in &account.usage {
-        match (item.id.as_str(), &item.model) {
-            (id @ ("fiveHour" | "sevenDay"), _) => usage[id] = window(item),
-            (_, Some(model)) => {
-                let mut row = window(item);
-                row["name"] = json!(model);
-                scoped.push(row);
-            }
-            // Extra usage is about paying, not room.
-            _ => {}
-        }
-    }
-    if !scoped.is_empty() {
-        usage["scoped"] = json!(scoped);
-    }
-    (usage["fiveHour"].is_object() || usage["sevenDay"].is_object()).then_some((usage, age.max(0.)))
 }

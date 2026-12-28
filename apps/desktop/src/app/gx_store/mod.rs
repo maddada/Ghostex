@@ -118,6 +118,7 @@ mod primary_launcher;
 mod project_activation;
 mod project_docs;
 mod project_folders;
+mod pump_yield;
 mod quick_access_data;
 mod quick_access_files;
 mod quick_access_search;

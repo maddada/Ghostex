@@ -112,7 +112,7 @@ impl WebPlace {
 /// Grok's page, or one of the app's own pages opened from the rail.
 ///
 /// CDXC:Sidebar 2026-11-20 DECISION:
-/// User (rail build brief): "Agents Hub and All Automations open as full takeovers of the work area + side panel like the Claude/Grok embeds (Agents Hub stops being its own window when opened from the rail)". They share Claude's takeover instead of copying it: one page is on at a time, the sidebar, the side panel and the Commands pane step aside and come back the same way, a session opened any way turns it off, and its rail icon shows as on and turns it off again. Agents Hub opened from anywhere else (the sidebar menu, the palette, Session details) is still its own window.
+/// User (rail build brief): "Agents Hub and All Automations open as full takeovers of the work area + side panel like the Claude/Grok embeds (Agents Hub stops being its own window when opened from the rail)". They share Claude's takeover instead of copying it: one page is on at a time, the sidebar, the side panel and the Commands pane step aside and come back the same way, a session opened any way turns it off, and its rail icon shows as on and turns it off again. Agents Hub opened from anywhere else (the sidebar menu, the palette, Session details) is still its own window. Since 2026-12-28 Agents Hub keeps the sidebar (`keeps_sidebar`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TakeoverPage {
     Web(WebPlace),
@@ -164,12 +164,20 @@ impl TakeoverPage {
     /// CDXC:Sidebar 2026-12-05 DECISION:
     /// User: "when i click on usage in the rail please show it in the main chat area without a sidepanel there but keep the sidebar please dont hide the sidebar". Usage alone keeps the sidebar: the side panel and the Commands pane still step aside, the sidebar's toggle only shows or hides the sidebar, and turning Usage off puts the rest back as before. The other pages keep the 2026-11-20 decision above.
     ///
+    /// CDXC:Sidebar 2026-12-28 DECISION:
+    /// User: "in the agents hub, keep the sidebar shown so i can switch between stuff", then picked the layout that keeps it (Q3325): Agents Hub opened from the rail keeps the sidebar like Usage. For the Hub this supersedes "the sidebar steps aside" of the 2026-11-20 decision above.
+    ///
     /// Storage, Media Gen, Achievements and the Inbox are hub pages like Usage, so they keep the sidebar the same
     /// way (the Inbox's own row is in it).
     pub(crate) fn keeps_sidebar(self) -> bool {
         matches!(
             self,
-            Self::Usage | Self::Storage | Self::MediaGen | Self::Achievements | Self::Inbox
+            Self::AgentsHub
+                | Self::Usage
+                | Self::Storage
+                | Self::MediaGen
+                | Self::Achievements
+                | Self::Inbox
         )
     }
 

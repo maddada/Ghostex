@@ -37,10 +37,10 @@ pub(crate) const ACTION_CONTINUE: &str = "continueMovedChat";
 pub(crate) const ACTION_DISMISS: &str = "dismissMovedChat";
 pub(crate) const BLOCKED_REASON: &str =
     "Blocked: it moved to another account but didn't continue. Open it and press Continue.";
-/// The `account` of a chat that stayed on its account and runs on the account's token now (long_token/night_cover.rs).
-pub(super) const LONG_TOKEN: &str = "the long-lasting token";
+/// The `account` of a chat that stayed on its account and runs on the account's one-year token now (long_token/night_cover.rs).
+pub(super) const LONG_TOKEN: &str = "the one-year sign-in";
 const LONG_TOKEN_REASON: &str =
-    "Blocked: it moved to the long-lasting token but didn't continue. Open it and press Continue.";
+    "Blocked: it moved to the one-year sign-in but didn't continue. Open it and press Continue.";
 const SWITCH_FAILED_REASON: &str =
     "Blocked: changing its account didn't work. Open it and press Retry.";
 

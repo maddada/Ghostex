@@ -62,7 +62,7 @@ pub(crate) fn floating_glass_backdrop_over(
     ))
 }
 
-/// What a menu's own window has behind its card on macOS (`glass_behind_menu`): the frosted
+/// What a menu's own window has behind its card on macOS (`glass_behind_window`): the frosted
 /// artwork, prepared for the card's see-through fill (`frosted_menu_fill`) that comes on top.
 #[cfg(all(target_os = "macos", not(ghostex_web)))]
 pub(crate) struct MenuArtwork {
@@ -79,7 +79,7 @@ pub(crate) struct MenuArtwork {
 impl MenuArtwork {
     /// `None` without an artwork or before it loads.
     ///
-    /// The menus the user picked from (CDXC:Theming 2026-12-28 on `glass_behind_menu`) had their
+    /// The menus the user picked from (CDXC:Theming 2026-12-28 on `glass_behind_window`) had their
     /// own fill at the floating pieces' tint, so half of the artwork showed in dark mode. The fill
     /// alone covers more than that, so the artwork behind it is that much stronger.
     pub(crate) fn on_screen() -> Option<Self> {
@@ -135,7 +135,7 @@ impl MenuArtwork {
 
 /// The backdrop of a menu in a small window of its own (the chat's menus and pickers): the first
 /// child of the card, over the card's own solid colour. In the app that window has its glass behind
-/// the card (`glass_behind_menu`), so there is none.
+/// the card (`glass_behind_window`), so there is none.
 ///
 /// CDXC:WebGpui 2026-12-25 DECISION:
 /// User picked, of a menu in the browser with the chat's words shining through it: "The same as in the app. The blurred picture on themes with a picture, a solid menu on the others." A page cannot blur what is under such a menu, so the menu paints the theme's blurred artwork itself, lined up with the page's ([`artwork_place`]), and without an artwork its card stays solid (`ChatAppearance::menu_surface`).

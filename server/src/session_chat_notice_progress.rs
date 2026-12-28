@@ -99,7 +99,9 @@ pub(crate) fn refresh(
     agent: Option<&str>,
     notice: &SessionChatTerminalNotice,
 ) {
-    if !(crate::accounts::recovery::retryable(notice) || notice.sign_in_error())
+    if !(crate::accounts::recovery::retryable(notice)
+        || notice.sign_in_error()
+        || notice.kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_INPUT_REJECTED)
         || (notice.is_answerable()
             && notice.kind != crate::session_chat_notice::SESSION_CHAT_NOTICE_USAGE_LIMIT)
     {
