@@ -34,7 +34,11 @@ impl GhostexGpuiApp {
         shell_session_id: TerminalSessionId,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.agents_chat_mode_sessions.contains(&shell_session_id) {
+        if self.session_shows_chat(shell_session_id, cx)
+            || self
+                .side_panel_chat_key_for_shell_session(shell_session_id)
+                .is_some()
+        {
             self.request_session_chat_stash_prompt(shell_session_id, cx);
         } else {
             self.request_gpui_stash_current_prompt(shell_session_id, cx);
