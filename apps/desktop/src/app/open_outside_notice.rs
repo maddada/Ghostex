@@ -26,10 +26,10 @@ use crate::app::model::{BrowserTab, BrowserTabId};
 use crate::app::open_outside::{Closed, Leaving};
 
 /// Long enough to read it twice.
-const STAYS: Duration = Duration::from_secs(12);
-const WIDTH: f32 = 284.0;
-const GAP: f32 = 6.0;
-const MARGIN: f32 = 8.0;
+pub(crate) const STAYS: Duration = Duration::from_secs(12);
+pub(crate) const WIDTH: f32 = 284.0;
+pub(crate) const GAP: f32 = 6.0;
+pub(crate) const MARGIN: f32 = 8.0;
 
 /// What the page was asked for with.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -122,6 +122,7 @@ impl GhostexGpuiApp {
             }
             _ => {}
         }
+        self.end_link_outside_ask(cx);
         self.outside_asks += 1;
         let number = self.outside_asks;
         self.outside_ask = Some(OutsideAsk {
@@ -209,7 +210,7 @@ impl GhostexGpuiApp {
         shown
     }
 
-    fn end_outside_ask(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn end_outside_ask(&mut self, cx: &mut Context<Self>) {
         if self.outside_ask.take().is_some() {
             cx.notify();
         }
@@ -262,7 +263,9 @@ impl GhostexGpuiApp {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let ask = self.outside_ask.as_ref()?;
+        let Some(ask) = self.outside_ask.as_ref() else {
+            return self.render_link_outside_notice(window, cx);
+        };
         if !matches!(ask.step, Step::Shown { .. }) {
             return None;
         }
@@ -286,51 +289,8 @@ impl GhostexGpuiApp {
                 "It might not work in your browser. Choose it again to open it anyway.",
             ),
         };
-        let fill = titlebar_popup_menu_background();
-        let radius = px(POPUP_MENU_RADIUS);
-        let backdrop = crate::app::helpers::floating_glass_backdrop(
-            gpui::Corners::all(radius),
-            fill,
-            chrome_uses_light_appearance(),
-        );
-        let card = div()
-            .id("open-outside-notice")
-            .role(gpui::Role::Alert)
-            .aria_label(title.clone())
-            .absolute()
-            .left(at.x)
-            .top(at.y)
-            .w(width)
-            .occlude()
-            .cursor_default()
-            .rounded(radius)
-            .border_1()
-            .border_color(titlebar_popup_menu_border_color())
-            .shadow_lg()
-            .when(backdrop.is_none(), |card| card.bg(fill))
-            .children(backdrop)
-            .child(crate::app::element::page_cover())
-            .px(px(12.0))
-            .py(px(10.0))
-            .flex()
-            .flex_col()
-            .gap(px(3.0))
-            .child(
-                div()
-                    .text_size(px(13.0))
-                    .line_height(px(18.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(titlebar_active_text_color())
-                    .child(title),
-            )
-            .child(
-                div()
-                    .text_size(px(12.5))
-                    .line_height(px(17.0))
-                    .text_color(titlebar_text_color())
-                    .child(again.to_string()),
-            )
-            .on_mouse_down_out(cx.listener(move |app, event: &MouseDownEvent, _, cx| {
+        let card = outside_notice_card(title, again.to_string(), at, width).on_mouse_down_out(
+            cx.listener(move |app, event: &MouseDownEvent, _, cx| {
                 // The second click.
                 if from == OutsideFrom::Button && button.contains(&event.position) {
                     return;
@@ -341,7 +301,61 @@ impl GhostexGpuiApp {
                     ask.step = Step::Pressed(event.position);
                     cx.notify();
                 }
-            }));
+            }),
+        );
         Some(deferred(card).with_priority(24).into_any_element())
     }
+}
+
+/// The notice itself, with its corner at `at`.
+pub(crate) fn outside_notice_card(
+    title: String,
+    words: String,
+    at: Point<Pixels>,
+    width: Pixels,
+) -> gpui::Stateful<gpui::Div> {
+    let fill = titlebar_popup_menu_background();
+    let radius = px(POPUP_MENU_RADIUS);
+    let backdrop = crate::app::helpers::floating_glass_backdrop(
+        gpui::Corners::all(radius),
+        fill,
+        chrome_uses_light_appearance(),
+    );
+    div()
+        .id("open-outside-notice")
+        .role(gpui::Role::Alert)
+        .aria_label(title.clone())
+        .absolute()
+        .left(at.x)
+        .top(at.y)
+        .w(width)
+        .occlude()
+        .cursor_default()
+        .rounded(radius)
+        .border_1()
+        .border_color(titlebar_popup_menu_border_color())
+        .shadow_lg()
+        .when(backdrop.is_none(), |card| card.bg(fill))
+        .children(backdrop)
+        .child(crate::app::element::page_cover())
+        .px(px(12.0))
+        .py(px(10.0))
+        .flex()
+        .flex_col()
+        .gap(px(3.0))
+        .child(
+            div()
+                .text_size(px(13.0))
+                .line_height(px(18.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(titlebar_active_text_color())
+                .child(title),
+        )
+        .child(
+            div()
+                .text_size(px(12.5))
+                .line_height(px(17.0))
+                .text_color(titlebar_text_color())
+                .child(words),
+        )
 }

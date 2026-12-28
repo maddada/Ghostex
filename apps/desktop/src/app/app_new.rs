@@ -584,6 +584,7 @@ impl GhostexGpuiApp {
                 titlebar_popup_in_window: None,
                 outside_ask: None,
                 outside_asks: 0,
+                link_outside_ask: None,
                 browser_outside_buttons: Rc::default(),
                 resources_popup_machine_id: None,
                 titlebar_update_button_bounds: Rc::new(std::cell::Cell::new(None)),
