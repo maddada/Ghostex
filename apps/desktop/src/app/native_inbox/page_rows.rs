@@ -1,4 +1,4 @@
-//! The page's rows by the group they stand in, and what the top bar says of all of them. Read once
+//! The page's rows by the group they stand in, and what the row above the list says of all of them. Read once
 //! per list and not on every frame of a scroll, which draws the whole page again.
 
 use std::collections::HashMap;
@@ -75,7 +75,7 @@ pub(super) struct PageRows {
     pub(super) summary: String,
     pub(super) to_catch_up: usize,
     pub(super) finished: usize,
-    /// The top bar's ⋯.
+    /// The ⋯ above the list.
     pub(super) all_menu: Vec<Value>,
     /// Every section the list shows, by the name its fold goes by (folds.rs).
     pub(super) sections: Vec<String>,

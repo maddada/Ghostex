@@ -1,8 +1,8 @@
-//! Which of the page's sections are folded away, the button beside the top bar's ⋯ that folds them
+//! Which of the page's sections are folded away, the button beside the ⋯ above the list that folds them
 //! all or opens them again, and the motion they fold with.
 //!
 //! CDXC:Inbox 2026-12-28 DECISION:
-//! User, of the top bar: "to the right of the 3 dots i wanna see expand/collapse all button (just icon). Should work like the one for the projects in the sidebar". So it is the sidebar's own rule, words and icons (gx-core `fold_all.rs`): with any section open it folds them all, else it opens the ones that were open before. Sections fold with the sidebar's motion (fold_motion.rs), and stay as they were left when the page opens again. A project's finished work keeps its own fold, as a project's session groups do in the sidebar.
+//! User, of the buttons for the whole list: "to the right of the 3 dots i wanna see expand/collapse all button (just icon). Should work like the one for the projects in the sidebar". So it is the sidebar's own rule, words and icons (gx-core `fold_all.rs`): with any section open it folds them all, else it opens the ones that were open before. Sections fold with the sidebar's motion (fold_motion.rs), and stay as they were left when the page opens again. A project's finished work keeps its own fold, as a project's session groups do in the sidebar.
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -127,11 +127,10 @@ impl InboxPage {
         )
     }
 
-    /// The top bar's button for all of them, while the list has any.
+    /// The button above the list for all of them, while the list has any.
     pub(super) fn fold_all_button(
         &self,
         rows: &PageRows,
-        shown: f32,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -141,14 +140,14 @@ impl InboxPage {
         }
         let any_open = sections.iter().any(|section| !self.is_folded(section));
         let (label, icon) = fold_all_picture(any_open);
-        let button = icon_button("inbox-fold-all", icon, label, p)
-            .opacity(shown)
-            .on_click(cx.listener(|this, _, _, cx| {
+        let button = icon_button("inbox-fold-all", icon, label, p).on_click(cx.listener(
+            |this, _, _, cx| {
                 let sections = this.page_rows(cx).sections.clone();
                 let folds = &mut *this.folds.borrow_mut();
                 toggle_fold_all(&mut folds.folded, sections, &mut folds.previous);
                 cx.notify();
-            }));
+            },
+        ));
         Some(button.into_any_element())
     }
 }
