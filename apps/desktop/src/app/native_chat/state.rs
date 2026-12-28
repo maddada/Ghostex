@@ -527,6 +527,10 @@ pub(crate) struct NativeChatView {
     /// Top edge of any bar or card stacked above the chat box (`composer.rs`), so floating
     /// callouts anchored to the Boost pill sit above the stack and never overlap it.
     pub(super) composer_above_top: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
+    /// The error banners over the Inbox, and the cards between it and the chat box (low_pane.rs).
+    pub(super) error_run: super::low_pane::CardRun,
+    pub(super) card_run: super::low_pane::CardRun,
+    pub(super) stack_room: super::low_pane::StackRoom,
     /// The note and text boxes of the open question forms, by `<form id>:<question>`.
     pub(super) form_inputs: std::collections::HashMap<String, super::question_form::FormInput>,
     /// Transcript search (Cmd+F): the field, and the navigation it last scrolled to.
@@ -1159,6 +1163,9 @@ impl NativeChatView {
             boost_filter_query: String::new(),
             boost_pill_bounds: Default::default(),
             composer_above_top: Default::default(),
+            error_run: Default::default(),
+            card_run: Default::default(),
+            stack_room: Default::default(),
             form_inputs: Default::default(),
             search_input: None,
             search_subscription: None,

@@ -409,6 +409,9 @@ impl Scene {
         let glide = how == Motion::Glide && self.started;
         let current = self.lanes.at();
         for (rank, lane) in self.lanes.list_mut().iter_mut().enumerate() {
+            // Something opened in it.
+            let empty = lane.tiles().next().is_none();
+            lane.kept &= empty;
             let skip = self.drag.as_ref().and_then(|d| d.lifted_tile());
             let drop = self.drag.as_ref().and_then(|d| match d.drop {
                 Some((id, drop)) if id == lane.id => Some(drop),

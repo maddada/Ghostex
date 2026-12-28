@@ -134,6 +134,14 @@ impl ChatAppearance {
         self.with_theme_roles()
     }
 
+    /// `NativeChatView::transcript_column_cap` in a window this wide.
+    pub(crate) fn transcript_column_cap(&self, window_width: f32) -> f32 {
+        match self.transcript_width {
+            Some(ratio) => window_width * ratio,
+            None => 768.0 * self.scale,
+        }
+    }
+
     /// CDXC:Theming 2026-09-23 DECISION:
     /// User: the chat's menus and popovers (the model picker, the transcript's Copy menu, the composer's ⋯ menu and the like) take the same tinted colour as the sidebar's menus instead of a fixed grey, and are frosted glass while window glass is on. Their windows blur what is behind them, so the fill only thins.
     pub(crate) fn menu_surface(&self) -> Hsla {

@@ -132,6 +132,7 @@ impl GhostexGpuiApp {
             return;
         };
         talk.words = text;
+        talk.touch();
         talk.changed = Instant::now();
         self.redraw_hey_ghostex(cx);
     }
@@ -145,6 +146,7 @@ impl GhostexGpuiApp {
         else {
             return;
         };
+        talk.touch();
         if let Some(recording) = talk.recording.take() {
             let began = talk.began;
             let before = talk.typed.clone().unwrap_or_default();
@@ -231,6 +233,7 @@ impl GhostexGpuiApp {
                 talk.recording = Some(recording);
                 talk.sound_began = now;
                 (talk.changed, talk.written, talk.loud) = (now, now, now);
+                (talk.touched, talk.spoken) = (now, now);
                 talk.heard_to = Default::default();
             }
             Err(problem) => {
@@ -256,8 +259,11 @@ impl GhostexGpuiApp {
         }
         talk.words_were_typed = true;
         talk.stage = Stage::Finishing { message: None };
-        talk.due = Some(Instant::now() + talk.wait);
-        if !text.is_empty() {
+        talk.due = Some(Instant::now() + super::flow::FIND_CHAT);
+        if text.is_empty() {
+            // It was for words that are gone.
+            talk.pick = None;
+        } else {
             self.pick_hey_ghostex_target(&text, cx);
         }
         self.leave_hey_ghostex_screens(cx);
@@ -279,7 +285,7 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Where the words so far would go, once the user stops typing for a moment.
+    /// Asks where the words so far would go, once the user stops typing for a moment.
     pub(super) fn look_ahead_of_typing(&mut self, cx: &mut Context<Self>) {
         let talk = self.hey_ghostex.talk.as_mut();
         let Some(talk) = talk.filter(|talk| {
