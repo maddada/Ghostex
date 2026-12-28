@@ -5,9 +5,6 @@
 ### 📥 Inbox
 
 - **You see at once what waits for your yes.** Every row in Pings and Review now ends with how long ago it came, instead of "To check" or "To answer" on each one. Only a row that waits for your yes has a mark before the time: Merge?, Allow? or Secret. Finished work that waits to be merged stands first in Review and its button says Merge. On the computer and the phone.
-- **Suggestions are sorted by how much they count.** The agent rates each one P0 to P3 when it makes it, and the list starts with P0, on your computer and on your phone. Change a rating with Rating in the row's three dots; your choice stays. Suggestions from before are rated once, by themselves.
-- **Always how long ago.** Suggestions and statuses above the chat box say "30m" or "1h" now, never a time like "12:01 AM".
-- **Every suggestion you queue is a message of its own.** They wait one by one at the chat box and go to the agent one after the other, no longer all in one message after a minute. Edit, Pause, Send now and Take back work the moment you press Queue it, on your computer and on your phone. The ones you had queued before the update are split up.
 
 ## 15.0.0 - 2026-12-28
 
@@ -51,6 +48,9 @@
 ### 📥 Inbox, Catch up and the bell
 
 - **Undo on every answer you send.** An answer, a reply or an approval from the Inbox, Catch up or a Live page now waits as long as Unsend in Settings > Chat before your agent gets it. Undo brings back the card with your words and picks. On the phone too.
+- **Suggestions are sorted by how much they count.** The agent rates each one P0 to P3 when it makes it, and the list starts with P0, on your computer and on your phone. Change a rating with Rating in the row's three dots; your choice stays. Suggestions from before are rated once, by themselves.
+- **Always how long ago.** Suggestions and statuses above the chat box say "30m" or "1h" now, never a time like "12:01 AM".
+- **Every suggestion you queue is a message of its own.** They wait one by one at the chat box and go to the agent one after the other, no longer all in one message after a minute. Edit, Pause, Send now and Take back work the moment you press Queue it, on your computer and on your phone. The ones you had queued before the update are split up.
 - **Ghostex asks once if you want to keep Unsend.** After you send a message, a small card at the bottom of the sidebar asks whether to keep it on or turn it off. One answer counts on all your computers. New users start with Unsend off: turn it on in Settings > Chat, and messages wait 5 seconds. Answers from the Inbox, Catch up and Live pages can be undone for 5 seconds even with Unsend off.
 - **Mute a project or a Space.** It is in their right-click menus and in the Inbox. Nothing comes through until you unmute it: no sound, notification, dot or number, on all your computers and the phone. Its chats go on working.
 - **The bell's number counts only what stops your work.** Finished chats are in the list without a number, a laptop you closed no longer shows up as unreachable, and replies are in plain words.
