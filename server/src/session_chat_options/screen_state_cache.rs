@@ -277,6 +277,7 @@ pub(crate) fn session_chat_watchdog_state_reader(
 /// screen whose composer verdict is worthless has worthless pills too) would be
 /// splitting an entry that is only ever written whole.
 pub(crate) fn forget_session_chat_options(state: &AppState, project_id: &str, session_id: &str) {
+    crate::acp::channel::invalidate_channel_state(project_id, session_id);
     let mut writing = crate::session_chat_compacting::lock_screen_approval_marker_writes();
     if let Ok(mut cache) = state.session_chat_option_cache.lock() {
         cache.remove(&session_observer_key(project_id, session_id));
