@@ -285,7 +285,7 @@ fn cloud_logins() -> Value {
     ] })
 }
 
-/// The list of packages/gx-cloud (`prices::price_list`) as it was on 25 December 2026.
+/// The list of packages/gx-cloud (`prices::price_list`) as it was on 26 December 2026.
 fn prices() -> Value {
     let size = |cpu: u64, gb: u64, usd: f64, heavy: Option<u8>, needs: Option<&str>| {
         json!({
@@ -296,13 +296,13 @@ fn prices() -> Value {
     };
     json!([
         {
-            "provider": "instabox", "asOf": "2026-12-25", "url": "https://instabox.sh/pricing",
+            "provider": "instabox", "asOf": "2026-12-26", "url": "https://instabox.sh/pricing",
             "plan": "Paid from a plan of $20 a month or more, all of it usable as hours.",
             "free": "Free plan: one 4 CPU · 8 GB box with limited use a month; new accounts add a card.",
             "sizes": [size(4, 8, 0.034, None, None), size(8, 16, 0.068, Some(1), Some("$20 plan"))]
         },
         {
-            "provider": "boat", "asOf": "2026-12-25", "url": "https://docs.boat.dev/pricing",
+            "provider": "boat", "asOf": "2026-12-26", "url": "https://docs.boat.dev/pricing",
             "plan": "Paid from a plan of $20 a month or more, all of it usable as hours.",
             "free": "Free for 7 days with a card: 25 hours, up to 4 CPU · 8 GB.",
             "sizes": [
@@ -312,7 +312,7 @@ fn prices() -> Value {
             ]
         },
         {
-            "provider": "agent37", "asOf": "2026-12-25", "url": "https://www.agent37.com/pricing",
+            "provider": "agent37", "asOf": "2026-12-26", "url": "https://www.agent37.com/pricing",
             "plan": "No plan. Disk is $0.08 per GB a month until the box is deleted.",
             "free": "$5 free once you add a card, which isn't charged: about a month of its smallest box.",
             "sizes": [

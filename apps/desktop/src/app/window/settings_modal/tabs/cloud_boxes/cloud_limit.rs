@@ -289,6 +289,8 @@ impl CloudBoxesTab {
                     part,
                     warn: part.is_some_and(|part| part >= DAY_WARNS),
                     limit: &input,
+                    for_now: (limit.limit_usd != limit.kept_usd)
+                        .then(|| format!("${}", amount(limit.limit_usd))),
                     per: "a day",
                 },
                 window,
@@ -298,7 +300,7 @@ impl CloudBoxesTab {
             controls = controls.child(ghostex_i18n::tr("Reading…"));
         }
         line.push_str(ghostex_i18n::tr(
-            "What agents start. At the limit, builds stop and agents ask you.",
+            "Boxes agents start. At the limit, builds stop and agents ask you.",
         ));
         cost_row(
             p,

@@ -25,6 +25,8 @@ pub(crate) struct Spent<'a> {
     /// Close to the limit or past it: the bar is yellow.
     pub(crate) warn: bool,
     pub(crate) limit: &'a Entity<InputState>,
+    /// Today's own limit, such as "$30", while it isn't the one in the box.
+    pub(crate) for_now: Option<String>,
     /// "a day", "a month".
     pub(crate) per: &'static str,
 }
@@ -45,7 +47,12 @@ pub(crate) fn spent_of_limit(
     };
     let bar =
         (spent.part.filter(|_| spent.amount.is_some())).map(|part| spent_bar(p, part, spent.warn));
-    let shown = spent.amount.is_some();
+    let before_box = match (&spent.for_now, &spent.amount) {
+        (Some(_), _) => "then $",
+        (None, Some(_)) => "of $",
+        (None, None) => "$",
+    };
+    let for_now = spent.for_now.filter(|_| spent.amount.is_some());
     h_flex()
         .max_w_full()
         .flex_wrap()
@@ -62,7 +69,15 @@ pub(crate) fn spent_of_limit(
                 .whitespace_nowrap()
                 .child(amount)
         }))
-        .child(word(if shown { "of $" } else { "$" }))
+        .children(for_now.map(|limit| {
+            div()
+                .flex_shrink_0()
+                .text_size(px(13.0))
+                .text_color(hsla(p.muted))
+                .whitespace_nowrap()
+                .child(ghostex_i18n::tr_args("of {limit},", &[("limit", &limit)]))
+        }))
+        .child(word(before_box))
         .child(settings_number_input(
             p,
             spent.limit,

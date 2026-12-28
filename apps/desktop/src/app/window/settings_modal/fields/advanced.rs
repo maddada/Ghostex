@@ -8,9 +8,7 @@ use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
 use super::SettingsPage;
 use super::icon;
-use super::row::{
-    LIST_ITEM_DOT, LIST_ITEM_ICON, ROW_GAP, ROW_MIN_HEIGHT, ROW_PADDING_X, settings_icon,
-};
+use super::row::{LIST_ITEM_ICON, ROW_GAP, ROW_MIN_HEIGHT, ROW_PADDING_X, settings_icon};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -129,8 +127,8 @@ pub(crate) enum FoldFrame {
     /// A row of a `settings_section` card, which draws the hairlines between its rows (Settings >
     /// Permissions' log, and the services of Cloud Boxes that aren't connected).
     SectionRow,
-    /// [`Self::SectionRow`] among `settings_list_item`s with a status dot and an icon: the chevron
-    /// is centered under the dots and the label starts where the names do.
+    /// [`Self::SectionRow`] among `settings_list_item`s with an icon: the chevron is centered under
+    /// the icons and the label starts where the names do.
     ListRow,
 }
 
@@ -222,9 +220,9 @@ pub(crate) fn settings_fold_row<V: SettingsPage>(
         }
     };
     let (chevron_side, label_side) = if frame == FoldFrame::ListRow {
-        // What the wider chevron takes on each side of the dot's column.
-        let side = (LIST_ITEM_DOT - FOLD_CHEVRON) / 2.0;
-        (side, LIST_ITEM_ICON + 2.0 * ROW_GAP - 10.0)
+        // What the narrower chevron leaves on each side of the icons' column.
+        let side = (LIST_ITEM_ICON - FOLD_CHEVRON) / 2.0;
+        (side, ROW_GAP - 10.0)
     } else {
         (0.0, 0.0)
     };

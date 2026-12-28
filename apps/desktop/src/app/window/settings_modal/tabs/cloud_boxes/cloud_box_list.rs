@@ -322,7 +322,7 @@ impl CloudBoxesTab {
                             )
                             .into(),
                             open,
-                            frame: FoldFrame::SectionRow,
+                            frame: FoldFrame::ListRow,
                             trailing: None,
                             held_open: None,
                         },

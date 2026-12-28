@@ -1,7 +1,7 @@
 //! Which services of Settings > Cloud Boxes sit on top, and the fold that holds the others.
 //!
 //! CDXC:CloudBoxes 2026-12-26 DECISION:
-//! User: "the enabled ones should be at the top and the disabled should be under heading i can collapsed but inside this same card basically". A service that was set up and has a problem now (its sign-in ended, Docker isn't running) stays on top with the problem in its row, so it never hides. Of its heading: "the chevron for "not connected" has to be aligned with the green dot on the left [...] Same for the beginning of the text "not connected" with the text above".
+//! User: "the enabled ones should be at the top and the disabled should be under heading i can collapsed but inside this same card basically". A service that was set up and has a problem now (its sign-in ended, Docker isn't running) stays on top with the problem in its row, so it never hides. Of its heading: "the chevron for "not connected" has to be aligned with the green dot on the left [...] Same for the beginning of the text "not connected" with the text above". Since 2026-12-28 the dot is in the line under the name and the icon is what stands on the left, so the chevron is under the icons.
 //! CDXC:CloudBoxes 2026-12-28 DECISION:
 //! User, of the open "Not connected" fold under two connected services: "Why is this expanded by default? Please make it collapsed by default." Each time Settings opens, it is folded when anything is connected and open when nothing is, so a new user sees what to connect. Opened or folded by hand, it stays so while Settings is open. Until now one press was kept for good, which is why it was open here (supersedes that part of 2026-12-26).
 use super::super::super::fields::{FoldFrame, FoldRow, settings_fold_row};
