@@ -360,7 +360,7 @@
  "Add a link": "Добавить ссылку",
  "Add a project": "Добавить проект",
  "Add a screenshot of your window if you like, then press Create.": "При желании добавьте снимок окна, затем нажмите «Создать».",
- "Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy or waiting session, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it.": "Добавляет вкладку-звезду в начало панели зон, которая собирает все проекты, над которыми вы сейчас работаете, из всех зон (любой проект с занятой или ожидающей сессией или использованный за последние 8 часов), чтобы переключаться между ними, не меняя зону. Щёлкните звезду правой кнопкой, чтобы скрыть её.",
+ "Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy session, one that started waiting for you in the last 24 hours, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it.": "Добавляет вкладку-звезду в начало панели зон, которая собирает все проекты, над которыми вы сейчас работаете, из всех зон (любой проект с занятой сессией, с сессией, которая ждёт вас меньше 24 часов, или использованный за последние 8 часов), чтобы переключаться между ними, не меняя зону. Щёлкните звезду правой кнопкой, чтобы скрыть её.",
  "Add a step": "Добавить шаг",
  "Add a terminal or browser action that should be available in every project.": "Добавьте действие терминала или браузера, доступное в каждом проекте.",
  "Add a terminal or browser action.": "Добавьте действие терминала или браузера.",
