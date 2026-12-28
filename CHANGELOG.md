@@ -12,11 +12,12 @@
 - **Turn a view off where you see it.** Point at it in Open a view, or in New pane's menu, and click the x twice. Views, at the end of both, turns it on again. More views is gone: everything that is on is in one list.
 - **A button for the overview.** All panes, an icon at the top of the rail, shows every open pane of every project at once. Click it again to go back. If you don't want it, right-click it and unpin it.
 - **A + for a new tab.** A pane with a web page, a view or a terminal now always shows its tabs, with a + behind them. It opens an empty tab for anything: a chat, a terminal, a web page or a view. Cmd+T (Ctrl+T on Windows and Linux) does the same. A pane with only chats has no +, and there the keys open a web page in a new pane.
-- **Web pages: Duplicate, and an address you can see is a field.** Right-click a page's tab to open the same address in a tab behind it.
+- **Web pages: Duplicate, and an address you can see is a field.** Right-click a page's tab to open the same address in a tab behind it. History is in the pane's three dots, no longer in a tab's right-click menu.
 - **Links in a chat open as a tab.** They go to the browser pane that is open in that project already, and to a new pane when there is none.
 - **Say hello to Ghostex Flow shows how to get around.** Swipe to the next chat or project, open a chat in a new pane with Option-click (Alt on Windows and Linux) or by dragging it out of the sidebar, and open Files, Changes and more with New pane. New users see it once, too.
-- **Flow's button on the rail goes both ways.** In Ghostex Flow a click on it shows Classic, in Classic it shows Flow.
+- **Flow's button on the rail goes both ways,** if you have Classic on the rail. In Ghostex Flow a click on it shows Classic, in Classic it shows Flow.
 - **A project can stay empty.** Close its last pane and no new chat opens any more. The project keeps its place when you swipe and in the overview, and shows its 4 last used sessions to open again. Remove from Flow takes it out.
+- **A new chat or terminal comes where you picked it.** The empty pane or tab stays and says that it starts. Before, it went away and the panes moved. Write at once: what you type goes into the message box as soon as the chat is there. If you go on elsewhere meanwhile, you keep the keyboard.
 - **Side chats open in Flow again.** Opening one showed an empty pane. It is now a pane beside its main chat, with its messages and message box, and it is still there after a restart.
 - **Panes make room at once.** Hold a pane at the top or the side of another one and the others move right away. Before, there was a short delay, longest at the right side.
 - **Wide things scroll before the panes move.** Two fingers sideways over the Beads board, a wide table, a code block or a row of pictures scroll it first. At its edge, the next swipe moves the panes.
@@ -25,6 +26,7 @@
 - **A double-click on a tab's X closes one tab,** not two.
 - **Clicking a row in a chat's Links list no longer quits Ghostex.**
 - **Escape closes a pane's menu,** also when another pane was in front.
+- **Attach a file or folder, Save Image and Stash Prompt work in Flow, side chats and popped-out windows.** They no longer do nothing there, picked files land in the chat that asked even if you switch panes meanwhile, and Ghostex says what to do instead if the system file window can't open.
 
 ### 💬 Chat
 
@@ -46,7 +48,8 @@
 - **Mute a project or a Space.** It is in their right-click menus and in the Inbox. Nothing comes through until you unmute it: no sound, notification, dot or number, on all your computers and the phone. Its chats go on working.
 - **The bell's number counts only what stops your work.** Finished chats are in the list without a number, a laptop you closed no longer shows up as unreachable, and replies are in plain words.
 - **Recent has a menu.** Right-click a row to reply to the chat that sent it, change your answer, ask again later or open the chat where it was asked.
-- **Every card looks the same.** Questions, approvals, sign-ins, limits and passwords open as one floating card with a button for each answer.
+- **Questions from your agents are easier to answer.** Every answer is a box of its own, and the highlight slides to the one you pick, in chat, Live pages, the Inbox and on the phone.
+- **Every card looks the same.** Questions, approvals, sign-ins, limits and passwords open as one floating card.
 - **A star marks the recommended answer,** and answers side by side are equally high.
 - **Collapse All folds every section of the full Inbox.** Expand Previous opens the ones that were open before.
 - **Make a chat's Catch up fill the window.** It has the Live page's size button beside its ×, and a double click on its top edge does the same. Press it again to center it. The next Catch up opens the way you left it.
@@ -62,9 +65,11 @@
 - **Open a page that runs on another computer in your own browser.** It goes through Ghostex's connection to that computer, and keeps working while Ghostex is open and connected. If nothing answers, a notice says so.
 - **Links open in your default browser when you chose that,** also from another computer's chats.
 - **A Live page says which chat sent it,** at the top of its window. Click the name to open that chat where the page was sent.
+- **Create share link copies the new link by itself** and keeps the menu open, so you see that it's live. Create link in a chat's own Share menu does the same and says "Link copied"; the code is never copied by itself. On the phone too.
 - **Live pages remember how you left them.** Maximize one and the next opens maximized. Center it and the next opens centered over Ghostex, now a little wider and taller. Drag or resize a page and that is what the next one takes.
 - **On a Mac, a Live page grows and centers smoothly.** Its size button and the double click on its top edge now move it the way macOS moves a window that fills the screen.
 - **Escape closes a Live page after you click in it.** It did nothing until you clicked the page's top edge. While you type in the page, the first Escape only leaves the text box.
+- **The speaker on a tab shows for games too.** Any tab that makes sound this way has it now, so you can mute it there.
 - **Code has all its colours again** in C++, CMake, GraphQL, Protobuf and ERB files.
 - **The picture editor's handles are on the corners.** You can still pull a picture anywhere along its sides.
 - **Notices no longer freeze the web page under them.**
@@ -87,7 +92,7 @@
 - **Every Settings page says which computer it changes.** Pick another one right in the title.
 - **Slack for each workspace.** Settings > Connectors signs the workspace's Claude accounts in to Slack, and a chat gets only its own workspace's Slack.
 - **Resources shows your connectors,** with how many copies run, how much memory they take and which chats use them.
-- **General is the start page of Settings.** Language, text and size, and what starts with your computer are there, and the pages that were nearly empty are gone.
+- **Settings has a General page.** Language, text and size, and what starts with your computer are there, and the pages that were nearly empty are gone.
 - **Agents Hub is easier to get around.** Icons on its left switch between its parts, and you can read the skills built into your agents.
 - **Agents Hub says when an agent misses part of your rules.** Codex and Antigravity stop reading a long AGENTS.md partway. A card now names the agent and the first part it never sees, and can start a chat to shorten the file. On the phone too.
 - **Coordinators compact at the size Settings shows.** They started at 175K although Compact chats above said 200K. Now they wait for that size, then compact at the next quiet moment. Reports from their threads still wait until it is done.
@@ -99,9 +104,12 @@
 
 ### 🎨 Sidebar, size and themes
 
+- **The sidebar no longer shows pull request and ticket numbers.** Names get the whole row, and no card opens when you point at one. A session's links are in the Links pill on its chat box and under More > Links in its right-click menu. To bring the numbers back, open Settings > Interface > Sidebar > Power User Flags > Session links in the sidebar. If you picked an option there before, it stays. The phone follows your computer.
+- **Session links in the sidebar has a new choice, Badge while open.** The number goes away once everything is merged or closed.
 - **Cmd and + makes all of Ghostex bigger** (Ctrl on Windows and Linux): menus, dialogs, Settings and every title too. Cmd and - makes it smaller, Cmd and 0 is the normal size.
 - **Spaces are tabs at the top of the sidebar.** The open one has a line under it, and the others are quieter.
 - **Active projects leaves out old projects.** A chat that waits for you keeps its project there for 24 hours. After that the project comes back when a chat works in it or you use it. What waits is still in the Inbox and on the project itself.
+- **A small blue dot instead of a number in a circle.** It is on a chat's icon while the agent doesn't have your message yet, like the dot of an unsent draft. Point at the row to see how many messages wait. The numbers of folders, links and extensions are plain too. In the light look the dot is darker, so you can see it. On the phone too.
 - **Toggle sidebar pins the one you opened by pointing at the edge,** right where it stands, and the sidebar no longer shifts while it slides.
 - **Every window has its own name** in the taskbar, the Dock, Alt+Tab and Mission Control: a Live page's title, a chat's name.
 - **On a Mac, menus, dialogs and Inbox cards show your theme's artwork behind them,** and look the same in screenshots.
@@ -121,7 +129,7 @@
 
 ### 🪶 Smaller and lighter
 
-- **Ghostex is a smaller download on every computer,** and takes up less space once it is installed.
+- **Ghostex is a smaller download on every computer:** 80 MB instead of 104 on a Mac, 74 instead of 122 on Windows, and 86 instead of 118 on Linux (.deb). It takes up less space once it is installed, too.
 - **Some parts load the first time you use them:** screen sharing, the prompt editor (Ctrl+G, Mac and Windows), the colours in code, diagrams and maths, the notification sounds that aren't a default, and the Mac's video converter. Each is under 10 MB and comes once. You only see a small spinner. If a part doesn't load, a red i says why when you point at it, and a click tries again.
 - **Many open chats take far less memory.** Ghostex's own tools for 30 chats took 300 MB and now take 10.
 - **Long lists and files scroll smoothly:** the Inbox with a thousand rows, long documents, Changes, the Work board, Hotkeys and long chats with code. Dragging in the sidebar is smooth with thousands of chats.
@@ -141,6 +149,7 @@
 - **Linux: closing or resizing a small window no longer freezes Ghostex** on NVIDIA cards.
 - **Linux: diagrams show their labels on every computer.** Where the system's standard font isn't installed, as on a plain Ubuntu, the boxes stayed empty. The same goes for text you put on a screenshot, and for tables copied as a picture.
 - **Linux: a Live page's window can be resized by its edges on GNOME.**
+- **Linux: Escape and a click beside it close the share menu of a Live page,** and Escape no longer closes the page under it.
 - **Linux: no more white flash when a Live page opens.** The page now shows once it is drawn.
 - **Ubuntu 24.04: Ghostex can tell again whether a computer is free for work.** It said "low on memory".
 
