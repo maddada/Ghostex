@@ -50,8 +50,14 @@ pub(crate) fn spent_of_limit(
             .whitespace_nowrap()
             .child(text)
     };
-    let bar =
-        (spent.part.filter(|_| spent.amount.is_some())).map(|part| spent_bar(p, part, spent.warn));
+    // The bar gives up what a wider box takes, so the text beside them keeps its room.
+    let (bar_width, limit_width) = if spent.no_limit {
+        (BAR_WIDTH + LIMIT_WIDTH - NO_LIMIT_WIDTH, NO_LIMIT_WIDTH)
+    } else {
+        (BAR_WIDTH, LIMIT_WIDTH)
+    };
+    let bar = (spent.part.filter(|_| spent.amount.is_some()))
+        .map(|part| spent_bar(p, bar_width, part, spent.warn));
     let before_box = match (&spent.for_now, &spent.amount) {
         (Some(_), _) => ghostex_i18n::tr("then $"),
         (None, Some(_)) => ghostex_i18n::tr("of $"),
@@ -86,11 +92,7 @@ pub(crate) fn spent_of_limit(
         .child(settings_number_input(
             p,
             spent.limit,
-            if spent.no_limit {
-                NO_LIMIT_WIDTH
-            } else {
-                LIMIT_WIDTH
-            },
+            limit_width,
             window,
             cx,
         ))
@@ -98,7 +100,7 @@ pub(crate) fn spent_of_limit(
         .into_any_element()
 }
 
-fn spent_bar(p: &SettingsPalette, part: f64, warn: bool) -> AnyElement {
+fn spent_bar(p: &SettingsPalette, width: f32, part: f64, warn: bool) -> AnyElement {
     let part = part.clamp(0.0, 1.0) as f32;
     let fill = if warn {
         p.agent_flag_warning_yellow()
@@ -107,7 +109,7 @@ fn spent_bar(p: &SettingsPalette, part: f64, warn: bool) -> AnyElement {
     };
     div()
         .flex_shrink_0()
-        .w(px(BAR_WIDTH))
+        .w(px(width))
         .h(px(5.0))
         .rounded(px(3.0))
         .overflow_hidden()
