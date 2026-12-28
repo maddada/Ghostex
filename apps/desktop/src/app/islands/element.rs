@@ -24,7 +24,7 @@ use super::picture::{Coming, Look, PICTURED};
 use super::pointer::{self, Held};
 use super::stage::IslandsStage;
 use crate::app::element::{
-    WorkAreaCardNotch, island_step_fill, island_step_overlay, work_area_ground_card,
+    StepCorner, WorkAreaCardNotch, island_step_fill, island_step_overlay, work_area_ground_card,
 };
 use crate::app::helpers::*;
 
@@ -433,12 +433,16 @@ impl IslandsStage {
                 .map(|body| {
                     if scale == 1.0 {
                         // Past the window's lights.
-                        let past = step.map_or(0.0, |step| (step.width - slid - 1.0).max(0.0));
+                        let past = match step {
+                            Some((StepCorner::Left, step)) => (step.width - slid - 1.0).max(0.0),
+                            _ => 0.0,
+                        };
                         // Before the window's own buttons, for a pane that reaches under them.
-                        let caption =
-                            self.size.width.as_f32() - self.place.margin - self.place.caption;
                         let under = self.place.caption > 0.0 && rect.y < HEADER_H;
-                        let under = if under { rect.right() - caption } else { 0.0 };
+                        let under = match under {
+                            true => rect.right() - self.caption_left(),
+                            false => 0.0,
+                        };
                         let room = (rect.w - past - under.max(0.0)).max(0.0);
                         // Its padding keeps a bar wider than a sliver of room, so there the room cuts it.
                         let cut = under > 0.0;
@@ -474,13 +478,26 @@ impl IslandsStage {
         Some(self.card(("island", tile.id.0), card, inside))
     }
 
-    /// The corner a card leaves to the window's lights where it is under them.
-    fn step(&self, place: Rect, radius: f32) -> Option<WorkAreaCardNotch> {
-        let (right, bottom) = self.place.lights?;
-        let (width, height) = (right - place.x, bottom - place.y);
+    /// The corner a card leaves to the window's buttons where it is under them: the macOS lights, or
+    /// the ones Ghostex draws at the right. No window has both.
+    fn step(&self, place: Rect, radius: f32) -> Option<(StepCorner, WorkAreaCardNotch)> {
+        let (corner, width, bottom) = match self.place.lights {
+            Some((right, bottom)) => (StepCorner::Left, right - place.x, bottom),
+            None if self.place.caption > 0.0 => {
+                let (left, bottom) = (self.caption_left(), self.scene.header);
+                (StepCorner::Right, place.right() - left, bottom)
+            }
+            None => return None,
+        };
+        let height = bottom - place.y;
         let under = width > 1.0 && height > 1.0;
         let past = place.w > width + 2.0 * radius && place.h > height + 2.0 * radius;
-        (under && past).then_some(WorkAreaCardNotch { width, height })
+        (under && past).then_some((corner, WorkAreaCardNotch { width, height }))
+    }
+
+    /// Where the window's own buttons start in the stage.
+    fn caption_left(&self) -> f32 {
+        self.size.width.as_f32() - self.place.margin - self.place.caption
     }
 
     /// A card on the ground: every island, and what a strip with nothing open has in its place.

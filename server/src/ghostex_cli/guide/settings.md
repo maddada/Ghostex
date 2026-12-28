@@ -519,6 +519,7 @@ How to use this file:
 ### Flow
 
 - **Ghostex Flow** `islandsEnabled` (boolean, default false): Your chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Turn it off for Classic, the window with one chat and its tabs.
+- **Ask before closing the window** `flowAskBeforeWindowClose` (boolean, default true): When panes are open and you press the X in the window's corner, Ghostex asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once. Only on Windows and Linux.
 - **Back and forward buttons** `flowBackForwardButtons` (boolean, default false) [power user flag]: Show Back and Forward in Flow, as in Classic. They go to the pane you were in before, in any project. They are at the top of the sidebar, or of the pane you are in while the sidebar is closed.
 ### Moving around
 

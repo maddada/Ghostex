@@ -10184,5 +10184,16 @@
  "{count} settings on {computers} change.": "{computers} 上有 {count} 项设置会更改。",
  "See what changed": "查看更改内容",
  "{categories}: what your computers have is put together. Where two differ, {computer}'s is used.": "{categories}：你各台电脑上的内容会合并。如有不同，以 {computer} 的为准。",
- "put together": "合并"
+ "put together": "合并",
+ "1 pane is open.": "已打开 1 个窗格。",
+ "{count} panes are open.": "已打开 {count} 个窗格。",
+ "Ask before closing the window": "关闭窗口前先询问",
+ "Close pane": "关闭窗格",
+ "Close the whole window?": "关闭整个窗口？",
+ "Close window": "关闭窗口",
+ "Maximize window": "最大化窗口",
+ "Minimize window": "最小化窗口",
+ "Restore window": "还原窗口",
+ "When panes are open and you press the X in the window's corner, Ghostex asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.": "打开了窗格时按窗口角上的 X，Ghostex 会问你要关闭窗口还是只关闭窗格。Alt+F4 和任务栏会立即关闭窗口。",
+ "Your chats keep running, and the panes are back when you open Ghostex again.": "你的聊天会继续运行，下次打开 Ghostex 时窗格也会恢复。"
 }

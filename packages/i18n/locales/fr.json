@@ -10178,5 +10178,16 @@
  "{count} settings on {computers} change.": "{count} réglages changent sur {computers}.",
  "See what changed": "Voir ce qui a changé",
  "{categories}: what your computers have is put together. Where two differ, {computer}'s is used.": "{categories} : ce qu'ont vos ordinateurs est réuni. En cas de différence, c'est celui de {computer} qui est utilisé.",
- "put together": "réuni"
+ "put together": "réuni",
+ "1 pane is open.": "1 volet est ouvert.",
+ "{count} panes are open.": "{count} volets sont ouverts.",
+ "Ask before closing the window": "Demander avant de fermer la fenêtre",
+ "Close pane": "Fermer le volet",
+ "Close the whole window?": "Fermer toute la fenêtre ?",
+ "Close window": "Fermer la fenêtre",
+ "Maximize window": "Agrandir la fenêtre",
+ "Minimize window": "Réduire la fenêtre",
+ "Restore window": "Restaurer la fenêtre",
+ "When panes are open and you press the X in the window's corner, Ghostex asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.": "Si des volets sont ouverts et que vous cliquez sur le X dans le coin de la fenêtre, Ghostex demande si vous visez la fenêtre ou seulement le volet. Alt+F4 et la barre des tâches ferment la fenêtre immédiatement.",
+ "Your chats keep running, and the panes are back when you open Ghostex again.": "Vos chats continuent de tourner et les volets reviennent quand vous rouvrez Ghostex."
 }
