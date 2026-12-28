@@ -4,6 +4,9 @@
 //! CDXC:Browser 2026-12-28 DECISION:
 //! User, of the button that refused such a page with a message far away from it: "pls make it still open but it should require clicking twice, first click it shows notice below this saying that the page might not work cuz it's from the remote machine 2nd click on the button it opens fine". So the second click always opens it. A page that answers at that computer's own address opens there with the first click, without the notice. Supersedes the refusal "This page runs on <computer>, which only Ghostex's Browser reaches".
 //!
+//! CDXC:Browser 2026-12-28 DECISION:
+//! User, of the notice's words "It might not work in your browser": "It might not work in the external browser". The menus say "Open in External Browser" too.
+//!
 //! CDXC:Browser 2026-12-28 WHY:
 //! The notice never takes the keyboard. Taking it would close an address that is being typed in Flow, and the button would move away from under the pointer before the second click.
 //! SEE-ALSO: helpers/remote/outside_address.rs (where such a page answers).
@@ -283,10 +286,10 @@ impl GhostexGpuiApp {
         );
         let again = match from {
             OutsideFrom::Button => ghostex_i18n::tr(
-                "It might not work in your browser. Click again to open it anyway.",
+                "It might not work in the external browser. Click again to open it anyway.",
             ),
             OutsideFrom::Menu => ghostex_i18n::tr(
-                "It might not work in your browser. Choose it again to open it anyway.",
+                "It might not work in the external browser. Choose it again to open it anyway.",
             ),
         };
         let card = outside_notice_card(title, again.to_string(), at, width).on_mouse_down_out(

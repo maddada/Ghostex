@@ -248,7 +248,7 @@ impl GhostexGpuiApp {
             },
             cx,
         );
-        let words = ghostex_i18n::tr("It might not work in your browser.").to_string();
+        let words = ghostex_i18n::tr("It might not work in the external browser.").to_string();
         let card = outside_notice_card(title, words, at, width)
             .child(div().pt(px(6.0)).flex().justify_end().child(open))
             .on_mouse_down_out(cx.listener(|app, _: &MouseDownEvent, _, cx| {
