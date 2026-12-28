@@ -128,6 +128,7 @@ pub(super) struct Pictures {
     seen: HashSet<ContentId>,
     /// The one chat this frame may lay out (`whose_turn`).
     turn: Option<ContentId>,
+    took_turn: Option<Instant>,
     focused: Option<ContentId>,
     /// In the overview, this frame has drawn the one chat it may for the sake of its picture.
     spent: bool,
@@ -147,6 +148,9 @@ impl Pictures {
         self.leaving.clear();
         self.live = std::mem::take(&mut self.live_now);
         self.turn = self.whose_turn(focused, chats);
+        if self.turn.is_some() {
+            self.took_turn = Some(Instant::now());
+        }
         self.focused = focused;
         self.seen.clear();
         self.spent = false;
@@ -191,7 +195,12 @@ impl Pictures {
             };
             Some((need, age, chat.id))
         });
-        waiting.max().map(|(_, _, id)| id)
+        let (need, _, id) = waiting.max()?;
+        let rests = gpui::measure::trying("TRY_TURN").unwrap_or(0.0) as u64;
+        let lately = self
+            .took_turn
+            .is_some_and(|at| at.elapsed() < Duration::from_millis(rests));
+        (need == 3 || !self.sliding || !lately).then_some(id)
     }
 
     /// Whether there is a picture of it.
