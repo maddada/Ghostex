@@ -47,6 +47,8 @@ pub(crate) const BUILT_IN_BROWSER_SETTING_KEYS: &[&str] = &[
     "autoSleepBrowserIdleMinutes",
     "browserSignins",
     "browserSitePermissions",
+    "browserProfilesList",
+    "browserProfileDelete",
     "permissionsOpenPages",
     "grokWebStartPage",
     "grokWebLogins",

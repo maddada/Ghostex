@@ -17,6 +17,37 @@ How to use this file:
 
 - **Language** `language` (one of en | id | ru | zh-CN | ja | fr | de | pt-BR | es | pl | tr; default en): The language of Ghostex's own menus and settings. Chats and what agents write stay as they are. Default: English. Option labels: en = English, id = Bahasa Indonesia, ru = Русский, zh-CN = 简体中文, ja = 日本語, fr = Français, de = Deutsch, pt-BR = Português (Brasil), es = Español, pl = Polski, tr = Türkçe.
 - **How often do you use agents in the terminal?** `agentsInTerminal` (one of rarely | sometimes | daily; default (empty)): Daily shows everything about agents that run in a terminal: Copilot, Amp and others that only run there, Switch to Terminal-based, and their settings. Rarely and Sometimes hide it, and idle chats that run in a terminal become native chats. Terminals themselves always stay. Option labels: rarely = Rarely, sometimes = Sometimes, daily = Daily.
+### Text and size
+
+- **App font** `sessionChatFontFamily` (text, default (empty)): Pick one of the fonts installed on this computer for the whole app: sidebar, chat, menus, dialogs and Settings, then press Apply. App default keeps Ghostex's own fonts. Terminals and code use the Monospace font.
+- **Text strength** `sessionChatTextStrengthPercent` (number 0 to 100 step 10 default 0) [power user flag]: How strong agents' replies and your messages read in chat, on the computer and the phone. 0% is the standard colour; 100% is full white in dark mode and full black in light mode. Muted text, links, code blocks and status colours stay as they are.
+- **Show thinking in grey** `sessionChatMutedThinking` (boolean, default true) [power user flag]: Show the agent's thinking in grey, so it reads apart from the agent's replies.
+### Text and size
+
+- **Scale (%)** `interfaceScalePercent` (number 70 to 200 step 5 default 100): Scale the sidebar, every chat, files open in the Files view and the terminal text together, from 70% to 200%. Menus, dialogs, panels and headers follow it. Web pages keep their own zoom. Cmd+= and Cmd+- (Ctrl on Windows and Linux) change it from anywhere, and Cmd+0 sets 100%. Default: 100%.
+- **Scale areas separately** `interfaceScaleAreasSeparately` (boolean, default false): Give the sidebar, chat, Files and terminal text their own sizes instead of one Scale. Cmd+= and Cmd+- then change only the area you are in. The terminal's own size is on the Terminal page. Default: off, or on when you had already changed one of those sizes.
+- **Sidebar zoom (%)** `agentManagerZoomPercent` (number 50 to 200 default 100): Scale the sidebar, from 50% to 200%, when Scale areas separately is on.
+- **Chat zoom (%)** `sessionChatZoomPercent` (number 70 to 200 step 5 default 100): Scale every desktop chat, including messages and the prompt composer, from 70% to 200% in 5% steps, when Scale areas separately is on. The top bar of Flow's panes and the notifications list follow it. Cmd+= and Cmd+- in a chat change it too, and Cmd+0 sets 100%. Default: 100%.
+- **Files zoom (%)** `filesZoomPercent` (number 70 to 200 step 5 default 100): Scale the text of a file open in the Files view (Markdown, text and code, with its line numbers) and the Changes diff, from 70% to 200% in 5% steps, when Scale areas separately is on. Cmd+= and Cmd+- (Ctrl on Windows and Linux) in an open file change it too, and Cmd+0 sets 100%. Default: 100%.
+- **Sidebar width on double-click** `sidebarDefaultWidthPx` (number 150 to 520 default 275) [power user flag]: Width restored when double-clicking the sidebar resize handle.
+- **Display scale** `linuxDisplayScale` (one of auto | 100 | 125 | 150 | 175 | 200 | 250 | 300; default auto): Linux only. How big the whole app is drawn: the header, menus, dialogs and web pages too. Automatic follows your desktop's display scale, also when it changes while Ghostex runs; pick a fixed one if Ghostex gets it wrong (a fixed one takes effect when Ghostex restarts). Scale applies on top. Default: Automatic. Option labels: auto = Automatic, 100 = 100%, 125 = 125%, 150 = 150%, 175 = 175%, 200 = 200%, 250 = 250%, 300 = 300%.
+### When your computer starts
+
+- **Start Ghostex's server when you log in** `startServerAtLogin` (boolean, default false): Runs Ghostex's server in the background from the moment you log in, so your other computers, your phone and coordinators keep working while the app is closed.
+- **Also open the Ghostex app** `openAppAtLogin` (boolean, default false): Opens the Ghostex window after the server starts at login. Needs Start Ghostex's server when you log in.
+- **Resume sessions after a restart or power loss** `resumeSessionsAfterRestart` (boolean, default false): Continues the agent sessions that were running when the computer shut down, restarted or lost power, each in its own chat. Sessions you closed, slept or that had already ended stay as they were. Needs Start Ghostex's server when you log in.
+### Window & Layout
+
+- **Close buttons** `closeButtonsOnRight` (boolean, default false) [power user flag]: Where the X that closes dialogs and pop-up messages sits: Left or Right. Left (the default) is where macOS puts a window's close button. Only on macOS.
+- **Scrollbars** `scrollbars` (one of system | always | scrolling; default system) [power user flag]: When scrollbars show in the chat, Settings, the sidebar, Quick Access, the Beads view and terminals. System follows your computer: always when Windows' Always show scrollbars, macOS's Show scroll bars: Always or GNOME's overlay scrolling being off asks for it, and otherwise like While scrolling. Always keeps them on screen; While scrolling shows them while a list moves or the pointer is on them. Option labels: system = System, always = Always, scrolling = While scrolling.
+- **Show active pane outline** `showActivePaneOutline` (boolean, default false) [power user flag]: Show an outline around the currently focused pane.
+- **Active pane outline colour** `workspaceActivePaneBorderColor` (text, default #5581a9) [power user flag]: Color of the outline around the currently focused pane.
+- **Active pane outline colour in light mode** `workspaceActivePaneBorderColorLight` (text, default #5581a9) [power user flag]: Color of the outline around the currently focused pane. Kept apart for the Light setup.
+- **Animations** `panelAnimationSpeed` (one of off | slow | normal | fast; default normal) [power user flag]: Set how fast the sidebar, the side panel, the Agents Panel and the bottom or right panel slide open and closed: Off, Slow, Normal or Fast. Off also stops the sliding in Ghostex Flow. Reduce Motion in your computer settings always turns it off. Option labels: off = Off, slow = Slow, normal = Normal, fast = Fast.
+- **Fold speed** `sidebarCollapseAnimationDurationMs` (number 0 to 1000 step 100 default 400) [power user flag]: How many milliseconds sidebar sections, groups and projects take to fold open and closed. 0 turns it off. Animations sets it too.
+- **Close side panel with its last tab** `closeSidePanelWithLastTab` (boolean, default true) [power user flag]: Close the side panel when you close its last tab, instead of showing the Open a view picker.
+- **Keep the page open in Ghostex too** `keepPageOpenWhenOpenedOutside` (boolean, default false) [power user flag]: When you open a page or document outside Ghostex, leave it open here as well. Off closes it here.
+- **Pane gap** `workspacePaneGap` (number default 6) [power user flag]: Gap in pixels between split panes in the Agents view.
 ## Chat (tab `chat`)
 
 ### Chat
@@ -154,7 +185,7 @@ How to use this file:
 ### Terminal
 
 - **Monospace font** `terminalFontFamily` (text, default JetBrains Mono): Font family for terminals, code in the Files view, diffs, code blocks and tool output in chat. Pick an installed monospace font, or type a Ghostty font-family name, then press Apply.
-- **Terminal font size** `terminalFontSize` (number default 13): The terminal text size in points. It follows Interface > Size & Zoom > Scale until you change it here, which turns on Scale areas separately and leaves the sidebar, chat and Files at the size they have. Cmd+= and Cmd+- in a terminal change it for that terminal only until it restarts. Default: 13.
+- **Terminal font size** `terminalFontSize` (number default 13): The terminal text size in points. It follows General > Scale until you change it here, which turns on Scale areas separately and leaves the sidebar, chat and Files at the size they have. Cmd+= and Cmd+- in a terminal change it for that terminal only until it restarts. Default: 13.
 - **Cursor style** `terminalCursorStyle` (one of bar | block | underline; default bar): Choose the cursor shape. Option labels: bar = Line, block = Block, underline = Underline.
 - **Windows Environment** `windowsTerminalBackend` (one of powershell | wsl; default powershell): Windows only. PowerShell (default) runs native Windows projects and agents. WSL runs Linux projects. Changing environments prompts you to restart Ghostex. Option labels: powershell = PowerShell (Native), wsl = WSL (Linux).
 - **WSL distribution** `windowsWslDistribution` (text, default (empty)): Windows only. Exact distro name from `wsl.exe --list --verbose`; blank uses automatic WSL2 discovery.
@@ -193,7 +224,7 @@ How to use this file:
 - **Paste protection** `terminalClipboardPasteProtection` (boolean, default true) [power user flag]: Ask before pasting text Ghostty considers unsafe.
 - **Paste images as preview links** `terminalPastePreviewableImages` (boolean, default true) [power user flag]: Paste clipboard images as previewable Markdown links with Cmd+V. Hold Cmd over the linked path to preview it in the terminal, and see the same image preview in the Control+G Rich Prompt Editor.
 - **Hide mouse while typing** `terminalMouseHideWhileTyping` (boolean, default false) [power user flag]: Hide the pointer while typing in the terminal.
-- **Scrollbar** `terminalScrollbar` (one of system | never; default system) [power user flag]: System shows the terminal's scrollbar the way Interface > Window & Layout > Scrollbars says; Never hides it. Option labels: system = System, never = Never.
+- **Scrollbar** `terminalScrollbar` (one of system | never; default system) [power user flag]: System shows the terminal's scrollbar the way General > Power User Flags > Scrollbars says; Never hides it. Option labels: system = System, never = Never.
 - **Keep sleeping tabs asleep until clicked** `clickToWakeSleepingSessions` (boolean, default true) [power user flag]: Select sleeping pane tabs without waking them until the empty pane is clicked.
 - **Model picker in terminal view** `showQuickModelPickerInTerminal` (boolean, default true) [power user flag]: Show a model button in the terminal bar and open the model picker with its shortcut (Option+P by default) in agent terminal sessions. Turn off to use terminal bindings.
 - **Show session id in terminal panes** `showSessionIdInTerminalPanes` (boolean, default false) [power user flag]: Show the provider session id in the top-right corner of terminal panes.
@@ -276,13 +307,12 @@ How to use this file:
 
 - **Browser sign-ins** `browserSignins` (Settings UI row without a settings key; use `ghostex settings open`): Sign this window's workspace's Browser out of every site. Each workspace's Browser keeps its own cookies; Settings > Workspaces has the same button for every workspace.
 - **Site permissions** `browserSitePermissions` (Settings UI row without a settings key; use `ghostex settings open`): Forget your Allow and Don't Allow answers to sites in this window's workspace's Browser, such as a site connecting to apps on this computer, so each site asks again.
+### Browser Profiles
+
+- **Browser profiles** `browserProfilesList` (Settings UI row without a settings key; use `ghostex settings open`): Each Browser profile keeps its own cookies, sign-ins and history, so you can be signed in to a site as two different accounts. Rename a profile or pick an icon for it; the icon shows on its pages' tabs and on the toolbar's Profile button. The toolbar's Profile menu switches a page's profile, and its Modify... row opens this group.
+- **Delete a profile** `browserProfileDelete` (Settings UI row without a settings key; use `ghostex settings open`): Removes a profile with its cookies, sign-ins and history. It asks first and names the projects and links still using it; their pages move to the Default profile. Default can't be deleted.
 ## Power & Sleep (tab `system`)
 
-### When your computer starts
-
-- **Start Ghostex's server when you log in** `startServerAtLogin` (boolean, default false): Runs Ghostex's server in the background from the moment you log in, so your other computers, your phone and coordinators keep working while the app is closed.
-- **Also open the Ghostex app** `openAppAtLogin` (boolean, default false): Opens the Ghostex window after the server starts at login. Needs Start Ghostex's server when you log in.
-- **Resume sessions after a restart or power loss** `resumeSessionsAfterRestart` (boolean, default false): Continues the agent sessions that were running when the computer shut down, restarted or lost power, each in its own chat. Sessions you closed, slept or that had already ended stay as they were. Needs Start Ghostex's server when you log in.
 ### Memory
 
 - **Stop sessions that run the computer out of memory** `memoryGuardEnabled` (boolean, default true): When this computer is about to run out of memory, Ghostex stops the build, test run or dev server an agent started that uses the most, restarts an agent that grew too big, and as a last step stops the session so you can resume it. Apps outside Ghostex are never touched.
@@ -379,44 +409,6 @@ How to use this file:
 - **Custom light mode depth (set by Colourfulness)** `customSidebarTitlebarLightBackgroundLightnessPercent` (number default 97): How deep the custom light mode colour is. Colourfulness sets it whenever it moves; it has no control of its own.
 - **Sidebar foreground color (derived)** `customSidebarTitlebarForegroundColor` (text, default #d8d8d8) [not agent-writable]: Worked out from your theme; change its colours in Settings > Themes instead.
 - **Sidebar background color (derived)** `customSidebarTitlebarBackgroundColor` (text, default #0b0b0b) [not agent-writable]: Worked out from your theme; change its colours in Settings > Themes instead.
-## Text & Fonts (tab `textFonts`)
-
-### Interface
-
-#### Text & Fonts
-
-- **App font** `sessionChatFontFamily` (text, default (empty)): Pick one of the fonts installed on this computer for the whole app: sidebar, chat, menus, dialogs and Settings, then press Apply. App default keeps Ghostex's own fonts. Terminals and code use the Monospace font.
-- **Text strength** `sessionChatTextStrengthPercent` (number 0 to 100 step 10 default 0) [power user flag]: How strong agents' replies and your messages read in chat, on the computer and the phone. 0% is the standard colour; 100% is full white in dark mode and full black in light mode. Muted text, links, code blocks and status colours stay as they are.
-- **Show thinking in grey** `sessionChatMutedThinking` (boolean, default true) [power user flag]: Show the agent's thinking in grey, so it reads apart from the agent's replies.
-## Size & Zoom (tab `sizeZoom`)
-
-### Interface
-
-#### Size & Zoom
-
-- **Scale (%)** `interfaceScalePercent` (number 70 to 200 step 5 default 100): Scale the sidebar, every chat, files open in the Files view and the terminal text together, from 70% to 200%. Menus, dialogs, panels and headers follow it. Web pages keep their own zoom. Cmd+= and Cmd+- (Ctrl on Windows and Linux) change it from anywhere, and Cmd+0 sets 100%. Default: 100%.
-- **Scale areas separately** `interfaceScaleAreasSeparately` (boolean, default false): Give the sidebar, chat, Files and terminal text their own sizes instead of one Scale. Cmd+= and Cmd+- then change only the area you are in. The terminal's own size is on the Terminal page. Default: off, or on when you had already changed one of those sizes.
-- **Sidebar zoom (%)** `agentManagerZoomPercent` (number 50 to 200 default 100): Scale the sidebar, from 50% to 200%, when Scale areas separately is on.
-- **Chat zoom (%)** `sessionChatZoomPercent` (number 70 to 200 step 5 default 100): Scale every desktop chat, including messages and the prompt composer, from 70% to 200% in 5% steps, when Scale areas separately is on. The top bar of Flow's panes and the notifications list follow it. Cmd+= and Cmd+- in a chat change it too, and Cmd+0 sets 100%. Default: 100%.
-- **Files zoom (%)** `filesZoomPercent` (number 70 to 200 step 5 default 100): Scale the text of a file open in the Files view (Markdown, text and code, with its line numbers) and the Changes diff, from 70% to 200% in 5% steps, when Scale areas separately is on. Cmd+= and Cmd+- (Ctrl on Windows and Linux) in an open file change it too, and Cmd+0 sets 100%. Default: 100%.
-- **Sidebar width on double-click** `sidebarDefaultWidthPx` (number 150 to 520 default 275) [power user flag]: Width restored when double-clicking the sidebar resize handle.
-- **Display scale** `linuxDisplayScale` (one of auto | 100 | 125 | 150 | 175 | 200 | 250 | 300; default auto): Linux only. How big the whole app is drawn: the header, menus, dialogs and web pages too. Automatic follows your desktop's display scale, also when it changes while Ghostex runs; pick a fixed one if Ghostex gets it wrong (a fixed one takes effect when Ghostex restarts). Scale applies on top. Default: Automatic. Option labels: auto = Automatic, 100 = 100%, 125 = 125%, 150 = 150%, 175 = 175%, 200 = 200%, 250 = 250%, 300 = 300%.
-## Window & Layout (tab `windowLayout`)
-
-### Interface
-
-#### Window & Layout
-
-- **Close buttons** `closeButtonsOnRight` (boolean, default false) [power user flag]: Where the X that closes dialogs and pop-up messages sits: Left or Right. Left (the default) is where macOS puts a window's close button. Only on macOS.
-- **Scrollbars** `scrollbars` (one of system | always | scrolling; default system) [power user flag]: When scrollbars show in the chat, Settings, the sidebar, Quick Access, the Beads view and terminals. System follows your computer: always when Windows' Always show scrollbars, macOS's Show scroll bars: Always or GNOME's overlay scrolling being off asks for it, and otherwise like While scrolling. Always keeps them on screen; While scrolling shows them while a list moves or the pointer is on them. Option labels: system = System, always = Always, scrolling = While scrolling.
-- **Show active pane outline** `showActivePaneOutline` (boolean, default false) [power user flag]: Show an outline around the currently focused pane.
-- **Active pane outline colour** `workspaceActivePaneBorderColor` (text, default #5581a9) [power user flag]: Color of the outline around the currently focused pane.
-- **Active pane outline colour in light mode** `workspaceActivePaneBorderColorLight` (text, default #5581a9) [power user flag]: Color of the outline around the currently focused pane. Kept apart for the Light setup.
-- **Animations** `panelAnimationSpeed` (one of off | slow | normal | fast; default normal) [power user flag]: Set how fast the sidebar, the side panel, the Agents Panel and the bottom or right panel slide open and closed: Off, Slow, Normal or Fast. Off also stops the sliding in Ghostex Flow. Reduce Motion in your computer settings always turns it off. Option labels: off = Off, slow = Slow, normal = Normal, fast = Fast.
-- **Fold speed** `sidebarCollapseAnimationDurationMs` (number 0 to 1000 step 100 default 400) [power user flag]: How many milliseconds sidebar sections, groups and projects take to fold open and closed. 0 turns it off. Animations sets it too.
-- **Close side panel with its last tab** `closeSidePanelWithLastTab` (boolean, default true) [power user flag]: Close the side panel when you close its last tab, instead of showing the Open a view picker.
-- **Keep the page open in Ghostex too** `keepPageOpenWhenOpenedOutside` (boolean, default false) [power user flag]: When you open a page or document outside Ghostex, leave it open here as well. Off closes it here.
-- **Pane gap** `workspacePaneGap` (number default 6) [power user flag]: Gap in pixels between split panes in the Agents view.
 ## Updates (tab `updates`)
 
 ### Updates
@@ -444,8 +436,8 @@ How to use this file:
 
 ### Debug controls
 
-- **Show debug UI controls** `debuggingMode` (boolean, default false) [power user flag]: Show diagnostic logs. From the next start, also opens Chromium's DevTools port (9334) for developer tools.
-- **Diagnostic logs** `diagnosticLogging` (structured value; change it in Settings, not with `ghostex settings set`) [power user flag]: Pick the areas to log while you reproduce an issue, and when logging turns off. Warnings, errors, and crashes are always captured.
+- **Show debug UI controls** `debuggingMode` (boolean, default false): Show diagnostic logs. From the next start, also opens Chromium's DevTools port (9334) for developer tools.
+- **Diagnostic logs** `diagnosticLogging` (structured value; change it in Settings, not with `ghostex settings set`): Pick the areas to log while you reproduce an issue, and when logging turns off. Warnings, errors, and crashes are always captured.
 ## About (tab `about`)
 
 ### About
@@ -797,12 +789,6 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 ### Notes
 
 - **Send to Grok Bot** `grokBotSends` (one of asks | asksAndBlockers | everything; default asksAndBlockers): Which of your agents' notes reach Grok Bot: Asks only (questions and approvals), Asks and blockers (also a blocker only you can clear; the default) or Everything (finished-work notes too). The rest stay in Ghostex: the agent's chat, Needs you and the Work panel. Notes sent within a minute of each other arrive as one summary. Option labels: asks = Asks only, asksAndBlockers = Asks and blockers, everything = Everything.
-## Browser Profiles (tab `browserProfiles`)
-
-### Profiles
-
-- **Browser profiles** `browserProfilesList` (Settings UI row without a settings key; use `ghostex settings open`): Each Browser profile keeps its own cookies, sign-ins and history, so you can be signed in to a site as two different accounts. Rename a profile or pick an icon for it; the icon shows on its pages' tabs and on the toolbar's Profile button. The toolbar's Profile menu switches a page's profile, and its Modify... row opens this page.
-- **Delete a profile** `browserProfileDelete` (Settings UI row without a settings key; use `ghostex settings open`): Removes a profile with its cookies, sign-ins and history. It asks first and names the projects and links still using it; their pages move to the Default profile. Default can't be deleted.
 ## Cloud Boxes (tab `cloudBoxes`)
 
 ### Providers

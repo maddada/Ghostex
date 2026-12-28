@@ -1,7 +1,7 @@
 //! Settings > Terminal: in front the Windows environment rows, the Monospace font, its size and the
 //! cursor style; in the page's fold, Customize the terminal, everything else that shapes a terminal
 //! (CDXC:Settings 2026-12-27 DECISION in the settings catalog's general/terminal.rs). The rows that
-//! came from the Interface pages are drawn by their view (theme/terminal_page.rs).
+//! came from Themes and General are drawn by that view (theme/terminal_page.rs).
 use super::super::super::super::native_modal_kit::hsla;
 use super::super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::super::fields::toggle_field_with;
@@ -589,7 +589,7 @@ fn behavior_section(
         s,
         "terminalScrollbar",
         "Scrollbar",
-        "System shows the terminal's scrollbar the way Interface > Window & Layout > Scrollbars says; Never hides it.",
+        "System shows the terminal's scrollbar the way General > Power User Flags > Scrollbars says; Never hides it.",
         g.options("GHOSTTY_SCROLLBAR_OPTIONS"),
         None,
         false,
@@ -714,7 +714,7 @@ pub(super) fn sections(
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Vec<PageBlock> {
-    let Some(view) = page.terminal_rows.clone() else {
+    let Some(view) = page.look_rows.clone() else {
         return Vec::new();
     };
     let look = view.update(cx, |view, cx| {
