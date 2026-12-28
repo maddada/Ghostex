@@ -53,9 +53,10 @@ pub(crate) fn session_has_running_background_work(
     let agent = crate::session_chat_composer::session_chat_composer_agent_id(session);
     let background = match agent.as_deref() {
         Some("claude") => super::scan::scan_claude_transcript(&transcript).is_ok_and(|facts| {
-            facts.has_running_background_except(&crate::session_chat_claude_background::ended_ids(
-                &transcript,
-            ))
+            facts.has_timer_ahead(chrono::Utc::now().timestamp_millis())
+                || facts.has_running_background_except(
+                    &crate::session_chat_claude_background::ended_ids(&transcript),
+                )
         }),
         Some("codex") => super::codex::scan_rollout(&transcript)
             .map_or(true, |facts| facts.has_running_background()),

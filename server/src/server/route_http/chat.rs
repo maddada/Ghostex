@@ -508,7 +508,11 @@ pub(super) async fn route_chat_http(
             // A queued prompt is a send too: a repeated `sendRequestId` must not queue it twice.
             let mut body_json = body_json;
             let saves_own_draft = endpoint.path == "/api/setSessionChatDraft"
-                && matches!(caller, Principal::Owner { .. } | Principal::Device { .. });
+                && matches!(
+                    caller,
+                    // The web build and a phone over SSH call with the shared token.
+                    Principal::Owner { .. } | Principal::Device { .. } | Principal::LocalAgent
+                );
             let as_user_log = if matches!(
                 endpoint.path.as_str(),
                 "/api/queueSessionChatPrompt" | "/api/updateSessionChatQueuedPrompt"
