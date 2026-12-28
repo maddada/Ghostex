@@ -186,7 +186,7 @@ pub(super) fn composer_draft_dot(scale: f32) -> gpui::Div {
 /// say it. `queued_prompt_count` leaves out what agents sent, and holds one that could not be sent.
 ///
 /// CDXC:Sessions 2026-12-28 DECISION:
-/// User, of the yellow circle with the number of waiting messages: "I don't like this big-ass circle that says 1 inside it. Why do we have this? Why can't we just show a blue dot", and of the other numbers with a circle behind them on the sidebar's rows: "let's get rid of those". A waiting message is the light blue dot on the row's icon, the one a typed and unsent text has: both are words of the user the agent does not have yet, and the brighter blue dot at the row's end stays the finished chat's. How many there are is in the row's tooltip.
+/// User, of the yellow circle with the number of waiting messages: "I don't like this big-ass circle that says 1 inside it. Why do we have this? Why can't we just show a blue dot", and of the other numbers with a circle behind them on the sidebar's rows: "let's get rid of those". A waiting message is the small blue dot on the row's icon (`composer_draft_dot`), the one a typed and unsent text has: both are words of the user the agent does not have yet, and the blue dot at the row's end stays the finished chat's. How many there are is in the row's tooltip.
 /// WHY: the red dot of a message that could not be sent is not decided here. gxserver's `sendFailure` gives it with its reason (gx-core rows.rs) and takes it away on Dismiss, while the message stays in the queue.
 pub(super) fn unsent_messages_line(session: &NativeSidebarSession) -> Option<String> {
     let count = session.queued_prompt_count;
