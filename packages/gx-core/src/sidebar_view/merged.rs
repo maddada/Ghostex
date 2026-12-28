@@ -705,7 +705,13 @@ pub(super) fn merge_machines(
             plans[entry].machine_names = entry_names;
             // CDXC:RemoteMachines 2026-11-18 DECISION:
             // User: "don't allow me to click on the apple machine logo here to toggle it since it's just 1 machine for this project". A project on one computer has nothing to switch between, so its icon is only a label and a hiding saved while it had other copies no longer applies.
-            if several {
+            // Ghostex AI's one row has no icon to show a hidden computer again (chief.rs `one_ghostex_ai_row`).
+            let one_row = !input.inputs.settings.unified_sidebar
+                && plans[entry]
+                    .project
+                    .as_ref()
+                    .is_some_and(|project| project.is_home);
+            if several && !one_row {
                 hide_machines(
                     &mut plans[entry],
                     &input.inputs.ui.collapse.hidden_project_machines,

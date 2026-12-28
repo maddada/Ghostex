@@ -28,6 +28,8 @@ struct Published {
     /// Each machine's gxserver id, by that id: which machine a session pill's computer icon is
     /// read for (`computer_icon`).
     machines_by_server: std::collections::HashMap<String, String>,
+    /// The connected computers that have a Ghostex AI, by machine id ([`ghostex_ai_computers`]).
+    ghostex_ai: Vec<String>,
     /// Each machine's daemon revision, row count, name, whether it is connected and its gxserver id
     /// when the list was built, so a pump that moved none of them builds nothing. The id is part of
     /// it: a stream names the gxserver after a read of the cache did, at the same revision, and the
@@ -142,6 +144,22 @@ pub(crate) fn worker_computer(
     } else {
         server_machine(server_id).and_then(|machine| listed_computer(&machine))
     }
+}
+
+/// The computers whose Ghostex AI can be opened, with each one's name: what the where pill of a
+/// Ghostex AI chat switches between (native_chat/where_pill.rs). Empty with a single one.
+pub(crate) fn ghostex_ai_computers() -> Vec<(String, String)> {
+    let machines = PUBLISHED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_ref()
+        .map(|published| published.ghostex_ai.clone())
+        .unwrap_or_default();
+    let named: Vec<(String, String)> = machines
+        .into_iter()
+        .filter_map(|machine| listed_computer(&machine).map(|(_, name)| (machine, name)))
+        .collect();
+    if named.len() > 1 { named } else { Vec::new() }
 }
 
 /// The icon of the computer a chat on `machine_id` runs on (this computer's for
@@ -287,6 +305,7 @@ pub(crate) fn publish(
         .collect();
     let mut sessions = Vec::new();
     let mut machines_by_server = std::collections::HashMap::new();
+    let mut ghostex_ai = Vec::new();
     for (machine, _) in store.machines() {
         let Some(loaded) = store.loaded(machine) else {
             continue;
@@ -300,6 +319,13 @@ pub(crate) fn publish(
         // The Unified sidebar's test: a computer whose rows are a kept copy, or whose stream is
         // down, shows no cards, and the `+` picker offers none of its sessions.
         let offline = !ghostex_gx_core::unified_sidebar::unified_shows_machine(store, machine);
+        let listed_twice = machine.remote_id().is_some_and(|id| {
+            tabs.iter()
+                .any(|tab| tab.machine_id == id && tab.this_computer)
+        });
+        if !offline && !listed_twice && loaded.projects().iter().any(|project| project.is_home) {
+            ghostex_ai.push(machine_key(machine).to_string());
+        }
         sessions.extend(
             loaded
                 .server_sessions()
@@ -311,6 +337,7 @@ pub(crate) fn publish(
     current.built_from = built_from;
     current.built_at = Some(Instant::now());
     current.machines_by_server = machines_by_server;
+    current.ghostex_ai = ghostex_ai;
     current.home_server = store
         .loaded(&MachineId::Local)
         .map(|loaded| loaded.server_id.clone())

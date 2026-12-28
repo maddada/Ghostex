@@ -133,6 +133,9 @@ pub(crate) fn tally_threads<'a>(
         if counts_as_working(row) {
             bump(&mut tally.working);
         }
+        tally.needs_you |= row.thread_state.as_deref() != Some("done")
+            && row.is_worker()
+            && row.worker_needs_you();
     }
     // A session waiting for approval counts on every orchestrator above it, so a nested
     // orchestrator's stuck thread turns the top crew badge red too (CDXC:SessionStatus 2026-10-27

@@ -958,6 +958,16 @@ impl GhostexGpuiApp {
             }
             return;
         }
+        // The where pill of a Ghostex AI chat: another computer's Ghostex AI, or this chat's own
+        // computer's (native_chat/where_pill.rs).
+        if action == "openGhostexAi" {
+            if let Some(machine_id) = message.get("machineId").and_then(serde_json::Value::as_str) {
+                let command =
+                    serde_json::json!({ "type": "chief", "op": "open", "machineId": machine_id });
+                self.run_native_sidebar_chief_command(&command, window, cx);
+            }
+            return;
+        }
         // The pill strip's Remote screen button (native_chat/remote_screen_pill.rs): the rail menu's
         // own open, whose window says why a screen can't open.
         if action == "openRemoteScreen" {

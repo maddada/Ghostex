@@ -527,7 +527,7 @@ impl<'a> Plan<'a> {
         }
         let ids: Vec<String> = chats.iter().map(|moved| moved.chat.clone()).collect();
         let to = match target == FLOW_UNGROUPED {
-            true => "No project".to_string(),
+            true => crate::CHATS_NAME.to_string(),
             false => self.lane_name(&target),
         };
         // Where to comes before a title, which can be long and is cut off in a toast.
