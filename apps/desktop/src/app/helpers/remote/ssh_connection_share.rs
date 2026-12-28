@@ -391,7 +391,9 @@ pub(crate) fn gpui_remote_ssh_reuse_control_socket(
 /// The host the machine's SSH connection goes to, with an alias of the user's SSH config looked up.
 #[cfg(not(ghostex_web))]
 pub(crate) fn gpui_remote_ssh_host_name(config: &GpuiRemoteMachineConfig) -> Option<String> {
-    use crate::app::helpers::remote::ssh_process::gpui_run_remote_process;
+    use crate::app::helpers::remote::ssh_process::{
+        gpui_remote_ssh_executable, gpui_run_remote_process,
+    };
     use std::time::Duration;
 
     let mut arguments = vec!["-G".to_string()];
