@@ -11,7 +11,7 @@ use super::file_actions::{FileMenuExt as _, image_file_path};
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::helpers::ThrottledAnimationExt as _;
 use crate::app::native_chat::cursor::ChatCursor as _;
-use crate::app::window::native_modal_kit::sideways_scroller;
+use crate::app::window::native_modal_kit::sideways_room::sideways_scroller;
 use base64::Engine as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{

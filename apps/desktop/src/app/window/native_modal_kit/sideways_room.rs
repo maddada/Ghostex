@@ -61,6 +61,7 @@ pub(crate) fn sideways_scroller(handle: &ScrollHandle) -> impl IntoElement + use
 }
 
 /// The room of the sideways scrollers under the pointer; `None` when there are none.
+#[cfg_attr(ghostex_web, allow(dead_code))]
 pub(crate) fn sideways_room(window: &Window) -> Option<SidewaysRoom> {
     let here = window.window_handle().window_id();
     ON_SCREEN.with_borrow(|all| {
@@ -68,7 +69,7 @@ pub(crate) fn sideways_room(window: &Window) -> Option<SidewaysRoom> {
             .iter()
             .filter_map(Weak::upgrade)
             .filter(|of| of.window == here && of.hitbox.should_handle_scroll(window));
-        under.fold(None, |room, scroller| {
+        under.fold(None, |room: Option<SidewaysRoom>, scroller| {
             let room = room.unwrap_or_default();
             let gone = -scroller.handle.offset().x.as_f32();
             let most = scroller.handle.max_offset().x.as_f32();

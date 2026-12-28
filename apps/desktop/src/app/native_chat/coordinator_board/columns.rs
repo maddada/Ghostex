@@ -1,7 +1,7 @@
 //! The board as columns over the chat.
 
 use super::*;
-use crate::app::window::native_modal_kit::sideways_scroller;
+use crate::app::window::native_modal_kit::sideways_room::sideways_scroller;
 
 impl NativeChatView {
     /// A card's ×, floating over its top-right corner like a badge while the card is hovered (or

@@ -15,7 +15,7 @@ use super::palette::KanbanPalette;
 use super::state::KanbanPanel;
 use crate::GhostexGpuiApp;
 use crate::app::model::TitlebarMode;
-use crate::app::window::native_modal_kit::sideways_scroller;
+use crate::app::window::native_modal_kit::sideways_room::sideways_scroller;
 
 impl GhostexGpuiApp {
     /// CDXC:ProjectBoard 2026-09-30 DECISION:

@@ -8,7 +8,7 @@ use ghostex_islands_core::{Hit, Phase, Point, Route, Sideways};
 use gpui::{App, Window};
 
 use super::stage::IslandsStage;
-use crate::app::window::native_modal_kit::sideways_room;
+use crate::app::window::native_modal_kit::sideways_room::sideways_room;
 use crate::cef::{CefBrowser, PageSwipe};
 
 /// A page too busy to say by then does not hold the strip up any longer.

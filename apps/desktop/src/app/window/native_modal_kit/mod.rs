@@ -52,7 +52,6 @@ pub(crate) use select::*;
 pub(crate) use shell::*;
 pub(crate) use side_list::*;
 pub(crate) use side_list_choice::*;
-pub(crate) use sideways_room::*;
 pub(crate) use skinned::*;
 pub(crate) use strip_wheel::*;
 pub(crate) use words::*;

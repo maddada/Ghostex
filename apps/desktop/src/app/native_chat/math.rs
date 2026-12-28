@@ -11,7 +11,7 @@
 
 use super::appearance::ChatAppearance;
 use crate::app::native_chat::cursor::ChatCursor as _;
-use crate::app::window::native_modal_kit::sideways_scroller;
+use crate::app::window::native_modal_kit::sideways_room::sideways_scroller;
 use gpui::{
     App, ClipboardItem, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Rgba,
     ScrollHandle, StatefulInteractiveElement as _, Styled as _, Window, div, img, px, svg,
