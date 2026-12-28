@@ -3,13 +3,11 @@
 //! that opens a session (a sidebar row, a notification, Quick Access, `ghostex focus`, one just
 //! created) ends here instead of in a tab of today's window.
 
-use std::time::Duration;
-
 use ghostex_gx_core::{
-    MachineId, SessionKey, session_chat_view_unavailable_showing_cloud_pages,
-    session_claude_cloud_page,
+    MachineId, SessionKey, is_pending_session_id,
+    session_chat_view_unavailable_showing_cloud_pages, session_claude_cloud_page,
 };
-use ghostex_islands_core::{Action, Content, ContentId, ContentKind, TileId};
+use ghostex_islands_core::{Action, Content, ContentId, ContentKind};
 use gpui::{Context, Entity};
 use serde_json::json;
 
@@ -24,9 +22,6 @@ use crate::app::model::{
 use crate::app::native_chat::state::{NativeChatView, PendingDraftSend};
 use crate::app::row_open::RowOpen;
 use crate::app::session_chat_surfaces::session_chat_agent_for_icon;
-
-/// How long a pane keeps the place for what was picked in its empty tab.
-const TAB_WAITS: Duration = Duration::from_secs(20);
 
 impl GhostexGpuiApp {
     /// Takes a request to show a local session. `false` when this window shows today's window,
@@ -122,6 +117,10 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> Option<Content> {
         let asked = self.take_row_open(&session);
+        if is_pending_session_id(&session.session_id) && self.failed_start(&session).is_none() {
+            self.islands_wait_for_row(&session, asked, cx);
+            return None;
+        }
         if self.session_popups.containing(&session).is_some() && self.pops_out_now(&session) {
             self.islands_follow_popups(cx);
         }
@@ -140,6 +139,7 @@ impl GhostexGpuiApp {
             .map(|content| content.kind)
             .or_else(|| self.island_kind(&session, wants))
         else {
+            self.islands_pick_ended(Some(&session), cx);
             self.islands_open_cloud_chat(&session, cx);
             return None;
         };
@@ -154,22 +154,22 @@ impl GhostexGpuiApp {
                 self.request_session_chat_launch_draft(shell_id(content.id), cx);
             }
         }
+        let waited = self.island_gives_place(&session);
+        let waited = waited.filter(|_| open.is_none());
+        if let Some(pane) = waited {
+            self.island_is_now(pane, content, session.clone(), cx);
+        }
         let first = stage.read(cx).scene.lanes.list().is_empty();
         if first && self.gx_store_chat_is_unused(&session) == Some(true) {
             self.islands.lanes.message_boxes.insert(content.id);
         }
         let (row, order) = self.islands_row_for(&session, Some(content.id), cx);
-        let tab_of = self.tab_that_waits(open.is_some(), asked).filter(|tile| {
-            let lane = stage.read(cx).scene.lanes.lane_of(*tile);
-            lane.is_some_and(|lane| lane.id == row.lane)
-        });
-        let over = match asked {
+        let over = match asked.filter(|_| waited.is_none()) {
             Some(RowOpen::InPlace) => self.islands_chats_by_use(cx),
             Some(RowOpen::Beside) | None => Vec::new(),
         };
-        stage.update(cx, |stage, cx| match tab_of {
-            Some(tile) => stage.open_tab_in(tile, content, cx),
-            None => stage.open_content(content, &row, &order, &over, cx),
+        stage.update(cx, |stage, cx| {
+            stage.open_content(content, &row, &order, &over, cx)
         });
         if wake && kind == ContentKind::Terminal {
             self.ensure_island_terminal(content.id, cx);
@@ -181,14 +181,6 @@ impl GhostexGpuiApp {
             self.islands_focus_moved(cx);
         }
         Some(content)
-    }
-
-    /// The pane in whose empty tab the user picked the chat or terminal that opens now. A row of the
-    /// sidebar opened meanwhile is not that one.
-    fn tab_that_waits(&mut self, open: bool, asked: Option<RowOpen>) -> Option<TileId> {
-        let waits = self.islands.tab_waits.take_if(|_| asked.is_none());
-        let (tile, since) = waits.filter(|_| !open)?;
-        (since.elapsed() < TAB_WAITS).then_some(tile)
     }
 
     /// Opens a side chat, or goes to it, as a pane of its own right of its main chat.
@@ -234,7 +226,7 @@ impl GhostexGpuiApp {
     /// The chats open in the strips, the one used last first: what a click in the sidebar opens a
     /// session in the place of. An agent's session is one in its terminal too; it goes on running
     /// like any chat that is closed here. A plain terminal is none: closing it would end it.
-    fn islands_chats_by_use(&self, cx: &gpui::App) -> Vec<ContentId> {
+    pub(super) fn islands_chats_by_use(&self, cx: &gpui::App) -> Vec<ContentId> {
         let Some(stage) = self.islands.stage.as_ref() else {
             return Vec::new();
         };
@@ -398,6 +390,7 @@ impl GhostexGpuiApp {
             }
             return;
         }
+        let waiting: Vec<_> = closing.iter().map(|content| content.id).collect();
         let pages = closing
             .iter()
             .filter_map(|content| {
@@ -422,6 +415,9 @@ impl GhostexGpuiApp {
             )
         {
             return;
+        }
+        for pane in waiting {
+            self.island_pick_was_closed(pane, cx);
         }
         let focused = self.islands.focused;
         let closed = pages.iter().find(|(id, _)| Some(*id) == focused);
@@ -556,7 +552,7 @@ impl GhostexGpuiApp {
         true
     }
 
-    fn island_is_now(
+    pub(super) fn island_is_now(
         &mut self,
         island: ContentId,
         chat: Content,
