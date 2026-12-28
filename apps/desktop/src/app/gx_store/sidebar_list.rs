@@ -690,13 +690,25 @@ impl GhostexGpuiApp {
         self.gx_store_replay_held_sidebar_reveal(cx);
         // A new session in Drafts opens it; this may rebuild the list, re-entering here once.
         self.gx_store_open_arrived_drafts(cx);
-        let carry_moved = self
-            .gx_store
-            .sidebar_list
-            .installed_carry
-            .map(|(key, _)| key)
-            != Some(self.gx_store_sidebar_carry_key());
-        if !changed && !carry_moved {
+        let carry_moved = self.gx_store.sidebar_list.installed_carry
+            != Some((
+                self.gx_store_sidebar_carry_key(),
+                self.gx_store.menu_host.generation(),
+            ));
+        // CDXC:Sidebar 2026-12-28 WHY:
+        // Some store and settings changes alter only the built menus without changing `SidebarView`
+        // itself — for example adding or renaming an unused custom tag ("Show only tagged" and
+        // "Tag Sessions"), adding or removing a Cloud Box with no drawn sessions ("Cloud Box
+        // Sessions"), editing a collection/Space/workspace outside the active view, changing a
+        // menu-only setting, or reloading a machine whose capabilities changed. Skipping install
+        // when `changed` is false left those menus stale until an unrelated sidebar update arrived.
+        let menu_inputs_moved = changes.side_state.custom_session_tags
+            || changes.side_state.project_collections
+            || changes.side_state.spaces
+            || changes.cloud_boxes_changed
+            || !changes.machines_reloaded.is_empty()
+            || settings_moved;
+        if !changed && !carry_moved && !menu_inputs_moved {
             return;
         }
         if !changed {
