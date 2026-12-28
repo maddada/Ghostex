@@ -41,6 +41,8 @@ use super::view::{
 /// The inputs of one group, so a group that nothing touched is kept as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct GroupKey {
+    /// A muted project's hover says what waits in its session groups too.
+    waits_in_groups: usize,
     /// The cache's number for every row of the group, in order. A rebuilt row gets a new number,
     /// so this says both "the same rows" and "the same values" without holding on to anything.
     rows: Vec<u64>,
@@ -1021,14 +1023,29 @@ impl SidebarViewModel {
                 .iter()
                 .flat_map(|plan| plan.rows.iter().map(|row| &row.row)),
         );
+        // What waits in a muted project's session groups, which the project's hover counts too.
+        let mut waits_in_groups: HashMap<String, usize> = HashMap::new();
+        for plan in plans.iter().filter(|plan| plan.project.is_none()) {
+            let waits = plan.rows.iter().filter(|row| row.row.waits_muted()).count();
+            if let Some(owner) = (waits > 0)
+                .then(|| super::assemble::owner_project_group_id(&plan.group_id))
+                .flatten()
+            {
+                *waits_in_groups.entry(owner).or_default() += waits;
+            }
+        }
         let mut builds: BTreeMap<String, GroupBuild> = BTreeMap::new();
         for plan in &plans {
+            let waits_in_groups = (waits_in_groups.get(&plan.group_id))
+                .copied()
+                .unwrap_or_default();
             let key = group_key(
                 plan,
                 &drawn_focus,
                 effective,
                 &thread_tallies,
                 &coordinator_titles,
+                waits_in_groups,
             );
             let prev_cached = previous
                 .as_mut()
@@ -1098,6 +1115,7 @@ impl SidebarViewModel {
                     now_ms,
                     reusable_folded,
                     self.groups_only,
+                    waits_in_groups,
                 );
                 if let Some(replaced) = prev_cached {
                     retired.replaced_groups.push(replaced);
@@ -1259,10 +1277,7 @@ fn resolve_row(
         .loaded(machine)
         .and_then(|loaded| loaded.project(project_id))
         .is_some_and(|project| project.autopilot_supervisor_project);
-    let muted = store
-        .loaded(machine)
-        .and_then(|loaded| loaded.project(project_id))
-        .is_some_and(|project| project.muted || project.muted_by_space);
+    let muted = project_is_muted(store, machine, project_id);
     if let Some(row) = state
         .rows
         .get(project_id)
@@ -1388,13 +1403,14 @@ fn subworker_rows(
         .collect();
     keys.iter()
         .filter_map(|key| {
-            if let Some(row) = state.box_rows.get(key) {
+            let muted = project_is_muted(store, &key.machine, &key.project_id);
+            if let Some(row) = (state.box_rows.get(key)).filter(|row| row.row.muted == muted) {
                 return Some(row.clone());
             }
             let session = store
                 .machine(&key.machine)?
                 .effective_session(&key.project_id, &key.session_id)?;
-            let row = session_row(
+            let mut row = session_row(
                 key.clone(),
                 &session,
                 super::inputs::CloseAfterDoneInput::from_session(&session).as_ref(),
@@ -1404,6 +1420,7 @@ fn subworker_rows(
                     .get(&key.to_sidebar_session_id()),
                 context,
             );
+            row.muted = muted;
             state.next_row_id += 1;
             state.work.rows_built += 1;
             let row = RowRef {
@@ -1435,6 +1452,15 @@ fn gbot_remote_chat_rows(
         .iter()
         .filter_map(|chat| foreign_session_row(state, store, machine, None, chat, inputs, context))
         .collect()
+}
+
+/// Every builder of a row asks this, and keeps a row only while the answer is the same.
+pub(super) fn project_is_muted(
+    store: &PresentationStore,
+    machine: &MachineId,
+    project_id: &str,
+) -> bool {
+    (store.machine(machine)).is_some_and(|entry| entry.project_is_muted(project_id))
 }
 
 /// The row of a session another computer runs, built from that computer's own session: marked as
@@ -1502,8 +1528,10 @@ pub(super) fn borrowed_session_row(
         .machine(machine_id)
         .map(|tab| tab.short_name.trim().to_string())
         .filter(|short| !short.is_empty());
+    let muted = project_is_muted(store, &key.machine, &key.project_id);
     if let Some(row) = rows.get(&key).filter(|row| {
         row.row.coordinator_parent.as_ref() == parent
+            && row.row.muted == muted
             && row.row.thread_state == thread.thread_state
             && row.row.computer_name.as_deref() == Some(computer_name.as_str())
             && row.row.machine_short_name == short_name
@@ -1521,6 +1549,7 @@ pub(super) fn borrowed_session_row(
         inputs.host.local_delayed_sends.get(&sidebar_id),
         context,
     );
+    row.muted = muted;
     row.coordinator_parent = parent.cloned();
     row.is_subworker |= thread.is_subworker;
     row.started_by_coordinator |= thread.started_by_coordinator;
@@ -1548,7 +1577,8 @@ fn resolve_box_row(
     inputs: &SidebarInputs,
     context: &RowContext<'_>,
 ) -> Option<RowRef> {
-    if let Some(row) = state.box_rows.get(key) {
+    let muted = project_is_muted(core.presentation(), &key.machine, &key.project_id);
+    if let Some(row) = (state.box_rows.get(key)).filter(|row| row.row.muted == muted) {
         return Some(row.clone());
     }
     let session = core
@@ -1568,6 +1598,7 @@ fn resolve_box_row(
             cloud_box,
         ));
     }
+    row.muted = muted;
     // Listed with the sessions, never Drafts: the rows of a box that is not up (`cached_box_snapshot`)
     // carry no draft flag, so a not-started agent jumped out of Drafts when its box stopped.
     row.is_draft = false;
@@ -1678,9 +1709,11 @@ pub(super) fn group_key(
     inputs: &SidebarInputs,
     thread_tallies: &HashMap<SessionKey, ThreadTally>,
     coordinator_titles: &HashMap<SessionKey, String>,
+    waits_in_groups: usize,
 ) -> GroupKey {
     let is_active = focus.active_group_id.as_deref() == Some(plan.group_id.as_str());
     GroupKey {
+        waits_in_groups,
         rows: plan.rows.iter().map(|row| row.id).collect(),
         title: plan.title.clone(),
         storage_id: plan.storage_id.clone(),

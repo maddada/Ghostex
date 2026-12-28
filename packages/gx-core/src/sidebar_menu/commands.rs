@@ -582,8 +582,9 @@ pub(crate) mod message {
         json!({ "type": "setProjectMuted", "groupId": group_id, "muted": muted })
     }
 
-    pub(crate) fn set_space_muted(space_id: &str, muted: bool) -> Value {
-        json!({ "type": "setSpaceMuted", "spaceId": space_id, "muted": muted })
+    /// `machine_id` is the other computer whose Space it is; the host looks here first.
+    pub(crate) fn set_space_muted(space_id: &str, machine_id: Option<&str>, muted: bool) -> Value {
+        json!({ "type": "setSpaceMuted", "spaceId": space_id, "machineId": machine_id, "muted": muted })
     }
 
     pub(crate) fn set_project_autopilot(project_id: &str, on: bool) -> Value {

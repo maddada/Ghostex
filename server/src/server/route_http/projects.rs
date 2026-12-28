@@ -157,6 +157,11 @@ pub(super) async fn route_projects_http(
             body_json,
             move |repository, _, params, _| {
                 use crate::domain::repository::ListProjectsResult;
+                let mutes = slim_payloads::wants(params, "mutes");
+                let named = |list| match mutes {
+                    true => ListProjectsResult::WithMutes(Box::new(list)),
+                    false => list,
+                };
                 let list = if slim_payloads::wants(params, "checkOnly") {
                     Ok(ListProjectsResult::Read(Vec::new()))
                 } else if slim_payloads::wants(params, "slim") {
@@ -179,23 +184,20 @@ pub(super) async fn route_projects_http(
                             return Ok(ListProjectsResult::Current(revision));
                         }
                         let rows = repository.project_metadata_result(None)?;
-                        return Ok(match rows {
+                        return Ok(named(match rows {
                             ListProjectsResult::Cached(set)
                                 if repository.projects_revision()? == revision =>
                             {
                                 ListProjectsResult::Versioned(set, revision)
                             }
                             rows => rows,
-                        });
+                        }));
                     }
                     repository.project_metadata_result(only)
                 } else {
                     repository.list_projects_result()
                 }?;
-                Ok(match slim_payloads::wants(params, "mutes") {
-                    true => ListProjectsResult::WithMutes(Box::new(list)),
-                    false => list,
-                })
+                Ok(named(list))
             },
         ).await,
         "/api/listRecentProjects" => handle_domain_http(

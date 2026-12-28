@@ -740,6 +740,9 @@ pub struct FoldedStatus {
 
 impl FoldedStatus {
     pub(crate) fn add(&mut self, row: &SessionRow) {
+        if row.muted {
+            return;
+        }
         // A thread that is not moving, or failed, is the same red: it needs someone to look (a
         // failed card's own status is that red too, `UnifiedStatus::Failed`).
         if row.awaiting_approval
@@ -927,7 +930,13 @@ impl SessionRow {
     /// A worker that counts as working for its coordinator's yellow dot (`crew_working_dot`): its
     /// thread is working, as on the crew badge, or its agent is busy.
     pub(crate) fn worker_is_working(&self) -> bool {
-        self.thread_state.as_deref() == Some("working") || self.activity == "working"
+        !self.muted
+            && (self.thread_state.as_deref() == Some("working") || self.activity == "working")
+    }
+
+    /// A worker that waits on something only the user can fix, for its coordinator's red dot.
+    pub(crate) fn worker_needs_you(&self) -> bool {
+        !self.muted && self.needs_user_only
     }
 
     /// The dots a coordinator row draws in place of its own while a worker under it works
@@ -1006,7 +1015,10 @@ impl SessionRow {
     pub fn waits_muted(&self) -> bool {
         self.muted
             && !self.is_worker()
-            && (self.awaiting_approval || self.has_question() || self.has_failed())
+            && (self.awaiting_approval
+                || self.has_question()
+                || self.has_failed()
+                || (self.activity == "attention" && self.attention_needs_input))
     }
 
     pub fn has_question(&self) -> bool {

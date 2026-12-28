@@ -94,12 +94,35 @@ impl InboxProject {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct MutedSpace {
+    /// The first computer that names it.
+    pub machine: MachineId,
+    pub space_id: String,
+    pub name: String,
+    /// Its projects, each with its computer: ids are unique on one computer only.
+    pub projects: Vec<(MachineId, String)>,
+}
+
+impl MutedSpace {
+    /// How many pings wait in its projects.
+    pub fn pending_pings(&self, list: &InboxList) -> usize {
+        (list.projects.iter())
+            .filter(|project| {
+                (self.projects.iter())
+                    .any(|(machine, id)| *machine == project.machine && *id == project.project_id)
+            })
+            .map(InboxProject::pending_pings)
+            .sum()
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct InboxList {
     /// Every project with something in it, or that is muted or left out, in the sidebar's order.
     pub projects: Vec<InboxProject>,
-    /// The muted Spaces with their computer: `{spaceId, name, icon, color, projectIds}`.
-    pub muted_spaces: Vec<(MachineId, Value)>,
+    /// The muted Spaces, one entry for a Space that several computers have.
+    pub muted_spaces: Vec<MutedSpace>,
     /// The offline computers that had something waiting when last read.
     pub offline: Vec<String>,
     /// Every computer whose rows are left out while it is offline.
@@ -278,11 +301,17 @@ pub fn joined_inbox(machines: &[MachineInbox<'_>]) -> InboxList {
         }
         joined.loaded = true;
         for space in list["mutedSpaces"].as_array().into_iter().flatten() {
-            let same = |(_, other): &(MachineId, Value)| other["spaceId"] == space["spaceId"];
-            if !joined.muted_spaces.iter().any(same) {
-                joined
-                    .muted_spaces
-                    .push((computer.machine.clone(), space.clone()));
+            let members = (space["projectIds"].as_array().into_iter().flatten())
+                .filter_map(|id| Some((computer.machine.clone(), id.as_str()?.to_string())));
+            let id = space["spaceId"].as_str().unwrap_or_default();
+            match (joined.muted_spaces.iter_mut()).find(|other| other.space_id == id) {
+                Some(other) => other.projects.extend(members),
+                None => joined.muted_spaces.push(MutedSpace {
+                    machine: computer.machine.clone(),
+                    space_id: id.to_string(),
+                    name: space["name"].as_str().unwrap_or_default().to_string(),
+                    projects: members.collect(),
+                }),
             }
         }
         projects.sort_by_key(|project| {

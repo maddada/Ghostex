@@ -670,8 +670,7 @@ pub(super) fn project_info(project: &Value) -> Option<ProjectInfo> {
         name,
         path,
         computer: None,
-        // `take_marked_projects` marked another computer's; a stored row has no such field.
-        muted: project["muted"] == true || crate::inbox_list::is_muted(project),
+        muted: crate::inbox_list::is_muted(project),
     })
 }
 

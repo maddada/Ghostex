@@ -649,21 +649,14 @@ impl InboxPage {
     fn render_muted_space(
         &self,
         list: &InboxList,
-        machine: &ghostex_gx_core::MachineId,
-        space: &serde_json::Value,
+        space: &ghostex_gx_core::MutedSpace,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let space_id = text(space, "spaceId").to_string();
-        let machine_id = machine.remote_id().map(str::to_string);
-        let members = space["projectIds"].as_array().map_or(0, Vec::len);
-        let waits: usize = (list.projects.iter())
-            .filter(|project| {
-                (space["projectIds"].as_array().into_iter().flatten())
-                    .any(|id| id == project.project_id.as_str())
-            })
-            .map(InboxProject::pending_pings)
-            .sum();
+        let space_id = space.space_id.clone();
+        let machine_id = space.machine.remote_id().map(str::to_string);
+        let members = space.projects.len();
+        let waits = space.pending_pings(list);
         let projects = format!("{members} project{}", if members == 1 { "" } else { "s" });
         let note = match waits {
             0 => projects,
@@ -674,7 +667,7 @@ impl InboxPage {
         let at_rest = self.at_rest(&key, cx);
         self.rests(foot_row(&key), &key, cx)
             .child(icon_at("titlebar/stack.svg", 15.0, p.muted))
-            .child(foot_title(masked_string(text(space, "name")), p))
+            .child(foot_title(masked_string(space.name.clone()), p))
             .child(foot_note(note, p))
             .children((!at_rest).then(|| {
                 small_button(
@@ -756,8 +749,8 @@ impl InboxPage {
                 })),
             );
             if self.muted_open {
-                for (machine, space) in spaces {
-                    column = column.child(self.render_muted_space(&list, machine, space, p, cx));
+                for space in spaces {
+                    column = column.child(self.render_muted_space(&list, space, p, cx));
                 }
                 for project in muted {
                     column = column.child(self.render_muted(project, p, cx));

@@ -196,6 +196,7 @@ pub(crate) fn build_group(
     now_ms: u64,
     reusable_folded_worktrees: Option<Arc<Vec<FoldedWorktree>>>,
     skip_folded_worktrees: bool,
+    waits_in_groups: usize,
 ) -> GroupBuild {
     let rows: Vec<Arc<SessionRow>> = plan.rows.iter().map(|row| row.row.clone()).collect();
     let is_active = focus.active_group_id.as_deref() == Some(plan.group_id.as_str());
@@ -291,12 +292,30 @@ pub(crate) fn build_group(
                     plan,
                     project,
                     super::own_rows::own_row_count(&sessions),
-                    summary.muted_waiting,
+                    summary.muted_waiting + waits_in_groups,
                     home_folder,
                 )
             }),
             is_active,
-            project_context: plan.project.as_deref().map(project_context_view),
+            project_context: plan.project.as_deref().map(|project| {
+                let mut project = project_context_view(project);
+                // One computer's copy of a merged project is muted and another's isn't (it was away
+                // then): its chats still tell the user, so the header offers Mute.
+                let machine = (plan.remote_machine.as_ref())
+                    .map_or(super::LOCAL_MACHINE_ID, |machine| &machine.machine_id);
+                let tells = |row: &RowRef| {
+                    !row.row.muted
+                        && row.row.coordinator_parent.is_none()
+                        && (row.row.key.as_ref()).is_some_and(|key| {
+                            key.machine.remote_id().unwrap_or(super::LOCAL_MACHINE_ID) != machine
+                        })
+                };
+                if plan.machine_names.len() > 1 && plan.rows.iter().any(tells) {
+                    project.muted = false;
+                    project.muted_by_space = false;
+                }
+                project
+            }),
             summary,
             collapsed,
             lane: plan

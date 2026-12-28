@@ -361,7 +361,12 @@ impl ProjectPlaces<'_, '_> {
                     MenuItem::row(
                         &format!("Unmute {}", space.name),
                         "bell",
-                        command(message::set_space_muted(&space.space_id, false)),
+                        command(message::set_space_muted(
+                            &space.space_id,
+                            (crate::ProjectKey::parse_sidebar_group_id(group_id).as_ref())
+                                .and_then(|project| project.machine.remote_id()),
+                            false,
+                        )),
                     )
                 })
                 .into_iter()

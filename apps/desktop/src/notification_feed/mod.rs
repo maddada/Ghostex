@@ -304,11 +304,6 @@ impl GpuiNotificationFeedItem {
     }
 
     fn from_bridge_value(value: &serde_json::Value) -> Option<Self> {
-        // A muted project's rows are sent, already read, but the bell leaves them out
-        // (CDXC:Mute in server/src/notification_feed/store.rs).
-        if value["muted"] == true {
-            return None;
-        }
         let text = |key: &str| value.get(key)?.as_str().map(str::to_string);
         let id = text("id")?;
         if !notification_feed_id_is_safe(&id) {
@@ -491,6 +486,9 @@ impl GpuiNotificationFeedState {
             .get("items")?
             .as_array()?
             .iter()
+            // A muted project's rows are sent, already read, but the bell leaves them out
+            // (CDXC:Mute in server/src/notification_feed/store.rs).
+            .filter(|item| item["muted"] != true)
             .map(GpuiNotificationFeedItem::from_bridge_value)
             .collect::<Option<Vec<_>>>()?;
         let unseen_count = message

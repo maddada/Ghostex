@@ -191,33 +191,53 @@ pub(crate) fn publish_mutes(state: &AppState) {
     }
 }
 
-fn try_publish_mutes(state: &AppState) -> Result<(), String> {
-    // One at a time: an answer read before a newer choice must not land after it.
-    static PUBLISHING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _publishing = PUBLISHING.lock().unwrap_or_else(|held| held.into_inner());
+pub(crate) fn try_publish_mutes(state: &AppState) -> Result<(), String> {
+    // One at a time: an answer read before a newer choice must not land after it. It holds the
+    // projects whose rows could not be sent, for the next time.
+    static PUBLISHING: std::sync::Mutex<std::collections::BTreeSet<String>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let mut unsent = PUBLISHING.lock().unwrap_or_else(|held| held.into_inner());
     let db = crate::storage::open_gxserver_database(&state.paths).map_err(|e| e.to_string())?;
     let repository = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
-    let changed = inbox_list::refresh_mutes(&db, &state.paths)?;
-    if changed.is_empty() {
+    unsent.extend(inbox_list::refresh_mutes(&db, &state.paths)?);
+    if unsent.is_empty() {
         return Ok(());
     }
-    for project_id in &changed {
-        // What came while it was muted is old news: in the bell already read, and never told again.
-        if inbox_list::mute_of(project_id, None) == (false, false) {
-            let _ =
-                crate::notification_feed::store::mark_project_notifications_read(&db, project_id);
+    let mut failed = None;
+    for project_id in std::mem::take(&mut *unsent) {
+        // The choice outlives a project that was deleted.
+        if matches!(
+            repository.get_project_without_session_history(&project_id),
+            Ok(None)
+        ) {
+            continue;
         }
-        let _ = crate::server::schedule_presentation_project_delta(
-            state,
-            &db,
-            &repository,
-            project_id,
-            "projectUpdated",
-        );
+        // What came while it was muted is old news: in the bell already read, and never told again.
+        let read = match inbox_list::mute_of(&project_id, None) == (false, false) {
+            true => {
+                crate::notification_feed::store::mark_project_notifications_read(&db, &project_id)
+                    .map(drop)
+            }
+            false => Ok(()),
+        };
+        let sent = read.and_then(|()| {
+            crate::server::schedule_presentation_project_delta(
+                state,
+                &db,
+                &repository,
+                &project_id,
+                "projectUpdated",
+            )
+            .map(drop)
+        });
+        if let Err(error) = sent {
+            failed = Some(error.message);
+            unsent.insert(project_id);
+        }
     }
     crate::notification_feed::broadcast_notification_feed_changed(state);
     inbox_list::hurry();
-    Ok(())
+    failed.map_or(Ok(()), Err)
 }
 
 /// Mutes one Space or unmutes it, leaving everything else in the document as it is.

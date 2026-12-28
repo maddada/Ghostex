@@ -82,6 +82,8 @@ fn publish_sidebar_spaces_switch(
     }));
     drop(event_sequence);
     // A muted Space mutes only while there are Spaces.
-    super::inbox_http::publish_mutes(state);
-    Ok(())
+    super::inbox_http::try_publish_mutes(state).map_err(|message| DomainStateError {
+        code: "internalError",
+        message,
+    })
 }

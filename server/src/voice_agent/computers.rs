@@ -159,10 +159,12 @@ fn read_listing(computer: &Computer, rows: &Value, projects: &Value) -> Listing 
     let projects: Vec<ProjectInfo> = crate::inbox_list::take_marked_projects(projects.clone())
         .iter()
         .flatten()
-        .filter_map(sessions::project_info)
-        .map(|mut project| {
+        .filter_map(|marked| {
+            let mut project = sessions::project_info(marked)?;
             project.computer = Some(computer.clone());
-            project
+            // That computer's own answer: an id means another project here.
+            project.muted = marked["muted"] == true;
+            Some(project)
         })
         .collect();
     let now = crate::presentation::now_iso();

@@ -2,7 +2,9 @@
 //! goes to its gxserver's Inbox choices, a Space's into this computer's Spaces document, written
 //! like Hide Space's (space_hide.rs).
 
-use ghostex_gx_core::{MachineId, ProjectKey, SpacesDocument, plan_space_muted};
+use ghostex_gx_core::{
+    MachineId, ProjectKey, SpacesDocument, copies_on_other_computers, plan_space_muted,
+};
 use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
@@ -49,6 +51,10 @@ impl GhostexGpuiApp {
     }
 
     fn gx_store_other_copies(&self, project: &ProjectKey) -> Vec<ProjectKey> {
+        // The list says it when it shows every computer's projects as one; else their origins do.
+        if !self.gx_store.sidebar_list.last_inputs.host.merge_machines {
+            return copies_on_other_computers(self.gx_store.core.presentation(), project);
+        }
         (self.gx_store.sidebar_list.view())
             .project_copies(&project.to_sidebar_group_id())
             .into_iter()
