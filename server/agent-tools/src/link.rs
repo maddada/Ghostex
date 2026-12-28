@@ -117,6 +117,8 @@ impl Link {
         let (Some(project_id), Some(session_id)) = (&self.project_id, &self.session_id) else {
             return false;
         };
+        // Held while the file is read, so an older read can't put an ended token back.
+        let mut held = self.token.lock().unwrap_or_else(PoisonError::into_inner);
         // Beside the token file of the gxserver this chat belongs to; an agent may pass on only
         // the variables it was told to, so the folder is not looked up again.
         let saved: Value = read_env("GHOSTEX_GXSERVER_AUTH_TOKEN_FILE")
@@ -133,7 +135,6 @@ impl Link {
             })
             .and_then(|entry| entry["token"].as_str())
             .filter(|token| token.starts_with("gxs_"));
-        let mut held = self.token.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(token) = present {
             *held = token.to_string();
         }
