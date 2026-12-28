@@ -216,17 +216,12 @@ impl GhostexGpuiApp {
         own.is_some() && direct_row(c, id).and_then(|r| r["serverId"].as_str()) == own
     }
 
-    /// Asks about removing the saved computer `id`.
+    /// Asks about removing the saved computer `id`. Its place in the group is looked up by what is
+    /// certain about it, not by what it reports.
     pub(crate) fn review_remote_removal(&mut self, id: &str, cx: &mut Context<Self>) {
-        #[cfg(not(ghostex_web))]
-        let member = self
-            .member_of(&self.native_sidebar.checks, id)
-            .map(|member| member.id);
-        #[cfg(ghostex_web)]
-        let member = None;
         let what = What {
             machine: Some(id.to_owned()),
-            member,
+            member: None,
             pairing: None,
         };
         self.review_removal(what, cx);
@@ -704,9 +699,11 @@ impl GhostexGpuiApp {
     /// and has its agents kept off here, which a saved entry may have done until now.
     #[cfg(not(ghostex_web))]
     fn end_pairings(&mut self, cx: &mut Context<Self>) {
-        let Some(remove) = self.native_sidebar.checks.removal.as_ref() else {
+        let Some(remove) = self.native_sidebar.checks.removal.as_mut() else {
             return;
         };
+        // These calls have limits of their own.
+        remove.step += 1;
         let (server, pressed) = (remove.server.clone(), remove.pairing.clone());
         let machine = remove.saved_as().map(str::to_owned);
         cx.spawn(async move |app, cx| {
@@ -729,7 +726,7 @@ impl GhostexGpuiApp {
                     let params = json!({ "deviceId": device });
                     answer = ask("/api/removePairedDevice", params, PAIRING_TIMEOUT).await?;
                 }
-                if let (Some(server), Some(_)) = (&server, &machine) {
+                if let Some(server) = &server {
                     let params = json!({ "serverId": server, "removed": true });
                     ask(
                         "/api/unregisterConnectedComputer",
