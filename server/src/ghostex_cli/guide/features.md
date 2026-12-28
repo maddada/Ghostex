@@ -32,7 +32,7 @@ Project-scoped side panel beside your agent sessions. Each project remembers its
   - **Opening outside closes it here**: a page or document you open in your browser or another app closes in Ghostex once it is open there. It stays when nothing could open it, or when you typed something that isn't sent or saved yet. To keep it open here as well, turn on **Keep the page open in Ghostex too** (`keepPageOpenWhenOpenedOutside`) under **Settings > Window & Layout > Power User Flags**.
 - **CLI & settings**: `ghostex open <path>`, `ghostex edit <file>`, `ghostex browser --help`, `ghostex issues start <ID> [--cloud]`. Key settings: `closeSidePanelWithLastTab`, `keepPageOpenWhenOpenedOutside`, `changesHideTestFiles`, `fileChangesOpenTarget`, `agentPreviewBrowser`, `browserFileOpenTarget`, `documentFileOpenTarget`, `otherFileOpenTarget`, `filesZoomPercent`, `keepViewsLoaded`.
 - **Gotchas**:
-  - Embedded Chromium plays WebM (VP9/AV1/Opus), not H.264/AAC (`.mp4`/`.mov`/`.m4a` open in the system player). Uninstalling the CEF web runtime hides Browser, VS Code, Issues, Canvas, and web views.
+  - Embedded Chromium plays MP4 (H.264/AAC) and WebM (VP9/AV1/Opus). HEVC (H.265) video plays only where the computer can decode it; otherwise a Play button opens it in the system player, as do links to `.mov`, `.avi`, `.mkv` and similar files. Uninstalling the CEF web runtime hides Browser, VS Code, Issues, Canvas, and web views.
   - Only the active view plus 2 recent tabs stay loaded unless `keepViewsLoaded` is on.
   - **Keep on Top** is unsupported on Linux Wayland; mobile **Changes** is read-only; Issues view is desktop-only.
 
