@@ -1739,6 +1739,7 @@ mod tests {
                 "mode": "newWorktree",
                 "text": "SPX-1 fix it",
                 "imagePaths": ["/a.png"],
+                    "holdsFirst": true,
                 "baseBranch": "main",
             }})
         );
@@ -1832,10 +1833,11 @@ mod tests {
     #[test]
     fn a_failure_gives_later_messages_back_behind_the_first_one() {
         let mut state = moving_state();
-        *state.session.queue_prompts = Some(vec![
+        let rows = vec![
             json!({ "id": "q2", "text": "second", "startupSend": true, "paused": true }),
             json!({ "id": "q3", "text": "third", "startupSend": true, "paused": true }),
-        ]);
+        ];
+        *state.session.queue_prompts = Some(rows.clone());
         state.menus.draft_worktree.poll_request = Some(99);
         let failed = json!({ "status": "failed", "message": "No.", "takesMessages": true });
         let effects = told(&mut state, 99, failed);
@@ -1857,6 +1859,9 @@ mod tests {
             })
             .count();
         assert_eq!(removed, 2);
+        // A queue gxserver sent before it removed them does not draw them again.
+        crate::session::apply::apply_server_queue_versioned(&mut state, &rows, Some(7), true);
+        assert_eq!(*state.session.queue_prompts, Some(Vec::new()));
         assert_eq!(tray(&state).expect("tray")["mode"], MODE_NEW);
     }
 

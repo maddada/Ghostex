@@ -131,11 +131,7 @@ fn queue_behind_first(
             None,
         )?;
         if held {
-            db.execute(
-                "UPDATE session_chat_queued_prompts SET paused = 1 WHERE promptId = ?1",
-                params![prompt.id],
-            )
-            .map_err(sql_error)?;
+            hold_row(db, to, &prompt.id)?;
         }
         Ok(prompt.id)
     })?;
@@ -152,6 +148,24 @@ fn queue_behind_first(
         "textBytes": text.len(),
         "queuedPromptId": prompt_id,
     }))
+}
+
+/// Pauses a row that was just added, behind the ones already held: the queue puts a new row ahead
+/// of paused ones, which would turn the messages around.
+fn hold_row(
+    db: &Connection,
+    of: (&str, &str),
+    prompt_id: &str,
+) -> std::result::Result<(), DomainStateError> {
+    db.execute(
+        "UPDATE session_chat_queued_prompts SET paused = 1, position = (
+             SELECT MAX(position) + 1 FROM session_chat_queued_prompts
+             WHERE projectId = ?2 AND sessionId = ?3)
+         WHERE promptId = ?1",
+        params![prompt_id, of.0, of.1],
+    )
+    .map_err(sql_error)?;
+    Ok(())
 }
 
 /// Ends the move of `from` with `write`, its waiting messages behind the first one of `to`.
@@ -185,12 +199,17 @@ fn move_held_rows(
                 |row| row.get(0),
             )
             .map_err(sql_error)?;
+        // Someone who closed the draft while the worktree was made still finds the chat with their
+        // messages: closing marked them Not sent, which ends here.
+        let closed = crate::session_chat_send_wake::CLOSED_SESSION_RETIRE_REASON;
         let rows = db
             .execute(
                 "UPDATE session_chat_queued_prompts
-                 SET projectId = ?3, sessionId = ?4, paused = 0, position = position + ?5
-                 WHERE projectId = ?1 AND sessionId = ?2 AND startupSend = 1 AND state = 'queued'",
-                params![from.0, from.1, to.0, to.1, behind],
+                 SET projectId = ?3, sessionId = ?4, paused = 0, position = position + ?5,
+                     state = 'queued', errorMessage = NULL
+                 WHERE projectId = ?1 AND sessionId = ?2 AND startupSend = 1
+                   AND (state = 'queued' OR (state = 'failed' AND errorMessage = ?6))",
+                params![from.0, from.1, to.0, to.1, behind, closed],
             )
             .map_err(sql_error)?;
         if rows > 0 {
@@ -301,11 +320,9 @@ mod tests {
             None,
         )
         .expect("a row");
-        db.execute(
-            "UPDATE session_chat_queued_prompts SET paused = ?2 WHERE promptId = ?1",
-            params![row.id, held],
-        )
-        .expect("held");
+        if held {
+            hold_row(db, to, &row.id).expect("held");
+        }
         row.id
     }
 
@@ -330,6 +347,9 @@ mod tests {
         let (_temp, db) = database();
         let second = send(&db, DRAFT, "second", true);
         let third = send(&db, DRAFT, "third", true);
+        // A failed move gives them back in this order.
+        let held: Vec<String> = queue(&db, DRAFT).into_iter().map(|row| row.1).collect();
+        assert_eq!(held, ["second", "third"]);
         let first = send(&db, NEW_CHAT, "first", false);
 
         assert_eq!(move_held_rows(&db, DRAFT, NEW_CHAT).expect("moved"), 2);
@@ -343,6 +363,32 @@ mod tests {
                 (second, "second".to_string(), false),
                 (third, "third".to_string(), false),
             ]
+        );
+    }
+
+    #[test]
+    fn a_draft_closed_meanwhile_still_hands_its_messages_over() {
+        let (_temp, db) = database();
+        let first = send(&db, DRAFT, "first", true);
+        let other = send(&db, DRAFT, "failed before", false);
+        let fail = |id: &str, reason: &str| {
+            db.execute(
+                "UPDATE session_chat_queued_prompts SET state = 'failed', errorMessage = ?2
+                 WHERE promptId = ?1",
+                params![id, reason],
+            )
+            .expect("failed");
+        };
+        fail(
+            &first,
+            crate::session_chat_send_wake::CLOSED_SESSION_RETIRE_REASON,
+        );
+        fail(&other, "The agent did not take it.");
+
+        assert_eq!(move_held_rows(&db, DRAFT, NEW_CHAT).expect("moved"), 1);
+        assert_eq!(
+            queue(&db, NEW_CHAT),
+            vec![(first, "first".to_string(), false)]
         );
     }
 

@@ -5,13 +5,12 @@
 
 use serde_json::{json, Value};
 
+use crate::composer::actions::delete_waiting;
 use crate::composer::queue::DraftVersion;
 use crate::composer::storage::{draft_key, encode_stored_draft, StoredDraftRecord};
 use crate::effect::Effect;
 use crate::menus::draft_worktree::MoveStatus;
-use crate::session::sends;
 use crate::state::{ChatContext, ChatState};
-use crate::wire::ChatRpcMethod;
 
 /// Whether a message sent now goes along with the running move.
 pub fn goes_along(state: &ChatState) -> bool {
@@ -207,24 +206,14 @@ pub(super) fn take_back(state: &mut ChatState) -> (Vec<String>, Vec<Effect>) {
     let first_is_here = first_row
         .as_ref()
         .is_some_and(|first| rows.iter().any(|row| &row.0 == first));
-    // Gone here at once: a chat with a queue counts as started, and loses its worktree choices.
-    if let Some(queue) = state.session.queue_prompts.as_ref() {
-        let left: Vec<Value> = queue
-            .iter()
-            .filter(|row| !rows.iter().any(|(id, _)| row["id"] == json!(id)))
-            .cloned()
-            .collect();
-        *state.session.queue_prompts = Some(left);
-    }
     let mut texts = Vec::new();
     let mut effects = Vec::new();
     if !first_is_here {
         texts.extend(message);
-        effects.extend(first_row.map(|row| remove_row(state, &row)));
+        effects.extend(first_row.iter().flat_map(|row| delete_waiting(state, row)));
     }
     for (prompt_id, text) in rows {
-        sends::drop_queued_send(state, &prompt_id);
-        effects.push(remove_row(state, &prompt_id));
+        effects.extend(delete_waiting(state, &prompt_id));
         texts.push(text);
     }
     let (waiting, dropped) = crate::composer::unsend::take_all_back(state);
@@ -232,12 +221,4 @@ pub(super) fn take_back(state: &mut ChatState) -> (Vec<String>, Vec<Effect>) {
     effects.extend(dropped);
     texts.retain(|text| !text.trim().is_empty());
     (texts, effects)
-}
-
-fn remove_row(state: &mut ChatState, prompt_id: &str) -> Effect {
-    Effect::SendRpc {
-        request_id: state.core.allocate_request_id(),
-        method: ChatRpcMethod::RemoveSessionChatQueuedPrompt,
-        params: Box::new(json!({ "promptId": prompt_id })),
-    }
 }

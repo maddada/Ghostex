@@ -1615,7 +1615,7 @@ mod tests {
         );
         assert_eq!(
             move_value(project, session),
-            json!({ "status": "failed", "message": "nope" })
+            json!({ "status": "failed", "message": "nope", "takesMessages": true })
         );
         // A failed move can be tried again.
         assert!(begin_move(project, session, "Creating…".to_string(), true));
@@ -1635,6 +1635,7 @@ mod tests {
                 "projectId": "P2",
                 "sessionId": "S2",
                 "firstPromptId": "Q2",
+                "takesMessages": true,
             })
         );
     }
