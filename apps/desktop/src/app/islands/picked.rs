@@ -11,7 +11,7 @@ use std::time::Duration;
 use ghostex_gx_core::{ProjectKey, SessionKey, is_pending_session_id};
 use ghostex_islands_core::{ContentId, ContentKind, geom::smoothstep};
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Context, IntoElement as _, Keystroke,
+    Animation, AnimationExt as _, AnyElement, Context, IntoElement as _, KeyDownEvent,
     ParentElement as _, Styled as _, div, px,
 };
 
@@ -218,18 +218,26 @@ impl GhostexGpuiApp {
     ///
     /// CDXC:Islands 2026-12-28 WHY:
     /// The pane looks like the chat that comes, so people start to write at once, and there is no message box yet to take it.
-    pub(super) fn island_types_ahead(&mut self, keystroke: &Keystroke) -> bool {
+    pub(super) fn island_types_ahead(&mut self, event: &KeyDownEvent) -> bool {
         let focused = self.islands.focused;
         let mut picked = self.islands.picked.iter_mut();
         let picked = picked.find(|picked| Some(picked.pane) == focused && !picked.terminal);
         let Some(picked) = picked else {
             return false;
         };
-        if let Some(text) = typed_text(keystroke) {
+        let keystroke = &event.keystroke;
+        let keys = keystroke.modifiers;
+        // AltGr comes as Ctrl and Alt on Windows: with it a German keyboard types its @.
+        let alt_gr = event.prefer_character_input && keys.control && keys.alt;
+        let text = match alt_gr {
+            true => keystroke.key_char.as_deref(),
+            false => typed_text(keystroke),
+        };
+        if let Some(text) = text.filter(|text| !text.contains(char::is_control)) {
             picked.typed.push_str(text);
             return true;
         }
-        let erases = keystroke.key == "backspace" && !keystroke.modifiers.modified();
+        let erases = keystroke.key == "backspace" && !keys.modified();
         if erases {
             picked.typed.pop();
         }

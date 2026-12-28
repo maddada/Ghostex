@@ -472,7 +472,7 @@ impl GhostexGpuiApp {
             self.islands_act(action, cx);
             return true;
         }
-        if free && !overview && self.island_types_ahead(&event.keystroke) {
+        if free && !overview && self.island_types_ahead(event) {
             return true;
         }
         // Typing goes to the island that last had the focus.
