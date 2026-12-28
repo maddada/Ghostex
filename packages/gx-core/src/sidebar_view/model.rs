@@ -727,10 +727,7 @@ impl SidebarViewModel {
         // failure emits `Lost`; the store maps only the second of those to `Stale`, so an
         // unreachable machine alternated faded and not faded once per rung, and each flip cost a
         // badge recount and a full install of the list.
-        let is_stale = !machine.is_local()
-            && store.machine(&machine).is_some_and(|entry| {
-                entry.loaded().is_some() && entry.connection().phase != crate::ConnectionPhase::Live
-            });
+        let is_stale = super::machines::is_out_of_reach(store, &machine);
         let machine_name = machine
             .remote_id()
             .map(|machine_id| {
@@ -1004,6 +1001,8 @@ impl SidebarViewModel {
                 &mut state.thread_rows,
             );
         }
+
+        super::machines::mark_rows_out_of_reach(store, &mut plans);
 
         // Each computer's Ghostex AI row reads that computer's name (`chief.rs`).
         super::chief::name_home_chief_rows(&mut plans, effective);
