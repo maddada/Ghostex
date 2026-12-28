@@ -108,12 +108,12 @@ impl Link {
         token.clone()
     }
 
-    /// Takes this session's present token after gxserver refused the one held here; `false` when
-    /// there is no newer one.
+    /// Takes this session's present token after gxserver refused `refused`; `false` when there is no
+    /// newer one. Another request refused at the same moment may have taken it already.
     ///
     /// CDXC:Connectors 2026-12-28 WHY:
     /// A session gets a new token when its terminal starts again, and its earlier one ends (security/session_tokens.rs). A Claude conversation that went to the background keeps running in Claude's own daemon while that happens, with this process and the ended token, and restarting the chat only attaches to it again. The CLI renews its token the same way (`present_session_token` in server/src/ghostex_cli/rpc.rs). Only the entry of the session named at the start is taken; the owner's token file is not read.
-    fn renew_token(&self) -> bool {
+    fn renew_token(&self, refused: &str) -> bool {
         let (Some(project_id), Some(session_id)) = (&self.project_id, &self.session_id) else {
             return false;
         };
@@ -134,13 +134,10 @@ impl Link {
             .and_then(|entry| entry["token"].as_str())
             .filter(|token| token.starts_with("gxs_"));
         let mut held = self.token.lock().unwrap_or_else(PoisonError::into_inner);
-        match present {
-            Some(token) if *held != token => {
-                *held = token.to_string();
-                true
-            }
-            _ => false,
+        if let Some(token) = present {
+            *held = token.to_string();
         }
+        *held != refused
     }
 
     /// `path`'s `result` for `params`, which get this chat's project and session. For callers with
@@ -203,16 +200,17 @@ impl Link {
                 }
                 return Err(CallError::Unreachable(NOT_RUNNING.to_string()));
             };
-            let (status, answer) = self
-                .exchange(
-                    &mut stream,
-                    (host, *port),
-                    path,
-                    &request_id,
-                    &body,
-                    deadline,
-                )
-                .map_err(|error| CallError::Unreachable(cut_off_text(&error)))?;
+            let token = self.token();
+            let (status, answer) = exchange(
+                &mut stream,
+                (host, *port),
+                &token,
+                path,
+                &request_id,
+                &body,
+                deadline,
+            )
+            .map_err(|error| CallError::Unreachable(cut_off_text(&error)))?;
             let answer: Value = serde_json::from_slice(&answer).unwrap_or(Value::Null);
             if status == 503 {
                 if let Some(delay) = server_starting_retry_after_value(&answer) {
@@ -224,7 +222,11 @@ impl Link {
             }
             // Refused before it ran, so it may be sent again; under a new id, so it can't join the
             // refused one.
-            if answer["error"] == "unauthorized" && !renewed && self.renew_token() {
+            if status == 401
+                && answer["error"] == "unauthorized"
+                && !renewed
+                && self.renew_token(&token)
+            {
                 renewed = true;
                 request_id = uuid::Uuid::new_v4().to_string();
                 continue;
@@ -232,38 +234,38 @@ impl Link {
             return result_of(status, answer);
         }
     }
+}
 
-    fn exchange(
-        &self,
-        stream: &mut TcpStream,
-        (host, port): (&str, u16),
-        path: &str,
-        request_id: &str,
-        body: &str,
-        deadline: Instant,
-    ) -> std::io::Result<(u16, Vec<u8>)> {
-        let mut head = format!(
-            "POST {path} HTTP/1.1\r\nhost: {host}:{port}\r\nauthorization: Bearer {}\r\n\
-             content-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\
-             x-request-id: {request_id}\r\n{PROTOCOL_HEADER}: {PROTOCOL_VERSION}\r\n",
-            self.token(),
-            body.len(),
-        );
-        if path != CALL_WITH_CALLER {
-            head.push_str(&format!("x-ghostex-request-once: {request_id}\r\n"));
-        }
-        // The security log names the chat a sensitive request came from.
-        if let Some(session) = read_env("GHOSTEX_GLOBAL_SESSION_REF")
-            .or_else(|| read_env("GHOSTEX_SESSION_ID"))
-            .filter(|name| name.bytes().all(|byte| byte.is_ascii_graphic()))
-        {
-            head.push_str(&format!("x-ghostex-caller-session: {session}\r\n"));
-        }
-        head.push_str("\r\n");
-        stream.write_all(head.as_bytes())?;
-        stream.write_all(body.as_bytes())?;
-        read_answer(stream, deadline)
+fn exchange(
+    stream: &mut TcpStream,
+    (host, port): (&str, u16),
+    token: &str,
+    path: &str,
+    request_id: &str,
+    body: &str,
+    deadline: Instant,
+) -> std::io::Result<(u16, Vec<u8>)> {
+    let mut head = format!(
+        "POST {path} HTTP/1.1\r\nhost: {host}:{port}\r\nauthorization: Bearer {}\r\n\
+         content-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\
+         x-request-id: {request_id}\r\n{PROTOCOL_HEADER}: {PROTOCOL_VERSION}\r\n",
+        token,
+        body.len(),
+    );
+    if path != CALL_WITH_CALLER {
+        head.push_str(&format!("x-ghostex-request-once: {request_id}\r\n"));
     }
+    // The security log names the chat a sensitive request came from.
+    if let Some(session) = read_env("GHOSTEX_GLOBAL_SESSION_REF")
+        .or_else(|| read_env("GHOSTEX_SESSION_ID"))
+        .filter(|name| name.bytes().all(|byte| byte.is_ascii_graphic()))
+    {
+        head.push_str(&format!("x-ghostex-caller-session: {session}\r\n"));
+    }
+    head.push_str("\r\n");
+    stream.write_all(head.as_bytes())?;
+    stream.write_all(body.as_bytes())?;
+    read_answer(stream, deadline)
 }
 
 /// A connection to this account's gxserver, which may get the token; `None` when it isn't running.
