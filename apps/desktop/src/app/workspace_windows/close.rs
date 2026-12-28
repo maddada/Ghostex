@@ -188,7 +188,7 @@ impl GhostexGpuiApp {
         self.native_docs_place_composer_window(None, cx);
         self.native_docs_place_format_bar_window(None, cx);
         if let Some(drawer) = self.native_docs.drawer.take() {
-            crate::app::helpers::forget_docs_drawer_glass_window(drawer.window.into());
+            crate::app::helpers::set_docs_drawer_glass_window(None);
             close_owned_window(drawer.window.into(), cx);
         }
         if let Some(board) = self.native_kanban_take_detached_window() {
