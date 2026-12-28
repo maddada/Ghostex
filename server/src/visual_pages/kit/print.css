@@ -13,10 +13,14 @@ html body::before,html body::after{display:none!important}
 :is(gx-page,gx-questions,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))):not(#gx-0):not(:is(gx-page,body:not(:has(gx-page))) gx-questions[data-gx-seen]){padding:0 var(--gx-gutter)}
 :is(gx-page,gx-questions,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen]))),html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>main,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>:has(>gx-wide),gx-wide):not(#gx-0)>*{margin-bottom:20px}
 :is(gx-question,.gx-notes,.gx-card,.gx-row,gx-example,[data-question][data-choice]):not(#gx-0){box-shadow:none}
+:is(gx-question,.gx-notes,[data-question][data-choice]:not(h1,h2,h3,h4,h5,h6)):not(#gx-0){border:1px solid var(--gx-line-strong)}
 
 .gx-send,.gx-bar-panels,.gx-bar-line,.gx-float,.gx-change-drawer,.gx-window-keys,.gx-theme-switch,.gx-review-info,.gx-send-info,.gx-mic,.gx-attach,.gx-paste,.gx-one-foot,.gx-one-line,.gx-row-tools,.gx-row-note-btn,.gx-more,.gx-example-bar,.gx-picked-chip>button:not(.gx-picked-go),.gx-picked-none>button,.gx-pill-x,.gx-pick:not([aria-pressed=true]),.gx-outside-bar:not(:has(.gx-outside-viewing)),.gx-outside-back,#gx-tip,#gx-peek,#gx-mention,#gx-ql,.gx-ql-list,#gx-layout-notice,[data-gx-page-scrollbar],[data-gx-picture-viewer]{display:none!important}
 /* Boxes with nothing in them, and the kit's own "Anything else?" with them. */
 .gx-field:has(>.gx-box.gx-empty),.gx-box.gx-empty,.gx-notes:has(.gx-box.gx-empty),gx-question[data-gx-own-notes]:has(.gx-box.gx-empty){display:none!important}
+gx-question:not(:has(>.gx-q-head~:not([hidden],.gx-src,.gx-box.gx-empty,.gx-one-foot,.gx-one-line,.gx-field),>.gx-field>.gx-box:not(.gx-empty))):not(#gx-0){padding-bottom:0}
+gx-question:not(:has(>.gx-q-head~:not([hidden],.gx-src,.gx-box.gx-empty,.gx-one-foot,.gx-one-line,.gx-field),>.gx-field>.gx-box:not(.gx-empty))):not(#gx-0)>.gx-q-head{margin-bottom:0;border-bottom:0;border-radius:18px}
+.gx-picked-chip>.gx-picked-go{padding-right:8px!important}
 gx-question,.gx-notes,.gx-choice,.gx-box{outline:none!important}
 .gx-box{caret-color:transparent!important;box-shadow:none!important}
 gx-wide:not(#gx-0)>*{width:100%}

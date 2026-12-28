@@ -10,12 +10,16 @@
 .gx-one-b small{font-size:11px;font-weight:400;color:var(--gx-muted);font-variant-numeric:tabular-nums}
 .gx-one-b small:empty{display:none}
 @media screen{.gx-one-folded:not(.gx-one-moving)>:not(.gx-one-line){display:none!important}}
-:is(.gx-card,gx-question).gx-one-folded:not(.gx-one-moving){padding:10px 14px}
+.gx-card.gx-one-folded:not(.gx-one-moving){padding:10px 14px}
+gx-question.gx-one-folded:not(.gx-one-moving){padding:11px 18px}
 /* While a card folds or opens (kit/steady.js): its height moves, and its line crosses over with what the card shows. */
 .gx-one-moving{overflow:hidden!important;pointer-events:none}
 html.gx-steady,html.gx-steady body{overflow-anchor:none}
 .gx-one-line{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;font-size:13px;line-height:1.4;color:var(--gx-text)}
 .gx-one-sent:not(.gx-one-folded)>.gx-one-line,.gx-one-moving:not(.gx-one-cross)>.gx-one-line{margin-bottom:12px}
+/* Above a question card's band the line needs the room the card itself does not have, and the band is no longer the card's top. */
+gx-question.gx-one-sent:not(.gx-one-folded)>.gx-one-line,gx-question.gx-one-moving:not(.gx-one-cross)>.gx-one-line{margin:11px 10px}
+gx-question>.gx-one-line:not([hidden])+.gx-q-head{border-top:1px solid var(--gx-q-line);border-radius:0}
 .gx-one-cross>.gx-one-line{display:flex;position:absolute;z-index:1;box-sizing:border-box;margin:0}
 .gx-one-what{flex:1 1 170px;min-width:0;padding:0;border:0;border-radius:6px;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .gx-one-what b{display:block;font-weight:600;color:var(--gx-fg);overflow-wrap:anywhere}

@@ -170,7 +170,7 @@ fn lighten_hex(hex: &str, amount: f64) -> Option<String> {
 /// User, after typing a long note under a picked variant made its box (and the variant's whole section) grow sideways to the width of the wide band: "i dont like how writing a lot here makes this text area expand in width even tho there's spaces for it to be able to wrap the text. please let's not do this, we should just wrap when text in a line gets long (this is in inline htmls)". Every kit text box keeps the width it has when empty, wraps, and grows only in height. The boxes are `width:0;min-width:100%` instead of `width:100%`: a percentage width inside a content-sized parent (the variant section under `<gx-wide>` is `fit-content`) counts as the text's own width when the parent is measured, so `field-sizing:content` made the parent as wide as the text, while a zero width with a percentage minimum adds nothing to that measure and then fills the parent.
 ///
 /// CDXC:SessionChat 2026-11-02 SEE-ALSO:
-/// The question card's text tokens (`--gx-fg`, `--gx-card-muted`, `--gx-control`) are still the chat card's (apps/desktop/src/app/native_chat/appearance.rs `foreground`, `card_muted`, `control_primary`; the phone's copy is apps/mobile/app/src/chat/native/transcript/theme.ts), so change those together. Its surfaces (`--gx-card`, `--gx-footer`, `--gx-option`, `--gx-card-border`, `--gx-option-border`) are the page's frosted glass instead (theme.rs, CDXC:SessionChat 2026-11-02 DECISION) and no longer follow the chat card.
+/// The question card's text tokens (`--gx-fg`, `--gx-control`) are still the chat card's (apps/desktop/src/app/native_chat/appearance.rs `foreground`, `card_muted`, `control_primary`; the phone's copy is apps/mobile/app/src/chat/native/transcript/theme.ts), so change those together. Its surfaces (`--gx-q-*`, `--gx-soft`) are the page's frosted glass instead (theme.rs) and do not follow the chat card.
 ///
 /// CDXC:SessionChat 2026-11-04 DECISION:
 /// User, of the solid black "Send answers ⌘ Enter" tooltip over a question page's send bar: "please make tooltips inside the inline htmls glassy and not black bg like this". The kit's one tooltip bubble (`#gx-tip`, every `data-gx-tip` on a page and in the floating window's picture viewer) is the page's neutral glass, the material the app's own tooltips take under window glass: a translucent fill (`--gx-tip-bg`, 66% of #171717 in dark, 78% white in light, a little denser than the cards so it stays readable over a busy wallpaper), a 20px blur like the app's tooltip Menu blur, the cards' neutral edge, a 10px radius like the choices, a soft shadow (`--gx-tip-shadow`), and key caps drawn as ink washes on that glass. Supersedes the opaque #0a0a0a / #fcfcfc bubble.
@@ -179,6 +179,11 @@ fn lighten_hex(hex: &str, amount: f64) -> Option<String> {
 /// User, of the Send button's "Send answers [Ctrl][Enter] Pick [Ctrl][Alt][Shift][Enter]" bubble, where "Send answers" wrapped onto two lines: "bro this is very bad tooltip. put those on 2 lines please". A tooltip that names more than one action with keys shows one row per action, its label on the left without wrapping and its key caps on the right (`.gx-tip-row`, built in `showTip`), the same mini menu as the app's own tooltips (`Tooltip::row` in gpui-component's tooltip.rs). Supersedes the muted second label and caps that followed the first on one line. Since 2026-12-18 the Send button shows no Pick row (Q1885, "the hotkeys shown there should be for the one related to sending to agent"; CDXC:LivePages in kit/setup.js `stepKeys`); the rows stay for other tooltips.
 /// CDXC:SessionChat 2026-12-15 DECISION:
 /// User approved the calmer look on "Live pages: the final result" (Q1610 "Approve the look"): the eyebrow is a plain small muted line instead of an uppercase pill, the title is 28px, the lede 16px and facts are outlined chips; Recommended is the first line inside its card (its neighbours keep that line empty so titles line up) instead of floating above it; a picked card has one thin ink outline inside its box (no outer halo) and a filled Picked button; an option's trade-offs are `+`/`−` lines (`.gx-pc`) and its `.gx-stats` one quiet line under a hairline. The backdrop, glass, theme switch and every page's markup stay as they were, and pages already published take the look when they open (builtin.rs swaps the block). Supersedes the outer ring and the floating ribbon of the 2026-10-11 and 2026-11-02 decisions above.
+///
+/// CDXC:LivePages 2026-12-28 DECISION:
+/// User, of the question cards: "The layout of them is good, but I think the design of these needs a little bit of a change", then from three pages of working cards "i like frosted + sliding animation + soft", and on the last one (Q3360) that card with "Edge = Bright rim; Title = In a band". So a question card is frosted glass with a bright rim, its title stands in a band of its own, and the pick is one soft lighter piece that slides to the answer, also once sent, with the other answers faded. The arrangement is unchanged; the tag and the letter are plain small text, and a star in the text's colour marks what is recommended, in the answer's top right corner and beside the Pick button of a drawn option. "Anything else?" and the cards of drawn options take the same glass, and Picked is the soft piece. Supersedes, for these cards, the amber and green picks, filled tag chip and keycap of 2026-10-11, the word "Recommended" of 2026-11-02 and 2026-12-15 and the filled Picked button of 2026-12-15 (kit/question_card.css).
+/// CDXC:LivePages 2026-12-28 WHY:
+/// These cards have no `backdrop-filter`: what is behind a page is already one blurred picture (or the painted dusk), so blurring it again under every card changed nothing anyone could see, and the reader was told so on the page they picked from.
 pub(super) const KIT_STYLE: &str = concat!(
     r#"<style id="ghostex-kit">
 gx-page,gx-questions{display:grid;grid-template-columns:minmax(var(--gx-gutter),1fr) minmax(0,var(--gx-text-width)) minmax(var(--gx-gutter),1fr);row-gap:20px;align-content:start;padding:56px 0 88px;font-size:15px;line-height:1.65;color:var(--gx-text);overflow-wrap:break-word}
@@ -241,9 +246,9 @@ gx-wide>.gx-options{width:100%}
 .gx-options>[data-question][data-choice]{display:flex;flex-direction:column;gap:10px}
 .gx-ribbon,.gx-rec{display:inline-flex;flex:none;align-items:center;gap:4px;font:500 12px/18px var(--font-sans);letter-spacing:0;text-transform:none;color:var(--gx-muted);white-space:nowrap}
 .gx-ribbon::before,.gx-rec::before{content:"\2605";font-size:10px;color:color-mix(in srgb,var(--gx-pick) 75%,transparent)}
-/* Recommended is the first line inside its card (CDXC:SessionChat 2026-12-15 DECISION on KIT_STYLE); its neighbours in the row keep the same line empty, so every title starts at the same height. */
+/* A card with no Pick button (`attachPick`, KIT_SCRIPT, gives the others a star) says Recommended on its first line; its neighbours in the row keep the same line empty, so every title starts at the same height. */
 .gx-ribbon{order:-1;align-self:flex-start;line-height:16px}
-.gx-options:has(>*>.gx-ribbon)>[data-question][data-choice]:not(:has(>.gx-ribbon))::before{content:"";display:block;height:16px;order:-1}
+.gx-options:has(>*>.gx-ribbon:not(.gx-starred))>[data-question][data-choice]:not(:has(>.gx-ribbon:not(.gx-starred)))::before{content:"";display:block;height:16px;order:-1}
 .gx-chips{display:flex;flex-wrap:wrap;gap:6px}
 .gx-chip{display:inline-flex;flex:none;align-items:center;gap:6px;padding:2px 10px;border-radius:999px;border:1px solid var(--gx-line-strong);background:transparent;color:var(--gx-text);font-size:12px;line-height:1.5;white-space:nowrap}
 .gx-chip b,.gx-stat b{color:var(--gx-fg);font-weight:650}
@@ -292,43 +297,10 @@ html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))
 gx-tabs{display:flex;flex-direction:column;gap:14px;min-width:0}
 gx-tabs>.gx-seg{align-self:flex-start}
 @media screen{gx-tabs>[data-tab][hidden]{display:none!important}}
-gx-question{display:block;border:1px solid var(--gx-card-border);background:var(--gx-card);color:var(--gx-card-muted);border-radius:16px;padding:12px 14px 14px;box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15)}
-gx-questions gx-question{width:100%;box-sizing:border-box;min-width:0}
-.gx-q-head{display:flex;align-items:center;gap:10px;margin-bottom:12px}
-/* A question with an answer (a pick, typed text, a restored draft) shows a small green check before its title; once sent, one left blank shows none (CDXC:SessionChat 2026-12-15 DECISION on KIT_SCRIPT `question`). */
-gx-question:is(.gx-has-answer,.gx-answered):not(.gx-unanswered) .gx-q-title::before{content:"\2713";display:inline-block;margin-right:7px;color:var(--success);font-weight:650}
-.gx-q-heading{display:flex;flex:1;min-width:0;align-items:flex-start;gap:10px}
-.gx-q-tag{flex:none;margin-top:2px;font:500 10.5px/18px var(--font-mono);color:var(--gx-muted);background:color-mix(in srgb,var(--gx-muted) 18%,transparent);border-radius:999px;padding:0 7px}
-.gx-q-title{flex:1;min-width:0;color:var(--gx-fg);font-size:15px;font-weight:500;line-height:22px}
-.gx-q-desc{color:var(--gx-muted);font-size:13px;line-height:1.5;margin:-4px 0 12px}
-.gx-q-desc>:first-child{margin-top:0}.gx-q-desc>:last-child{margin-bottom:0}
 /* A question's links keep the text's colour with a faint dotted underline that firms up under the pointer, like the chat's (CDXC:SessionChat 2026-11-04, packages/gx-chat-core/src/questions/form_links.rs). */
 .gx-q-title a,.gx-q-desc a{color:inherit;text-decoration:underline dotted;text-decoration-thickness:1px;text-decoration-color:color-mix(in srgb,currentColor 30%,transparent);text-underline-offset:3px;transition:text-decoration-color .18s ease-out}
 .gx-q-title a:hover,.gx-q-desc a:hover{text-decoration-color:currentColor}
-.gx-choices{display:flex;flex-direction:column;gap:8px}
-.gx-choice{display:flex;gap:12px;align-items:flex-start;width:100%;box-sizing:border-box;margin:0;text-align:left;padding:10px 12px;border:1px solid var(--gx-option-border);border-radius:10px;background:var(--gx-option);color:var(--gx-fg);font:inherit;font-size:14px;line-height:20px;cursor:pointer}
-.gx-choice:hover:not(:disabled):not([aria-checked=true]){border-color:color-mix(in srgb,var(--gx-fg) 14%,transparent);background:color-mix(in srgb,var(--gx-fg) 3%,var(--gx-option))}
-.gx-choice:focus-visible{outline:none;border-color:var(--ring);box-shadow:0 0 0 3px color-mix(in srgb,var(--ring) 20%,transparent)}
-.gx-choice[aria-checked=true]{border-color:color-mix(in srgb,var(--gx-pick) 55%,transparent);background:color-mix(in srgb,var(--gx-pick) 9%,transparent)}
-.gx-choice:disabled{cursor:default}
-.gx-choice:disabled:not([aria-checked=true]){opacity:.55}
-.gx-mark{flex-shrink:0;width:16px;height:16px;margin-top:2px;box-sizing:border-box;border:1.5px solid color-mix(in srgb,var(--gx-muted) 70%,transparent);border-radius:50%}
-.gx-choice[role=checkbox] .gx-mark{border-radius:4px}
-.gx-choice[aria-checked=true] .gx-mark{border-color:var(--gx-pick);background:radial-gradient(circle,var(--gx-pick) 0 3.5px,transparent 4px)}
-.gx-choice[role=checkbox][aria-checked=true] .gx-mark{background:var(--gx-pick);box-shadow:inset 0 0 0 2px var(--gx-bg)}
-gx-question.gx-answered .gx-choice[aria-checked=true]{border-color:color-mix(in srgb,var(--success) 55%,transparent);background:color-mix(in srgb,var(--success) 9%,transparent)}
-gx-question.gx-answered .gx-choice[aria-checked=true] .gx-mark{border-color:var(--success);background:var(--success)}
-.gx-letter{flex:none;min-width:18px;height:18px;padding:0 5px;box-sizing:border-box;margin-top:1px;border:1px solid color-mix(in srgb,var(--gx-fg) 12%,transparent);border-radius:5px;background:color-mix(in srgb,var(--gx-bg) 50%,transparent);font:500 11px/16px var(--font-mono);color:var(--gx-muted);text-align:center}
-.gx-choice[aria-checked=true] .gx-letter{color:var(--gx-fg)}
-.gx-choice-body{flex:1;min-width:0;font-weight:500}
 .gx-rec{margin-left:8px;vertical-align:top;margin-top:1px}
-.gx-choice-body small{display:block;color:var(--gx-muted);font-size:13px;font-weight:400;line-height:19px;margin-top:1px}
-.gx-note,.gx-text{display:block;width:0;min-width:100%;box-sizing:border-box;margin:8px 0 0;min-height:34px;resize:vertical;field-sizing:content;font:inherit;font-size:13.5px;line-height:20px;color:var(--gx-fg);background:var(--gx-option);border:1px solid var(--gx-card-border);border-radius:9px;padding:6px 10px}
-.gx-text{min-height:64px}
-.gx-note:focus,.gx-text:focus{outline:none;border-color:var(--ring);box-shadow:0 0 0 3px color-mix(in srgb,var(--ring) 20%,transparent)}
-.gx-note::placeholder,.gx-text::placeholder{color:var(--gx-muted)}
-.gx-note[readonly],.gx-text[readonly]{resize:none}
-.gx-note[hidden],.gx-text[hidden]{display:none}
 /* A menus question (`type="menus"`, see the SessionChat 2026-11-26 DECISION on KIT_SCRIPT `question`): its named menus side by side, wrapping on a phone. */
 .gx-menus{display:flex;flex-wrap:wrap;gap:10px;margin:10px 0 0}
 .gx-menus>label{display:flex;flex-direction:column;gap:4px;flex:1 1 150px;min-width:0;font-size:12px;font-weight:600;letter-spacing:.02em;color:var(--gx-muted)}
@@ -349,12 +321,12 @@ gx-question select[hidden]{display:none}
 .gx-menu-only{font-size:13px;color:var(--gx-muted)}
 .gx-logo{flex:none;display:inline-block;width:20px;height:20px;background:var(--c,var(--gx-fg));-webkit-mask:center/contain no-repeat;mask:center/contain no-repeat}
 gx-question select{display:block;width:100%;min-width:0;box-sizing:border-box;height:34px;font:inherit;font-size:13.5px;font-weight:500;letter-spacing:0;color:var(--gx-fg);background:var(--gx-option);border:1px solid var(--gx-option-border);border-radius:9px;padding:0 10px}
-gx-question select:focus{outline:none;border-color:var(--ring);box-shadow:0 0 0 3px color-mix(in srgb,var(--ring) 20%,transparent)}
+gx-question select:focus{outline:none;border-color:var(--gx-q-muted)}
 gx-question select:disabled{opacity:1;cursor:default}
 textarea.gx-src{display:none!important}
 .gx-box{position:relative;overflow-wrap:anywhere;white-space:pre-wrap;cursor:text;-webkit-user-modify:read-write-plaintext-only}
 .gx-box[contenteditable=false]{-webkit-user-modify:read-only;cursor:default}
-.gx-box.gx-empty::before{content:attr(data-placeholder);position:absolute;left:10px;top:6px;right:10px;color:var(--gx-muted);pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gx-box.gx-empty::before{content:attr(data-placeholder);position:absolute;left:9px;top:9px;right:9px;color:var(--gx-q-muted);pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .gx-ref{display:inline;padding:0 0 0 1px;border-radius:4px;font-weight:500;color:#8cb59e;white-space:nowrap;cursor:pointer;-webkit-user-modify:read-only}
 html[data-gx-theme=light] .gx-ref{color:#5f9878}
 .gx-ref svg{display:inline-block;width:1em;height:1em;margin:0 3px 0 0;vertical-align:-.15em}
@@ -381,10 +353,6 @@ html[data-gx-theme=light] .gx-ref.gx-ref-skill{color:var(--gx-ref-skill)}
 .gx-paste{margin:4px 0 0;font-size:12.5px;color:var(--gx-muted)}
 .gx-paste[hidden]{display:none}
 .gx-paste.gx-error{color:var(--destructive)}
-.gx-notes{display:block;width:100%;box-sizing:border-box;min-width:0;border:1px solid var(--gx-card-border);background:var(--gx-card);color:var(--gx-card-muted);border-radius:16px;padding:12px 14px 14px;box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15)}
-.gx-notes[hidden]{display:none}
-.gx-notes>.gx-q-head{margin-bottom:0}
-.gx-notes .gx-text{min-height:72px}
 .gx-thumbs{gap:8px;margin-top:8px}
 .gx-thumb{position:relative;display:block;flex:none;width:64px;height:64px;box-sizing:border-box;border-radius:9px;overflow:hidden;border:1px solid var(--gx-card-border);background:var(--gx-option)}
 .gx-thumb>img{display:block;width:100%;height:100%;object-fit:cover}
@@ -397,17 +365,11 @@ html[data-gx-theme=light] .gx-ref.gx-ref-skill{color:var(--gx-ref-skill)}
 .gx-has-pick{display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}
 .gx-pick{display:inline-flex;flex:none;align-items:center;gap:4px;margin-left:auto;padding:2px 10px;vertical-align:middle;border:1px solid var(--gx-line-strong);border-radius:999px;background:transparent;color:var(--gx-text);font:500 12px/1.5 var(--font-sans);cursor:pointer}
 .gx-pick:hover:not(:disabled):not([aria-pressed=true]){background:var(--gx-surface);color:var(--gx-fg)}
-.gx-pick[aria-pressed=true]{background:var(--gx-control);border-color:var(--gx-control);color:var(--gx-bg)}
-.gx-pick[aria-pressed=true]:hover:not(:disabled),.gx-pick[aria-pressed=true]:active:not(:disabled){background:color-mix(in srgb,var(--gx-control) 88%,transparent);border-color:transparent;color:var(--gx-bg)}
 .gx-pick:focus-visible{outline:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--ring) 35%,transparent)}
 .gx-pick:disabled{cursor:default}
 .gx-pick:disabled:not([aria-pressed=true]){opacity:.5}
 .gx-has-pick.gx-eyebrow-pick{display:flex;width:auto;overflow-wrap:normal}
 .gx-option-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;font-weight:600}
-[data-question][data-choice]:not(h1,h2,h3,h4,h5,h6){box-sizing:content-box;padding:15px;border:1px solid var(--gx-card-border);border-radius:16px;transition:border-color .18s,box-shadow .18s}
-:where([data-question][data-choice]:not(h1,h2,h3,h4,h5,h6)){position:relative;background:var(--gx-card);box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15)}
-:where([data-question][data-choice]:not(h1,h2,h3,h4,h5,h6)){max-width:calc(100% - 32px)}
-[data-question][data-choice].gx-picked:not(h1,h2,h3,h4,h5,h6){border-color:color-mix(in srgb,var(--gx-pick) 45%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--gx-pick) 45%,transparent),var(--gx-glass-shadow)}
 /* A question page's one bar sits in a row at the top, or flat on a phone's bottom edge (`data-gx-bar`, CDXC:SessionChat 2026-12-23 DECISION in kit/send_bar.js; its rules are BAR_STYLE below). What is here is the seen footer's bar, which stays in place at the page's end. */
 .gx-send{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap;margin-top:4px;padding:10px 14px;border:1px solid var(--gx-card-border);border-radius:16px;background:var(--gx-footer);box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15)}
 .gx-send-button{display:inline-flex;align-items:center;gap:6px;margin-left:auto;max-width:100%;height:28px;box-sizing:border-box;padding:0 11px;font:inherit;font-size:13px;font-weight:500;border-radius:8px;border:1px solid var(--gx-control);background:var(--gx-control);color:var(--gx-bg);cursor:pointer}
@@ -462,9 +424,8 @@ body:has(>button.gx-review-info)>:is(#gx-replaced,#gx-layout-notice){margin-top:
 #gx-tip .gx-tip-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:4px 7px;white-space:nowrap}
 #gx-tip .gx-tip-row+.gx-tip-row{border-top:1px solid color-mix(in srgb,var(--gx-tip-fg) 6%,transparent)}
 #gx-tip .gx-tip-row+.gx-tip-row .gx-tip-label{color:color-mix(in srgb,var(--gx-tip-fg) 68%,transparent)}
-/* The question and answer the app's question keys have in focus (`step` in KIT_SCRIPT): an outline that moves, never a fill. */
+/* The question the app's question keys have in focus (`step` in KIT_SCRIPT). */
 gx-question.gx-step-on,.gx-notes.gx-step-on,.gx-send-button.gx-step-on{outline:2px solid color-mix(in srgb,var(--gx-fg) 42%,transparent);outline-offset:3px}
-.gx-choice.gx-step-answer{border-color:color-mix(in srgb,var(--gx-fg) 70%,transparent);box-shadow:0 0 0 2px color-mix(in srgb,var(--gx-fg) 14%,transparent)}
 #gx-tip kbd{min-width:17px;box-sizing:border-box;padding:0 4px;border-radius:5px;border:1px solid color-mix(in srgb,var(--gx-tip-fg) 16%,transparent);background:color-mix(in srgb,var(--gx-tip-fg) 9%,transparent);color:color-mix(in srgb,var(--gx-tip-fg) 86%,transparent);font:600 11px/16px Inter,var(--font-sans);text-align:center}
 /* Dictate: a microphone in each note and text box where the page's host can dictate (CDXC:Dictate 2026-11-16 in apps/desktop/src/app/window/visual_page_modal/page_dictation.rs). */
 .gx-field{position:relative;margin:8px 0 0}
@@ -475,8 +436,8 @@ gx-question.gx-step-on,.gx-notes.gx-step-on,.gx-send-button.gx-step-on{outline:2
 .gx-field.gx-dictates:is(:focus-within,.gx-attaching)>.gx-box.gx-empty::before{right:66px}
 /* Attach, left of the microphone: only in the box being edited (the Clipboard 2026-12-24 DECISION on KIT_SCRIPT). The text keeps its width either way, so nothing rewraps as the button comes and goes. */
 .gx-field:not(:focus-within,.gx-attaching)>.gx-attach{display:none}
-.gx-mic,.gx-attach{position:absolute;top:5px;right:6px;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:none;color:var(--gx-muted);cursor:pointer}
-.gx-dictates>.gx-attach{right:34px}
+.gx-mic,.gx-attach{position:absolute;top:8px;right:7px;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:none;color:var(--gx-muted);cursor:pointer}
+.gx-dictates>.gx-attach{right:35px}
 .gx-mic svg,.gx-attach svg{width:16px;height:16px;pointer-events:none}
 @media (hover:hover){.gx-mic:hover:not(:disabled),.gx-attach:hover:not(:disabled){background:color-mix(in srgb,var(--gx-fg) 10%,transparent);color:var(--gx-fg)}}
 .gx-mic:focus-visible,.gx-attach:focus-visible{outline:none;box-shadow:0 0 0 2px color-mix(in srgb,var(--ring) 45%,transparent)}
@@ -542,15 +503,6 @@ tr.gx-row[aria-checked=true]>td{background:color-mix(in srgb,var(--gx-pick) 7%,t
 .gx-options>.gx-row:not(tr)[aria-checked=true]{border-color:color-mix(in srgb,var(--gx-pick) 70%,transparent);box-shadow:0 0 0 4px color-mix(in srgb,var(--gx-pick) 10%,transparent),var(--gx-glass-shadow)}
 /* The question card under picks shows what was picked, not the list again. */
 gx-question.gx-q-tied>.gx-choices{display:none}
-.gx-pickbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-height:32px;box-sizing:border-box;padding:4px 4px 4px 10px;border-radius:10px;background:var(--gx-option);border:1px solid var(--gx-option-border)}
-.gx-picked-label{flex:none;font-size:12.5px;color:var(--gx-muted);white-space:nowrap}
-.gx-picked-chips{display:flex;flex:1 1 140px;flex-wrap:wrap;gap:4px;min-width:0}
-.gx-picked-chip{display:inline-flex;flex:none;align-items:center;max-width:100%;height:22px;box-sizing:border-box;padding:0 2px 0 8px;border-radius:999px;border:1px solid color-mix(in srgb,var(--gx-pick) 40%,transparent);background:color-mix(in srgb,var(--gx-pick) 9%,transparent);color:var(--gx-fg);font:500 11.5px/20px var(--font-sans);white-space:nowrap}
-.gx-picked-chip>button{border:0;background:none;color:var(--gx-muted);font:inherit;padding:0 5px;cursor:pointer}
-.gx-picked-chip>.gx-picked-go{min-width:0;max-width:240px;overflow:hidden;text-overflow:ellipsis;padding:0;color:var(--gx-fg)}
-.gx-picked-chip>.gx-picked-go:only-child{padding-right:6px}
-.gx-picked-none{font-size:12.5px;color:var(--gx-muted)}
-.gx-picked-none>button{border:0;background:none;padding:0;color:var(--gx-fg);font:inherit;text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer}
 /* Compact mention menu (`*` Boosts, `+` agents, `/` or `$` skills) in any editable box on a Live page. */
 #gx-mention{position:fixed;left:0;top:0;z-index:2147483647;margin:0;inset:auto;display:none;flex-direction:column;gap:2px;box-sizing:border-box;width:min(320px,calc(100vw - 16px));max-height:224px;overflow-y:auto;padding:4px;border-radius:10px;border:1px solid var(--gx-tip-border);background:var(--gx-tip-bg);color:var(--gx-tip-fg);-webkit-backdrop-filter:blur(20px) saturate(1.15);backdrop-filter:blur(20px) saturate(1.15);box-shadow:var(--gx-tip-shadow);font:400 12.5px/1.35 Inter,var(--font-sans);letter-spacing:0;text-align:left}
 #gx-mention.gx-m-on{display:flex}
@@ -675,11 +627,9 @@ html[data-gx-controls=left] .gx-outside-bar{left:var(--gx-controls-inset,18px);r
 .gx-outside-banner{display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;font:500 13px/1.45 var(--font-sans);color:var(--gx-who-color);background:color-mix(in srgb,var(--gx-who-color) 10%,var(--gx-card));border:1px solid color-mix(in srgb,var(--gx-who-color) 34%,transparent);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px)}
 .gx-outside-banner svg{width:15px;height:15px;flex:none}
 .gx-outside-banner span{flex:1;min-width:0}
-gx-question.gx-outside-preview{border-color:color-mix(in srgb,var(--success) 26%,var(--gx-card-border))}
-gx-question.gx-outside-preview .gx-choice[aria-checked=true]{border-color:color-mix(in srgb,var(--success) 55%,transparent);background:color-mix(in srgb,var(--success) 10%,transparent)}
-gx-question.gx-outside-preview .gx-choice[aria-checked=true] .gx-mark{border-color:var(--success);background:var(--success)}
 [data-gx-preview-hidden]{display:none!important}
 "#,
+    include_str!("kit/question_card.css"),
     include_str!("kit/send_one.css"),
     include_str!("kit/people.css"),
     include_str!("kit/section_numbers.css"),
@@ -988,6 +938,17 @@ function inVariantOrder(els,key,tag){
   ranked.sort(function(a,b){return a.rank===b.rank?a.i-b.i:a.rank<b.rank?-1:1;});
   return ranked.map(function(r){return r.ce;});
 }
+/* The mark of a recommended answer or design. */
+function star(){var s=el("span","gx-star");s.setAttribute("role","img");s.setAttribute("aria-label","Recommended");s.setAttribute("data-gx-tip","Recommended");s.innerHTML='<svg viewBox="0 0 12 12" aria-hidden="true"><path fill="currentColor" d="M6 .6l1.62 3.42 3.75.46-2.77 2.57.72 3.71L6 8.94l-3.32 1.82.72-3.71L.63 4.48l3.75-.46z"/></svg>';return s;}
+/* The soft piece belongs to the picked answer (kit/question_card.css), so it is right at any width and on paper with no script. A new pick only plays it once from where the last one shows it, also halfway through a slide. */
+function pieceAt(b){var r=b.getBoundingClientRect(),s=getComputedStyle(b,"::before");return r.height?{top:r.top+(parseFloat(s.top)||0),bottom:r.bottom-(parseFloat(s.bottom)||0)}:null;}
+function slide(from,to,at){
+  if(from.__gxSlide)from.__gxSlide.cancel();
+  if(!to.animate||matchMedia("(prefers-reduced-motion:reduce)").matches)return;
+  var r=to.getBoundingClientRect();
+  from.animate([{opacity:0},{opacity:0}],{duration:160,pseudoElement:"::before"});
+  to.__gxSlide=to.animate([{top:at.top-r.top+"px",bottom:r.bottom-at.bottom+"px",opacity:1},{top:"0px",bottom:"0px",opacity:1}],{duration:300,easing:"cubic-bezier(.2,.8,.2,1)",pseudoElement:"::before"});
+}
 function question(qe,index,used,changed){
   var title=(qe.getAttribute("title")||"").trim(),key=(qe.getAttribute("name")||"").trim()||title||"Question "+(index+1);
   for(var n=2;used[key];n++)key=key.replace(/ \(\d+\)$/,"")+" ("+n+")";
@@ -1063,11 +1024,10 @@ function question(qe,index,used,changed){
     button.type="button";button.setAttribute("role",multiple?"checkbox":"radio");button.setAttribute("aria-checked","false");
 
     nodes.forEach(function(node){body.append(node);});
-    if(recommended)body.insertBefore(el("span","gx-rec","Recommended"),body.querySelector(":scope>small"));
-    button.append(el("span","gx-mark"),body,el("span","gx-letter",letter));list.append(button);
+    button.append(el("span","gx-mark"),body,el("span","gx-letter",letter));if(recommended)button.append(star());list.append(button);
     var c={button:button,value:value,label:label,letter:letter,recommended:!!recommended,picked:!!picked,on:function(){return button.getAttribute("aria-checked")==="true";},set:function(v){button.setAttribute("aria-checked",v?"true":"false");syncNotePlaceholder();}};
     /* A pick toggles; one of N replaces the pick. */
-    button.addEventListener("click",function(){legacyOther=false;var on=!c.on();if(on)choices.forEach(function(o){if(!multiple||o.exclusive||c.exclusive)o.set(false);});c.set(on);notify();});
+    button.addEventListener("click",function(){legacyOther=false;var on=!c.on(),left=on&&!multiple?choices.filter(function(o){return o.on();})[0]:null,at=left&&pieceAt(left.button);if(on)choices.forEach(function(o){if(!multiple||o.exclusive||c.exclusive)o.set(false);});c.set(on);if(at)slide(left.button,button,at);notify();});
     choices.push(c);return c;
   }
   choiceEls.forEach(function(ce){var label=labelText(ce);choice(kids(ce),(ce.getAttribute("value")||"").trim()||label,ce.hasAttribute("recommended"),label,ce.hasAttribute("picked"));});
@@ -1115,6 +1075,9 @@ function attachPick(node,heading,c,q){
   var row=heading&&cardEyebrow(heading)||heading;
   if(row){row.classList.add("gx-has-pick");if(row!==heading)row.classList.add("gx-eyebrow-pick");row.append(pick);}
   else{var head=el("div","gx-option-head");head.append(el("span","gx-option-label",c.label),pick);node.insertBefore(head,node.firstChild);}
+  /* The star beside the button says it; a ribbon with words of its own stays. */
+  var said=Array.prototype.filter.call(node.querySelectorAll(".gx-ribbon"),function(r){return !/^\W*recommended\W*$/i.test(r.textContent);});
+  if((c.recommended||cardRecommended(node))&&!said.length){pick.before(star());node.querySelectorAll(".gx-ribbon").forEach(function(r){r.classList.add("gx-starred");});}
   function choose(){if(!node.closest('[disabled],[aria-disabled="true"]'))c.button.click();}
   pick.addEventListener("click",choose);
   if(node.matches(CARD_SEL))bindCardPick(node,pick,choose);
@@ -1216,7 +1179,7 @@ function cardHeading(n){
   var owner=n.closest(CARD_SEL);
   return Array.prototype.find.call(n.querySelectorAll("h1,h2,h3,h4,h5,h6"),function(h){return h.closest(CARD_SEL)===owner;});
 }
-function cardLabel(n){var h=cardHeading(n),t="";if(h){var c=h.cloneNode(true);c.querySelectorAll("small,.gx-ribbon,.gx-pick").forEach(function(s){s.remove();});t=c.textContent.replace(/\s+/g," ").trim();}return t||(n.getAttribute("data-choice")||"").trim();}
+function cardLabel(n){var h=cardHeading(n),t="";if(h){var c=h.cloneNode(true);c.querySelectorAll("small,.gx-ribbon,.gx-star,.gx-pick").forEach(function(s){s.remove();});t=c.textContent.replace(/\s+/g," ").trim();}return t||(n.getAttribute("data-choice")||"").trim();}
 function cardRecommended(n){return n.hasAttribute("recommended")||n.hasAttribute("data-recommended")||!!n.querySelector(".gx-ribbon");}
 /* Before the questions are built: a choice question that lists no choice and no row takes one choice per card tied to it, in the cards' order. */
 function addCardChoices(root){
