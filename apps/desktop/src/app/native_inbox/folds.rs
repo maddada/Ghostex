@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use ghostex_gx_core::{fold_all_look, toggle_fold_all};
-use gpui::{AnyElement, Context, IntoElement as _, StatefulInteractiveElement as _, Styled as _};
+use gpui::{AnyElement, Context, IntoElement as _, StatefulInteractiveElement as _};
 
 use super::page::InboxPage;
 use super::page_rows::PageRows;

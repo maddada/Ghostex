@@ -12,6 +12,7 @@
 pub mod audio;
 pub mod capture;
 pub mod desktop;
+mod gdi_capture;
 pub mod input;
 pub mod mic;
 pub mod screen;
@@ -230,14 +231,37 @@ pub fn cast<T: Interface, U: Interface>(v: &T) -> Result<U, String> {
 /// prompt, when voxl runs as SYSTEM), so capture and input follow it. Does nothing
 /// for a normal user, who can't open those desktops anyway.
 pub fn follow_input_desktop() {
+    use std::cell::Cell;
     use windows::Win32::System::StationsAndDesktops::{
         CloseDesktop, OpenInputDesktop, SetThreadDesktop, DESKTOP_ACCESS_FLAGS,
-        DESKTOP_CONTROL_FLAGS,
+        DESKTOP_CONTROL_FLAGS, HDESK,
     };
+
+    struct OwnedDesk(Cell<HDESK>);
+    impl Drop for OwnedDesk {
+        fn drop(&mut self) {
+            let h = self.0.get();
+            if !h.is_invalid() {
+                let _ = unsafe { CloseDesktop(h) };
+            }
+        }
+    }
+    thread_local! {
+        static OWNED_DESK: OwnedDesk = const { OwnedDesk(Cell::new(HDESK(std::ptr::null_mut()))) };
+    }
+
     // GENERIC_ALL
     let access = DESKTOP_ACCESS_FLAGS(0x1000_0000);
     if let Ok(d) = unsafe { OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, access) } {
-        if unsafe { SetThreadDesktop(d) }.is_err() {
+        if unsafe { SetThreadDesktop(d) }.is_ok() {
+            // Release any previous HDESK this thread opened so repeated retries never leak handles.
+            OWNED_DESK.with(|slot| {
+                let prev = slot.0.replace(d);
+                if !prev.is_invalid() && prev != d {
+                    let _ = unsafe { CloseDesktop(prev) };
+                }
+            });
+        } else {
             let _ = unsafe { CloseDesktop(d) };
         }
     }

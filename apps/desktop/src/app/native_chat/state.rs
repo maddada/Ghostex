@@ -550,6 +550,8 @@ pub(crate) struct NativeChatView {
         std::collections::HashMap<String, super::question_form::FormInput>,
     /// The modal is being drawn, so a form's boxes are looked up in `modal_form_inputs`.
     pub(super) form_in_modal: std::cell::Cell<bool>,
+    /// The box of `modal_form_inputs` that has the keyboard in the card being drawn.
+    pub(super) modal_form_focused: std::cell::RefCell<Option<String>>,
     /// Dictations the core wrote into a form box's draft, by the box (modal's copy or not, and
     /// its key), until that box's next draw shows them (`show_dictated` in dictation.rs).
     pub(super) dictated_boxes:
@@ -1172,6 +1174,7 @@ impl NativeChatView {
             files_links_menu_pending: false,
             modal_form_inputs: Default::default(),
             form_in_modal: Default::default(),
+            modal_form_focused: Default::default(),
             dictated_boxes: Default::default(),
             resource_modal_closing: None,
             resource_modal_sent: None,
