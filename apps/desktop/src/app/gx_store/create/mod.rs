@@ -8,6 +8,7 @@
 //! conversation requests.
 
 mod agent;
+mod asked_from;
 mod board;
 mod board_links_host;
 mod bot;
@@ -24,4 +25,5 @@ mod projects;
 mod shown_command_terminal;
 mod terminal;
 
+pub(crate) use asked_from::AskedFrom;
 pub(crate) use claim::CreateHost;

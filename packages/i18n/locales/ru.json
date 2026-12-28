@@ -10062,5 +10062,19 @@
  "Ask for a Live page": "Попросите страницу Live",
  "It shows you a plan, a design or a result.": "Она покажет план, дизайн или результат.",
  "Use a strong model for coordinators": "Берите для координаторов сильную модель",
- "Sol, Opus, or Neon, for example.": "Например, Sol, Opus или Neon."
+ "Sol, Opus, or Neon, for example.": "Например, Sol, Opus или Neon.",
+ "Ask an agent to shorten it": "Попросить агента сократить",
+ "Open it there": "Открыть в этом месте",
+ "Hide for this project": "Скрыть для этого проекта",
+ "{agent} misses part of {file}": "{agent} не читает {file} целиком",
+ "{first} and {second} miss part of {file}": "{first} и {second} не читают {file} целиком",
+ "{agent} reads the first {limit} KB, {percent}% of this file.": "{agent} читает первые {limit} КБ, это {percent}% файла.",
+ "{agent} reads {limit} KB of rules in all, so only the first {percent}% of this file.": "{agent} читает всего {limit} КБ правил, поэтому только первые {percent}% этого файла.",
+ "{agent} reads {limit} KB of rules in all, and other files fill that. It never sees this one.": "{agent} читает всего {limit} КБ правил, и их уже занимают другие файлы. Этот файл он не видит.",
+ "It never sees “{heading}” and what comes after.": "Он не видит «{heading}» и всё, что дальше.",
+ "It never sees the end.": "Он не видит конец файла.",
+ "Please shorten {file}. {agent} reads only the first {limit} of its {size} bytes, so the rules from “{heading}” on never reach it. Bring it under {limit} bytes.": "Сократи, пожалуйста, {file}. {agent} читает только первые {limit} из {size} байт, поэтому правила начиная с «{heading}» до него не доходят. Уложись в {limit} байт.",
+ "Please shorten {file}. {agent} reads only the first {limit} of its {size} bytes, so the end never reaches it. Bring it under {limit} bytes.": "Сократи, пожалуйста, {file}. {agent} читает только первые {limit} из {size} байт, поэтому конец до него не доходит. Уложись в {limit} байт.",
+ "Please shorten {file}. {agent} reads only {limit} bytes of rules files in all, and {others} count too, so part of {file} never reaches it. Bring them under {limit} bytes together.": "Сократи, пожалуйста, {file}. {agent} читает всего {limit} байт файлов с правилами, и {others} тоже считаются, поэтому часть {file} до него не доходит. Уложи их вместе в {limit} байт.",
+ "Keep what every task needs, with the most important rules first. Move rules for one area into files of their own, and say in {file} when to read each one. Don't drop a rule or change what it means without asking me: show me first what you want to cut.": "Оставь то, что нужно для любой задачи, самые важные правила в начале. Правила для отдельной области вынеси в отдельные файлы и укажи в {file}, когда читать каждый из них. Не удаляй правила и не меняй их смысл, не спросив меня: сначала покажи, что хочешь убрать."
 }
