@@ -46,7 +46,8 @@ pub struct QuietViewSettings {
     /// Every other chat starts in it too (`chatQuietViewChats`, on since 2026-11-13).
     #[serde(default = "on")]
     pub chats: bool,
-    /// The newest stretch shows open (`chatQuietViewExpandLast`, on since 2026-11-13).
+    /// The running turn's newest stretch shows open (`chatQuietViewExpandLast`, on since
+    /// 2026-11-13), until the agent stops ([`last_stays_open`]).
     #[serde(default = "on")]
     pub expand_last: bool,
     /// Calm Quiet View (`chatQuietViewCalm`): the running turn stays one shut
@@ -885,6 +886,7 @@ pub fn document_kept(
             coordinator: coordinator(state),
             worker: worker(state),
             working: crate::transcript::foreign::is_working(state),
+            waits: crate::session::working::turn_waits_on_user(state),
             expand_last: state
                 .transcript_view
                 .quiet_view_settings
@@ -942,6 +944,8 @@ struct Inputs {
     /// agents and its own sends are the conversation, so they stay in view.
     worker: bool,
     working: bool,
+    /// The newest turn stands still for the user ([`crate::session::working::turn_waits_on_user`]).
+    waits: bool,
     expand_last: bool,
     /// Calm Quiet View ([`QuietViewSettings::calm`]).
     calm: bool,
@@ -1499,16 +1503,12 @@ fn stretches<'a>(
         }
     }
     built.sort_by_key(|(line, _)| (line.start, line.after.is_none()));
-    // The newest stretch, which Expand the last turn shows open: the running or trailing one, or
-    // the work item lines under the newest reply.
-    let newest = match trailing {
-        Some(_) => built
+    // The stretch of the running turn, which Expand the last turn shows open.
+    let newest = trailing.filter(|_| last_stays_open(inputs)).and_then(|_| {
+        built
             .iter()
-            .rposition(|(line, _)| line.end == length && line.tail.is_none()),
-        None => built
-            .iter()
-            .rposition(|(line, _)| line.after.is_some_and(|row| row + 1 == length)),
-    };
+            .rposition(|(line, _)| line.end == length && line.tail.is_none())
+    });
     let turn_loads: Vec<(usize, Vec<QuietLoad>)> = turn_rows
         .iter()
         .filter(|turn| !turn.loads.is_empty())
@@ -1527,9 +1527,7 @@ fn stretches<'a>(
                 words(&mut line, counts, inputs, context);
                 return line;
             }
-            // Calm Quiet View keeps the running turn shut, whatever Expand the last turn says.
-            line.open = inputs.all_open
-                || (inputs.expand_last && Some(at) == newest && !(inputs.calm && line.running));
+            line.open = inputs.all_open || Some(at) == newest;
             let names_time = !line.running && counts.reports == 0 && counts.worked.is_some();
             turn_looks(&mut line, &turn_rows, &all_items, names_time);
             // Rows are read back only on the click that opens a line, so one that opened by itself
@@ -1573,6 +1571,7 @@ pub(crate) fn summary_work_lines(
         coordinator,
         worker: false,
         working,
+        waits: false,
         expand_last,
         calm: false,
         working_since: None,
@@ -1620,6 +1619,16 @@ pub(crate) fn summary_work_lines(
             line
         })
         .collect()
+}
+
+/// Whether the newest stretch, the running turn, shows open.
+///
+/// CDXC:SessionChat 2026-12-28 DECISION:
+/// User, of a "Working" section still open in a chat whose agent was idle: "when it finishes, even if there's no reply, like a text from the agent after it, we should still close it if the agent stops ... right now it's filling the screen and then it's staying open even though the agent is idle. If the agent is idle, we should just close this working section here, like we do for the other places in the chat transcript." So Expand the last turn opens the newest line only while the agent works; once it stops (done, stopped by the user, an error, a usage limit) the line is one shut line like every other, in a chat opened later too. It stays open while the turn waits on an approval or a question, and a line the user opened by hand stays as they left it. The work item line under the newest reply starts shut for the same reason. Supersedes, for a turn that stopped, the 2026-11-29 rule that the newest stretch stays open "until a newer reply folds it" and Q2776's (2026-11-13) "on" for it.
+/// SEE-ALSO: apps/desktop/src/app/native_chat/quiet_view_hold.rs, which keeps a line open under a reader who scrolled up into it until they are back at the end.
+fn last_stays_open(inputs: &Inputs) -> bool {
+    // Calm Quiet View keeps the running turn shut, whatever Expand the last turn says.
+    inputs.expand_last && !inputs.calm && (inputs.working || inputs.waits)
 }
 
 /// The answers cards a row draws (`QuietAnswers`).
@@ -1790,6 +1799,7 @@ pub fn closed_rows(
         coordinator: coordinator(state),
         worker: worker(state),
         working: crate::transcript::foreign::is_working(state),
+        waits: crate::session::working::turn_waits_on_user(state),
         expand_last: state
             .transcript_view
             .quiet_view_settings

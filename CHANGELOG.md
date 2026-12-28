@@ -2,13 +2,18 @@
 
 ## Unreleased
 
+- **A project can stay empty in Ghostex Flow.** Close its last pane and no new chat opens any more. The project keeps its place when you swipe and in the overview, and shows its 4 last used sessions to open again. Remove from Flow takes it out.
 - **New users start with fewer views.** Storybook, Jira and Canvas are off on a new install. Turn them on in Settings > Extensions. If you already use Ghostex, nothing changes.
 - **A button for the overview in Ghostex Flow.** All panes, an icon at the top of the rail, shows every open pane of every project at once. Click it again to go back. If you don't want it, right-click it and unpin it.
 - **New pane in Ghostex Flow opens a chat, a terminal or a web page too.** Its menu and an empty pane now offer the same list, and an entry that can't open says why.
 - **Flow's button on the rail goes both ways.** In Ghostex Flow a click on it shows Classic, in Classic it shows Flow.
 - **Live pages remember how you left them.** Maximize one and the next opens maximized. Center it and the next opens centered over Ghostex, now a little wider and taller. Drag or resize a page and that is what the next one takes.
+- **On a Mac, a Live page grows and centers smoothly.** Its size button and the double click on its top edge now move it the way macOS moves a window that fills the screen.
 - **You can type in a Live page in the Inbox's Catch up again.** With Windowless web views on, the text box lost the keyboard as soon as you clicked it. The first Esc in a text box now only leaves the box there too.
 - **Esc closes Catch up after you click in its Live page.** It did nothing until you clicked beside the page. While you type in the page, the first Esc only leaves the text box.
+- **Keys work in a Live page on Windows as soon as it opens.** Esc and Page Down did nothing until you clicked in the page, and Catch up's own keys stopped when it showed one.
+- **Undo on every answer you send.** An answer, a reply or an approval from the Inbox, Catch up or a Live page now waits as long as Unsend in Settings > Chat before your agent gets it. Undo brings back the card with your words and picks. On the phone too.
+- **Catch up has no empty strip over its buttons any more.** The card fills it, and Undo stands at the bottom of the list on the left.
 - **Gx Air opens the chat you were in.** Coming from Ghostex Flow, it opened the chat Classic had last.
 - **A new chat tells you when its agent is slow to start.** After 15 seconds you can press Retry, and Ghostex stops waiting for Claude after 2 minutes. If an agent doesn't start, Try again or Use another agent sends the message you already wrote.
 - **Escape closes a Live page after you click in it.** It did nothing until you clicked the page's top edge. While you type in the page, the first Escape only leaves the text box.

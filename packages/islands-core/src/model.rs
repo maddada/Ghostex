@@ -218,6 +218,10 @@ pub struct Lane {
     /// CDXC:Islands 2026-12-25 DECISION:
     /// The app hasn't said which lane it goes in yet. It comes after the others, and is gone once its chat closes or goes into another lane. The chats without a project are one lane like any other since the user chose "One strip per project" (Q135), which supersedes "Ungrouped, and each chat there has it's own lane until it's dragged into one of the lanes basically".
     pub ungrouped: bool,
+    /// The user closed the last of what was open in it, or took it to another lane, and the lane
+    /// stays, with nothing in it (the decision is in the app's `islands/empty_project.rs`). One the
+    /// app itself emptied, because its only chat belongs to another lane now, goes.
+    pub kept: bool,
     pub columns: Vec<Column>,
     pub focus: Focus,
     /// How far the strip is scrolled where it rests. The scene starts here and keeps it.
@@ -230,6 +234,7 @@ impl Lane {
             id,
             name: String::new(),
             ungrouped: false,
+            kept: false,
             columns: Vec::new(),
             focus: Focus::default(),
             scroll: 0.0,
@@ -238,6 +243,17 @@ impl Lane {
 
     pub fn is_empty(&self) -> bool {
         self.columns.is_empty()
+    }
+
+    /// Nothing is open in it, and nothing says that it stays.
+    pub(crate) fn is_over(&self) -> bool {
+        self.is_empty() && !self.kept
+    }
+
+    /// Something was just taken out by the user's hand: with nothing left the lane stays.
+    pub(crate) fn keep_if_empty(&mut self) {
+        let empty = self.columns.iter().all(|c| c.tiles.is_empty());
+        self.kept = empty && !self.ungrouped;
     }
 
     pub fn focused(&self) -> Option<&Tile> {
@@ -307,8 +323,8 @@ pub struct Lanes {
     list: Vec<Lane>,
     /// 0 without any lane.
     at: usize,
-    /// Lanes with something open that are not in the strip now, and which lanes don't belong in it:
-    /// those of the app's other Spaces and the ones the user hid.
+    /// Lanes that are not in the strip now, and which lanes don't belong in it: those of the app's
+    /// other Spaces, the ones the user hid, and an empty one the app doesn't list now.
     aside: Vec<Lane>,
     pub(crate) away: HashSet<LaneId>,
     /// The order the app wants, with lanes that are not open here in it too.
@@ -321,7 +337,7 @@ impl Lanes {
     /// New lanes get ids above `last` and above every lane's here. A number that only grows from
     /// one run of the app to the next, such as the time, keeps an id from ever naming two lanes.
     pub fn new(mut list: Vec<Lane>, in_view: Option<LaneId>, last: u64) -> Self {
-        list.retain(|l| !l.is_empty());
+        list.retain(|l| !l.is_over());
         list.sort_by_key(|l| l.ungrouped);
         let at = list.iter().position(|l| Some(l.id) == in_view).unwrap_or(0);
         let last = list.iter().map(|l| l.id.0).fold(last, u64::max);
@@ -345,7 +361,7 @@ impl Lanes {
         &self.list
     }
 
-    /// Every lane with something open, the ones that are not in the strip last.
+    /// Every lane, the ones that are not in the strip last.
     pub fn all(&self) -> impl Iterator<Item = &Lane> {
         self.list.iter().chain(&self.aside)
     }
@@ -416,7 +432,10 @@ impl Lanes {
     /// Takes a lane out. The one in view stays in view; when it is the one, the lane that takes its
     /// place comes into view, or the one above it.
     pub(crate) fn remove(&mut self, id: LaneId) {
-        let Some(index) = self.index(id) else { return };
+        let Some(index) = self.index(id) else {
+            self.aside.retain(|l| l.id != id);
+            return;
+        };
         self.list.remove(index);
         if index < self.at {
             self.at -= 1;
@@ -475,7 +494,8 @@ impl Lanes {
                 }
                 lane.columns.retain(|c| !c.tiles.is_empty());
                 lane.clamp_focus();
-                self.aside.retain(|l| !l.is_empty());
+                lane.keep_if_empty();
+                self.aside.retain(|l| !l.is_over());
             }
         }
         true

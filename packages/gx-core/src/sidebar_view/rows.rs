@@ -400,6 +400,7 @@ pub(crate) fn session_row(
         is_pinned: session.is_pinned || session.is_chief,
         is_chief: session.is_chief,
         is_autopilot_supervisor: false,
+        muted: false,
         named_by_computer: false,
         opened_by_chief: session
             .gbots_chat

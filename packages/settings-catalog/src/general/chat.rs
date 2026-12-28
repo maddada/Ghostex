@@ -82,7 +82,7 @@ pub(crate) fn chat_transcript() -> Section {
             row("sessionChatFileEditPreviews", "Show file edit previews", "Show the first seven code lines in each file edit. Turn off to show only the path and change counts."),
             row("sessionChatDetailedView", "New chats open in", "Normal view, or Detailed view: Quiet View with every line open, so all the work between replies shows. More actions > View in a chat picks Summary, Normal or Detailed for that chat."),
             row("chatQuietViewChats", "Other chats open in Quiet View", "Every other chat opens in Quiet View too: the work between two replies folds into one line you can click open. A chat's own choice in More actions > View comes first."),
-            row("chatQuietViewExpandLast", "Expand the last turn in Quiet View", "Show the work after the newest reply, or the turn that is running, open instead of as one line. It folds once a newer reply comes."),
+            row("chatQuietViewExpandLast", "Expand the last turn in Quiet View", "While the agent works, show the turn that is running open instead of as one line. It folds as soon as the agent stops."),
             row("chatQuietViewCalm", "Calm Quiet View", "Keep the turn that is running as one line that counts its time (Working · 1m 12s), and have each line name only its reports; open a line to see the tool calls and messages sent inside it."),
             // CDXC:SessionChat 2026-11-15 SEE-ALSO: the user's words on Thinking are in packages/gx-chat-core/src/extras/working_strip.rs.
             row("chatVariedWorkingWords", "Varied thinking words", "While the agent works, show a different playful word each turn (Pondering, Brewing and the like) instead of Thinking."),

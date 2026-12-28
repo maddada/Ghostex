@@ -43,6 +43,13 @@ unsafe extern "C" {
         width: f64,
         height: f64,
     );
+    fn GhostexGpuiCaptureGlideWindowToFrame(
+        native_view: *mut std::ffi::c_void,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+    ) -> f64;
     fn GhostexGpuiCaptureCoverScreen(
         native_view: *mut std::ffi::c_void,
         x: f64,
@@ -74,7 +81,6 @@ unsafe extern "C" {
     fn GhostexGpuiCaptureFrontmostPid() -> i32;
     fn GhostexGpuiScreensHaveSeparateSpaces() -> bool;
     fn GhostexGpuiPrimaryMouseButtonDown() -> bool;
-    fn GhostexGpuiPenPointer(x: *mut f64, y: *mut f64, pressed: *mut bool) -> bool;
     fn GhostexGpuiDetachChildWindow(native_view: *mut std::ffi::c_void);
     fn GhostexGpuiDetachChildWindowWhileDragged(native_view: *mut std::ffi::c_void);
     fn GhostexGpuiWindowHasParent(native_view: *mut std::ffi::c_void) -> bool;
@@ -120,6 +126,26 @@ pub(crate) fn set_window_frame(native: NativeWindow, frame: Bounds<Pixels>, scal
     windows::set_frame(native, frame, scale);
     #[cfg(target_os = "linux")]
     x11::set_frame(native, frame, scale);
+}
+
+/// `set_window_frame` with the motion macOS fills the screen with. Returns how long the window is on
+/// its way.
+#[cfg(target_os = "macos")]
+pub(crate) fn glide_window_to_frame(
+    native: NativeWindow,
+    frame: Bounds<Pixels>,
+) -> std::time::Duration {
+    let points = |side: Pixels| crate::app::app_zoom::system_points(f32::from(side));
+    let seconds = unsafe {
+        GhostexGpuiCaptureGlideWindowToFrame(
+            native as *mut std::ffi::c_void,
+            points(frame.origin.x),
+            points(frame.origin.y),
+            points(frame.size.width),
+            points(frame.size.height),
+        )
+    };
+    std::time::Duration::from_secs_f64(seconds)
 }
 
 /// Lays a prepared window over the whole of `screen` (GPUI's global space), above the menu bar and
@@ -204,10 +230,12 @@ pub(crate) fn give_keyboard_back(native: NativeWindow) {
         windows::focus(windows::frontmost().id as usize);
     }
     #[cfg(target_os = "linux")]
-    if crate::linux_hyprland::running_on_hyprland() {
-        crate::linux_hyprland::keyboard::give_back();
-    } else {
+    {
+        // X11 can still send the card what is typed when Hyprland has another app in front.
         x11::give_keyboard_back(native);
+        if crate::linux_hyprland::running_on_hyprland() {
+            crate::linux_hyprland::keyboard::give_back();
+        }
     }
 }
 
@@ -454,34 +482,10 @@ pub(crate) fn pointer(scale: f32) -> Option<Point<Pixels>> {
     }
 }
 
-/// [`pointer`], and whether its primary button is held. For any thread. On Wayland it follows the
-/// pointer only over X11 windows.
-pub(crate) fn pen_pointer(scale: f32) -> Option<(Point<Pixels>, bool)> {
-    #[cfg(target_os = "macos")]
-    {
-        let _ = scale;
-        let (mut x, mut y, mut pressed) = (0f64, 0f64, false);
-        unsafe { GhostexGpuiPenPointer(&mut x, &mut y, &mut pressed) }.then(|| {
-            (
-                point(
-                    px(crate::app::app_zoom::from_system_points(x)),
-                    px(crate::app::app_zoom::from_system_points(y)),
-                ),
-                pressed,
-            )
-        })
-    }
-    #[cfg(target_os = "windows")]
-    {
-        Some((
-            windows::pointer(scale)?,
-            windows::primary_mouse_button_down(),
-        ))
-    }
-    #[cfg(target_os = "linux")]
-    {
-        x11::pen_pointer(scale)
-    }
+/// Whether a mouse button is held over anything but this window.
+#[cfg(target_os = "linux")]
+pub(crate) fn pressed_beside(native: NativeWindow) -> bool {
+    x11::pressed_beside(native)
 }
 
 /// The app the user is in right now, unless it is Ghostex itself: then the last other app.
@@ -918,17 +922,25 @@ mod x11 {
     }
 
     pub(super) fn pointer(scale: f32) -> Option<Point<Pixels>> {
-        pen_pointer(scale).map(|(at, _)| at)
-    }
-
-    pub(super) fn pen_pointer(scale: f32) -> Option<(Point<Pixels>, bool)> {
         let (connection, root) = connection()?;
         let reply = connection.query_pointer(*root).ok()?.reply().ok()?;
-        let at = point(
+        Some(point(
             px(reply.root_x as f32 / scale),
             px(reply.root_y as f32 / scale),
-        );
-        Some((at, reply.mask.contains(KeyButMask::BUTTON1)))
+        ))
+    }
+
+    pub(super) fn pressed_beside(native: usize) -> bool {
+        let Some((connection, root)) = connection() else {
+            return false;
+        };
+        let reply = connection.query_pointer(*root).ok();
+        reply
+            .and_then(|cookie| cookie.reply().ok())
+            .is_some_and(|reply| {
+                let held = KeyButMask::BUTTON1 | KeyButMask::BUTTON2 | KeyButMask::BUTTON3;
+                reply.mask.intersects(held) && reply.child != native as u32
+            })
     }
 
     pub(super) fn frontmost() -> FrontmostApp {

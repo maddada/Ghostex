@@ -142,6 +142,8 @@ pub(crate) struct PageFrame {
     /// A frame of the element's own size was drawn: until then frames of another size (the page
     /// was made at a size it no longer has) are not drawn at all.
     matched: bool,
+    /// See `keep_in_middle`.
+    in_middle: bool,
     /// Where a touchpad's scroll on the page is, on platforms without the native phases of macOS.
     scroll: PageScroll,
     /// Last non-drag `MouseMove` forwarded to CEF as `(x, y, modifiers, leave)`, used to drop
@@ -218,6 +220,15 @@ pub(crate) type SharedPageFrame = Rc<RefCell<PageFrame>>;
 impl PageFrame {
     pub(crate) fn shared() -> SharedPageFrame {
         Rc::new(RefCell::new(Self::default()))
+    }
+
+    /// A picture for an older size is drawn in the middle instead of from the left edge, for a page
+    /// whose content is a column in its middle.
+    ///
+    /// CDXC:SessionChat 2026-12-28 WHY:
+    /// The pictures of a page come a few steps after its size. Drawn from the left edge while a Live page's window grew to fill the screen, its text ran 80 points to the left and back.
+    pub(crate) fn keep_in_middle(&mut self) {
+        self.in_middle = true;
     }
 
     /// The page this element draws; a new page starts from a blank picture.
@@ -763,7 +774,11 @@ fn paint_picture(
     let (draw_bounds, corners) = if close {
         (bounds, corner_radii)
     } else {
-        (Bounds::new(bounds.origin, frame_size), Corners::default())
+        let mut origin = bounds.origin;
+        if state.in_middle {
+            origin.x += (bounds.size.width - frame_size.width) / 2.0;
+        }
+        (Bounds::new(origin, frame_size), Corners::default())
     };
     let Some(picture) = state.picture.as_ref() else {
         return;

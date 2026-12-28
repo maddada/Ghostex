@@ -486,6 +486,9 @@ impl GpuiNotificationFeedState {
             .get("items")?
             .as_array()?
             .iter()
+            // A muted project's rows are sent, already read, but the bell leaves them out
+            // (CDXC:Mute in server/src/notification_feed/store.rs).
+            .filter(|item| item["muted"] != true)
             .map(GpuiNotificationFeedItem::from_bridge_value)
             .collect::<Option<Vec<_>>>()?;
         let unseen_count = message
