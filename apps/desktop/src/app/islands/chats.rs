@@ -855,7 +855,7 @@ pub(super) fn workspace_project_id(key: &SessionKey) -> String {
 }
 
 /// The desktop's key for a session.
-pub(super) fn workspace_key(key: &SessionKey) -> GpuiWorkspaceTerminalSessionKey {
+pub(crate) fn workspace_key(key: &SessionKey) -> GpuiWorkspaceTerminalSessionKey {
     match &key.machine {
         MachineId::Local => GpuiWorkspaceTerminalSessionKey::Local(GpuiLocalWorkspaceSessionKey {
             project_id: key.project_id.clone(),

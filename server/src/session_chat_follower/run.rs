@@ -1259,7 +1259,8 @@ async fn read_follower_live_state(
     if let Some(cached) = cached_live.and_then(try_read_cached_live_state) {
         return cached;
     }
-    crate::server::blocking_section(|| reader()).await
+    let reader = Arc::clone(reader);
+    crate::server::blocking_section(move || reader()).await
 }
 
 /// CDXC:AgentScreenDetection 2026-10-23 WHY:

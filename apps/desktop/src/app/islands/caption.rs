@@ -15,6 +15,7 @@ use crate::app::helpers::{
     WORK_AREA_FRAME_BORDER, WORK_AREA_FRAME_MARGIN, app_draws_window_caption,
     window_minimize_available,
 };
+use crate::app::native_chat::zoom::chat_scale;
 
 impl GhostexGpuiApp {
     /// How far the window's buttons reach into the strip from its right edge.
@@ -41,7 +42,9 @@ impl GhostexGpuiApp {
                 .absolute()
                 .top(px(WORK_AREA_FRAME_BORDER))
                 .right(px(WORK_AREA_FRAME_MARGIN + WORK_AREA_FRAME_BORDER))
-                .h(px(HEADER_H - WORK_AREA_FRAME_BORDER))
+                // Their own size at every zoom, like the system's, but never lower than a pane's bar,
+                // which would leave them over the chat under it.
+                .h(px(HEADER_H * chat_scale().min(1.0) - WORK_AREA_FRAME_BORDER))
                 .child(self.render_titlebar_window_controls(window, cx))
                 .into_any_element()
         })

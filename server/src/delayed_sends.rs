@@ -80,14 +80,23 @@ impl DelayedSendRuntime {
         */
         let runtime = self.clone();
         tokio::spawn(async move {
-            let _ = crate::server::blocking_section(|| runtime.recover_after_restart()).await;
+            let recover_runtime = runtime.clone();
+            let _ =
+                crate::server::blocking_section(move || recover_runtime.recover_after_restart())
+                    .await;
             let mut interval =
                 crate::ticks::steady_interval(Duration::from_secs(DELAYED_SEND_TICK_SECONDS));
             loop {
                 tokio::select! {
                     _ = shutdown_rx.recv() => break,
                     _ = interval.tick() => {
-                        let _ = crate::server::blocking_section(||runtime.run_scheduler_tick(&chat_sender_factory,&chat_publisher_factory)).await;
+                        let tick_runtime = runtime.clone();
+                        let sender_factory = chat_sender_factory.clone();
+                        let publisher_factory = chat_publisher_factory.clone();
+                        let _ = crate::server::blocking_section(move || {
+                            tick_runtime.run_scheduler_tick(&sender_factory, &publisher_factory)
+                        })
+                        .await;
                     }
                 }
             }

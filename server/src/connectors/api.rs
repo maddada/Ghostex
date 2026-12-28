@@ -81,6 +81,7 @@ pub(crate) fn read_connectors(
                 "rules": super::agent::connector_rules(state, &workspace.id),
                 "cli": super::cli::status(&state.paths, &workspace.id),
                 "servers": super::servers::servers_status(&state.paths, &workspace.id),
+                "claudeSlack": super::claude_slack_status(state, &workspace.id),
             })
         })
         .collect::<Vec<_>>();

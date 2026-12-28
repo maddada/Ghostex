@@ -17,6 +17,7 @@ fn file_target(path: &str, title: &str, subtitle: String) -> HubFileTarget {
         subtitle,
         readers: Vec::new(),
         instructions: false,
+        ..HubFileTarget::default()
     }
 }
 

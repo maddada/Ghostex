@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **New users start with fewer views.** Storybook, Jira and Canvas are off on a new install. Turn them on in Settings > Extensions. If you already use Ghostex, nothing changes.
+- **A button for the overview in Ghostex Flow.** All panes, the first icon on the rail, shows every open pane of every project at once. Click it again to go back. If you don't want it, right-click it and unpin it.
 - **New pane in Ghostex Flow opens a chat, a terminal or a web page too.** Its menu and an empty pane now offer the same list, and an entry that can't open says why.
 - **Live pages remember how you left them.** Maximize one and the next opens maximized. Center it and the next opens centered over Ghostex, now a little wider. Drag or resize a page and that is what the next one takes.
 - **Esc closes Catch up after you click in its Live page.** It did nothing until you clicked beside the page. While you type in the page, the first Esc only leaves the text box.
@@ -10,6 +11,7 @@
 - **A new chat tells you when its agent is slow to start.** After 15 seconds you can press Retry, and Ghostex stops waiting for Claude after 2 minutes. If an agent doesn't start, Try again or Use another agent sends the message you already wrote.
 - **Escape closes a Live page after you click in it.** It did nothing until you clicked the page's top edge. While you type in the page, the first Escape only leaves the text box.
 - **No more white flash when a Live page opens on Linux.** The page now shows once it is drawn.
+- **Agents Hub says when an agent misses part of your rules.** Codex and Antigravity stop reading a long AGENTS.md partway. A card now names the agent and the first part it never sees, and can start a chat to shorten the file. On the phone too.
 
 ## 14.3.0 - 2026-12-27
 

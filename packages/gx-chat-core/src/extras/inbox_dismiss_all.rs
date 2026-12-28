@@ -224,13 +224,14 @@ pub(super) fn press(state: &mut ChatState, context: &ChatContext, id: u64) -> Ve
         id,
         label: count.label(),
         stayed: count.stayed(),
-        expires_at_ms: context.now_millis() + super::actions::UNDO_TOAST_MS,
+        expires_at_ms: context.now_millis() + super::actions::quiet_undo_ms(context),
         pings,
     });
-    state
-        .core
-        .timers
-        .arm(TIMER, context.now_ms, super::actions::UNDO_TOAST_MS as f64);
+    state.core.timers.arm(
+        TIMER,
+        context.now_ms,
+        super::actions::quiet_undo_ms(context) as f64,
+    );
     state.core.request_publish();
     Vec::new()
 }

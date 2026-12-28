@@ -1686,6 +1686,17 @@ pub(crate) fn with_write_tx<T>(
     if !db.is_autocommit() {
         return f(db);
     }
+    // Release any fair-busy turn even when `BEGIN IMMEDIATE` commits or rolls back with 0 modified
+    // rows (SQLite skips commit/rollback hooks on empty transactions, which would otherwise stall
+    // queued writers for 500 ms `HOLDER_GONE`). Declared before `transaction` so the transaction
+    // commits/rolls back before the turn is released.
+    struct ReleaseFairBusyOnDrop;
+    impl Drop for ReleaseFairBusyOnDrop {
+        fn drop(&mut self) {
+            crate::storage::release_fair_busy_turn();
+        }
+    }
+    let _release_fair_busy = ReleaseFairBusyOnDrop;
     let transaction =
         rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
             .map_err(sql_error)?;

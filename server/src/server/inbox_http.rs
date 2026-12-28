@@ -31,7 +31,9 @@ use crate::security::Principal;
 
 use super::{routed_json, AppState, RoutedResponse};
 
-const MAX_WAIT: Duration = Duration::from_secs(30);
+const MAX_WAIT: Duration = Duration::from_millis(INBOX_MAX_WAIT_MS);
+/// The same, for the clients (`waitsMs` in the list). One without it waits 30 seconds at most.
+pub(crate) const INBOX_MAX_WAIT_MS: u64 = 90_000;
 /// How many calls one command may lead to.
 const MAX_CALLS: usize = 8;
 /// When an answered row's chat is looked at again (about nine seconds in all).

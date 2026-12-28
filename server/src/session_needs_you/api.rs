@@ -9,7 +9,7 @@ use std::sync::{Mutex, OnceLock};
 use ghostex_gx_protocol::snooze::{SnoozeFor, MAX_HOURS};
 use serde_json::{json, Map, Value};
 
-use super::store::{self, NeedsYouRecord, NewItem, StatusNote};
+use super::store::{self, NeedsYouRecord, NewItem};
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::security::Principal;
 use crate::server::{after_approval, AppState};
@@ -230,10 +230,44 @@ pub(crate) fn reserve_tag(
     key: &crate::coordinators::SessionKey,
     floor: u64,
 ) -> Result<u64, DomainStateError> {
-    let _lock = store::write_lock();
-    let session = DomainRepository::new(db, "")
-        .get_session(&key.0, &key.1)?
-        .ok_or_else(|| bad("No such session."))?;
+    debug_assert!(
+        db.is_autocommit(),
+        "reserve_tag must acquire store::write_lock() before BEGIN IMMEDIATE; use reserve_tag_in_tx inside a write transaction"
+    );
+    // Read transcript-derived tag floor outside BEGIN IMMEDIATE so SQLite's write lock never
+    // blocks on the per-session open-questions Ledger mutex / JSONL disk parsing.
+    let chat_floor = crate::session_chat_open_questions::highest_question_tag(&key.0, &key.1);
+    let lock = store::write_lock();
+    crate::session_chat_queue::with_write_tx(db, |db| {
+        let session = DomainRepository::new(db, "")
+            .get_session(&key.0, &key.1)?
+            .ok_or_else(|| bad("No such session."))?;
+        let mut record = NeedsYouRecord::of(&session);
+        let effective_floor = floor
+            .max(chat_floor)
+            .max(work_item_ask_floor(db, &key.0, &key.1));
+        let number = record.last.max(effective_floor) + 1;
+        record.last = number;
+        let _ = &lock;
+        store::write(db, &key.0, &key.1, &record)?;
+        Ok(number)
+    })
+}
+
+/// Like [`reserve_tag`], for callers that already hold `store::write_lock()` and an active SQLite
+/// write transaction (strict canonical order: `write_lock -> presentation_event_sequence -> BEGIN
+/// IMMEDIATE`). When no `sessions` row exists (e.g. an isolated unit-test database), falls back to
+/// `floor + 1` while still serialized by the caller's write transaction.
+pub(crate) fn reserve_tag_in_tx(
+    db: &rusqlite::Connection,
+    key: &crate::coordinators::SessionKey,
+    floor: u64,
+    _lock: &std::sync::MutexGuard<'_, ()>,
+) -> Result<u64, DomainStateError> {
+    debug_assert!(!db.is_autocommit());
+    let Some(session) = DomainRepository::new(db, "").get_session(&key.0, &key.1)? else {
+        return Ok(floor + 1);
+    };
     let mut record = NeedsYouRecord::of(&session);
     let number = record.last.max(floor) + 1;
     record.last = number;
@@ -248,17 +282,41 @@ pub(crate) fn hold_tags(
     key: &crate::coordinators::SessionKey,
     highest: u64,
 ) -> Result<(), DomainStateError> {
-    let _lock = store::write_lock();
-    let Some(session) = DomainRepository::new(db, "").get_session(&key.0, &key.1)? else {
-        return Ok(());
-    };
-    let mut record = NeedsYouRecord::of(&session);
-    if record.last >= highest {
+    debug_assert!(
+        db.is_autocommit(),
+        "hold_tags must acquire store::write_lock() before BEGIN IMMEDIATE; use hold_tags_locked inside a write transaction"
+    );
+    if highest_tag(db, key) >= highest {
         return Ok(());
     }
-    record.last = highest;
-    store::write(db, &key.0, &key.1, &record)?;
-    Ok(())
+    let lock = store::write_lock();
+    hold_tags_locked(db, key, highest, &lock)
+}
+
+/// Like [`hold_tags`], for callers that already hold `store::write_lock()`. Opens a short
+/// `BEGIN IMMEDIATE` write transaction only when `record.last < highest` (or reuses the caller's
+/// active write transaction).
+pub(crate) fn hold_tags_locked(
+    db: &rusqlite::Connection,
+    key: &crate::coordinators::SessionKey,
+    highest: u64,
+    _lock: &std::sync::MutexGuard<'_, ()>,
+) -> Result<(), DomainStateError> {
+    if highest_tag(db, key) >= highest {
+        return Ok(());
+    }
+    crate::session_chat_queue::with_write_tx(db, |db| {
+        let Some(session) = DomainRepository::new(db, "").get_session(&key.0, &key.1)? else {
+            return Ok(());
+        };
+        let mut record = NeedsYouRecord::of(&session);
+        if record.last >= highest {
+            return Ok(());
+        }
+        record.last = highest;
+        store::write(db, &key.0, &key.1, &record)?;
+        Ok(())
+    })
 }
 
 /// Who may keep a session's to-dos: the session's own agent, or the CLI in the user's own terminal
@@ -293,18 +351,17 @@ pub(super) fn session_of(
         .ok_or_else(|| bad("No such session."))
 }
 
-/// The floor a new to-do's tag follows: the highest Q tag the session's chat asked, and a
-/// coordinator's own asks.
-fn tag_floor(db: &rusqlite::Connection, project_id: &str, session_id: &str) -> u64 {
+/// Highest `Q<n>` tag currently recorded on a coordinator's SQLite work items. Pure SQLite read
+/// (safe inside `BEGIN IMMEDIATE` without touching the transcript-parsing `Ledger` mutex).
+fn work_item_ask_floor(db: &rusqlite::Connection, project_id: &str, session_id: &str) -> u64 {
     let key = (project_id.to_string(), session_id.to_string());
-    let asks = crate::coordinators::list_work_items(db, &key)
+    crate::coordinators::list_work_items(db, &key)
         .unwrap_or_default()
         .iter()
         .flat_map(|item| item.asks.iter())
         .filter_map(|ask| ask.tag.strip_prefix('Q')?.parse::<u64>().ok())
         .max()
-        .unwrap_or(0);
-    crate::session_chat_open_questions::highest_question_tag(project_id, session_id).max(asks)
+        .unwrap_or(0)
 }
 
 fn item_json(item: &store::NeedsYouItem) -> Value {
@@ -464,29 +521,38 @@ pub(crate) fn handle_needs_you_request_with_window(
             crate::session_chat_open_questions::read_up_to_date(
                 state, db, repository, &owner_pid, &owner_sid,
             );
+            let chat_floor =
+                crate::session_chat_open_questions::highest_question_tag(&owner_pid, &owner_sid);
             let _lock = store::write_lock();
-            let session = session_of(repository, &owner_pid, &owner_sid)?;
-            let mut record = NeedsYouRecord::of(&session);
-            let floor = tag_floor(db, &owner_pid, &owner_sid);
-            let item = store::add(&mut record, new, floor, &crate::coordinators::now_iso())?;
-            let is_working = session
-                .pointer("/runtimeSettings/agentActivity/activity")
-                .and_then(Value::as_str)
-                == Some("working");
-            let waiting_window = item.screen_target.clone();
-            let raise_now = waiting_window.is_some() && !is_working;
-            // With an unread notification nothing is raised now, so the turn's end still may.
-            let unread =
-                crate::notification_feed::store::latest_unread_notification_id(db, &owner_sid)
+            let (record, item, waiting_window, raise_now) =
+                crate::session_chat_queue::with_write_tx(db, |db| {
+                    let tx_repo = DomainRepository::new(db, repository.server_id.as_str());
+                    let session = session_of(&tx_repo, &owner_pid, &owner_sid)?;
+                    let mut record = NeedsYouRecord::of(&session);
+                    let floor = chat_floor.max(work_item_ask_floor(db, &owner_pid, &owner_sid));
+                    let item =
+                        store::add(&mut record, new, floor, &crate::coordinators::now_iso())?;
+                    let is_working = session
+                        .pointer("/runtimeSettings/agentActivity/activity")
+                        .and_then(Value::as_str)
+                        == Some("working");
+                    let waiting_window = item.screen_target.clone();
+                    let raise_now = waiting_window.is_some() && !is_working;
+                    // With an unread notification nothing is raised now, so the turn's end still may.
+                    let unread = crate::notification_feed::store::latest_unread_notification_id(
+                        db, &owner_sid,
+                    )
                     .ok()
                     .flatten()
                     .is_some();
-            if raise_now && !unread {
-                if let Some(open) = record.open.iter_mut().find(|o| o.tag == item.tag) {
-                    open.notified = true;
-                }
-            }
-            store::write(db, &owner_pid, &owner_sid, &record)?;
+                    if raise_now && !unread {
+                        if let Some(open) = record.open.iter_mut().find(|o| o.tag == item.tag) {
+                            open.notified = true;
+                        }
+                    }
+                    store::write(db, &owner_pid, &owner_sid, &record)?;
+                    Ok((record, item, waiting_window, raise_now))
+                })?;
             let sync = changed_with_sync(state, db, repository, &owner_pid, &owner_sid, &record);
             if raise_now && !sync.has_unread_notification {
                 drop(_lock);
@@ -574,8 +640,6 @@ pub(crate) fn handle_needs_you_request_with_window(
                 );
             }
             let _lock = store::write_lock();
-            let session = session_of(repository, &owner.0, &owner.1)?;
-            let mut record = NeedsYouRecord::of(&session);
             let review = super::review::what_to_check(params.get("review"))?;
             let checkpoint = params.get("checkpoint").and_then(Value::as_bool) == Some(true);
             let title = text(params, "title");
@@ -634,34 +698,41 @@ pub(crate) fn handle_needs_you_request_with_window(
                 .filter(|words| !words.trim().is_empty())
                 .collect::<Vec<_>>()
                 .join("\n\n");
-            let mut note = record.add_status_with_kind(
-                &title,
-                &detail,
-                &from_thread,
-                &crate::coordinators::now_iso(),
-                &kind,
-            )?;
             let availability = text(params, "availability");
             let link_raw = text(params, "link");
             let action = parse_status_action_link(&link_raw);
-            if !availability.is_empty() || action.is_some() || review.is_some() {
-                if let Some(stored) = record.statuses.iter_mut().find(|s| s.id == note.id) {
-                    if !availability.is_empty() {
-                        stored.availability = availability.clone();
-                        note.availability = availability;
+            let (record, note) = crate::session_chat_queue::with_write_tx(db, |db| {
+                let tx_repo = DomainRepository::new(db, repository.server_id.as_str());
+                let session = session_of(&tx_repo, &owner.0, &owner.1)?;
+                let mut record = NeedsYouRecord::of(&session);
+                let mut note = record.add_status_with_kind(
+                    &title,
+                    &detail,
+                    &from_thread,
+                    &crate::coordinators::now_iso(),
+                    &kind,
+                )?;
+                if !availability.is_empty() || action.is_some() || review.is_some() {
+                    if let Some(stored) = record.statuses.iter_mut().find(|s| s.id == note.id) {
+                        if !availability.is_empty() {
+                            stored.availability = availability.clone();
+                            note.availability = availability.clone();
+                        }
+                        if let Some(act) = action.clone() {
+                            stored.action = Some(act.clone());
+                            stored.pull_requests =
+                                super::review::pull_requests_of([act.url.as_str()]);
+                            note.action = Some(act);
+                        }
+                        stored.review = review.clone().unwrap_or_default();
+                        super::review::settle_why(stored);
+                        note.review_why = stored.review_why.clone();
+                        note.pull_requests = stored.pull_requests.clone();
                     }
-                    if let Some(act) = action {
-                        stored.action = Some(act.clone());
-                        stored.pull_requests = super::review::pull_requests_of([act.url.as_str()]);
-                        note.action = Some(act);
-                    }
-                    stored.review = review.unwrap_or_default();
-                    super::review::settle_why(stored);
-                    note.review_why = stored.review_why.clone();
-                    note.pull_requests = stored.pull_requests.clone();
                 }
-            }
-            store::write(db, &owner.0, &owner.1, &record)?;
+                store::write(db, &owner.0, &owner.1, &record)?;
+                Ok((record, note))
+            })?;
             changed(state, db, repository, &owner.0, &owner.1, &record);
             if !note.review_why.is_empty() {
                 crate::achievements::note(state, "for-your-eyes");
@@ -962,29 +1033,35 @@ pub(crate) fn add_ghostex_item(
     crate::session_chat_open_questions::read_up_to_date(
         state, db, repository, project_id, session_id,
     );
+    let chat_floor =
+        crate::session_chat_open_questions::highest_question_tag(project_id, session_id);
     let _lock = store::write_lock();
-    let session = session_of(repository, project_id, session_id)?;
-    let mut record = NeedsYouRecord::of(&session);
-    let floor = tag_floor(db, project_id, session_id);
-    let item = store::add(
-        &mut record,
-        NewItem {
-            title: title.to_string(),
-            detail: detail.to_string(),
-            command: String::new(),
-            answers: Vec::new(),
-            recommended: String::new(),
-            answer_details: Vec::new(),
-            free_text: false,
-            holds: false,
-            screen_target: None,
-        },
-        floor,
-        &crate::coordinators::now_iso(),
-    )?;
-    store::write(db, project_id, session_id, &record)?;
+    let (record, tag) = crate::session_chat_queue::with_write_tx(db, |db| {
+        let tx_repo = DomainRepository::new(db, repository.server_id.as_str());
+        let session = session_of(&tx_repo, project_id, session_id)?;
+        let mut record = NeedsYouRecord::of(&session);
+        let floor = chat_floor.max(work_item_ask_floor(db, project_id, session_id));
+        let item = store::add(
+            &mut record,
+            NewItem {
+                title: title.to_string(),
+                detail: detail.to_string(),
+                command: String::new(),
+                answers: Vec::new(),
+                recommended: String::new(),
+                answer_details: Vec::new(),
+                free_text: false,
+                holds: false,
+                screen_target: None,
+            },
+            floor,
+            &crate::coordinators::now_iso(),
+        )?;
+        store::write(db, project_id, session_id, &record)?;
+        Ok((record, item.tag))
+    })?;
     changed(state, db, repository, project_id, session_id, &record);
-    Ok(item.tag)
+    Ok(tag)
 }
 
 /// A question a coordinator asked with its own question tool, filed as the to-do `ghostex
@@ -1077,29 +1154,35 @@ pub(crate) fn add_ghostex_question(
     crate::session_chat_open_questions::read_up_to_date(
         state, db, repository, project_id, session_id,
     );
+    let chat_floor =
+        crate::session_chat_open_questions::highest_question_tag(project_id, session_id);
     let _lock = store::write_lock();
-    let session = session_of(repository, project_id, session_id)?;
-    let mut record = NeedsYouRecord::of(&session);
-    let floor = tag_floor(db, project_id, session_id);
-    let new = NewItem {
-        title: question.title,
-        detail: question.detail,
-        command: String::new(),
-        answers: question.answers,
-        recommended: question.recommended,
-        answer_details: super::answer_details::answer_detail_params(&question.answer_details),
-        free_text: false,
-        holds: false,
-        screen_target: None,
-    };
-    let item = store::add(&mut record, new, floor, &crate::coordinators::now_iso())?;
-    if let Some(open) = record.open.iter_mut().find(|open| open.tag == item.tag) {
-        open.opens_chat = question.opens_chat;
-        open.notified = true;
-    }
-    store::write(db, project_id, session_id, &record)?;
+    let (record, tag) = crate::session_chat_queue::with_write_tx(db, |db| {
+        let tx_repo = DomainRepository::new(db, repository.server_id.as_str());
+        let session = session_of(&tx_repo, project_id, session_id)?;
+        let mut record = NeedsYouRecord::of(&session);
+        let floor = chat_floor.max(work_item_ask_floor(db, project_id, session_id));
+        let new = NewItem {
+            title: question.title,
+            detail: question.detail,
+            command: String::new(),
+            answers: question.answers,
+            recommended: question.recommended,
+            answer_details: super::answer_details::answer_detail_params(&question.answer_details),
+            free_text: false,
+            holds: false,
+            screen_target: None,
+        };
+        let item = store::add(&mut record, new, floor, &crate::coordinators::now_iso())?;
+        if let Some(open) = record.open.iter_mut().find(|open| open.tag == item.tag) {
+            open.opens_chat = question.opens_chat;
+            open.notified = true;
+        }
+        store::write(db, project_id, session_id, &record)?;
+        Ok((record, item.tag))
+    })?;
     changed(state, db, repository, project_id, session_id, &record);
-    Ok(item.tag)
+    Ok(tag)
 }
 
 fn file_question_item(
@@ -1113,14 +1196,20 @@ fn file_question_item(
     crate::session_chat_open_questions::read_up_to_date(
         state, db, repository, project_id, session_id,
     );
+    let chat_floor =
+        crate::session_chat_open_questions::highest_question_tag(project_id, session_id);
     let _lock = store::write_lock();
-    let session = session_of(repository, project_id, session_id)?;
-    let mut record = NeedsYouRecord::of(&session);
-    let floor = tag_floor(db, project_id, session_id);
-    let item = store::add(&mut record, new, floor, &crate::coordinators::now_iso())?;
-    store::write(db, project_id, session_id, &record)?;
+    let (record, tag) = crate::session_chat_queue::with_write_tx(db, |db| {
+        let tx_repo = DomainRepository::new(db, repository.server_id.as_str());
+        let session = session_of(&tx_repo, project_id, session_id)?;
+        let mut record = NeedsYouRecord::of(&session);
+        let floor = chat_floor.max(work_item_ask_floor(db, project_id, session_id));
+        let item = store::add(&mut record, new, floor, &crate::coordinators::now_iso())?;
+        store::write(db, project_id, session_id, &record)?;
+        Ok((record, item.tag))
+    })?;
     changed(state, db, repository, project_id, session_id, &record);
-    Ok(item.tag)
+    Ok(tag)
 }
 
 /// Parses an optional `--link` argument (`"<url>"` or `"<label>=<url>"`) into a single footer
@@ -1269,19 +1358,19 @@ pub(crate) fn add_auto_status_note_with_extras(
         .take(3_800)
         .collect();
     let _lock = store::write_lock();
-    let session = session_of(repository, project_id, session_id).ok()?;
-    let mut record = NeedsYouRecord::of(&session);
     let wanted = clipped_title.to_ascii_lowercase();
     let owner = (project_id.to_string(), session_id.to_string());
     let mut near = Vec::new();
     if !extras.allow_same_title {
-        let item = item.trim();
+        let session = session_of(repository, project_id, session_id).ok()?;
+        let record = NeedsYouRecord::of(&session);
+        let item_trimmed = item.trim();
         let same_title =
             |existing: &store::StatusNote| existing.title.trim().to_ascii_lowercase() == wanted;
         let same_work = |existing: &store::StatusNote| {
-            same_title(existing) && existing.item.eq_ignore_ascii_case(item)
+            same_title(existing) && existing.item.eq_ignore_ascii_case(item_trimmed)
         };
-        let known = if item.is_empty() {
+        let known = if item_trimmed.is_empty() {
             record.statuses.iter().any(same_title)
         } else {
             record
@@ -1299,47 +1388,74 @@ pub(crate) fn add_auto_status_note_with_extras(
                 FromReply::Known => return None,
             }
         }
-        // The item finished again before the user read its last card: the new words replace it.
-        if !item.is_empty() && !extras.pre_seen {
-            record
-                .statuses
-                .retain(|existing| !(existing.seen_at.is_empty() && same_work(existing)));
+    }
+    let written = crate::session_chat_queue::with_write_tx(db, |db| {
+        let tx_repo = DomainRepository::new(db, repository.server_id.as_str());
+        let session = session_of(&tx_repo, project_id, session_id)?;
+        let mut record = NeedsYouRecord::of(&session);
+        if !extras.allow_same_title {
+            let item_trimmed = item.trim();
+            let same_title =
+                |existing: &store::StatusNote| existing.title.trim().to_ascii_lowercase() == wanted;
+            let same_work = |existing: &store::StatusNote| {
+                same_title(existing) && existing.item.eq_ignore_ascii_case(item_trimmed)
+            };
+            let known = if item_trimmed.is_empty() {
+                record.statuses.iter().any(same_title)
+            } else {
+                record
+                    .statuses
+                    .iter()
+                    .any(|existing| same_work(existing) && existing.detail == clean_detail)
+            };
+            if known {
+                return Ok(None);
+            }
+            // The item finished again before the user read its last card: the new words replace it.
+            if !item_trimmed.is_empty() && !extras.pre_seen {
+                record
+                    .statuses
+                    .retain(|existing| !(existing.seen_at.is_empty() && same_work(existing)));
+            }
         }
-    }
-    let now = crate::coordinators::now_iso();
-    let note = if extras.pre_seen {
-        record.add_seen_status_with_kind(&clipped_title, &clean_detail, thread, &now, kind)
-    } else {
-        record.add_card(&clipped_title, &clean_detail, thread, &now, kind)
-    }
-    .ok()?;
-    if let Some(added) = record
-        .statuses
-        .iter_mut()
-        .find(|existing| existing.id == note.id)
-    {
-        added.item = item.trim().to_string();
-        added.availability = extras.availability.trim().to_string();
-        added.details = clean_details;
-        added.action = extras
-            .action
-            .filter(|a| !a.label.trim().is_empty() && !a.url.trim().is_empty());
-        if added.is_suggestion() {
-            let own_name = session.get("title").and_then(Value::as_str);
-            added.reported_by = vec![super::suggestion_cards::Report {
-                session: format!("{project_id}:{session_id}"),
-                name: own_name.unwrap_or_default().to_string(),
-                at: now.clone(),
-                kind: added.suggestion_type.clone(),
-                ..Default::default()
-            }];
+        let now = crate::coordinators::now_iso();
+        let note = if extras.pre_seen {
+            record.add_seen_status_with_kind(&clipped_title, &clean_detail, thread, &now, kind)?
+        } else {
+            record.add_card(&clipped_title, &clean_detail, thread, &now, kind)?
+        };
+        if let Some(added) = record
+            .statuses
+            .iter_mut()
+            .find(|existing| existing.id == note.id)
+        {
+            added.item = item.trim().to_string();
+            added.availability = extras.availability.trim().to_string();
+            added.details = clean_details.clone();
+            added.action = extras
+                .action
+                .clone()
+                .filter(|a| !a.label.trim().is_empty() && !a.url.trim().is_empty());
+            if added.is_suggestion() {
+                let own_name = session.get("title").and_then(Value::as_str);
+                added.reported_by = vec![super::suggestion_cards::Report {
+                    session: format!("{project_id}:{session_id}"),
+                    name: own_name.unwrap_or_default().to_string(),
+                    at: now.clone(),
+                    kind: added.suggestion_type.clone(),
+                    ..Default::default()
+                }];
+            }
+            added.review = extras.review.clone();
+            added.pull_requests =
+                super::review::pull_requests_of(extras.links.iter().map(String::as_str));
+            super::review::settle_why(added);
         }
-        added.review = extras.review;
-        added.pull_requests =
-            super::review::pull_requests_of(extras.links.iter().map(String::as_str));
-        super::review::settle_why(added);
-    }
-    store::write(db, project_id, session_id, &record).ok()?;
+        store::write(db, project_id, session_id, &record)?;
+        Ok(Some((record, note)))
+    })
+    .ok()??;
+    let (record, note) = written;
     changed(state, db, repository, project_id, session_id, &record);
     if !near.is_empty() {
         let others: Vec<String> = near
@@ -1924,19 +2040,27 @@ fn suggestion_apart(
     let (project_id, session_id) = (text(params, "projectId"), text(params, "sessionId"));
     let id = text(params, "item").to_ascii_uppercase();
     let _lock = store::write_lock();
-    let session = session_of(repository, &project_id, &session_id)?;
-    let mut record = NeedsYouRecord::of(&session);
-    let now = crate::coordinators::now_iso();
-    let changed_card = if apart {
-        record.take_out(&id, &text(params, "report"), &now)
-    } else {
-        record.put_back(&id, &now)
-    };
+    let report = text(params, "report");
+    let outcome = crate::session_chat_queue::with_write_tx(db, |db| {
+        let tx_repo = DomainRepository::new(db, repository.server_id.as_str());
+        let session = session_of(&tx_repo, &project_id, &session_id)?;
+        let mut record = NeedsYouRecord::of(&session);
+        let now = crate::coordinators::now_iso();
+        let changed_card = if apart {
+            record.take_out(&id, &report, &now)
+        } else {
+            record.put_back(&id, &now)
+        };
+        let Some(card) = changed_card else {
+            return Ok(None);
+        };
+        store::write(db, &project_id, &session_id, &record)?;
+        Ok(Some((record, card)))
+    })?;
     // Gone meanwhile (answered on another device, or taken out there): nothing left to do.
-    let Some(card) = changed_card else {
+    let Some((record, card)) = outcome else {
         return Ok(json!({ "item": id, "gone": true }));
     };
-    store::write(db, &project_id, &session_id, &record)?;
     changed(state, db, repository, &project_id, &session_id, &record);
     Ok(json!({ "item": id, "card": card.id }))
 }

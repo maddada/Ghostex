@@ -91,6 +91,8 @@ const LONG_BY_DESIGN: &[&str] = &[
     "/api/addConnectorServer",
     "/api/signInConnectorServer",
     "/api/refreshConnectorServer",
+    "/api/signInClaudeSlack",
+    "/api/signOutClaudeSlack",
     "/api/computers/",
 ];
 

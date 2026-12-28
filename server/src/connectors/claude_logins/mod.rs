@@ -31,7 +31,7 @@ use crate::domain::DomainStateError;
 use crate::server::AppState;
 
 /// The saved Claude login `accountId` names.
-fn claude_account(
+pub(super) fn claude_account(
     state: &AppState,
     params: &Map<String, Value>,
 ) -> Result<SavedAccount, DomainStateError> {

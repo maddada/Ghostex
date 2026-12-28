@@ -87,6 +87,9 @@ mod view_pane;
 mod views;
 pub(crate) mod words;
 
-pub(crate) use keys::key_goes_where_a_swipe_stops;
+pub(crate) use chats::workspace_key;
+pub(crate) use keys::{
+    key_goes_where_a_swipe_stops, overview_chord_label, overview_key_over_the_strip,
+};
 pub(crate) use page_history::ISLAND_PAGE_PANE;
 pub(crate) use switch::Islands;

@@ -208,7 +208,19 @@ async fn route_http_unboxed(
     }
 
     if method == Method::POST && crate::visual_pages::is_answers_route(&path) {
-        return crate::visual_pages::submit_answers_http(
+        let answered = crate::visual_pages::submit_answers_http(
+            state.clone(),
+            path.clone(),
+            parts.headers.clone(),
+            body,
+        )
+        .await;
+        crate::visual_pages::note_held_answered(&path, answered.response.status());
+        return answered;
+    }
+
+    if method == Method::POST && crate::visual_pages::is_hold_route(&path) {
+        return crate::visual_pages::submit_hold_http(
             state.clone(),
             path,
             parts.headers.clone(),
