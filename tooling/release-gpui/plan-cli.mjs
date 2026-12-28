@@ -490,11 +490,30 @@ export function renderPlanMarkdown(plan) {
  * per-pathspec digests straight into the provenance record it emits, so
  * stripping them would break every producing job.
  */
+/*
+ * Cap non-skip prose reasons in the env-threaded plan: when a PR adds or
+ * reorganizes many pathspecs against an existing baseline of the same algorithm
+ * revision, `explainFingerprintDifference` repeats every changed pathspec across
+ * all 16 products (~13 KiB of prose alone), which can push GHOSTEX_RELEASE_PLAN
+ * over Linux's hard 128 KiB single-env-var execve limit (E2BIG). The full
+ * untruncated reasons stay in the uploaded `release-plan` artifact, and
+ * `skip` reasons stay untouched because `summarizeReleaseProvenance` reads them.
+ */
+export const THREADED_REASON_MAX_CHARS = 120;
+
+function compactThreadedReason(reason) {
+  if (typeof reason !== 'string' || reason.length <= THREADED_REASON_MAX_CHARS) return reason;
+  return `${reason.slice(0, THREADED_REASON_MAX_CHARS - 1)}…`;
+}
+
 export function compactPlanForThreading(plan) {
   const products = {};
   for (const [productId, entry] of Object.entries(plan.products ?? {})) {
     const { rejectedReuse, ...rest } = entry;
-    products[productId] = rest;
+    products[productId] = {
+      ...rest,
+      reason: entry.action === 'skip' ? entry.reason : compactThreadedReason(entry.reason),
+    };
   }
   return { ...plan, products };
 }
