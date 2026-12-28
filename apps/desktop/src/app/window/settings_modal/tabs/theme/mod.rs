@@ -9,6 +9,7 @@
 mod ai_card;
 pub(crate) mod art;
 pub(crate) mod artwork;
+mod base_theme;
 mod chat_colours;
 mod chat_preview;
 pub(crate) mod colours;
@@ -20,6 +21,7 @@ pub(crate) mod gallery;
 mod general_page;
 mod interface_scale;
 mod library;
+mod look_undo;
 pub(crate) mod mini_window;
 mod panels;
 mod pop_up;

@@ -716,16 +716,67 @@ where
 }
 
 /// How wide a thumbnail is drawn in a style: enough characters and dots across a theme's card to
-/// read as that style, few enough pixels to draw on the spot.
+/// read as that style.
 const STYLED_THUMBNAIL_WIDTH: u32 = 480;
+/// How many styled thumbnails are kept: a few pages of cards (about 0.5 MB each).
+const STYLED_THUMBNAIL_KEEP: usize = 24;
+
+type StyledThumbnailKey = (u64, ArtTone, bool);
+
+/// The thumbnails drawn in a style, oldest first, so each is drawn once and not on every frame.
+static STYLED_THUMBNAILS: Mutex<Vec<(StyledThumbnailKey, PreviewSlot)>> = Mutex::new(Vec::new());
 
 /// An artwork's thumbnail drawn in `tone` the way the window draws the artwork itself
-/// (`stylise_artwork`), for a theme's little window. Clear where the window shows its own colour.
+/// (`stylise_artwork`), for a theme's little window. `None` while it is being made (every window
+/// redraws when it is ready), and for a picture that can't be read.
 pub(crate) fn styled_thumbnail(
-    bytes: &[u8],
+    picture: &gpui::Image,
     tone: ArtTone,
     light: bool,
+    cx: &mut App,
 ) -> Option<Arc<RenderImage>> {
+    let key = (picture.id(), tone, light);
+    let evicted = {
+        let mut kept = STYLED_THUMBNAILS.lock().ok()?;
+        if let Some((_, slot)) = kept.iter().find(|(asked, _)| *asked == key) {
+            return match slot {
+                PreviewSlot::Ready(image) => Some(image.clone()),
+                PreviewSlot::Pending | PreviewSlot::Failed => None,
+            };
+        }
+        kept.push((key, PreviewSlot::Pending));
+        let over = kept.len().saturating_sub(STYLED_THUMBNAIL_KEEP);
+        kept.drain(..over).collect::<Vec<_>>()
+    };
+    for (_, slot) in evicted {
+        if let PreviewSlot::Ready(image) = slot {
+            cx.drop_image(image, None);
+        }
+    }
+    let bytes = picture.bytes().to_vec();
+    let drawing = cx
+        .background_executor()
+        .spawn(async move { styled_thumbnail_image(&bytes, tone, light) });
+    cx.spawn(async move |cx| {
+        let image = drawing.await;
+        let _ = cx.update(|cx| {
+            if let Ok(mut kept) = STYLED_THUMBNAILS.lock()
+                && let Some((_, slot)) = kept.iter_mut().find(|(asked, _)| *asked == key)
+            {
+                *slot = match image {
+                    Some(image) => PreviewSlot::Ready(image),
+                    None => PreviewSlot::Failed,
+                };
+            }
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+    None
+}
+
+/// Clear where the window shows its own colour.
+fn styled_thumbnail_image(bytes: &[u8], tone: ArtTone, light: bool) -> Option<Arc<RenderImage>> {
     let picture = image::load_from_memory(bytes).ok()?.into_rgba8();
     let (width, height) = picture.dimensions();
     if width == 0 || height == 0 {

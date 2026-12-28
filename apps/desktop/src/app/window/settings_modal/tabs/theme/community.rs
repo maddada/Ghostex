@@ -26,13 +26,14 @@ const APPLY_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long the settings must stay unchanged before the list is read again.
 const REREAD_SETTLE: Duration = Duration::from_millis(700);
 pub(super) const SUBMIT_TIMEOUT: Duration = Duration::from_secs(30);
-/// The first ask for a thumbnail downloads the artwork.
-const THUMBNAIL_TIMEOUT: Duration = Duration::from_secs(60);
+/// The first ask for a thumbnail downloads the artwork, for which gxserver takes up to two minutes.
+const THUMBNAIL_TIMEOUT: Duration = Duration::from_secs(130);
 
 /// One theme of the community catalog.
 #[derive(Clone)]
 pub(crate) struct CommunityTheme {
     pub(crate) id: String,
+    pub(crate) version: String,
     pub(crate) name: String,
     pub(crate) author: String,
     pub(crate) description: String,
@@ -68,6 +69,7 @@ impl CommunityTheme {
         let values = community_theme_values(changes, dark, artwork);
         Some(Self {
             id,
+            version: text("version"),
             name,
             author: text("author"),
             description: text("description"),
@@ -105,9 +107,15 @@ pub(super) struct Community {
     read_against: Option<u64>,
     /// A re-read after a settings change is waiting for the changes to settle.
     reread_pending: bool,
-    /// The small copies of the artworks asked for on this page, by theme id: `None` while one is on
-    /// its way, and for one that could not be had.
-    thumbnails: HashMap<String, Option<Arc<Image>>>,
+    /// The small copies of the artworks asked for on this page, by theme id and version.
+    thumbnails: HashMap<(String, String), Thumbnail>,
+}
+
+enum Thumbnail {
+    OnItsWay,
+    Ready(Arc<Image>),
+    /// It could not be had. Asked for again with a fresh list and when the tab is opened again.
+    Failed,
 }
 
 impl Community {
@@ -121,6 +129,15 @@ impl Community {
     /// Whether the list has been read, or won't be: what is applied is known then.
     pub(super) fn is_read(&self) -> bool {
         !matches!(self.catalog, CatalogState::Idle | CatalogState::Loading)
+    }
+
+    pub(super) fn is_ready(&self) -> bool {
+        matches!(self.catalog, CatalogState::Ready(_))
+    }
+
+    pub(super) fn forget_failed_thumbnails(&mut self) {
+        self.thumbnails
+            .retain(|_, thumbnail| !matches!(thumbnail, Thumbnail::Failed));
     }
 
     /// The community theme the settings show now.
@@ -196,6 +213,7 @@ impl ThemeTab {
         }
         if refresh {
             self.community.refreshed = true;
+            self.community.forget_failed_thumbnails();
         }
         self.community.read_against = Some(fingerprint);
         // A re-read keeps the cards on screen while it runs.
@@ -233,19 +251,25 @@ impl ThemeTab {
         cx.notify();
     }
 
-    /// The small copy of community theme `id`'s artwork, for a card on show: asked for the first
-    /// time that card is drawn, `None` until it is here.
+    /// The small copy of the artwork of community theme `id` in `version`, for a card on show: asked
+    /// for the first time that card is drawn, `None` until it is here.
     pub(super) fn community_thumbnail(
         &mut self,
         id: &str,
+        version: &str,
         cx: &mut Context<Self>,
     ) -> Option<Arc<Image>> {
-        if let Some(known) = self.community.thumbnails.get(id) {
-            return known.clone();
+        let key = (id.to_string(), version.to_string());
+        if let Some(known) = self.community.thumbnails.get(&key) {
+            return match known {
+                Thumbnail::Ready(picture) => Some(picture.clone()),
+                Thumbnail::OnItsWay | Thumbnail::Failed => None,
+            };
         }
-        self.community.thumbnails.insert(id.to_string(), None);
+        self.community
+            .thumbnails
+            .insert(key.clone(), Thumbnail::OnItsWay);
         let this = cx.weak_entity();
-        let theme = id.to_string();
         store_gxserver_rpc(
             &self.store,
             THEME_ENDPOINT,
@@ -255,12 +279,11 @@ impl ThemeTab {
                 let picture = result
                     .ok()
                     .and_then(|answer| answer["bytesBase64"].as_str().and_then(decode_picture));
-                if picture.is_some() {
-                    let _ = this.update(cx, |page, cx| {
-                        page.community.thumbnails.insert(theme, picture);
-                        cx.notify();
-                    });
-                }
+                let _ = this.update(cx, |page, cx| {
+                    let thumbnail = picture.map_or(Thumbnail::Failed, Thumbnail::Ready);
+                    page.community.thumbnails.insert(key, thumbnail);
+                    cx.notify();
+                });
             },
             cx,
         );
@@ -293,6 +316,7 @@ impl ThemeTab {
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
                     page.community.busy = None;
+                    page.theme_answered(result.is_ok(), cx);
                     match result {
                         Ok(_) => {
                             // gxserver's Applied changed even if the new settings haven't reached

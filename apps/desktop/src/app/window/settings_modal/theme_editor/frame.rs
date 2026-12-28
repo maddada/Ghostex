@@ -100,7 +100,7 @@ impl GpuiThemeEditorWindow {
     }
 
     /// All theme settings on the left; on the right the way back to the theme's own values, by the
-    /// theme's name.
+    /// theme's name, or off while the look is none of the themes'.
     fn footer(&self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.page.update(cx, |page, cx| page.base_theme_name(cx));
         let link = |id: &'static str, icon: &'static str, text: SharedString| {
@@ -146,8 +146,8 @@ impl GpuiThemeEditorWindow {
                     store.update(cx, |store, cx| store.open_theme_settings(cx));
                 })),
             )
-            .child(
-                link(
+            .child(match theme {
+                Some(theme) => link(
                     "theme-editor-reset",
                     ICON_RESET,
                     format!("Reset to {theme}").into(),
@@ -156,7 +156,15 @@ impl GpuiThemeEditorWindow {
                     let page = editor.page.clone();
                     page.update(cx, |page, cx| page.reset_to_base_theme(cx));
                 })),
-            )
+                None => link(
+                    "theme-editor-reset",
+                    ICON_RESET,
+                    ghostex_i18n::tr("Reset").to_string().into(),
+                )
+                .opacity(0.45)
+                .cursor_default()
+                .tooltip(tooltip_text("Pick a theme first")),
+            })
             .into_any_element()
     }
 }

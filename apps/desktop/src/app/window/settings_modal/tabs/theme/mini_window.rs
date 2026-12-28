@@ -23,12 +23,12 @@ use super::role_defaults::role_default;
 use super::roles::{hex_of, saved_role};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Image, ImageSource, IntoElement, ObjectFit, ParentElement as _, RenderImage,
-    Styled as _, StyledImage as _, div, img, px,
+    AnyElement, App, Image, ImageSource, IntoElement, ObjectFit, ParentElement as _, Styled as _,
+    StyledImage as _, div, img, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Map, Value, json};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// `#rrggbb` (or `#rrggbbaa`) as a colour.
 fn colour_of(hex: &str) -> gpui::Rgba {
@@ -215,9 +215,12 @@ pub(crate) fn theme_preview(
     artwork: &mut dyn FnMut(&str) -> Option<Arc<Image>>,
     height: f32,
     corner: f32,
+    cx: &mut App,
 ) -> AnyElement {
     let backdrop_element = match backdrop(values, dark) {
-        Backdrop::Artwork(id) => artwork(id).map(|picture| art_backdrop(picture, values, dark)),
+        Backdrop::Artwork(id) => {
+            artwork(id).and_then(|picture| art_backdrop(picture, values, dark, cx))
+        }
         Backdrop::YourImage => your_image_path(values, dark).map(|path| file_preview(path, false)),
         Backdrop::Live => {
             let style = values.string(if dark {
@@ -241,14 +244,15 @@ pub(crate) fn community_theme_preview(
     artwork: Option<Arc<Image>>,
     height: f32,
     corner: f32,
+    cx: &mut App,
 ) -> AnyElement {
     match artwork {
         Some(picture) => {
-            let backdrop = art_backdrop(picture, values, dark);
-            preview_over(values, dark, Some(backdrop), height, corner)
+            let backdrop = art_backdrop(picture, values, dark, cx);
+            preview_over(values, dark, backdrop, height, corner)
         }
         // Your image without a picture paints nothing, so this is the theme's plain window.
-        None => theme_preview(values, dark, &mut |_| None, height, corner),
+        None => theme_preview(values, dark, &mut |_| None, height, corner, cx),
     }
 }
 
@@ -268,18 +272,21 @@ fn preview_over(
 const USUAL_DIM: f32 = 45.0;
 
 /// `picture` behind the little window as `values` draw it: in their style (ASCII, Dither, Black
-/// and white), the plain picture for a coloured Picture.
-fn art_backdrop(picture: Arc<Image>, values: &SettingsValues, dark: bool) -> AnyElement {
+/// and white), the plain picture for a coloured Picture. `None` while it is being drawn in its style.
+fn art_backdrop(
+    picture: Arc<Image>,
+    values: &SettingsValues,
+    dark: bool,
+    cx: &mut App,
+) -> Option<AnyElement> {
     let tone = art_tone(values.map(), !dark);
     let dim = f32::from(art_dim(values.map(), !dark));
-    let styled = (tone.style != ArtStyle::Picture || tone.monochrome)
-        .then(|| styled_picture(&picture, tone, !dark))
-        .flatten();
-    let source: ImageSource = match styled {
-        Some(styled) => styled.into(),
-        None => picture.into(),
+    let source: ImageSource = if tone.style != ArtStyle::Picture || tone.monochrome {
+        styled_thumbnail(&picture, tone, !dark, cx)?.into()
+    } else {
+        picture.into()
     };
-    div()
+    let backdrop = div()
         .relative()
         .size_full()
         .overflow_hidden()
@@ -292,29 +299,8 @@ fn art_backdrop(picture: Arc<Image>, values: &SettingsValues, dark: bool) -> Any
                 .size_full()
                 .object_fit(ObjectFit::Cover),
         )
-        .into_any_element()
-}
-
-/// How many styled thumbnails are kept: a few pages of cards.
-const STYLED_KEEP: usize = 24;
-
-type StyledKey = (u64, ArtTone, bool);
-
-/// The thumbnails drawn in a style, oldest first, so each is drawn once and not on every frame.
-static STYLED: Mutex<Vec<(StyledKey, Option<Arc<RenderImage>>)>> = Mutex::new(Vec::new());
-
-fn styled_picture(picture: &Image, tone: ArtTone, light: bool) -> Option<Arc<RenderImage>> {
-    let key = (picture.id(), tone, light);
-    let mut kept = STYLED.lock().ok()?;
-    if let Some((_, drawn)) = kept.iter().find(|(known, _)| *known == key) {
-        return drawn.clone();
-    }
-    let drawn = styled_thumbnail(picture.bytes(), tone, light);
-    if kept.len() >= STYLED_KEEP {
-        kept.remove(0);
-    }
-    kept.push((key, drawn.clone()));
-    drawn
+        .into_any_element();
+    Some(backdrop)
 }
 
 /// A low-fidelity Ghostex window in a theme's colours, drawn `scale` times its 48-tall size with

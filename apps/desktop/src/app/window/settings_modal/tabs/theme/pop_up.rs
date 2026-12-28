@@ -2,15 +2,11 @@
 //! groups Settings > Themes draws, by the same code, narrow and in one scrolling column. A setting
 //! added to one of those groups is in both places. What is only here: the accent dots, Terminal
 //! colours as a group, a colour role as one short line whose Pick Color dialog holds its opacity,
-//! Undo, and the way back to the theme's own values.
+//! Undo (look_undo.rs), and the way back to the theme's own values (base_theme.rs).
 //!
 //! CDXC:Theming 2026-12-28 DECISION:
 //! User: "please add all the themeing settings to the themes pop up including dither ascii etc". The pop-up shows every look setting Settings > Themes has: the themes with Community and Your themes, the artwork with its Style, Black and white, Strength, Dimming and Blur, transparency, and all colours. It is drawn by this view instead of a second, shorter list of its own, which had fallen behind (it had no Style, Black and white, tints or community themes).
-//!
-//! CDXC:Theming 2026-12-28 WHY:
-//! Undo compares the settings a look is made of before and after each change, instead of each control recording itself: a theme gxserver applies, a slider drag and a Go back are then all one step without any of them knowing about Undo.
 use super::super::super::super::native_modal_kit::hsla;
-use super::super::super::catalog::settings_catalog;
 use super::super::super::fields::{
     FieldStates, SliderSaver, centered_tint_picker_overlay, settings_icon, tooltip_text,
 };
@@ -18,16 +14,14 @@ use super::super::super::model::SettingsTabId;
 use super::super::super::page::PageBlock;
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{SettingsStore, SettingsValues};
-use super::community::CommunityTheme;
-use super::prompt_gallery::{applied_theme, gallery_themes};
+use super::base_theme::BaseThemes;
+use super::look_undo::LookUndo;
 use super::role_defaults::role_default;
 use super::roles::{
     SliderReads, field_key, fold_rows, hex_of, role_opacity_slider, save_role_opacity, saved_role,
     with_role,
 };
-use super::user_themes::{BEFORE_TRYING_KEY, is_current, same_value, saved_themes, theme_keys};
 use super::{ThemeCx, ThemeTab, custom_tint_key};
-use ghostex_settings_catalog::setups;
 use ghostex_settings_catalog::theme_roles::{RoleValue, THEME_ROLES_SETTING, format_role_value};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -36,24 +30,7 @@ use gpui::{
     Styled as _, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
-use serde_json::{Map, Value};
 use std::rc::Rc;
-use std::time::Duration;
-use web_time::Instant;
-
-/// Changes this close together are one Undo step: a slider drag, or a theme's settings arriving.
-const ONE_STEP: Duration = Duration::from_millis(900);
-const MAX_STEPS: usize = 25;
-/// A change of more settings than this is a whole theme, which joins the step it arrives in.
-const WHOLE_THEME: usize = 5;
-
-/// Look settings no theme names, so going back to a theme's own values puts them on their default.
-const NOT_NAMED_BY_THEMES: &[&str] = &[
-    "windowGlassBlurRadius",
-    "windowGlassMenuBlurRadius",
-    "windowGlassWindowsBlur",
-    "windowGlassImagePlacement",
-];
 
 /// The settings of the Themes page that are not part of the look.
 const NOT_A_LOOK_SETTING: &str = "popUpSeconds";
@@ -62,113 +39,12 @@ const ACCENT_DOTS: [&str; 8] = [
     "#86d3f8", "#7cb8f7", "#d8664f", "#7ecdc5", "#a7c080", "#d8a657", "#d69bb5", "#bd93f9",
 ];
 
-/// A theme a card applies, by where it comes from.
-#[derive(Clone, PartialEq, Eq)]
-pub(super) enum ThemeSource {
-    BuiltIn(String),
-    Community(String),
-    Saved(String),
-}
-
 /// What the pop-up keeps beside the page's own state.
 pub(super) struct PopUp {
     scroll: ScrollHandle,
-    undo: LookUndo,
-    /// The theme last picked or found applied, per setup (dark, light): Reset goes back to it.
-    base: [Option<ThemeSource>; 2],
-}
-
-/// The look's settings before each change, newest last.
-struct LookUndo {
-    keys: Vec<String>,
-    seen: SettingsValues,
-    steps: Vec<Map<String, Value>>,
-    changed_at: Option<Instant>,
-}
-
-impl LookUndo {
-    fn new(seen: SettingsValues) -> Self {
-        // The rows name a setting kept once per setup by its dark key; its light-mode twin is as
-        // much part of the look.
-        let mut keys = theme_keys();
-        for (dark, light) in setups::SETUP_SPLIT_KEYS {
-            for key in [dark, light] {
-                if !keys.iter().any(|known| known == key) {
-                    keys.push(key.to_string());
-                }
-            }
-        }
-        keys.push(BEFORE_TRYING_KEY.to_string());
-        Self {
-            keys,
-            seen,
-            steps: Vec::new(),
-            changed_at: None,
-        }
-    }
-
-    /// The settings are `now`: keeps what the look's settings were, as a step of its own or with
-    /// the one still going on.
-    fn note(&mut self, now: SettingsValues) {
-        if now.is(&self.seen) {
-            return;
-        }
-        let before: Map<String, Value> = self
-            .keys
-            .iter()
-            .filter_map(|key| {
-                let old = self.seen.value(key);
-                (!same_value(&old, &now.value(key))).then(|| (key.clone(), old))
-            })
-            .collect();
-        if before.len() == 1 && before.contains_key(BEFORE_TRYING_KEY) {
-            // The look was kept because a theme is about to be applied: the theme's own settings
-            // follow and take this along in their step. Keep <name> alone changes nothing to undo.
-            if now.value(BEFORE_TRYING_KEY).is_null() {
-                self.seen = now;
-            }
-            return;
-        }
-        self.seen = now;
-        if before.is_empty() {
-            return;
-        }
-        let recent = self
-            .changed_at
-            .replace(Instant::now())
-            .is_some_and(|at| at.elapsed() < ONE_STEP);
-        match self.steps.last_mut() {
-            Some(step)
-                if recent
-                    && (before.len() > WHOLE_THEME
-                        || before.keys().all(|key| step.contains_key(key))) =>
-            {
-                for (key, value) in before {
-                    step.entry(key).or_insert(value);
-                }
-            }
-            _ => {
-                if self.steps.len() == MAX_STEPS {
-                    self.steps.remove(0);
-                }
-                self.steps.push(before);
-            }
-        }
-    }
-
-    /// The newest step that still changes something.
-    fn take(&mut self) -> Option<Map<String, Value>> {
-        self.changed_at = None;
-        while let Some(step) = self.steps.pop() {
-            if step
-                .iter()
-                .any(|(key, value)| !same_value(value, &self.seen.value(key)))
-            {
-                return Some(step);
-            }
-        }
-        None
-    }
+    pub(super) undo: LookUndo,
+    /// The themes the setups are made from: Reset goes back to them.
+    pub(super) base: BaseThemes,
 }
 
 /// The Themes view for the pop-up.
@@ -183,192 +59,46 @@ pub(crate) fn theme_pop_up_view(
         page.pop_up = Some(PopUp {
             scroll: ScrollHandle::new(),
             undo: LookUndo::new(raw),
-            base: [None, None],
+            base: BaseThemes::default(),
         });
         page
     })
 }
 
 impl ThemeTab {
-    /// The settings changed (the store's observer): the pop-up's Undo takes note.
+    /// The settings changed (the store's observer): Undo and Reset take note.
     pub(super) fn note_look_change(&mut self, cx: &mut Context<Self>) {
         let raw = self.store.read(cx).raw_values();
         if let Some(pop_up) = self.pop_up.as_mut() {
-            pop_up.undo.note(raw);
+            let change = pop_up.undo.note(raw, pop_up.base.known());
+            pop_up.base.look_changed(change);
         }
     }
 
     pub(crate) fn can_undo_look(&self) -> bool {
         self.pop_up
             .as_ref()
-            .is_some_and(|pop_up| !pop_up.undo.steps.is_empty())
+            .is_some_and(|pop_up| !pop_up.undo.is_empty())
     }
 
     /// Puts back what the last change replaced.
     pub(crate) fn undo_look(&mut self, cx: &mut Context<Self>) {
-        let Some(step) = self.pop_up.as_mut().and_then(|pop_up| pop_up.undo.take()) else {
-            cx.notify();
-            return;
-        };
-        self.save_look(step, cx);
-        let raw = self.store.read(cx).raw_values();
-        if let Some(pop_up) = self.pop_up.as_mut() {
-            pop_up.undo.seen = raw;
-            // The theme on screen may be another one now: found again for Reset.
-            pop_up.base = [None, None];
+        let step = self.pop_up.as_mut().and_then(|pop_up| pop_up.undo.take());
+        if let Some(step) = step {
+            self.save_look(step.before, cx);
+            let raw = self.store.read(cx).raw_values();
+            if let Some(pop_up) = self.pop_up.as_mut() {
+                pop_up.undo.undone(raw);
+                pop_up.base.undone(step.themes);
+            }
         }
         cx.notify();
     }
 
-    /// A card applied `source` to the setup on show: Reset goes back to it from now on.
-    pub(super) fn picked_theme(&mut self, source: ThemeSource, cx: &mut Context<Self>) {
-        let light = self.store.read(cx).setup_light();
-        if let Some(pop_up) = self.pop_up.as_mut() {
-            pop_up.base[usize::from(light)] = Some(source);
-        }
-    }
-
-    /// The theme the setup on show is made from, and its name: the one picked here, else the one
-    /// the look matches, else the last one it matched, else Default.
-    pub(crate) fn base_theme_name(&mut self, cx: &mut Context<Self>) -> String {
-        self.base_theme(cx).1
-    }
-
-    fn base_theme(&mut self, cx: &mut Context<Self>) -> (ThemeSource, String) {
-        let (raw, values, light) = {
-            let store = self.store.read(cx);
-            (store.raw_values(), store.values(), store.setup_light())
-        };
-        let slot = usize::from(light);
-        let saved = saved_themes(&raw);
-        let gallery = gallery_themes();
-        let name_of = |source: &ThemeSource, community: &[CommunityTheme]| match source {
-            ThemeSource::BuiltIn(id) => gallery
-                .iter()
-                .find(|theme| theme.id == *id)
-                .map(|theme| theme.name.clone()),
-            ThemeSource::Community(id) => community
-                .iter()
-                .find(|theme| theme.id == *id)
-                .map(|theme| theme.name.clone()),
-            ThemeSource::Saved(id) => saved
-                .iter()
-                .find(|theme| theme.id == *id)
-                .map(|theme| theme.name.clone()),
-        };
-        let known = self
-            .pop_up
-            .as_ref()
-            .and_then(|pop_up| pop_up.base[slot].clone());
-        let picked = known
-            .clone()
-            .filter(|source| !matches!(source, ThemeSource::BuiltIn(_)));
-        let found = picked
-            .or_else(|| {
-                saved
-                    .iter()
-                    .find(|theme| is_current(theme, &raw))
-                    .map(|theme| ThemeSource::Saved(theme.id.clone()))
-            })
-            .or_else(|| {
-                self.community
-                    .applied_theme()
-                    .filter(|_| known.is_none())
-                    .map(|theme| ThemeSource::Community(theme.id.clone()))
-            })
-            .or_else(|| known.clone())
-            .or_else(|| {
-                applied_theme(&gallery, &values)
-                    .filter(|(theme, _, _)| theme.dark != light)
-                    .map(|(theme, _, _)| ThemeSource::BuiltIn(theme.id.clone()))
-            });
-        let named = found.and_then(|source| {
-            let name = name_of(&source, self.community.themes())?;
-            Some((source, name))
-        });
-        if let Some((source, name)) = named {
-            // A built-in theme is only a guess until the community list is here.
-            let settled = !matches!(source, ThemeSource::BuiltIn(_)) || self.community.is_read();
-            if settled && let Some(pop_up) = self.pop_up.as_mut() {
-                pop_up.base[slot] = Some(source.clone());
-            }
-            return (source, name);
-        }
-        let default = ThemeSource::BuiltIn(ghostex_settings_catalog::DEFAULT_LOOK_ID.to_string());
-        let name = name_of(&default, &[]).unwrap_or_else(|| "Default".to_string());
-        (default, name)
-    }
-
-    /// The footer's Reset: the setup on show back to its theme's own values.
-    pub(crate) fn reset_to_base_theme(&mut self, cx: &mut Context<Self>) {
-        let (source, _) = self.base_theme(cx);
-        let store = self.store.clone();
-        store.update(cx, |store, cx| {
-            for key in NOT_NAMED_BY_THEMES {
-                if store.is_modified(key) {
-                    store.reset_setting(key, cx);
-                }
-            }
-        });
-        let light = self.store.read(cx).setup_light();
-        match source {
-            // Default as a theme is the Dark setup's; the light one is what a new install has.
-            ThemeSource::BuiltIn(id)
-                if light && id == ghostex_settings_catalog::DEFAULT_LOOK_ID =>
-            {
-                let patch = self.light_default_patch(cx);
-                self.save_look(patch, cx);
-            }
-            ThemeSource::BuiltIn(id) => self.apply_gallery_theme(&id, cx),
-            ThemeSource::Community(id) => self.apply_community_theme(&id, cx),
-            ThemeSource::Saved(id) => {
-                if let Some(patch) = self.saved_theme_patch(&id, cx) {
-                    self.save_look(patch, cx);
-                }
-            }
-        }
-    }
-
-    /// The Light setup as a new install has it. The Dark setup and the shared settings stay.
-    fn light_default_patch(&self, cx: &Context<Self>) -> Map<String, Value> {
-        let raw = self.store.read(cx).raw_values();
-        let catalog = settings_catalog();
-        let mut patch: Map<String, Value> = setups::SETUP_SPLIT_KEYS
-            .iter()
-            .chain(setups::SETUP_PAIRED_KEYS)
-            .map(|(_, light)| *light)
-            // The picture and video a user chose stay chosen, as when any theme is applied.
-            .filter(|key| {
-                !matches!(
-                    *key,
-                    "windowGlassImageLight" | "windowGlassVideoLight" | "windowArtImageLight"
-                )
-            })
-            .filter_map(|key| Some((key.to_string(), catalog.reset_value(key)?)))
-            .collect();
-        let on = setups::window_glass_on(
-            catalog
-                .reset_value("windowGlass")
-                .as_ref()
-                .and_then(Value::as_str),
-            true,
-        );
-        patch.insert(
-            "windowGlass".to_string(),
-            setups::window_glass_with(raw.map(), true, on).into(),
-        );
-        let mut roles = match raw.value(THEME_ROLES_SETTING) {
-            Value::Object(roles) => roles,
-            _ => Map::new(),
-        };
-        if let Some(light) = catalog
-            .reset_value(THEME_ROLES_SETTING)
-            .and_then(|roles| roles.get("light").cloned())
-        {
-            roles.insert("light".to_string(), light);
-        }
-        patch.insert(THEME_ROLES_SETTING.to_string(), Value::Object(roles));
-        patch
+    /// Escape: closes the open menu, the name field or the Submit form, or empties the theme search.
+    /// False when there was none, so the pop-up itself may close.
+    pub(crate) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.close_open_form(cx) || self.clear_library_search(window, cx)
     }
 
     /// The pop-up's body: the groups in one scrolling column, and the open Pick Color dialog over

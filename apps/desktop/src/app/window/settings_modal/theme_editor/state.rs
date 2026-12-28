@@ -89,7 +89,12 @@ impl GpuiThemeEditorWindow {
             && !event.keystroke.modifiers.control
             && !event.keystroke.modifiers.alt
         {
-            self.close_window(window, cx);
+            // First what is open or typed inside: a name, the Submit form, the theme search.
+            if self.page.update(cx, |page, cx| page.escape(window, cx)) {
+                window.focus(&self.focus_handle, cx);
+            } else {
+                self.close_window(window, cx);
+            }
         }
     }
 }

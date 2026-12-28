@@ -24,10 +24,10 @@ use super::super::super::fields::{
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::SettingsValues;
 use super::ThemeTab;
+use super::base_theme::ThemeSource;
 use super::community::CatalogState;
 use super::controls::{ICON_DARK, ICON_LIGHT};
 use super::mini_window::{community_theme_preview, gallery_theme_values, theme_preview};
-use super::pop_up::ThemeSource;
 use super::prompt_gallery::{GalleryTheme, applied_theme, gallery_themes};
 use super::user_themes::{SavedTheme, is_current, look_before_trying, saved_themes};
 use gpui::prelude::FluentBuilder as _;
@@ -104,8 +104,9 @@ enum Corner {
 /// What a card's picture is drawn from. Drawn only for the cards on show (`card_picture`).
 enum CardPicture {
     BuiltIn(GalleryTheme),
-    /// A community theme's settings, and its id when it comes with an artwork to ask for.
-    Community(SettingsValues, Option<String>),
+    /// A community theme's settings, and the id and version its artwork is asked for by when
+    /// it comes with one.
+    Community(SettingsValues, Option<(String, String)>),
     Saved(SavedTheme),
     /// Save this look's +.
     SaveLook,
@@ -172,6 +173,25 @@ impl ThemeTab {
         self.library._search_subscription = Some(subscription);
     }
 
+    /// Empties the theme search; false when it was empty.
+    pub(super) fn clear_library_search(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(input) = self.library.search.clone() else {
+            return false;
+        };
+        if input.read(cx).value().is_empty() {
+            return false;
+        }
+        input.update(cx, |input, cx| input.set_value("", window, cx));
+        self.library.query.clear();
+        self.library.page = 0;
+        cx.notify();
+        true
+    }
+
     /// The preview binary's `theme-community…` states.
     pub(super) fn preview_library_community(&mut self, cx: &mut Context<Self>) {
         self.set_library_tab(LibraryTab::Community, cx);
@@ -185,6 +205,7 @@ impl ThemeTab {
         }
         self.library.tab = tab;
         if tab == LibraryTab::Community {
+            self.community.forget_failed_thumbnails();
             self.load_community(true, cx);
         }
         cx.notify();
@@ -234,7 +255,9 @@ impl ThemeTab {
                 dark: theme.dark,
                 picture: CardPicture::Community(
                     theme.values.clone(),
-                    theme.artwork.then(|| theme.id.clone()),
+                    theme
+                        .artwork
+                        .then(|| (theme.id.clone(), theme.version.clone())),
                 ),
                 applied: theme.applied,
                 busy: busy.as_deref() == Some(theme.id.as_str()),
@@ -301,16 +324,17 @@ impl ThemeTab {
                 &mut |id| self.artwork_thumbnail(id),
                 height,
                 0.0,
+                cx,
             ),
             CardPicture::Community(values, artwork) => {
                 let thumbnail = artwork
                     .as_ref()
-                    .and_then(|id| self.community_thumbnail(id, cx));
-                community_theme_preview(values, dark, thumbnail, height, 0.0)
+                    .and_then(|(id, version)| self.community_thumbnail(id, version, cx));
+                community_theme_preview(values, dark, thumbnail, height, 0.0, cx)
             }
             CardPicture::Saved(theme) => {
                 let values = self.store.read(cx).raw_values();
-                self.saved_theme_preview(theme, &values, !dark, height)
+                self.saved_theme_preview(theme, &values, !dark, height, cx)
             }
             CardPicture::SaveLook => save_look_picture(),
         }
@@ -323,18 +347,19 @@ impl ThemeTab {
         }
         match action {
             CardAction::BuiltIn(id) => {
-                self.picked_theme(ThemeSource::BuiltIn(id.clone()), cx);
+                self.theme_asked(ThemeSource::BuiltIn(id.clone()), cx);
                 self.keep_look_before_trying(cx);
                 self.apply_gallery_theme(id, cx);
             }
             CardAction::Community(id) => {
-                self.picked_theme(ThemeSource::Community(id.clone()), cx);
+                self.theme_asked(ThemeSource::Community(id.clone()), cx);
                 self.keep_look_before_trying(cx);
                 self.apply_community_theme(id, cx);
             }
             CardAction::Saved(id) => {
-                self.picked_theme(ThemeSource::Saved(id.clone()), cx);
-                self.switch_to_saved_theme(id, cx)
+                self.theme_asked(ThemeSource::Saved(id.clone()), cx);
+                self.switch_to_saved_theme(id, cx);
+                self.theme_answered(true, cx);
             }
             CardAction::SaveLook => self.start_naming(None, window, cx),
         }
@@ -514,6 +539,10 @@ impl ThemeTab {
             .into_any_element();
         let body = match tab {
             LibraryTab::BuiltIn => self.library_grid(p, shown, width, page, cx),
+            // The first look is being named: there is nothing to list yet.
+            LibraryTab::Yours if shown.is_empty() && self.naming_new_theme() => {
+                library_note(p, "Name this look to keep it here.", None)
+            }
             LibraryTab::Yours if shown.is_empty() => {
                 library_note(p, "No saved themes match.", None)
             }

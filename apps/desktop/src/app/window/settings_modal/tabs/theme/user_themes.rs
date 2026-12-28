@@ -30,7 +30,7 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::{Map, Value, json};
 
 /// The setting the saved themes live in.
-const SAVED_THEMES_KEY: &str = "savedThemes";
+pub(super) const SAVED_THEMES_KEY: &str = "savedThemes";
 
 /// The look from before the user tried themes in the library: `{ savedAt, settings }`, the same
 /// settings a saved theme keeps. It has no row and stays on this computer.
@@ -41,7 +41,7 @@ pub(super) const BEFORE_TRYING_KEY: &str = "themeBeforeTrying";
 
 /// Themes page settings a saved theme leaves out: the files that belong to the computer, and the
 /// saved themes themselves.
-const NOT_IN_A_THEME: &[&str] = &[
+pub(super) const NOT_IN_A_THEME: &[&str] = &[
     SAVED_THEMES_KEY,
     "windowGlassImageDark",
     "windowGlassImageLight",
@@ -284,6 +284,21 @@ impl ThemeTab {
         cx.notify();
     }
 
+    /// Closes a saved theme's open ⋯ menu, the name field or the Submit form; false when none is
+    /// open.
+    pub(super) fn close_open_form(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.user_themes.menu.take().is_some() {
+            cx.notify();
+        } else if self.user_themes.naming.is_some() {
+            self.cancel_naming(cx);
+        } else if self.submit.theme().is_some() {
+            self.close_submit(cx);
+        } else {
+            return false;
+        }
+        true
+    }
+
     /// Save or Enter in the name field: saves the look on screen as a new theme, or the new name.
     fn finish_naming(&mut self, cx: &mut Context<Self>) {
         let Some(target) = self.user_themes.naming.clone() else {
@@ -419,6 +434,7 @@ impl ThemeTab {
         values: &SettingsValues,
         light: bool,
         height: f32,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut map = values.map().clone();
         map.extend(theme.settings.clone());
@@ -429,6 +445,7 @@ impl ThemeTab {
             &mut |id| self.artwork_thumbnail(id),
             height.max(48.0),
             0.0,
+            cx,
         )
     }
 
@@ -657,12 +674,16 @@ impl ThemeTab {
         };
         h_flex()
             .w_full()
+            .when(p.narrow, |row| row.flex_wrap())
             .gap(px(8.0))
             .items_center()
             .child(
                 div()
                     .min_w_0()
-                    .max_w(px(220.0))
+                    .map(|label| match p.narrow {
+                        true => label.w_full(),
+                        false => label.max_w(px(220.0)),
+                    })
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
@@ -674,7 +695,8 @@ impl ThemeTab {
             .child(settings_text_input(
                 p,
                 &input,
-                Some(240.0),
+                // Narrow, Save and Cancel have to fit beside it.
+                Some(if p.narrow { 200.0 } else { 240.0 }),
                 false,
                 window,
                 cx,
