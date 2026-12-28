@@ -90,6 +90,12 @@ pub(super) async fn pictures(
 }
 
 impl GhostexGpuiApp {
+    /// The screens are covered by pictures of themselves to draw on.
+    pub(crate) fn hey_ghostex_covers_screens(&self) -> bool {
+        let talk = self.hey_ghostex.talk.as_ref();
+        talk.is_some_and(|talk| talk.opening_pen || !talk.screens.is_empty())
+    }
+
     /// Takes a picture of every screen and lays it over it.
     pub(super) fn hey_ghostex_pen(&mut self, cx: &mut Context<Self>) {
         let scale = self.hey_ghostex_scale();

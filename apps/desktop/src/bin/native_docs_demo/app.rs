@@ -1,3 +1,5 @@
+#[path = "../../app/app_zoom.rs"]
+pub(crate) mod app_zoom;
 pub(crate) mod native_chat {
     /// The picture measuring of `native_chat/image_viewer/render.rs`; the real file needs the chat.
     pub(crate) mod image_viewer {

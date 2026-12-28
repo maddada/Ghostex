@@ -319,6 +319,13 @@ impl GhostexGpuiApp {
         }
     }
 
+    pub(super) fn zoom_hey_ghostex_tab(&mut self, by: f32, cx: &mut Context<Self>) {
+        if let Some(window) = self.hey_ghostex.tab.window.as_mut() {
+            window.follow_zoom(by, cx);
+            self.place_hey_ghostex_tab(cx);
+        }
+    }
+
     pub(super) fn hide_hey_ghostex_tab(&mut self, cx: &mut Context<Self>) {
         let tab = &mut self.hey_ghostex.tab;
         if !std::mem::replace(&mut tab.hidden, true)
