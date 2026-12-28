@@ -1562,3 +1562,145 @@ fn v1_to_v2_upgrade_carries_over_saved_model_and_effort() {
         "upgraded v2 coordinator must carry over the v1 coordinator's High effort"
     );
 }
+
+#[test]
+fn coordinator_import_reports_skipped_and_moved_scheduled_reminders() {
+    let fixture = HandoffFixture::new();
+    let db = crate::storage::open_gxserver_database(&fixture.state.paths).expect("db");
+    let repository = DomainRepository::new(&db, fixture.state.metadata.server_id.as_str());
+
+    let dest = repository
+        .create_session(
+            json!({
+                "agentId": "claude",
+                "kind": "agent",
+                "projectId": fixture.project,
+                "title": "V2 Replacement",
+            })
+            .as_object()
+            .expect("params"),
+            true,
+        )
+        .expect("dest session")["sessionId"]
+        .as_str()
+        .expect("dest sessionId")
+        .to_string();
+    insert_coordinator(&db, &fixture.project, &dest, "", "").expect("insert dest coordinator");
+    stamp_coordinator(
+        &db,
+        &(fixture.project.clone(), dest.clone()),
+        CoordinatorVersion::V2,
+    )
+    .expect("stamp dest v2");
+
+    // Seed a pending scheduled reminder on the source coordinator.
+    let now = now_iso();
+    db.execute(
+        "INSERT INTO agent_reminders \
+         (reminderId, number, projectId, sessionId, agentId, agentSessionId, setBy, message, dueAt, status, createdAt, updatedAt) \
+         VALUES ('rem-test-2798', 42, ?1, ?2, 'claude', 'old-agent-sid', 'Source Coordinator', 'Check release status', '2026-12-31T12:00:00Z', 'pending', ?3, ?3)",
+        rusqlite::params![fixture.project, fixture.source, now],
+    )
+    .expect("insert pending reminder");
+
+    // Seed a queued chat prompt on source too.
+    crate::session_chat_queue::enqueue_session_chat_prompt(
+        &db,
+        &fixture.project,
+        &fixture.source,
+        "Queued follow-up",
+        false,
+    )
+    .expect("enqueue prompt");
+
+    // 1. When a coordinator imports by itself (`transfer_pending: false`), the reminder and
+    //    queued prompt stay on the source coordinator AND are explicitly listed as skipped.
+    let non_owner_opts = ImportOptions {
+        transfer_pending: false,
+        no_page: true,
+        no_note: true,
+        ..Default::default()
+    };
+    let (non_owner_result, _, _) = run_coordinator_import(
+        &fixture.state,
+        &db,
+        &repository,
+        &(fixture.project.clone(), fixture.source.clone()),
+        &(fixture.project.clone(), dest.clone()),
+        &non_owner_opts,
+    )
+    .expect("run non-owner coordinator import");
+
+    assert_eq!(non_owner_result["counts"]["scheduledReminders"], 0);
+    assert_eq!(non_owner_result["counts"]["skippedScheduledReminders"], 1);
+    let skipped_rems = non_owner_result["skippedScheduledReminders"]
+        .as_array()
+        .expect("skippedScheduledReminders array");
+    assert_eq!(skipped_rems.len(), 1);
+    assert_eq!(skipped_rems[0]["tag"], "rem-42");
+
+    let skipped = non_owner_result["receipt"]["skipped"]
+        .as_array()
+        .expect("receipt.skipped array");
+    assert!(
+        skipped.iter().any(|row| row["kind"] == "scheduledReminder"
+            && row["id"] == "rem-42"
+            && row["reason"] == "requiresOwnerOrUpgrade"),
+        "skipped reminder must be recorded in receipt.skipped: {skipped:?}"
+    );
+    assert!(
+        skipped
+            .iter()
+            .any(|row| row["kind"] == "queuedPrompt" && row["reason"] == "requiresOwnerOrUpgrade"),
+        "skipped queued prompt must be recorded in receipt.skipped: {skipped:?}"
+    );
+
+    let owner_before: String = db
+        .query_row(
+            "SELECT sessionId FROM agent_reminders WHERE reminderId = 'rem-test-2798'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("read reminder owner");
+    assert_eq!(owner_before, fixture.source);
+
+    // 2. When the owner or local upgrade runs the import (`transfer_pending: true`), the
+    //    reminder moves cleanly onto `dest`, drops the stale source agentSessionId, and is
+    //    reported in `scheduledReminders`.
+    let owner_opts = ImportOptions {
+        transfer_pending: true,
+        no_page: true,
+        no_note: true,
+        ..Default::default()
+    };
+    let (owner_result, _, _) = run_coordinator_import(
+        &fixture.state,
+        &db,
+        &repository,
+        &(fixture.project.clone(), fixture.source.clone()),
+        &(fixture.project.clone(), dest.clone()),
+        &owner_opts,
+    )
+    .expect("run owner coordinator import");
+
+    assert_eq!(owner_result["counts"]["scheduledReminders"], 1);
+    let moved_rems = owner_result["scheduledReminders"]
+        .as_array()
+        .expect("scheduledReminders array");
+    assert_eq!(moved_rems.len(), 1);
+    assert_eq!(moved_rems[0]["tag"], "rem-42");
+    assert_eq!(moved_rems[0]["message"], "Check release status");
+
+    let (owner_after, owner_agent_sid): (String, Option<String>) = db
+        .query_row(
+            "SELECT sessionId, agentSessionId FROM agent_reminders WHERE reminderId = 'rem-test-2798'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("read moved reminder");
+    assert_eq!(owner_after, dest);
+    assert_eq!(
+        owner_agent_sid, None,
+        "moved reminder must not keep stale source agentSessionId"
+    );
+}
