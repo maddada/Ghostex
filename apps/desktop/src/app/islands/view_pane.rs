@@ -166,6 +166,7 @@ impl Render for ViewPane {
         let mode = self.mode;
         let cards = self.cards.clone();
         let body = self.app.update(cx, |app, cx| match mode {
+            None if app.island_waits(content).is_some() => app.render_island_waiting(content),
             None => Some(app.render_island_view_picker(content, &cards, cx)),
             Some(mode) => app.render_island_view_surface(content, mode, window, cx),
         });
