@@ -293,11 +293,11 @@ impl GhostexGpuiApp {
             Some(line) => format!("{tooltip}\n{line}"),
             None => tooltip,
         };
-        let unsent = super::decorations::UnsentMessages::of(session);
-        let unsent_lines = unsent.lines();
-        let tooltip = unsent_lines
-            .iter()
-            .fold(tooltip, |tooltip, line| format!("{tooltip}\n{line}"));
+        let unsent_line = super::decorations::unsent_messages_line(session);
+        let tooltip = match &unsent_line {
+            Some(line) => format!("{tooltip}\n{line}"),
+            None => tooltip,
+        };
         // CDXC:Tooltips 2026-10-29 DECISION: User: "please let me disable the tooltip for sessions in the sidebar with a toggle (advanced setting)". `showSidebarSessionTooltips` (on unless saved off) gates only this title tooltip; this one row renderer draws every sidebar session row (project lists, a coordinator's thread rows, the peek), and the Running Agents panel has no session tooltip. Chip, badge, hover-button and project-row tooltips stay.
         let session_tooltips =
             hud["settings"]["showSidebarSessionTooltips"].as_bool() != Some(false);
@@ -322,10 +322,7 @@ impl GhostexGpuiApp {
             !hides_status && effective_pending_questions > 0,
         );
         let failed = !hides_status
-            && (session.model_selection_failed
-                || session.program_status_failed
-                || session.stuck
-                || unsent.failed > 0);
+            && (session.model_selection_failed || session.program_status_failed || session.stuck);
         // The red approval dot wins over every other status (CDXC:SessionStatus 2026-10-27 in status.rs).
         let approval = !hides_status && session.awaiting_approval;
         let folded_dots = (!hides_status && !failed && !approval)
@@ -562,7 +559,7 @@ impl GhostexGpuiApp {
             time.as_str(),
         ]
         .into_iter()
-        .chain(unsent_lines.iter().map(String::as_str))
+        .chain(unsent_line.as_deref())
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(", ");

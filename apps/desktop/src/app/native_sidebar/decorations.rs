@@ -160,7 +160,7 @@ impl GhostexGpuiApp {
                     .into_any_element(),
             );
         }
-        if session.has_composer_draft || UnsentMessages::of(session).any() {
+        if session.has_composer_draft || session.queued_prompt_count > 0 {
             // CDXC:Sessions 2026-09-21 DECISION:
             // User: the composer-draft dot is #B9D8FA in both themes (was white on dark, near-black on light).
             decorations.push(composer_draft_dot(scale).into_any_element());
@@ -170,7 +170,7 @@ impl GhostexGpuiApp {
 }
 
 /// The dot at the top of a row's icon that says something is typed in it and not sent, or sent and
-/// still waiting for the agent (`UnsentMessages`).
+/// still waiting for the agent (`unsent_messages_line`).
 pub(super) fn composer_draft_dot(scale: f32) -> gpui::Div {
     div()
         .absolute()
@@ -181,48 +181,18 @@ pub(super) fn composer_draft_dot(scale: f32) -> gpui::Div {
         .bg(rgb(0xb9d8fa))
 }
 
-/// The user's messages a row's chat still holds, from gxserver's queue counts.
+/// The user's own messages the row's agent does not have yet, as the tooltip and a screen reader
+/// say it. `queued_prompt_count` leaves out what agents sent, and holds one that could not be sent.
 ///
 /// CDXC:Sessions 2026-12-28 DECISION:
-/// User, of the yellow circle with the number of waiting messages: "I don't like this big-ass circle that says 1 inside it. Why do we have this? Why can't we just show a blue dot", and of the other numbers with a circle behind them on the sidebar's rows: "let's get rid of those". A waiting message is the light blue dot on the row's icon, the one a typed and unsent text has: both are words of the user the agent does not have yet, and the brighter blue dot at the row's end stays the finished chat's. One that failed to send also is the row's red dot, except on a row that shows no status (a worker's). How many there are is in the row's tooltip.
-#[derive(Clone, Copy)]
-pub(super) struct UnsentMessages {
-    pub(super) waiting: u64,
-    pub(super) failed: u64,
-}
-
-impl UnsentMessages {
-    pub(super) fn of(session: &NativeSidebarSession) -> Self {
-        let failed = session
-            .details
-            .get("queuedPromptFailedCount")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        Self {
-            waiting: session.queued_prompt_count.saturating_sub(failed),
-            failed,
-        }
-    }
-
-    pub(super) fn any(self) -> bool {
-        self.waiting > 0 || self.failed > 0
-    }
-
-    /// The tooltip's lines, also what a screen reader hears.
-    pub(super) fn lines(self) -> Vec<String> {
-        let counted = |count, rest: &str| {
-            let messages = ghostex_gx_protocol::plural(count as usize, "message", "messages");
-            format!("{messages} {rest}")
-        };
-        let mut lines = Vec::new();
-        if self.failed > 0 {
-            lines.push(counted(self.failed, "not sent"));
-        }
-        if self.waiting > 0 {
-            lines.push(counted(self.waiting, "waiting for the agent"));
-        }
-        lines
-    }
+/// User, of the yellow circle with the number of waiting messages: "I don't like this big-ass circle that says 1 inside it. Why do we have this? Why can't we just show a blue dot", and of the other numbers with a circle behind them on the sidebar's rows: "let's get rid of those". A waiting message is the light blue dot on the row's icon, the one a typed and unsent text has: both are words of the user the agent does not have yet, and the brighter blue dot at the row's end stays the finished chat's. How many there are is in the row's tooltip.
+/// WHY: the red dot of a message that could not be sent is not decided here. gxserver's `sendFailure` gives it with its reason (gx-core rows.rs) and takes it away on Dismiss, while the message stays in the queue.
+pub(super) fn unsent_messages_line(session: &NativeSidebarSession) -> Option<String> {
+    let count = session.queued_prompt_count;
+    (count > 0).then(|| {
+        let messages = ghostex_gx_protocol::plural(count as usize, "message", "messages");
+        format!("{messages} not delivered yet")
+    })
 }
 
 pub(crate) fn selected_outline(appearance: &SidebarAppearance) -> AnyElement {
