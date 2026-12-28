@@ -137,13 +137,13 @@ impl PanelSize {
 
     /// The panel's corners: `centered`, and the window's own where it fills it.
     pub(super) fn corners(&self, centered: f32) -> f32 {
-        #[cfg(all(target_os = "macos", not(ghostex_web)))]
+        #[cfg(not(ghostex_web))]
         let window = if self.past_lights > 0.0 {
             crate::app::element::MACOS_WINDOW_CORNER_RADIUS
         } else {
             0.0
         };
-        #[cfg(not(all(target_os = "macos", not(ghostex_web))))]
+        #[cfg(ghostex_web)]
         let window = 0.0;
         mix(centered, window, self.filled())
     }
