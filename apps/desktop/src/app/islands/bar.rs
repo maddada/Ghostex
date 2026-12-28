@@ -17,7 +17,7 @@ use super::bar_buttons::{self, SlotLook};
 use super::middle_click::BarButton;
 use super::page_bar::{OUTSIDE, PageAsked, PageFace, PageWish, page_controls_least};
 use super::stage::{AddTabAsked, CloseAsked, Face, Favicon, IslandsStage};
-use super::tabs::{BETWEEN, FROM_EDGE, readable};
+use super::tabs::{BETWEEN, FROM_EDGE, readable, second_of_two};
 use crate::GhostexGpuiApp;
 use crate::app::consts::{TITLEBAR_ICON_DOTS, TITLEBAR_ICON_MAXIMIZE, TITLEBAR_ICON_TERMINAL};
 use crate::app::helpers::*;
@@ -507,9 +507,14 @@ impl IslandsStage {
                             label,
                             keys,
                         )
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(CloseAsked(Action::CloseTab(id, front)));
-                        }))
+                        .on_click(cx.listener(
+                            move |stage, event: &ClickEvent, _, cx| {
+                                if !second_of_two(event) {
+                                    stage.click_closed = true;
+                                    cx.emit(CloseAsked(Action::CloseTab(id, front)));
+                                }
+                            },
+                        ))
                     }),
             )
     }

@@ -616,6 +616,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     (
         "sidebarRailPins",
         J::Arr(&[
+            J::Str("allPanes"),
             J::Str("flow"),
             J::Str("search"),
             J::Str("heyGhostex"),
@@ -634,7 +635,12 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:Sidebar 2026-12-22 SEE-ALSO: gx-core sidebar_rail.rs (`RAIL_DEFAULT_KEPT`, the same list): the rail's icons that stay in view while the others are tucked away.
     (
         "sidebarRailKept",
-        J::Arr(&[J::Str("flow"), J::Str("search"), J::Str("settings")]),
+        J::Arr(&[
+            J::Str("allPanes"),
+            J::Str("flow"),
+            J::Str("search"),
+            J::Str("settings"),
+        ]),
     ),
     // CDXC:Sidebar 2026-12-27 SEE-ALSO: gx-core sidebar_rail_off.rs: what the x in the rail's ⋯ menu turned off, by key. Per computer, like the pins.
     ("sidebarRailOff", J::Obj(&[])),

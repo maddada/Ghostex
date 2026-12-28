@@ -537,9 +537,8 @@ impl NativeChatView {
     }
 
     /// Raises the app's toast with Undo (window/toast.rs `GpuiAppToastAction::ChatUndo`) once for
-    /// each new press of Mark everything as read or a section's Mark all as read (gx-chat-core
-    /// `workDock.undoToast`; one row's Seen or Dismiss has none since 2026-12-08), for
-    /// as long as the core keeps the undo. The host finds this view by its session and makes the
+    /// each new press that can be taken back (gx-chat-core `workDock.undoToast`: an answer, one row's
+    /// Seen or Dismiss, a whole section), for as long as the core keeps the undo. The host finds this view by its session and makes the
     /// toast's Undo run the core's command here, so it restores exactly what that press hid and
     /// takes back the note for the agent.
     ///

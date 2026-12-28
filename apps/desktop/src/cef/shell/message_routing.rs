@@ -88,6 +88,9 @@ pub enum BrowserPopupPlacement {
     /// Append the new tab without leaving the current page: middle-click and
     /// Cmd/Ctrl-click link opens, matching every desktop browser.
     Background,
+    /// Not in Ghostex: the page menu's "Open link in default browser". The page's owner knows
+    /// which computer its links belong to (app/open_link_outside.rs).
+    DefaultBrowser,
 }
 
 pub type BrowserPopupOpenHandler = StdRc<dyn Fn(String, BrowserPopupPlacement)>;

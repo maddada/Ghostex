@@ -13,8 +13,8 @@ use gpui_component::ElementExt as _;
 use gpui_component::v_flex;
 
 use ghostex_gx_core::sidebar_rail::{
-    RAIL_FOOT_ITEM, RAIL_ITEMS, RailKept, RailSection, is_rail_foot_item, is_rail_window_item,
-    rail_item,
+    RAIL_ALL_PANES_ITEM, RAIL_FOOT_ITEM, RAIL_ITEMS, RailKept, RailSection, is_rail_foot_item,
+    is_rail_window_item, rail_item,
 };
 
 use super::fold::{rail_attention_dot, rail_fold_clip};
@@ -71,9 +71,10 @@ pub(super) fn rail_button_artwork(face: &RailButtonFace, color: Hsla) -> AnyElem
 }
 
 /// Whether a lit `key` has something open to get back to, so it stays in sight when it is tucked
-/// away. Hey Ghostex listens all the time, and its pill shows that already.
+/// away. Hey Ghostex listens all the time, and its pill shows that already; the overview is left with
+/// a click on a pane.
 fn has_page(key: &str) -> bool {
-    key != "heyGhostex"
+    key != "heyGhostex" && key != RAIL_ALL_PANES_ITEM
 }
 
 /// The face of rail item `key`.
@@ -291,6 +292,7 @@ impl GhostexGpuiApp {
                     place,
                     separator: true,
                     window_kind: false,
+                    all_panes: false,
                     dot: false,
                 });
                 continue;
@@ -354,6 +356,7 @@ impl GhostexGpuiApp {
                 place,
                 separator: false,
                 window_kind: is_rail_window_item(key),
+                all_panes: key == RAIL_ALL_PANES_ITEM,
                 dot,
             });
         }
@@ -418,6 +421,7 @@ pub(super) struct SidebarRailKey {
     fullscreen: bool,
     window_active: bool,
     getting_started: Option<u8>,
+    overview: bool,
 }
 
 /// Cached GPUI view hosting the sidebar rail so frames driven only by child chat views (scroll
@@ -452,6 +456,9 @@ impl GhostexGpuiApp {
             fullscreen: window.is_fullscreen(),
             window_active: window.is_window_active(),
             getting_started: self.getting_started_rail_percent(cx),
+            overview: self
+                .sidebar_rail_item_state(RAIL_ALL_PANES_ITEM, cx)
+                .showing,
         };
 
         let app = cx.weak_entity();
@@ -613,10 +620,14 @@ impl GhostexGpuiApp {
         let window_kinds = top
             .kept
             .iter()
-            .take_while(|entry| entry.window_kind)
+            .take_while(|entry| entry.window_kind || entry.all_panes)
             .count();
         let under_them = top.kept.get(window_kinds);
-        if window_kinds > 0 && under_them.is_some_and(|entry| !entry.separator) {
+        if top.kept[..window_kinds]
+            .iter()
+            .any(|entry| entry.window_kind)
+            && under_them.is_some_and(|entry| !entry.separator)
+        {
             top.kept
                 .insert(window_kinds, rail_window_line(appearance.muted));
         }
@@ -955,6 +966,12 @@ impl GhostexGpuiApp {
         // The chord goes last, where the tooltip draws a trailing "(⌘P)" as its key icons.
         let tooltip = match rail_item_hotkey(&key) {
             Some(hotkey) => titlebar_tooltip_label(&name, hotkey).to_string(),
+            // The web build has no Flow, so no overview.
+            #[cfg(not(ghostex_web))]
+            None if key == RAIL_ALL_PANES_ITEM => {
+                let keys = crate::app::islands::overview_chord_label();
+                format!("{} ({keys})", ghostex_i18n::tr(&name))
+            }
             None => name,
         };
         let color = if key == "heyGhostex" {
@@ -1435,6 +1452,7 @@ fn rail_window_line(color: Hsla) -> RailEntry {
         place: RailPlace::Kept,
         separator: true,
         window_kind: false,
+        all_panes: false,
         dot: false,
     }
 }

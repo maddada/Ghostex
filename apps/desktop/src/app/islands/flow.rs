@@ -378,8 +378,8 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Another Space was picked: the strip has its lanes now, and goes to the one used last that has
-    /// something open. At Home that is a chat without a lane. With nothing open it is an empty message
+    /// Another Space was picked: the strip has its lanes now, and goes to the one used last, also when that
+    /// is an empty project. At Home that is a chat without a lane. Without any it is an empty message
     /// box.
     pub(crate) fn islands_show_space(&mut self, cx: &mut Context<Self>) {
         let Some((stage, list)) = self.islands.stage.clone().zip(self.gx_store_flow_list()) else {

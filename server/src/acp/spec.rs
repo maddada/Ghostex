@@ -458,7 +458,8 @@ fn build_acp_host_launch_command_for_platform(
         parts.push(quote_acp_launch_arg(hub_id, windows));
     }
     for (k, v) in &profile.connector_envs {
-        if is_allowed_connector_env_key(k) {
+        // The mark of the workspace's Slack goes no further than the host (`slack_args`).
+        if is_allowed_connector_env_key(k) || k == crate::connectors::CLAUDE_SLACK_ENV {
             parts.push("--connector-env".to_string());
             parts.push(quote_acp_launch_arg(&format!("{k}={v}"), windows));
         }
@@ -790,6 +791,16 @@ pub(crate) fn is_allowed_connector_env_key(key: &str) -> bool {
     ) || key.starts_with("GH_CONFIG_")
         || key.starts_with("GWS_")
         || key.starts_with("GOOGLE_WORKSPACE_")
+}
+
+/// The flags that give a Claude chat its workspace's Slack (connectors/claude_slack/).
+pub(crate) fn slack_args(profile: &AcpLaunchProfile) -> Vec<String> {
+    profile
+        .connector_envs
+        .iter()
+        .find(|(key, _)| key == crate::connectors::CLAUDE_SLACK_ENV)
+        .map(|(_, workspace)| crate::connectors::claude_slack_args(workspace))
+        .unwrap_or_default()
 }
 
 pub(crate) fn is_valid_account_wrapper_slot(slot: &str) -> bool {
@@ -2051,6 +2062,9 @@ pub fn build_cli_switch_argv_with_options(
         spec.family,
         full_gbot_terminal,
     ));
+    if spec.family == "claude" {
+        inner_args.extend(slack_args(profile));
+    }
 
     // A custom agent's terminal runs its own Command, as its Terminal-based launch does.
     if let Some((custom_envs, program, mut args)) = profile
