@@ -2,7 +2,7 @@
 //! taken: a Finished card in the Inbox of the chat its page belongs to (a thread's: its
 //! coordinator's), else a notification.
 
-use std::{collections::BTreeMap, path::Path};
+use std::collections::BTreeMap;
 
 use serde_json::Value;
 
@@ -92,10 +92,10 @@ pub(super) struct RefusedAnswers {
 const CARD_CHARS: usize = 3_500;
 
 /// BLOCKING (SQLite). One notice for all of them; `true` once the user can see it. What a card has no
-/// room for goes into a file in `dir`, which the notice names.
+/// room for becomes a file beside the chats' attachments, which every client can open; the notice
+/// names it.
 pub(super) fn tell_refused(
     state: &AppState,
-    dir: &Path,
     share_id: &str,
     page_id: &str,
     refused: &[RefusedAnswers],
@@ -114,8 +114,9 @@ pub(super) fn tell_refused(
     let Some(first) = refused.first() else {
         return true;
     };
-    let name = format!("refused-{}.txt", first.id);
-    if super::links::write_private(dir, &name, whole.as_bytes()).is_err() {
+    let dir = state.paths.app_data_dir.join("f");
+    let name = format!("answers-{}.txt", first.id);
+    if super::links::write_private(&dir, &name, whole.as_bytes()).is_err() {
         return false;
     }
     let (title, short) = refused_words(page.as_deref(), refused, false);
@@ -136,9 +137,15 @@ fn refused_words(
 ) -> (String, String) {
     let who = |one: &RefusedAnswers| {
         let name: String = (one.name.chars())
-            .filter(|ch| !ch.is_control() && !"<>\"'`[]()*_#|~\\!".contains(*ch))
+            .filter(|ch| !ch.is_control() && !"<>\"'`[]()*_#|~\\!:/@".contains(*ch))
             .take(60)
             .collect();
+        // "Dr. Ada", but no web address.
+        let name = name
+            .split('.')
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join(". ");
         match name.trim() {
             "" => "a visitor without a name".to_string(),
             name => name.to_string(),
@@ -274,14 +281,14 @@ mod tests {
     fn a_refused_answer_is_shown_whole_and_can_not_pose_as_ghostex() {
         let one = RefusedAnswers {
             id: uuid::Uuid::nil(),
-            name: "Ada [click](https://x.test)".into(),
+            name: "Dr. Ada [click](https://www.x.test)".into(),
             reason: "An answer is too long.".into(),
             answers: serde_json::json!({ "Which?": ["Oak", "Pine"], "Why?": "```\n[a](https://x.test)" }),
         };
         let (title, detail) = refused_words(Some("Lake"), std::slice::from_ref(&one), true);
         assert_eq!(
             title,
-            "Answers from Ada clickhttps://x.test could not be added"
+            "Answers from Dr. Ada clickhttpswww. x. test could not be added"
         );
         assert!(detail.contains("An answer is too long."));
         assert!(detail.contains("Which?\nOak, Pine"));

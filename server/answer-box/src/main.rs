@@ -27,7 +27,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq as _;
 
-use limits::{caller, Limiter, Place, Places, Rate};
+use limits::{caller, Both, Limiter, Place, Places, Rate};
 use listen::Peer;
 use store::{is_answer_id, is_box_id, on_disk as on_disk_bytes, Limits, Ms, Refusal, Store};
 
@@ -48,9 +48,9 @@ struct App {
     /// Every request.
     asks: Limiter,
     /// New boxes.
-    boxes: Limiter,
+    boxes: Both,
     /// Bytes put into boxes.
-    bytes: Limiter,
+    bytes: Both,
 }
 
 type Shared = State<Arc<App>>;
@@ -197,7 +197,7 @@ async fn list(
     app.owner(&id, &headers)?;
     let all = on_disk(&app, move |app| app.store.list(&id, now_ms()))
         .await?
-        .ok_or_else(|| refused(Refusal::Closed))?;
+        .map_err(refused)?;
     let all: Vec<Value> = all
         .into_iter()
         .map(|(id, answer)| json!({ "id": id, "at": answer.at, "bytes": answer.bytes }))
@@ -281,9 +281,10 @@ async fn read(
     let _place = app.going.take(who).ok_or_else(busy)?;
     let going = on_disk(&app, move |app| {
         let sealed = app.store.read(&id, &answer)?;
-        Some(Going { sealed, _place })
+        Ok(sealed.map(|sealed| Going { sealed, _place }))
     })
     .await?
+    .map_err(refused)?
     .ok_or_else(|| no(StatusCode::NOT_FOUND, "not-here"))?;
     Ok((
         [
@@ -368,14 +369,21 @@ async fn run() -> Result<(), String> {
             burst: 240.0,
             per_hour: 7200.0,
         }),
-        boxes: Limiter::new(Rate {
-            burst: 30.0,
-            per_hour: 30.0,
-        }),
-        bytes: Limiter::new(Rate {
-            burst: 20.0 * mb,
-            per_hour: 20.0 * mb,
-        }),
+        boxes: Both::new(
+            Rate {
+                burst: 30.0,
+                per_hour: 30.0,
+            },
+            2.0,
+        ),
+        // Together 1 GiB takes one caller more than ten days.
+        bytes: Both::new(
+            Rate {
+                burst: 20.0 * mb,
+                per_hour: 4.0 * mb,
+            },
+            2.0,
+        ),
     });
     let router = Router::new()
         .route("/answers/healthz", get(health))
@@ -389,9 +397,9 @@ async fn run() -> Result<(), String> {
         let mut hourly = tokio::time::interval(Duration::from_secs(3600));
         loop {
             hourly.tick().await;
-            for limiter in [&app.asks, &app.boxes, &app.bytes] {
-                limiter.prune(Instant::now());
-            }
+            app.asks.prune(Instant::now());
+            app.boxes.prune(Instant::now());
+            app.bytes.prune(Instant::now());
             let _ = on_disk(&app, |app| app.store.prune(now_ms())).await;
         }
     });

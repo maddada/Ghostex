@@ -7,7 +7,7 @@
 //! A box is a file of its own (`sharing/answer-boxes/<share id>.json`), private like a link's, and deleted only once the relay deleted the box: what came in before the user stopped sharing is still collected, then nothing stays there.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -35,6 +35,8 @@ const RELAY: &str = "https://share.ghostex.dev/answers/v1";
 /// How often the boxes are looked into while a page has one.
 const LOOK: Duration = Duration::from_secs(60);
 const LOOK_AT_WORST: Duration = Duration::from_secs(15 * 60);
+/// Answers this much newer than the end of their link still count: this computer's clock may be behind the relay's.
+const CLOCK_MS: i64 = 5 * 60 * 1000;
 /// The relay deletes a box after 30 days without a word (server/answer-box/src/store.rs).
 const GIVE_UP_MS: i64 = 30 * 24 * 3600 * 1000;
 /// A locked answer is at most this big there.
@@ -69,7 +71,7 @@ impl AnswerBox {
     /// The relay takes answers until it hears that the link ended, which can be long after.
     fn came_too_late(&self, at_ms: Option<i64>) -> bool {
         self.ended_at_ms
-            .is_some_and(|ended| at_ms.is_none_or(|at| at > ended))
+            .is_some_and(|ended| at_ms.is_none_or(|at| at > ended + CLOCK_MS))
     }
 
     /// Ended so long ago that the relay deleted it by itself.
@@ -79,11 +81,22 @@ impl AnswerBox {
     }
 }
 
+enum Collected {
+    /// Here now, or thrown away: the relay can delete it.
+    Taken,
+    /// Not on the relay any more.
+    Gone,
+    /// This computer can't take it. Deleted there once the user was told.
+    Refused(RefusedAnswers),
+}
+
 pub(super) struct AnswerBoxes {
     dir: PathBuf,
     boxes: Mutex<HashMap<String, AnswerBox>>,
     /// When the last answers of each link came in from here.
     came: Mutex<HashMap<String, VecDeque<Instant>>>,
+    /// Refused answers the user has been told about and the relay still has.
+    told: Mutex<HashSet<uuid::Uuid>>,
     pub(super) wake: tokio::sync::Notify,
 }
 
@@ -103,6 +116,7 @@ impl AnswerBoxes {
             dir,
             boxes: Mutex::new(boxes),
             came: Mutex::default(),
+            told: Mutex::default(),
             wake: tokio::sync::Notify::new(),
         }
     }
@@ -113,6 +127,10 @@ impl AnswerBoxes {
 
     fn came_lock(&self) -> MutexGuard<'_, HashMap<String, VecDeque<Instant>>> {
         self.came.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn told_lock(&self) -> MutexGuard<'_, HashSet<uuid::Uuid>> {
+        self.told.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn may_come(&self, share_id: &str) -> bool {
@@ -260,38 +278,36 @@ impl AnswerBoxes {
             else {
                 continue;
             };
-            if !one.came_too_late(answer["at"].as_i64()) {
-                if !self.may_come(&one.share_id) {
-                    more = true;
-                    break;
-                }
-                let sealed = ask(&one, Ask::Read(id)).await?;
-                if sealed.status != 404 {
-                    match self.take_in(state, &one, id, &sealed.ok()?).await {
-                        Ok(None) => {}
-                        Ok(Some(no)) => {
-                            refused.push(no);
-                            continue;
-                        }
-                        // It stays there; the ones after it don't wait for it.
-                        Err(error) => {
-                            failed = Some(error);
-                            continue;
-                        }
-                    }
-                }
+            let over = one.came_too_late(answer["at"].as_i64()) || self.told_lock().contains(&id);
+            if !over && !self.may_come(&one.share_id) {
+                more = true;
+                break;
             }
-            ask(&one, Ask::Remove(id)).await?.ok()?;
+            // One that fails stays there; the ones after it don't wait for it.
+            let done = match over {
+                true => self.remove(&one, id).await,
+                false => match self.collect(state, &one, id).await {
+                    Ok(Collected::Refused(no)) => {
+                        refused.push(no);
+                        Ok(())
+                    }
+                    Ok(Collected::Gone) => Ok(()),
+                    Ok(Collected::Taken) => self.remove(&one, id).await,
+                    Err(error) => Err(error),
+                },
+            };
+            failed = done.err().or(failed);
         }
         if !refused.is_empty() {
             let ids: Vec<uuid::Uuid> = refused.iter().map(|no| no.id).collect();
-            let (state, its, dir) = (state.clone(), one.clone(), self.dir.clone());
+            let (state, its) = (state.clone(), one.clone());
             let told = tokio::task::spawn_blocking(move || {
-                tell_refused(&state, &dir, &its.share_id, &its.page_id, &refused)
+                tell_refused(&state, &its.share_id, &its.page_id, &refused)
             });
             if told.await.unwrap_or(false) {
+                self.told_lock().extend(&ids);
                 for id in ids {
-                    ask(&one, Ask::Remove(id)).await?.ok()?;
+                    failed = self.remove(&one, id).await.err().or(failed);
                 }
             } else {
                 failed = Some("The user could not be told about refused answers.".to_string());
@@ -307,18 +323,28 @@ impl AnswerBoxes {
         Ok(())
     }
 
-    /// Hands an answer on as if it had come over the link. `Some` when this computer can't take it, an
-    /// error when that can pass.
-    async fn take_in(
+    async fn remove(&self, one: &AnswerBox, id: uuid::Uuid) -> Result<(), String> {
+        ask(one, Ask::Remove(id)).await?.ok()?;
+        self.told_lock().remove(&id);
+        Ok(())
+    }
+
+    /// Reads an answer and hands it on as if it had come over the link. An error can pass: the answer
+    /// is tried again.
+    async fn collect(
         &self,
         state: &Arc<AppState>,
         one: &AnswerBox,
         id: uuid::Uuid,
-        sealed: &[u8],
-    ) -> Result<Option<RefusedAnswers>, String> {
+    ) -> Result<Collected, String> {
+        let sealed = ask(one, Ask::Read(id)).await?;
+        if sealed.status == 404 {
+            return Ok(Collected::Gone);
+        }
+        let sealed = &sealed.ok()?;
         let Some(mut body) = open_sealed(one, id, sealed) else {
             log(state, "sharing.answerBoxJunk", "not locked for this page");
-            return Ok(None);
+            return Ok(Collected::Taken);
         };
         let name = body["name"].as_str().unwrap_or_default().to_string();
         let answers = body["answers"].take();
@@ -331,13 +357,13 @@ impl AnswerBoxes {
         )
         .await;
         match taken {
-            Ok(_) => Ok(None),
+            Ok(_) => Ok(Collected::Taken),
             // It got here over the link after all.
-            Err((StatusCode::CONFLICT, _)) => Ok(None),
+            Err((StatusCode::CONFLICT, _)) => Ok(Collected::Taken),
             Err((status, error)) if status.is_server_error() => Err(error),
             Err((_, reason)) => {
                 log(state, "sharing.answerBoxRefused", &reason);
-                Ok(Some(RefusedAnswers {
+                Ok(Collected::Refused(RefusedAnswers {
                     id,
                     name,
                     reason,
@@ -569,8 +595,8 @@ mod tests {
         let mut one = a_box("right");
         assert!(!one.came_too_late(Some(500)) && !one.given_up(i64::MAX));
         one.ended_at_ms = Some(400);
-        assert!(!one.came_too_late(Some(400)));
-        assert!(one.came_too_late(Some(401)) && one.came_too_late(None));
+        assert!(!one.came_too_late(Some(400 + CLOCK_MS)));
+        assert!(one.came_too_late(Some(401 + CLOCK_MS)) && one.came_too_late(None));
         assert!(!one.given_up(400 + GIVE_UP_MS) && one.given_up(401 + GIVE_UP_MS));
     }
 

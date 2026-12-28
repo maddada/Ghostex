@@ -3,7 +3,7 @@
 //!
 //! An answer is on disk before its sender hears that it arrived: the visitor's browser counts on it from then on.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -98,6 +98,8 @@ pub struct Store {
     dir: PathBuf,
     limits: Limits,
     boxes: Mutex<HashMap<String, Box_>>,
+    /// Boxes on disk that could not be read at the start. They stay as they are until the next one.
+    unread: HashSet<String>,
 }
 
 /// 32 bytes in small hex, as a box is named.
@@ -124,59 +126,32 @@ fn file_name(id: &str, answer: Answer) -> String {
 }
 
 impl Store {
-    /// Reads what is there. A half-written file is dropped: its sender was never told it arrived.
+    /// Reads what is there.
     pub fn open(dir: &Path, limits: Limits) -> io::Result<Self> {
         fs::create_dir_all(dir)?;
-        let mut boxes = HashMap::new();
+        let (mut boxes, mut unread) = (HashMap::new(), HashSet::new());
         for entry in fs::read_dir(dir)? {
             let path = entry?.path();
             let Some(id) = name_of(&path).filter(|id| is_box_id(id)) else {
                 continue;
             };
-            // Only a missing or broken one is thrown away: a disk that can't be read now may be fine later.
-            let kept = match fs::read(path.join("box.json")) {
-                Ok(bytes) => serde_json::from_slice::<Kept>(&bytes).ok(),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-                Err(error) => return Err(error),
-            };
-            let Some(kept) = kept else {
-                fs::remove_dir_all(&path)?;
-                continue;
-            };
-            let mut answers = BTreeMap::new();
-            for file in fs::read_dir(&path)? {
-                let file = file?;
-                let name = name_of(&file.path()).unwrap_or_default();
-                if name == "box.json" {
-                    continue;
+            match read_box(&path) {
+                Ok(Some(one)) => {
+                    boxes.insert(id, one);
                 }
-                let known = name.split_once('-').and_then(|(at, id)| {
-                    Some((
-                        at.parse::<Ms>().ok()?,
-                        is_answer_id(id).then(|| id.to_string())?,
-                    ))
-                });
-                match known {
-                    Some((at, id)) => {
-                        let bytes = file.metadata()?.len();
-                        answers.insert(id, Answer { at, bytes });
-                    }
-                    None => fs::remove_file(file.path())?,
+                Ok(None) => {}
+                // One bad file must not keep every other box away.
+                Err(error) => {
+                    eprintln!("a box could not be read and is left as it is: {error}");
+                    unread.insert(id);
                 }
             }
-            boxes.insert(
-                id,
-                Box_ {
-                    kept,
-                    seen: kept.seen,
-                    answers,
-                },
-            );
         }
         Ok(Store {
             dir: dir.to_path_buf(),
             limits,
             boxes: Mutex::new(boxes),
+            unread,
         })
     }
 
@@ -190,10 +165,14 @@ impl Store {
 
     /// Makes the box, or changes until when it takes answers.
     pub fn open_box(&self, id: &str, until: Option<Ms>, now: Ms) -> Result<(), Refusal> {
+        if self.unread.contains(id) {
+            return Err(Refusal::Disk);
+        }
         let mut boxes = self.lock();
+        // The last quarter is for the boxes that are there already.
         if !boxes.contains_key(id)
             && (boxes.len() >= self.limits.boxes
-                || all_bytes(&boxes) + BOX_ROOM > self.limits.all_bytes)
+                || all_bytes(&boxes) + BOX_ROOM > self.limits.all_bytes / 4 * 3)
         {
             return Err(Refusal::Full);
         }
@@ -227,6 +206,9 @@ impl Store {
         bytes: u64,
         now: Ms,
     ) -> Result<(), Refusal> {
+        if self.unread.contains(id) {
+            return Err(Refusal::Disk);
+        }
         let one = boxes
             .get(id)
             .filter(|one| one.kept.until.is_none_or(|until| now < until))
@@ -264,9 +246,12 @@ impl Store {
     }
 
     /// The waiting answers, oldest first; its computer is asking, so the box stays.
-    pub fn list(&self, id: &str, now: Ms) -> Option<Vec<(String, Answer)>> {
+    pub fn list(&self, id: &str, now: Ms) -> Result<Vec<(String, Answer)>, Refusal> {
+        if self.unread.contains(id) {
+            return Err(Refusal::Disk);
+        }
         let mut boxes = self.lock();
-        let one = boxes.get_mut(id)?;
+        let one = boxes.get_mut(id).ok_or(Refusal::Closed)?;
         one.seen = now;
         if now - one.kept.seen >= SEEN_STEP {
             let kept = Kept {
@@ -283,13 +268,29 @@ impl Store {
             .map(|(id, answer)| (id.clone(), *answer))
             .collect();
         all.sort_by_key(|(_, answer)| answer.at);
-        Some(all)
+        Ok(all)
     }
 
-    pub fn read(&self, id: &str, answer_id: &str) -> Option<Vec<u8>> {
-        let boxes = self.lock();
-        let answer = *boxes.get(id)?.answers.get(answer_id)?;
-        fs::read(self.dir.join(id).join(file_name(answer_id, answer))).ok()
+    /// `None` only when it really isn't there: its computer goes on without it then.
+    pub fn read(&self, id: &str, answer_id: &str) -> Result<Option<Vec<u8>>, Refusal> {
+        if self.unread.contains(id) {
+            return Err(Refusal::Disk);
+        }
+        let mut boxes = self.lock();
+        let Some(one) = boxes.get_mut(id) else {
+            return Ok(None);
+        };
+        let Some(answer) = one.answers.get(answer_id).copied() else {
+            return Ok(None);
+        };
+        match fs::read(self.dir.join(id).join(file_name(answer_id, answer))) {
+            Ok(sealed) => Ok(Some(sealed)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                one.answers.remove(answer_id);
+                Ok(None)
+            }
+            Err(_) => Err(Refusal::Disk),
+        }
     }
 
     /// Whether it is gone now.
@@ -317,7 +318,7 @@ impl Store {
 
     fn close_in(&self, boxes: &mut HashMap<String, Box_>, id: &str) -> bool {
         if !boxes.contains_key(id) {
-            return true;
+            return !self.unread.contains(id);
         }
         let gone = is_gone(fs::remove_dir_all(self.dir.join(id)));
         if gone {
@@ -356,6 +357,46 @@ impl Store {
             all_bytes(&boxes),
         )
     }
+}
+
+/// A box from its folder; none if it had no readable date, which is deleted: it was never finished. A
+/// half-written answer is dropped too: its sender was never told it arrived.
+fn read_box(path: &Path) -> io::Result<Option<Box_>> {
+    let kept = match fs::read(path.join("box.json")) {
+        Ok(bytes) => serde_json::from_slice::<Kept>(&bytes).ok(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    let Some(kept) = kept else {
+        fs::remove_dir_all(path)?;
+        return Ok(None);
+    };
+    let mut answers = BTreeMap::new();
+    for file in fs::read_dir(path)? {
+        let file = file?;
+        let name = name_of(&file.path()).unwrap_or_default();
+        if name == "box.json" {
+            continue;
+        }
+        let known = name.split_once('-').and_then(|(at, id)| {
+            Some((
+                at.parse::<Ms>().ok()?,
+                is_answer_id(id).then(|| id.to_string())?,
+            ))
+        });
+        match known {
+            Some((at, id)) => {
+                let bytes = file.metadata()?.len();
+                answers.insert(id, Answer { at, bytes });
+            }
+            None => fs::remove_file(file.path())?,
+        }
+    }
+    Ok(Some(Box_ {
+        kept,
+        seen: kept.seen,
+        answers,
+    }))
 }
 
 fn all_bytes(boxes: &HashMap<String, Box_>) -> u64 {
@@ -419,7 +460,7 @@ mod tests {
             store.list(&id(1), 40).unwrap(),
             [(ONE.to_string(), Answer { at: 20, bytes: 6 })]
         );
-        assert_eq!(store.read(&id(1), ONE).unwrap(), b"sealed");
+        assert_eq!(store.read(&id(1), ONE), Ok(Some(b"sealed".to_vec())));
         assert!(store.remove(&id(1), ONE));
         let store = Store::open(dir.path(), Limits::default()).unwrap();
         assert_eq!(store.counts(), (1, 0, BOX_ROOM));
@@ -435,7 +476,7 @@ mod tests {
         // What came in time can still be collected.
         assert_eq!(store.list(&id(1), 200).unwrap().len(), 1);
         assert!(store.close(&id(1)));
-        assert_eq!(store.list(&id(1), 201), None);
+        assert_eq!(store.list(&id(1), 201), Err(Refusal::Closed));
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
@@ -444,7 +485,7 @@ mod tests {
         let small = Limits {
             box_answers: 2,
             box_bytes: 3 * BLOCK,
-            all_bytes: 2 * BOX_ROOM + 4 * BLOCK,
+            all_bytes: 8 * BLOCK,
             boxes: 2,
             ..Limits::default()
         };
@@ -464,10 +505,13 @@ mod tests {
         store.add(&id(2), ONE, &blocks(2), 1).unwrap();
         assert_eq!(store.room(&id(2), 1, 1), Err(Refusal::Full));
         assert!(store.close(&id(1)));
-        // The room a box itself takes counts as well.
-        store.add(&id(2), TWO, b"x", 1).unwrap();
+        // The room a box itself takes counts as well, and the last quarter is not for new boxes.
         store.open_box(&id(3), None, 1).unwrap();
-        assert_eq!(store.counts(), (2, 2, 2 * BOX_ROOM + 3 * BLOCK));
+        assert_eq!(store.counts(), (2, 1, 2 * BOX_ROOM + 2 * BLOCK));
+        assert!(store.close(&id(3)));
+        store.add(&id(2), TWO, b"x", 1).unwrap();
+        assert_eq!(store.open_box(&id(3), None, 1), Err(Refusal::Full));
+        store.open_box(&id(2), None, 1).unwrap();
     }
 
     #[test]
@@ -485,20 +529,36 @@ mod tests {
     }
 
     #[test]
-    fn a_box_that_can_not_be_read_now_is_not_thrown_away() {
+    fn what_can_not_be_read_now_is_not_thrown_away() {
         let (dir, store) = store(Limits::default());
-        store.open_box(&id(1), None, 10).unwrap();
-        store.add(&id(1), ONE, b"sealed", 20).unwrap();
+        for n in [1, 2] {
+            store.open_box(&id(n), None, 10).unwrap();
+            store.add(&id(n), ONE, b"sealed", 20).unwrap();
+        }
         // Reading a folder as a file fails, like a bad disk.
+        let answer = dir.path().join(id(1)).join(format!("20-{ONE}"));
+        fs::remove_file(&answer).unwrap();
+        fs::create_dir(&answer).unwrap();
+        assert_eq!(store.read(&id(1), ONE), Err(Refusal::Disk));
+        assert_eq!(store.list(&id(1), 30).unwrap().len(), 1);
+        fs::remove_dir(&answer).unwrap();
+        assert_eq!(store.read(&id(1), ONE), Ok(None));
+        assert!(store.list(&id(1), 30).unwrap().is_empty());
+
         let kept = dir.path().join(id(1)).join("box.json");
         fs::remove_file(&kept).unwrap();
         fs::create_dir(&kept).unwrap();
-        assert!(Store::open(dir.path(), Limits::default()).is_err());
-        assert_eq!(fs::read_dir(dir.path().join(id(1))).unwrap().count(), 2);
+        let store = Store::open(dir.path(), Limits::default()).unwrap();
+        // The other box is there; this one is neither gone nor made anew.
+        assert_eq!(store.read(&id(2), ONE), Ok(Some(b"sealed".to_vec())));
+        assert_eq!(store.list(&id(1), 40), Err(Refusal::Disk));
+        assert_eq!(store.open_box(&id(1), None, 40), Err(Refusal::Disk));
+        assert!(!store.close(&id(1)) && kept.exists());
         fs::remove_dir(&kept).unwrap();
         fs::write(&kept, b"{").unwrap();
         let store = Store::open(dir.path(), Limits::default()).unwrap();
-        assert_eq!(store.counts(), (0, 0, 0));
+        assert_eq!(store.counts().0, 1);
+        assert_eq!(store.list(&id(1), 50), Err(Refusal::Closed));
     }
 
     #[test]

@@ -64,7 +64,36 @@ impl Limiter {
     }
 }
 
-/// Answers in memory at once, each up to 1 MiB: `all` together, `each` for one caller. A place is free again
+/// A limit for one caller and a wider one for the network around it.
+pub struct Both {
+    pub caller: Limiter,
+    pub network: Limiter,
+}
+
+impl Both {
+    /// `wider`: how many callers' worth one network gets.
+    pub fn new(rate: Rate, wider: f64) -> Self {
+        Both {
+            caller: Limiter::new(rate),
+            network: Limiter::new(Rate {
+                burst: rate.burst * wider,
+                per_hour: rate.per_hour * wider,
+            }),
+        }
+    }
+
+    pub fn take(&self, who: IpAddr, cost: f64, now: Instant) -> Result<(), u64> {
+        self.caller.take(who, cost, now)?;
+        self.network.take(network(who), cost, now)
+    }
+
+    pub fn prune(&self, now: Instant) {
+        self.caller.prune(now);
+        self.network.prune(now);
+    }
+}
+
+/// Answers in memory at once, each up to 1 MiB: `all` together, `each` for one network. A place is free again
 /// when its [`Place`] is dropped.
 #[derive(Clone)]
 pub struct Places {
@@ -88,6 +117,7 @@ impl Places {
     }
 
     pub fn take(&self, who: IpAddr) -> Option<Place> {
+        let who = network(who);
         let mut taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
         let mine = taken.get(&who).copied().unwrap_or_default();
         if mine >= self.each || taken.values().sum::<usize>() >= self.all {
@@ -115,12 +145,22 @@ impl Drop for Place {
 
 /// Whoever has one IPv6 address has the whole /64, so that counts as one caller.
 pub fn caller(address: IpAddr) -> IpAddr {
+    first_segments(address, 4)
+}
+
+/// The /48 around a caller: one customer often has all of it, which is 65,536 callers.
+pub fn network(address: IpAddr) -> IpAddr {
+    first_segments(address, 3)
+}
+
+fn first_segments(address: IpAddr, count: usize) -> IpAddr {
     match address {
         IpAddr::V4(_) => address,
         IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or_else(
             || {
-                let s = v6.segments();
-                IpAddr::V6(Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+                let mut segments = v6.segments();
+                segments[count..].fill(0);
+                IpAddr::V6(Ipv6Addr::from(segments))
             },
             IpAddr::V4,
         ),
@@ -170,5 +210,9 @@ mod tests {
         assert_eq!(of("2001:db8:1:2:3::4"), of("2001:db8:1:2:ffff::9"));
         assert_ne!(of("2001:db8:1:2::1"), of("2001:db8:1:3::1"));
         assert_eq!(of("::ffff:192.0.2.1"), of("192.0.2.1"));
+        let around = |text: &str| network(text.parse().unwrap());
+        assert_eq!(around("2001:db8:1:2::1"), around("2001:db8:1:3::1"));
+        assert_ne!(around("2001:db8:1:2::1"), around("2001:db8:2:2::1"));
+        assert_eq!(around("192.0.2.1"), of("192.0.2.1"));
     }
 }

@@ -137,9 +137,13 @@
     sending = true;
     for (const one of (await waiting()).filter((other) => !other.refused)) {
       let answer = await post(JSON.stringify(one.left ? { checkDeliveryId: one.submissionId } : one));
-      // Not collected yet, or it can't be taken there, or the relay's time is over: sent straight, that computer says which. The id is the same, so it counts once.
-      if (one.left && answer && answer.status === 404) answer = await post(JSON.stringify(one));
-      if (one.left && !answer) continue;
+      if (one.left && (!answer || answer.status !== 200)) {
+        // Anything but 404, such as a link that ended, says nothing about what the relay holds for that computer.
+        if (!answer || answer.status !== 404) continue;
+        // Not collected yet, or it can't be taken there, or the relay's time is over: sent straight, that computer says which. The id is the same, so it counts once.
+        answer = await post(JSON.stringify(one));
+        if (!answer || ![200, 400, 409, 413].includes(answer.status)) continue;
+      }
       if (!answer) {
         if (!(await leave(one))) break;
         await left(one);

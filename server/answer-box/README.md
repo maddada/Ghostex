@@ -28,8 +28,10 @@ no answers; the visitor's browser leaves them here, and the computer collects th
 
 - An answer: 1 MiB. A box: 50 waiting answers, 20 MiB. All boxes: 20,000 and `--max-total-mb` (1024). Room is counted as the disk gives it: at least 4 KB an answer and 8 KB a box.
 - An answer is deleted once it is collected, when sharing ends, or after 30 days. A box no computer asked about for 30 days is deleted too.
-- One address (an IPv6 /64 counts as one): 240 requests at once and 7,200 an hour, 30 new boxes an hour, 20 MiB of answers an hour, 4 answers coming in and 4 going out at once.
+- One address (an IPv6 /64 counts as one): 240 requests at once and 7,200 an hour, 30 new boxes an hour, 20 MiB of answers at once and 4 MiB an hour. A whole IPv6 /48 gets twice the boxes and bytes, and 4 answers coming in and 4 going out at once.
+- No new box is made once three quarters of the room are taken; the rest is for the boxes that are there.
 - In memory at once: 24 answers coming in and 16 going out, each for at most 30 seconds. That stays well under the 128 MB the service may use.
+- What this does not stop: somebody with many addresses in different networks can still fill the room for up to 30 days. Nothing is lost then, but answers wait in the browsers until it is cleaned: stop the program, delete the biggest folders in `/var/lib/ghostex-answer-box`, start it.
 - Over a limit the visitor's browser keeps the answers and tries again, as it does when this program is down.
 
 ## Try it here
