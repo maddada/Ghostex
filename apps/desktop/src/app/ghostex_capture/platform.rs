@@ -251,7 +251,9 @@ pub(crate) fn raise_window(native: NativeWindow) {
 }
 
 /// Lets a window be resized from its edges, no smaller than `min`. GPUI gives a window with no
-/// title bar no resize edges on macOS, whatever `is_resizable` says; elsewhere that option does it.
+/// title bar no resize edges on macOS, whatever `is_resizable` says; elsewhere that option
+/// allows it, and the edges come from the system or, on Linux, from the window manager or the window
+/// itself (render/linux_window_edges.rs).
 pub(crate) fn make_resizable(native: NativeWindow, min: gpui::Size<Pixels>) {
     #[cfg(target_os = "macos")]
     unsafe {
