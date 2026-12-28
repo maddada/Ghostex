@@ -133,7 +133,10 @@ pub(crate) fn grown_page(
             if moves_the_queue || place.leaf_marker.is_some() || may_retract {
                 return None;
             }
-            newest_row = Some(NewestRow::of(&place));
+            match newest_row.as_mut() {
+                Some(newest) => newest.advance(&place, message.is_some()),
+                None => newest_row = Some(NewestRow::of(&place, message.is_some())),
+            }
         }
         if message.as_ref().is_some_and(|message| message.queued) {
             return None;
@@ -217,4 +220,130 @@ pub(crate) fn page_bytes(page: &SessionChatTailPage) -> u64 {
                     .sum::<usize>()
         })
         .sum::<usize>() as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session_chat_tail::read_session_chat_tail_page;
+    use serde_json::json;
+    use std::io::Write;
+
+    #[test]
+    fn grown_page_survives_turn_duration_and_still_catches_real_rewind() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("claude-growth.jsonl");
+        let write_turn = |f: &mut File,
+                          u: &str,
+                          parent: Option<&str>,
+                          a: &str,
+                          td: &str,
+                          text: &str| {
+            let u_row = json!({
+                "type": "user",
+                "uuid": u,
+                "parentUuid": parent,
+                "timestamp": "2026-12-28T10:00:00.000Z",
+                "message": {"role": "user", "content": text},
+            });
+            let a_row = json!({
+                "type": "assistant",
+                "uuid": a,
+                "parentUuid": u,
+                "timestamp": "2026-12-28T10:00:01.000Z",
+                "message": {"role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": format!("reply {text}")}]},
+            });
+            let td_row = json!({
+                "type": "system",
+                "subtype": "turn_duration",
+                "uuid": td,
+                "parentUuid": a,
+                "timestamp": "2026-12-28T10:00:02.000Z",
+                "durationMs": 400,
+            });
+            writeln!(f, "{u_row}\n{a_row}\n{td_row}").unwrap();
+        };
+
+        {
+            let mut f = File::create(&path).unwrap();
+            write_turn(&mut f, "u1", None, "a1", "td1", "turn one");
+            write_turn(&mut f, "u2", Some("a1"), "a2", "td2", "turn two");
+        }
+        // Populate live tail cache (limit=2) and a historical page (before_offset=Some(...)).
+        let live1 = read_session_chat_tail_page(SessionChatTranscriptAgent::Claude, &path, 2, None)
+            .unwrap();
+        let SessionChatTailPage::Page { before_offset, .. } = *live1 else {
+            panic!("expected page");
+        };
+        let hist1 = read_session_chat_tail_page(
+            SessionChatTranscriptAgent::Claude,
+            &path,
+            2,
+            Some(before_offset),
+        )
+        .unwrap();
+
+        // Append turn 3 whose prompt hangs off `a2` (past `td2`): `grown_page` must succeed AND
+        // `tail_cache::grow` must preserve the cached historical `Arc` page!
+        {
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap();
+            write_turn(&mut f, "u3", Some("a2"), "a3", "td3", "turn three");
+        }
+        let live2 = read_session_chat_tail_page(SessionChatTranscriptAgent::Claude, &path, 2, None)
+            .unwrap();
+        let SessionChatTailPage::Page { messages, .. } = &*live2 else {
+            panic!("expected page");
+        };
+        assert_eq!(messages.len(), 2);
+        let hist2 = read_session_chat_tail_page(
+            SessionChatTranscriptAgent::Claude,
+            &path,
+            2,
+            Some(before_offset),
+        )
+        .unwrap();
+        assert!(
+            std::sync::Arc::ptr_eq(&hist1, &hist2),
+            "linear append after turn_duration should grow in-place and preserve historical page"
+        );
+
+        // Now append a real rewind prompt hanging off `a1` (retracting u2/a2/u3/a3):
+        // `grown_page` must bail out so full branch retraction runs and drops u2/u3!
+        {
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap();
+            write_turn(
+                &mut f,
+                "u2-new",
+                Some("a1"),
+                "a2-new",
+                "td2-new",
+                "rewound branch",
+            );
+        }
+        let live3 =
+            read_session_chat_tail_page(SessionChatTranscriptAgent::Claude, &path, 10, None)
+                .unwrap();
+        let SessionChatTailPage::Page { messages, .. } = &*live3 else {
+            panic!("expected page");
+        };
+        let texts: Vec<&str> = messages
+            .iter()
+            .filter_map(|m| {
+                m.blocks.iter().find_map(|b| match b {
+                    SessionChatBlock::Text { text } => Some(text.as_str()),
+                    _ => None,
+                })
+            })
+            .collect();
+        assert!(texts.contains(&"turn one"), "{texts:?}");
+        assert!(texts.contains(&"rewound branch"), "{texts:?}");
+        assert!(!texts.contains(&"turn two"), "{texts:?}");
+        assert!(!texts.contains(&"turn three"), "{texts:?}");
+    }
 }

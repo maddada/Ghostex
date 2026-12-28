@@ -659,16 +659,35 @@ fn queued_harness_rows(session: &Value, path: &mut super::delivery::ThreadTransc
     let Some(path) = path.file() else {
         return 0;
     };
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<
+            crate::lru_map::LruMap<
+                std::path::PathBuf,
+                (crate::session_chat::TranscriptFileVersion, usize),
+            >,
+        >,
+    > = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(crate::lru_map::LruMap::new(512)));
+    let Ok(version) = crate::session_chat::read_transcript_file_version(path) else {
+        return 0;
+    };
+    if let Ok(mut cache) = cache.lock() {
+        if let Some((cached_version, pending)) = cache.get(path) {
+            if *cached_version == version {
+                return *pending;
+            }
+        }
+    }
     let Ok(mut file) = std::fs::File::open(path) else {
         return 0;
     };
-    let length = file.metadata().map(|metadata| metadata.len()).unwrap_or(0);
+    let length = version.size;
     let start = length.saturating_sub(RAW_TAIL_BYTES);
     if file.seek(SeekFrom::Start(start)).is_err() {
         return 0;
     }
-    let mut bytes = Vec::new();
-    if file.read_to_end(&mut bytes).is_err() {
+    let mut bytes = Vec::with_capacity((length - start) as usize);
+    if file.take(length - start).read_to_end(&mut bytes).is_err() {
         return 0;
     }
     let text = String::from_utf8_lossy(&bytes);
@@ -695,6 +714,9 @@ fn queued_harness_rows(session: &Value, path: &mut super::delivery::ThreadTransc
             }
             _ => {}
         }
+    }
+    if let Ok(mut cache) = cache.lock() {
+        cache.insert(path.to_path_buf(), (version, pending));
     }
     pending
 }

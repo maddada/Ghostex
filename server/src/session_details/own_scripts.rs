@@ -48,13 +48,21 @@ mod processes {
     use super::*;
     use std::collections::HashMap;
     use std::io::{Read, Seek, SeekFrom};
-    use std::sync::{Arc, Mutex};
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex, OnceLock};
     use std::time::{Duration, Instant};
+
+    use crate::lru_map::LruMap;
+    use crate::session_chat::{read_transcript_file_version, TranscriptFileVersion};
 
     /// How long one read of the computer's processes is reused by every waiting thread.
     const FRESH_FOR: Duration = Duration::from_secs(5);
     /// How much of a transcript's end is searched for the command that started a script.
     const TRANSCRIPT_TAIL_BYTES: u64 = 8 * 1024 * 1024;
+    /// Transcripts whose tail search answers are cached by file version (small booleans only,
+    /// never the 8 MiB tail buffer itself).
+    const TAIL_CACHE_CAPACITY: usize = 512;
+    const MAX_CACHED_NEEDLES_PER_TRANSCRIPT: usize = 256;
     /// Programs that stay behind for whoever needs them next, Ghostex's own, and an agent that
     /// outlived its host: never a script a thread waits on, even when it ran them by name.
     const RESIDENTS: &[&str] = &[
@@ -210,6 +218,101 @@ mod processes {
         Some(own.any(|process| process.command.contains(command)))
     }
 
+    struct TailQueryCacheEntry {
+        version: TranscriptFileVersion,
+        opens_terminals: bool,
+        named: HashMap<String, bool>,
+    }
+
+    fn tail_query_cache() -> &'static Mutex<LruMap<PathBuf, TailQueryCacheEntry>> {
+        static CACHE: OnceLock<Mutex<LruMap<PathBuf, TailQueryCacheEntry>>> = OnceLock::new();
+        CACHE.get_or_init(|| Mutex::new(LruMap::new(TAIL_CACHE_CAPACITY)))
+    }
+
+    /// Evaluates `running_own_scripts` needles against `transcript`'s 8 MiB tail, caching small
+    /// boolean answers keyed by `TranscriptFileVersion` so unchanged transcripts do zero reads.
+    ///
+    /// CDXC:Coordinators 2026-12-28 WHY:
+    /// Whenever any Quick terminal on the computer ran a foreground command, every idle-watch and
+    /// remote-relay check opened and read 8 MiB from each transcript even when the file had not
+    /// changed (W130, Refs #2587). Caching `opens_terminals` and queried program/session matches
+    /// by `TranscriptFileVersion` keeps memory tiny while cutting idle reads to zero.
+    fn resolve_tail_matches(
+        path: &Path,
+        detached: &[(&Started, String)],
+        in_terminals: &[(&str, String)],
+    ) -> Option<(bool, HashMap<String, bool>)> {
+        let version = read_transcript_file_version(path).ok()?;
+        let mut needed: Vec<String> = detached.iter().map(|(_, p)| p.clone()).collect();
+        let terminal_needles = |out: &mut Vec<String>| {
+            for (name, program) in in_terminals {
+                out.push(program.clone());
+                out.push((*name).to_string());
+                let colon = name.replace('-', ":");
+                if colon != *name {
+                    out.push(colon);
+                }
+            }
+        };
+        if let Ok(mut cache) = tail_query_cache().lock() {
+            if let Some(entry) = cache.get(path) {
+                if entry.version == version {
+                    let mut all_needed = needed.clone();
+                    if entry.opens_terminals {
+                        terminal_needles(&mut all_needed);
+                    }
+                    if all_needed
+                        .iter()
+                        .all(|needle| entry.named.contains_key(needle))
+                    {
+                        let resolved = all_needed
+                            .into_iter()
+                            .map(|needle| {
+                                let matched = entry.named.get(&needle).copied().unwrap_or(false);
+                                (needle, matched)
+                            })
+                            .collect();
+                        return Some((entry.opens_terminals, resolved));
+                    }
+                }
+            }
+        }
+        let tail = transcript_tail(path)?;
+        let opens_terminals = tail.contains("ghostex terminal ");
+        if opens_terminals {
+            terminal_needles(&mut needed);
+        }
+        let mut resolved = HashMap::with_capacity(needed.len());
+        for needle in needed {
+            resolved
+                .entry(needle)
+                .or_insert_with_key(|needle| names(&tail, needle));
+        }
+        if let Ok(mut cache) = tail_query_cache().lock() {
+            if let Some(entry) = cache.get_mut(path).filter(|e| e.version == version) {
+                entry.opens_terminals = opens_terminals;
+                if entry.named.len() + resolved.len() > MAX_CACHED_NEEDLES_PER_TRANSCRIPT {
+                    entry.named.clear();
+                }
+                entry.named.extend(resolved.clone());
+            } else {
+                let mut named = resolved.clone();
+                if named.len() > MAX_CACHED_NEEDLES_PER_TRANSCRIPT {
+                    named.clear();
+                }
+                cache.insert(
+                    path.to_path_buf(),
+                    TailQueryCacheEntry {
+                        version,
+                        opens_terminals,
+                        named,
+                    },
+                );
+            }
+        }
+        Some((opens_terminals, resolved))
+    }
+
     /// The scripts of the session `zmx_name` that still run and that its agent keeps no list of.
     pub(crate) fn running_own_scripts(zmx_name: &str, transcript: &Path) -> HashSet<OwnScript> {
         let started = started();
@@ -240,21 +343,21 @@ mod processes {
         if detached.is_empty() && in_terminals.is_empty() {
             return HashSet::new();
         }
-        let Some(transcript) = transcript_tail(transcript) else {
+        let Some((opens_terminals, matched)) =
+            resolve_tail_matches(transcript, &detached, &in_terminals)
+        else {
             return HashSet::new();
         };
+        let has = |needle: &str| matched.get(needle).copied().unwrap_or(false);
         let scripts = detached
             .into_iter()
-            .filter(|(_, program)| names(&transcript, program))
+            .filter(|(_, program)| has(program))
             .map(|(process, _)| OwnScript::Process(process.pid, process.start.clone()));
         // `ghostex terminal` prints the session it opened, as `S1u:P2b2m:G0sr9` or its zmx name.
-        let opens_terminals = transcript.contains("ghostex terminal ");
         let terminals = in_terminals
             .into_iter()
             .filter(|(name, program)| {
-                opens_terminals
-                    && names(&transcript, program)
-                    && (names(&transcript, name) || names(&transcript, &name.replace('-', ":")))
+                opens_terminals && has(program) && (has(name) || has(&name.replace('-', ":")))
             })
             .map(|(name, _)| OwnScript::QuickTerminal(name.to_string()));
         scripts.chain(terminals).collect()
@@ -263,11 +366,9 @@ mod processes {
     fn transcript_tail(path: &Path) -> Option<String> {
         let mut file = std::fs::File::open(path).ok()?;
         let length = file.metadata().ok()?.len();
-        file.seek(SeekFrom::Start(
-            length.saturating_sub(TRANSCRIPT_TAIL_BYTES),
-        ))
-        .ok()?;
-        let mut bytes = Vec::new();
+        let start = length.saturating_sub(TRANSCRIPT_TAIL_BYTES);
+        file.seek(SeekFrom::Start(start)).ok()?;
+        let mut bytes = Vec::with_capacity((length - start) as usize);
         file.take(TRANSCRIPT_TAIL_BYTES)
             .read_to_end(&mut bytes)
             .ok()?;

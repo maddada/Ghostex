@@ -252,14 +252,29 @@ pub(crate) fn has_one_hour_cache(repository: &DomainRepository<'_>, session: &Va
 /// cache, 5 minutes when it wrote to the 5-minute one.
 fn claude_last_cache_life_ms(path: &std::path::Path) -> Option<i64> {
     use std::io::{Read, Seek, SeekFrom};
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<
+            crate::lru_map::LruMap<
+                std::path::PathBuf,
+                (crate::session_chat::TranscriptFileVersion, Option<i64>),
+            >,
+        >,
+    > = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(crate::lru_map::LruMap::new(512)));
+    let version = crate::session_chat::read_transcript_file_version(path).ok()?;
+    if let Ok(mut cache) = cache.lock() {
+        if let Some((cached_version, life)) = cache.get(path) {
+            if *cached_version == version {
+                return *life;
+            }
+        }
+    }
     let mut file = std::fs::File::open(path).ok()?;
-    let length = file.metadata().ok()?.len();
-    file.seek(SeekFrom::Start(
-        length.saturating_sub(TRANSCRIPT_TAIL_BYTES),
-    ))
-    .ok()?;
-    let mut tail = Vec::new();
-    file.read_to_end(&mut tail).ok()?;
+    let length = version.size;
+    let start = length.saturating_sub(TRANSCRIPT_TAIL_BYTES);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut tail = Vec::with_capacity((length - start) as usize);
+    file.take(length - start).read_to_end(&mut tail).ok()?;
     let tail = String::from_utf8_lossy(&tail);
     const NEEDLE: &str = "\"cache_creation\":";
     let mut rest: &str = &tail;
@@ -277,6 +292,9 @@ fn claude_last_cache_life_ms(path: &std::path::Path) -> Option<i64> {
                 last = Some(FIVE_MINUTES_MS);
             }
         }
+    }
+    if let Ok(mut cache) = cache.lock() {
+        cache.insert(path.to_path_buf(), (version, last));
     }
     last
 }
