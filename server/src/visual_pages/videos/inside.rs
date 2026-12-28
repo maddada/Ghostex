@@ -17,7 +17,7 @@ use super::{
 };
 
 /// All films of one exported file together, before base64 adds a third: about what a mail or chat
-/// still takes.
+/// still takes. The page around them takes its share of it (exported.rs `film_room`).
 pub const MAX_FILM_BYTES: u64 = 24 * 1024 * 1024;
 
 /// The same for a caller that names no limit of its own (`filmBytes`): the phone, which gets the
