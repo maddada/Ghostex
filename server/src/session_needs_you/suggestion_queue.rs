@@ -246,34 +246,41 @@ pub(super) fn with_queue(answer: &mut Value, db: &Connection, chat: Chat<'_>) {
     }
 }
 
-/// Whether `text` can be a suggestion's own message ([`about`]), so that a send looks for one.
+/// Whether `text` can be a suggestion's own message, so that a send looks for one.
 pub(crate) fn names_queued_suggestion(text: &str) -> bool {
-    !named_ids(text).is_empty()
+    title_lines(text).any(|line| line.starts_with('"') && line.ends_with(')'))
 }
 
-/// Every `S12` that closes a bracket in `text`, `(Bug, S12)`, which is how a suggestion's message
-/// names it. An S3 bucket is none.
-fn named_ids(text: &str) -> Vec<String> {
-    (text.split(')').rev().skip(1))
-        .filter_map(|before| before.rsplit(['(', ' ']).next())
-        .filter(|word| {
-            word.strip_prefix('S').is_some_and(|number| {
-                !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
-            })
-        })
-        .map(str::to_string)
-        .collect()
+/// The lines of `text` as a message has a suggestion's title: alone, or numbered among several.
+fn title_lines(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().map(|line| {
+        let line = line.trim();
+        let numbered = line.strip_prefix("## ").and_then(|rest| {
+            let (number, title) = rest.split_once(". ")?;
+            number
+                .bytes()
+                .all(|byte| byte.is_ascii_digit())
+                .then_some(title)
+        });
+        numbered.unwrap_or(line)
+    })
 }
 
 /// The suggestions whose message the user has in the chat box and that `text` is. An older client's
 /// Edit put them back in the Inbox ([`EntryLeaves::of`]): those count while the message still
 /// starts as Ghostex wrote it.
+///
+/// CDXC:Coordinators 2026-12-29 WHY:
+/// Only the whole line Ghostex wrote ([`about`]) says so. A suggestion's own words can name another one, "(see S7)", and by the id alone that open one left the Inbox though the user never queued it.
 fn from_chat_box(record: &NeedsYouRecord, text: &str) -> Vec<String> {
-    let ids = named_ids(text);
     let as_written = text.trim_start().starts_with("The user queued ");
     (record.statuses.iter())
-        .filter(|note| note.is_suggestion() && !note.is_queued() && ids.contains(&note.id))
+        .filter(|note| note.is_suggestion() && !note.is_queued())
         .filter(|note| note.answer == IN_CHAT_BOX || (note.seen_at.is_empty() && as_written))
+        .filter(|note| {
+            let own = about(note);
+            title_lines(text).any(|line| line == own)
+        })
         .map(|note| note.id.clone())
         .collect()
 }

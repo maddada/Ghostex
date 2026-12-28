@@ -110,6 +110,32 @@ fn starts_again(chat: &Chat) {
     crate::session_needs_you::split_shared_rows(&chat.state.paths).unwrap();
 }
 
+/// A suggestion's words can name another one: that one stays open, whether the edited message is
+/// queued again or sent (the second reader of #3169).
+#[tokio::test]
+async fn an_edited_message_takes_only_its_own_suggestion_along() {
+    let chat = chat_with(&[
+        ("S1", "The list is cut off", "The same place (see S7)."),
+        ("S7", "The clock is slow", "By a minute (Bug, S1)."),
+    ]);
+    board(&chat, json!({ "item": "S1", "op": "do" }));
+    // As an older app's Edit takes it, which puts the suggestion back in the Inbox.
+    for edit in [json!(true), Value::Null] {
+        let id = chat.waiting()[0].id.clone();
+        let taken = json!({ "promptId": id, "edit": edit });
+        let taken = queue_call(&chat, "/api/removeSessionChatQueuedPrompt", taken);
+        let words = format!("{}\n\nToday.", taken["prompt"]["text"].as_str().unwrap());
+        queue_call(
+            &chat,
+            "/api/queueSessionChatPrompt",
+            json!({ "text": words }),
+        );
+        assert_eq!(rows(&chat), [vec!["S1"]]);
+        assert_eq!(note(&chat, "S1")["answer"], "Queued");
+        assert_eq!(note(&chat, "S7")["seenAt"], Value::Null);
+    }
+}
+
 const THREE: [(&str, &str, &str); 3] = [
     ("S1", "The list is cut off", "On a small window."),
     ("S2", "The basket forgets the size", "After a reload."),
