@@ -293,7 +293,8 @@ pub struct QuickAccessSnapshot {
     /// Short lines over the list, such as "<computer> is offline" for a computer History could
     /// not read.
     pub notices: Vec<String>,
-    /// Lines under the results, such as "<computer> is offline. Its messages are not searched."
+    /// Lines under the results, such as "<computer> needs a newer Ghostex before its
+    /// messages can be searched."
     pub notes: Vec<String>,
     /// The messages of the selected chat, while the preview is on.
     #[serde(skip_serializing_if = "Option::is_none")]
