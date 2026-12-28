@@ -42,13 +42,6 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Drops the open controls for the Overview, and has the Settings list select it.
-    pub(super) fn return_to_overview(&mut self, cx: &mut Context<Self>) {
-        self.native_sidebar.checks.controls = Controls::default();
-        self.select_devices_page(Some(SettingsTabId::Remote), cx);
-        cx.notify();
-    }
-
     /// Whether Devices shows Your devices, the page the app draws itself.
     pub(super) fn on_devices_overview(&self) -> bool {
         let controls = &self.native_sidebar.checks.controls;
