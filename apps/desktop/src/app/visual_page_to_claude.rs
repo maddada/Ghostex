@@ -18,6 +18,7 @@ impl GhostexGpuiApp {
             "A chat with Claude opens in a moment.",
             cx,
         );
+        let pressed_at = self.place_for_claude_chat(cx);
         cx.spawn(async move |this, cx| {
             let started = gx_rpc_with_timeout(
                 None,
@@ -39,6 +40,16 @@ impl GhostexGpuiApp {
                         return;
                     }
                 };
+                // It can take minutes, so the chat opens by itself only while they wait for it.
+                if this.place_for_claude_chat(cx) != pressed_at {
+                    this.dispatch_gpui_app_modal_toast(
+                        "success",
+                        "Claude has the page",
+                        "Its chat is in the sidebar. The link comes there.",
+                        cx,
+                    );
+                    return;
+                }
                 let text = |key: &str| chat[key].as_str().unwrap_or_default().to_string();
                 let interface = this.gx_store_preferred_interface(&text("agentId"));
                 // The page stays at hand as its pill while the chat is read.
@@ -53,5 +64,16 @@ impl GhostexGpuiApp {
             });
         })
         .detach();
+    }
+
+    /// The chat and the page in front of the user.
+    fn place_for_claude_chat(
+        &self,
+        cx: &gpui::App,
+    ) -> (Option<ghostex_gx_core::SessionKey>, Option<String>) {
+        (
+            self.gx_store_focused_session(),
+            self.shown_visual_page_url(cx),
+        )
     }
 }
