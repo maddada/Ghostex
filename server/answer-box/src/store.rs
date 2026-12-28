@@ -20,6 +20,17 @@ pub const KEEP: Ms = 30 * DAY;
 /// How old the date of the last word on disk may get before it is written again.
 const SEEN_STEP: Ms = 3600 * 1000;
 
+/// What a file takes on disk, however little is in it.
+const BLOCK: u64 = 4096;
+/// A box's folder and its `box.json`.
+const BOX_ROOM: u64 = 2 * BLOCK;
+
+/// What `bytes` of an answer take on disk. The limits count this: a million answers of one byte are
+/// 4 GB on the disk of the other relays.
+pub fn on_disk(bytes: u64) -> u64 {
+    bytes.div_ceil(BLOCK).max(1) * BLOCK
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     pub answer_bytes: usize,
@@ -74,8 +85,12 @@ struct Box_ {
 }
 
 impl Box_ {
+    /// On disk, without the box itself.
     fn bytes(&self) -> u64 {
-        self.answers.values().map(|answer| answer.bytes).sum()
+        self.answers
+            .values()
+            .map(|answer| on_disk(answer.bytes))
+            .sum()
     }
 }
 
@@ -118,9 +133,12 @@ impl Store {
             let Some(id) = name_of(&path).filter(|id| is_box_id(id)) else {
                 continue;
             };
-            let kept = fs::read(path.join("box.json"))
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<Kept>(&bytes).ok());
+            // Only a missing or broken one is thrown away: a disk that can't be read now may be fine later.
+            let kept = match fs::read(path.join("box.json")) {
+                Ok(bytes) => serde_json::from_slice::<Kept>(&bytes).ok(),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error),
+            };
             let Some(kept) = kept else {
                 fs::remove_dir_all(&path)?;
                 continue;
@@ -173,7 +191,10 @@ impl Store {
     /// Makes the box, or changes until when it takes answers.
     pub fn open_box(&self, id: &str, until: Option<Ms>, now: Ms) -> Result<(), Refusal> {
         let mut boxes = self.lock();
-        if !boxes.contains_key(id) && boxes.len() >= self.limits.boxes {
+        if !boxes.contains_key(id)
+            && (boxes.len() >= self.limits.boxes
+                || all_bytes(&boxes) + BOX_ROOM > self.limits.all_bytes)
+        {
             return Err(Refusal::Full);
         }
         let kept = Kept { until, seen: now };
@@ -210,12 +231,13 @@ impl Store {
             .get(id)
             .filter(|one| one.kept.until.is_none_or(|until| now < until))
             .ok_or(Refusal::Closed)?;
+        let bytes = on_disk(bytes);
         if one.answers.len() >= self.limits.box_answers
             || one.bytes() + bytes > self.limits.box_bytes
         {
             return Err(Refusal::BoxFull);
         }
-        if boxes.values().map(Box_::bytes).sum::<u64>() + bytes > self.limits.all_bytes {
+        if all_bytes(boxes) + bytes > self.limits.all_bytes {
             return Err(Refusal::Full);
         }
         Ok(())
@@ -325,15 +347,19 @@ impl Store {
         }
     }
 
-    /// Boxes, answers and bytes.
+    /// Boxes, answers and what they take on disk.
     pub fn counts(&self) -> (usize, usize, u64) {
         let boxes = self.lock();
         (
             boxes.len(),
             boxes.values().map(|one| one.answers.len()).sum(),
-            boxes.values().map(Box_::bytes).sum(),
+            all_bytes(&boxes),
         )
     }
+}
+
+fn all_bytes(boxes: &HashMap<String, Box_>) -> u64 {
+    boxes.values().map(|one| BOX_ROOM + one.bytes()).sum()
 }
 
 fn is_gone(removed: io::Result<()>) -> bool {
@@ -396,7 +422,7 @@ mod tests {
         assert_eq!(store.read(&id(1), ONE).unwrap(), b"sealed");
         assert!(store.remove(&id(1), ONE));
         let store = Store::open(dir.path(), Limits::default()).unwrap();
-        assert_eq!(store.counts(), (1, 0, 0));
+        assert_eq!(store.counts(), (1, 0, BOX_ROOM));
     }
 
     #[test]
@@ -417,8 +443,8 @@ mod tests {
     fn a_box_and_the_whole_store_have_an_end() {
         let small = Limits {
             box_answers: 2,
-            box_bytes: 10,
-            all_bytes: 15,
+            box_bytes: 3 * BLOCK,
+            all_bytes: 2 * BOX_ROOM + 4 * BLOCK,
             boxes: 2,
             ..Limits::default()
         };
@@ -427,12 +453,21 @@ mod tests {
         store.open_box(&id(2), None, 0).unwrap();
         assert_eq!(store.open_box(&id(3), None, 0), Err(Refusal::Full));
         store.open_box(&id(2), Some(50), 1).unwrap();
-        assert_eq!(store.add(&id(1), ONE, &[0; 11], 1), Err(Refusal::BoxFull));
-        store.add(&id(1), ONE, &[0; 10], 1).unwrap();
-        assert_eq!(store.add(&id(2), ONE, &[0; 6], 1), Err(Refusal::Full));
-        store.add(&id(2), ONE, &[0; 2], 1).unwrap();
-        store.add(&id(2), TWO, &[0; 2], 1).unwrap();
-        assert_eq!(store.room(&id(2), 1, 1), Err(Refusal::BoxFull));
+        let blocks = |count: u64| vec![0; (count * BLOCK) as usize];
+        assert_eq!(store.add(&id(1), ONE, &blocks(4), 1), Err(Refusal::BoxFull));
+        // One byte takes as much room as a whole block.
+        store.add(&id(1), ONE, b"x", 1).unwrap();
+        assert_eq!(store.counts().2, 2 * BOX_ROOM + BLOCK);
+        store.add(&id(1), TWO, b"x", 1).unwrap();
+        assert_eq!(store.room(&id(1), 1, 1), Err(Refusal::BoxFull));
+        assert_eq!(store.add(&id(2), ONE, &blocks(3), 1), Err(Refusal::Full));
+        store.add(&id(2), ONE, &blocks(2), 1).unwrap();
+        assert_eq!(store.room(&id(2), 1, 1), Err(Refusal::Full));
+        assert!(store.close(&id(1)));
+        // The room a box itself takes counts as well.
+        store.add(&id(2), TWO, b"x", 1).unwrap();
+        store.open_box(&id(3), None, 1).unwrap();
+        assert_eq!(store.counts(), (2, 2, 2 * BOX_ROOM + 3 * BLOCK));
     }
 
     #[test]
@@ -444,9 +479,26 @@ mod tests {
         store.add(&id(1), TWO, b"x", DAY).unwrap();
         store.list(&id(1), KEEP - 1).unwrap();
         store.prune(KEEP + 5);
-        assert_eq!(store.counts(), (1, 1, 1));
+        assert_eq!(store.counts(), (1, 1, BOX_ROOM + BLOCK));
         store.prune(2 * KEEP);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_box_that_can_not_be_read_now_is_not_thrown_away() {
+        let (dir, store) = store(Limits::default());
+        store.open_box(&id(1), None, 10).unwrap();
+        store.add(&id(1), ONE, b"sealed", 20).unwrap();
+        // Reading a folder as a file fails, like a bad disk.
+        let kept = dir.path().join(id(1)).join("box.json");
+        fs::remove_file(&kept).unwrap();
+        fs::create_dir(&kept).unwrap();
+        assert!(Store::open(dir.path(), Limits::default()).is_err());
+        assert_eq!(fs::read_dir(dir.path().join(id(1))).unwrap().count(), 2);
+        fs::remove_dir(&kept).unwrap();
+        fs::write(&kept, b"{").unwrap();
+        let store = Store::open(dir.path(), Limits::default()).unwrap();
+        assert_eq!(store.counts(), (0, 0, 0));
     }
 
     #[test]

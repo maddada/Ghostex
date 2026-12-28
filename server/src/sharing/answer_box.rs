@@ -3,14 +3,15 @@
 //!
 //! CDXC:Sharing 2026-12-29 WHY:
 //! The relay must not be able to read or make up answers. Each box has a key pair of its own: the public half is inside the locked page, so only a visitor who opened it can lock something for this computer, and with the answers goes the copy's answer key, which the relay never sees (`open_sealed`).
+//! The visitor was told their answers were sent, so none may vanish: what this computer can't take is shown to the user with what was written (`notice.rs`), and only then deleted there. Dropped without a word are only what nobody with the page locked, and what came after the user stopped sharing.
 //! A box is a file of its own (`sharing/answer-boxes/<share id>.json`), private like a link's, and deleted only once the relay deleted the box: what came in before the user stopped sharing is still collected, then nothing stays there.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use aes_gcm::{
@@ -27,6 +28,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq as _;
 
+use super::notice::{tell_refused, RefusedAnswers};
 use crate::server::AppState;
 
 const RELAY: &str = "https://share.ghostex.dev/answers/v1";
@@ -63,11 +65,25 @@ impl AnswerBox {
     fn name(&self) -> String {
         hex::encode(Sha256::digest(self.secret.as_bytes()))
     }
+
+    /// The relay takes answers until it hears that the link ended, which can be long after.
+    fn came_too_late(&self, at_ms: Option<i64>) -> bool {
+        self.ended_at_ms
+            .is_some_and(|ended| at_ms.is_none_or(|at| at > ended))
+    }
+
+    /// Ended so long ago that the relay deleted it by itself.
+    fn given_up(&self, now_ms: i64) -> bool {
+        self.ended_at_ms
+            .is_some_and(|ended| now_ms - ended > GIVE_UP_MS)
+    }
 }
 
 pub(super) struct AnswerBoxes {
     dir: PathBuf,
     boxes: Mutex<HashMap<String, AnswerBox>>,
+    /// When the last answers of each link came in from here.
+    came: Mutex<HashMap<String, VecDeque<Instant>>>,
     pub(super) wake: tokio::sync::Notify,
 }
 
@@ -86,12 +102,22 @@ impl AnswerBoxes {
         Self {
             dir,
             boxes: Mutex::new(boxes),
+            came: Mutex::default(),
             wake: tokio::sync::Notify::new(),
         }
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<String, AnswerBox>> {
         self.boxes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn came_lock(&self) -> MutexGuard<'_, HashMap<String, VecDeque<Instant>>> {
+        self.came.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn may_come(&self, share_id: &str) -> bool {
+        let mut came = self.came_lock();
+        super::proxy::answer_may_come(came.entry(share_id.to_string()).or_default())
     }
 
     /// A box for a link's copy: what the page needs to put answers in. The relay hears of it from
@@ -172,6 +198,7 @@ impl AnswerBoxes {
 
     fn forget(&self, share_id: &str) {
         self.lock().remove(share_id);
+        self.came_lock().remove(share_id);
         let _ = fs::remove_file(self.dir.join(format!("{share_id}.json")));
     }
 
@@ -189,8 +216,12 @@ impl AnswerBoxes {
             }
             let mut failed = None;
             for one in all {
-                if let Err(error) = self.look_into(&state, one).await {
-                    failed = Some(error);
+                let given_up = one.given_up(chrono::Utc::now().timestamp_millis());
+                let share_id = one.share_id.clone();
+                match self.look_into(&state, one).await {
+                    Err(_) if given_up => self.forget(&share_id),
+                    Err(error) => failed = Some(error),
+                    Ok(()) => {}
                 }
             }
             wait = match &failed {
@@ -223,40 +254,71 @@ impl AnswerBoxes {
         }
         let listed: Value =
             serde_json::from_slice(&listed.ok()?).map_err(|error| error.to_string())?;
+        let (mut refused, mut failed, mut more) = (Vec::new(), None, false);
         for answer in listed["answers"].as_array().into_iter().flatten() {
             let Some(id) = (answer["id"].as_str()).and_then(|id| uuid::Uuid::parse_str(id).ok())
             else {
                 continue;
             };
-            let sealed = ask(&one, Ask::Read(id)).await?;
-            if sealed.status != 404 {
-                self.take_in(state, &one, id, &sealed.ok()?).await?;
+            if !one.came_too_late(answer["at"].as_i64()) {
+                if !self.may_come(&one.share_id) {
+                    more = true;
+                    break;
+                }
+                let sealed = ask(&one, Ask::Read(id)).await?;
+                if sealed.status != 404 {
+                    match self.take_in(state, &one, id, &sealed.ok()?).await {
+                        Ok(None) => {}
+                        Ok(Some(no)) => {
+                            refused.push(no);
+                            continue;
+                        }
+                        // It stays there; the ones after it don't wait for it.
+                        Err(error) => {
+                            failed = Some(error);
+                            continue;
+                        }
+                    }
+                }
             }
             ask(&one, Ask::Remove(id)).await?.ok()?;
         }
-        if let Some(ended) = one.ended_at_ms {
-            let gone = ask(&one, Ask::Close).await.and_then(Told::ok);
-            let given_up = chrono::Utc::now().timestamp_millis() - ended > GIVE_UP_MS;
-            if gone.is_err() && !given_up {
-                return gone.map(|_| ());
+        if !refused.is_empty() {
+            let ids: Vec<uuid::Uuid> = refused.iter().map(|no| no.id).collect();
+            let (state, its, dir) = (state.clone(), one.clone(), self.dir.clone());
+            let told = tokio::task::spawn_blocking(move || {
+                tell_refused(&state, &dir, &its.share_id, &its.page_id, &refused)
+            });
+            if told.await.unwrap_or(false) {
+                for id in ids {
+                    ask(&one, Ask::Remove(id)).await?.ok()?;
+                }
+            } else {
+                failed = Some("The user could not be told about refused answers.".to_string());
             }
+        }
+        if let Some(error) = failed {
+            return Err(error);
+        }
+        if one.ended_at_ms.is_some() && !more {
+            ask(&one, Ask::Close).await?.ok()?;
             self.forget(&one.share_id);
         }
         Ok(())
     }
 
-    /// Hands an answer on as if it had come over the link. Only a failure that can pass is an error;
-    /// the rest is not wanted here and is deleted on the relay.
+    /// Hands an answer on as if it had come over the link. `Some` when this computer can't take it, an
+    /// error when that can pass.
     async fn take_in(
         &self,
         state: &Arc<AppState>,
         one: &AnswerBox,
         id: uuid::Uuid,
         sealed: &[u8],
-    ) -> Result<(), String> {
+    ) -> Result<Option<RefusedAnswers>, String> {
         let Some(mut body) = open_sealed(one, id, sealed) else {
             log(state, "sharing.answerBoxJunk", "not locked for this page");
-            return Ok(());
+            return Ok(None);
         };
         let name = body["name"].as_str().unwrap_or_default().to_string();
         let answers = body["answers"].take();
@@ -264,18 +326,23 @@ impl AnswerBoxes {
             state.clone(),
             &one.page_id,
             &name,
-            answers,
+            answers.clone(),
             Some(id),
         )
         .await;
         match taken {
-            Ok(_) => Ok(()),
+            Ok(_) => Ok(None),
             // It got here over the link after all.
-            Err((StatusCode::CONFLICT, _)) => Ok(()),
+            Err((StatusCode::CONFLICT, _)) => Ok(None),
             Err((status, error)) if status.is_server_error() => Err(error),
-            Err((_, error)) => {
-                log(state, "sharing.answerBoxRefused", &error);
-                Ok(())
+            Err((_, reason)) => {
+                log(state, "sharing.answerBoxRefused", &reason);
+                Ok(Some(RefusedAnswers {
+                    id,
+                    name,
+                    reason,
+                    answers,
+                }))
             }
         }
     }
@@ -298,6 +365,22 @@ fn log(state: &AppState, event: &str, why: &str) {
 fn relay() -> String {
     let own = cfg!(debug_assertions).then(|| std::env::var("GHOSTEX_ANSWER_BOX_URL").ok());
     own.flatten().unwrap_or_else(|| RELAY.to_string())
+}
+
+/// Whether answers can wait there now, so the switch promises nothing that isn't running. BLOCKING.
+pub(super) fn relay_is_up() -> bool {
+    let agent: ureq::Agent = crate::http_agent::config()
+        .max_redirects(0)
+        .timeout_global(Some(Duration::from_secs(4)))
+        .build()
+        .into();
+    let url = format!("{}/healthz", relay().trim_end_matches("/v1"));
+    let told = agent.get(&url).call().ok();
+    told.and_then(|mut told| {
+        let body = (told.body_mut().with_config()).limit(4096).read_to_vec();
+        serde_json::from_slice::<Value>(&body.ok()?).ok()
+    })
+    .is_some_and(|told| told["ok"] == true && told["boxes"].is_u64())
 }
 
 fn new_private_key() -> Option<SecretKey> {
@@ -459,6 +542,44 @@ mod tests {
         for cut in [0, 65, 77, sealed.len() - 1] {
             assert!(open_sealed(&one, id, &sealed[..cut]).is_none(), "{cut}");
         }
+    }
+
+    /// Made by `leave` of loader.html in the browsers themselves, with keys made for this test.
+    #[test]
+    fn what_real_browsers_lock_can_be_opened() {
+        let one = AnswerBox {
+            secret: "f09638ff4b4529d5809de052d1e379ae483cf4cb02173452a47d5f4c0d58f7c5".into(),
+            private_key: "f2d8deeeec4d22e893da3dc777dde85e3ec23e96c08c9805190b607cfe92baae".into(),
+            ..a_box("right")
+        };
+        let id = "5b4e8e80-f83f-473a-b134-099512804a47".parse().unwrap();
+        for (browser, sealed) in [
+            ("Chrome 159", "BByiWq3DuOojNot4-v02toRxZEBUpgiFJNx7J-d-uak5e6dal38RBTYRCgFYngjV6fGNEsVpxqN7PbrdfneuowVC7TFFDK_SHLNTaM4rfoSuSWGX0Kzccvs4QYy1NaMbKEcFAteWsy-gQDXHMcarNHqGvEGERxoPXnIU43ygriKvuZUoKJJTv5xqalnajRFaXMuNpGdvwmLdy7hcIkbKYQX-x6DciF_0F-VaZi685n80tRxzCBOzMsGh"),
+            ("Firefox 151", "BDJ63WdS1HkUCsVZliOHi-jLWvAQ5Zg0V8kEF12h90bt3dkKU1XhO5wUhOK9X5G4T68oUNEqFGpNImUvZhoDjs8Ifz7jrq6GUKvyz4KyxMnAYLV1gkNr3WV7r1wq0pnTICdSyV7gaZVsi4Q5IuPF8sGO2j3d6BHGiyWYBAi30mVPxrc-JMEytNWnNXrVVPiRZRfkUmq8cFl1GF6FrHH4PyOyRhgFGnA4tprAu2_xCJiXZXWOKsCvaO2D"),
+        ] {
+            let sealed = URL_SAFE_NO_PAD.decode(sealed).unwrap();
+            let body = open_sealed(&one, id, &sealed).expect(browser);
+            assert_eq!(body["name"], "Ada", "{browser}");
+            assert_eq!(body["answers"]["What do you bring?"], "Tea, café, 茶");
+        }
+    }
+
+    #[test]
+    fn after_the_link_ended_nothing_new_counts() {
+        let mut one = a_box("right");
+        assert!(!one.came_too_late(Some(500)) && !one.given_up(i64::MAX));
+        one.ended_at_ms = Some(400);
+        assert!(!one.came_too_late(Some(400)));
+        assert!(one.came_too_late(Some(401)) && one.came_too_late(None));
+        assert!(!one.given_up(400 + GIVE_UP_MS) && one.given_up(401 + GIVE_UP_MS));
+    }
+
+    #[test]
+    fn what_waited_comes_in_at_the_pace_of_the_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let boxes = AnswerBoxes::new(dir.path());
+        assert_eq!((0..50).filter(|_| boxes.may_come("a1")).count(), 10);
+        assert!(boxes.may_come("b2"));
     }
 
     #[test]

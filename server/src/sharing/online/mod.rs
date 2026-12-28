@@ -157,7 +157,7 @@ impl OnlineCopies {
                 "first": self.saved_site().is_none_or(|site| site.owner != account),
                 "account": account,
                 // Answers wait on the relay while this computer is off.
-                "answersViaRelay": true,
+                "answersViaRelay": super::answer_box::relay_is_up(),
             }),
             Err(reason) => json!({ "available": false, "reason": reason }),
         }

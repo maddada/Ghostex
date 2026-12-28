@@ -1,7 +1,10 @@
-//! Tells the user, once, that a share link can't come back: a Finished card in the Inbox of the
-//! chat its page belongs to (a thread's: its coordinator's), else a notification.
+//! Tells the user, once, that a share link can't come back, or that a visitor's answers could not be
+//! taken: a Finished card in the Inbox of the chat its page belongs to (a thread's: its
+//! coordinator's), else a notification.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::Path};
+
+use serde_json::Value;
 
 use crate::{
     domain::DomainRepository,
@@ -40,7 +43,7 @@ pub(super) fn tell(state: &AppState, lost: &[LostLink]) -> Vec<String> {
     for (inbox, links) in by_inbox {
         let (title, detail) = words(&links);
         let written = inbox.is_some_and(|inbox| post_card(state, &db, &inbox, &title, &detail))
-            || notify(state, &db, links[0], title, &detail);
+            || notify(state, &db, &links[0].share_id, title, &detail);
         if written {
             told.extend(links.iter().map(|link| link.share_id.clone()));
         }
@@ -75,6 +78,121 @@ fn words(links: &[&LostLink]) -> (String, String) {
     (title, detail)
 }
 
+/// Answers that waited on the relay and that this computer can't take (`answer_box.rs`). The visitor
+/// was told they were sent, so the user gets to see them.
+pub(super) struct RefusedAnswers {
+    pub(super) id: uuid::Uuid,
+    /// As the visitor typed it.
+    pub(super) name: String,
+    pub(super) reason: String,
+    pub(super) answers: Value,
+}
+
+/// A card holds 3,800 characters (`add_auto_status_note_with_extras`).
+const CARD_CHARS: usize = 3_500;
+
+/// BLOCKING (SQLite). One notice for all of them; `true` once the user can see it. What a card has no
+/// room for goes into a file in `dir`, which the notice names.
+pub(super) fn tell_refused(
+    state: &AppState,
+    dir: &Path,
+    share_id: &str,
+    page_id: &str,
+    refused: &[RefusedAnswers],
+) -> bool {
+    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
+        return false;
+    };
+    let page = crate::visual_pages::page_title(&state.paths.root_dir, page_id);
+    let (title, whole) = refused_words(page.as_deref(), refused, true);
+    let inbox = inbox_of_page(state, &db, page_id);
+    if let Some(inbox) = inbox.as_ref() {
+        if whole.chars().count() <= CARD_CHARS && post_card(state, &db, inbox, &title, &whole) {
+            return true;
+        }
+    }
+    let Some(first) = refused.first() else {
+        return true;
+    };
+    let name = format!("refused-{}.txt", first.id);
+    if super::links::write_private(dir, &name, whole.as_bytes()).is_err() {
+        return false;
+    }
+    let (title, short) = refused_words(page.as_deref(), refused, false);
+    let short: String = short.chars().take(CARD_CHARS - 500).collect();
+    let detail = format!(
+        "What they wrote is in {}\n\n{short}",
+        dir.join(name).display()
+    );
+    inbox.is_some_and(|inbox| post_card(state, &db, &inbox, &title, &detail))
+        || notify(state, &db, share_id, title, &detail)
+}
+
+/// The words of the notice. Names and answers are a stranger's, so none of it may turn into a link.
+fn refused_words(
+    page: Option<&str>,
+    refused: &[RefusedAnswers],
+    with_answers: bool,
+) -> (String, String) {
+    let who = |one: &RefusedAnswers| {
+        let name: String = (one.name.chars())
+            .filter(|ch| !ch.is_control() && !"<>\"'`[]()*_#|~\\!".contains(*ch))
+            .take(60)
+            .collect();
+        match name.trim() {
+            "" => "a visitor without a name".to_string(),
+            name => name.to_string(),
+        }
+    };
+    let title = match refused {
+        [one] => format!("Answers from {} could not be added", who(one)),
+        _ => format!("Answers from {} visitors could not be added", refused.len()),
+    };
+    let page = match page {
+        Some(page) => format!("\u{201c}{page}\u{201d}"),
+        None => "a page you shared".to_string(),
+    };
+    let detail = refused
+        .iter()
+        .map(|one| {
+            let line = format!(
+                "{} answered {page} while this computer couldn't be reached, but the answers don't fit the page now. {}",
+                who(one),
+                one.reason
+            );
+            if !with_answers {
+                return line;
+            }
+            let text = answers_as_text(&one.answers);
+            let longest = text.split(|ch| ch != '`').map(str::len).max().unwrap_or(0);
+            let fence = "`".repeat(longest.max(2) + 1);
+            format!("{line}\n\n{fence}\n{text}\n{fence}")
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    (title, detail)
+}
+
+fn answers_as_text(answers: &Value) -> String {
+    let plain = |value: &Value| match value {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    };
+    let Some(all) = answers.as_object() else {
+        return plain(answers);
+    };
+    all.iter()
+        .map(|(question, said)| {
+            let said = match said {
+                Value::Array(picks) => picks.iter().map(plain).collect::<Vec<_>>().join(", "),
+                said => plain(said),
+            };
+            format!("{question}\n{said}")
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
 fn post_card(
     state: &AppState,
     db: &rusqlite::Connection,
@@ -105,7 +223,7 @@ fn post_card(
 fn notify(
     state: &AppState,
     db: &rusqlite::Connection,
-    link: &LostLink,
+    share_id: &str,
     title: String,
     detail: &str,
 ) -> bool {
@@ -113,7 +231,7 @@ fn notify(
         db,
         NewNotificationFeedRow {
             project_id: SHARE_LINKS_NOTIFICATION_PROJECT_ID.to_string(),
-            session_id: format!("{SHARE_LINKS_NOTIFICATION_SESSION_PREFIX}{}", link.share_id),
+            session_id: format!("{SHARE_LINKS_NOTIFICATION_SESSION_PREFIX}{share_id}"),
             kind: NOTIFICATION_FEED_KIND_CUSTOM,
             title,
             subtitle: crate::connected_computers::this_computer_name(),
@@ -145,5 +263,31 @@ fn inbox_of_page(
     match crate::session_needs_you::coordinator_of(db, &key) {
         Some(thread) => Some((thread.coordinator_project_id, thread.coordinator_session_id)),
         None => Some(key),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_answer_is_shown_whole_and_can_not_pose_as_ghostex() {
+        let one = RefusedAnswers {
+            id: uuid::Uuid::nil(),
+            name: "Ada [click](https://x.test)".into(),
+            reason: "An answer is too long.".into(),
+            answers: serde_json::json!({ "Which?": ["Oak", "Pine"], "Why?": "```\n[a](https://x.test)" }),
+        };
+        let (title, detail) = refused_words(Some("Lake"), std::slice::from_ref(&one), true);
+        assert_eq!(
+            title,
+            "Answers from Ada clickhttps://x.test could not be added"
+        );
+        assert!(detail.contains("An answer is too long."));
+        assert!(detail.contains("Which?\nOak, Pine"));
+        // The fence is longer than any in the answer, so the answer stays plain text.
+        assert!(detail.contains("\n````\n") && detail.ends_with("\n````"));
+        let (_, short) = refused_words(None, &[one], false);
+        assert!(!short.contains("Oak") && short.contains("a page you shared"));
     }
 }

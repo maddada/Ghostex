@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv6Addr};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 /// Addresses remembered at once; a new one takes the place of the one quiet the longest.
@@ -64,6 +64,55 @@ impl Limiter {
     }
 }
 
+/// Answers in memory at once, each up to 1 MiB: `all` together, `each` for one caller. A place is free again
+/// when its [`Place`] is dropped.
+#[derive(Clone)]
+pub struct Places {
+    all: usize,
+    each: usize,
+    taken: Arc<Mutex<HashMap<IpAddr, usize>>>,
+}
+
+pub struct Place {
+    who: IpAddr,
+    places: Places,
+}
+
+impl Places {
+    pub fn new(all: usize, each: usize) -> Self {
+        Places {
+            all,
+            each,
+            taken: Arc::default(),
+        }
+    }
+
+    pub fn take(&self, who: IpAddr) -> Option<Place> {
+        let mut taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
+        let mine = taken.get(&who).copied().unwrap_or_default();
+        if mine >= self.each || taken.values().sum::<usize>() >= self.all {
+            return None;
+        }
+        taken.insert(who, mine + 1);
+        Some(Place {
+            who,
+            places: self.clone(),
+        })
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut taken = (self.places.taken.lock()).unwrap_or_else(PoisonError::into_inner);
+        if let Some(mine) = taken.get_mut(&self.who) {
+            *mine -= 1;
+            if *mine == 0 {
+                taken.remove(&self.who);
+            }
+        }
+    }
+}
+
 /// Whoever has one IPv6 address has the whole /64, so that counts as one caller.
 pub fn caller(address: IpAddr) -> IpAddr {
     match address {
@@ -98,6 +147,21 @@ mod tests {
             .is_ok());
         limiter.prune(now + Duration::from_secs(3600));
         assert!(limiter.buckets.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn one_caller_can_not_take_every_place() {
+        let places = Places::new(3, 2);
+        let who = |n: u8| IpAddr::from([192, 0, 2, n]);
+        let first = places.take(who(1));
+        let second = places.take(who(1));
+        assert!(first.is_some() && second.is_some() && places.take(who(1)).is_none());
+        let other = places.take(who(2));
+        assert!(other.is_some() && places.take(who(3)).is_none());
+        drop(first);
+        assert!(places.take(who(3)).is_some());
+        drop((second, other));
+        assert!(places.taken.lock().unwrap().is_empty());
     }
 
     #[test]

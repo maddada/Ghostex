@@ -26,9 +26,10 @@ no answers; the visitor's browser leaves them here, and the computer collects th
 
 ## Limits
 
-- An answer: 1 MiB. A box: 50 waiting answers, 20 MiB. All boxes: 20,000 and `--max-total-mb` (1024).
+- An answer: 1 MiB. A box: 50 waiting answers, 20 MiB. All boxes: 20,000 and `--max-total-mb` (1024). Room is counted as the disk gives it: at least 4 KB an answer and 8 KB a box.
 - An answer is deleted once it is collected, when sharing ends, or after 30 days. A box no computer asked about for 30 days is deleted too.
-- One address (an IPv6 /64 counts as one): 240 requests at once and 7,200 an hour, 30 new boxes an hour, 20 MiB of answers an hour. 32 answers are read at once, each within 30 seconds.
+- One address (an IPv6 /64 counts as one): 240 requests at once and 7,200 an hour, 30 new boxes an hour, 20 MiB of answers an hour, 4 answers coming in and 4 going out at once.
+- In memory at once: 24 answers coming in and 16 going out, each for at most 30 seconds. That stays well under the 128 MB the service may use.
 - Over a limit the visitor's browser keeps the answers and tries again, as it does when this program is down.
 
 ## Try it here

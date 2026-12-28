@@ -9,6 +9,7 @@
 //! A program of its own beside the share relay and the push relay, so putting it there, restarting it or a flood of answers never touches a shared chat or a phone alert. A box is named by the SHA-256 of the secret that opens it: the visitors know the name and can only put something in, and nothing here has to be kept secret.
 
 mod limits;
+mod listen;
 mod store;
 
 use std::net::{IpAddr, SocketAddr};
@@ -16,7 +17,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, Path, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -25,21 +26,25 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq as _;
-use tokio::sync::Semaphore;
 
-use limits::{caller, Limiter, Rate};
-use store::{is_answer_id, is_box_id, Limits, Ms, Refusal, Store};
+use limits::{caller, Limiter, Place, Places, Rate};
+use listen::Peer;
+use store::{is_answer_id, is_box_id, on_disk as on_disk_bytes, Limits, Ms, Refusal, Store};
 
 const USAGE: &str = "usage: ghostex-answer-box --dir <folder> [--listen 127.0.0.1:58820] [--behind-proxy] [--max-total-mb 1024]";
-/// Answers being read at once, each at most `Limits::answer_bytes`.
-const READING: usize = 32;
-const READ_TIME: Duration = Duration::from_secs(30);
+/// Answers coming in at once, each at most `Limits::answer_bytes`, and how many of them from one caller.
+const COMING: (usize, usize) = (24, 4);
+/// Answers being collected at once. Places of their own: slow collectors must not keep visitors out.
+const GOING: (usize, usize) = (16, 4);
+/// How long an answer may take to come in or go out. The computer that collects gives up after 20 s.
+const TIME: Duration = Duration::from_secs(30);
 
 struct App {
     store: Store,
     limits: Limits,
     behind_proxy: bool,
-    reading: Semaphore,
+    coming: Places,
+    going: Places,
     /// Every request.
     asks: Limiter,
     /// New boxes.
@@ -82,6 +87,10 @@ fn slow_down(seconds: u64) -> Response {
         response.headers_mut().insert(header::RETRY_AFTER, value);
     }
     response
+}
+
+fn busy() -> Response {
+    no(StatusCode::SERVICE_UNAVAILABLE, "busy")
 }
 
 fn refused(refusal: Refusal) -> Response {
@@ -140,13 +149,9 @@ async fn on_disk<T: Send + 'static>(
         .map_err(|_| no(StatusCode::INTERNAL_SERVER_ERROR, "disk"))
 }
 
-async fn body_of(app: &App, request: Request<Body>, most: usize) -> Result<Vec<u8>, Response> {
-    let _place = app
-        .reading
-        .try_acquire()
-        .map_err(|_| no(StatusCode::SERVICE_UNAVAILABLE, "busy"))?;
-    match tokio::time::timeout(READ_TIME, axum::body::to_bytes(request.into_body(), most)).await {
-        Ok(Ok(bytes)) => Ok(bytes.to_vec()),
+async fn body_of(request: Request<Body>, most: usize) -> Result<Bytes, Response> {
+    match tokio::time::timeout(TIME, axum::body::to_bytes(request.into_body(), most)).await {
+        Ok(Ok(bytes)) => Ok(bytes),
         Ok(Err(_)) => Err(no(StatusCode::PAYLOAD_TOO_LARGE, "too-large")),
         Err(_) => Err(no(StatusCode::REQUEST_TIMEOUT, "too-slow")),
     }
@@ -155,14 +160,14 @@ async fn body_of(app: &App, request: Request<Body>, most: usize) -> Result<Vec<u
 /// `PUT /answers/v1/<box>` `{"until": <ms>|null}`: takes answers until then.
 async fn open(
     State(app): Shared,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    ConnectInfo(Peer(peer)): ConnectInfo<Peer>,
     Path(id): Path<String>,
     request: Request<Body>,
 ) -> Result<Response, Response> {
     let who = app.caller(peer, request.headers());
     app.admit(who)?;
     app.owner(&id, request.headers())?;
-    let body = body_of(&app, request, 1024).await?;
+    let body = body_of(request, 1024).await?;
     let until = serde_json::from_slice::<Value>(&body)
         .ok()
         .and_then(|body| match body.get("until")? {
@@ -184,7 +189,7 @@ async fn open(
 /// `GET /answers/v1/<box>`: what waits, oldest first.
 async fn list(
     State(app): Shared,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    ConnectInfo(Peer(peer)): ConnectInfo<Peer>,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response, Response> {
@@ -203,7 +208,7 @@ async fn list(
 /// `DELETE /answers/v1/<box>`: the page is no longer shared.
 async fn close(
     State(app): Shared,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    ConnectInfo(Peer(peer)): ConnectInfo<Peer>,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response, Response> {
@@ -219,7 +224,7 @@ async fn close(
 /// without asking first.
 async fn add(
     State(app): Shared,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    ConnectInfo(Peer(peer)): ConnectInfo<Peer>,
     Path((id, answer)): Path<(String, String)>,
     request: Request<Body>,
 ) -> Result<Response, Response> {
@@ -229,14 +234,21 @@ async fn add(
         return Err(no(StatusCode::BAD_REQUEST, "bad-request"));
     }
     app.store.room(&id, 1, now_ms()).map_err(refused)?;
-    let sealed = body_of(&app, request, app.limits.answer_bytes).await?;
+    // Kept until it is on disk.
+    let place = app.coming.take(who).ok_or_else(busy)?;
+    let sealed = body_of(request, app.limits.answer_bytes).await?;
     if sealed.is_empty() {
         return Err(no(StatusCode::BAD_REQUEST, "bad-request"));
     }
     app.bytes
-        .take(who, sealed.len() as f64, Instant::now())
+        .take(
+            who,
+            on_disk_bytes(sealed.len() as u64) as f64,
+            Instant::now(),
+        )
         .map_err(slow_down)?;
     on_disk(&app, move |app| {
+        let _place = place;
         app.store.add(&id, &answer, &sealed, now_ms())
     })
     .await?
@@ -244,25 +256,42 @@ async fn add(
     Ok(done())
 }
 
+/// An answer on its way out keeps its place until the last byte has left, not only until it was handed on.
+struct Going {
+    sealed: Vec<u8>,
+    _place: Place,
+}
+
+impl AsRef<[u8]> for Going {
+    fn as_ref(&self) -> &[u8] {
+        &self.sealed
+    }
+}
+
 /// `GET /answers/v1/<box>/<answer>`: the locked bytes.
 async fn read(
     State(app): Shared,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    ConnectInfo(Peer(peer)): ConnectInfo<Peer>,
     Path((id, answer)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<Response, Response> {
-    app.admit(app.caller(peer, &headers))?;
+    let who = app.caller(peer, &headers);
+    app.admit(who)?;
     app.owner(&id, &headers)?;
-    let sealed = on_disk(&app, move |app| app.store.read(&id, &answer))
-        .await?
-        .ok_or_else(|| no(StatusCode::NOT_FOUND, "not-here"))?;
+    let _place = app.going.take(who).ok_or_else(busy)?;
+    let going = on_disk(&app, move |app| {
+        let sealed = app.store.read(&id, &answer)?;
+        Some(Going { sealed, _place })
+    })
+    .await?
+    .ok_or_else(|| no(StatusCode::NOT_FOUND, "not-here"))?;
     Ok((
         [
             (header::CONTENT_TYPE, "application/octet-stream"),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
             (header::CACHE_CONTROL, "no-store"),
         ],
-        sealed,
+        Bytes::from_owner(going),
     )
         .into_response())
 }
@@ -270,7 +299,7 @@ async fn read(
 /// `DELETE /answers/v1/<box>/<answer>`: the computer has it.
 async fn remove(
     State(app): Shared,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    ConnectInfo(Peer(peer)): ConnectInfo<Peer>,
     Path((id, answer)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<Response, Response> {
@@ -333,7 +362,8 @@ async fn run() -> Result<(), String> {
         store,
         limits: args.limits,
         behind_proxy: args.behind_proxy,
-        reading: Semaphore::new(READING),
+        coming: Places::new(COMING.0, COMING.1),
+        going: Places::new(GOING.0, GOING.1),
         asks: Limiter::new(Rate {
             burst: 240.0,
             per_hour: 7200.0,
@@ -365,8 +395,7 @@ async fn run() -> Result<(), String> {
             let _ = on_disk(&app, |app| app.store.prune(now_ms())).await;
         }
     });
-    let listener = tokio::net::TcpListener::bind(args.listen)
-        .await
+    let listener = listen::Timed::bind(args.listen, TIME)
         .map_err(|error| format!("cannot listen on {}: {error}", args.listen))?;
     // Nothing else is ever written down: no address, no box, no time.
     println!(
@@ -383,7 +412,7 @@ async fn run() -> Result<(), String> {
     };
     axum::serve(
         listener,
-        router.into_make_service_with_connect_info::<SocketAddr>(),
+        router.into_make_service_with_connect_info::<Peer>(),
     )
     .with_graceful_shutdown(stop)
     .await

@@ -136,9 +136,10 @@
     if (sending || !page.answers) return;
     sending = true;
     for (const one of (await waiting()).filter((other) => !other.refused)) {
-      const answer = await post(JSON.stringify(one.left ? { checkDeliveryId: one.submissionId } : one));
-      // Not collected yet.
-      if (one.left && (!answer || answer.status !== 200)) continue;
+      let answer = await post(JSON.stringify(one.left ? { checkDeliveryId: one.submissionId } : one));
+      // Not collected yet, or it can't be taken there, or the relay's time is over: sent straight, that computer says which. The id is the same, so it counts once.
+      if (one.left && answer && answer.status === 404) answer = await post(JSON.stringify(one));
+      if (one.left && !answer) continue;
       if (!answer) {
         if (!(await leave(one))) break;
         await left(one);
@@ -146,7 +147,8 @@
         continue;
       }
       let why = '';
-      if (answer.status !== 200) { try { why = JSON.parse(answer.body).error; } catch (e) { /* the words after this */ } why = why || 'The computer did not say why.'; }
+      // 409: that computer has it.
+      if (answer.status !== 200 && answer.status !== 409) { try { why = JSON.parse(answer.body).error; } catch (e) { /* the words after this */ } why = why || 'The computer did not say why.'; }
       // Refused ones stay, marked: this browser is the only place that has them.
       await write((all) => {
         if (why) all.waiting.forEach((other) => { if (other.submissionId === one.submissionId) other.refused = why; });
@@ -164,7 +166,11 @@
     if (mine && !mine.left) return here(mine);
     const answered = await post(raw);
     if (mine) {
-      if (!answered || answered.status !== 200) return here(mine);
+      if (!answered || answered.status !== 200) {
+        // sendWaiting may have heard more meanwhile.
+        const now = (await waiting()).find((other) => other.submissionId === mine.submissionId);
+        return now ? here(now) : (await post(raw)) || here(mine);
+      }
       await done(mine);
     }
     if (answered) return answered;
