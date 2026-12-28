@@ -147,7 +147,7 @@ impl InboxPage {
             let fits = |words: &&str| px(wide(words, 13.0)) <= room;
             ([summary, first].into_iter().find(fits), px(0.0))
         } else {
-            let words = Some(first).filter(|_| self.page_width() >= COUNTS_FROM);
+            let words = (self.page_width() >= COUNTS_FROM).then_some(first);
             let width = words.map_or(px(0.0), |words| px(wide(words, 13.0)) + at(9.0));
             (words, width)
         };
