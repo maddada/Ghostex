@@ -21,7 +21,7 @@ use super::card::{self, Card, Colors, Motion, Next};
 use super::card_list;
 use super::card_scene::{List, Mark, Scene};
 use super::drawing::{Stroke, Tool};
-use super::floating::{CARD_TITLE, Floating};
+use super::floating::{Floating, Piece};
 use super::screens;
 use super::state::{Stage, Talk};
 use crate::GhostexGpuiApp;
@@ -237,7 +237,7 @@ impl GhostexGpuiApp {
             let window = wanted.then(|| {
                 let made = made.clone();
                 Floating::open(
-                    CARD_TITLE,
+                    Piece::Card,
                     frame,
                     WindowBackgroundAppearance::Transparent,
                     cx,
@@ -284,6 +284,24 @@ impl GhostexGpuiApp {
                 }
             });
         });
+    }
+
+    /// The app's zoom is `by` times what it was, with Hey Ghostex on the screen.
+    pub(crate) fn zoom_hey_ghostex(&mut self, by: f32, cx: &mut Context<Self>) {
+        self.zoom_hey_ghostex_tab(by, cx);
+        let card = &mut self.hey_ghostex.card;
+        let Some(window) = card.window.as_mut() else {
+            return;
+        };
+        window.follow_zoom(by, cx);
+        card.frame = Some(window.frame);
+        let native = Some((window.native, window.scale));
+        if let Some(view) = &card.view {
+            view.update(cx, |view, cx| {
+                view.native = native;
+                cx.notify();
+            });
+        }
     }
 
     /// The card has faded away: its window closes, unless it is to come back.

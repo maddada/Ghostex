@@ -54,11 +54,11 @@ pub(crate) fn home_screen(saved_key: Option<&str>, cx: &App) -> Option<Screen> {
 /// A first-run spot: floating near the right edge, a little below the middle.
 pub(crate) fn default_placement(screen: &Screen) -> SavedPlacement {
     let visible = screen.visible;
-    SavedPlacement {
-        x: f32::from(visible.right() - screen.bounds.left()) - ICON_SIZE - 72.0,
-        y: f32::from(visible.top() - screen.bounds.top()) + f32::from(visible.size.height) * 0.62,
-        dock: None,
-    }
+    let icon = point(
+        visible.right() - px(ICON_SIZE + 72.0),
+        visible.top() + visible.size.height * 0.62,
+    );
+    placement_for(screen, icon, None)
 }
 
 fn digits(value: u64) -> usize {
@@ -141,12 +141,14 @@ pub(crate) fn icon_offset(layout: IconLayout, counts: CaptureCounts) -> Point<Pi
 /// The icon's top-left corner on screen for a saved placement, kept inside the screen.
 pub(crate) fn icon_origin(screen: &Screen, placement: SavedPlacement) -> Point<Pixels> {
     let visible = screen.visible;
-    let x = (screen.bounds.left() + px(placement.x))
-        .max(visible.left())
-        .min(visible.right() - px(ICON_SIZE));
-    let y = (screen.bounds.top() + px(placement.y))
-        .max(visible.top())
-        .min(visible.bottom() - px(ICON_SIZE));
+    let x = (screen.bounds.left()
+        + px(crate::app::app_zoom::from_system_points(placement.x.into())))
+    .max(visible.left())
+    .min(visible.right() - px(ICON_SIZE));
+    let y = (screen.bounds.top()
+        + px(crate::app::app_zoom::from_system_points(placement.y.into())))
+    .max(visible.top())
+    .min(visible.bottom() - px(ICON_SIZE));
     point(x, y)
 }
 
@@ -208,15 +210,15 @@ pub(crate) fn dock_edge_for(screen: &Screen, icon: Point<Pixels>) -> Option<Dock
     }
 }
 
-/// Saves an on-screen icon position relative to its screen.
+/// Saves an on-screen icon position relative to its screen, in the display's points.
 pub(crate) fn placement_for(
     screen: &Screen,
     icon: Point<Pixels>,
     dock: Option<DockEdge>,
 ) -> SavedPlacement {
     SavedPlacement {
-        x: f32::from(icon.x - screen.bounds.left()),
-        y: f32::from(icon.y - screen.bounds.top()),
+        x: crate::app::app_zoom::system_points((icon.x - screen.bounds.left()).into()) as f32,
+        y: crate::app::app_zoom::system_points((icon.y - screen.bounds.top()).into()) as f32,
         dock,
     }
 }
@@ -273,21 +275,23 @@ pub(crate) fn restore_frame(
         .into_iter()
         .find(|screen| screen.key == saved.display)?;
     let visible = screen.visible;
+    // Saved in the display's points, so the window stays put when the app's zoom changes.
+    let ours = |length: f32| px(crate::app::app_zoom::from_system_points(length.into()));
     let extent = size(
         saved
             .width
-            .map(px)
+            .map(ours)
             .unwrap_or(extent.width)
             .min(visible.size.width),
         saved
             .height
-            .map(px)
+            .map(ours)
             .unwrap_or(extent.height)
             .min(visible.size.height),
     );
     let origin = point(
-        screen.bounds.left() + px(saved.x),
-        screen.bounds.top() + px(saved.y),
+        screen.bounds.left() + ours(saved.x),
+        screen.bounds.top() + ours(saved.y),
     );
     Some(fit_on_screen(&screen, Bounds::new(origin, extent)))
 }
@@ -300,11 +304,12 @@ pub(crate) fn save_frame(
     cx: &App,
 ) -> Option<SavedWindowFrame> {
     let screen = screen_at(frame.center(), cx).or_else(|| screen_at(frame.origin, cx))?;
+    let on_screen = |length: Pixels| crate::app::app_zoom::system_points(length.into()) as f32;
     Some(SavedWindowFrame {
-        x: f32::from(frame.origin.x - screen.bounds.left()),
-        y: f32::from(frame.origin.y - screen.bounds.top()),
-        width: with_size.then(|| f32::from(frame.size.width)),
-        height: with_size.then(|| f32::from(frame.size.height)),
+        x: on_screen(frame.origin.x - screen.bounds.left()),
+        y: on_screen(frame.origin.y - screen.bounds.top()),
+        width: with_size.then(|| on_screen(frame.size.width)),
+        height: with_size.then(|| on_screen(frame.size.height)),
         display: screen.key,
     })
 }

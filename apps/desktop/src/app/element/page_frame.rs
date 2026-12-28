@@ -788,20 +788,36 @@ fn paint_picture(
     });
 }
 
+/// How many of the page's DIPs one point of the window is: a web page does not grow with the app's
+/// zoom (`app_zoom::page_place`), a chat extension's slot does.
+fn page_dips_per_point(target: &PageTarget, window: &Window) -> f32 {
+    let (_, _, page_scale) = target.view.size();
+    window.scale_factor() / page_scale
+}
+
 /// The page's own coordinates (DIPs from its top-left corner) for a window position.
-fn page_point(bounds: Bounds<Pixels>, position: Point<Pixels>) -> (i32, i32) {
-    (
-        (position.x - bounds.origin.x).as_f32().round() as i32,
-        (position.y - bounds.origin.y).as_f32().round() as i32,
-    )
+fn page_point(
+    target: &PageTarget,
+    window: &Window,
+    bounds: Bounds<Pixels>,
+    position: Point<Pixels>,
+) -> (i32, i32) {
+    let (x, y) = page_point_f32(target, window, bounds, position);
+    (x.round() as i32, y.round() as i32)
 }
 
 /// Exact floating-point DIP coordinates relative to the page's top-left corner, for
 /// `SendWheelEvent`.
-fn page_point_f32(bounds: Bounds<Pixels>, position: Point<Pixels>) -> (f32, f32) {
+fn page_point_f32(
+    target: &PageTarget,
+    window: &Window,
+    bounds: Bounds<Pixels>,
+    position: Point<Pixels>,
+) -> (f32, f32) {
+    let dips = page_dips_per_point(target, window);
     (
-        (position.x - bounds.origin.x).as_f32(),
-        (position.y - bounds.origin.y).as_f32(),
+        (position.x - bounds.origin.x).as_f32() * dips,
+        (position.y - bounds.origin.y).as_f32() * dips,
     )
 }
 
@@ -834,7 +850,7 @@ fn register_pointer(
             }
             let hovered = hitbox.is_hovered(window);
             let mut state = frame.borrow_mut();
-            let (x, y) = page_point(bounds, event.position);
+            let (x, y) = page_point(&target, window, bounds, event.position);
             let modifiers = cef::offscreen_modifiers(&event.modifiers, state.pressed);
             if target.view.with_drag(|drag| drag.is_some()) {
                 // A drag the page started: the page is its own drop target until the button
@@ -907,7 +923,7 @@ fn register_pointer(
                 state.focused = true;
                 state.reset_mouse_move_dedup();
                 target.set_focus(true);
-                let (x, y) = page_point(bounds, event.position);
+                let (x, y) = page_point(&target, window, bounds, event.position);
                 let modifiers = cef::offscreen_modifiers(&event.modifiers, None);
                 target.mouse_click(x, y, button, false, event.click_count as i32, modifiers);
                 target.note_interaction();
@@ -927,7 +943,7 @@ fn register_pointer(
     {
         let frame = frame.clone();
         let target = target.clone();
-        window.on_mouse_event(move |event: &MouseUpEvent, phase, _window, cx| {
+        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
             if phase != DispatchPhase::Bubble {
                 return;
             }
@@ -940,7 +956,7 @@ fn register_pointer(
             }
             state.pressed = None;
             state.reset_mouse_move_dedup();
-            let (x, y) = page_point(bounds, event.position);
+            let (x, y) = page_point(&target, window, bounds, event.position);
             let modifiers = cef::offscreen_modifiers(&event.modifiers, None);
             if target.view.with_drag(|drag| drag.is_some()) {
                 target.page_drag_end(&target.view, x, y, modifiers);
@@ -970,7 +986,7 @@ fn register_pointer(
                 state.reset_mouse_move_dedup();
                 state.tooltip.dismiss();
             }
-            let (x, y) = page_point_f32(bounds, event.position);
+            let (x, y) = page_point_f32(&target, window, bounds, event.position);
             let (screen_origin_x, screen_origin_y) = target.view.screen_origin();
             let modifiers = cef::offscreen_modifiers(&event.modifiers, None);
             // A trackpad's pixel deltas scroll by exact floating-point DIPs; a discrete wheel's
@@ -978,8 +994,9 @@ fn register_pointer(
             const PIXELS_PER_TICK: f32 = 40.0;
             let (delta_x, delta_y, wheel_ticks_x, wheel_ticks_y, precise) = match event.delta {
                 ScrollDelta::Pixels(delta) => {
-                    let dx = delta.x.as_f32();
-                    let dy = delta.y.as_f32();
+                    let dips = page_dips_per_point(&target, window);
+                    let dx = delta.x.as_f32() * dips;
+                    let dy = delta.y.as_f32() * dips;
                     (dx, dy, dx / PIXELS_PER_TICK, dy / PIXELS_PER_TICK, true)
                 }
                 ScrollDelta::Lines(lines) => (
@@ -1032,11 +1049,14 @@ fn register_pointer(
 pub(super) fn host_display(window: &Window, cx: &App) -> Option<cef::shell::HostDisplay> {
     let display = window.display(cx)?;
     let rect = |b: Bounds<Pixels>| {
+        // In the display's points, as the page itself (`app_zoom::page_place`).
+        let dips =
+            |length: Pixels| crate::app::app_zoom::system_points(length.as_f32()).round() as i32;
         (
-            b.origin.x.as_f32().round() as i32,
-            b.origin.y.as_f32().round() as i32,
-            b.size.width.as_f32().round() as i32,
-            b.size.height.as_f32().round() as i32,
+            dips(b.origin.x),
+            dips(b.origin.y),
+            dips(b.size.width),
+            dips(b.size.height),
         )
     };
     Some(cef::shell::HostDisplay {
@@ -1063,7 +1083,7 @@ where
     E: gpui::InteractiveElement,
 {
     let frame = frame.clone();
-    element.on_pinch(move |event, _window, cx| {
+    element.on_pinch(move |event, window, cx| {
         let (bounds, target) = {
             let mut state = frame.borrow_mut();
             state.reset_mouse_move_dedup();
@@ -1072,7 +1092,7 @@ where
             };
             (state.bounds, target)
         };
-        let (x, y) = page_point_f32(bounds, event.position);
+        let (x, y) = page_point_f32(&target, window, bounds, event.position);
         let (screen_origin_x, screen_origin_y) = target.view.screen_origin();
         let mut modifiers = event.modifiers;
         modifiers.control = true;
@@ -1108,7 +1128,7 @@ where
     let moved = frame.clone();
     let dropped = frame.clone();
     element
-        .on_drag_move::<ExternalPaths>(move |event, _, cx| {
+        .on_drag_move::<ExternalPaths>(move |event, window, cx| {
             let position = event.event.position;
             let inside = event.bounds.contains(&position);
             let mut state = moved.borrow_mut();
@@ -1118,7 +1138,7 @@ where
             let Some(target) = state.target.clone() else {
                 return;
             };
-            let (x, y) = page_point(bounds, position);
+            let (x, y) = page_point(&target, window, bounds, position);
             let modifiers = cef::offscreen_modifiers(&event.event.modifiers, None);
             match (entered, inside) {
                 (false, true) => {
@@ -1137,7 +1157,7 @@ where
                 (false, false) => {}
             }
         })
-        .on_drop::<ExternalPaths>(move |_, _, _| {
+        .on_drop::<ExternalPaths>(move |_, window, _| {
             let mut state = dropped.borrow_mut();
             state.reset_mouse_move_dedup();
             let bounds = state.bounds;
@@ -1145,7 +1165,7 @@ where
             else {
                 return;
             };
-            let (x, y) = page_point(bounds, position);
+            let (x, y) = page_point(&target, window, bounds, position);
             target.file_drag_drop(x, y, 0);
         })
 }
@@ -1252,11 +1272,13 @@ impl gpui::InputHandler for PageInputHandler {
     fn bounds_for_range(
         &mut self,
         range_utf16: Range<usize>,
-        _window: &mut Window,
+        window: &mut Window,
         _cx: &mut App,
     ) -> Option<Bounds<Pixels>> {
         let state = self.frame.borrow();
         let target = state.target.as_ref()?;
+        let dips = page_dips_per_point(target, window);
+        let points = |dip: i32| px(dip as f32 / dips);
         let ime = target.view.ime();
         let rect = ime
             .character_bounds
@@ -1267,8 +1289,8 @@ impl gpui::InputHandler for PageInputHandler {
             .cloned()?;
         let origin = state.bounds.origin;
         Some(Bounds::new(
-            point(origin.x + px(rect.x as f32), origin.y + px(rect.y as f32)),
-            size(px(rect.width.max(1) as f32), px(rect.height.max(1) as f32)),
+            point(origin.x + points(rect.x), origin.y + points(rect.y)),
+            size(points(rect.width.max(1)), points(rect.height.max(1))),
         ))
     }
 

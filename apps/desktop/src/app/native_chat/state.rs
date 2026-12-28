@@ -200,6 +200,9 @@ pub(crate) struct NativeChatView {
     /// The open subagent transcript's items, projected and spliced on their own channel.
     pub(crate) subagent_items: Arc<Vec<TranscriptItem>>,
     pub(crate) error: Option<String>,
+    /// The chat did not start: the card that says so, over the box with what was typed
+    /// (gx_store/create/failed_start.rs).
+    pub(crate) start_failure: Option<Entity<super::start_failure_card::StartFailureCard>>,
     pub(crate) input: Option<Entity<TextareaState>>,
     input_enter_sends: bool,
     /// Send was pressed in a page box (page_box.rs), which happens once in its life.
@@ -622,6 +625,8 @@ pub(crate) struct NativeChatView {
     pub(super) search_pending_query: Option<String>,
     /// The chat zoom this view's transcript rows were last measured at (zoom.rs).
     pub(super) drawn_zoom_percent: Option<f32>,
+    /// The app's zoom its floating controls were last placed at.
+    pub(super) drawn_app_zoom: f32,
     pub(crate) draft: String,
     /// True once the user changed any setup option (model, effort, worktree, branch, agent,
     /// account, attachments, etc.) on this draft, so leaving it keeps the draft instead of
@@ -959,6 +964,7 @@ impl NativeChatView {
             config,
             runtime,
             error,
+            start_failure: None,
             snapshot: Arc::new(json!({
                 "composerPlaceholder": placeholder,
                 "composerActions": {"summary": true, "note": false, "stash": true, "attach": true, "terminal": true},
@@ -1197,6 +1203,7 @@ impl NativeChatView {
             search_pending_open: None,
             search_pending_query: None,
             drawn_zoom_percent: None,
+            drawn_app_zoom: crate::app::app_zoom::app_zoom(),
             draft: String::new(),
             draft_revision: 0,
             pending_send: false,
@@ -1657,6 +1664,16 @@ impl NativeChatView {
         self.sync_suggestion_window(cx);
         self.save_draft(cx);
         cx.notify();
+    }
+
+    /// Whether its message box holds something of the user's: text, or a picture or file.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn holds_something_unsent(&self) -> bool {
+        let full = |list: &Value| list.as_array().is_some_and(|list| !list.is_empty());
+        !self.draft.trim().is_empty()
+            || !self.failed_uploads.is_empty()
+            || full(&self.snapshot["attachments"])
+            || full(&self.snapshot["composer"]["attachments"])
     }
 
     /// Whether this chat is still an untouched draft: no text typed, no setup options changed,

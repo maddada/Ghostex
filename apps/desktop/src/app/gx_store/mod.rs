@@ -195,6 +195,8 @@ mod workspaces;
 /// their own. The chat host (`src/app/gx_chat/storage.rs`) writes its own catalog rows through the
 /// same connection pool rather than opening a second one: there is one client-storage database and
 /// one busy timeout, and a second pool would deadlock against this one.
+#[cfg(not(ghostex_web))]
+pub(crate) use create::Start;
 pub(crate) use records_storage::{
     RecordRead, RecordStore, RecordWrite, read_record_raw, remove_record, scan_record_raw,
     scan_record_raw_on, write_record,

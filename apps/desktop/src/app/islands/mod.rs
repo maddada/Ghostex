@@ -77,6 +77,7 @@ mod project;
 mod saved;
 mod stage;
 pub(crate) mod start;
+mod start_failed;
 mod switch;
 mod tabs;
 mod terminal_pane;

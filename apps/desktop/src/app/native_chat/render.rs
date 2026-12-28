@@ -546,6 +546,18 @@ impl Render for NativeChatView {
                 (Some(stage), Some(composer))
             }
         };
+        // A chat that did not start has nothing to read but why.
+        let body = match self.start_failure.clone().filter(|_| !covered) {
+            Some(card) => Some(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(card)
+                    .into_any_element(),
+            ),
+            None => body,
+        };
         let bounds = self.bounds.clone();
         let picker_chat = cx.weak_entity();
         // Whatever a pane-frame change has to act on: the windows that cover the pane, and any open menu.

@@ -599,6 +599,11 @@ impl GhostexGpuiApp {
 }
 
 impl GxStoreHost {
+    /// Whose row the sidebar draws focused. On the desktop that can also be one that did not start.
+    pub(crate) fn session_in_front(&self) -> Option<&SessionKey> {
+        self.core.focus().focused_session.as_ref()
+    }
+
     pub(crate) fn sidebar_view(&self) -> &ghostex_gx_core::SidebarView {
         self.sidebar_list.view()
     }
