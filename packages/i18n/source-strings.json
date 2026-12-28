@@ -9816,11 +9816,8 @@
  "{count} messages are already waiting. Wait for some to go out, or remove one.",
  "{earned} of {needed}",
  "{extension} didn't finish",
-<<<<<<< HEAD
- "{key} + click a chat in the sidebar.",
-=======
  "{first} and {second} miss part of {file}",
->>>>>>> feat/flow-button-switch
+ "{key} + click a chat in the sidebar.",
  "{line}. Agent access stays off",
  "{model} was stopped again",
  "{names} come in when they’re back.",
