@@ -5,6 +5,7 @@
 //! `tembo voxl`) embed the server the same way.
 
 mod access;
+mod annexb;
 #[cfg(all(target_os = "linux", feature = "pulseaudio"))]
 mod audio;
 mod audio_out;

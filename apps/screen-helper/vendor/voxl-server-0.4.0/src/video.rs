@@ -1373,7 +1373,7 @@ fn stripe_worker(
         }
         let outcome = Outcome {
             pass_of: None,
-            bytes: out.len() - HDR,
+            bytes: if r.is_ok() { out.len() - HDR } else { 0 },
             left_out: r.is_ok() && out.len() == HDR,
             quantizer: r.as_ref().ok().and_then(|e| e.quantizer),
             error: r.as_ref().ok().and_then(|e| e.luma_error),
@@ -1463,7 +1463,7 @@ fn encode_loop(
             (tx, h)
         })
         .collect();
-    let mut last_hello_codec = telemetry::ACTIVE_CODEC_WIRE.load(Ordering::Relaxed);
+    let mut last_hello_gen = telemetry::encoder_gen();
     while let Ok(job) = rx.recv() {
         let t0 = Instant::now();
         let selected: Vec<bool> = stripes
@@ -1587,6 +1587,9 @@ fn encode_loop(
             .filter_map(|(i, r)| r.map(|(k, c, o)| (i, k, c, o)))
             .collect();
         if parts.is_empty() {
+            if let Some(back) = back {
+                give_back(back);
+            }
             // The whole picture somebody waits for was left out, or the encoder failed and opens
             // anew with one: it is still owed.
             if job.force_idr || failed {
@@ -1601,7 +1604,7 @@ fn encode_loop(
         }
         let enc_us = t0.elapsed().as_micros() as u64;
         telemetry::record_encode_us(enc_us);
-        telemetry::sync_hello_codec(&hub, &mut last_hello_codec);
+        telemetry::sync_hello_codec(&hub, &mut last_hello_gen);
         let all_key = parts.len() == n && parts.iter().all(|p| p.1);
         let total: usize = parts.iter().map(|p| p.3.len()).sum();
         hub.stats.encode_us.fetch_add(enc_us, Ordering::Relaxed);
@@ -1679,6 +1682,12 @@ fn encode_loop(
                 enc_us
             );
         }
+    }
+    // Wait for every stripe worker to finish dropping its encoder (releasing GPU sessions) before
+    // `encode.join()` returns to `spawn()`, which may immediately open a fresh pipeline on resize.
+    for (tx, h) in workers {
+        drop(tx);
+        let _ = h.join();
     }
 }
 

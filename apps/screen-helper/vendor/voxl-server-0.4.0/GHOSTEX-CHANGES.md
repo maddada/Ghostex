@@ -99,6 +99,19 @@ the paint-over settles it:
 - `src/convert.rs` `scale_bgrx_rows`: sums rows, then columns, on four threads; the same pixels in
   about a fifth of the time.
 
+## Windows: hardware H.264 encoding via Media Foundation
+
+- `src/win/mf_encoder.rs` + `src/annexb.rs`: low-latency hardware H.264 encoding through Windows
+  Media Foundation Transforms (`MFT_ENUM_FLAG_HARDWARE`), covering NVIDIA, Intel Quick Sync, AMD
+  AMF, and ARM64/Qualcomm GPUs. `mfplat.dll` is loaded dynamically at run time so Windows N /
+  Server Core systems without the Media Feature Pack still start cleanly and use x264.
+- `--encoder=auto` (the default) uses a hardware Media Foundation H.264 encoder when present and
+  falls back to x264 automatically when none is available (such as a VM or Basic Display Adapter)
+  or when the hardware encoder fails or times out mid-stream. Pure-software Media Foundation MFTs
+  are skipped so x264 (`--preset=screen`) remains the software encoder.
+- `src/annexb.rs` caches SPS/PPS parameter sets (seeded from `MF_MT_MPEG_SEQUENCE_HEADER` and live
+  keyframes), strips Access Unit Delimiters, and guarantees every IDR starts with SPS+PPS.
+
 ## Encoding on an NVIDIA card (Linux, and Windows when asked)
 
 - `src/nvenc/nvenc_shim.c`: H.264 through NVENC, with the calls `src/encoder.rs` makes to x264. The

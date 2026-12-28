@@ -27,6 +27,7 @@ static TELEMETRY_SEQ: AtomicU64 = AtomicU64::new(0);
 pub(super) static ZERO_COPY_FRAMES: AtomicU64 = AtomicU64::new(0);
 pub(super) static LAST_ZERO_COPY: AtomicBool = AtomicBool::new(false);
 static CODEC_SWITCHES: AtomicU64 = AtomicU64::new(0);
+static ENCODER_GEN: AtomicU64 = AtomicU64::new(0);
 pub(super) static WEAK_LINK: AtomicBool = AtomicBool::new(false);
 
 /// How often live latency & idle-freshness telemetry is sent to connected viewers.
@@ -91,9 +92,14 @@ pub(super) fn record_active_encoder(
     *ACTIVE_BACKEND.lock() = backend;
     ACTIVE_CODEC_WIRE.store(codec.wire_id(), Ordering::Relaxed);
     ACTIVE_HW.store(hw, Ordering::Relaxed);
+    ENCODER_GEN.fetch_add(1, Ordering::Relaxed);
     if switched {
         CODEC_SWITCHES.fetch_add(1, Ordering::Relaxed);
     }
+}
+
+pub(super) fn encoder_gen() -> u64 {
+    ENCODER_GEN.load(Ordering::Relaxed)
 }
 
 pub(super) fn record_encode_us(enc_us: u64) {
@@ -106,10 +112,11 @@ pub(super) fn record_encode_us(enc_us: u64) {
     LAST_ENCODE_US.store(ewma, Ordering::Relaxed);
 }
 
-pub(super) fn sync_hello_codec(hub: &Hub, last_hello_codec: &mut u8) {
-    let active_wire = ACTIVE_CODEC_WIRE.load(Ordering::Relaxed);
-    if active_wire != *last_hello_codec {
-        *last_hello_codec = active_wire;
+pub(super) fn sync_hello_codec(hub: &Hub, last_hello_gen: &mut u64) {
+    let active_gen = ENCODER_GEN.load(Ordering::Relaxed);
+    if active_gen != *last_hello_gen {
+        *last_hello_gen = active_gen;
+        let active_wire = ACTIVE_CODEC_WIRE.load(Ordering::Relaxed);
         let backend = *ACTIVE_BACKEND.lock();
         let codec_name = if active_wire == 1 { "hevc" } else { "h264" };
         let hw = ACTIVE_HW.load(Ordering::Relaxed);

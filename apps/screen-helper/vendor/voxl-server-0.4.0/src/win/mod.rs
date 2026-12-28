@@ -13,6 +13,7 @@ pub mod audio;
 pub mod capture;
 pub mod desktop;
 pub mod input;
+pub mod mf_encoder;
 pub mod mic;
 pub mod screen;
 

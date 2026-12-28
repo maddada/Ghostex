@@ -41,8 +41,10 @@ Video:
                                 close to superfast's picture in about half the
                                 time on scrolled text
   --encoder                     auto (default): the graphics chip where it can
-                                (a Mac, Linux with an NVIDIA card), else x264;
-                                hardware: the same, on Windows too;
+                                (a Mac, Windows hardware H.264, Linux with an
+                                NVIDIA card), else x264;
+                                hardware: same, also allowing direct NVENC on
+                                Windows if Media Foundation is unavailable;
                                 software: always x264
   --encoder-threads             x264 sliced threads (default min(8, cores/4))
   --adaptive-threads            encode on one thread, fanning out only under

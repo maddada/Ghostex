@@ -1,6 +1,7 @@
-//! Video encoder abstraction: hardware Apple VideoToolbox (H.264 / HEVC) on macOS, an NVIDIA card
-//! (H.264, `nvenc/nvenc_shim.c`) on Linux, and libx264 (`x264_shim.c`) as the backup of both and on
-//! Windows.
+//! Video encoder abstraction: hardware Apple VideoToolbox (H.264 / HEVC) on macOS, Windows
+//! Media Foundation hardware H.264 (`win/mf_encoder.rs`) on Windows, an NVIDIA card (H.264,
+//! `nvenc/nvenc_shim.c`) on Linux (and Windows when asked), and libx264 (`x264_shim.c`) as the
+//! automatic fallback on every platform.
 
 #[cfg(target_os = "macos")]
 #[path = "mac/vt_encoder.rs"]
@@ -81,10 +82,11 @@ impl VideoCodec {
 /// Which encoder to use (`--encoder=auto|hardware|software`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum EncoderPreference {
-    /// The graphics chip where it can (VideoToolbox on a Mac, an NVIDIA card on Linux), else x264.
+    /// The graphics chip where it can (VideoToolbox on a Mac, Media Foundation hardware H.264 on
+    /// Windows, an NVIDIA card on Linux), else x264.
     #[default]
     Auto,
-    /// The same, with an NVIDIA card on Windows too: only when asked, until someone has tried it there.
+    /// Same hardware preference, also allowing direct NVENC on Windows if Media Foundation is absent.
     Hardware,
     X264,
 }
@@ -363,6 +365,8 @@ enum Backend {
     X264(X264Encoder),
     #[cfg(target_os = "macos")]
     VideoToolbox(vt_encoder::VtEncoder),
+    #[cfg(target_os = "windows")]
+    MediaFoundation(crate::win::mf_encoder::MfEncoder),
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     Nvenc(nvenc::NvencEncoder),
 }
@@ -422,9 +426,32 @@ impl Encoder {
                 }
             }
         }
+        #[cfg(target_os = "windows")]
+        if cfg.preference != EncoderPreference::X264 {
+            let win_override = std::env::var("VOXL_WIN_ENCODER").ok();
+            let try_mf = !matches!(win_override.as_deref(), Some("nvenc"));
+            if try_mf {
+                match crate::win::mf_encoder::MfEncoder::new(cfg) {
+                    Ok(mf) => {
+                        return Ok(Encoder {
+                            backend: Backend::MediaFoundation(mf),
+                            fps: cfg.fps,
+                            width: cfg.width,
+                            height: cfg.height,
+                        });
+                    }
+                    Err(why) => {
+                        log::info!("Windows Media Foundation hardware H.264 unavailable: {why}");
+                    }
+                }
+            }
+        }
         #[cfg(any(target_os = "linux", target_os = "windows"))]
         if cfg.preference == EncoderPreference::Hardware
             || (cfg.preference == EncoderPreference::Auto && cfg!(target_os = "linux"))
+            || (cfg!(target_os = "windows")
+                && cfg.preference != EncoderPreference::X264
+                && std::env::var("VOXL_WIN_ENCODER").as_deref() == Ok("nvenc"))
         {
             match nvenc::NvencEncoder::new(cfg) {
                 Ok(card) => {
@@ -457,6 +484,8 @@ impl Encoder {
             Backend::X264(_) => VideoCodec::H264,
             #[cfg(target_os = "macos")]
             Backend::VideoToolbox(vt) => vt.codec(),
+            #[cfg(target_os = "windows")]
+            Backend::MediaFoundation(_) => VideoCodec::H264,
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             Backend::Nvenc(_) => VideoCodec::H264,
         }
@@ -467,6 +496,8 @@ impl Encoder {
             Backend::X264(_) => "x264",
             #[cfg(target_os = "macos")]
             Backend::VideoToolbox(vt) => vt.backend_name(),
+            #[cfg(target_os = "windows")]
+            Backend::MediaFoundation(_) => "mf-h264",
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             Backend::Nvenc(_) => "nvenc-h264",
         }
@@ -477,28 +508,37 @@ impl Encoder {
             Backend::X264(_) => false,
             #[cfg(target_os = "macos")]
             Backend::VideoToolbox(vt) => vt.using_hardware(),
+            #[cfg(target_os = "windows")]
+            Backend::MediaFoundation(_) => true,
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             Backend::Nvenc(_) => true,
         }
     }
 
-    /// Ghostex: whether an NVIDIA card encodes. It is told what every single frame may take, as x264
-    /// is, and `encode` can fail for good (the card's memory ran out, the driver restarted): then the
-    /// caller goes on with x264.
+    /// Ghostex: whether a graphics card encodes (NVENC or Windows Media Foundation). It is told
+    /// what every single frame may take, as x264 is, and `encode` can fail for good (the card's
+    /// memory ran out, the driver restarted): then the caller goes on with x264.
     pub fn on_card(&self) -> bool {
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        #[cfg(target_os = "windows")]
+        return matches!(
+            self.backend,
+            Backend::MediaFoundation(_) | Backend::Nvenc(_)
+        );
+        #[cfg(target_os = "linux")]
         return matches!(self.backend, Backend::Nvenc(_));
         #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         false
     }
 
     /// Whether the quantizer asked for sizes a frame when the bitrate leaves room (VideoToolbox).
-    /// x264 and an NVIDIA card keep every frame inside its buffer whatever the quantizer.
+    /// x264, NVENC, and Media Foundation keep every frame inside its buffer whatever the quantizer.
     pub fn quantizer_sizes(&self) -> bool {
         match &self.backend {
             Backend::X264(_) => false,
             #[cfg(target_os = "macos")]
             Backend::VideoToolbox(vt) => vt.quantizer_sizes(),
+            #[cfg(target_os = "windows")]
+            Backend::MediaFoundation(_) => false,
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             Backend::Nvenc(_) => false,
         }
@@ -515,6 +555,8 @@ impl Encoder {
             Backend::X264(x) => x.set_rate_buf(crf, max_kbps, buf_kbit),
             #[cfg(target_os = "macos")]
             Backend::VideoToolbox(vt) => vt.set_rate_buf(crf, max_kbps, buf_kbit),
+            #[cfg(target_os = "windows")]
+            Backend::MediaFoundation(mf) => mf.set_rate_buf(crf, max_kbps, buf_kbit),
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             Backend::Nvenc(card) => card.set_rate_buf(crf, max_kbps, buf_kbit),
         }
@@ -535,6 +577,8 @@ impl Encoder {
             Backend::X264(x) => x.encode(p, ts_ms, force_idr, qp, mb_info, out),
             #[cfg(target_os = "macos")]
             Backend::VideoToolbox(vt) => vt.encode(p, ts_ms, force_idr, out),
+            #[cfg(target_os = "windows")]
+            Backend::MediaFoundation(mf) => mf.encode(p, ts_ms, force_idr, out),
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             Backend::Nvenc(card) => card.encode(p, ts_ms, force_idr, out),
         }
