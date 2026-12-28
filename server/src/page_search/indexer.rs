@@ -26,7 +26,11 @@ struct Work {
     ready: bool,
     checked: usize,
     total: usize,
+    /// A search found the index file broken.
+    damaged: bool,
 }
+
+pub(super) type LookResult = Result<(), Box<dyn std::error::Error>>;
 
 fn work() -> &'static (Mutex<Work>, Condvar) {
     static WORK: OnceLock<(Mutex<Work>, Condvar)> = OnceLock::new();
@@ -70,6 +74,15 @@ pub(super) fn read_new_pages(limit: Duration) {
     }
 }
 
+/// Has a broken index made again from the page files.
+pub(super) fn make_again() {
+    let (_, changed) = work();
+    let mut work = lock();
+    work.damaged = true;
+    work.asked += 1;
+    changed.notify_all();
+}
+
 pub(super) fn status() -> Value {
     let work = lock();
     // A backlog that comes later (pages of another computer copied here) is a first reading too.
@@ -82,39 +95,62 @@ fn run(paths: &GxserverPaths) {
     let (_, changed) = work();
     let mut db: Option<Connection> = None;
     loop {
-        let asked = {
+        let (asked, damaged) = {
             let mut work = lock();
             while work.asked == work.done {
                 work = changed.wait(work).unwrap_or_else(PoisonError::into_inner);
             }
-            work.asked
+            (work.asked, std::mem::take(&mut work.damaged))
         };
-        if db.is_none() {
-            match store::open(&store::database_file(paths)) {
-                Ok(opened) => db = Some(opened),
-                Err(error) => eprintln!("[page-search] index unavailable: {error}"),
-            }
+        let file = store::database_file(paths);
+        if damaged {
+            db = None;
+            super::without_reader(|| store::delete(&file));
         }
-        let looked = db.as_mut().map(|db| look_at(db, &paths.root_dir));
-        if let Some(Err(error)) = &looked {
+        let looked = look(&mut db, &file, &paths.root_dir);
+        if let Err(error) = &looked {
             eprintln!("[page-search] index not updated: {error}");
             db = None;
         }
         let mut work = lock();
         work.done = asked;
-        work.ready |= matches!(looked, Some(Ok(())));
+        work.ready |= looked.is_ok();
         changed.notify_all();
     }
 }
 
+fn is_damaged(error: &(dyn std::error::Error + 'static)) -> bool {
+    (error.downcast_ref::<rusqlite::Error>()).is_some_and(store::is_damaged)
+}
+
+/// One look at the page files. A broken index is made again from them.
+pub(super) fn look(db: &mut Option<Connection>, file: &Path, root: &Path) -> LookResult {
+    let looked = open_and_look(db, file, root);
+    if !looked.as_ref().is_err_and(|error| is_damaged(&**error)) {
+        return looked;
+    }
+    eprintln!("[page-search] index broken, made again");
+    *db = None;
+    super::without_reader(|| store::delete(file));
+    open_and_look(db, file, root)
+}
+
+fn open_and_look(db: &mut Option<Connection>, file: &Path, root: &Path) -> LookResult {
+    let db = match db {
+        Some(db) => db,
+        None => db.insert(store::open(file)?),
+    };
+    look_at(db, root)
+}
+
 /// Reads the pages that are new or changed, and forgets the deleted ones.
-pub(super) fn look_at(db: &mut Connection, root: &Path) -> rusqlite::Result<()> {
+fn look_at(db: &mut Connection, root: &Path) -> LookResult {
     let mut known: HashMap<String, (String, String)> = {
         let mut statement = db.prepare_cached("SELECT id, recordStamp, pageStamp FROM pages")?;
         let rows = statement.query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))?;
         rows.collect::<Result<_, _>>()?
     };
-    let files = page_files(root);
+    let files = page_files(root)?;
     let total = files.len();
     let mut changed: Vec<_> = files
         .into_iter()
@@ -147,13 +183,21 @@ pub(super) fn look_at(db: &mut Connection, root: &Path) -> rusqlite::Result<()> 
                 }
                 _ => None,
             };
+            let mut page_stamp = file.page_stamp.clone();
             let words = match kept {
                 Some(words) => words,
-                None if record.shown => page_words(root, &file.id).unwrap_or_default(),
                 // Never found, so its page need not be read.
-                None => PageWords::default(),
+                None if !record.shown => PageWords::default(),
+                None => match page_words(root, &file.id) {
+                    Some(words) => words,
+                    None => {
+                        // It could not be read now: the next look tries again.
+                        page_stamp.clear();
+                        store::words_of(&transaction, &file.id)?.unwrap_or_default()
+                    }
+                },
             };
-            let stamps = (file.record_stamp.clone(), file.page_stamp.clone());
+            let stamps = (file.record_stamp.clone(), page_stamp);
             store::write(&transaction, &file.id, &stamps, &record, &words)?;
         }
         transaction.commit()?;

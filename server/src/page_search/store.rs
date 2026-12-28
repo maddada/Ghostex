@@ -3,15 +3,15 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, ErrorCode, OptionalExtension};
 
 use crate::chat_search::short_words;
 use crate::paths::GxserverPaths;
 use crate::visual_pages::{PageRecord, PageWords};
-use ghostex_gx_core::text_search::Folded;
+use ghostex_gx_core::text_search::{is_unspaced, Folded};
 
 /// Bumped when what the index stores changes; a file of another version is made again.
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 const FILE_NAME: &str = "page-search.sqlite3";
 
 /// The word in the index's `marks` of every page that holds a video.
@@ -25,6 +25,23 @@ pub(super) fn open_reader(file: &Path) -> rusqlite::Result<Connection> {
     let db = Connection::open(file)?;
     db.busy_timeout(Duration::from_secs(2))?;
     Ok(db)
+}
+
+/// Whether the file itself is broken, so that only making it again helps.
+pub(super) fn is_damaged(error: &rusqlite::Error) -> bool {
+    matches!(
+        error.sqlite_error_code(),
+        Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase)
+    )
+}
+
+/// Deletes the index; the next [`open`] makes an empty one.
+pub(super) fn delete(file: &Path) {
+    for end in ["", "-wal", "-shm"] {
+        let mut name = file.as_os_str().to_owned();
+        name.push(end);
+        let _ = std::fs::remove_file(PathBuf::from(name));
+    }
 }
 
 pub(super) fn open(file: &Path) -> rusqlite::Result<Connection> {
@@ -44,16 +61,18 @@ pub(super) fn open(file: &Path) -> rusqlite::Result<Connection> {
                recordStamp TEXT NOT NULL,
                pageStamp TEXT NOT NULL,
                title TEXT NOT NULL,
-               heads TEXT NOT NULL,
-               answers TEXT NOT NULL,
-               body TEXT NOT NULL,
+               foldedTitle TEXT NOT NULL,
                createdAt TEXT NOT NULL,
                sessionRef TEXT NOT NULL,
                shown INTEGER NOT NULL,
                asks INTEGER NOT NULL,
                answered INTEGER NOT NULL,
-               video INTEGER NOT NULL
+               video INTEGER NOT NULL,
+               heads TEXT NOT NULL,
+               answers TEXT NOT NULL,
+               body TEXT NOT NULL
              );
+             CREATE INDEX pages_titles ON pages (shown, foldedTitle);
              CREATE VIRTUAL TABLE pages_fts USING fts5(
                title, heads, answers, body, marks,
                content = '', contentless_delete = 1, prefix = '2 3',
@@ -67,6 +86,26 @@ pub(super) fn open(file: &Path) -> rusqlite::Result<Connection> {
     Ok(db)
 }
 
+/// Puts `gap` where Chinese, Japanese or Korean meets other letters or digits, which the index
+/// would keep as one word.
+pub(super) fn between_scripts(folded: &str, gap: char) -> std::borrow::Cow<'_, str> {
+    if folded.is_ascii() {
+        return folded.into();
+    }
+    let mut out = String::with_capacity(folded.len());
+    let mut before: Option<char> = None;
+    for c in folded.chars() {
+        if before.is_some_and(|before| {
+            before.is_alphanumeric() && c.is_alphanumeric() && is_unspaced(before) != is_unspaced(c)
+        }) {
+            out.push(gap);
+        }
+        out.push(c);
+        before = Some(c);
+    }
+    out.into()
+}
+
 pub(super) fn write(
     db: &Connection,
     id: &str,
@@ -77,8 +116,8 @@ pub(super) fn write(
     remove(db, id)?;
     db.prepare_cached(
         "INSERT INTO pages (id, recordStamp, pageStamp, title, heads, answers, body, createdAt,
-           sessionRef, shown, asks, answered, video)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+           sessionRef, shown, asks, answered, video, foldedTitle)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
     )?
     .execute(params![
         id,
@@ -94,11 +133,12 @@ pub(super) fn write(
         words.asks,
         record.answered,
         words.video,
+        Folded::new(&record.title).text,
     ])?;
     let rowid = db.last_insert_rowid();
     let folded = |text: &str| {
         let mut out = String::new();
-        short_words(&Folded::new(text).text, &mut out);
+        short_words(&between_scripts(&Folded::new(text).text, ' '), &mut out);
         out
     };
     db.prepare_cached(

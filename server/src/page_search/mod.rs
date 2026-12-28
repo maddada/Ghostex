@@ -20,12 +20,16 @@ mod query;
 mod store;
 mod words;
 
+#[cfg(test)]
+mod tests;
+
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 
+use crate::domain::{sql_error, DomainStateError};
 use crate::server::AppState;
 
 /// `/api/searchLivePages`, for the user's own devices. No `ghostex` command calls it: it says which
@@ -44,6 +48,13 @@ fn reader() -> &'static Mutex<Option<Connection>> {
     READER.get_or_init(Default::default)
 }
 
+/// Runs `work` while no search holds the index file open.
+fn without_reader(work: impl FnOnce()) {
+    let mut slot = reader().lock().unwrap_or_else(PoisonError::into_inner);
+    *slot = None;
+    work();
+}
+
 /// Answers `{ query?, projectId?, answered?, starred?, video?, limit?, offset? }` (`answered`:
 /// `yes` or `no`, no meaning it asks something and waits) with
 /// - `pages`: `id`, `title`, `createdAt`, `sessionRef`, `projectId`, `project`, `answered`,
@@ -53,27 +64,36 @@ fn reader() -> &'static Mutex<Option<Connection>> {
 /// - `terms` to mark in titles, `corrected` when a word was read as another one
 /// - `index` (`ready`, `checked`, `total`), `visualBase` and `tookMs`
 ///
-/// Without a query the pages come newest first. Blocking.
+/// Without a query the pages come newest first. An error while there is no index to look in: the
+/// apps then find pages by the titles they know. Blocking.
 pub(crate) fn search(
     state: &Arc<AppState>,
     domain: &Connection,
     params: &Map<String, Value>,
-) -> Value {
+) -> Result<Value, DomainStateError> {
     indexer::ensure_started(state);
     let started = Instant::now();
     indexer::read_new_pages(FRESH_WAIT);
     let request = query::Query::from_params(params);
+    let names = query::project_names(domain).map_err(sql_error)?;
     let mut slot = reader().lock().unwrap_or_else(PoisonError::into_inner);
-    if slot.is_none() {
-        *slot = store::open_reader(&store::database_file(&state.paths)).ok();
+    let found = match slot.take() {
+        Some(index) => Ok(index),
+        None => store::open_reader(&store::database_file(&state.paths)),
     }
-    let mut answer = slot
-        .as_ref()
-        .and_then(|index| query::search(index, domain, &request).ok())
-        .unwrap_or_else(|| json!({ "pages": [], "total": 0, "projects": [], "terms": [] }));
+    .and_then(|index| query::search(slot.insert(index), domain, &names, &request));
+    if found.is_err() {
+        *slot = None;
+    }
     drop(slot);
+    let mut answer = found.map_err(|error| {
+        if store::is_damaged(&error) {
+            indexer::make_again();
+        }
+        DomainStateError::corrupt_state(format!("Live pages could not be searched: {error}"))
+    })?;
     answer["index"] = indexer::status();
     answer["visualBase"] = json!(format!("http://127.0.0.1:{}/visual/", state.metadata.port));
     answer["tookMs"] = json!(started.elapsed().as_secs_f64() * 1000.0);
-    answer
+    Ok(answer)
 }

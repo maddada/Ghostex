@@ -206,7 +206,17 @@ fn hit_groups(
     // The text is read on its own, and only when it can still change something: most messages with
     // a common word are of chats already known to hold it.
     let mut text = index.prepare_cached("SELECT text FROM messages WHERE rowid = ?1")?;
-    let passes = passes(terms);
+    // An index from before the short words (14.2) is searched as it was until it is made again.
+    let short_words = index
+        .prepare_cached("SELECT 1 FROM sqlite_master WHERE name = 'short_fts'")?
+        .exists([])?;
+    let passes = if short_words {
+        passes(terms)
+    } else {
+        (index_query(terms).into_iter())
+            .map(|(table, matching)| (table, matching, None))
+            .collect()
+    };
     // The messages counted by an earlier pass; a later one lists them again.
     let mut counted: HashSet<i64> = HashSet::new();
     for (table, matching, best) in &passes {

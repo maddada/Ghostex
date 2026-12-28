@@ -45,7 +45,8 @@ pub(crate) struct PageRecord {
     pub(crate) answers: String,
 }
 
-pub(crate) fn page_files(gxserver_state_dir: &Path) -> Vec<PageFiles> {
+/// An error when the folder could not be read, which is not the same as no pages.
+pub(crate) fn page_files(gxserver_state_dir: &Path) -> std::io::Result<Vec<PageFiles>> {
     let dir = visual_pages_dir(gxserver_state_dir);
     let stamp = |file: Option<std::fs::Metadata>| {
         file.map_or_else(String::new, |file| {
@@ -55,8 +56,13 @@ pub(crate) fn page_files(gxserver_state_dir: &Path) -> Vec<PageFiles> {
             format!("{written}:{}", file.len())
         })
     };
-    let entries = std::fs::read_dir(&dir).into_iter().flatten().flatten();
-    entries
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries.collect::<std::io::Result<Vec<_>>>()?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => return Err(error),
+    };
+    Ok(entries
+        .into_iter()
         .filter_map(|entry| {
             let name = entry.file_name();
             let id = name.to_str()?.strip_suffix(".json")?;
@@ -66,7 +72,7 @@ pub(crate) fn page_files(gxserver_state_dir: &Path) -> Vec<PageFiles> {
                 page_stamp: stamp(std::fs::metadata(dir.join(format!("{id}.html"))).ok()),
             })
         })
-        .collect()
+        .collect())
 }
 
 pub(crate) fn page_record(gxserver_state_dir: &Path, id: &str) -> Option<PageRecord> {
@@ -80,19 +86,28 @@ pub(crate) fn page_record(gxserver_state_dir: &Path, id: &str) -> Option<PageRec
         created_at: text("createdAt"),
         session_ref: text("sessionRef"),
         answers: if answered {
-            answer_text(&record["answers"])
+            answer_text(std::slice::from_ref(&record["answers"]))
         } else {
-            String::new()
+            answer_text(&sent_on_their_own(&record))
         },
         answered,
     })
 }
 
+/// The answers of the cards sent with "Send this one" (cards.rs), while the page waits for the rest.
+fn sent_on_their_own(record: &Value) -> Vec<Value> {
+    let cards = record[super::cards::RECORD_KEY].as_object();
+    (cards.into_iter().flat_map(|cards| cards.values()))
+        .map(|card| card["answers"].clone())
+        .collect()
+}
+
 /// What was typed first, so a snippet starts with the user's own words; the names of what was
 /// picked after it.
-fn answer_text(answers: &Value) -> String {
+fn answer_text(answers: &[Value]) -> String {
     let (mut typed, mut picked) = (Vec::new(), Vec::new());
-    for value in answers.as_object().into_iter().flat_map(|all| all.values()) {
+    let answers = answers.iter().filter_map(Value::as_object);
+    for value in answers.flat_map(|all| all.values()) {
         let values = match value {
             Value::Array(values) => values.as_slice(),
             value => std::slice::from_ref(value),
@@ -200,7 +215,7 @@ mod tests {
     fn typed_answers_come_before_picks() {
         let answers =
             json!({ "way": "group", "way (note)": "post it on my youtube", "what": ["a", "b"] });
-        let text = answer_text(&answers);
+        let text = answer_text(&[answers]);
         assert!(text.starts_with("post it on my youtube\n"), "{text}");
         assert!(text.contains("group") && text.contains('b'));
     }

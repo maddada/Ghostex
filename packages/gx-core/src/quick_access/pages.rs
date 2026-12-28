@@ -188,8 +188,13 @@ impl QuickAccessController {
                             .is_some_and(|before| !before.is_empty())
                             && !matcher.is_empty()))
             });
-            let Some(answer) = answer else {
+            // A computer that still reads its pages does not know all of them yet: the names do.
+            let reading = answer.is_some_and(|search| search.building.is_some());
+            if answer.is_none() || (reading && !matcher.is_empty()) {
                 for page in &names.pages {
+                    if answer.is_some_and(|search| search.hit(&page.id).is_some()) {
+                        continue;
+                    }
                     let Some(score) = matcher
                         .score(&page.title.folded, "live page")
                         .or_else(|| matcher.nearly(&page.title.folded).then_some(NEARLY))
@@ -212,6 +217,8 @@ impl QuickAccessController {
                         },
                     });
                 }
+            }
+            let Some(answer) = answer else {
                 continue;
             };
             let current = answer.query.as_deref() == Some(query);
@@ -252,7 +259,7 @@ impl QuickAccessController {
                             text: snippet.to_string(),
                             highlights: word_start_highlights(snippet, &answer.terms),
                         }),
-                        marks: word_start_highlights(text("title"), &answer.terms),
+                        marks: title_marks(text("title"), snippet, &answer.terms, matcher),
                     },
                 });
             }
@@ -349,6 +356,21 @@ impl QuickAccessController {
             .unwrap_or_default();
         Some((format!("{base}{page_id}"), session_ref.to_string()))
     }
+}
+
+/// The found words in a page's title: where they start a word, or, when nothing else shows why the
+/// page was found, inside one ("hub" in GitHub).
+fn title_marks(
+    title: &str,
+    snippet: &str,
+    terms: &[String],
+    typed: &Matcher<'_>,
+) -> Vec<[usize; 2]> {
+    let marks = word_start_highlights(title, terms);
+    if marks.is_empty() && snippet.is_empty() {
+        return typed.mark(title);
+    }
+    marks
 }
 
 fn page_row(page: FoundPage<'_>, data: &QuickAccessData, now_ms: i64) -> QuickAccessRow {

@@ -6,11 +6,11 @@ use std::collections::HashMap;
 use rusqlite::{params_from_iter, types::Value as SqlValue, Connection};
 use serde_json::{json, Map, Value};
 
-use ghostex_gx_core::text_search::{folded_terms, word_start_highlights, Folded};
+use ghostex_gx_core::text_search::{folded_terms, is_unspaced, word_start_highlights, Folded};
 use ghostex_gx_protocol::session_ref::parse_global_session_ref;
 use ghostex_settings_catalog::search::within_one_edit;
 
-use super::store::VIDEO_MARK;
+use super::store::{between_scripts, VIDEO_MARK};
 use super::words::{sought, Sought};
 
 const DEFAULT_LIMIT: usize = 30;
@@ -28,6 +28,8 @@ const SNIPPET_CHARS: usize = 200;
 const IN_TITLE: f64 = 10.0;
 /// A related word in the title.
 const RELATED_IN_TITLE: f64 = 9.0;
+/// The typed word is in the title, but starts no word there: "hub" in GitHub.
+const INSIDE_TITLE: f64 = 5.0;
 const IN_HEADS: f64 = 4.0;
 const IN_ANSWERS: f64 = 3.0;
 const IN_BODY: f64 = 1.0;
@@ -95,8 +97,11 @@ struct Found {
 pub(super) fn search(
     index: &Connection,
     domain: &Connection,
+    names: &HashMap<String, String>,
     query: &Query,
 ) -> rusqlite::Result<Value> {
+    // One state of the index for the whole answer: its pages are written anew at any time.
+    let index = &*index.unchecked_transaction()?;
     let terms = folded_terms(&query.text);
     let mut corrected = Map::new();
     let mut wanted: Vec<Sought> = Vec::with_capacity(terms.len());
@@ -109,7 +114,7 @@ pub(super) fn search(
         }
         wanted.push(seek);
     }
-    let mut found = matching(index, &wanted)?;
+    let mut found = matching(index, &wanted, &terms)?;
     for page in &mut found {
         // The chat may have moved to another project since the page was read.
         if let Some(moved) = crate::no_project::moved_refs::followed_ref(&page.session_ref) {
@@ -146,7 +151,6 @@ pub(super) fn search(
     found.retain(|page| {
         seen.get(&(page.session_ref.clone(), page.title.clone())) == Some(&page.created_at)
     });
-    let names = project_names(domain)?;
     let mut projects: HashMap<&str, usize> = HashMap::new();
     for page in &found {
         *projects.entry(&page.project_id).or_default() += 1;
@@ -203,27 +207,32 @@ pub(super) fn search(
 }
 
 /// Pages that hold every word, scored; every page when there is none.
-fn matching(index: &Connection, wanted: &[Sought]) -> rusqlite::Result<Vec<Found>> {
+fn matching(
+    index: &Connection,
+    wanted: &[Sought],
+    terms: &[String],
+) -> rusqlite::Result<Vec<Found>> {
     const COLUMNS: &str = "p.rowid, p.id, p.title, p.createdAt, p.sessionRef, p.asks, p.answered,
-        p.video, p.heads, p.answers";
-    let matching: Vec<String> = wanted.iter().filter_map(any_of).collect();
-    let (sql, args) = if matching.is_empty() {
-        if !wanted.is_empty() {
-            return Ok(Vec::new());
-        }
-        (
-            format!("SELECT {COLUMNS} FROM pages p WHERE p.shown"),
-            Vec::new(),
-        )
-    } else {
-        (
-            format!(
-                "SELECT {COLUMNS} FROM pages_fts f JOIN pages p ON p.rowid = f.rowid
-                 WHERE pages_fts MATCH ?1 AND p.shown"
-            ),
-            vec![SqlValue::Text(matching.join(" AND "))],
-        )
-    };
+        p.video, p.foldedTitle, p.heads, p.answers";
+    let mut sql = format!("SELECT {COLUMNS} FROM pages p WHERE p.shown");
+    let mut args: Vec<SqlValue> = Vec::new();
+    for (seek, term) in wanted.iter().zip(terms) {
+        let Some(matching) = any_of(seek) else {
+            continue;
+        };
+        // A title also holds the word inside another one, as everything found by its name does.
+        sql.push_str(&format!(
+            " AND p.rowid IN (SELECT rowid FROM pages_fts WHERE pages_fts MATCH ?{}
+               UNION SELECT rowid FROM pages WHERE shown = 1 AND instr(foldedTitle, ?{}))",
+            args.len() + 1,
+            args.len() + 2
+        ));
+        args.push(SqlValue::Text(matching));
+        args.push(SqlValue::Text(term.clone()));
+    }
+    if args.is_empty() && !wanted.is_empty() {
+        return Ok(Vec::new());
+    }
     let now = chrono::Utc::now();
     let mut statement = index.prepare_cached(&sql)?;
     let mut rows = statement.query(params_from_iter(args))?;
@@ -242,16 +251,17 @@ fn matching(index: &Connection, wanted: &[Sought]) -> rusqlite::Result<Vec<Found
             score: 0.0,
         };
         if !wanted.is_empty() {
-            let title = Folded::new(&page.title).text;
-            let heads = Folded::new(row.get_ref(8)?.as_str().unwrap_or_default()).text;
-            let answers = Folded::new(row.get_ref(9)?.as_str().unwrap_or_default()).text;
-            let score: f64 = wanted
-                .iter()
-                .map(|seek| {
+            let title: String = row.get(8)?;
+            let heads = Folded::new(row.get_ref(9)?.as_str().unwrap_or_default()).text;
+            let answers = Folded::new(row.get_ref(10)?.as_str().unwrap_or_default()).text;
+            let score: f64 = (wanted.iter().zip(terms))
+                .map(|(seek, term)| {
                     let place = if starts_a_word(&title, &seek.words[0]) {
                         IN_TITLE
                     } else if holds_any(&title, &seek.words) {
                         RELATED_IN_TITLE
+                    } else if title.contains(term.as_str()) {
+                        INSIDE_TITLE
                     } else if holds_any(&heads, &seek.words) {
                         IN_HEADS
                     } else if holds_any(&answers, &seek.words) {
@@ -295,6 +305,25 @@ fn any_of(seek: &Sought) -> Option<String> {
 }
 
 fn starts_with(word: &str) -> String {
+    // Not at a space: words typed in quotes stay together.
+    let parts: Vec<String> = between_scripts(word, '\u{1f}')
+        .split('\u{1f}')
+        .map(part_starts_with)
+        .collect();
+    format!("({})", parts.join(" AND "))
+}
+
+fn part_starts_with(word: &str) -> String {
+    let letters: Vec<char> = word.chars().collect();
+    if letters.len() > 2 && letters.iter().all(|c| is_unspaced(*c)) {
+        // The index holds a run of Chinese, Japanese or Korean as its pairs of letters, one after
+        // the other (`short_words`), so a longer word is found anywhere in the run by its own.
+        let pairs: Vec<String> = letters
+            .windows(2)
+            .map(|pair| pair.iter().collect())
+            .collect();
+        return format!("\"{}\"", pairs.join(" "));
+    }
     format!("\"{}\"*", word.replace('"', "\"\""))
 }
 
@@ -315,6 +344,13 @@ fn meant(index: &Connection, seek: &Sought) -> rusqlite::Result<Option<String>> 
             row.get(0)
         })?;
     if held >= RARE {
+        return Ok(None);
+    }
+    // Or it is a part of longer names: "base" of "database".
+    let named: i64 = index
+        .prepare_cached("SELECT count(*) FROM pages WHERE shown = 1 AND instr(foldedTitle, ?1)")?
+        .query_row([typed], |row| row.get(0))?;
+    if named >= RARE {
         return Ok(None);
     }
     // A first letter is hardly ever the wrong one, and the words are read in its order.
@@ -347,11 +383,11 @@ fn holds_any(folded: &str, words: &[String]) -> bool {
 }
 
 fn word_start(folded: &str, word: &str) -> Option<usize> {
-    use ghostex_gx_core::text_search::is_unspaced;
     folded.match_indices(word).map(|(at, _)| at).find(|at| {
         // A word written without spaces between words starts anywhere.
         word.starts_with(is_unspaced)
-            || !(folded[..*at].chars().next_back()).is_some_and(char::is_alphanumeric)
+            || !(folded[..*at].chars().next_back())
+                .is_some_and(|before| before.is_alphanumeric() && !is_unspaced(before))
     })
 }
 
@@ -400,7 +436,7 @@ fn around(text: &str, at: usize) -> String {
     shown
 }
 
-fn project_names(domain: &Connection) -> rusqlite::Result<HashMap<String, String>> {
+pub(super) fn project_names(domain: &Connection) -> rusqlite::Result<HashMap<String, String>> {
     domain
         .prepare_cached("SELECT projectId, name FROM projects")?
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?

@@ -1253,7 +1253,7 @@ pub(super) async fn route_sessions_http(
                             Ok(crate::chat_search::preview(&state, db, params))
                         }
                         crate::page_search::SEARCH_ENDPOINT => {
-                            Ok(crate::page_search::search(&state, db, params))
+                            crate::page_search::search(&state, db, params)
                         }
                         _ => crate::search_names::read(&state, db, params),
                     }
