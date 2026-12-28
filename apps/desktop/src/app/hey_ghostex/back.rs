@@ -357,7 +357,10 @@ impl GhostexGpuiApp {
             .cloned()
             .zip(talk.used.iter().copied())
             .filter(|(target, _)| Some(&target.id) != had_it.as_ref())
-            .take(MOST_LISTED)
+            .enumerate()
+            // The chat the card named is always there.
+            .filter(|(row, (target, _))| *row < MOST_LISTED || Some(&target.id) == asked.as_ref())
+            .map(|(_, target)| target)
             .unzip();
         if targets.is_empty() {
             return self.hey_ghostex_note(
@@ -371,9 +374,13 @@ impl GhostexGpuiApp {
             .iter()
             .position(|target| Some(&target.id) == asked.as_ref());
         let guess = guess::guess(&message.text, &targets, &used, talk.on_screen.as_deref());
+        // The card named that chat already, or the user picked it: no guess takes its place.
+        let named = asked.filter(|_| matches!(why, Why::Held { .. }));
         // Change: it was the wrong one, so another one is picked.
         let picked = guess
             .map(|guess| asked.filter(|_| !guess.sure).unwrap_or(guess.index))
+            .map(|guess| named.unwrap_or(guess))
+            .or(named)
             .filter(|index| targets[*index].id != message.target)
             .or_else(|| targets.iter().position(|other| other.id != message.target))
             .unwrap_or(0);

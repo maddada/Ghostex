@@ -415,7 +415,9 @@ fn write_along(
         let end = (part.len() > PART_ENDS_FROM)
             .then(|| {
                 let latest = part.len() - BEFORE_LAST;
-                let pause = pauses.iter().copied().rfind(|at| *at <= latest);
+                // Behind the last word there may be noise only, and the next one needs its sentence.
+                let last = settled.min(part.len()).saturating_sub(BEFORE_LAST);
+                let pause = pauses.iter().copied().rfind(|at| *at <= last);
                 pause.or_else(|| {
                     (part.len() >= PART_AT_MOST)
                         .then(|| quietest(&part[..latest], PART_ENDS_FROM - BEFORE_LAST))

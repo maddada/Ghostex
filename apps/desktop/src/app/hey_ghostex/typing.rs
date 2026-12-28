@@ -260,7 +260,10 @@ impl GhostexGpuiApp {
         talk.words_were_typed = true;
         talk.stage = Stage::Finishing { message: None };
         talk.due = Some(Instant::now() + super::flow::FIND_CHAT);
-        if !text.is_empty() {
+        if text.is_empty() {
+            // It was for words that are gone.
+            talk.pick = None;
+        } else {
             self.pick_hey_ghostex_target(&text, cx);
         }
         self.leave_hey_ghostex_screens(cx);

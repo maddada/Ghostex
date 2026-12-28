@@ -554,7 +554,7 @@ impl GhostexGpuiApp {
             Stage::Going { .. } if key == "enter" => self.send_hey_ghostex_now(true, cx),
             Stage::Going { .. } if key == "escape" => self.undo_hey_ghostex(cx),
             Stage::Talking if key == "escape" => self.cancel_hey_ghostex(cx),
-            Stage::Talking if key == "enter" => self.finish_hey_ghostex_talk(Instant::now(), cx),
+            Stage::Talking if key == "enter" => self.finish_hey_ghostex_talk(cx),
             _ => {}
         }
     }

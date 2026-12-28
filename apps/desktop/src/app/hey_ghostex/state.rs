@@ -107,8 +107,6 @@ pub(super) struct Talk {
     pub(super) due: Option<Instant>,
     /// A click on the countdown: it goes out as soon as its words and its chat are there.
     pub(super) at_once: bool,
-    /// Change was pressed before the message was ready: the list comes, whatever the words say.
-    pub(super) change: bool,
     /// When the last words were spoken, at the latest, and when they appeared here.
     pub(super) changed: Instant,
     pub(super) written: Instant,
@@ -166,7 +164,7 @@ pub(super) struct Talk {
 
 /// The small model is asked this often while the user talks, and each time about this many words
 /// more: it costs a little of the user's plan. When those were all the words, its answer is there as
-/// soon as the user is done. Nobody sees it before (`card_scene::CardScene::saying`).
+/// soon as the user is done. Nobody sees it before (`card_scene::Scene::saying`).
 const LOOKS_AHEAD: u32 = 4;
 const WORDS_AHEAD: usize = 5;
 

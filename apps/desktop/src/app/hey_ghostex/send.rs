@@ -314,7 +314,7 @@ impl GhostexGpuiApp {
         // The small model still reads the words: what the first of them were for isn't enough.
         let unknown = talk.pick.as_ref().is_some_and(Pick::waits);
         let early = talk.due.is_some_and(|due| Instant::now() < due);
-        if unknown && early && !talk.change {
+        if unknown && early {
             return;
         }
         let Stage::Finishing { message } = &mut talk.stage else {
@@ -328,13 +328,6 @@ impl GhostexGpuiApp {
             guess: None,
             likely: false,
         });
-        if let Picked::One(target) = &picked
-            && talk.change
-        {
-            let mut message = message;
-            aim(&mut message, target.clone());
-            return self.ask_where_hey_ghostex_goes(message, Why::Back, cx);
-        }
         let why = if talk.doubt && !talk.at_once {
             Why::Held { went_on: false }
         } else {
@@ -470,26 +463,12 @@ impl GhostexGpuiApp {
         self.choose_hey_ghostex_target(target, false, cx);
     }
 
-    /// Change: the list comes at once, or as soon as the words are written down.
+    /// Change: the list comes.
     pub(super) fn change_hey_ghostex(&mut self, cx: &mut Context<Self>) {
-        let Some(talk) = self.hey_ghostex.talk.as_mut() else {
-            return;
-        };
-        match talk.stage {
-            Stage::Going { .. } => {
-                self.undo_hey_ghostex(cx);
-                self.give_hey_ghostex_keyboard(cx);
-            }
-            Stage::Talking | Stage::Finishing { .. } => {
-                talk.change = true;
-                self.hey_ghostex.card.keyboard = true;
-                if matches!(talk.stage, Stage::Talking) {
-                    self.finish_hey_ghostex_talk(Instant::now(), cx);
-                } else {
-                    self.go_on_with_hey_ghostex(cx);
-                }
-            }
-            _ => {}
+        let talk = self.hey_ghostex.talk.as_ref();
+        if talk.is_some_and(|talk| matches!(talk.stage, Stage::Going { .. })) {
+            self.undo_hey_ghostex(cx);
+            self.give_hey_ghostex_keyboard(cx);
         }
     }
 
@@ -501,7 +480,7 @@ impl GhostexGpuiApp {
         match talk.stage {
             Stage::Talking => {
                 talk.at_once = true;
-                self.finish_hey_ghostex_talk(Instant::now(), cx);
+                self.finish_hey_ghostex_talk(cx);
             }
             Stage::Finishing { .. } => talk.at_once = true,
             _ => self.send_hey_ghostex_now(true, cx),

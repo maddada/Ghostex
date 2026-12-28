@@ -446,7 +446,7 @@ fn after_over(words: &[Word]) -> usize {
     }
 }
 
-/// "Over", and then "send it": the user read where it goes and doesn't want to wait.
+/// "Over", and then "send it": the user doesn't want to wait.
 pub fn over_and_send(text: &str) -> bool {
     after_over(&words(text)) > 0
 }

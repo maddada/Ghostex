@@ -401,7 +401,6 @@ impl GhostexGpuiApp {
             finished: None,
             due: None,
             at_once: false,
-            change: false,
             changed: now,
             written: now,
             spoken: now,
@@ -568,7 +567,7 @@ impl GhostexGpuiApp {
                         if before.is_empty() && talk.drawings.is_empty() {
                             self.end_hey_ghostex_talk(cx);
                         } else {
-                            self.finish_hey_ghostex_talk(now - quiet, cx);
+                            self.finish_hey_ghostex_talk(cx);
                         }
                     }
                     // The answer is there by the time the pause is over.
@@ -603,7 +602,7 @@ impl GhostexGpuiApp {
                     }
                     Ending::Open if pause_is_over => {
                         talk.by_pause = true;
-                        self.finish_hey_ghostex_talk(now, cx);
+                        self.finish_hey_ghostex_talk(cx);
                     }
                     // Its chat is there by the time the pause is over.
                     Ending::Open if talk.by_itself.is_some_and(|pause| pause.at().is_some()) => {
@@ -845,9 +844,8 @@ impl GhostexGpuiApp {
         self.redraw_hey_ghostex(cx);
     }
 
-    /// "Over", or the Send button: the words are written down and go to a chat. The time to undo it
-    /// counts from `done`, the last word or the press.
-    pub(super) fn finish_hey_ghostex_talk(&mut self, done: Instant, cx: &mut Context<Self>) {
+    /// "Over", a pause or the Send button: the words are written down and go to a chat.
+    pub(super) fn finish_hey_ghostex_talk(&mut self, cx: &mut Context<Self>) {
         // An arrow drawn just now.
         self.ask_for_hey_ghostex_drawings(cx);
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
@@ -863,7 +861,7 @@ impl GhostexGpuiApp {
         };
         let by_pause = talk.by_pause;
         talk.stage = Stage::Finishing { message: None };
-        talk.due = Some(done + FIND_CHAT);
+        talk.due = Some(Instant::now() + FIND_CHAT);
         let live = talk.words.clone();
         let began = talk.began;
         // Asked while the final words are written down, unless "over" asked already.
@@ -873,6 +871,9 @@ impl GhostexGpuiApp {
         };
         if !before.is_empty() {
             self.pick_hey_ghostex_target(&before, cx);
+        } else if let Some(talk) = self.hey_ghostex.talk.as_mut() {
+            // It was for words that are gone.
+            talk.pick = None;
         }
         if by_pause {
             // Nobody said "over": a "no", or whatever the user goes on with, is heard from now on.
