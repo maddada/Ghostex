@@ -591,7 +591,7 @@ impl GhostexGpuiApp {
     }
 
     /// Whether a session drag would move the row into this group from another one, for the
-    /// header's highlight.
+    /// header's highlight (drop_lines.rs).
     ///
     /// CDXC:Sidebar 2026-10-23 WHY:
     /// The drop line is drawn on session rows only, so a session aimed at an empty group (or at a collapsed one) showed nothing until it was released. The header lights up instead, like a section heading does for a section drop; it is read from the same plan as the line, so the two cannot disagree.

@@ -1,4 +1,5 @@
-//! The line that shows where a drag lands between two rows, drawn over the sidebar.
+//! The line that shows where a drag lands between two rows, and the tint of the project header it
+//! joins, drawn over the sidebar.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -11,10 +12,15 @@ use serde_json::Value;
 
 use crate::GhostexGpuiApp;
 
-/// What a line can stand beside.
+/// What a line can stand beside, or what a drop tints.
 #[derive(Clone)]
 pub(super) enum LineRow {
     Session(String),
+    /// A project's or a session group's header, or the copy of it that stays at the top of the list.
+    Header {
+        group: String,
+        pinned: bool,
+    },
     /// A project's or a collection's whole block, by the kind its drag has.
     Block(&'static str, String),
     UnifiedCard(String),
@@ -28,11 +34,11 @@ struct Place {
     scale: f32,
 }
 
-/// Where the rows are that a line can stand beside, noted by each picture of the sidebar during a
-/// drag.
+/// Where the rows are that a line can stand beside or a drop tints, noted by each picture of the
+/// sidebar during a drag.
 ///
 /// CDXC:Sidebar 2026-12-28 WHY:
-/// The line moves to another row up to forty times a second while a row is dragged down the list. Each row drew its own line, so every move of it built and laid out the whole sidebar again, which took longer than a picture may take. Now the rows only note where they are, and the line is painted over the sidebar, whose last picture stays.
+/// The line moves to another row up to forty times a second while a row is dragged down the list. Each row drew its own line, so every move of it built and laid out the whole sidebar again, which took longer than a picture may take. Now the rows only note where they are, and the line is painted over the sidebar, whose last picture stays. The header a drop joins is tinted the same way: a drag over folded projects lights up and lets go of one after the other.
 #[derive(Clone, Default)]
 pub(crate) struct DropLines {
     places: Rc<RefCell<Vec<Place>>>,
@@ -76,7 +82,7 @@ impl DropLines {
 }
 
 impl GhostexGpuiApp {
-    /// The sidebar with the drop line over it.
+    /// The sidebar with the drop line and the tint over it.
     pub(super) fn under_native_drop_line(
         &self,
         sidebar: AnyElement,
@@ -104,7 +110,26 @@ impl GhostexGpuiApp {
         }
         let lines = &self.native_sidebar.drop_lines;
         for place in lines.places.borrow().iter() {
+            let mut mask = place.mask.clone();
+            let stays_on_top = matches!(place.row, LineRow::Header { pinned: true, .. });
+            if let Some(header) = lines.header.get().filter(|_| !stays_on_top) {
+                let list = Bounds::from_corners(
+                    point(mask.bounds.left(), header),
+                    mask.bounds.bottom_right(),
+                );
+                mask.bounds = mask.bounds.intersect(&list);
+            }
             let position = match &place.row {
+                LineRow::Header { group, .. } => {
+                    if self.native_sidebar_group_drop_target(group) {
+                        let radius = px(super::appearance::SIDEBAR_ROW_RADIUS * place.scale);
+                        let tint = fill(place.bounds, super::sections::drop_tint());
+                        window.with_content_mask(Some(mask), |window| {
+                            window.paint_quad(tint.corner_radii(radius));
+                        });
+                    }
+                    continue;
+                }
                 LineRow::Session(id) => self.native_sidebar_session_drop_line(id),
                 LineRow::Block(kind, id) => self.native_sidebar_project_drop_line(kind, id),
                 LineRow::UnifiedCard(id) => self.unified_pinned_drop_line(id),
@@ -122,23 +147,15 @@ impl GhostexGpuiApp {
                 point(row.left(), top),
                 size(row.size.width, px(2.0 * place.scale)),
             );
-            let mut mask = place.mask.clone();
-            if let Some(header) = lines.header.get() {
-                let list = Bounds::from_corners(
-                    point(mask.bounds.left(), header),
-                    mask.bounds.bottom_right(),
-                );
-                mask.bounds = mask.bounds.intersect(&list);
-            }
             window.with_content_mask(Some(mask), |window| {
                 window.paint_quad(fill(line, rgb(0x60a5fa)));
             });
         }
     }
 
-    /// Takes what a release here would do. Only what the sidebar draws of it itself, the header,
-    /// section or Space it lights up, builds the sidebar again; the line is drawn over it with the
-    /// picture every move of a drag asks for.
+    /// Takes what a release here would do. Only what the sidebar draws of it itself, the section,
+    /// collection or Space it lights up, builds the sidebar again; the line and a project header's
+    /// tint are drawn over it with the picture every move of a drag asks for.
     pub(super) fn set_native_sidebar_drop(
         &mut self,
         command: Option<Value>,
@@ -151,19 +168,16 @@ impl GhostexGpuiApp {
     }
 }
 
-/// Everything the sidebar's own rows read of a drop: the project, session group or collection it
-/// joins, the section it lands in, and the Space it goes to or, for a Space, its new place.
-fn lit_by_drop(command: Option<&Value>) -> [&Value; 9] {
+/// Everything the sidebar's own rows read of a drop: the section it lands in, the collection it
+/// joins, and the Space it goes to or, for a Space, its new place.
+fn lit_by_drop(command: Option<&Value>) -> [&Value; 7] {
     let command = command.unwrap_or(&Value::Null);
     let landing = &command["landing"];
     let when = |holds: bool, value| if holds { value } else { &Value::Null };
-    let joins = landing["joinsGroup"] == true;
     let in_section = command["type"] == "moveSessionToSection"
         || command["type"] == super::selection_drag::SELECTION_COMMAND;
     [
-        &command["place"]["groupId"],
-        when(joins || in_section, &landing["groupId"]),
-        when(joins, &landing["joinsGroup"]),
+        when(in_section, &landing["groupId"]),
         when(in_section, &landing["section"]),
         &command["collectionId"],
         &command["spaceId"],
