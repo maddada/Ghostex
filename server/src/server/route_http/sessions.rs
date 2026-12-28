@@ -1762,11 +1762,11 @@ pub(super) async fn route_sessions_http(
         }
         "/api/ghostexWayAsset" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |_, _, params, _| {
+                body_json,
+                move |_, _, params, _| {
                     let name = params
                         .get("name")
                         .and_then(Value::as_str)
