@@ -120,21 +120,25 @@ impl NativeChatView {
         let word = super::inbox_statuses::suggestion_word(&row);
         let mark = (!look.in_catch_up).then(|| {
             let mark = Self::panel_mark(icon, color, &availability, p);
-            if word.is_empty() {
+            let rating = super::row_rest::rating_mark(&row, px(14.0 * s), p.muted, p.foreground);
+            if word.is_empty() && rating.is_none() {
                 return mark;
             }
-            // What a suggestion is about, beside its icon as on its row.
+            // What a suggestion is about, beside its icon as on its row, and its rating.
             div()
                 .flex()
                 .items_center()
                 .gap(px(8.0 * s))
                 .child(mark)
-                .child(
-                    div()
-                        .text_size(px(14.0 * s))
-                        .text_color(p.muted)
-                        .child(word),
-                )
+                .when(!word.is_empty(), |line| {
+                    line.child(
+                        div()
+                            .text_size(px(14.0 * s))
+                            .text_color(p.muted)
+                            .child(word),
+                    )
+                })
+                .children(rating)
                 .into_any_element()
         });
         let head = div()

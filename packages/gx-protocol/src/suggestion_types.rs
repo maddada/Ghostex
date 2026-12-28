@@ -59,6 +59,24 @@ pub const SUGGESTION_TYPES: [SuggestionType; 6] = [
 /// (CDXC:Coordinators 2026-12-27 in server/src/session_needs_you/suggestion_queue.rs), which stays
 /// for a gxserver from before the queue.
 pub const QUEUE_IT: &str = "Queue it";
+/// Queue it with the user's words about it, both in one message
+/// (CDXC:Coordinators 2026-12-28 in packages/gx-chat-core/src/extras/suggestion_queue.rs).
+pub const COMMENT_AND_QUEUE: &str = "Comment + queue";
+/// What its box asks.
+pub const COMMENT_HINT: &str = "Your comment goes to the agent with this suggestion\u{2026}";
+/// How the queue's message starts the user's comment, on a line of its own after the suggestion.
+pub const COMMENT_LINE: &str = "The user's comment on this suggestion:";
+
+/// What the draft rows of a suggestion's own words end in: a comment that goes with it, and why it
+/// is dismissed.
+pub const COMMENT_DRAFT: &str = ":comment";
+pub const WHY_DRAFT: &str = ":why";
+
+/// Whether the Reply draft row `row` is one suggestion's own, which never becomes the session's one
+/// Reply draft. gxserver keeps and answers these apart (`ownDrafts`, session_reply_drafts.rs).
+pub fn is_own_draft(row: &str) -> bool {
+    row.ends_with(COMMENT_DRAFT) || row.ends_with(WHY_DRAFT)
+}
 /// What was done with one after [`QUEUE_IT`], and its way out of the queue at the chat box.
 pub const QUEUED: &str = "Queued";
 pub const TAKE_BACK: &str = "Take back";

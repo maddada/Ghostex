@@ -103,8 +103,9 @@ pub struct PanelsState {
     pub threads_open_request: Option<u64>,
     /// Whether that click opens the thread on its terminal (a relayed card's Open terminal).
     pub threads_open_terminal: bool,
-    /// The moment (epoch ms) the opened thread's chat scrolls to.
-    pub threads_open_at: Option<i64>,
+    /// What it was opened for (`extras::inbox_sender::visit_of`): the moment its chat scrolls to,
+    /// the Inbox item to come back to.
+    pub threads_open_visit: Value,
     /// The side chat call in flight (`extras::side_chats`): Bring back or Delete, and the side
     /// chat it names.
     pub side_chat_request: Option<(u64, crate::extras::side_chats::SideChatCall)>,
@@ -167,6 +168,10 @@ pub struct PanelsState {
     /// Status note ids (lowercased) optimistically marked unread here (`mark_note_seen(..., false)`),
     /// overriding server `seenAt` until the server clears it or the RPC fails.
     pub status_note_reopening: std::collections::BTreeSet<String>,
+    /// The ratings the user chose here, by the suggestion's id lowercased
+    /// (`extras::suggestion_rating`).
+    pub chosen_ratings:
+        std::collections::BTreeMap<String, crate::extras::suggestion_rating::ChosenRating>,
     /// Seen, Approve and Undo of a status whose call before is still on its way, oldest first:
     /// `(its id lowercased, request id, params)`. Sent side by side over a slow connection, an Undo
     /// could arrive after the Seen that followed it.
@@ -281,7 +286,7 @@ impl Default for PanelsState {
             threads_all_request: None,
             threads_open_request: None,
             threads_open_terminal: false,
-            threads_open_at: None,
+            threads_open_visit: Value::Null,
             side_chat_request: None,
             attaching_secret: false,
             secret_attachment_name: String::new(),
@@ -307,6 +312,7 @@ impl Default for PanelsState {
             board_answers: Default::default(),
             board_answer_versions: Default::default(),
             status_note_reopening: Default::default(),
+            chosen_ratings: Default::default(),
             status_note_calls: Vec::new(),
             pending_page_submits: Default::default(),
             pending_page_withdrawals: Default::default(),
@@ -433,6 +439,8 @@ pub enum PendingBoardChange {
         previous_answer: Option<String>,
         previous_version: Option<String>,
         reply_text: Option<String>,
+        /// Queue it, with a comment when `reply_text` is there.
+        queued: bool,
     },
     /// Reply or Change my answer from Recent (`extras::recent_menu`).
     RecentReply {
@@ -441,6 +449,10 @@ pub enum PendingBoardChange {
         change: bool,
         /// The thread the menu said it goes to, or empty for this chat.
         thread: String,
+    },
+    RateSuggestion {
+        id_lower: String,
+        previous: Option<crate::extras::suggestion_rating::ChosenRating>,
     },
     ReopenTodo {
         key: String,

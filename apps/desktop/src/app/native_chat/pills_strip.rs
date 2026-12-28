@@ -592,6 +592,7 @@ impl NativeChatView {
         let mut pills: Vec<(StripItem, AnyElement)> = self
             .armed_action_items(p, cx)
             .into_iter()
+            .chain(self.way_back_pill(p, cx))
             .chain(self.previous_question_icon_pill(p, cx))
             .map(|pill| (StripItem::Fixed, pill))
             .collect();
@@ -839,6 +840,7 @@ impl NativeChatView {
             || self.boost_pill_shown()
             || self.native_switch_chip_shown()
             || self.coordinator_v2_chip_shown()
+            || self.way_back.is_some()
         {
             return true;
         }

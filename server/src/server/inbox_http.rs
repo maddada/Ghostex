@@ -280,7 +280,8 @@ fn text(params: &Value, name: &str) -> String {
 }
 
 /// `{op: "mute", projectId, muted}`, `{op: "projects", leftOut: {id: bool}}`, `{op:
-/// "markPingsRead", projectId}`, `{op: "removeAnswers", items, removed}`, `{op: "answer",
+/// "markPingsRead", projectId}`, `{op: "rate", projectId, sessionId, item, priority}` (the user's own
+/// rating of a suggestion), `{op: "removeAnswers", items, removed}`, `{op: "answer",
 /// projectId, sessionId, item, offer, command, answerId, waitMs}`, `{op: "undo", answerId}` and
 /// `{op: "restore", projectId, sessionId, item}`, a seen item unread again (the list says
 /// `restores`), or a snoozed or dismissed one open again (`restoresClosed`); each gives the list as it is then.
@@ -363,6 +364,10 @@ async fn update(
             return answer(state, headers, body_json, params).await;
         }
         "restore" => restore(state, headers, body_json, params).await?,
+        "rate" => {
+            let (of, params) = (state.clone(), params.clone());
+            crate::server::blocking_section(move || rate(&of, &params)).await?;
+        }
         _ => return Err("The Inbox doesn't know this request.".to_string()),
     }
     inbox_list::refresh(state).await
@@ -517,6 +522,24 @@ async fn send(
 ) -> Result<(), String> {
     let chat = checked_chat(state, answer).await?;
     run_on(chat, state, headers, body_json, answer).await
+}
+
+/// The user's own rating of a suggestion, which leaves it where it waits.
+fn rate(state: &AppState, params: &Value) -> Result<(), String> {
+    let failed = |error: String| format!("The rating could not be saved: {error}");
+    let db = crate::storage::open_gxserver_database(&state.paths)
+        .map_err(|error| failed(error.to_string()))?;
+    let repository = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+    crate::session_needs_you::rate_suggestion(
+        state,
+        &db,
+        &repository,
+        (&text(params, "projectId"), &text(params, "sessionId")),
+        text(params, "item").trim_start_matches("status-note:"),
+        &text(params, "priority"),
+    )
+    .map(|_| ())
+    .map_err(|error| failed(error.to_string()))
 }
 
 /// Marks a chat's pings read. Already read on another device since the list was made, there is

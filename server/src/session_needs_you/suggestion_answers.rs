@@ -63,7 +63,8 @@ pub(super) fn app_state() -> Option<Arc<AppState>> {
 }
 
 /// Runs `job` on gxserver's runtime, from the synchronous handlers of this module.
-pub(super) fn spawn<F>(job: impl FnOnce(Arc<AppState>) -> F)
+/// Returns whether gxserver was there to run it.
+pub(super) fn spawn<F>(job: impl FnOnce(Arc<AppState>) -> F) -> bool
 where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
@@ -72,7 +73,9 @@ where
         .and_then(|(state, runtime)| Some((state.upgrade()?, runtime.clone())))
     {
         runtime.spawn(job(state));
+        return true;
     }
+    false
 }
 
 fn now_ms() -> i64 {
@@ -131,7 +134,7 @@ pub(super) fn found_by(note: &StatusNote, owner: &str) -> String {
 }
 
 /// `op: "do" | "reply"` on a suggestion status (`/api/coordinatorBoard {item: "S3", text}`): marks
-/// it seen with its answer. `do` queues it; a reply's message is saved and its delivery starts.
+/// it seen with its answer. `do` queues it, with `text` as the user's comment; a reply's message is saved and its delivery starts.
 pub(super) fn answer(
     state: &AppState,
     db: &rusqlite::Connection,
@@ -168,7 +171,9 @@ pub(super) fn answer(
         note.seen_at = crate::coordinators::now_iso();
         note.queued_at = note.seen_at.clone();
         note.answer = suggestion_queue::QUEUED.to_string();
-        let handled = super::suggestion_cards::Handled::answered(note, "", &note.seen_at);
+        note.comment = words;
+        let handled =
+            super::suggestion_cards::Handled::answered(note, &note.comment, &note.seen_at);
         record.keep_handled(handled);
         store::write(db, &project_id, &session_id, &record)?;
         changed(state, db, repository, &project_id, &session_id, &record);
@@ -262,6 +267,7 @@ pub(crate) fn resume(state: Arc<AppState>) {
     let held = state.clone();
     tokio::task::spawn_blocking(move || {
         super::suggestions::resume(&held);
+        super::suggestion_rater::soon();
         suggestion_queue::resume(&held.paths, held.metadata.server_id.as_str());
     });
     tokio::spawn(async move {

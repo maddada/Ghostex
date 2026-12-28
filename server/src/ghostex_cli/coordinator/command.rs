@@ -1232,7 +1232,7 @@ fn answer(parsed: &ParsedArgs) -> CliResult<()> {
     Ok(())
 }
 
-/// `ghostex coordinator suggest "<title>" [--type <type>] [--detail "<why>"] [--json]`: posts a
+/// `ghostex coordinator suggest "<title>" --priority <P0..P3> [--type <type>] [--detail "<why>"] [--json]`: posts a
 /// silent row under Suggestions in the coordinator's Inbox (never pings).
 fn suggest(parsed: &ParsedArgs) -> CliResult<()> {
     let mut params = serde_json::Map::new();
