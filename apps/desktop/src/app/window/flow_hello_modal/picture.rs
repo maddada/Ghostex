@@ -108,7 +108,7 @@ pub(super) const BESIDE: usize = 3;
 pub(super) const DRAGGED: usize = 4;
 pub(super) const VIEW: Chat = Chat {
     name: "Files",
-    icon: "titlebar/file-code.svg",
+    icon: "titlebar/file-text.svg",
     brand: None,
     shows: Shows::Files,
 };
@@ -158,7 +158,7 @@ pub(super) struct Colors {
     pub text: Rgba,
     pub muted: Rgba,
     bar: Rgba,
-    faint: Rgba,
+    pub faint: Rgba,
     said: Rgba,
     pub focus: Rgba,
 }
@@ -195,7 +195,7 @@ impl Colors {
     }
 }
 
-fn bar(color: Rgba, w: f32, h: f32) -> Div {
+pub(super) fn bar(color: Rgba, w: f32, h: f32) -> Div {
     div()
         .flex_none()
         .w(gpui::relative(w))

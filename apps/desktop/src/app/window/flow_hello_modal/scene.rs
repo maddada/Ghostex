@@ -17,15 +17,17 @@ const STEP: f32 = PANE + GAP;
 /// What an empty pane offers here, two in a row, and the one that is picked.
 const CARDS: [(&str, &str); 6] = [
     ("Chat", "titlebar/message-circle.svg"),
-    ("Browser", "titlebar/browser.svg"),
-    ("Files", "titlebar/file-code.svg"),
-    ("Changes", "titlebar/file-diff.svg"),
     ("Terminal", "titlebar/terminal-2.svg"),
+    ("Browser", "titlebar/world.svg"),
     ("Automate", "titlebar/bolt.svg"),
+    ("Files", "titlebar/file-text.svg"),
+    ("Changes", "titlebar/file-diff.svg"),
 ];
-const PICKED: usize = 2;
+/// How long the line under each name is: a bar, like all words that need not be read.
+const CARD_LINES: [f32; 6] = [0.72, 0.84, 0.78, 0.7, 0.8, 0.86];
+const PICKED: usize = 4;
 const CARDS_LEFT: f32 = 11.0;
-const CARDS_TOP: f32 = BAR + 40.0;
+const CARDS_TOP: f32 = BAR + 56.0;
 const CARD_GAP: f32 = 6.0;
 const CARD: f32 = (PANE - 2.0 * CARDS_LEFT - CARD_GAP) / 2.0;
 const CARD_TALL: f32 = 46.0;
@@ -301,25 +303,33 @@ fn empty_pane(c: &Colors, r: Rect, m: &Moment) -> Div {
         let lit = if index == PICKED { near } else { 0.0 };
         card_at(index)
             .place()
-            .px(px(9.0))
+            .px(px(8.0))
             .flex()
             .flex_col()
             .justify_center()
-            .gap(px(4.0))
+            .gap(px(7.0))
             .rounded(px(8.0))
             .border_1()
             .border_color(hsla(css_mix(c.focus, lit, c.line)))
             .bg(hsla(rgba_of(c.text, 0.03 + 0.07 * lit)))
-            .child(modal_icon(icon, 12.0, css_mix(c.text, lit, c.muted)).flex_none())
             .child(
                 div()
                     .w_full()
-                    .truncate()
-                    .text_size(px(11.0))
-                    .line_height(px(14.0))
-                    .text_color(hsla(c.text))
-                    .child(words::tr_text(name)),
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .child(modal_icon(icon, 11.0, css_mix(c.text, lit, c.muted)).flex_none())
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(11.0))
+                            .line_height(px(14.0))
+                            .text_color(hsla(c.text))
+                            .child(words::tr_text(name)),
+                    ),
             )
+            .child(bar(c.faint, CARD_LINES[index], 4.0))
     });
     pane(c, r, m.focus[4], 1.0)
         .child(
@@ -329,7 +339,7 @@ fn empty_pane(c: &Colors, r: Rect, m: &Moment) -> Div {
         )
         .child(buttons(c, m.focus[4] * roomy, 0.0))
         .child(
-            line(BAR + 10.0, 12.0)
+            line(BAR + 26.0, 12.0)
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(words::tr_text("Open a view")),
         )
