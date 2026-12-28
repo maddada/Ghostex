@@ -128,6 +128,7 @@ impl NativeChatView {
                         .hover(|style| style.bg(p.foreground.opacity(0.05)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
+                            this.board.catch_up_list_opened.pressed_for_end();
                             this.invoke(command.clone(), cx);
                         }))
                         .child(div().flex_1().child(format!(
@@ -159,6 +160,10 @@ impl NativeChatView {
                             .id("inbox-catch-up-list")
                             .overflow_y_scroll()
                             .track_scroll(&self.board.catch_up_list_scroll)
+                            .on_scroll({
+                                let opened = self.board.catch_up_list_opened.clone();
+                                move |_, _, _| opened.scrolled_by_hand()
+                            })
                             .child(
                                 self.board.catch_up_list.content(
                                     &self.board.catch_up_list_scroll,
@@ -173,6 +178,11 @@ impl NativeChatView {
                                         .pb(px(12.0 * s
                                             + if notices { TOAST_CARD_HEIGHT } else { 0.0 }))
                                         .children(children)
+                                        .child(
+                                            self.board
+                                                .catch_up_list_opened
+                                                .content_end(&self.board.catch_up_list_scroll),
+                                        )
                                         .into_any_element(),
                                 ),
                             ),
