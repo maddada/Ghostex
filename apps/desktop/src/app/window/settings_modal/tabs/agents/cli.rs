@@ -1118,7 +1118,11 @@ impl AgentsTab {
                 }
             }),
         };
-        let action = self.render_cli_row_action(p, agent_id, false, cx);
+        // The open details have the button themselves.
+        let action = controls
+            .is_none()
+            .then(|| self.render_cli_row_action(p, agent_id, false, cx))
+            .flatten();
         let refresh_agent = agent_id.to_string();
         let docs_url = definition.docs_url.clone();
         let open = self.program_details;

@@ -483,7 +483,8 @@ impl AgentsTab {
                 && supports_accept_all(&agent.agent_id, agent.icon.as_deref()))
             .then(|| self.permission_control(p, agent, ROW_PERMISSION_WIDTH, window, cx));
             let empty = model.is_none() && permission.is_none();
-            (!(narrow && empty)).then(|| {
+            // With neither, the version line gets their room.
+            (!empty).then(|| {
                 h_flex()
                     .gap(px(ROW_CONTROL_GAP))
                     .when(narrow, |this| {
