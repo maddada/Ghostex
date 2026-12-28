@@ -1,0 +1,33 @@
+name: Mac, signed update
+# TEST ONLY, never merge. Updates the signed Mac app on this throwaway Mac and goes back: saved sign-in of a second computer, running program against the disk, running terminals. No secret, nothing published.
+on:
+  push:
+    branches: ['test/mac-signed-update']
+permissions:
+  contents: read
+  actions: read # fetches the signed disk image of the run named in tooling/mac-sign/run.env
+concurrency:
+  group: mac-signed-update
+  cancel-in-progress: true
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [signin, terminals]
+    runs-on: macos-15
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v6
+        with: { submodules: false, persist-credentials: false }
+      - name: Fetch the disk images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . tooling/mac-sign/run.env; w="$RUNNER_TEMP/mac-sign"; mkdir -p "$w/first" "$w/old" "$w/got"
+          gh release download "v$FIRST" -R "$GITHUB_REPOSITORY" -p "ghostex-$FIRST-arm64.dmg" -D "$w/first" & gh release download "v$OLD" -R "$GITHUB_REPOSITORY" -p "ghostex-$OLD-arm64.dmg" -D "$w/old" & wait
+          [ -z "$RUN" ] || gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n release-macos-arm64 -D "$w/got"; find "$w" -name '*.dmg' | xargs ls -l
+      - run: /bin/bash tooling/mac-sign/${{ matrix.part }}.sh
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with: { name: 'mac-sign-${{ matrix.part }}', path: '${{ runner.temp }}/mac-sign/out', retention-days: 3 }
