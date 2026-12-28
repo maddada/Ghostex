@@ -432,7 +432,12 @@ impl Story {
             Some((start, _)) => (start - t).max(0.0),
             None => 0.0,
         };
-        (self.at(t), Some(wait.min(end - played)))
+        let mut moment = self.at(t);
+        if played < BACK {
+            // It is there when the window opens.
+            moment.opacity = 1.0;
+        }
+        (moment, Some(wait.min(end - played)))
     }
 
     /// The step told after `played` seconds.
