@@ -27,6 +27,7 @@ use crate::app::helpers::{
     titlebar_update_quiet_color,
 };
 use crate::app::window::native_modal_kit::modal_spinner;
+use crate::app::window::settings_modal::fields::{is_long_value, short_version};
 
 pub(crate) const UPDATES_MENU_HEADER_HEIGHT: f32 = 52.0;
 /// The menu's own padding (`titlebar_popup_menu_with_scroll_behavior`) on each side of a row.
@@ -49,7 +50,8 @@ fn text<'a>(item: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 /// What an item's row says on its right: Retry or Failed, Needs you, its step while it updates,
-/// or the new version.
+/// or the new version. It never shrinks, so a build id or a CLI's whole sentence would push the
+/// name out of the row: the version is shortened as on the Settings page, and a sentence is left out.
 fn item_trailing(item: &Value) -> String {
     match item["state"].as_str() {
         Some("failed") if item["canUpdate"] == true => "Retry".to_string(),
@@ -57,9 +59,13 @@ fn item_trailing(item: &Value) -> String {
         Some("needsYou") => "Needs you".to_string(),
         Some("updating") => text(item, "progress").unwrap_or("Updating…").to_string(),
         _ => text(item, "latest")
-            .or(text(item, "summary"))
-            .unwrap_or("Update")
-            .to_string(),
+            .and_then(short_version)
+            .or_else(|| {
+                text(item, "summary")
+                    .filter(|summary| !is_long_value(summary))
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| "Update".to_string()),
     }
 }
 

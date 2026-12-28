@@ -13,7 +13,7 @@
 //! - Copy link, optional Copy passcode, and Stop sharing.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     sync::{LazyLock, Mutex},
     time::Duration,
@@ -21,9 +21,9 @@ use std::{
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, AppContext as _, ClipboardItem, Context, FocusHandle, Focusable, FontWeight,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window,
+    AnyWindowHandle, App, AppContext as _, ClipboardItem, Context, FocusHandle, Focusable,
+    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window,
     WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, px, size, svg,
 };
 use gpui_component::{h_flex, v_flex};
@@ -76,6 +76,8 @@ impl ShareLinkTarget {
 }
 
 thread_local! {
+    /// The Share link popover's window, open or closed since.
+    static OPEN: Cell<Option<AnyWindowHandle>> = const { Cell::new(None) };
     /// The popover that asked for each link since Ghostex started, by its pending action's id. It
     /// hears how that went (`share_link_created`, `share_link_failed`) while it is still open.
     static ASKED_BY: RefCell<HashMap<String, WeakEntity<ShareLinkPopoverWindow>>> =
@@ -83,7 +85,7 @@ thread_local! {
 }
 
 /// How long the popover says "Link copied" after it copied a new link by itself.
-const NEW_LINK_COPIED_FOR: Duration = Duration::from_secs(4);
+pub(crate) const NEW_LINK_COPIED_FOR: Duration = Duration::from_secs(4);
 /// The same after a press on a Copy button.
 const COPIED_FOR: Duration = Duration::from_secs(2);
 
@@ -213,12 +215,14 @@ pub(crate) fn is_port_share_blocked(port: u16, process: Option<&str>) -> Option<
     None
 }
 
-/// Opens the frosted Share link popover window for a Live page or localhost port.
+/// Opens the frosted Share link popover window for a Live page or localhost port. There is one at a
+/// time.
 pub(crate) fn open_share_link_popover(
     target: ShareLinkTarget,
     remote: Option<GpuiRemoteGxserverRequestTarget>,
     cx: &mut App,
 ) {
+    close_share_link_popover(cx);
     let bounds = WindowBounds::centered(size(px(POPOVER_WIDTH), px(POPOVER_INITIAL_HEIGHT)), cx);
     let glass = window_glass_active();
     let options = WindowOptions {
@@ -236,7 +240,7 @@ pub(crate) fn open_share_link_popover(
         },
         ..Default::default()
     };
-    let _ = cx.open_window(options, move |window, cx| {
+    let opened = cx.open_window(options, move |window, cx| {
         // CDXC:Sharing 2026-11-26 WHY: Windows draws a pop-up window square, so the card's 8px
         // corners showed the window's square fill behind them ("this modal ... is not rounded").
         // DWM rounds the window at the card's own radius and the card keeps its border; macOS and
@@ -246,6 +250,46 @@ pub(crate) fn open_share_link_popover(
         crate::app::helpers::glass_behind_window(window);
         cx.new(|cx| ShareLinkPopoverWindow::new(target, remote, window, cx))
     });
+    OPEN.set(opened.ok().map(Into::into));
+}
+
+/// Whether the Share link popover is open.
+pub(crate) fn share_link_popover_is_open(cx: &App) -> bool {
+    OPEN.get().is_some_and(|open| cx.windows().contains(&open))
+}
+
+/// Closes the Share link popover if it is open, and says whether it was.
+pub(crate) fn close_share_link_popover(cx: &mut App) -> bool {
+    let Some(open) = OPEN.get().filter(|_| share_link_popover_is_open(cx)) else {
+        return false;
+    };
+    // Deferred, so a page window under it still sees it open on the press that closes it, and
+    // stays (`GpuiVisualPageModalWindow::click_away`).
+    cx.defer(move |cx| {
+        let _ = open.update(cx, |_, window, _| window.remove_window());
+    });
+    true
+}
+
+/// Closes the popover on Escape in any Ghostex window, and on Linux on a press in another one.
+///
+/// CDXC:Sharing 2026-12-28 WHY:
+/// On Linux only its X closed the popover: over a Live page's window Escape closed the page and left the popover, and a press beside it did nothing. X11 never gives an override-redirect window without an owner the keyboard (gpui_linux `focus_on_map`), and it stays that way on purpose: the popover has nothing to type in, and with an owner it took the keyboard and a plain Hyprland gave it to no window once the popover closed. So Escape closes it wherever the keyboard is. A page that has the keyboard reports its Escape to its own window, which asks here first (`close_window_over`).
+fn close_on_escape_and_press_beside(
+    window: &mut Window,
+    cx: &mut Context<ShareLinkPopoverWindow>,
+) -> Vec<Subscription> {
+    vec![
+        cx.intercept_keystrokes(|event, _, cx| {
+            let key = &event.keystroke;
+            if key.key == "escape" && !key.modifiers.modified() && close_share_link_popover(cx) {
+                cx.stop_propagation();
+            }
+        }),
+        super::popup_dismissal::observe_main_window_press(window, cx, |_, _, cx| {
+            close_share_link_popover(cx);
+        }),
+    ]
 }
 
 fn format_remaining(expires_at_ms: Option<i64>) -> String {
@@ -274,6 +318,7 @@ pub(crate) struct ShareLinkPopoverWindow {
     copied: Option<&'static str>,
     fit: ModalFit,
     focus_handle: FocusHandle,
+    _close: Vec<Subscription>,
 }
 
 impl ShareLinkPopoverWindow {
@@ -298,6 +343,7 @@ impl ShareLinkPopoverWindow {
             copied: None,
             fit: ModalFit::new(),
             focus_handle,
+            _close: close_on_escape_and_press_beside(window, cx),
         };
         // Opened again while its link is still being made: it says so, and hears how it goes.
         let id = popover.action_id();
@@ -558,12 +604,6 @@ impl ShareLinkPopoverWindow {
         .detach();
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, _cx: &mut Context<Self>) {
-        if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
-            window.remove_window();
-        }
-    }
-
     fn palette(&self) -> ModalPalette {
         let light = chrome_uses_light_appearance();
         let base = ModalPalette::resolve(light, None);
@@ -730,8 +770,8 @@ impl Render for ShareLinkPopoverWindow {
                             .size(px(14.0))
                             .text_color(hsla(p.muted)),
                     )
-                    .on_click(|_, window, _| {
-                        window.remove_window();
+                    .on_click(|_, _, cx| {
+                        close_share_link_popover(cx);
                     }),
             );
 
@@ -1076,7 +1116,6 @@ impl Render for ShareLinkPopoverWindow {
         let card = v_flex()
             .id("ghostex-share-link-popover")
             .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(Self::on_key_down))
             .font_family(MODAL_UI_FONT)
             .w_full()
             .p(px(16.0))
@@ -1104,7 +1143,7 @@ impl Render for ShareLinkPopoverWindow {
 /// Copies `text` and says whether it is in the clipboard now: Linux and Windows can refuse a copy,
 /// for one that comes while another app has the keyboard. A Mac takes every copy, and reading it
 /// back there could make macOS ask the user first.
-fn copy_and_check(text: String, cx: &mut App) -> Task<bool> {
+pub(crate) fn copy_and_check(text: String, cx: &mut App) -> Task<bool> {
     cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
     if cfg!(target_os = "macos") {
         return Task::ready(true);
