@@ -41,6 +41,9 @@ picture() { screencapture -x "$REPORT/$1.png" 2>/dev/null || true; }
 
 cleanup() {
 	picture last
+	who_is_responsible
+	log show --last 10m --style compact --info --predicate 'subsystem == "com.apple.TCC"' 2>/dev/null |
+		grep -iE 'ghostex|zmx|gxserver|SystemPolicyD(ocuments|esktop)' | cut -c1-600 | tail -400 >"$REPORT/permissions-macos-log.txt" || true
 	sqlite3 "$HOME/Library/Application Support/com.apple.TCC/TCC.db" \
 		"select service, client, client_type, auth_value, hex(csreq) from access where client like '%ghostex%'" \
 		>"$REPORT/permissions-macos-stored.txt" 2>&1 || true
@@ -53,18 +56,32 @@ trap cleanup EXIT
 version() { /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist"; }
 main_pid() { pgrep -xo Ghostex || true; }
 
-# Waits for a Ghostex with another pid than $1 whose server answers.
+# Waits for a Ghostex with another pid than $1 whose own server answers. The command line would start a server itself,
+# and that one would belong to this script's bash, which GitHub lets read everything. So it is asked only once the app's
+# server runs.
 wait_for_ghostex() {
 	local before="$1" started=$SECONDS pid
 	while ((SECONDS - started < 120)); do
 		pid="$(main_pid)"
-		if [[ -n "$pid" && "$pid" != "$before" ]] && "$CLI" sessions >>"$REPORT/details.txt" 2>&1; then
+		if [[ -n "$pid" && "$pid" != "$before" ]] && pgrep -xq gxserver && sleep 3 &&
+			"$CLI" sessions >>"$REPORT/details.txt" 2>&1; then
+			who_is_responsible
 			sleep 5
 			return 0
 		fi
 		sleep 1
 	done
 	return 1
+}
+
+# Which program macOS holds responsible for Ghostex, its server and its terminals.
+who_is_responsible() {
+	local pid
+	date +%T >>"$REPORT/responsible.txt"
+	for pid in $(pgrep -x 'Ghostex|gxserver|zmx' || true); do
+		ps -o pid=,ppid=,command= -p "$pid" | cut -c1-240 >>"$REPORT/responsible.txt" || true
+		sudo launchctl procinfo "$pid" 2>/dev/null | grep -iE 'responsible' >>"$REPORT/responsible.txt" || true
+	done
 }
 
 # Finds macOS's permission question. With a button's name it presses that button too, and says what the question was.
