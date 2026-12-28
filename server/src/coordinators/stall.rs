@@ -400,6 +400,27 @@ pub fn replace_session_quiet(
     }
 }
 
+#[cfg(test)]
+pub(crate) fn set_session_quiet_for_test(
+    owner: QuietOwner,
+    key: SessionKey,
+    quiet: Option<SessionQuiet>,
+) {
+    let Ok(mut maps) = quiet_maps().lock() else {
+        return;
+    };
+    let map = maps.entry(owner).or_default();
+    match quiet {
+        Some(value) => {
+            map.insert(key, value);
+        }
+        None => {
+            map.remove(&key);
+        }
+    }
+    STUCK_SESSIONS_GEN.fetch_add(1, Ordering::Release);
+}
+
 /// The latest output clock of a working session, whoever keeps it.
 pub fn session_quiet(project_id: &str, session_id: &str) -> Option<SessionQuiet> {
     let key = (project_id.to_string(), session_id.to_string());
