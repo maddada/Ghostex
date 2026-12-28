@@ -40,7 +40,7 @@ use crate::json::J;
 /// and the sidebar interface-size slider remain visible without Show Advanced.
 ///
 /// CDXC:Settings 2026-10-21 DECISION:
-/// User (Q29): Show Advanced hides rows on General only. Q30-Q32 moved these behind it: following the active session's Space, keeping the previous project live, the session status source, the collapse and panel animations, the tooltip delay, Commands pane auto-minimize, the menu bar indicators, the tab strip's New buttons, custom transcript width, grey thinking, keeping the chat box expanded, Escape twice to interrupt, the orchestrator playbook, verbose mode, terminal padding, terminal background opacity and blur, custom shaders, ignored dev server ports, reset expiry notifications, and the action-completion and copy sounds (the action-completion sound supersedes the visible row above).
+/// User (Q29): Show Advanced hides rows on General only. Q30-Q32 moved these behind it: following the active session's Space, keeping the previous project live, the session status source, the collapse and panel animations, the tooltip delay, Commands pane auto-minimize, the menu bar indicators, the tab strip's New buttons, custom transcript width, grey thinking, keeping the chat box expanded, Escape twice to interrupt, the orchestrator playbook, verbose mode, terminal padding, terminal background opacity and blur, ignored dev server ports, reset expiry notifications, and the action-completion and copy sounds (the action-completion sound supersedes the visible row above).
 /// CDXC:Settings 2026-10-29 DECISION:
 /// User (Q5): Power & Sleep is its own page now (layout.rs), and every one of its rows was advanced, so with Show Advanced off the page was empty. Auto sleep agents after, Default keep-awake duration and Keep awake for working sessions show without Show Advanced, so the page always has its three everyday rows; the rest stay advanced.
 /// CDXC:Settings 2026-10-29 DECISION:
@@ -560,7 +560,6 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "terminalBackgroundOpacity",
             "terminalBackgroundImage",
             "terminalBackgroundImageOpacity",
-            "terminalShadersEnabled",
             "terminalFontWeight",
             "terminalBoldUsesHeavierFont",
             "terminalLineHeight",
@@ -787,7 +786,6 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "terminalBackgroundOpacity",
             "terminalBackgroundImage",
             "terminalBackgroundImageOpacity",
-            "terminalShadersEnabled",
         ],
     ),
     (
@@ -1172,7 +1170,6 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "terminalBackgroundOpacity",
             "terminalBackgroundImage",
             "terminalBackgroundImageOpacity",
-            "terminalShadersEnabled",
             "terminalFontWeight",
             "terminalBoldUsesHeavierFont",
             "terminalLineHeight",

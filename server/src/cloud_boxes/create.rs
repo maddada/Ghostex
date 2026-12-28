@@ -286,6 +286,7 @@ impl Chosen {
 }
 
 /// `create`.
+#[crate::one_copy]
 pub(super) async fn create(
     state: Arc<AppState>,
     request: CreateParams,
@@ -476,6 +477,7 @@ pub(super) async fn create(
 
 // A stopped Agent 37 instance still bills for disk. Only the fresh-create path owns
 // this rollback. A failed resume or a second chat must never remove an existing box.
+#[crate::one_copy]
 async fn remove_incomplete(state: &Arc<AppState>, box_id: &str, ops: Ops) {
     let Ok(row) = registry::row(&state.paths, box_id) else {
         return;
@@ -642,6 +644,7 @@ fn wake_machine(ops: &Ops, target: &Target, current: &CloudBoxState) -> Result<b
 
 /// Boot, then the session steps. Used by create and resume. `started_here`: this attempt made or
 /// woke the machine, so a failed boot stops it again.
+#[crate::one_copy]
 async fn finish_boot(
     state: &Arc<AppState>,
     ops: Ops,
@@ -748,6 +751,7 @@ fn stopped_after_failed_boot(ops: &Ops, target: &Target, error: &str) -> String 
 }
 
 /// Secrets, then prepare-session for a draft, then the card closes (clients attach themselves).
+#[crate::one_copy]
 async fn session_steps(
     state: &Arc<AppState>,
     ops: &Ops,

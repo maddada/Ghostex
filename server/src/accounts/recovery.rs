@@ -2124,6 +2124,7 @@ pub(super) fn ranked_in_pool<'a>(
     });
     rows.into_iter().map(|(a, _)| a).collect()
 }
+#[crate::one_copy]
 pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
     // A newly resumed CLI needs time to paint its composer. Waiting here has not sent any bytes.
     let detector = SessionChatOptionDetector::new(&state);

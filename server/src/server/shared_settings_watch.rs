@@ -248,6 +248,7 @@ pub(crate) fn start_shared_settings_watch(state: Arc<AppState>) {
         let _ = crate::server::blocking_background(move || {
             crate::components::proxy::settings_read(settings.as_ref());
             crate::languages::settings_read(settings.as_ref(), false);
+            crate::first_use::keep();
         })
         .await;
         let mut check = crate::ticks::steady_interval(SETTINGS_FILE_CHECK);
@@ -284,6 +285,9 @@ pub(crate) fn start_shared_settings_watch(state: Arc<AppState>) {
                 let _ = tokio::task::spawn_blocking(move || {
                     let proxy_changed = crate::components::proxy::settings_read(settings.as_ref());
                     crate::languages::settings_read(settings.as_ref(), proxy_changed);
+                    if proxy_changed {
+                        crate::first_use::proxy_changed();
+                    }
                 })
                 .await;
                 let paths = state.paths.clone();

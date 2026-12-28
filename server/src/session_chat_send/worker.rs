@@ -1,5 +1,6 @@
 use super::*;
 
+#[crate::one_copy]
 pub(super) async fn run_session_chat_send_worker(
     mut rx: mpsc::UnboundedReceiver<SessionChatSendJob>,
     generation: Arc<AtomicU64>,

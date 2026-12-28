@@ -61,12 +61,6 @@ const ROWS: &[RowAvailability] = &[
         only_on: &[Platform::Windows, Platform::Linux],
         hidden_while: None,
     },
-    // Drawn with Metal (apps/desktop/src/terminal_shaders.rs).
-    RowAvailability {
-        key: "terminalShadersEnabled",
-        only_on: &[Platform::MacOs],
-        hidden_while: None,
-    },
     // CDXC:ManagedTools 2026-10-14 DECISION: User: "SpaceO is macOS-only for now"; its Integrations rows leave Settings, its search and the Help files on Windows and Linux.
     RowAvailability {
         key: "spaceo",

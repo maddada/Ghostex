@@ -85,6 +85,8 @@ impl GhostexGpuiApp {
             document.live = Some(editor.clone());
             document._live_subscription = Some(subscription);
         }
+        // The blocks of a file that was open before are still waiting and don't ask again.
+        crate::app::drawings::again();
         let scope = self.manage_docs_resource_scope();
         super::blocks::prerender(
             &editor,

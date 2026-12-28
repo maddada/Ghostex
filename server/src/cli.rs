@@ -83,6 +83,7 @@ The Rust CLI intentionally keeps the TypeScript command surface and --json behav
 CDXC:Cli 2026-06-22-04:47:
 `gxserver status` reports any reachable same-product, same-protocol daemon as running; build identity is a start-time replacement decision. `gxserver start` must match TypeScript by requesting control-plane shutdown for a running build-identity mismatch instead of returning a Rust-only portConflict status.
 */
+#[crate::one_copy]
 pub async fn run(args: Vec<String>) -> Result<()> {
     if let Some(result) = run_hook_command(&args) {
         return result;
@@ -456,6 +457,7 @@ pub async fn get_gxserver_status(_build_identity: &str, _version: &str) -> Resul
     Ok(create_stopped_status(metadata))
 }
 
+#[crate::one_copy]
 pub(crate) async fn start_gxserver_background(
     build_identity: &str,
     version: &str,
@@ -776,6 +778,7 @@ async fn hand_off_windows_foreground_start() -> Result<Option<String>> {
     }
 }
 
+#[crate::one_copy]
 async fn stop_gxserver_control_plane(
     build_identity: &str,
     version: &str,

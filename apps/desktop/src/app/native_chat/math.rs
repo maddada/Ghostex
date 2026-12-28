@@ -11,9 +11,10 @@
 
 use super::appearance::ChatAppearance;
 use crate::app::native_chat::cursor::ChatCursor as _;
+use crate::app::window::native_modal_kit::sideways_room::sideways_scroller;
 use gpui::{
     App, ClipboardItem, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Rgba,
-    StatefulInteractiveElement as _, Styled as _, Window, div, img, px, svg,
+    ScrollHandle, StatefulInteractiveElement as _, Styled as _, Window, div, img, px, svg,
 };
 use gpui_component::text::{
     InlineElement, InlineRenderContext, MarkdownExtensions, MarkdownNode, MarkdownParseContext,
@@ -23,7 +24,7 @@ use std::collections::HashMap;
 use std::hash::{Hash as _, Hasher as _};
 use std::sync::{Arc, LazyLock, Mutex};
 
-use super::math_render::{Formula, render};
+use super::math_render::{Formula, Typeset, render};
 
 const BLOCK: &str = "gx-math-block";
 const INLINE: &str = "gx-math-inline";
@@ -69,7 +70,12 @@ fn formula(latex: &str, display: bool, size: f32, dpr: f32, rgb: [u8; 3]) -> Opt
     if let Some(found) = FORMULAS.lock().ok()?.get(&key) {
         return found.clone();
     }
-    let typeset = render(latex, display, size, dpr, rgb).map(Arc::new);
+    let typeset = match render(latex, display, size, dpr, rgb) {
+        Typeset::Done(formula) => Some(Arc::new(formula)),
+        Typeset::Unreadable => None,
+        // Not remembered: it is asked again once it can be drawn (`sync_drawings`).
+        Typeset::Later => return None,
+    };
     let mut formulas = FORMULAS.lock().ok()?;
     if formulas.len() >= REMEMBERED {
         formulas.clear();
@@ -149,7 +155,7 @@ impl MarkdownPlugin for MathPlugin {
         )
     }
 
-    fn render(&self, node: &MarkdownNode, window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(&self, node: &MarkdownNode, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let s = self.scale;
         let latex = node
             .data::<MathSource>()
@@ -178,6 +184,10 @@ impl MarkdownPlugin for MathPlugin {
         let id = hash.finish();
         let copied = real.unwrap_or_else(|| latex.clone());
         let hover = self.border;
+        let scroll = window
+            .use_keyed_state(("chat-math-scroll", id), cx, |_, _| ScrollHandle::new())
+            .read(cx)
+            .clone();
         // The card a fenced code block sits in (`markdown_style::text_style`): the code fill, the
         // chat's border, 12px corners, and a header row with its label and Copy
         // (`code_block::header`).
@@ -243,19 +253,28 @@ impl MarkdownPlugin for MathPlugin {
             .child(
                 // A formula wider than the card scrolls sideways inside it.
                 div()
-                    .id(("chat-math-body", id))
+                    .relative()
                     .w_full()
-                    .overflow_x_scroll()
-                    .px(px(12.0 * s))
-                    .py(px(10.0 * s))
-                    .flex()
-                    .justify_center()
                     .child(
-                        img(typeset.image.clone())
-                            .flex_none()
-                            .w(px(typeset.width))
-                            .h(px(typeset.height)),
-                    ),
+                        div()
+                            .id(("chat-math-body", id))
+                            .w_full()
+                            .overflow_x_scroll()
+                            .track_scroll(&scroll)
+                            .px(px(12.0 * s))
+                            .py(px(10.0 * s))
+                            .flex()
+                            .child(
+                                // Centred by its margins, which go when it is too wide:
+                                // `justify_center` would put its start out of reach.
+                                img(typeset.image.clone())
+                                    .flex_none()
+                                    .mx_auto()
+                                    .w(px(typeset.width))
+                                    .h(px(typeset.height)),
+                            ),
+                    )
+                    .child(sideways_scroller(&scroll)),
             )
             .into_any_element()
     }

@@ -13,7 +13,7 @@
 # request of ours runs these jobs only when it touches a path in `careful` below. Pull requests from
 # forks run the jobs their files need, as before. One of ours that goes into another branch than main runs
 # every job, because that branch may be untested and moving it to main later starts nothing. A draft of
-# ours runs none until it is ready.
+# ours runs none until it is ready; if it touches `careful`, a red job says so until then.
 set -euo pipefail
 
 event="${EVENT:?EVENT is required}"
@@ -133,14 +133,36 @@ fi
 cat "$changed"
 
 if [[ "$event" == pull_request && "${FORK:-true}" == false ]]; then
-  if [[ "${DRAFT:-false}" != true && "${BASE:-}" != main ]]; then
-    echo "Goes into ${BASE:-an unknown branch}, whose own changes may be untested; running all test jobs."
+  # CDXC:Build 2026-12-28 WHY: a push and "ready for review" in the same second start two runs. The one
+  # whose event still said draft cancelled the other and went green without a test (#3049). So ask what
+  # the pull request is now. A later change starts a run of its own, which cancels this one.
+  pull="repos/${GITHUB_REPOSITORY:?}/pulls/${PR_NUMBER:?}"
+  if ! now=$(gh api "$pull" --jq '"\(.draft) \(.changed_files) \(.base.ref)"') ||
+    ! files=$(gh api --paginate "$pull/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)'); then
+    echo "Could not ask GitHub about this pull request; running all test jobs."
     run_all
   fi
-  if [[ "${DRAFT:-false}" == true ]] || ! grep -qE "$careful" "$changed"; then
-    echo "An ordinary change or a draft: tested on a cloud box, and by this workflow once it is on main."
+  read -r draft count base_now <<<"$now"
+  # GitHub lists 3000 files at most.
+  if [[ ! "$draft" =~ ^(true|false)$ || ! "$count" =~ ^[0-9]+$ ]] || ((count >= 3000)); then
+    echo "Could not read every file of this pull request ($now); running all test jobs."
+    run_all
+  fi
+  printf '%s\n' "$files" >> "$changed"
+  if [[ "$draft" == false && "$base_now" != main ]]; then
+    echo "Goes into $base_now, whose own changes may be untested; running all test jobs."
+    run_all
+  fi
+  if ! grep -qE "$careful" "$changed"; then
+    echo "An ordinary change: tested on a cloud box, and by this workflow once it is on main."
     echo "To run every job here anyway: gh workflow run tests.yml --ref <branch>"
     emit "full=false"
+    exit 0
+  fi
+  if [[ "$draft" == true ]]; then
+    echo "A draft that touches paths which wait for these tests: they run once it is ready for review."
+    emit "full=false"
+    emit "untested=true"
     exit 0
   fi
 fi

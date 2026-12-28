@@ -1036,8 +1036,6 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // precision/discrete mouse scrolling.
     ("terminalCursorStyle", J::Str("bar")),
     ("terminalCursorStyleBlink", J::Bool(true)),
-    // macOS Metal terminal effect; ordinary rendering remains the default.
-    ("terminalShadersEnabled", J::Bool(false)),
     // Ghostex Flow (`READY_ON` in flow.rs). A new install there saves it on: flow.rs, which says why this stays off.
     (crate::flow::SWITCH_KEY, J::Bool(false)),
     (crate::flow::OPENS_WINDOWS_KEY, J::Bool(false)),

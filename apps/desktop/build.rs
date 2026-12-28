@@ -7,11 +7,10 @@ use std::{
     process::Command,
 };
 
-const GHOSTTYKIT_HEADER: &str =
-    "../../.dependencies/ghostty/macos/GhosttyKit.xcframework/macos-arm64_x86_64/Headers/ghostty.h";
-const GHOSTTYKIT_ARCHIVE: &str = "../../.dependencies/ghostty/macos/GhosttyKit.xcframework/macos-arm64_x86_64/ghostty-internal.a";
 const GPUI_MACOS_DEPLOYMENT_TARGET_FLAG: &str = "-mmacosx-version-min=15.0";
 const LIBGHOSTTY_VT_BUILD_SCRIPT: &str = "scripts/build-libghostty-vt.sh";
+const CRASH_CATCHER_BUILD_SCRIPT: &str = "scripts/build-crash-catcher.sh";
+const MACOS_ZIG_SDK_SCRIPT: &str = "scripts/macos-zig-sdk.sh";
 const WINDOWS_APP_ICON_SOURCE: &str = "resources/AppIcon.appiconset/icon_512x512.png";
 const WINDOWS_APP_ICON_SIZES: [u32; 5] = [16, 32, 64, 128, 256];
 
@@ -204,12 +203,13 @@ cargo builds must produce that static archive from the vendored ghostty tree
 instead of assuming a manually built artifact. The build script owns Zig
 version selection and macOS SDK redirection; this function only runs it with
 an OUT_DIR install prefix and returns the archive path for direct link-arg
-linking, the same mechanism used for the GhosttyKit archive below.
+linking, the same mechanism used for the crash catcher below.
 */
 fn build_libghostty_vt(manifest_dir: &Path) -> LibGhosttyVtBuild {
     let script = manifest_dir.join(LIBGHOSTTY_VT_BUILD_SCRIPT);
     let ghostty_dir = manifest_dir.join("../../.dependencies/ghostty");
     println!("cargo:rerun-if-changed={}", script.display());
+    println!("cargo:rerun-if-changed={MACOS_ZIG_SDK_SCRIPT}");
     emit_libghostty_vt_rerun_hints(&ghostty_dir);
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
@@ -234,6 +234,42 @@ fn build_libghostty_vt(manifest_dir: &Path) -> LibGhosttyVtBuild {
         archive,
         themes_dir: prefix.join("share/ghostty/themes"),
     }
+}
+
+/// The two libraries of the Mac app's crash catcher (src/crash_report/catcher.rs), for the architecture being built.
+fn build_crash_catcher(manifest_dir: &Path) -> [PathBuf; 2] {
+    let script = manifest_dir.join(CRASH_CATCHER_BUILD_SCRIPT);
+    let packages = manifest_dir.join("../../.dependencies/ghostty/pkg");
+    println!("cargo:rerun-if-changed={}", script.display());
+    for package in ["sentry", "breakpad", "apple-sdk"] {
+        println!(
+            "cargo:rerun-if-changed={}",
+            packages.join(package).display()
+        );
+    }
+
+    let prefix = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR")).join("crash-catcher");
+    let arch = env::var("CARGO_CFG_TARGET_ARCH").expect("CARGO_CFG_TARGET_ARCH");
+    let status = Command::new(&script)
+        .arg(&prefix)
+        .arg(format!("{arch}-macos.15.0"))
+        .status()
+        .unwrap_or_else(|error| panic!("failed to run {}: {error}", script.display()));
+    assert!(
+        status.success(),
+        "{} failed with {status}",
+        script.display()
+    );
+
+    ["libsentry.a", "libbreakpad.a"].map(|name| {
+        let archive = prefix.join("lib").join(name);
+        assert!(
+            archive.is_file(),
+            "the crash catcher build did not produce {}",
+            archive.display()
+        );
+        archive
+    })
 }
 
 fn emit_libghostty_vt_rerun_hints(ghostty_dir: &Path) {
@@ -461,7 +497,7 @@ fn copy_dir_files(source: &Path, destination: &Path) {
 /*
 CDXC:PlatformSupport 2026-07-04:
 Windows and Linux builds need only libghostty-vt (the GPUI terminal engine);
-the GhosttyKit archive, ObjC shims, and Apple frameworks are macOS-only by
+the crash catcher, ObjC shims, and Apple frameworks are macOS-only by
 design. Zig cross-compiles natively and the vendored ghostty build already
 emits the static lib under both names (`lib/ghostty-vt-static.lib` on
 Windows, avoiding the DLL import-lib collision; `lib/libghostty-vt.a`
@@ -1131,12 +1167,6 @@ fn main() {
         .take(10)
         .collect();
     println!("cargo:rustc-env=GHOSTEX_BUILD_COMMIT={commit}");
-    // CDXC:Build 2026-10-02 WHY:
-    // Cargo treats a rerun-if-changed path that does not exist as always changed, and GhosttyKit.xcframework only exists on macOS. Emitting these hints on Linux and Windows reran this build script on every build and recompiled the whole ghostex-gpui crate even when nothing had changed.
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-        println!("cargo:rerun-if-changed={GHOSTTYKIT_HEADER}");
-        println!("cargo:rerun-if-changed={GHOSTTYKIT_ARCHIVE}");
-    }
     emit_cef_component_version();
     compress_terminal_font_faces();
 
@@ -1146,7 +1176,18 @@ fn main() {
         let libghostty_vt = cached_libghostty_vt(&manifest_dir, "lib/ghostty-vt-static.lib");
         generate_embedded_ghostty_themes(&libghostty_vt.themes_dir);
         build_windows_app_resource(&manifest_dir, &version);
-        println!("cargo:rustc-link-arg={}", libghostty_vt.archive.display());
+        // CDXC:Build 2026-12-26 WHY: only the programs that parse terminal output get this library. MSVC links the whole Zig object as soon as any program finds one runtime helper in it (memcpy and the like), which put unused terminal code into the browser helper, the launcher and the installer.
+        for bin in [
+            "ghostex-gpui",
+            "ghostty-vt-smoke",
+            "terminal-model-smoke",
+            "terminal-element-demo",
+        ] {
+            println!(
+                "cargo:rustc-link-arg-bin={bin}={}",
+                libghostty_vt.archive.display()
+            );
+        }
         let windows_manifest = manifest_dir
             .join("native")
             .join("windows")
@@ -1166,6 +1207,8 @@ fn main() {
             .join("installer.exe.manifest");
         println!("cargo:rerun-if-changed={}", installer_manifest.display());
         println!("cargo:rustc-link-arg-bin=ghostex-windows-installer=/MANIFEST:EMBED");
+        // As for the helper above: without it an installer linked by LLD 19 doesn't start.
+        println!("cargo:rustc-link-arg-bin=ghostex-windows-installer=/MANIFESTUAC:NO");
         println!(
             "cargo:rustc-link-arg-bin=ghostex-windows-installer=/MANIFESTINPUT:{}",
             installer_manifest.display()
@@ -1216,7 +1259,6 @@ fn main() {
     }
 
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
-    let ghosttykit_archive = manifest_dir.join(GHOSTTYKIT_ARCHIVE);
     let gpui_hooks = manifest_dir.join("native/macos/GpuiCefAppKitHooks.m");
     println!("cargo:rerun-if-changed=native/macos/GpuiWindowCorners.h");
     println!("cargo:rerun-if-changed=native/macos/GpuiKeyboardShortcuts.h");
@@ -1504,29 +1546,18 @@ fn main() {
         .file(gpui_card_glass)
         .compile("ghostex_gpui_app_toast_window_chrome");
 
-    /*
-    CDXC:Terminal 2026-06-22-22:29:
-    GPUI now references real GhosttyKit/libghostty runtime and surface symbols from Rust, so macOS builds intentionally link the repo-local static archive plus the system libraries used by the native GhosttyKit embedding path. This build-time path output is allowed, but runtime code must still avoid logging private paths, terminal content, command text, URLs, tokens, or fallback surface state.
-
-    CDXC:Terminal 2026-06-23-03:27:
-    The Ghostty Metal renderer now pulls IOSurface symbols from the static GhosttyKit archive, so local GPUI builds must link IOSurface explicitly instead of relying on transitive framework flags from other crates.
-    */
     let libghostty_vt = build_libghostty_vt(&manifest_dir);
     generate_embedded_ghostty_themes(&libghostty_vt.themes_dir);
     println!("cargo:rustc-link-arg={}", libghostty_vt.archive.display());
 
-    if let Some(ghosttykit_archive_dir) = ghosttykit_archive.parent() {
-        println!(
-            "cargo:rustc-link-search=native={}",
-            ghosttykit_archive_dir.display()
-        );
-        println!("cargo:rustc-link-arg={}", ghosttykit_archive.display());
-        println!("cargo:rustc-link-lib=c++");
-        println!("cargo:rustc-link-lib=z");
+    for library in build_crash_catcher(&manifest_dir) {
+        println!("cargo:rustc-link-arg={}", library.display());
     }
+    // Breakpad is C++.
+    println!("cargo:rustc-link-lib=c++");
     /*
     CDXC:Release 2026-10-23 DECISION:
-    The user chose to stop exporting symbols from the app's executables. The GhosttyKit archive CI builds leaves glslang, SPIRV-Cross and libc++ template instances as visible weak symbols, so the 10.30.0 app exported 17,784 of them: their export trie, names and weak binds cost about 0.8 MB of the DMG, and dyld coalesced every one at launch. Nothing loads symbols from these executables (GPUI's dlsym looks up CoreGraphics functions), so none need exporting.
+    The user chose to stop exporting symbols from the app's executables. The C++ libraries then linked in left their template instances as visible weak symbols, so the 10.30.0 app exported 17,784 of them: their export trie, names and weak binds cost about 0.8 MB of the DMG, and dyld coalesced every one at launch. Nothing loads symbols from these executables (GPUI's dlsym looks up CoreGraphics functions), so none need exporting.
     */
     println!("cargo:rustc-link-arg-bins=-Wl,-no_exported_symbols");
     /*

@@ -81,17 +81,28 @@ export function parseAwaitArgs(argv) {
   return options;
 }
 
+function flattenPaginatedField(payload, field) {
+  if (Array.isArray(payload)) {
+    return payload.flatMap((page) => (page && Array.isArray(page[field]) ? page[field] : []));
+  }
+  return Array.isArray(payload?.[field]) ? payload[field] : [];
+}
+
 /* Names of every non-expired artifact currently uploaded by the run. */
 export function listRunArtifacts({ repo, runId, run = spawnSync }) {
-  const result = run('gh', ['api', `repos/${repo}/actions/runs/${runId}/artifacts?per_page=100`], {
-    encoding: 'utf8',
-    maxBuffer: 32 * 1024 * 1024,
-  });
+  const result = run(
+    'gh',
+    ['api', '--paginate', '--slurp', `repos/${repo}/actions/runs/${runId}/artifacts?per_page=100`],
+    {
+      encoding: 'utf8',
+      maxBuffer: 32 * 1024 * 1024,
+    }
+  );
   if (result.status !== 0) {
     throw new Error(`gh api artifacts failed: ${(result.stderr || result.stdout || '').trim()}`);
   }
-  const payload = JSON.parse(result.stdout);
-  return new Set((payload.artifacts ?? []).filter((artifact) => !artifact.expired).map((artifact) => artifact.name));
+  const artifacts = flattenPaginatedField(JSON.parse(result.stdout), 'artifacts');
+  return new Set(artifacts.filter((artifact) => !artifact.expired).map((artifact) => artifact.name));
 }
 
 export function missingArtifacts(names, available) {
@@ -100,15 +111,19 @@ export function missingArtifacts(names, available) {
 
 /* Name/status/conclusion of every job in the run (latest attempt). */
 export function listRunJobs({ repo, runId, run = spawnSync }) {
-  const result = run('gh', ['api', `repos/${repo}/actions/runs/${runId}/jobs?filter=latest&per_page=100`], {
-    encoding: 'utf8',
-    maxBuffer: 32 * 1024 * 1024,
-  });
+  const result = run(
+    'gh',
+    ['api', '--paginate', '--slurp', `repos/${repo}/actions/runs/${runId}/jobs?filter=latest&per_page=100`],
+    {
+      encoding: 'utf8',
+      maxBuffer: 32 * 1024 * 1024,
+    }
+  );
   if (result.status !== 0) {
     throw new Error(`gh api jobs failed: ${(result.stderr || result.stdout || '').trim()}`);
   }
-  const payload = JSON.parse(result.stdout);
-  return (payload.jobs ?? []).map((job) => ({
+  const jobs = flattenPaginatedField(JSON.parse(result.stdout), 'jobs');
+  return jobs.map((job) => ({
     conclusion: job.conclusion ?? null,
     name: job.name ?? '',
     status: job.status ?? '',

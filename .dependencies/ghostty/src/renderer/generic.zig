@@ -2047,37 +2047,23 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
             self: *Self,
             health: Health,
         ) void {
-            // Always release our semaphore FIRST (Ghostex patch 2026-07-11):
-            // this callback runs on a GPU/libdispatch completion thread, and
-            // the mailbox push below can block. If the semaphore is not
-            // released before any wait, a blocked push wedges the renderer
-            // thread in nextFrame()/frame_sema.wait() and the app thread in
-            // SwapChain.deinit — both unbounded joins reachable from
-            // ghostty_surface_free. The swap chain is guaranteed to exist
-            // here because teardown waits for this completion.
-            self.swap_chain.?.releaseFrame();
-
             // If our health value hasn't changed, then we do nothing. We don't
             // do a cmpxchg here because strict atomicity isn't important.
             if (self.health.load(.seq_cst) != health) {
                 self.health.store(health, .seq_cst);
 
                 // Our health value changed, so we notify the surface so that it
-                // can do something about it. Bounded push (Ghostex patch
-                // 2026-07-11): the surface/app mailbox is drained only by the
-                // app thread; a forever push from this completion thread can
-                // deadlock the process if the app thread is blocked in surface
-                // teardown. Health is re-derivable state — dropping the
-                // notification under a wedged app thread is safe.
-                if (self.surface_mailbox.push(.{
+                // can do something about it.
+                _ = self.surface_mailbox.push(.{
                     .renderer_health = health,
-                }, .{ .ns = std.time.ns_per_s }) == 0) {
-                    log.warn(
-                        "surface mailbox full for over 1s; dropping renderer_health to avoid deadlock",
-                        .{},
-                    );
-                }
+                }, .{ .forever = {} });
             }
+
+            // Always release our semaphore. The swap chain is
+            // guaranteed to exist here: it is only torn down after
+            // waiting for all in-flight frames to complete, and this
+            // callback is what signals that completion.
+            self.swap_chain.?.releaseFrame();
         }
 
         /// Call this any time the background image path changes.
@@ -3065,13 +3051,8 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
 
                     // Advance our index until we reach or pass
                     // our current x position in the shaper cells.
-                    // Ghostex patch (2026-07-11): bound the scan — the last
-                    // shaped run can end before x, and walking past the end
-                    // of shaper_cells is UB/panic in safe builds.
                     const shaper_cells_unwrapped = shaper_cells.?;
-                    while (shaper_cells_i < shaper_cells_unwrapped.len and
-                        run.offset + shaper_cells_unwrapped[shaper_cells_i].x < x)
-                    {
+                    while (run.offset + shaper_cells_unwrapped[shaper_cells_i].x < x) {
                         shaper_cells_i += 1;
                     }
                 }
