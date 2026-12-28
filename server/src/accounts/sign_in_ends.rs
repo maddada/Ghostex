@@ -14,6 +14,12 @@
 //! An account's one-year token has one reminder too, whichever uses it: cloud boxes, the user's
 //! other computers (long_token/) or both. Only the computer that made it reminds; the ones it was
 //! sent to show its end day.
+//!
+//! CDXC:AgentProviders 2026-12-28 DECISION:
+//! User, on the wizard's page, which said "Ghostex reminds you a month before": "ok let's do 1 year
+//! sign in, implement the wizard". So a one-year token that computers use is reminded of 30 days
+//! before, one row for all that end together, and a normal sign-in that such a token will take over
+//! from is not reminded of, except on a computer where the user goes on signing in.
 //! SEE-ALSO: endpoint_state.rs (`signInEndsAt`, `signInEndsSoon`),
 //! ../cloud_boxes/long_token.rs (`tokens_end`),
 //! apps/desktop/src/app/titlebar/account_reset.rs (where a click lands).
@@ -39,6 +45,7 @@ pub(crate) const BELL_SIGN_IN_PREFIX: &str = "signin:";
 pub(crate) const BELL_BOX_TOKEN_PREFIX: &str = "boxtoken:";
 
 const REMIND_DAYS: i64 = 7;
+const REMIND_TOKEN_DAYS: i64 = 30;
 const STATE_KEY: &str = "accounts.signInEnds.v1";
 /// Two end times this close belong to one sign-in: renewing its short-lived token can move the
 /// recorded time a little.
@@ -86,6 +93,27 @@ fn is_soon(at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
     at > now && at <= now + Span::days(REMIND_DAYS)
 }
 
+/// The same for a one-year token: a month.
+pub(crate) fn token_soon(ends_at: Option<DateTime<Utc>>) -> bool {
+    let now = Utc::now();
+    ends_at.is_some_and(|at| at > now && at <= now + Span::days(REMIND_TOKEN_DAYS))
+}
+
+pub(crate) fn token_soon_text(ends_at: Option<&str>) -> bool {
+    token_soon(ends_at.and_then(parse))
+}
+
+impl Ending {
+    fn is_soon(&self, now: DateTime<Utc>) -> bool {
+        let days = if self.on_computers {
+            REMIND_TOKEN_DAYS
+        } else {
+            REMIND_DAYS
+        };
+        self.ends_at > now && self.ends_at <= now + Span::days(days)
+    }
+}
+
 fn same_sign_in(a: DateTime<Utc>, b: DateTime<Utc>) -> bool {
     (a - b).num_hours().abs() < SAME_SIGN_IN_HOURS
 }
@@ -101,7 +129,7 @@ fn decide(said: &[Said], endings: &[Ending], now: DateTime<Utc>) -> (Vec<Ending>
     };
     let fresh = endings
         .iter()
-        .filter(|ending| is_soon(ending.ends_at, now))
+        .filter(|ending| ending.is_soon(now))
         .filter(|ending| !said.iter().any(|said| covers(said, ending)))
         .cloned()
         .collect();
@@ -152,7 +180,11 @@ fn write_said(db: &Connection, said: &[Said]) -> Result<(), DomainStateError> {
 /// said isn't used here, is left out.
 fn endings(state: &AppState, registry: &Registry, snapshot: &Snapshot) -> Vec<Ending> {
     let mut endings = Vec::new();
-    let used = |saved: &&SavedAccount| !saved.user_disabled && !saved.sign_in_ignored;
+    let used = |saved: &&SavedAccount| {
+        !saved.user_disabled
+            && !saved.sign_in_ignored
+            && !super::long_token::needs_no_sign_in(&saved.id)
+    };
     for saved in registry.accounts.iter().filter(used) {
         let ends_at = snapshot
             .accounts
@@ -198,8 +230,8 @@ fn endings(state: &AppState, registry: &Registry, snapshot: &Snapshot) -> Vec<En
     endings
 }
 
-/// Title and body.
-fn words(ending: &Ending, now: DateTime<Utc>) -> (String, String) {
+/// Title and body. `together` is how many one-year sign-ins the row is about.
+fn words(ending: &Ending, together: usize, now: DateTime<Utc>) -> (String, String) {
     let days = (ending.ends_at - now).num_days();
     let left = match days {
         0 => "within a day".to_string(),
@@ -216,8 +248,12 @@ fn words(ending: &Ending, now: DateTime<Utc>) -> (String, String) {
             format!("Chats on this account stop working {day}. Sign in again before then in Settings › Accounts."),
         ),
         What::BoxToken if ending.on_computers => (
-            format!("Claude token ends {left}"),
-            format!("Chats that run on it stop working {day}. Make a new token in Settings › Accounts."),
+            if together > 1 {
+                format!("{together} one-year Claude sign-ins end {left}")
+            } else {
+                format!("One-year Claude sign-in ends {left}")
+            },
+            format!("Approve again in Settings › Accounts before {day}, and all your computers are set for another year."),
         ),
         What::BoxToken => (
             format!("Cloud box token ends {left}"),
@@ -246,7 +282,15 @@ pub(super) fn check(
         }
     }
     said.retain(|said| !over.contains(said));
-    for ending in fresh {
+    // Approved one after the other, so they end together: one row for all of them.
+    let (years, single): (Vec<Ending>, Vec<Ending>) =
+        fresh.into_iter().partition(|ending| ending.on_computers);
+    let rows = single
+        .into_iter()
+        .map(|ending| vec![ending])
+        .chain((!years.is_empty()).then_some(years));
+    for endings in rows {
+        let ending = &endings[0];
         let in_cloud_boxes = ending.what == What::BoxToken && !ending.on_computers;
         let prefix = if in_cloud_boxes {
             BELL_BOX_TOKEN_PREFIX
@@ -254,7 +298,8 @@ pub(super) fn check(
             BELL_SIGN_IN_PREFIX
         };
         let session_id = account_notification_session_id(&format!("{prefix}{}", ending.account_id));
-        let (title, body) = words(&ending, now);
+        let (title, body) = words(ending, endings.len(), now);
+        let names: Vec<&str> = endings.iter().map(|ending| ending.name.as_str()).collect();
         let row = insert_notification_feed_row(
             db,
             NewNotificationFeedRow {
@@ -262,7 +307,7 @@ pub(super) fn check(
                 session_id: session_id.clone(),
                 kind: NOTIFICATION_FEED_KIND_CUSTOM,
                 title: title.clone(),
-                subtitle: format!("Claude · {}", ending.name),
+                subtitle: format!("Claude · {}", names.join(", ")),
                 body,
                 agent_name: Some(Provider::Claude.id().into()),
                 attention_event_id: None,
@@ -273,12 +318,14 @@ pub(super) fn check(
             changed = true;
             crate::push::announce_sign_in_ends(state, &title, &session_id, id, in_cloud_boxes);
         }
-        said.push(Said {
-            what: ending.what,
-            account_id: ending.account_id,
-            ends_at: ending.ends_at,
-            notification_id: id,
-        });
+        for ending in endings {
+            said.push(Said {
+                what: ending.what,
+                account_id: ending.account_id,
+                ends_at: ending.ends_at,
+                notification_id: id.clone(),
+            });
+        }
     }
     write_said(db, &said)?;
     Ok(changed)

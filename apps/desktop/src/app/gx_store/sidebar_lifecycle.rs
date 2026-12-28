@@ -29,6 +29,7 @@ use ghostex_gx_core::{
 };
 use serde_json::Value;
 
+use super::AskedFrom;
 use super::host::now_ms;
 use super::rpc::gxserver_rpc_result_task;
 use crate::GhostexGpuiApp;
@@ -324,6 +325,7 @@ impl GhostexGpuiApp {
                 self.gx_store_update_sidebar_list(cx);
             }
         }
+        let asked = self.gx_store_asked_from();
         let copy = self.gx_store_show_copy_being_made(&request.session, cx);
         let path = request.rpc_path;
         let params = request.rpc_params.clone();
@@ -334,7 +336,7 @@ impl GhostexGpuiApp {
                 gxserver_rpc_result_task(&background, path, params, LIFECYCLE_RPC_TIMEOUT).await;
             let round_trip_ms = started.elapsed().as_millis() as u64;
             let _ = this.update(cx, |this, cx| {
-                this.gx_store_apply_fork_answer(&request, copy, result, round_trip_ms, cx);
+                this.gx_store_apply_fork_answer(&request, copy, asked, result, round_trip_ms, cx);
             });
         })
         .detach();
@@ -345,6 +347,7 @@ impl GhostexGpuiApp {
         &mut self,
         request: &ForkRequest,
         copy: Option<SessionKey>,
+        asked: AskedFrom,
         result: Result<Value, String>,
         round_trip_ms: u64,
         cx: &mut gpui::Context<Self>,
@@ -357,6 +360,7 @@ impl GhostexGpuiApp {
             ForkFollowUp::PlacePane { session, .. } => Some(session.clone()),
             _ => None,
         });
+        let asked = self.gx_store_asked_for_row(copy.as_ref(), asked);
         if self.gx_store_chat_was_made(copy, made.as_ref(), cx) {
             return;
         }
@@ -371,6 +375,11 @@ impl GhostexGpuiApp {
                     session,
                     placement_target,
                 } => {
+                    // It waits in the sidebar for a user who went elsewhere (create/asked_from.rs).
+                    if !self.gx_store_still_where_asked(&asked, &session) {
+                        continue;
+                    }
+                    self.gx_store_opens_where_asked(&asked, &session);
                     placed = true;
                     self.gx_store.sidebar_lifecycle.forks_placed += 1;
                     self.gx_store_place_local_workspace_session(

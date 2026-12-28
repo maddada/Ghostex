@@ -1153,6 +1153,9 @@ fn main() {
             .join("cef-app.exe.manifest");
         println!("cargo:rerun-if-changed={}", windows_manifest.display());
         println!("cargo:rustc-link-arg-bin=ghostex-gpui-cef-helper=/MANIFEST:EMBED");
+        // Our manifest already says asInvoker. Without this, LLD 19 joins its own copy into
+        // `ms_asmv1:level`, and Windows then refuses to start the helper.
+        println!("cargo:rustc-link-arg-bin=ghostex-gpui-cef-helper=/MANIFESTUAC:NO");
         println!(
             "cargo:rustc-link-arg-bin=ghostex-gpui-cef-helper=/MANIFESTINPUT:{}",
             windows_manifest.display()
@@ -1331,6 +1334,15 @@ fn main() {
     gpui_macos_objc_build()
         .file(gpui_ghostex_capture)
         .compile("ghostex_gpui_ghostex_capture");
+
+    let gpui_hey_ghostex_levels = manifest_dir.join("native/macos/GpuiHeyGhostexLevels.m");
+    println!(
+        "cargo:rerun-if-changed={}",
+        gpui_hey_ghostex_levels.display()
+    );
+    gpui_macos_objc_build()
+        .file(gpui_hey_ghostex_levels)
+        .compile("ghostex_gpui_hey_ghostex_levels");
 
     // The floating permission bar beside System Settings (see the file's CDXC:OsIntegration note).
     let gpui_permission_guide = manifest_dir.join("native/macos/GpuiPermissionGuide.m");

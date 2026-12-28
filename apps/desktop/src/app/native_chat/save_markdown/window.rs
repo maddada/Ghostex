@@ -80,6 +80,7 @@ impl NativeChatView {
                 let chat = chat.clone();
                 move |window, cx| {
                     super::platform::prepare(window);
+                    crate::app::window::window_name::name_window(window, "Save to Markdown", cx);
                     super::super::child_window::prepare_pane_dialog_window(window, glass);
                     crate::app::window::attach_gpui_app_modal_window_to_main_window(window, parent);
                     let view = cx.new(|cx| {

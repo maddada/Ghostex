@@ -17,6 +17,7 @@ use super::page_frame::{PageFrame, SharedPageFrame};
 use crate::app::helpers::menu_letters::{KEY_COMES_AGAIN, key_comes_again};
 use crate::app::islands::key_goes_where_a_swipe_stops;
 use crate::cef::{self, OffscreenPageInput as _};
+use crate::terminal_element::closes_window_on_windows;
 use futures::StreamExt as _;
 use gpui::{AnyWindowHandle, App, FocusHandle, KeyDownEvent, Keystroke, PlatformInput, Window};
 use std::cell::{Cell, RefCell};
@@ -153,6 +154,9 @@ pub(crate) fn install(cx: &mut App) {
         };
         if main_menu_takes_function_chord(&event.keystroke) {
             cx.stop_propagation();
+            return;
+        }
+        if closes_window_on_windows(&event.keystroke) {
             return;
         }
         if forward_key_down(&frame, &event.keystroke, window) {

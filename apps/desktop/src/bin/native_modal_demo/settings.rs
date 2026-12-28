@@ -61,6 +61,8 @@ mod settings_voice;
 mod settings_web_runtime;
 #[path = "settings_workspaces.rs"]
 mod settings_workspaces;
+#[path = "settings_year.rs"]
+mod settings_year;
 
 type Slot = Rc<RefCell<Option<(WindowHandle<Root>, Entity<GpuiSettingsModalWindow>)>>>;
 
@@ -685,6 +687,9 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     }
     if state == "select" {
         request.open_select = Some("terminalCursorStyle".to_string());
+    }
+    if settings_machines::which_open_select(&state) {
+        request.open_select = Some("settings-machine-picker".to_string());
     }
     if state == "updates-computers-open" {
         request.open_select = Some("settings-machine-picker".to_string());

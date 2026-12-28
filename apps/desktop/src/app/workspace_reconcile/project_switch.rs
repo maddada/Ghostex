@@ -491,6 +491,7 @@ impl GhostexGpuiApp {
             })
             .unwrap_or_default();
         self.restore_parked_agents_chat_surfaces(restored_chat_runtime);
+        self.map_made_agent_launch_placeholders(cx);
         // A project first visited since the restart has no parked chat runtime; its saved
         // record keeps the views picked before the restart (`agents_chat_view_observations_from_shell_state`).
         for (session_id, interface) in chat_view_observations {
@@ -510,6 +511,7 @@ impl GhostexGpuiApp {
         self.local_workspace_lifecycle_requests.clear();
         self.local_workspace_latest_focus_key = None;
         self.agents_chat_mode_sessions = chat_mode_sessions;
+        self.hand_over_staged_tabs();
         self.promote_native_chat_sessions_to_chat_mode();
         self.terminal_agent_bar_sessions.clear();
         // The terminal bar's ⋯ menu names its tab by number, which the incoming project reuses.

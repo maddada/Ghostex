@@ -115,7 +115,7 @@ fn carry_space_workspace_ids(state: &Value, previous: &Value) -> Value {
         // `logo` likewise (CDXC:Spaces 2026-12-07 in gx-protocol side_state.rs `is_space_logo`): a
         // client older than it must not erase a logo; newer clients always write it (`null` clears).
         // `iconSource` likewise (CDXC:Spaces 2026-12-22 in gx-protocol space_icon.rs).
-        for field in ["workspaceId", "hidden", "logo", "iconSource"] {
+        for field in ["workspaceId", "hidden", "muted", "logo", "iconSource"] {
             if space.contains_key(field) {
                 continue;
             }
@@ -456,6 +456,9 @@ pub fn normalize_sidebar_spaces_state(state: &Value, collections_state: &Value) 
         if space_state.get("hidden").and_then(Value::as_bool) == Some(true) {
             space["hidden"] = Value::Bool(true);
         }
+        if space_state.get("muted").and_then(Value::as_bool) == Some(true) {
+            space["muted"] = Value::Bool(true);
+        }
         // An uploaded logo, only in the one shape every client draws; anything else is dropped.
         if let Some(logo) = space_state
             .get("logo")
@@ -580,6 +583,18 @@ mod icon_source_tests {
             space[key] = value.clone();
         }
         json!({ "order": ["work"], "spaces": { "work": space } })
+    }
+
+    #[test]
+    fn an_older_clients_write_keeps_a_space_muted_and_false_unmutes_it() {
+        let muted = document(json!({ "muted": true }));
+        let after = |write: Value| {
+            let carried = carry_space_workspace_ids(&write, &muted);
+            let state = normalize_sidebar_spaces_state(&carried, &json!({}));
+            state["spaces"]["work"]["muted"] == true
+        };
+        assert!(after(document(json!({ "name": "Renamed" }))));
+        assert!(!after(document(json!({ "muted": false }))));
     }
 
     fn stored(write: &Value, previous: &Value) -> Value {

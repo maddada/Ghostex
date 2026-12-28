@@ -3,8 +3,6 @@
 use super::*;
 use gpui::{FocusHandle, Focusable as _, Window};
 
-/// The same for a notice that floats on its own (solo.rs).
-///
 /// CDXC:Coordinators 2026-12-26 DECISION:
 /// User: "whn i hit hotkey like right arrow i need to tap on the card above to use right arrow key again or it doesn't respond". A click on a card's text gave that text the keyboard, and it left with its card, so the next key reached nothing. Catch up covers the whole window, so it has a place of its own for the keyboard: it takes it when it opens and with every card that comes, whatever had it on the last one (its text, its page, a button), and hands it to the chat box when it closes. Only a box the reader types in keeps it.
 #[derive(Default)]
@@ -114,7 +112,7 @@ impl NativeChatView {
         }
     }
 
-    /// A press in Catch up, or on a notice that floats on its own, leaves the keys with it. Its
+    /// A press in Catch up leaves the keys with it. Its
     /// text, a page and a field take a click's keyboard themselves.
     pub(super) fn catch_up_pressed(
         &mut self,

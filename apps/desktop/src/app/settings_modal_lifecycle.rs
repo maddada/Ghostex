@@ -388,6 +388,9 @@ impl GhostexGpuiApp {
                 // A Cloud Boxes status read also refreshes the app's own agentbox cache, so a
                 // provider set up there shows in the next launcher and picker (gx_store/agentbox.rs).
                 let agentbox_status = path == "/api/agentbox" && params["action"] == "status";
+                if path == "/api/updateInbox" && params["op"] == "mute" {
+                    self.gx_store_mute_follows_settings(&params, cx);
+                }
                 let background = cx.background_executor().clone();
                 cx.spawn(async move |this, cx| {
                     let result = background

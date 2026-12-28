@@ -244,6 +244,11 @@ fn call(state: &ChatState, request_id: u64, mut params: Value) -> Effect {
     }
 }
 
+/// How long an approval can be undone: as long as any answer (Unsend's setting).
+pub(super) fn undo_ms(context: &ChatContext) -> i64 {
+    context.undo_ms.unwrap_or_default() as i64
+}
+
 /// Tells gxserver the user approved `ids`; it passes that on once the Undo ran out. Returns the
 /// call and the approval's id, which its Undo names.
 pub fn approve(
@@ -262,7 +267,7 @@ pub fn approve(
     let effect = call(
         state,
         request_id,
-        json!({ "op": "approve", "ids": ids, "approval": approval }),
+        json!({ "op": "approve", "ids": ids, "approval": approval, "waitMs": undo_ms(context) }),
     );
     (effect, approval)
 }

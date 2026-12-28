@@ -48,10 +48,18 @@ static void GhostexGpuiCaptureHideWindowButtons(NSWindow *window) {
 /// borderless so the drawn card's corner is the only one. The shared
 /// `GhostexGpuiStripPopupWindowFrame` is not used: it drops the non-activating panel bit, and these
 /// windows take the keyboard over other apps without activating Ghostex.
-static void GhostexGpuiCaptureMakeBorderless(NSWindow *window) {
+///
+/// CDXC:GhostexCapture 2026-12-28 WHY:
+/// A window whose frame was stripped before it came here had lost that bit, and macOS then left it
+/// out of the desktop of another app in full screen, whatever its level and collection behaviour:
+/// Hey Ghostex's pill and card were missing there. So a `panel` gets it back.
+static void GhostexGpuiCaptureMakeBorderless(NSWindow *window, bool panel) {
   NSWindowStyleMask mask =
       NSWindowStyleMaskBorderless |
       (window.styleMask & (NSWindowStyleMaskNonactivatingPanel | NSWindowStyleMaskResizable));
+  if (panel && [window isKindOfClass:[NSPanel class]]) {
+    mask |= NSWindowStyleMaskNonactivatingPanel;
+  }
   if (window.styleMask == mask) {
     return;
   }
@@ -80,7 +88,7 @@ void GhostexGpuiCapturePrepareFloatingWindow(void *native_view, bool keyable) {
                               NSWindowCollectionBehaviorIgnoresCycle;
   window.hidesOnDeactivate = NO;
   window.hasShadow = NO;
-  GhostexGpuiCaptureMakeBorderless(window);
+  GhostexGpuiCaptureMakeBorderless(window, !keyable);
   GhostexGpuiCaptureHideWindowButtons(window);
   if ([window isKindOfClass:[NSPanel class]]) {
     ((NSPanel *)window).becomesKeyOnlyIfNeeded = !keyable;
@@ -93,19 +101,79 @@ void GhostexGpuiCapturePrepareFloatingWindow(void *native_view, bool keyable) {
   }
 }
 
+static NSRect GhostexGpuiCaptureCocoaFrame(double x, double y, double width, double height) {
+  CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
+  return NSMakeRect(x, top - y - height, width, height);
+}
+
 /// Moves a window to a frame given in GPUI's global space (points from the top-left corner of the
 /// primary display, y down).
 void GhostexGpuiCaptureSetWindowFrame(void *native_view, double x, double y,
                                       double width, double height) {
   NSWindow *window = GhostexGpuiCaptureWindowOfView(native_view);
-  NSScreen *primary = NSScreen.screens.firstObject;
-  if (!window || !primary) {
+  if (!window || !NSScreen.screens.firstObject) {
     return;
   }
-  CGFloat top = NSMaxY(primary.frame);
-  [window setFrame:NSMakeRect(x, top - y - height, width, height)
+  [window setFrame:GhostexGpuiCaptureCocoaFrame(x, y, width, height)
            display:YES
            animate:NO];
+}
+
+/// The same with the motion macOS fills the screen with after a double click on a title bar, at once
+/// with Reduce motion on. Returns the seconds it takes.
+///
+/// CDXC:SessionChat 2026-12-28 WHY:
+/// AppKit has no public call for this motion to a frame of one's own. `setFrame:display:animate:` is
+/// the older zoom's: it moves another way, and it keeps the main thread to itself until it is done,
+/// so a Live page kept its old layout the whole time and snapped into the new one at the end. The
+/// speed is measured from `_zoomFill:`, a critically damped spring (1.2 points off on 588).
+double GhostexGpuiCaptureGlideWindowToFrame(void *native_view, double x, double y,
+                                            double width, double height) {
+  static const void *key = &key;
+  static const double speed = 27.75, near = 0.9992, seconds = 0.35;
+  NSWindow *window = GhostexGpuiCaptureWindowOfView(native_view);
+  if (!window || !NSScreen.screens.firstObject) {
+    return 0;
+  }
+  [(NSTimer *)objc_getAssociatedObject(window, key) invalidate];
+  objc_setAssociatedObject(window, key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  NSRect to = GhostexGpuiCaptureCocoaFrame(x, y, width, height), from = window.frame;
+  if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion || !window.isVisible) {
+    [window setFrame:to display:YES animate:NO];
+    return 0;
+  }
+  __weak NSWindow *weakWindow = window;
+  __block NSRect last = from;
+  double began = NSProcessInfo.processInfo.systemUptime;
+  NSTimer *timer = [NSTimer
+      timerWithTimeInterval:1.0 / 120.0
+                    repeats:YES
+                      block:^(NSTimer *step) {
+                        NSWindow *moving = weakWindow;
+                        // The reader took hold of it.
+                        if (!moving || !NSEqualRects(moving.frame, last)) {
+                          [step invalidate];
+                          return;
+                        }
+                        double turned = speed * (NSProcessInfo.processInfo.systemUptime - began);
+                        double part = 1 - (1 + turned) * exp(-turned);
+                        BOOL there = part >= near || !moving.isVisible;
+                        NSRect now = to;
+                        if (!there) {
+                          now.origin.x = round(NSMinX(from) + (NSMinX(to) - NSMinX(from)) * part);
+                          now.origin.y = round(NSMinY(from) + (NSMinY(to) - NSMinY(from)) * part);
+                          now.size.width = round(NSWidth(from) + (NSWidth(to) - NSWidth(from)) * part);
+                          now.size.height = round(NSHeight(from) + (NSHeight(to) - NSHeight(from)) * part);
+                        }
+                        if (there) {
+                          [step invalidate];
+                        }
+                        [moving setFrame:now display:YES animate:NO];
+                        last = moving.frame;
+                      }];
+  objc_setAssociatedObject(window, key, timer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+  return seconds;
 }
 
 /// Lays the area-selection overlay over a whole screen, menu bar, notch and Dock included, from a
@@ -125,13 +193,6 @@ void GhostexGpuiCaptureCoverScreen(void *native_view, double x, double y, double
   }
   window.level = NSScreenSaverWindowLevel;
   GhostexGpuiCaptureSetWindowFrame(native_view, x, y, width, height);
-}
-
-/// Puts a window over the ones `GhostexGpuiCaptureCoverScreen` laid over the screens.
-void GhostexGpuiCaptureRaiseWindow(void *native_view) {
-  NSWindow *window = GhostexGpuiCaptureWindowOfView(native_view);
-  window.level = NSScreenSaverWindowLevel;
-  [window orderFrontRegardless];
 }
 
 /// Gives a see-through window the mouse only while the pointer is over the part that takes clicks.
@@ -650,19 +711,6 @@ bool GhostexGpuiScreensHaveSeparateSpaces(void) {
 /// Whether the primary mouse button is held down anywhere, so a window drag is still going.
 bool GhostexGpuiPrimaryMouseButtonDown(void) {
   return (NSEvent.pressedMouseButtons & 1) != 0;
-}
-
-/// Where the pointer is, from the top left of the main display, and whether its primary button is
-/// held. Asks Quartz and not AppKit, so any thread may call it.
-bool GhostexGpuiPenPointer(double *x, double *y, bool *pressed) {
-  CGEventRef event = CGEventCreate(NULL);
-  if (event == NULL) return false;
-  CGPoint location = CGEventGetLocation(event);
-  CFRelease(event);
-  *x = location.x;
-  *y = location.y;
-  *pressed = CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, kCGMouseButtonLeft);
-  return true;
 }
 
 /// Marks a window Ghostex put aside (`GhostexGpuiDetachChildWindow`), so the end of a drag that

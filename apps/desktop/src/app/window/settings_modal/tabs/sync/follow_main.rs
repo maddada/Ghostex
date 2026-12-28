@@ -7,7 +7,8 @@ use super::super::super::fields::{
 use super::super::super::palette::SettingsPalette;
 use super::{SyncTab, ago};
 use ghostex_gx_core::settings_sync::SYNC_CATEGORIES;
-use gpui::{AnyElement, Context, Div, IntoElement as _, ParentElement as _, Styled as _, px};
+use ghostex_i18n::{tr_args, tr_sent};
+use gpui::{AnyElement, Context, Div, IntoElement as _, ParentElement as _, Styled as _, div, px};
 use gpui_component::h_flex;
 use serde_json::{Value, json};
 
@@ -41,11 +42,21 @@ impl SyncTab {
             disabled,
             None,
             |page: &mut Self, _window, cx| {
-                page.call(
-                    "/api/answerSettingsSyncOffer",
-                    json!({ "accept": true }),
-                    cx,
-                )
+                if !page.has_main() {
+                    page.call(
+                        "/api/answerSettingsSyncOffer",
+                        json!({ "accept": true }),
+                        cx,
+                    );
+                    return;
+                }
+                let values = page.store.read(cx).values();
+                let off = SYNC_CATEGORIES
+                    .iter()
+                    .filter(|category| category.available && !values.bool(category.setting_key))
+                    .map(|category| category.setting_key)
+                    .collect();
+                page.ask_first(super::turn_on::Ask::Switches(off), cx);
             },
             cx,
         );
@@ -107,10 +118,37 @@ impl SyncTab {
         let at = backup.get("atMs").and_then(Value::as_u64).unwrap_or(now);
         let count = backup.get("count").and_then(Value::as_u64).unwrap_or(0);
         let disabled = self.loading || !self.rpc_available(cx);
-        let restore = settings_button(
+        let switches: Vec<String> = backup
+            .get("switches")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|label| label.as_str().map(str::to_string))
+            .collect();
+        let changes = super::list(backup, "changes");
+        let show = self.show_replaced;
+        let list_button = settings_button(
+            p,
+            "sync-backup-show",
+            if show {
+                "Hide the list"
+            } else {
+                "What changed"
+            },
+            None,
+            ButtonVariant::Outline,
+            false,
+            None,
+            |page: &mut Self, _window, cx| {
+                page.show_replaced = !page.show_replaced;
+                cx.notify();
+            },
+            cx,
+        );
+        let go_back = settings_button(
             p,
             "sync-restore-backup",
-            "Restore",
+            "Go back",
             None,
             ButtonVariant::Outline,
             disabled,
@@ -123,21 +161,50 @@ impl SyncTab {
         let row: AnyElement = setting_row(
             p,
             "syncFollowBackup",
-            RowSpec::new(format!("Your settings from before {main}")).hint(format!(
-                "{count} {} kept {}",
-                if count == 1 { "setting" } else { "settings" },
-                ago(now, at)
+            RowSpec::new(
+                tr_args(
+                    "Your settings from before {computer}",
+                    &[("computer", &main)],
+                )
+                .to_string(),
+            )
+            .hint(format!(
+                "{} · {}",
+                super::turn_on::count_settings(count as usize),
+                tr_sent(&ago(now, at))
             )),
             None,
-            restore,
+            h_flex()
+                .gap(px(8.0))
+                .child(list_button)
+                .child(go_back)
+                .into_any_element(),
             cx,
         );
-        settings_section(
-            p,
-            "Backup",
-            Some(format!("This computer took {main}'s settings and kept its own. Restore puts them back here; while it follows {main}, they reach {main} and your other computers too.").into()),
-            None,
-            vec![row],
+        let mut rows = vec![row];
+        if show {
+            rows.push(
+                div()
+                    .w_full()
+                    .px(px(20.0))
+                    .py(px(8.0))
+                    .children(super::turn_on::change_rows(p, &changes))
+                    .into_any_element(),
+            );
+        }
+        let mut description = tr_args(
+            "This computer uses {computer}'s settings and kept a copy of its own. Go back puts them back here.",
+            &[("computer", &main)],
         )
+        .to_string();
+        if !switches.is_empty() {
+            let switches: Vec<String> = switches.iter().map(|label| tr_sent(label)).collect();
+            description.push(' ');
+            description.push_str(&tr_args(
+                "It also turns these off for all your computers: {switches}.",
+                &[("switches", &switches.join(", "))],
+            ));
+        }
+        settings_section(p, "Go back", Some(description.into()), None, rows)
     }
 }

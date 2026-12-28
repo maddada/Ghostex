@@ -3,7 +3,7 @@
 pub(crate) mod export;
 mod frame;
 pub(crate) mod model;
-mod view;
+pub(crate) mod view;
 
 use std::path::PathBuf;
 
@@ -181,6 +181,7 @@ impl GhostexGpuiApp {
                 },
                 move |window, cx| {
                     crate::app::window::popup_frame::round_popup_window(window, px(12.0), false);
+                    crate::app::window::window_name::name_window(window, "Edit screenshot", cx);
                     let view = cx.new(|cx| EditorView::new(owner, source, reopened, commit, cx));
                     let focus = view.read(cx).focus.clone();
                     focus.focus(window, cx);

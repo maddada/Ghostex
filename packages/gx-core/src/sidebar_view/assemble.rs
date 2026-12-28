@@ -350,6 +350,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
                     icon,
                     color: space.color.clone(),
                     hidden: space.hidden,
+                    muted: space.muted,
                     joined_workspace: input.joined_spaces.get(&space.space_id).cloned(),
                     logo,
                     first_project,
@@ -421,6 +422,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
                         continue;
                     }
                     counts.count(session.row.counted_tile_status());
+                    row.muted_waiting += usize::from(session.row.waits_muted());
                 }
             }
             // The Hermes button is the selected slot while Bots is showing.

@@ -44,14 +44,19 @@ impl AccountsTab {
         let mut limit_rows = self.render_limit_rows(p, provider, &policy, busy, window, cx);
         let switching = policy["enabled"].as_bool() == Some(true)
             && policy["atLimit"].as_str() == Some("switch");
-        if provider == "claude" && switching {
+        // Continue on Opus and Auto-redeem are this computer's own settings, so they are not shown
+        // while another one is.
+        let here = self.shown_machine.is_none();
+        if provider == "claude" && switching && here {
             // Under the limit choice and Try first, above Retry after temporary errors (shown
             // while switching).
             let at = limit_rows.len().saturating_sub(1);
             limit_rows.insert(at, self.render_fable_fallback_row(p, cx));
         }
         rows.extend(limit_rows);
-        rows.extend(self.render_auto_redeem_rows(p, provider, cx));
+        if here {
+            rows.extend(self.render_auto_redeem_rows(p, provider, cx));
+        }
         let hairline = hsla(p.hairline);
         v_flex()
             .id(SharedString::from(format!("accounts-{provider}-rules-pane")))

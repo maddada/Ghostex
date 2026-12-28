@@ -76,6 +76,7 @@ pub mod storage_component;
 pub mod suggestion_types;
 pub mod tri;
 pub mod worktree_name;
+pub mod year_sign_in;
 
 pub use chat::*;
 pub use client_message::*;

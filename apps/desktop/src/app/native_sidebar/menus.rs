@@ -29,6 +29,8 @@ use gpui_component::Root;
 use serde_json::Value;
 
 pub(crate) use super::menu_state::{SidebarMenuAlign, menu_left_at_button};
+#[cfg(not(ghostex_web))]
+pub(crate) use turn_off::{turn_off_name, turn_off_x};
 
 /// The gap between a sidebar row or button and the menu hung from it.
 pub(crate) const SIDEBAR_MENU_OWNER_GAP: f32 = 3.0;
@@ -169,6 +171,27 @@ pub(super) fn label_menu_hotkeys(items: &mut Value) {
 }
 
 impl GhostexGpuiApp {
+    /// Whether this click on the button `trigger` closes the menu it opened, or already did as it
+    /// went down at `press`. An empty `trigger` is no button's.
+    pub(crate) fn native_sidebar_menu_toggled_shut(
+        &mut self,
+        trigger: &str,
+        press: Option<Point<Pixels>>,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let dismissed = self.native_sidebar.menu_dismissed_by_press.take();
+        if trigger.is_empty() {
+            return false;
+        }
+        let menu = self.native_sidebar.menu.as_ref();
+        if menu.is_some_and(|menu| menu.opened_by(trigger)) {
+            self.close_native_sidebar_menu(window, cx);
+            return true;
+        }
+        dismissed_by_same_press(dismissed.as_ref(), trigger, press)
+    }
+
     pub(crate) fn show_native_sidebar_menu(
         items: &Value,
         position: Point<Pixels>,
@@ -555,20 +578,11 @@ impl GhostexGpuiApp {
                     if app.close_titlebar_popup_of_pressed_button(window, cx) {
                         return;
                     }
-                    let dismissed = app.native_sidebar.menu_dismissed_by_press.take();
-                    if let Some((trigger, press)) = &toggle {
-                        if app
-                            .native_sidebar
-                            .menu
-                            .as_ref()
-                            .is_some_and(|menu| menu.opened_by(trigger))
-                        {
-                            app.close_native_sidebar_menu(window, cx);
-                            return;
-                        }
-                        if dismissed_by_same_press(dismissed.as_ref(), trigger, *press) {
-                            return;
-                        }
+                    let (trigger, press) = toggle
+                        .as_ref()
+                        .map_or(("", None), |(trigger, press)| (trigger.as_str(), *press));
+                    if app.native_sidebar_menu_toggled_shut(trigger, press, window, cx) {
+                        return;
                     }
                     let previous_focus = window.focused(cx);
                     let focus = cx.focus_handle();

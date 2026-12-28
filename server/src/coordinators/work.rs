@@ -1276,12 +1276,13 @@ impl<'a> WorkContext<'a> {
     }
 
     /// The coordinator's own In progress for `item`, or Not being worked on when it last changed
-    /// the item before the start of its last turn.
+    /// the item before the start of its last turn or the user set it down.
     fn coordinator_on(&self, item: &WorkItem) -> (&'static str, Value) {
-        let idle = self.idle_floor.is_some_and(|floor| {
-            DateTime::parse_from_rfc3339(coordinator_changed_at(item))
-                .is_ok_and(|at| at.with_timezone(&Utc) < floor)
-        });
+        let idle = is_set_down(item)
+            || self.idle_floor.is_some_and(|floor| {
+                DateTime::parse_from_rfc3339(coordinator_changed_at(item))
+                    .is_ok_and(|at| at.with_timezone(&Utc) < floor)
+            });
         if idle && item.asks.iter().any(WorkAsk::is_open) {
             // Nobody is on it but it asks the user something: the ball is theirs.
             ("needs", json!({ "kind": "user", "label": "You" }))
@@ -1437,6 +1438,23 @@ pub fn coordinator_changed_at(item: &WorkItem) -> &str {
         .rev()
         .find(|event| !matches!(event.kind.as_str(), "answer" | "settle" | "moved"))
         .map_or(item.created_at.as_str(), |event| event.at.as_str())
+}
+
+/// The user moved `item` to Not being worked on on the board. Stored as In progress, whose quiet
+/// half that group is, with a `moved` event: `idle` is no stored status, and a gxserver from before
+/// this skips the event and works the group out as ever.
+pub(super) fn set_down_by_user(item: &mut WorkItem, at: &str) {
+    item.record("moved", status_heading("idle"), at);
+}
+
+/// Whether the user's move to Not being worked on is the last thing that happened to `item`: any
+/// change since then, the coordinator's or the user's own next move, takes it up again.
+fn is_set_down(item: &WorkItem) -> bool {
+    item.history
+        .iter()
+        .rev()
+        .find(|event| !matches!(event.kind.as_str(), "answer" | "settle"))
+        .is_some_and(|event| event.kind == "moved" && event.text == status_heading("idle"))
 }
 
 /// `W12`, `w12`, `B12` (the board's name for the same item) or `12`.
@@ -2303,6 +2321,7 @@ fn thread_value(thread: &WorkThread, row: Option<&Value>) -> Value {
         "waitKind",
         "waitSummary",
         "waitResetsAt",
+        "noReply",
     ] {
         let value = text(row, key);
         if !value.is_empty() {
@@ -2314,6 +2333,9 @@ fn thread_value(thread: &WorkThread, row: Option<&Value>) -> Value {
             out[key] = json!(true);
         }
     }
+    if !text(row, "resolvedAt").is_empty() {
+        out["closed"] = json!(true);
+    }
     if let Some(needs) = row.get("waitNeedsUser").and_then(Value::as_bool) {
         out["waitNeedsUser"] = json!(needs);
     }
@@ -2322,6 +2344,28 @@ fn thread_value(thread: &WorkThread, row: Option<&Value>) -> Value {
     }
     if let Some(links) = row.get("links").filter(|links| links.is_array()) {
         out["links"] = links.clone();
+    }
+    out
+}
+
+/// The thread that asked, as [`thread_value`] names it: only what tells who it is and whether it
+/// still takes a message.
+fn asker_value(thread: &WorkThread, row: Option<&Value>) -> Value {
+    let mut out = json!({
+        "serverId": thread.server_id,
+        "projectId": thread.project_id,
+        "sessionId": thread.session_id,
+    });
+    if let Some(row) = row {
+        for key in ["title", "state", "agent", "noReply"] {
+            let value = text(row, key);
+            if !value.is_empty() {
+                out[key] = json!(value);
+            }
+        }
+        if !text(row, "resolvedAt").is_empty() {
+            out["closed"] = json!(true);
+        }
     }
     out
 }
@@ -2358,6 +2402,10 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
         },
         "asks": item.asks.iter().map(|ask| {
             let mut out = ask_value(ask);
+            // Whose question it was, by name: what stands under Recent says so.
+            if let Some(thread) = &ask.from_thread {
+                out["fromThread"] = asker_value(thread, context.thread(thread));
+            }
             // Back after a day as a reminder, with its own choices (question_waits.rs).
             if ask.is_open() && !ask.is_snoozed(context.now) && context.waited_a_day_on(&ask.tag) {
                 out["reminder"] = json!(true);
@@ -5701,7 +5749,14 @@ pub fn handle_work_request(
             } else {
                 None
             };
+            let was_set_down = is_set_down(&item);
             apply_edit(&mut item, params, &now, open_live_page_tag.as_deref())?;
+            if params.get("setDown").and_then(Value::as_bool) == Some(true) {
+                set_down_by_user(&mut item, &now);
+            } else if was_set_down && explicit_status && is_set_down(&item) {
+                // Back to In progress, which it is stored as already.
+                item.record("status", status_heading(&item.status), &now);
+            }
             if params.get("reminder").and_then(Value::as_bool) == Some(true) {
                 if item.status != "later" || item.reason != "reminder" {
                     item.status = "later".to_string();

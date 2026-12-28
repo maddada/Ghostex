@@ -20,12 +20,13 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 use serde_json::Value;
 
-use super::menus::{MenuItems, item_menu};
+use super::menus::{MenuItems, MenuPlace, item_menu};
 use super::motion::{Rows, row_name};
 use super::page::{InboxPage, ListedRow, row_key, session_of};
 use super::parts::{
     COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, icon_button, small_button,
 };
+use crate::app::gx_store::done_words;
 use crate::app::native_chat::fonts::label_width;
 use crate::app::native_chat::{DISMISS_ICON, QUEUE_ICON, rest_word};
 use crate::app::native_sidebar::status::{APPROVAL_COLOR, QUESTION_COLOR};
@@ -234,7 +235,7 @@ impl InboxPage {
         let open_key = key.clone();
         let menu: MenuItems = Rc::new({
             let (listed, session, key) = (listed.clone(), session, key.clone());
-            move || item_menu(&session, listed.get(), &key, false, false, false)
+            move || item_menu(&session, listed.get(), &key, MenuPlace::Row, false, false)
         });
         let more = menu.clone();
         let menu_name = format!("inbox-row-menu-{key}");
@@ -513,7 +514,7 @@ impl InboxPage {
                                 session.clone(),
                                 &row,
                                 command.clone(),
-                                Some(format!("Approved: {title}")),
+                                Some(done_words("Approved", &title)),
                                 cx,
                             )
                         }))
@@ -528,7 +529,7 @@ impl InboxPage {
                                 session.clone(),
                                 &row,
                                 row["read"].clone(),
-                                Some(format!("Seen: {title}")),
+                                Some(done_words("Seen", &title)),
                                 cx,
                             )
                         }))
@@ -550,7 +551,7 @@ impl InboxPage {
                     let (session, row) = (session.clone(), row.clone());
                     let says = text(answer, "label").to_string();
                     let command = answer["command"].clone();
-                    let words = format!("{says}: {title}");
+                    let words = done_words(&format!("Sent: {says}"), &title);
                     small_button(id(label), None, label, false, p)
                         .min_w(width)
                         .justify_center()
@@ -602,14 +603,14 @@ impl InboxPage {
                     QUEUE_ICON,
                     suggestion_types::QUEUE_IT,
                     &queue_it["command"],
-                    format!("{queued}: {title}"),
+                    done_words(&queued, &title),
                 ),
                 (
                     "dismiss",
                     DISMISS_ICON,
                     suggestion_types::DISMISS,
                     &dismiss,
-                    format!("Dismissed: {title}"),
+                    done_words("Dismissed", &title),
                 ),
             ] {
                 if !command.is_object() {
@@ -639,7 +640,7 @@ impl InboxPage {
                     let (session, row) = (session.clone(), row.clone());
                     let (label, command) =
                         (text(answer, "label").to_string(), answer["command"].clone());
-                    let words = format!("{label}: {title}");
+                    let words = done_words(&format!("Sent: {label}"), &title);
                     let tip = text(answer, "tooltip").to_string();
                     buttons.push(
                         small_button(id(&format!("answer-{index}")), None, label, false, p)

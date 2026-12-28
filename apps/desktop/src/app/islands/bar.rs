@@ -17,7 +17,7 @@ use super::bar_buttons::{self, SlotLook};
 use super::middle_click::BarButton;
 use super::page_bar::{OUTSIDE, PageAsked, PageFace, PageWish, page_controls_least};
 use super::stage::{AddTabAsked, CloseAsked, Face, Favicon, IslandsStage};
-use super::tabs::{BETWEEN, FROM_EDGE, readable};
+use super::tabs::{BETWEEN, FROM_EDGE, readable, second_of_two};
 use crate::GhostexGpuiApp;
 use crate::app::consts::{TITLEBAR_ICON_DOTS, TITLEBAR_ICON_MAXIMIZE, TITLEBAR_ICON_TERMINAL};
 use crate::app::helpers::*;
@@ -293,18 +293,24 @@ impl IslandsStage {
             (None, _) => NAME_LEAST,
         };
         let spare = free - name;
-        let outside = page.is_some_and(|page| page.web) && spare >= OUTSIDE;
+        let opens =
+            page.is_some_and(|page| page.web || self.typed_address(content, page, cx).is_some());
+        let outside = opens && spare >= OUTSIDE;
         let outside_room = if outside { OUTSIDE } else { 0.0 };
         let (slots, named) =
             self.bar_slots_in(tile, width, spare - outside_room, free - marks, window, cx);
+        let taken = bar_buttons::width(&slots, named, window);
+        let views = self.bar_views(tile, spare - outside_room - taken);
         let (more_owner, place, places) = {
             // Its menu has what is not in it.
             let mut bars = self.bars.borrow_mut();
             let drawn = bars.entry(id).or_default();
             drawn.outside = outside;
+            drawn.outside_at.set(None);
             drawn.tabs.borrow_mut().clear();
             drawn.buttons.borrow_mut().clear();
             drawn.slots = slots.iter().map(|(slot, ..)| *slot).collect();
+            drawn.views = views.iter().map(|view| view.mode).collect();
             (
                 drawn.more.clone(),
                 drawn.place.clone(),
@@ -320,8 +326,8 @@ impl IslandsStage {
             .iter()
             .any(|(slot, ..)| *slot == HeaderSlot::SessionDetails);
         let cards = current.then(|| self.cards_hang_from_dots(details_too, cx));
-        let buttons = ends + bar_buttons::width(&slots, named, window);
-        let slots = self.render_bar_slots(tile, &slots, named, window, cx);
+        let buttons = ends + taken + views.len() as f32 * (BUTTON + GAP);
+        let slots = self.render_bar_slots(tile, &slots, views, named, window, cx);
         let controls = page_controls_least(true) + outside_room;
         let beside = room - add_tab_room - buttons - 2.0 * GAP - controls;
         let annotate = beside >= if alone { marks } else { NAME_LEAST };
@@ -501,9 +507,14 @@ impl IslandsStage {
                             label,
                             keys,
                         )
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(CloseAsked(Action::CloseTab(id, front)));
-                        }))
+                        .on_click(cx.listener(
+                            move |stage, event: &ClickEvent, _, cx| {
+                                if !second_of_two(event) {
+                                    stage.click_closed = true;
+                                    cx.emit(CloseAsked(Action::CloseTab(id, front)));
+                                }
+                            },
+                        ))
                     }),
             )
     }

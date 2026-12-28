@@ -41,6 +41,20 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
     if !owns(state) {
         return;
     }
+    if which(state) {
+        if !state.ends_with("-one") {
+            let name = std::env::var("GHOSTEX_DEMO_OTHER_NAME").unwrap_or("Studio Mac".into());
+            settings.insert(
+                "remoteMachines".into(),
+                json!([
+                    { "id": "remote-1", "name": name, "sshHost": "studio", "sshUser": "sam" },
+                    { "id": "remote-2", "name": "Office PC", "sshHost": "office", "sshUser": "sam" },
+                    { "id": "remote-3", "name": "Home server", "sshHost": "home", "sshUser": "sam" }
+                ]),
+            );
+        }
+        return;
+    }
     settings.insert(
         "remoteMachines".into(),
         json!([
@@ -51,7 +65,33 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
     );
 }
 
+/// `machines-which-<page>` (this computer), with `-there` (Studio Mac picked), `-away` (Office PC
+/// picked, which is off), `-open` (the list open) or `-one` (one computer only) after it.
+fn which(state: &str) -> bool {
+    state.starts_with("machines-which-")
+}
+
+pub(super) fn which_open_select(state: &str) -> bool {
+    which(state) && state.ends_with("-open")
+}
+
 pub(super) fn open_message(state: &str) -> Option<Value> {
+    if let Some(rest) = state.strip_prefix("machines-which-") {
+        let (page, how) = rest.split_once('-').unwrap_or((rest, ""));
+        // The state arrives in lower case; the pages' ids keep their capitals.
+        let page = crate::settings_modal::model::SettingsTabId::RAIL_ORDER
+            .into_iter()
+            .map(|tab| tab.id())
+            .find(|id| id.eq_ignore_ascii_case(page))
+            .unwrap_or(page);
+        let mut open = json!({ "initialTab": page });
+        match how {
+            "there" => open["initialMachineId"] = json!("remote-1"),
+            "away" => open["initialMachineId"] = json!("remote-2"),
+            _ => {}
+        }
+        return Some(open);
+    }
     Some(match state {
         "machines-agents" | "machines-old" | "machines-windows" => {
             json!({ "initialTab": "agents", "initialMachineId": "remote-1" })
@@ -93,12 +133,15 @@ pub(super) fn answers(message: &Value) -> Vec<Value> {
     }
     vec![json!({
         "type": "remoteMachineConnectStates",
-        "states": { "remote-1": "connected", "remote-2": "sshFailed" },
+        "states": { "remote-1": "connected", "remote-2": "sshFailed", "remote-3": "connected" },
     })]
 }
 
 /// Kubuntu VM's scripted gxserver; the `machines-windows*` states answer as a Windows machine.
 pub(super) fn remote_rpc(state: &str, path: &str, params: &Value) -> Result<Value, String> {
+    if which(state) && path == "/api/agentAccounts" {
+        return Ok(super::settings_f1::studio_accounts());
+    }
     if state == "machines-computers" && path == "/api/agentAccounts" {
         return Ok(super::settings_f1::computers_remote_accounts(params));
     }

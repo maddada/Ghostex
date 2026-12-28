@@ -36,4 +36,6 @@ pub enum Action {
     /// By its place from the top.
     Lane(usize),
     LaneById(LaneId),
+    /// Takes a lane with nothing open out of the strip.
+    DropLane(LaneId),
 }

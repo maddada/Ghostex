@@ -73,6 +73,7 @@
 //! for or Workers. What the supervisor decides already reaches the user through the asks it
 //! answers or leaves, and if a background session ever needs the user (an ask/Needs input,
 //! approval, stuck or blocked), that is not `Finished` and still alerts.
+//! - Nothing of a muted project alerts (CDXC:Mute in server/src/inbox_list/mutes.rs).
 //! SEE-ALSO: server/src/presentation/attention_alerts.rs (the stamps), server/src/notification_feed/producer.rs
 //! (rows and pushes), server/src/worker_alerts.rs (`is_background_session`),
 //! apps/desktop/src/app/gx_store/attention/host.rs (sound and banner),

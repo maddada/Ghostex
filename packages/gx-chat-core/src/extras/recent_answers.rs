@@ -9,8 +9,8 @@
 //! (Q413, was one hour, at most 12), shows 5 rows then a way into a full history window (Q412 C),
 //! gives each row the same kind icon as the open Needs you rows in green with a denied approval
 //! staying red (Q414 B), and a click opens the same panel as an open ask, marked answered and
-//! read only (pages open as themselves, locked; forms in the Resources modal). Nothing in it can be
-//! changed or sent again.
+//! read only (pages open as themselves, locked; forms in the Resources modal). What its menu still
+//! does since 2026-12-28 is in `recent_menu.rs`, with the user's words.
 //!
 //! CDXC:Coordinators 2026-12-08 DECISION:
 //! User, dropping the "Marked 1 status seen · Undo" toast: "i want to be able to mark as unread
@@ -20,7 +20,8 @@
 //! on every client through gxserver: a status under Statuses (a page un-seen and un-opened, a
 //! to-do style status unseen), a to-do (answered, done or dismissed, which now also waits in
 //! Recent) open again under Pings or Blocked. An answered question, form, work item ask or
-//! approval has already reached the agent and a finished work item is done, so they carry none.
+//! approval has already reached the agent and a finished work item is done, so they carry none:
+//! a question's other answers are Change my answer (`recent_menu.rs`).
 
 use serde_json::{json, Value};
 

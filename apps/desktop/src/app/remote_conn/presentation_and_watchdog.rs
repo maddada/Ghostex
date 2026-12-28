@@ -201,6 +201,7 @@ impl GhostexGpuiApp {
                 if this
                     .update(cx, |this, cx| {
                         this.validate_gpui_remote_gxserver_connections(false, cx);
+                        this.keep_passed_on_ports(cx);
                         // A connected machine's Ghostex version and update, read again every half hour (app_update.rs).
                         this.refresh_expired_remote_app_updates(cx);
                         // Connected computers' registrations, renewed once a minute (connected_computers.rs).

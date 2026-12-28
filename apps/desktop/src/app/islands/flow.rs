@@ -7,7 +7,7 @@
 //! CDXC:Islands 2026-12-25 DECISION:
 //! User (Q135, "One strip per project"): "for each project you have in sidebar that's 1 project in flow mode and u can open sessions and view panes and close them in the flow mode main area". So a strip can't be made, named, merged or deleted. The sidebar's No project and Ghostex AI are one strip each like any project, where every chat of theirs had one of its own before.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use ghostex_gx_core::flow_lanes::FlowList;
@@ -29,10 +29,14 @@ const BOX_DELAY: Duration = Duration::from_millis(300);
 pub(super) struct LaneBook {
     flow: HashMap<LaneId, String>,
     ids: HashMap<String, LaneId>,
+    /// The projects of the empty lanes, as the sidebar last had them (empty_project.rs).
+    pub(super) of: HashMap<LaneId, Vec<ProjectKey>>,
     /// The lanes gone to, the last one last.
     visited: Vec<LaneId>,
     /// The empty message box was put up since the strip had something open.
     boxed: bool,
+    /// The unused chats that are all there is of their strip: a message box, which nobody opened.
+    pub(super) message_boxes: HashSet<ContentId>,
     /// A chat goes to another lane by the user's hand in the sidebar, and the view stays.
     stays: bool,
     /// The window came back from Classic, where another Space may have been picked since, and the
@@ -53,6 +57,12 @@ impl LaneBook {
     pub(super) fn is(&mut self, lane: LaneId, flow: &str) {
         self.flow.insert(lane, flow.to_string());
         self.ids.insert(flow.to_string(), lane);
+    }
+
+    /// The strip is another lane of the sidebar from now on.
+    pub(super) fn is_now(&mut self, lane: LaneId, flow: &str) {
+        self.ids.retain(|_, id| *id != lane);
+        self.is(lane, flow);
     }
 
     /// The strip's id for a lane of the sidebar, a new one when it has none yet.
@@ -85,6 +95,7 @@ impl GhostexGpuiApp {
         let Some((stage, list)) = self.islands.stage.clone().zip(self.gx_store_flow_list()) else {
             return;
         };
+        self.empty_projects_follow(&stage, cx);
         let rows = self.islands_rows(&stage, &list, cx);
         if std::mem::take(&mut self.islands.lanes.back) && space_switch_restores() {
             let focused = stage.read(cx).scene.focused().map(|t| t.content().id);
@@ -336,11 +347,23 @@ impl GhostexGpuiApp {
         let open: Vec<ContentId> = open.map(|content| content.id).collect();
         let lane = scene.lanes.current();
         let current = lane.and_then(|lane| lane.focused()).map(|t| t.content().id);
-        let Some(from) = current.and_then(|id| open.iter().position(|known| *known == id)) else {
-            return;
-        };
+        let from = current.and_then(|id| open.iter().position(|known| *known == id));
         let count = open.len();
-        let next = (1..count)
+        if count == 0 {
+            return;
+        }
+        let (from, steps) = match from {
+            Some(from) => (from, 1..count),
+            // In an empty strip: between the chats of those above it and of those below.
+            None if lane.is_some_and(|lane| lane.is_empty()) => {
+                let above = scene.lanes.list()[..scene.lanes.at()].iter();
+                let above = above.flat_map(|lane| lane.contents()).count();
+                let from = if reverse { above } else { above + count };
+                (from - !reverse as usize, 1..count + 1)
+            }
+            None => return,
+        };
+        let next = steps
             .map(|step| match reverse {
                 true => open[(from + count - step) % count],
                 false => open[(from + step) % count],
@@ -355,8 +378,8 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Another Space was picked: the strip has its lanes now, and goes to the one used last that has
-    /// something open. At Home that is a chat without a lane. With nothing open it is an empty message
+    /// Another Space was picked: the strip has its lanes now, and goes to the one used last, also when that
+    /// is an empty project. At Home that is a chat without a lane. Without any it is an empty message
     /// box.
     pub(crate) fn islands_show_space(&mut self, cx: &mut Context<Self>) {
         let Some((stage, list)) = self.islands.stage.clone().zip(self.gx_store_flow_list()) else {
@@ -394,9 +417,9 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// With nothing open the window is an empty message box.
+    /// Without any strip the window is an empty message box.
     ///
-    /// CDXC:Islands 2026-12-23 DECISION: User (Q17): a new person sees just a message box.
+    /// CDXC:Islands 2026-12-23 DECISION: User (Q17): a new person sees just a message box. Since 2026-12-28 a project whose last pane was closed stays, empty (empty_project.rs), so this is for a window or Space nothing was opened in yet.
     /// WHY: it waits for the first setup, which opens a chat with the agent picked there. A box made behind it is one with the agent from before the pick, and stays in the sidebar as a second empty chat.
     pub(crate) fn islands_put_message_box(&mut self, cx: &mut Context<Self>) {
         // The box would take the Inbox's place; it comes once the strip is back.

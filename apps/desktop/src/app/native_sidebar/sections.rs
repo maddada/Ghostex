@@ -227,9 +227,14 @@ impl GhostexGpuiApp {
     }
 }
 
-/// The accent a section heading (or a group header, `project_header.rs`) takes while a dragged
-/// session would land in it.
+/// The blue of what a drop would land in.
+pub(super) fn drop_tint() -> gpui::Hsla {
+    gpui::Hsla::from(rgb(0x60a5fa)).opacity(0.18)
+}
+
+/// The accent a section heading or a Space's button takes while a dragged session would land in it.
+/// A project's header is tinted over the sidebar instead (drop_lines.rs).
 pub(super) fn section_drop_highlight<E: Styled>(row: E, _scale: f32) -> E {
-    row.bg(rgb(0x60a5fa).opacity(0.18))
+    row.bg(drop_tint())
         .text_color(chrome_color(0xd8d8d8, 0x292929).opacity(0.9))
 }

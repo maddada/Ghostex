@@ -196,6 +196,7 @@ impl GhostexGpuiApp {
                     .w(px(20.0 * scale))
                     .on_click(cx.listener(|app, _, _, cx| {
                         cx.stop_propagation();
+                        app.note_native_sidebar_opening(false);
                         app.native_sidebar.chief_others_expanded =
                             !app.native_sidebar.chief_others_expanded;
                         cx.notify();
@@ -1139,6 +1140,7 @@ impl GhostexGpuiApp {
         } else {
             "Ghostex AI didn't start"
         };
+        let asked = self.gx_store_asked_from();
         cx.spawn(async move |this, cx| {
             // A chat that changes its agent answers once the new one is up.
             let answer = crate::app::gx_store::gx_rpc_with_timeout(
@@ -1162,7 +1164,7 @@ impl GhostexGpuiApp {
                         chief["projectId"].as_str().zip(chief["sessionId"].as_str())
                     else {
                         if let Some(group_id) = staged_group_id.as_deref() {
-                            app.cancel_agent_launch_placeholder_for_group(Some(group_id), cx);
+                            app.cancel_agent_launch_placeholder_for_group(None, Some(group_id), cx);
                         }
                         return;
                     };
@@ -1175,20 +1177,22 @@ impl GhostexGpuiApp {
                     let created = matches!(result["status"].as_str(), Some("created" | "replaced"));
                     if !created {
                         if let Some(group_id) = staged_group_id.as_deref() {
-                            app.cancel_agent_launch_placeholder_for_group(Some(group_id), cx);
+                            app.cancel_agent_launch_placeholder_for_group(None, Some(group_id), cx);
                         }
                         let row_id =
                             Self::native_sidebar_chief_row_id(&machine, project_id, session_id);
                         app.focus_native_sidebar_chief(&row_id, cx);
                     } else if machine.is_empty() || machine == ghostex_gx_core::LOCAL_MACHINE_ID {
                         if app.discard_created_session_if_placeholder_closed_by_user(
-                            None, project_id, session_id, cx,
+                            None, project_id, session_id, None, cx,
                         ) {
                             return;
                         }
-                        app.gx_store_focus_created_session(
-                            project_id,
-                            session_id,
+                        let session = ghostex_gx_core::SessionKey::local(project_id, session_id);
+                        app.claim_agent_launch_placeholder(&session, None, cx);
+                        app.gx_store_open_created_session(
+                            &asked,
+                            &session,
                             false,
                             Some("chat"),
                             cx,
@@ -1198,32 +1202,29 @@ impl GhostexGpuiApp {
                             Some(&machine),
                             project_id,
                             session_id,
+                            None,
                             cx,
                         ) {
                             return;
                         }
-                        app.adopt_remote_agent_launch_placeholder(
-                            &machine, project_id, session_id, cx,
-                        );
                         let session = ghostex_gx_core::SessionKey::remote(
                             machine.clone(),
                             project_id.to_string(),
                             session_id.to_string(),
                         );
-                        let payload = ghostex_gx_core::open_remote_session_terminal(
-                            &session.to_sidebar_session_id(),
+                        app.claim_agent_launch_placeholder(&session, None, cx);
+                        app.gx_store_open_created_session(
+                            &asked,
+                            &session,
                             false,
                             Some("chat"),
-                        );
-                        app.receive_sidebar_native_project_path_action_payload(
-                            &payload.to_string(),
                             cx,
                         );
                     }
                 }
                 Err(error) => {
                     if let Some(group_id) = staged_group_id.as_deref() {
-                        app.cancel_agent_launch_placeholder_for_group(Some(group_id), cx);
+                        app.cancel_agent_launch_placeholder_for_group(None, Some(group_id), cx);
                     }
                     if app.ask_after_native_sidebar_chief_refusal(
                         &machine,

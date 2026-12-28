@@ -17,6 +17,33 @@ pub(super) struct Screen {
     pub(super) unit: f32,
 }
 
+impl Screen {
+    /// Free of the app's zoom, to keep: a screen is the same one at another zoom.
+    pub(super) fn kept(self) -> Self {
+        self.scaled(crate::app::app_zoom::app_zoom())
+    }
+
+    /// A `kept` one at the zoom the app has now.
+    pub(super) fn now(self) -> Self {
+        self.scaled(1.0 / crate::app::app_zoom::app_zoom())
+    }
+
+    fn scaled(self, zoom: f32) -> Self {
+        // Points grow with the zoom; device pixels don't, but there are more of them in a point.
+        if cfg!(target_os = "macos") {
+            Self {
+                usable: self.usable.map(|side| side * zoom),
+                ..self
+            }
+        } else {
+            Self {
+                unit: self.unit / zoom,
+                ..self
+            }
+        }
+    }
+}
+
 pub(super) struct Desktop {
     pub(super) screens: Vec<Screen>,
     /// The main window is minimised.
@@ -111,15 +138,21 @@ mod os {
         frame: Bounds<Pixels>,
         _: bool,
         _: bool,
+        pressed: bool,
         cx: &mut AsyncWindowContext,
     ) {
         let Ok(Some(native)) = cx.update(|window, _| native(window)) else {
             return;
         };
         // Outside any update, as `frame::keep_moved_frame` moves it: AppKit reports the frame at once.
-        platform::set_window_frame(native, frame, 1.0);
+        let on_its_way = if pressed {
+            platform::glide_window_to_frame(native, frame)
+        } else {
+            platform::set_window_frame(native, frame, 1.0);
+            std::time::Duration::ZERO
+        };
         cx.background_executor()
-            .timer(std::time::Duration::from_millis(30))
+            .timer(on_its_way + std::time::Duration::from_millis(30))
             .await;
         // Closed meanwhile, its view is gone.
         if cx.update(|_, _| ()).is_ok() {
@@ -197,7 +230,8 @@ mod os {
             unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut across, &mut down) };
             screens.push(Screen {
                 usable: bounds(info.rcWork),
-                unit: across as f32 / USER_DEFAULT_SCREEN_DPI as f32,
+                unit: across as f32 / USER_DEFAULT_SCREEN_DPI as f32
+                    * crate::app::app_zoom::app_zoom(),
             });
         }
         1
@@ -247,6 +281,7 @@ mod os {
 
     pub(in super::super) async fn place(
         frame: Bounds<Pixels>,
+        _: bool,
         _: bool,
         _: bool,
         cx: &mut AsyncWindowContext,
@@ -307,6 +342,7 @@ mod os {
         // The scale follows the screen the app is on, so it may be another one than back then.
         let unit = crate::linux_x11_scale::detected_scale()
             .and_then(|scale| scale.fixed.or(scale.automatic))
+            .map(|scale| scale * crate::app::app_zoom::app_zoom())
             .unwrap_or(screens[0].unit);
         for screen in &mut screens {
             screen.unit = unit;
@@ -386,6 +422,7 @@ mod os {
         frame: Bounds<Pixels>,
         was_maximized: bool,
         light: bool,
+        _: bool,
         cx: &mut AsyncWindowContext,
     ) {
         if was_maximized {

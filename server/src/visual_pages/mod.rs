@@ -26,6 +26,7 @@ mod forward;
 mod gone;
 mod guards;
 mod guest;
+mod held;
 mod images;
 mod import;
 mod kit;
@@ -107,6 +108,9 @@ pub(crate) use guards::{
 };
 pub(crate) use guest::{
     guest_file_page, guest_page, guest_page_answers_message, save_guest_answers,
+};
+pub(crate) use held::{
+    is_hold_route, note_answered as note_held_answered, submit_http as submit_hold_http,
 };
 pub(crate) use images::{is_image_route, read as read_page_image, save as save_page_image};
 pub(crate) use import::{

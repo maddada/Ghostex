@@ -42,6 +42,8 @@ pub(crate) mod token_paste;
 mod usage_flow;
 mod views;
 pub(crate) mod widgets;
+mod year_sign_in;
+mod year_state;
 
 use super::super::fields::{FieldStates, SettingsPage, SizedButtonSize, SizedButtonVariant};
 use super::super::fields::{settings_list_item, settings_section, settings_sized_button};
@@ -167,8 +169,10 @@ pub(crate) struct AccountsTab {
     /// Every other computer's accounts as an account's Computers list last read them, by
     /// computer (`local` for this one), with when the read started (`computers.rs`).
     pub(crate) computer_reads: HashMap<String, (computers::ComputerRead, std::time::Instant)>,
-    /// The Claude accounts' long-lasting tokens (`long_token.rs`).
+    /// The Claude accounts' one-year tokens, one account at a time (`long_token.rs`).
     long_tokens: long_token::LongTokens,
+    /// Sign in to Claude once a year, all accounts and computers at once (`year_sign_in.rs`).
+    pub(crate) year: year_state::YearSignIn,
 }
 
 /// Where the page's machine pick stands.
@@ -201,6 +205,8 @@ pub(crate) enum Pane {
     SetUpHub,
     /// Set up a hub's first step: create a new hub or connect one you run (`hub_wizard.rs`).
     HubWizard,
+    /// Sign in once a year, and how it stands (`year_sign_in.rs`).
+    YearSignIn,
     /// A saved CLIProxyAPI hub (its id).
     Hub(String),
     /// One account a hub pools (its row id), read only.
@@ -307,6 +313,7 @@ impl AccountsTab {
             install_then_sign_in: HashSet::new(),
             computer_reads: HashMap::new(),
             long_tokens: Default::default(),
+            year: Default::default(),
         };
         // Opened on a machine (a remote session's Reconnect, or a pick made on another page): the
         // page starts there, so the pane and sign-in the opener asked for are kept.
@@ -396,6 +403,9 @@ impl AccountsTab {
     fn sync_machine(&mut self, cx: &mut Context<Self>) -> MachineShown {
         let picked = self.store.read(cx).picked_machine().map(str::to_string);
         if picked != self.shown_machine {
+            // A sign-in asked for on the computer left behind never starts on this one: both can have
+            // an account of the same id.
+            self.pending_reconnect = None;
             self.shown_machine = picked.clone();
             self.pane = None;
             self.pending_job = None;
@@ -429,26 +439,28 @@ impl AccountsTab {
     /// button that can't work.
     fn render_unreachable_section(&mut self, name: &str, cx: &mut Context<Self>) -> AnyElement {
         let p = self.store.read(cx).palette();
-        let show_here = settings_sized_button(
-            &p,
-            "accounts-show-this-computer",
-            "Show this computer's accounts",
-            None,
-            None,
-            SizedButtonVariant::Outline,
-            SizedButtonSize::Sm,
-            false,
-            None,
-            |page: &mut Self, _window, cx| {
-                page.pending_reconnect = None;
-                let store = page.store.clone();
-                store.update(cx, |store, cx| store.set_picked_machine(None, cx));
-            },
-            cx,
-        );
+        // Gx Max has Back to this computer in the title (../computer_title.rs).
+        let show_here = self.store.read(cx).request().air.then(|| {
+            settings_sized_button(
+                &p,
+                "accounts-show-this-computer",
+                "Show this computer's accounts",
+                None,
+                None,
+                SizedButtonVariant::Outline,
+                SizedButtonSize::Sm,
+                false,
+                None,
+                |page: &mut Self, _window, cx| {
+                    let store = page.store.clone();
+                    store.update(cx, |store, cx| store.set_picked_machine(None, cx));
+                },
+                cx,
+            )
+        });
         settings_section(
             &p,
-            "Configuration",
+            "",
             None,
             None,
             vec![settings_list_item(
@@ -463,7 +475,7 @@ impl AccountsTab {
                         ))
                         .into_any_element(),
                 ),
-                Some(show_here),
+                show_here,
             )],
         )
         .map(IntoElement::into_any_element)
@@ -797,7 +809,7 @@ impl AccountsTab {
             Pane::Rules(provider) | Pane::Add(provider) => providers.contains(provider),
             Pane::AddWizard | Pane::AddUsage(_) => true,
             Pane::AddHub => data.hubs().is_some(),
-            Pane::SetUpHub | Pane::HubWizard => true,
+            Pane::SetUpHub | Pane::HubWizard | Pane::YearSignIn => true,
             Pane::Hub(id) => data.hub(id).is_some(),
             Pane::HubAccount(id) => data.hub_account(id).is_some(),
         };
@@ -1028,23 +1040,6 @@ impl Render for AccountsTab {
             blocks.push(PageBlock::section("accounts", section));
             return settings_page(&self.store, SettingsTabId::Accounts, &p, blocks, cx);
         }
-        let store = self.store.clone();
-        if let Some(picker) = super::machine_picker::render_machine_picker_described(
-            self,
-            &p,
-            &store,
-            |shown| match shown {
-                Some(name) => format!(
-                    "Showing the accounts saved on {name}. Sign-ins run there, and their sign-in page opens here."
-                ),
-                None => "Pick a connected computer to see its accounts and sign them in from here."
-                    .to_string(),
-            },
-            window,
-            cx,
-        ) {
-            blocks.push(PageBlock::section("accounts-machine", picker));
-        }
         if self.shown_machine.is_some()
             && let Some(name) =
                 super::machine_picker::picked_machine_choice(&self.store.clone(), cx)
@@ -1060,8 +1055,10 @@ impl Render for AccountsTab {
         {
             blocks.push(PageBlock::section("followMain", note));
         }
+        // The wizard's steps stand alone.
         if self.shown_machine.is_none()
             && !searching
+            && !matches!(self.pane, Some(Pane::YearSignIn))
             && let Some(row) = super::follow_main::follow_main_section(
                 self,
                 &p,

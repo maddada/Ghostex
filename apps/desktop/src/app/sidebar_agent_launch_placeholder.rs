@@ -1,7 +1,7 @@
+use crate::GpuiWorkspaceTerminalSessionKey;
 use crate::app::core::*;
 use crate::app::helpers::agents_hub::agent_hook_status::*;
 use crate::app::helpers::remote::attach::*;
-use crate::app::helpers::remote::types::*;
 use crate::app::helpers::sidebar::env_and_bridge::*;
 use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 use crate::app::model::focus_and_keyboard::*;
@@ -10,6 +10,7 @@ use crate::app::model::sidebar_bridge_messages::*;
 use crate::app::model::terminal_mount_slots::*;
 use crate::app::model::terminal_session_state::*;
 use crate::shared_settings;
+use ghostex_gx_core::SessionKey;
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
@@ -22,6 +23,14 @@ pub(crate) struct AgentLaunchPlaceholder {
     shell_session_id: TerminalSessionId,
     staged_at: Instant,
     closed_by_user: bool,
+    /// The row that stands for its chat in the sidebar until the chat is made. Two chats can be on
+    /// their way in one project, and each has its own text in its own tab.
+    row: Option<SessionKey>,
+    /// Its row comes in the same click (`tie_agent_launch_placeholder`). Ghostex AI's has none.
+    gets_row: bool,
+    /// The session it is for, made while another project was on screen. The tab becomes that
+    /// session's once its own project is back (`map_made_agent_launch_placeholders`).
+    made: Option<SessionKey>,
 }
 
 impl GhostexGpuiApp {
@@ -29,6 +38,25 @@ impl GhostexGpuiApp {
     /// project numbers its tabs from 1, and a placeholder outlives a project switch.
     fn agent_launch_placeholder_shown(&self, placeholder: &AgentLaunchPlaceholder) -> bool {
         self.agents_workspace_project_id.as_deref() == Some(placeholder.project_id.as_str())
+    }
+
+    /// The tab in front is the one that waits for `created`, or its own already.
+    pub(crate) fn agent_launch_placeholder_in_front(&self, created: &SessionKey) -> bool {
+        let workspace = &self.agents_workspace;
+        let Some(front) = workspace.active_session_in_pane(workspace.focused_pane) else {
+            return false;
+        };
+        let project = created.project_key().to_workspace_project_id();
+        let mut launches = self.agent_launch_placeholders.iter();
+        let waiting = launches
+            .position(|launch| launch.row.as_ref() == Some(created) && launch.made.is_none())
+            .or_else(|| self.agent_launch_placeholder_for(None, &project));
+        waiting.is_some_and(|index| {
+            let placeholder = &self.agent_launch_placeholders[index];
+            placeholder.shell_session_id == front
+                && self.agent_launch_placeholder_shown(placeholder)
+        }) || self.workspace_terminal_key_for_shell_session(front)
+            == Some(crate::app::islands::workspace_key(created))
     }
 
     /// CDXC:AgentLauncher 2026-09-22 WHY:
@@ -309,6 +337,9 @@ impl GhostexGpuiApp {
                 shell_session_id,
                 staged_at: Instant::now(),
                 closed_by_user: false,
+                row: None,
+                gets_row: !force_chat,
+                made: None,
             });
         self.focus_staged_chat_after_picker(cx);
         cx.notify();
@@ -323,111 +354,173 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// The created session's first focus message takes over the placeholder staged for its project, so the attach reuses that tab instead of opening a second one.
-    pub(crate) fn adopt_agent_launch_placeholder(
-        &mut self,
-        message: &GpuiSidebarWorkspaceTerminalFocusMessage,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if self.agent_launch_placeholders.is_empty()
-            || message.placement_target_session_id.is_some()
-            || message.force_remount
-            || message.startup_restore
+    /// The row of the agent that was just clicked is there: the tab of that click is its tab.
+    pub(crate) fn tie_agent_launch_placeholder(&mut self, row: &SessionKey) {
+        let project = row.project_key().to_workspace_project_id();
+        let mut launches = self.agent_launch_placeholders.iter_mut().rev();
+        if let Some(launch) =
+            launches.find(|launch| launch.gets_row && launch.project_id == project)
         {
-            return;
+            launch.gets_row = false;
+            launch.row = Some(row.clone());
         }
-        let key = GpuiLocalWorkspaceSessionKey::from(message);
-        if self.local_workspace_session_mappings.contains_key(&key) {
-            return;
-        }
-        let Some(index) = self
-            .agent_launch_placeholders
+    }
+
+    /// The tab of the chat whose row is `row`. One without a row has the tab without one that waits
+    /// longest in its project.
+    fn agent_launch_placeholder_for(
+        &self,
+        row: Option<&SessionKey>,
+        workspace_project_id: &str,
+    ) -> Option<usize> {
+        self.agent_launch_placeholders
             .iter()
             .position(|placeholder| {
+                let shell = placeholder.shell_session_id;
+                let shown = self.agent_launch_placeholder_shown(placeholder);
+                let is_chat = match shown {
+                    true => self.native_chat_views.contains_key(&shell),
+                    false => self
+                        .parked_agents_chat_runtimes_by_project
+                        .get(&placeholder.project_id)
+                        .is_some_and(|parked| parked.native_views.contains_key(&shell)),
+                };
                 !placeholder.closed_by_user
-                    && placeholder.project_id == message.project_id
-                    && self.agent_launch_placeholder_shown(placeholder)
-                    && (placeholder.staged_at.elapsed() < AGENT_LAUNCH_PLACEHOLDER_TIMEOUT
-                        || self
-                            .native_chat_views
-                            .contains_key(&placeholder.shell_session_id))
-                    && self
-                        .agents_workspace
-                        .pane_id_for_session(placeholder.shell_session_id)
-                        .is_some()
+                    && placeholder.made.is_none()
+                    && placeholder.row.as_ref() == row
+                    && placeholder.project_id == workspace_project_id
+                    && (is_chat
+                        || placeholder.staged_at.elapsed() < AGENT_LAUNCH_PLACEHOLDER_TIMEOUT)
+                    && (!shown || self.agents_workspace.pane_id_for_session(shell).is_some())
             })
-        else {
+    }
+
+    /// An agent's session was made: the tab staged for it is that session's from now on, whether its
+    /// project is on screen or not, so a message that waits in it goes out at once.
+    ///
+    /// CDXC:AgentLauncher 2026-12-28 WHY:
+    /// The first session focused in the project used to take the tab over. That was the new one while a new chat always opened. Now it can stay unseen (CDXC:FocusRouting 2026-12-28 in gx_store/create/asked_from.rs), and the next chat the user clicked there got its tab and the message in it.
+    pub(crate) fn claim_agent_launch_placeholder(
+        &mut self,
+        created: &SessionKey,
+        row: Option<&SessionKey>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let key = crate::app::islands::workspace_key(created);
+        if self.workspace_session_has_a_tab(&key) {
+            return;
+        }
+        let project = created.project_key().to_workspace_project_id();
+        let Some(index) = self.agent_launch_placeholder_for(row, &project) else {
             return;
         };
-        let Some(placeholder) = self.agent_launch_placeholders.remove(index) else {
+        if self.agent_launch_placeholder_shown(&self.agent_launch_placeholders[index]) {
+            if let Some(placeholder) = self.agent_launch_placeholders.remove(index) {
+                self.give_agent_launch_tab(placeholder.shell_session_id, key, cx);
+            }
             return;
-        };
-        self.local_workspace_session_mappings
-            .insert(key.clone(), placeholder.shell_session_id);
+        }
+        let placeholder = &mut self.agent_launch_placeholders[index];
+        placeholder.made = Some(created.clone());
+        let shell = placeholder.shell_session_id;
+        self.bind_parked_native_chat(&project, shell, key, cx);
+    }
+
+    fn workspace_session_has_a_tab(&self, key: &GpuiWorkspaceTerminalSessionKey) -> bool {
+        match key {
+            GpuiWorkspaceTerminalSessionKey::Local(key) => {
+                self.local_workspace_session_mappings.contains_key(key)
+            }
+            GpuiWorkspaceTerminalSessionKey::Remote(key) => {
+                self.remote_attach_sessions.contains_key(key)
+            }
+        }
+    }
+
+    fn give_agent_launch_tab(
+        &mut self,
+        shell: TerminalSessionId,
+        key: GpuiWorkspaceTerminalSessionKey,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.map_workspace_session(key, shell);
         // Bind the composer created by the click as soon as the server identity arrives.
-        if self
-            .agents_chat_mode_sessions
-            .contains(&placeholder.shell_session_id)
-        {
+        if self.agents_chat_mode_sessions.contains(&shell) {
             self.reconcile_agents_pane_surfaces(cx);
+            self.bind_native_chat_behind(shell, cx);
             cx.notify();
         }
     }
 
-    /// The remote twin of [`Self::adopt_agent_launch_placeholder`]: binds the staged chat tab to
-    /// the newly created remote session as soon as `/api/createAgentSession` (or `/api/chief`)
-    /// returns, so the chat connects and hydrates immediately while the SSH attach runs behind it.
-    pub(crate) fn adopt_remote_agent_launch_placeholder(
+    /// The project on screen is back: the tabs whose sessions were made meanwhile are theirs.
+    pub(crate) fn map_made_agent_launch_placeholders(&mut self, cx: &gpui::App) {
+        let placeholders = std::mem::take(&mut self.agent_launch_placeholders);
+        for placeholder in placeholders {
+            let Some(made) = placeholder
+                .made
+                .as_ref()
+                .filter(|_| self.agent_launch_placeholder_shown(&placeholder))
+            else {
+                self.agent_launch_placeholders.push_back(placeholder);
+                continue;
+            };
+            let shell = placeholder.shell_session_id;
+            let key = crate::app::islands::workspace_key(made);
+            // The tab of a card has its row's key until then.
+            if let Some(row) = &placeholder.row {
+                self.unmap_tab_of_start(row);
+            }
+            if self.agents_workspace.pane_id_for_session(shell).is_none()
+                || self.workspace_session_has_a_tab(&key)
+            {
+                continue;
+            }
+            // Its box said so while nobody listened.
+            let view = self.native_chat_views.get(&shell);
+            if view.is_some_and(|view| view.read(cx).composer_ready) {
+                self.session_chat_composer_ready_sessions.insert(shell);
+            }
+            self.map_workspace_session(key, shell);
+        }
+    }
+
+    /// A chat or terminal that did not start has started now, while another project is on screen: its
+    /// tab there is `made`'s, and a message that waits in it goes out.
+    pub(crate) fn give_parked_tab(
         &mut self,
-        remote_machine_id: &str,
-        project_id: &str,
-        session_id: &str,
+        row: &SessionKey,
+        shell: TerminalSessionId,
+        made: &SessionKey,
         cx: &mut gpui::Context<Self>,
-    ) -> bool {
-        if self.agent_launch_placeholders.is_empty() {
-            return false;
+    ) {
+        let project_id = made.project_key().to_workspace_project_id();
+        let key = crate::app::islands::workspace_key(made);
+        self.agent_launch_placeholders
+            .push_back(AgentLaunchPlaceholder {
+                project_id: project_id.clone(),
+                shell_session_id: shell,
+                staged_at: Instant::now(),
+                closed_by_user: false,
+                row: Some(row.clone()),
+                gets_row: false,
+                made: Some(made.clone()),
+            });
+        self.bind_parked_native_chat(&project_id, shell, key, cx);
+    }
+
+    fn map_workspace_session(
+        &mut self,
+        key: GpuiWorkspaceTerminalSessionKey,
+        shell: TerminalSessionId,
+    ) {
+        match key {
+            GpuiWorkspaceTerminalSessionKey::Local(key) => {
+                self.local_workspace_session_mappings.insert(key, shell);
+            }
+            GpuiWorkspaceTerminalSessionKey::Remote(key) => {
+                self.remote_attach_sessions.insert(key, shell);
+            }
         }
-        let key = GpuiRemoteAttachSessionKey {
-            remote_machine_id: remote_machine_id.to_string(),
-            project_id: project_id.to_string(),
-            session_id: session_id.to_string(),
-        };
-        if self.remote_attach_sessions.contains_key(&key) {
-            return false;
-        }
-        let workspace_project_id = gpui_remote_scoped_project_id(remote_machine_id, project_id);
-        let Some(index) = self
-            .agent_launch_placeholders
-            .iter()
-            .position(|placeholder| {
-                !placeholder.closed_by_user
-                    && placeholder.project_id == workspace_project_id
-                    && self.agent_launch_placeholder_shown(placeholder)
-                    && (placeholder.staged_at.elapsed() < AGENT_LAUNCH_PLACEHOLDER_TIMEOUT
-                        || self
-                            .native_chat_views
-                            .contains_key(&placeholder.shell_session_id))
-                    && self
-                        .agents_workspace
-                        .pane_id_for_session(placeholder.shell_session_id)
-                        .is_some()
-            })
-        else {
-            return false;
-        };
-        let Some(placeholder) = self.agent_launch_placeholders.remove(index) else {
-            return false;
-        };
-        self.remote_attach_sessions
-            .insert(key, placeholder.shell_session_id);
-        if self
-            .agents_chat_mode_sessions
-            .contains(&placeholder.shell_session_id)
-        {
-            self.reconcile_agents_pane_surfaces(cx);
-            cx.notify();
-        }
-        true
     }
 
     /// Records that the user closed an unbound launch placeholder tab before its create RPC
@@ -437,23 +530,18 @@ impl GhostexGpuiApp {
         shell_session_id: TerminalSessionId,
         cx: &mut gpui::Context<Self>,
     ) {
-        let mut closed_project_id: Option<String> = None;
-        for placeholder in &mut self.agent_launch_placeholders {
-            if !placeholder.closed_by_user
-                && placeholder.shell_session_id == shell_session_id
-                && self.agents_workspace_project_id.as_deref()
-                    == Some(placeholder.project_id.as_str())
-            {
-                placeholder.closed_by_user = true;
-                closed_project_id = Some(placeholder.project_id.clone());
-                break;
-            }
-        }
-        if let Some(workspace_project_id) = closed_project_id
-            && let Some(project) =
-                ghostex_gx_core::ProjectKey::parse_workspace_project_id(&workspace_project_id)
-        {
-            self.gx_store_mark_newest_pending_closed_for_project(&project, cx);
+        let shown = self.agents_workspace_project_id.as_deref();
+        let mut launches = self.agent_launch_placeholders.iter_mut();
+        let Some(launch) = launches.find(|launch| {
+            !launch.closed_by_user
+                && launch.shell_session_id == shell_session_id
+                && shown == Some(launch.project_id.as_str())
+        }) else {
+            return;
+        };
+        launch.closed_by_user = true;
+        if let Some(row) = launch.row.clone() {
+            self.gx_store_mark_pending_closed(&row, cx);
         }
     }
 
@@ -465,6 +553,7 @@ impl GhostexGpuiApp {
         remote_machine_id: Option<&str>,
         project_id: &str,
         session_id: &str,
+        row: Option<&SessionKey>,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         let workspace_project_id = match remote_machine_id {
@@ -476,6 +565,7 @@ impl GhostexGpuiApp {
             .iter()
             .position(|placeholder| {
                 placeholder.closed_by_user
+                    && placeholder.row.as_ref() == row
                     && placeholder.project_id == workspace_project_id
                     && placeholder.staged_at.elapsed() < AGENT_LAUNCH_PLACEHOLDER_TIMEOUT
             })
@@ -529,19 +619,15 @@ impl GhostexGpuiApp {
     }
 
     /// Tears down an unbound placeholder tab when its background launch failed, was refused, or
-    /// stopped on the Hooks Required modal before creating a session.
+    /// stopped on the Hooks Required modal before creating a session. Without a row it is the newest
+    /// one that has none.
     pub(crate) fn cancel_agent_launch_placeholder_for_workspace_project(
         &mut self,
+        row: Option<&SessionKey>,
         workspace_project_id: &str,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(index) = self
-            .agent_launch_placeholders
-            .iter()
-            .rposition(|placeholder| {
-                !placeholder.closed_by_user && placeholder.project_id == workspace_project_id
-            })
-        else {
+        let Some(index) = self.open_agent_launch(row, workspace_project_id) else {
             return;
         };
         let Some(placeholder) = self.agent_launch_placeholders.remove(index) else {
@@ -572,9 +658,48 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
+    fn open_agent_launch(&self, row: Option<&SessionKey>, project: &str) -> Option<usize> {
+        self.agent_launch_placeholders.iter().rposition(|launch| {
+            !launch.closed_by_user
+                && launch.made.is_none()
+                && launch.row.as_ref() == row
+                && launch.project_id == project
+        })
+    }
+
+    /// The tab that was put up for the agent of `row`, which did not start, becomes that of its card
+    /// (start_failure_panes.rs). In Flow there is one when the window went over meanwhile.
+    pub(crate) fn take_agent_launch_placeholder(
+        &mut self,
+        row: &SessionKey,
+    ) -> Option<TerminalSessionId> {
+        let project = row.project_key().to_workspace_project_id();
+        let at = self.open_agent_launch(Some(row), &project)?;
+        let launch = self.agent_launch_placeholders.remove(at)?;
+        Some(launch.shell_session_id)
+    }
+
+    /// The message box that was put up for the agent of `row` on its way in `project`.
+    pub(crate) fn box_of_launch(
+        &self,
+        row: Option<&SessionKey>,
+        project: &ghostex_gx_core::ProjectKey,
+    ) -> Option<gpui::Entity<crate::app::native_chat::state::NativeChatView>> {
+        let at = self.open_agent_launch(row, &project.to_workspace_project_id())?;
+        let launch = &self.agent_launch_placeholders[at];
+        let views = if self.agent_launch_placeholder_shown(launch) {
+            &self.native_chat_views
+        } else {
+            let parked = &self.parked_agents_chat_runtimes_by_project;
+            &parked.get(&launch.project_id)?.native_views
+        };
+        views.get(&launch.shell_session_id).cloned()
+    }
+
     /// Cancels an unbound placeholder staged for a sidebar `group_id`.
     pub(crate) fn cancel_agent_launch_placeholder_for_group(
         &mut self,
+        row: Option<&SessionKey>,
         group_id: Option<&str>,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -593,7 +718,7 @@ impl GhostexGpuiApp {
                 gpui_remote_scoped_project_id(&machine_id, &project.project_id)
             }
         };
-        self.cancel_agent_launch_placeholder_for_workspace_project(&workspace_project_id, cx);
+        self.cancel_agent_launch_placeholder_for_workspace_project(row, &workspace_project_id, cx);
     }
 
     fn expire_agent_launch_placeholder(

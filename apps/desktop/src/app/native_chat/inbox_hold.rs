@@ -114,6 +114,17 @@ impl NativeChatView {
         if let Some(hold) = &mut self.board.inbox_hold {
             hold.height = None;
         }
+        self.note_dock_opening();
+    }
+
+    /// A click opens or folds something in the dock's list, which scrolls to show what opens.
+    pub(in crate::app::native_chat) fn note_dock_opening(&self) {
+        // Its section's header sticks to the list's top (sticky_section.rs).
+        let scale = super::appearance::ChatAppearance::current(&self.snapshot).scale;
+        let header = super::work_cards::DOCK_BAR_HEIGHT * scale;
+        self.board
+            .dock_opened
+            .pressed(&self.board.dock_scroll, None, header);
     }
 
     pub(super) fn kept_inbox_height(&self) -> Option<f32> {

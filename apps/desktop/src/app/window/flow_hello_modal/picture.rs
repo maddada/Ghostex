@@ -1,26 +1,26 @@
-//! Draws a moment of story.rs: a small window with made-up chats, in the dialog's own colours.
+//! What the picture is made of: its colours, the made-up chats, and what a pane shows. scene.rs puts
+//! them where a moment of story.rs has them, and gesture.rs draws the hand.
 
 use super::super::native_modal_kit::*;
-use super::story::{Goal, Moment};
+use super::story::Moment;
+use super::{gesture, scene};
 use gpui::{
-    AnyElement, Div, FontWeight, IntoElement as _, ParentElement as _, Rgba, Styled as _, div,
+    AnyElement, Div, IntoElement as _, ParentElement as _, Rgba, Styled as _, div,
     prelude::FluentBuilder as _, px, rgb,
 };
 
 pub(super) const WIDTH: f32 = 640.0;
 pub(super) const HEIGHT: f32 = 292.0;
 
-const SIDEBAR: f32 = 146.0;
-const MARGIN: f32 = 8.0;
-const GAP: f32 = 8.0;
-const PANE: f32 = 210.0;
-const TALL: f32 = HEIGHT - 2.0 * MARGIN;
+pub(super) const SIDEBAR: f32 = 146.0;
+pub(super) const MARGIN: f32 = 8.0;
+pub(super) const GAP: f32 = 8.0;
+pub(super) const PANE: f32 = 210.0;
+pub(super) const TALL: f32 = HEIGHT - 2.0 * MARGIN;
 pub(super) const BAR: f32 = 34.0;
-const RADIUS: f32 = 10.0;
-const TAB: f32 = 128.0;
-const TAB_TALL: f32 = 24.0;
-const ROW: f32 = 28.0;
-const ROWS_TOP: f32 = 44.0;
+pub(super) const RADIUS: f32 = 10.0;
+pub(super) const TAB: f32 = 128.0;
+pub(super) const TAB_TALL: f32 = 24.0;
 
 #[derive(Clone, Copy)]
 pub(super) struct Rect {
@@ -58,7 +58,7 @@ impl Rect {
     }
 }
 
-/// The chats of a made-up project.
+/// A made-up chat, or a view.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Chat {
     pub name: &'static str,
@@ -74,36 +74,80 @@ enum Shows {
     Hours,
     Orders,
     Photos,
+    Files,
 }
 
 const CLAUDE: Option<(u32, u32)> = Some((0xd97757, 0xc4613f));
 
-pub(super) const CHATS: [Chat; 4] = [
+const fn claude(name: &'static str, shows: Shows) -> Chat {
     Chat {
-        name: "Menu page",
+        name,
         icon: "agent-icons/claude.svg",
         brand: CLAUDE,
-        shows: Shows::Menu,
-    },
+        shows,
+    }
+}
+
+const fn codex(name: &'static str, shows: Shows) -> Chat {
     Chat {
-        name: "Shop hours",
+        name,
         icon: "agent-icons/codex.svg",
         brand: None,
-        shows: Shows::Hours,
-    },
-    Chat {
-        name: "Order form",
-        icon: "agent-icons/claude.svg",
-        brand: CLAUDE,
-        shows: Shows::Orders,
-    },
-    Chat {
-        name: "Photo album",
-        icon: "agent-icons/codex.svg",
-        brand: None,
-        shows: Shows::Photos,
-    },
-];
+        shows,
+    }
+}
+
+/// A project of the sidebar.
+pub(super) struct Project {
+    pub name: &'static str,
+    pub chats: &'static [Chat],
+}
+
+/// The chat that is opened beside, the one that is dragged out, and the view.
+pub(super) const BESIDE: usize = 3;
+pub(super) const DRAGGED: usize = 4;
+pub(super) const VIEW: Chat = Chat {
+    name: "Files",
+    icon: "titlebar/file-text.svg",
+    brand: None,
+    shows: Shows::Files,
+};
+
+/// A pane nothing is open in yet.
+pub(super) const EMPTY: Chat = Chat {
+    name: "New pane",
+    icon: "titlebar/layout-grid.svg",
+    brand: None,
+    shows: Shows::Files,
+};
+
+/// The first Space: a project with three chats open, and one with two.
+pub(super) const BAKERY: Project = Project {
+    name: "Corner bakery",
+    chats: &[
+        claude("Menu page", Shows::Menu),
+        codex("Shop hours", Shows::Hours),
+        claude("Order form", Shows::Orders),
+        codex("Photo album", Shows::Photos),
+        claude("Price list", Shows::Menu),
+    ],
+};
+pub(super) const GARDEN: Project = Project {
+    name: "Garden club",
+    chats: &[
+        codex("Planting plan", Shows::Hours),
+        claude("Spring letter", Shows::Photos),
+    ],
+};
+/// The next Space.
+pub(super) const TRIP: Project = Project {
+    name: "Family trip",
+    chats: &[
+        claude("Packing list", Shows::Orders),
+        codex("Train times", Shows::Hours),
+        claude("Places to eat", Shows::Menu),
+    ],
+};
 
 #[derive(Clone, Copy)]
 pub(super) struct Colors {
@@ -114,9 +158,9 @@ pub(super) struct Colors {
     pub text: Rgba,
     pub muted: Rgba,
     bar: Rgba,
-    faint: Rgba,
+    pub faint: Rgba,
     said: Rgba,
-    focus: Rgba,
+    pub focus: Rgba,
 }
 
 impl Colors {
@@ -151,7 +195,7 @@ impl Colors {
     }
 }
 
-fn bar(color: Rgba, w: f32, h: f32) -> Div {
+pub(super) fn bar(color: Rgba, w: f32, h: f32) -> Div {
     div()
         .flex_none()
         .w(gpui::relative(w))
@@ -182,6 +226,10 @@ pub(super) fn label(c: &Colors, chat: &Chat, size: f32) -> Div {
 /// What is in a chat under its bar: a message, the answer with something of its own, and the box
 /// for the next one. Bars stand for the words, so nothing here has to be read.
 pub(super) fn body(c: &Colors, chat: &Chat, pad: f32) -> Div {
+    // A view has no messages.
+    if chat.shows == Shows::Files {
+        return div().size_full().p(px(pad)).child(thing(c, chat));
+    }
     let said = div().w_full().flex().justify_end().child(
         div()
             .w(gpui::relative(0.62))
@@ -307,6 +355,33 @@ fn thing(c: &Colors, chat: &Chat) -> Div {
                     .child(bar(if done { c.bar } else { c.faint }, w, 5.0))
             }),
         ),
+        // Folders with their files under them.
+        Shows::Files => rows(10.0).pt(px(2.0)).children(
+            [
+                (0.0, true, 0.42),
+                (1.0, false, 0.5),
+                (1.0, false, 0.36),
+                (0.0, true, 0.34),
+                (1.0, false, 0.58),
+                (1.0, false, 0.44),
+                (0.0, false, 0.4),
+                (0.0, false, 0.3),
+            ]
+            .map(|(deep, folder, w)| {
+                let (icon, color) = match folder {
+                    true => ("titlebar/folder.svg", blue),
+                    false => ("titlebar/file.svg", c.muted),
+                };
+                div()
+                    .w_full()
+                    .pl(px(16.0 * deep))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(modal_icon(icon, 12.0, color).flex_none())
+                    .child(bar(c.bar, w, 5.0))
+            }),
+        ),
         Shows::Photos => {
             let photo = |color: Rgba, strength: f32| {
                 div()
@@ -339,215 +414,23 @@ pub(super) fn pane(c: &Colors, at: Rect, focused: f32, opacity: f32) -> Div {
         .opacity(opacity)
 }
 
-fn slot(index: usize) -> Rect {
-    rect(index as f32 * (PANE + GAP), MARGIN, PANE, TALL)
-}
-
-fn tab(index: usize) -> Rect {
-    rect(
-        5.0 + index as f32 * (TAB + 4.0),
-        MARGIN + (BAR - TAB_TALL) / 2.0,
-        TAB,
-        TAB_TALL,
-    )
-}
-
-fn row(index: usize) -> Rect {
-    rect(
-        8.0,
-        ROWS_TOP + index as f32 * (ROW + 2.0),
-        SIDEBAR - 16.0,
-        ROW,
-    )
-}
-
-/// How far the strip can move along with three panes in it.
-const ALONG: f32 = 3.0 * PANE + 2.0 * GAP - (WIDTH - SIDEBAR - MARGIN);
-
-fn sidebar(c: &Colors, m: &Moment) -> Div {
-    let along = m.along.clamp(0.0, 1.0);
-    // Which chat is the one you are in.
-    let chosen = [
-        1.0 - m.switched,
-        m.switched * (1.0 - along),
-        along * (1.0 - m.taken),
-        m.taken,
-    ];
-    rect(0.0, 0.0, SIDEBAR, HEIGHT)
-        .place()
-        .child(
-            div()
-                .absolute()
-                .left(px(16.0))
-                .top(px(17.0))
-                .flex()
-                .items_center()
-                .gap(px(7.0))
-                .text_size(px(12.0))
-                .line_height(px(16.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(hsla(c.muted))
-                .child(modal_icon("titlebar/folder.svg", 13.0, c.muted))
-                .child(words::tr_text("Corner bakery")),
-        )
-        .children(CHATS.iter().enumerate().map(|(index, chat)| {
-            row(index)
-                .place()
-                .px(px(8.0))
-                .flex()
-                .items_center()
-                .rounded(px(7.0))
-                .bg(hsla(rgba_of(c.text, 0.1 * chosen[index])))
-                .child(label(c, chat, 12.0))
-        }))
-}
-
-/// The chat you are in, in Classic a card with tabs and in Flow the second pane; and the two others,
-/// which grow out of their tabs.
-fn strip(c: &Colors, m: &Moment) -> Div {
-    let card = rect(0.0, MARGIN, WIDTH - SIDEBAR - MARGIN, TALL);
-    let open = m.flow.clamp(0.0, 1.0);
-    let along = m.along.clamp(0.0, 1.0);
-    let shift = -ALONG * m.along;
-    let moved = |r: Rect| rect(r.x + shift, r.y, r.w, r.h);
-    let inside = |r: Rect| rect(0.0, BAR - 1.0, r.w - 2.0, r.h - BAR - 1.0);
-    let full = |r: Rect, chat: &Chat, opacity: f32| {
-        inside(r)
-            .place()
-            .opacity(opacity)
-            .child(body(c, chat, 14.0))
-    };
-    let at_label = |r: Rect, from_tab: f32| {
-        rect(
-            r.x + lerp(9.0, 12.0, from_tab),
-            r.y + lerp((TAB_TALL - 16.0) / 2.0, (BAR - 16.0) / 2.0, from_tab),
-            r.w - 18.0,
-            16.0,
-        )
-    };
-    let mut drawn = Vec::new();
-    // The one you are in goes under the two that grow over it.
-    let main = moved(card.toward(slot(1), m.flow));
-    drawn.push(
-        pane(c, main, open * (1.0 - along), 1.0)
-            .child(full(main, &CHATS[0], (1.0 - m.switched) * (1.0 - open)))
-            .child(full(main, &CHATS[1], m.switched)),
-    );
-    // In Classic the tab that is open is lit.
-    for (index, lit) in [(0, 1.0 - m.switched), (1, m.switched)] {
-        drawn.push(
-            tab(index)
-                .place()
-                .rounded(px(6.0))
-                .bg(hsla(rgba_of(c.text, 0.11 * lit)))
-                .opacity(1.0 - open),
-        );
-    }
-    let main_label = moved(tab(1).toward(rect(slot(1).x, MARGIN, PANE, BAR), m.flow));
-    drawn.push(
-        at_label(main_label, open)
-            .place()
-            .child(label(c, &CHATS[1], 12.0)),
-    );
-    for index in [0, 2] {
-        // Down first and then across, so they pass over the middle one for a moment only.
-        let ahead = 1.0 - (1.0 - open) * (1.0 - open);
-        let grown = Rect {
-            h: lerp(TAB_TALL, TALL, ahead),
-            ..tab(index).toward(slot(index), m.flow)
-        };
-        let grown = moved(grown);
-        // The card shows at once, so the tab is seen turning into it.
-        let card_there = (open * 5.0).min(1.0);
-        let inside_there = ((open - 0.35) / 0.65).clamp(0.0, 1.0);
-        let focused = if index == 2 { along } else { 0.0 };
-        let mut one = pane(c, grown, focused, card_there);
-        let stays = if index == 2 { 1.0 - m.taken } else { 1.0 };
-        one = one.child(full(grown, &CHATS[index], inside_there * stays));
-        if index == 2 {
-            one = one.child(full(grown, &CHATS[3], m.taken));
-        }
-        drawn.push(one);
-        let name = at_label(grown, open);
-        drawn.push(
-            name.place()
-                .opacity(stays)
-                .child(label(c, &CHATS[index], 12.0)),
-        );
-        if index == 2 && m.taken > 0.0 {
-            drawn.push(
-                name.place()
-                    .opacity(m.taken)
-                    .child(label(c, &CHATS[3], 12.0)),
-            );
-        }
-    }
-    rect(SIDEBAR, 0.0, WIDTH - SIDEBAR, HEIGHT)
-        .place()
-        .overflow_hidden()
-        .children(drawn)
-}
-
-fn pointer(c: &Colors, m: &Moment) -> Option<Div> {
-    let pointer = m.pointer?;
-    let (goal, from) = match pointer.goal {
-        Goal::Tab => (tab(1), (SIDEBAR + 300.0, 190.0)),
-        Goal::Row => (row(3), (SIDEBAR + 90.0, 236.0)),
-    };
-    let left = if pointer.goal == Goal::Tab {
-        SIDEBAR
-    } else {
-        0.0
-    };
-    let x = lerp(from.0, left + goal.x + goal.w * 0.62, pointer.near);
-    let y = lerp(from.1, goal.y + goal.h * 0.55, pointer.near);
-    Some(pointer_at(c, x, y, pointer.opacity, pointer.click))
-}
-
-/// A mouse pointer with its tip at `x`, `y`, and the ring of its click.
-pub(super) fn pointer_at(c: &Colors, x: f32, y: f32, opacity: f32, click: Option<f32>) -> Div {
-    let ring = click.map(|far| {
-        let size = lerp(8.0, 30.0, far);
-        rect(-size / 2.0, -size / 2.0, size, size)
-            .place()
-            .rounded_full()
-            .border_2()
-            .border_color(hsla(rgba_of(c.text, 0.55 * (1.0 - far))))
-    });
-    let arrow = |size: f32, inset: f32, color: Rgba| {
-        rect(-3.0 - inset, -3.0 - inset, size, size)
-            .place()
-            .child(modal_icon("titlebar/pointer-filled.svg", size, color))
-    };
-    rect(x, y, 0.0, 0.0)
-        .place()
-        .opacity(opacity)
-        .children(ring)
-        .child(arrow(22.0, 1.0, c.pane))
-        .child(arrow(20.0, 0.0, c.text))
-}
-
-/// The small window both pictures are drawn in.
-pub(super) fn frame(c: &Colors, width: f32, height: f32) -> Div {
+/// The made-up window's own ground.
+fn frame() -> Div {
     div()
         .relative()
         .flex_none()
-        .w(px(width))
-        .h(px(height))
+        .w(px(WIDTH))
+        .h(px(HEIGHT))
         .rounded(px(12.0))
-        .bg(hsla(c.ground))
         .overflow_hidden()
 }
 
-pub(super) fn picture(c: &Colors, m: &Moment) -> AnyElement {
-    frame(c, WIDTH, HEIGHT)
-        .child(
-            rect(0.0, 0.0, WIDTH, HEIGHT)
-                .place()
-                .opacity(m.opacity)
-                .child(sidebar(c, m))
-                .child(strip(c, m))
-                .children(pointer(c, m)),
-        )
-        .into_any_element()
+pub(super) fn picture(c: &Colors, m: &Moment, spaces: bool) -> AnyElement {
+    let inside = rect(0.0, 0.0, WIDTH, HEIGHT)
+        .place()
+        .opacity(m.opacity)
+        .child(scene::sidebar(c, m, spaces))
+        .child(scene::strip(c, m))
+        .children(gesture::hand(c, m, spaces));
+    frame().bg(hsla(c.ground)).child(inside).into_any_element()
 }

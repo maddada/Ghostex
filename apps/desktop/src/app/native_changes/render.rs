@@ -17,6 +17,7 @@ use super::style::{
 };
 use super::test_files::hidden_tests_label;
 use super::view::{ChangesRequest, ChangesView, Confirm, ScopePage};
+use crate::app::helpers::menu_letters::menu_escape_reader;
 use crate::app::window::native_modal_kit::{
     MODAL_MONO_FONT, MODAL_UI_FONT, hsla, modal_icon, modal_spinner, modal_text_area, rgba_of,
 };
@@ -50,10 +51,6 @@ impl Render for ChangesView {
             .min_w_0()
             .min_h_0()
             .relative()
-            .when_some(
-                crate::app::helpers::art_reading_wash().filter(|_| s.p.glass),
-                |this, wash| this.bg(wash),
-            )
             .font_family(MODAL_UI_FONT)
             .text_color(hsla(s.text))
             .on_key_down(cx.listener(Self::on_key))
@@ -66,18 +63,7 @@ impl Render for ChangesView {
             )
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    if this.file_menu.take().is_some()
-                        || std::mem::take(&mut this.jump_open)
-                        || std::mem::take(&mut this.scope_open)
-                        || this.commit_menu_open
-                        || this.agent_select.open
-                    {
-                        this.commit_menu_open = false;
-                        this.agent_select.close();
-                        cx.notify();
-                    }
-                }),
+                cx.listener(|this, _, _, cx| this.close_menus(cx)),
             )
             // The view's own origin, so menus asked for at a pointer position land under it.
             .child(
@@ -99,11 +85,38 @@ impl Render for ChangesView {
             .children(self.render_file_menu(&s, cx))
             .children(self.render_jump_menu(&s, cx))
             .children(self.render_scope_menu(&s, window, cx))
+            // They open with the mouse and leave the keyboard where it is, often in the chat.
+            .when(self.menu_open(), |this| {
+                let view = cx.weak_entity();
+                this.child(menu_escape_reader("changes-menu-escape", move |_, cx| {
+                    let _ = view.update(cx, |this, cx| this.close_menus(cx));
+                }))
+            })
             .into_any_element()
     }
 }
 
 impl ChangesView {
+    fn menu_open(&self) -> bool {
+        self.file_menu.is_some()
+            || self.jump_open
+            || self.scope_open
+            || self.commit_menu_open
+            || self.agent_select.open
+    }
+
+    fn close_menus(&mut self, cx: &mut Context<Self>) {
+        if !self.menu_open() {
+            return;
+        }
+        self.file_menu = None;
+        self.jump_open = false;
+        self.scope_open = false;
+        self.commit_menu_open = false;
+        self.agent_select.close();
+        cx.notify();
+    }
+
     fn render_toolbar(&mut self, s: &ChangesStyle, cx: &mut Context<Self>) -> AnyElement {
         let data = self.data.as_ref();
         let refs = data.map(|data| {
@@ -1180,12 +1193,7 @@ impl ChangesView {
                 true
             }
             "escape" => {
-                let had = self.selection.take().is_some()
-                    || self.file_menu.take().is_some()
-                    || std::mem::take(&mut self.jump_open)
-                    || std::mem::take(&mut self.scope_open)
-                    || self.confirm.take().is_some()
-                    || std::mem::take(&mut self.commit_menu_open);
+                let had = self.selection.take().is_some() || self.confirm.take().is_some();
                 cx.notify();
                 had
             }

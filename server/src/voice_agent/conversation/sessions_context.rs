@@ -118,6 +118,14 @@ fn cut(text: &str, chars: usize) -> String {
 
 impl Row {
     fn of(session: &SessionInfo, (state, attention, for_you): Listed) -> Self {
+        // A muted project's session is listed as one that waits on nothing.
+        let quiet = session.shown.muted;
+        let state = match state {
+            state if quiet && state.waits() => VoiceState::Finished,
+            state => state,
+        };
+        let attention = attention.filter(|_| !quiet);
+        let for_you = if quiet { ForYou::default() } else { for_you };
         Self {
             reference: session.reference(),
             project_id: session.project_id.clone(),
@@ -131,8 +139,9 @@ impl Row {
             attention,
             sub_threads: session.threads,
             for_you,
-            question_card: (state == VoiceState::Working
-                || matches!(attention, Some(Attention::AtUsageLimit { .. })))
+            question_card: !quiet
+                && (state == VoiceState::Working
+                    || matches!(attention, Some(Attention::AtUsageLimit { .. })))
                 && session.has_hidden_question_card(),
         }
     }

@@ -315,8 +315,9 @@ impl OffscreenPageState {
             return;
         }
         if let Some(browser) = self.browser.as_ref() {
-            if self.size != Some((width, height, scale)) {
-                browser.resize(width, height, scale, (0, 0));
+            if self.size != Some((width, height, scale))
+                && browser.resize(width, height, scale, (0, 0))
+            {
                 self.size = Some((width, height, scale));
             }
             return;

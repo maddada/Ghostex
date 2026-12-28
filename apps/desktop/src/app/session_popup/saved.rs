@@ -14,6 +14,7 @@ use crate::app::helpers::ghostex_state_root;
 /// How many sessions keep their frames; the ones used longest ago go first.
 const MAX_SAVED_SESSIONS: usize = 200;
 
+/// In the display's points, so the window stays put when the app's zoom changes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Frame {
     x: f32,
@@ -28,10 +29,10 @@ struct Frame {
 impl Frame {
     fn from_saved(frame: SavedFrame) -> Self {
         Self {
-            x: f32::from(frame.bounds.origin.x),
-            y: f32::from(frame.bounds.origin.y),
-            width: f32::from(frame.bounds.size.width),
-            height: f32::from(frame.bounds.size.height),
+            x: crate::app::app_zoom::system_points(f32::from(frame.bounds.origin.x)) as f32,
+            y: crate::app::app_zoom::system_points(f32::from(frame.bounds.origin.y)) as f32,
+            width: crate::app::app_zoom::system_points(f32::from(frame.bounds.size.width)) as f32,
+            height: crate::app::app_zoom::system_points(f32::from(frame.bounds.size.height)) as f32,
             display: frame.display,
         }
     }
@@ -39,10 +40,11 @@ impl Frame {
     fn saved(self) -> Option<SavedFrame> {
         let usable =
             self.width >= 1.0 && self.height >= 1.0 && self.x.is_finite() && self.y.is_finite();
+        let ours = |length: f32| px(crate::app::app_zoom::from_system_points(length.into()));
         usable.then(|| SavedFrame {
             bounds: Bounds::new(
-                point(px(self.x), px(self.y)),
-                size(px(self.width), px(self.height)),
+                point(ours(self.x), ours(self.y)),
+                size(ours(self.width), ours(self.height)),
             ),
             display: self.display,
         })

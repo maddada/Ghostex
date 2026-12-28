@@ -173,7 +173,7 @@ function setup(root){
   function showUnsent(note,why){
     asked=false;changeInput.disabled=changeCancel.disabled=button.disabled=askChanges.disabled=false;syncAnswerButton();say("");
     if(note&&!changeInput.value.trim())changeInput.value=note;
-    if(openChangeBox()){changeHint.classList.add("gx-error");changeHint.textContent="Not sent: "+why;}
+    if(openChangeBox()&&why){changeHint.classList.add("gx-error");changeHint.textContent="Not sent: "+why;}
   }
   function submitChangeRequest(){
     var text=changeInput.value.trim();
@@ -194,11 +194,11 @@ function setup(root){
     if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&!e.isComposing){e.preventDefault();e.stopPropagation();submitChangeRequest();}
     else if(e.key==="Escape"){e.preventDefault();e.stopPropagation();hideChangeDrawer();}
   });
-  /* Words that never reached the agent (change_send.rs), found when the page opens or while it is open. */
+  /* Words that never reached the agent (change_send.rs), found when the page opens or while it is open. Without a reason the reader took them back themselves (held.rs). */
   function syncUnsent(){
     var words=window.ghostex&&ghostex.changeUnsent;
     if(window.ghostex&&ghostex.changeRequest)handedNote="";
-    if(words&&words.note&&words.at!==unsentShown&&!ghostex.changeRequest){unsentShown=words.at;showUnsent(words.note,words.reason||"Ghostex could not send it.");}
+    if(words&&words.note&&words.at!==unsentShown&&!ghostex.changeRequest){unsentShown=words.at;showUnsent(words.note,words.reason==null?"Ghostex could not send it.":words.reason);}
     else if(asked&&!changeInput.disabled&&window.ghostex&&!ghostex.changePending&&!ghostex.changeRequest){
       /* An app that keeps the page open took the request and never got it through. */
       if(handedNote){var note=handedNote;handedNote="";showUnsent(note,"Ghostex could not send it.");return;}

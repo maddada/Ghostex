@@ -270,6 +270,9 @@ fn settle_one(
                     }
                 }
             }
+            crate::state::PendingBoardChange::RecentReply { thread, .. } => {
+                return Some(super::super::recent_menu::sent(result, &thread));
+            }
             crate::state::PendingBoardChange::TakeBack { id, undo } => {
                 let panels = &mut state.extras.panels;
                 if !undo
@@ -302,6 +305,13 @@ fn settle_one(
             } else {
                 "Answer not taken back"
             }
+        }
+        crate::state::PendingBoardChange::RecentReply {
+            key, words, change, ..
+        } => {
+            return Some(super::super::recent_menu::refused(
+                &key, &words, change, &err_msg,
+            ));
         }
         crate::state::PendingBoardChange::Generic => "Board not changed",
         crate::state::PendingBoardChange::Approve => "The agent was not told",

@@ -378,6 +378,7 @@ impl NativeChatView {
         let mut head = div()
             .id("work-dock-head")
             .w_full()
+            .flex_shrink_0()
             .min_w_0()
             .flex()
             .items_center()
@@ -402,13 +403,13 @@ impl NativeChatView {
             .text_color(p.card_muted)
             .map(|head| {
                 if open {
-                    head.h(px(34.0 * s + 1.0))
+                    head.h(px(DOCK_BAR_HEIGHT * s + 1.0))
                         .border_b_1()
                         .border_color(p.composer_border)
                         .bg(p.foreground.opacity(super::pills_strip::STRIP_TINT))
                         .rounded_t(px(11.0 * s))
                 } else {
-                    head.h(px(34.0 * s)).rounded(px(11.0 * s))
+                    head.h(px(DOCK_BAR_HEIGHT * s)).rounded(px(11.0 * s))
                 }
             })
             .child(
@@ -537,9 +538,8 @@ impl NativeChatView {
     }
 
     /// Raises the app's toast with Undo (window/toast.rs `GpuiAppToastAction::ChatUndo`) once for
-    /// each new press of Mark everything as read or a section's Mark all as read (gx-chat-core
-    /// `workDock.undoToast`; one row's Seen or Dismiss has none since 2026-12-08), for
-    /// as long as the core keeps the undo. The host finds this view by its session and makes the
+    /// each new press that can be taken back (gx-chat-core `workDock.undoToast`: an answer, one row's
+    /// Seen or Dismiss, a whole section), for as long as the core keeps the undo. The host finds this view by its session and makes the
     /// toast's Undo run the core's command here, so it restores exactly what that press hid and
     /// takes back the note for the agent.
     ///

@@ -500,6 +500,10 @@ impl DocsDocument {
 
 #[derive(Default)]
 pub(crate) struct NativeDocsState {
+    /// The view Files is drawn in inside the side panel (`host.rs`).
+    pub(crate) host: Option<gpui::Entity<super::host::NativeDocsHost>>,
+    /// How often a scroll to the caret was asked for (`native_docs_keep_caret_visible`).
+    pub(crate) caret_follows: u64,
     pub(crate) project: Option<DocsProjectKey>,
     /// Bumped on every project change; answers for an older project are dropped.
     pub(crate) generation: u64,

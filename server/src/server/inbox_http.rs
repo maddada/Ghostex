@@ -31,7 +31,9 @@ use crate::security::Principal;
 
 use super::{routed_json, AppState, RoutedResponse};
 
-const MAX_WAIT: Duration = Duration::from_secs(30);
+const MAX_WAIT: Duration = Duration::from_millis(INBOX_MAX_WAIT_MS);
+/// The same, for the clients (`waitsMs` in the list). One without it waits 30 seconds at most.
+pub(crate) const INBOX_MAX_WAIT_MS: u64 = 90_000;
 /// How many calls one command may lead to.
 const MAX_CALLS: usize = 8;
 /// When an answered row's chat is looked at again (about nine seconds in all).
@@ -181,6 +183,98 @@ pub(super) async fn route(
     })
 }
 
+/// Reads what is muted again and sends the rows of the projects it changed. Never called with the
+/// presentation event sequence held, which it takes for each row.
+pub(crate) fn publish_mutes(state: &AppState) {
+    if let Err(error) = try_publish_mutes(state) {
+        eprintln!("[mutes] what is muted could not be read again: {error}");
+    }
+}
+
+pub(crate) fn try_publish_mutes(state: &AppState) -> Result<(), String> {
+    // One at a time: an answer read before a newer choice must not land after it. It holds the
+    // projects whose rows could not be sent, for the next time.
+    static PUBLISHING: std::sync::Mutex<std::collections::BTreeSet<String>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let mut unsent = PUBLISHING.lock().unwrap_or_else(|held| held.into_inner());
+    let db = crate::storage::open_gxserver_database(&state.paths).map_err(|e| e.to_string())?;
+    let repository = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+    unsent.extend(inbox_list::refresh_mutes(&db, &state.paths)?);
+    if unsent.is_empty() {
+        return Ok(());
+    }
+    let mut failed = None;
+    for project_id in std::mem::take(&mut *unsent) {
+        // The choice outlives a project that was deleted.
+        if matches!(
+            repository.get_project_without_session_history(&project_id),
+            Ok(None)
+        ) {
+            continue;
+        }
+        // What came while it was muted is old news: in the bell already read, and never told again.
+        let read = match inbox_list::mute_of(&project_id, None) == (false, false) {
+            true => {
+                crate::notification_feed::store::mark_project_notifications_read(&db, &project_id)
+                    .map(drop)
+            }
+            false => Ok(()),
+        };
+        let sent = read.and_then(|()| {
+            crate::server::schedule_presentation_project_delta(
+                state,
+                &db,
+                &repository,
+                &project_id,
+                "projectUpdated",
+            )
+            .map(drop)
+        });
+        if let Err(error) = sent {
+            failed = Some(error.message);
+            unsent.insert(project_id);
+        }
+    }
+    crate::notification_feed::broadcast_notification_feed_changed(state);
+    inbox_list::hurry();
+    failed.map_or(Ok(()), Err)
+}
+
+/// Mutes one Space or unmutes it, leaving everything else in the document as it is.
+fn mute_space(state: &AppState, space_id: &str, muted: bool) -> Result<(), String> {
+    let db = crate::storage::open_gxserver_database(&state.paths).map_err(|e| e.to_string())?;
+    {
+        // Held from the read on, so an edit of the Spaces made meanwhile isn't undone.
+        let _sequence =
+            crate::server::lock_presentation_event_sequence(state).map_err(|e| e.message)?;
+        let mut spaces = crate::sidebar_spaces::read_sidebar_spaces(&db).map_err(|e| e.message)?;
+        if !spaces["spaces"][space_id].is_object() {
+            return Err("This space is gone.".to_string());
+        }
+        spaces["spaces"][space_id]["muted"] = json!(muted);
+        let params = serde_json::Map::from_iter([("state".to_string(), spaces)]);
+        let spaces =
+            crate::sidebar_spaces::update_sidebar_spaces(&db, &params).map_err(|e| e.message)?;
+        let revision =
+            crate::presentation::increment_presentation_revision(&db).map_err(|e| e.message)?;
+        state.event_hub.broadcast(json!({
+            "protocolVersion": crate::constants::GXSERVER_PROTOCOL_VERSION,
+            "revision": revision,
+            "serverId": state.metadata.server_id.clone(),
+            "sidebarSpaces": spaces,
+            "sidebarSpacesEnabled":
+                crate::sidebar_spaces::read_sidebar_spaces_enabled(&state.paths),
+            "type": "sidebarSpacesChanged",
+        }));
+    }
+    crate::settings_sync::nudge_settings_sync();
+    try_publish_mutes(state).map_err(not_applied)
+}
+
+fn not_applied(error: String) -> String {
+    format!("Your choice was saved but not applied yet. Try again: {error}")
+}
+
 fn text(params: &Value, name: &str) -> String {
     params[name].as_str().unwrap_or_default().to_string()
 }
@@ -201,11 +295,24 @@ async fn update(
         result.map_err(|error| format!("Your choice could not be saved: {error}"))
     };
     match text(params, "op").as_str() {
-        "mute" => kept(inbox_list::set_muted(
-            &state.paths,
-            &text(params, "projectId"),
-            params["muted"] == true,
-        ))?,
+        "mute" => {
+            kept(inbox_list::set_muted(
+                &state.paths,
+                &text(params, "projectId"),
+                params["muted"] == true,
+            ))?;
+            let of = state.clone();
+            crate::server::blocking_section(move || try_publish_mutes(&of).map_err(not_applied))
+                .await?;
+        }
+        "muteSpace" => {
+            let (of, space, muted) = (
+                state.clone(),
+                text(params, "spaceId"),
+                params["muted"] == true,
+            );
+            crate::server::blocking_section(move || mute_space(&of, &space, muted)).await?;
+        }
         "projects" => {
             let left_out: Vec<(String, bool)> = params["leftOut"]
                 .as_object()

@@ -512,7 +512,15 @@ impl AboutTab {
         let focus = self.confirm_focus.clone();
         Some(settings_dialog(
             p,
-            SettingsDialogSpec::new("settings-reset-to-defaults-dialog", "Reset all settings?")
+            SettingsDialogSpec::new(
+                "settings-reset-to-defaults-dialog",
+                super::machine_picker::question_naming(
+                    "Reset all settings?",
+                    "on",
+                    super::machine_picker::this_computer_among_others(self.store.read(cx))
+                        .as_deref(),
+                ),
+            )
                 .width(400.0)
                 .spacing(20.0, 16.0)
                 .description(

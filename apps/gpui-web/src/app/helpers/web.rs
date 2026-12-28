@@ -380,9 +380,3 @@ pub(crate) fn workspace_background_color() -> gpui::Hsla {
 pub(crate) fn gpui_remote_ssh_sign_in_needed(_remote_machine_id: &str) -> bool {
     false
 }
-
-/// The page draws only a few views, so its picker never folds any under More views
-/// (helpers/titlebar/mode_switcher.rs on the desktop).
-pub(crate) fn view_shown_at_once(_mode: crate::app::model::TitlebarMode) -> bool {
-    true
-}
