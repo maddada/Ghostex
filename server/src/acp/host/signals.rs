@@ -135,9 +135,13 @@ impl TerminationSignalGuard {
             let now = std::time::Instant::now();
             if now >= deadline {
                 drop(guard);
-                eprintln!(
+                // CDXC:AgentProviders 2026-12-28 WHY:
+                // `eprintln!` panics when it cannot write, and the terminal is already gone when the chat was closed for a restart. The panic ended this thread before the exit, so the host of an agent that hung while starting stayed for good, held the chat's lock, and the host Retry or Full Reload started in its place left as the duplicate.
+                let _ = writeln!(
+                    std::io::stderr(),
                     "[Native] Stopping: a termination signal arrived while the agent was still starting."
                 );
+                crate::acp::child_lifetime::stop_attached_child();
                 std::process::exit(143);
             }
             let (next_guard, _) = cv

@@ -28,7 +28,7 @@ NSWindow *GhostexGpuiCarryingWindow(NSWindow *window);
 
 // CDXC:Sidebar 2026-11-07 DECISION:
 // User approved PR #455 ("OK after your notes are addressed"), including this overlap, as the
-// hit-testing rule in AGENTS.md requires; GitHub #432 asked for the idea. With the sidebar hidden, the floating sidebar shows the main window's
+// hit-testing rule in ai/ui-rules.md requires; GitHub #432 asked for the idea. With the sidebar hidden, the floating sidebar shows the main window's
 // own traffic lights in its top-left, where the window keeps them. The window's lights hide with
 // the sidebar (Rust asks through `GhostexGpuiSetWindowControlsHidden`); once the panel has slid
 // all the way in, the panel lends them back (`lent`) and leaves a hole the size of each light in

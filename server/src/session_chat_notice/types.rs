@@ -365,6 +365,9 @@ pub struct SessionChatTerminalNotice {
     /// The card's own actions already close it (a "Not now" that gxserver answers), so clients
     /// leave out their own Dismiss (`ownsDismiss`); older clients ignore it and keep both.
     pub owns_dismiss: bool,
+    /// The card of an agent that did not start: a chat with no replies yet may go on with another
+    /// one (`offersOtherAgent`; the chat core adds the button, questions/other_agent.rs).
+    pub offers_other_agent: bool,
     /// The failed queue row this card stands for (session_chat_send_failure.rs).
     pub send_failure_prompt_id: Option<String>,
     /// The agent's own sign-in this card offers or waits on (`signIn`: `agent`, `state`
@@ -417,6 +420,7 @@ impl SessionChatTerminalNotice {
             checkboxes: None,
             checkboxes_detail: None,
             owns_dismiss: false,
+            offers_other_agent: false,
             send_failure_prompt_id: None,
             sign_in: None,
             blocks_input: session_chat_notice_kind_blocks_input(kind),
@@ -503,6 +507,11 @@ impl SessionChatTerminalNotice {
             (chrono::Utc::now() + chrono::Duration::seconds(seconds as i64))
                 .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
         });
+        self
+    }
+
+    pub fn with_other_agent(mut self) -> Self {
+        self.offers_other_agent = true;
         self
     }
 
@@ -612,6 +621,7 @@ impl SessionChatTerminalNotice {
                     && self.checkboxes == other.checkboxes
                     && self.checkboxes_detail == other.checkboxes_detail
                     && self.owns_dismiss == other.owns_dismiss
+                    && self.offers_other_agent == other.offers_other_agent
                     && self.sign_in == other.sign_in
                     && self.same_permission_request(other)
             })
@@ -855,6 +865,9 @@ impl SessionChatTerminalNotice {
         }
         if self.owns_dismiss {
             map.insert("ownsDismiss".to_string(), json!(true));
+        }
+        if self.offers_other_agent {
+            map.insert("offersOtherAgent".to_string(), json!(true));
         }
         if let Some(prompt_id) = self.send_failure_prompt_id.as_deref() {
             map.insert("sendFailure".to_string(), json!({ "promptId": prompt_id }));

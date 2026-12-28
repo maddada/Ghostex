@@ -50,7 +50,7 @@ pub mod taxonomy;
 mod tests;
 
 pub use capture::{
-    achievement_earned, boosts_used, client_connected, coordinator_daily,
+    achievement_action, achievement_earned, boosts_used, client_connected, coordinator_daily,
     coordinator_daily_properties, coordinator_started, coordinator_upgraded, extension_installed,
     extension_toggled, extension_uninstalled, feature_client_for, feature_used, getting_started,
     install_weekly_count, mobile_keep_awake_connected, onboarding_milestone, onboarding_step,

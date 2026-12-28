@@ -26,7 +26,8 @@ const HEIGHT: f32 = 26.0;
 /// CDXC:Islands 2026-12-27 DECISION:
 /// User, of the first tab in a pane's rounded corner: "the corner of th etab seems like doesn't match the roundness of the outline around the pane pls fix". The tab is as far from the pane's left edge as from its top, and its radius is the pane's less that gap, so the two curves run parallel.
 pub(super) const FROM_EDGE: f32 = (HEADER_H - HEIGHT) / 2.0;
-const RADIUS: f32 = ISLAND_RADIUS - FROM_EDGE;
+/// The pane keeps its radius at every zoom, so far from its edge a tab would have none.
+const LEAST_RADIUS: f32 = 6.0;
 const PAD: f32 = 9.0;
 /// Right of the close button, as much as above it.
 const END: f32 = (HEIGHT - CLOSE) / 2.0;
@@ -46,7 +47,7 @@ pub(super) fn readable(title: f32, room: f32) -> bool {
 }
 
 impl IslandsStage {
-    /// The tabs of `tile`, in `room` points: all the same width (CDXC:Workarea 2026-12-27 DECISION
+    /// The tabs of `tile`, in `room` points of 100% zoom, as `bar` has them: all the same width (CDXC:Workarea 2026-12-27 DECISION
     /// on `WORKAREA_VIEW_TAB_WIDTH`), and scrolling sideways once they can't get narrower.
     pub(super) fn tabs(
         &self,
@@ -55,18 +56,26 @@ impl IslandsStage {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let scale = self.scale;
         let count = tile.tabs.len();
         let (strip, scroll) = {
             let mut bars = self.bars.borrow_mut();
             let drawn = bars.entry(tile.id).or_default();
             let shown = tile.tabs.get(tile.active).map(|tab| tab.id);
             let before = drawn.revealed;
-            // Before it was laid out once, it does not know that it scrolls and forgets what to show.
-            let new = room > 0.0 && drawn.scroll.bounds().size.width <= px(0.0);
-            if new {
+            // It scrolls to a tab by the width it had in the frame before, so a new width takes
+            // another frame to show the tab whole, and a strip that was never laid out has none.
+            // Its edges snap to whole pixels, so while the pane slides it measures a pixel more or
+            // less, which is no new width: tabs scrolled by hand would jump back.
+            let laid = drawn.scroll.bounds().size.width;
+            let laid = before
+                .map(|(.., before)| before)
+                .filter(|before| (*before - laid).abs() < px(1.5))
+                .unwrap_or(laid);
+            drawn.revealed = shown.map(|id| (id, tile.active, room, laid));
+            if before != drawn.revealed {
                 window.request_animation_frame();
             }
-            drawn.revealed = shown.filter(|_| !new).map(|id| (id, tile.active, room));
             drawn.strip.begin(count);
             // After the mouse closed a tab they stay where they are.
             let held = drawn.strip.held_width().is_some();
@@ -84,11 +93,11 @@ impl IslandsStage {
         div()
             .id("tabs")
             .flex_none()
-            .max_w(px(room))
+            .max_w(px(room * scale))
             .h_full()
             .flex()
             .items_center()
-            .gap(px(BETWEEN))
+            .gap(px(BETWEEN * scale))
             .overflow_x_scroll()
             .track_scroll(&scroll)
             .on_hover(cx.listener(move |_, over: &bool, _, cx| {
@@ -165,6 +174,8 @@ impl IslandsStage {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let scale = self.scale;
+        let at_scale = |length: f32| px(length * scale);
         let (island, tab) = (tile.id, tile.tabs.get(i)?);
         let (id, active, last) = (tab.id, i == tile.active, i + 1 == tile.tabs.len());
         let face = self.face(tab.content.id)?;
@@ -185,24 +196,31 @@ impl IslandsStage {
         let end = div()
             .relative()
             .flex_none()
-            .size(px(CLOSE))
+            .size(at_scale(CLOSE))
             .flex()
             .items_center()
             .justify_center()
             .children(face.dot.map(|color| {
-                dot(color).when(closes, |dot| {
+                dot(color, scale).when(closes, |dot| {
                     dot.group_hover(TAB_GROUP, |dot| dot.opacity(0.0))
                 })
             }))
             .when(closes, |end| {
-                let close = button("tab-close", "titlebar/x.svg", 11.0, CLOSE, "Close tab", "")
-                    .on_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
-                        if second_of_two(event) {
-                            return;
-                        }
-                        strip.closing(last);
-                        cx.emit(CloseAsked(Action::CloseTab(island, id)));
-                    }));
+                let close = button(
+                    "tab-close",
+                    "titlebar/x.svg",
+                    (11.0, CLOSE),
+                    scale,
+                    "Close tab",
+                    "",
+                )
+                .on_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
+                    if second_of_two(event) {
+                        return;
+                    }
+                    strip.closing(last);
+                    cx.emit(CloseAsked(Action::CloseTab(island, id)));
+                }));
                 end.child(
                     div()
                         .absolute()
@@ -221,15 +239,15 @@ impl IslandsStage {
             .aria_selected(active)
             .relative()
             .flex_none()
-            .w(px(width))
-            .h(px(HEIGHT))
+            .w(at_scale(width))
+            .h(at_scale(HEIGHT))
             .overflow_hidden()
             .flex()
             .items_center()
-            .gap(px(GAP))
-            .pl(px(PAD))
-            .pr(px(END))
-            .rounded(px(RADIUS))
+            .gap(at_scale(GAP))
+            .pl(at_scale(PAD))
+            .pr(at_scale(END))
+            .rounded(px((ISLAND_RADIUS - FROM_EDGE * scale).max(LEAST_RADIUS)))
             .map(|tab| {
                 if active {
                     tab.bg(titlebar_active_segment_color())
@@ -268,9 +286,9 @@ impl IslandsStage {
             .when_some(cut, |tab, whole| {
                 tab.tooltip(move |window, cx| titlebar_tooltip(whole.clone(), window, cx))
             })
-            .child(tab_icon(face, ICON))
+            .child(tab_icon(face, ICON * scale))
             .child(match readable(whole, room) {
-                true => title(face, TEXT).flex_1(),
+                true => title(face, TEXT * scale).flex_1(),
                 false => div().flex_1(),
             })
             .children(speaker)

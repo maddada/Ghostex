@@ -30,7 +30,7 @@ pub(crate) enum SettingsTabId {
     SidebarLook,
     Sidebar,
     Terminal,
-    /// macOS Permissions (id `macPermissions`): what macOS lets Ghostex do on each Mac
+    /// Permissions (id `macPermissions`): what macOS lets Ghostex do on each Mac
     /// (tabs/mac_permissions.rs), the System group's first page.
     MacPermissions,
     Notifications,
@@ -160,7 +160,7 @@ pub(crate) enum RailTier {
     Devices,
     /// Sync, Collab, Sharing.
     Connections,
-    /// macOS Permissions, Notifications, Power & Sleep.
+    /// Permissions, Notifications, Power & Sleep.
     System,
     /// Extensions catalog and each enabled built-in extension's page.
     Extensions,
@@ -249,6 +249,8 @@ impl RailTier {
     }
 
     /// The icon shown for this group in the icon rail.
+    ///
+    /// CDXC:Settings 2026-12-28 DECISION: User: "icon for \"system\" in settings should be different than current one, i would like the icon of the current OS". System wears the logo of the system Ghostex runs on, a Linux distribution's own where Ghostex has it, and in the browser the serving computer's (`system_icon` in host_name.rs). It was the bell, which Notifications has too.
     pub(crate) fn icon(self) -> &'static str {
         match self {
             RailTier::Updates | RailTier::Experience | RailTier::Accounts | RailTier::About => {
@@ -260,7 +262,7 @@ impl RailTier {
             RailTier::AgentsAccounts => "modals/settings/code-dots.svg",
             RailTier::Devices => "titlebar/devices.svg",
             RailTier::Connections => "modals/settings/cloud.svg",
-            RailTier::System => "modals/settings/bell.svg",
+            RailTier::System => crate::host_name::system_icon(),
             RailTier::Extensions => "modals/settings/puzzle.svg",
         }
     }
@@ -328,7 +330,7 @@ impl SettingsTabId {
         SettingsTabId::Sync,
         SettingsTabId::Collab,
         SettingsTabId::Sharing,
-        // CDXC:MacPermissions 2026-12-24 DECISION: User (Q2563-Q2565, on the design page): "macOS Permissions", one list of everything macOS has to allow, is the System group's first page, and the agents' page is renamed Agent Permissions (its `permissions` id stays, so saved navigation, `ghostex settings open --tab permissions` and older phones keep working). Listed on a Mac, and elsewhere once a connected computer is one (`mac_permissions_listed` in tabs/mac_permissions.rs).
+        // CDXC:MacPermissions 2026-12-24 DECISION: User (Q2563-Q2565, on the design page): one list of everything macOS has to allow is the System group's first page, and the agents' page is renamed Agent Permissions (its `permissions` id stays, so saved navigation, `ghostex settings open --tab permissions` and older phones keep working). Listed on a Mac, and elsewhere once a connected computer is one (`mac_permissions_listed` in tabs/mac_permissions.rs). User, 2026-12-28: "for macOS permissions i would prefer rename this one to \"Permissions\" and have different icon for it not mac apple icon"; they picked the open lock over a hand and a shield (Q3264); this replaces the name macOS Permissions of 2026-12-24, and its texts say macOS in the sentence. Its id stays `macPermissions` (`permissions` is Agent Permissions).
         SettingsTabId::MacPermissions,
         SettingsTabId::Notifications,
         SettingsTabId::PowerSleep,
@@ -616,7 +618,7 @@ impl SettingsTabId {
             SettingsTabId::SidebarLook => "Sidebar",
             SettingsTabId::Sidebar => "Sessions",
             SettingsTabId::Terminal => "Terminal",
-            SettingsTabId::MacPermissions => "macOS Permissions",
+            SettingsTabId::MacPermissions => "Permissions",
             SettingsTabId::Notifications => "Notifications",
             SettingsTabId::FilesLinks => "Files & Links",
             SettingsTabId::Browser => "Browser",
@@ -683,7 +685,7 @@ impl SettingsTabId {
             SettingsTabId::SidebarLook => "titlebar/layout-sidebar-left-expand.svg",
             SettingsTabId::Sidebar => "modals/settings/layout-sidebar.svg",
             SettingsTabId::Terminal => "modals/settings/terminal-2.svg",
-            SettingsTabId::MacPermissions => "modals/settings/brand-apple.svg",
+            SettingsTabId::MacPermissions => "modals/settings/lock-open.svg",
             SettingsTabId::Notifications => "modals/settings/bell.svg",
             SettingsTabId::FilesLinks => "modals/settings/file-text.svg",
             // browser.svg is Window & Layout's.
@@ -1226,7 +1228,7 @@ mod tests {
                 (
                     "System",
                     "System",
-                    vec!["macOS Permissions", "Notifications", "Power & Sleep"]
+                    vec!["Permissions", "Notifications", "Power & Sleep"]
                 ),
                 (
                     "Extensions",

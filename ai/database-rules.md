@@ -1,3 +1,10 @@
+---
+trigger: model_decision
+description: "Read before you write a database migration or change stored settings or JSON."
+paths:
+  - "server/src/storage/migrations/**"
+---
+
 # Database changes stay safe to go back from
 
 Ghostex lets people go back to the version they had before an update (Settings > Updates > Go
@@ -54,3 +61,7 @@ The check then passes, and that version (and every later one, until the field ch
 back to anything older than `noGoBackBelow`: the message after crashes and Settings > Updates hide
 it. Going back between later versions still works (12.1.0 back to 12.0.0). The desktop app reads
 the file at build time (`apps/desktop/src/go_back/mod.rs`).
+
+## Client storage
+
+What the app saves on a computer or phone (`client-storage.sqlite3`) has its ownership, validation, budgets, revision checks and recovery rules in `packages/client-storage/`. On the desktop only the Rust storage doors read and write it (`packages/client-storage-native`, `gx_store/sidebar_ui_storage.rs`, `gx_store/records_storage.rs`). Saved data must survive migrations.

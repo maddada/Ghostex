@@ -68,6 +68,11 @@ pub(crate) fn set_off_worker(off: bool) -> bool {
     OFF_WORKER.replace(off)
 }
 
+/// Whether this thread is already running off the async worker pool.
+pub(crate) fn is_off_worker() -> bool {
+    OFF_WORKER.get()
+}
+
 fn lock() -> std::sync::MutexGuard<'static, Queue> {
     QUEUE
         .lock()

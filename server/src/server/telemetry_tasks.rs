@@ -98,6 +98,7 @@ pub(crate) fn collect_heartbeat_snapshot(
         days_since_install: crate::telemetry::heartbeat::days_since_install(install_created_at),
         coordinators: crate::coordinators::coordinator_daily_facts(&db, &repository),
         achievements_earned: crate::achievements::earned_ids(&db),
+        getting_started_steps_done: crate::achievements::getting_started_steps_done(&db),
     })
 }
 

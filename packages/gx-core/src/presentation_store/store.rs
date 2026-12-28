@@ -1,7 +1,8 @@
 //! The store and its per-machine entries.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use ghostex_gx_protocol::{
     CustomSessionTagsState, PresentationSession, SidebarProjectCollectionsState,
@@ -68,6 +69,10 @@ pub struct MachinePresentation {
     /// Full domain project rows by project id, as far as the store has seen them (deltas carry
     /// one; the host can load the full list). Kept loose until a narrow typed view is needed.
     pub(crate) domain_projects: BTreeMap<String, Value>,
+    /// Shared `Arc<str>` copies of validated custom project icon data URLs extracted from
+    /// `domain_projects`, updated whenever `domain_projects` changes so `build_project_meta`
+    /// shares icons by `Arc::clone` instead of copying base64 strings across hundreds of projects.
+    pub(crate) domain_project_icons: HashMap<String, Arc<str>>,
     pub(crate) connection: ConnectionState,
     /// A resubscribe was requested and no stream snapshot has answered it yet. Keeps the core from
     /// asking again for every frame it has to ignore in the meantime.
@@ -81,6 +86,7 @@ impl Default for MachinePresentation {
             side: SideState::default(),
             overlays: Overlays::default(),
             domain_projects: BTreeMap::new(),
+            domain_project_icons: HashMap::new(),
             connection: ConnectionState::default(),
             resubscribe_requested: false,
         }
@@ -126,6 +132,12 @@ impl MachinePresentation {
         self.domain_projects.get(project_id)
     }
 
+    /// Validated custom project icon data URL as a shared `Arc<str>`, avoiding base64 string
+    /// copies across `build_project_meta` / `ProjectOverlay` / `ProjectContextInput`.
+    pub(crate) fn domain_project_icon_url(&self, project_id: &str) -> Option<Arc<str>> {
+        self.domain_project_icons.get(project_id).cloned()
+    }
+
     /// Every domain project row the store holds, by project id.
     pub fn domain_projects(&self) -> impl Iterator<Item = (&String, &Value)> {
         self.domain_projects.iter()
@@ -155,10 +167,8 @@ impl MachinePresentation {
         let PresentationState::Loaded(loaded) = &mut self.state else {
             return None;
         };
-        loaded
-            .projects
-            .iter_mut()
-            .find(|project| project.project_id == project_id)
+        let index = *loaded.project_index.get(project_id)?;
+        loaded.projects.get_mut(index)
     }
 
     pub fn is_project_hidden(&self, project_id: &str) -> bool {

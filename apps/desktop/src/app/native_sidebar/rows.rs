@@ -18,7 +18,7 @@ impl GhostexGpuiApp {
     ///
     /// CDXC:AgentLauncher 2026-12-08 WHY: the row opened a plain terminal, so with "Remember the
     /// agent you pick" set it ignored the remembered agent every other start in the project used
-    /// (GitHub #1426). The phone's row matches (DrawerBlockView.tsx `PROJECT_EMPTY`).
+    /// (GitHub #1426). The phone's row matches (ProjectList.tsx, its `empty` row).
     fn start_native_sidebar_empty_group_session(
         &mut self,
         group_id: &str,

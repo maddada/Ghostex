@@ -36,6 +36,7 @@ pub(crate) mod page_controls;
 pub(crate) mod popup_dismissal;
 pub(crate) mod popup_frame;
 pub(crate) mod quick_access;
+pub(crate) mod remove_getting_started_modal;
 pub(crate) mod rename_session_modal;
 pub(crate) mod rename_worktree_modal;
 pub(crate) mod round_close_button;

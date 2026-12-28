@@ -16,25 +16,81 @@ use super::store::{self, IndexedWords};
 /// Messages written per transaction, and the pause after it that leaves the disk to others.
 const COMMIT_EVERY: usize = 1_000;
 const PAUSE: Duration = Duration::from_millis(20);
+/// Minimum headroom required beyond the existing DB size before starting a background rebuild.
+const REBUILD_DISK_HEADROOM_BYTES: u64 = 64 * 1024 * 1024;
 
 fn new_file(file: &Path) -> PathBuf {
+    let mut name = file.as_os_str().to_owned();
+    name.push(format!(".{}.new", std::process::id()));
+    PathBuf::from(name)
+}
+
+fn legacy_new_file(file: &Path) -> PathBuf {
     let mut name = file.as_os_str().to_owned();
     name.push(".new");
     PathBuf::from(name)
 }
 
+#[cfg(unix)]
+fn has_enough_disk_space(file: &Path, required_bytes: u64) -> bool {
+    let Some(dir) = file.parent() else {
+        return true;
+    };
+    let Ok(stat) = rustix::fs::statvfs(dir) else {
+        return true;
+    };
+    stat.f_bavail.saturating_mul(stat.f_frsize) >= required_bytes
+}
+
+#[cfg(windows)]
+fn has_enough_disk_space(file: &Path, required_bytes: u64) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    let Some(dir) = file.parent() else {
+        return true;
+    };
+    let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+    let (mut free, mut total) = (0u64, 0u64);
+    let ok = unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut free,
+            &mut total,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return true;
+    }
+    free >= required_bytes
+}
+
+#[cfg(not(any(unix, windows)))]
+fn has_enough_disk_space(_file: &Path, _required_bytes: u64) -> bool {
+    true
+}
+
 /// Deletes what a rebuild that was cut short left behind.
 pub(super) fn remove_unfinished(file: &Path) {
     store::remove(&new_file(file));
+    store::remove(&legacy_new_file(file));
 }
 
-/// Builds the new index from `old`. Answers `false` when `stopping` ended it.
+/// Builds the new index from `old`, and syncs it to disk before returning so `swap` never holds
+/// the reader lock across a throttled full-file fsync. Answers `false` when `stopping` ended it
+/// or when free disk space is too low to safely write a second copy.
 pub(super) fn build(
     file: &Path,
     old: &Connection,
     stopping: &mut dyn FnMut() -> bool,
 ) -> rusqlite::Result<bool> {
     remove_unfinished(file);
+    let current_bytes = std::fs::metadata(file).map(|m| m.len()).unwrap_or(0);
+    if !has_enough_disk_space(
+        file,
+        current_bytes.saturating_add(REBUILD_DISK_HEADROOM_BYTES),
+    ) {
+        return Ok(false);
+    }
     let built = copy(&new_file(file), old, stopping);
     if !matches!(built, Ok(true)) {
         remove_unfinished(file);
@@ -43,18 +99,15 @@ pub(super) fn build(
 }
 
 /// Puts the built index in the place of the old one. No connection to either may be open: Windows
-/// replaces no file that is.
+/// replaces no file that is. Leftover `-wal`/`-shm` files are removed only *after* `rename`
+/// succeeds so a crash or failed rename never damages the existing database.
 pub(super) fn swap(file: &Path) -> std::io::Result<()> {
     let new = new_file(file);
-    std::fs::File::options()
-        .read(true)
-        .write(true)
-        .open(&new)?
-        .sync_all()?;
+    std::fs::rename(&new, file)?;
     for suffix in ["-wal", "-shm"] {
         let _ = std::fs::remove_file(format!("{}{suffix}", file.display()));
     }
-    std::fs::rename(&new, file)
+    Ok(())
 }
 
 fn copy(
@@ -125,8 +178,17 @@ fn copy(
     db.execute_batch(store::INDEXES)?;
     db.execute_batch("COMMIT")?;
     store::set_ready(&db)?;
+    let _ = db.execute_batch("PRAGMA optimize;");
     db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
     db.close().map_err(|(_, error)| error)?;
+    for suffix in ["-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{suffix}", new.display()));
+    }
+    // Sync outside `while_no_search_reads` so foreground searches never block on a background
+    // `PRIO_DARWIN_BG` fsync of a 100+ MiB file.
+    if let Ok(file) = std::fs::File::options().read(true).write(true).open(new) {
+        let _ = file.sync_all();
+    }
     Ok(true)
 }
 

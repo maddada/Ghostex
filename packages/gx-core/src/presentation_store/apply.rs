@@ -1,6 +1,7 @@
 //! Applying daemon input: snapshots, deltas, side-state frames, and domain project rows.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use ghostex_gx_protocol::{
     PresentationDelta, PresentationSnapshot, WorkspaceProjectGroups, WorkspaceSessionGroupsState,
@@ -273,6 +274,11 @@ impl PresentationStore {
                 domain_project,
             } => {
                 if let Some(domain_project) = domain_project {
+                    update_domain_project_icon(
+                        &mut entry.domain_project_icons,
+                        &project.project_id,
+                        &domain_project,
+                    );
                     entry
                         .domain_projects
                         .insert(project.project_id.clone(), domain_project);
@@ -282,6 +288,7 @@ impl PresentationStore {
             }
             PresentationDelta::ProjectRemoved { project_id } => {
                 entry.domain_projects.remove(&project_id);
+                entry.domain_project_icons.remove(&project_id);
                 remove_project(
                     machine,
                     loaded,
@@ -304,6 +311,7 @@ impl PresentationStore {
                     None => loaded.groups.push(group),
                 }
                 sort_groups(&mut loaded.groups);
+                loaded.rebuild_group_index();
                 summary.note_session_order_changed(project);
             }
             PresentationDelta::GroupRemoved {
@@ -311,6 +319,7 @@ impl PresentationStore {
                 group_id,
             } => {
                 loaded.groups.retain(|group| group.group_id != group_id);
+                loaded.rebuild_group_index();
                 let doomed: Vec<String> = loaded
                     .project_sessions(&project_id)
                     .map(|sessions| {
@@ -447,7 +456,24 @@ impl PresentationStore {
             .filter(|project_id| next.get(*project_id) != entry.domain_projects.get(*project_id))
             .cloned()
             .collect();
+        let mut icon_pool: HashSet<Arc<str>> =
+            entry.domain_project_icons.values().cloned().collect();
+        let mut next_icons: HashMap<String, Arc<str>> = HashMap::new();
+        for (project_id, project) in &next {
+            if let Some(url) = crate::sidebar_view::projects::extract_project_icon_data_url(project)
+            {
+                let arc = if let Some(existing) = icon_pool.get(url) {
+                    Arc::clone(existing)
+                } else {
+                    let arc: Arc<str> = Arc::from(url);
+                    icon_pool.insert(Arc::clone(&arc));
+                    arc
+                };
+                next_icons.insert(project_id.clone(), arc);
+            }
+        }
         entry.domain_projects = next;
+        entry.domain_project_icons = next_icons;
 
         let mut summary = ChangeSummary::default();
         for project_id in changed {
@@ -594,4 +620,25 @@ fn group_members<'a>(
             .map(|group| (&group.group_id, &group.session_ids))
             .collect()
     })
+}
+
+fn update_domain_project_icon(
+    icons: &mut HashMap<String, Arc<str>>,
+    project_id: &str,
+    project: &Value,
+) {
+    match crate::sidebar_view::projects::extract_project_icon_data_url(project) {
+        Some(url) => {
+            if icons
+                .get(project_id)
+                .is_some_and(|existing| existing.as_ref() == url)
+            {
+                return;
+            }
+            icons.insert(project_id.to_string(), Arc::from(url));
+        }
+        None => {
+            icons.remove(project_id);
+        }
+    }
 }

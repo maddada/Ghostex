@@ -94,6 +94,14 @@ fn run_sweep(state: &AppState) {
         .map(|db| crate::storage_cleanup::prune_git_worktrees(&db))
         .unwrap_or_default();
     let sessions = remove_expired_closed_sessions(state);
+    let legacy_scan_cache_rows = open_gxserver_database(paths)
+        .map(|db| {
+            crate::external_sessions::migrate_and_clear_legacy_state_db_scan_cache(
+                &paths.app_cache_dir,
+                &db,
+            )
+        })
+        .unwrap_or(0);
     let packages =
         crate::storage_cleanup::prune_server_packages(&paths.app_data_dir.join("gxserver"), now);
     let mut total = packages.tally;
@@ -125,6 +133,12 @@ fn run_sweep(state: &AppState) {
                 "repos": worktree_prune.repos,
                 "prunedEntries": worktree_prune.pruned_entries,
             }),
+        );
+    }
+    if legacy_scan_cache_rows > 0 {
+        details.insert(
+            "legacyScanCacheRows".to_string(),
+            json!(legacy_scan_cache_rows),
         );
     }
     if details.is_empty() && total.files == 0 && sessions == 0 && worktree_prune.pruned_entries == 0

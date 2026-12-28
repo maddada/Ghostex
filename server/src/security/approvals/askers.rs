@@ -93,6 +93,23 @@ impl ApprovalStore {
         Some(ended)
     }
 
+    /// Ends `id` when it waits, or was approved and that approval isn't spent yet: what asked took
+    /// its request back (`why`).
+    pub fn withdraw_unspent(&self, id: &str, why: &str, now_ms: u64) -> Option<ApprovalRequest> {
+        let mut requests = self.lock();
+        let stored = requests.get_mut(id).filter(|stored| {
+            matches!(
+                stored.request.status,
+                ApprovalStatus::Pending | ApprovalStatus::Approved
+            )
+        })?;
+        stored.request.not_needed = true;
+        end(stored, why, now_ms);
+        let ended = stored.request.clone();
+        self.save(&requests);
+        Some(ended)
+    }
+
     /// Whether this is the first alert about request `id`, which it then no longer is, after a
     /// restart too.
     pub fn note_announced(&self, id: &str) -> bool {
