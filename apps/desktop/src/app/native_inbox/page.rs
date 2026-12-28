@@ -11,6 +11,7 @@ use gpui::{AnyElement, Context, FocusHandle, KeyDownEvent, ScrollHandle, WeakEnt
 use serde_json::Value;
 use web_time::{Duration, Instant};
 
+use super::folds::{FoldMotions, InboxFolds};
 use super::motion::{Rows, SplitMotion};
 use super::page_rows::PageRows;
 use super::parts::at;
@@ -33,8 +34,8 @@ pub(crate) struct InboxPage {
     pub(crate) focus: FocusHandle,
     pub(super) scroll: ScrollHandle,
     pub(super) follows_focus: FollowsFocus,
-    /// The projects whose rows are folded away, by `InboxProject::key`.
-    pub(super) folded: HashSet<String>,
+    pub(super) folds: InboxFolds,
+    pub(super) fold_motions: FoldMotions,
     /// The projects whose finished work is unfolded.
     pub(super) finished: HashSet<String>,
     /// The rows whose whole command or details show, by [`row_key`].
@@ -44,8 +45,6 @@ pub(crate) struct InboxPage {
     pub(super) focused_row: Option<String>,
     /// Each drawn row's focus, which its buttons are inside of.
     pub(super) row_focus: std::cell::RefCell<std::collections::HashMap<String, FocusHandle>>,
-    pub(super) snoozed_open: bool,
-    pub(super) muted_open: bool,
     /// The rows of the list as last drawn, seen or not, each with its offer, and when they last
     /// moved.
     drawn: Vec<(String, String)>,
@@ -157,7 +156,11 @@ pub(super) fn session_of(project: &InboxProject, row: &Value) -> SessionKey {
 }
 
 impl InboxPage {
-    pub(crate) fn new(app: WeakEntity<GhostexGpuiApp>, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(
+        app: WeakEntity<GhostexGpuiApp>,
+        folds: InboxFolds,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(AGES).await;
@@ -172,14 +175,13 @@ impl InboxPage {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             follows_focus: Default::default(),
-            folded: HashSet::new(),
+            folds,
+            fold_motions: Default::default(),
             finished: HashSet::new(),
             whole: HashSet::new(),
             pointed: None,
             focused_row: None,
             row_focus: Default::default(),
-            snoozed_open: false,
-            muted_open: false,
             drawn: Vec::new(),
             drawn_for: None,
             rows: Default::default(),

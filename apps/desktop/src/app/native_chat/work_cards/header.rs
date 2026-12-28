@@ -104,6 +104,7 @@ impl NativeChatView {
             _ => "in progress",
         };
         let has_menu = self.snapshot["workDock"]["clearInbox"].is_object();
+        let fold_all = (open.then(|| self.work_dock_fold_all_button(lists, p, cx))).flatten();
         let bar_font = crate::assets::chat_working::VISUAL.font_size;
         let catch_up = catch_up_button(&self.snapshot["workDock"], beside_panel);
         let catch_up_width = if catch_up.is_object() {
@@ -173,6 +174,11 @@ impl NativeChatView {
             - if collapsible { 24.0 + HEAD_GAP } else { 0.0 }
             - if has_menu {
                 crate::app::window::page_band_geometry::CONTROL_SIZE + HEAD_GAP
+            } else {
+                0.0
+            }
+            - if fold_all.is_some() {
+                22.0 + HEAD_GAP
             } else {
                 0.0
             }
@@ -435,7 +441,8 @@ impl NativeChatView {
             .when(catch_up.is_object(), |head| {
                 head.child(self.work_dock_catch_up_button(&catch_up, HEAD_CHIP_PAD, p, cx))
             })
-            .children(self.work_dock_header_menu(p, cx));
+            .children(self.work_dock_header_menu(p, cx))
+            .children(fold_all);
         if collapsible {
             head = head
                 .role(gpui::Role::Button)
