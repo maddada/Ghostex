@@ -26,6 +26,8 @@ concurrency:
 
 jobs:
   trial:
+    # For this commit only: a new check, on the disk image of an earlier run.
+    if: false
     runs-on: macos-15
     timeout-minutes: 90
     outputs:
@@ -98,6 +100,8 @@ jobs:
 
   # On Macs that never saw the installer, one for each macOS Ghostex runs on.
   look:
+    # For this commit only.
+    if: false
     needs: trial
     strategy:
       fail-fast: false
@@ -128,5 +132,44 @@ jobs:
         with:
           name: ghostex-${{ env.VERSION }}-mac-installer-report-${{ matrix.runner }}
           path: ${{ runner.temp }}/installer-report
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # A permission given to the release before this one has to live through the installer.
+  permissions_kept:
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26, xcode-27]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      OLDER: 14.2.0
+      VERSION: 14.3.0
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: ghostex-${{ env.VERSION }}-mac-installer-trial
+          path: ${{ runner.temp }}/trial
+          run-id: 52108983275
+          github-token: ${{ github.token }}
+      - name: Give Ghostex a permission, install over it and look again
+        run: |
+          PUBLISHED="$RUNNER_TEMP/ghostex-$OLDER-arm64.dmg"
+          curl -fsSL --retry 4 -o "$PUBLISHED" "https://github.com/maddada/Ghostex/releases/download/v$OLDER/ghostex-$OLDER-arm64.dmg"
+          tooling/release-gpui/macos-installer-permission-check.sh "$PUBLISHED" "$RUNNER_TEMP/trial/ghostex-$VERSION-arm64-installer.dmg" "$RUNNER_TEMP/permission-report"
+      - name: Keep the report and pictures
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ghostex-${{ env.VERSION }}-mac-installer-permissions-${{ matrix.runner }}
+          path: ${{ runner.temp }}/permission-report
           if-no-files-found: ignore
           retention-days: 14
