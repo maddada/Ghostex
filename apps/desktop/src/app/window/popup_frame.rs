@@ -497,8 +497,8 @@ fn global_shift(display: &dyn gpui::PlatformDisplay) -> gpui::Point<gpui::Pixels
         // GPUI's macOS display ids are CGDirectDisplayIDs.
         let rect = unsafe { CGDisplayBounds(u64::from(display.id()) as u32) };
         gpui::point(
-            gpui::px(rect.origin.x as f32),
-            gpui::px(rect.origin.y as f32),
+            gpui::px(crate::app::app_zoom::from_system_points(rect.origin.x)),
+            gpui::px(crate::app::app_zoom::from_system_points(rect.origin.y)),
         ) - display.bounds().origin
     }
     #[cfg(not(all(target_os = "macos", not(ghostex_web))))]

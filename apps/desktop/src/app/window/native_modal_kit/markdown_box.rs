@@ -41,8 +41,8 @@ impl From<&ModalPalette> for MarkdownColors {
 }
 
 /// See the module text. `MarkdownBox::new(id, text, &palette)`, then what applies of
-/// [`Self::typed`], [`Self::web_page`], [`Self::framed`], [`Self::scrolls_within`],
-/// [`Self::text_size`] and [`Self::on_computer`].
+/// [`Self::typed`], [`Self::web_page`], [`Self::framed`], [`Self::scrolls_within`] or
+/// [`Self::fills_page`], [`Self::text_size`] and [`Self::on_computer`].
 #[derive(IntoElement)]
 pub(crate) struct MarkdownBox {
     id: SharedString,
@@ -52,8 +52,16 @@ pub(crate) struct MarkdownBox {
     web_page: bool,
     framed: bool,
     max_height: Option<f32>,
+    page: Option<PageRoom>,
     text_size: f32,
     computer: Option<String>,
+}
+
+/// The room around a text that is a page of its own ([`MarkdownBox::fills_page`]).
+#[derive(Clone, Copy)]
+struct PageRoom {
+    max_width: f32,
+    side: f32,
 }
 
 /// The box's scroll offset and the text it draws, kept between frames so a long guide is prepared
@@ -81,6 +89,7 @@ impl MarkdownBox {
             web_page: false,
             framed: false,
             max_height: None,
+            page: None,
             text_size: 13.0,
             computer: None,
         }
@@ -109,6 +118,14 @@ impl MarkdownBox {
     /// No taller than `max_height`; longer text scrolls inside.
     pub(crate) fn scrolls_within(mut self, max_height: f32) -> Self {
         self.max_height = Some(max_height);
+        self
+    }
+
+    /// The text is the page: it takes the height its parent gives and scrolls there, in a centred
+    /// column no wider than `max_width` with `side` free on both sides. The wheel and the scrollbar
+    /// work across the whole width.
+    pub(crate) fn fills_page(mut self, max_width: f32, side: f32) -> Self {
+        self.page = Some(PageRoom { max_width, side });
         self
     }
 
@@ -150,6 +167,7 @@ impl RenderOnce for MarkdownBox {
             },
         );
         let max_height = self.max_height;
+        let page = self.page;
         let text_size = self.text_size;
         let (scroll, shown, real, long) = state.update(cx, |state, cx| {
             if state.key != key {
@@ -171,7 +189,8 @@ impl RenderOnce for MarkdownBox {
                 state.long = None;
             }
             // Decided again when a resized window changes the box's height.
-            let long = max_height.is_some_and(|height| overflows(&state.shown, height, text_size));
+            let long = page.is_some()
+                || max_height.is_some_and(|height| overflows(&state.shown, height, text_size));
             if !long {
                 state.long = None;
             } else if state.long.is_none() {
@@ -225,6 +244,23 @@ impl RenderOnce for MarkdownBox {
             .when(self.framed, |body| body.px(px(16.0)).py(px(12.0)))
             .when(long.is_some(), |body| body.h_full())
             .child(text);
+        if let (Some(page), Some(long)) = (page, long.as_ref()) {
+            let list = long.read(cx).list_state().clone();
+            return div()
+                .relative()
+                .size_full()
+                .min_w_0()
+                .child(
+                    div()
+                        .size_full()
+                        .max_w(px(page.max_width))
+                        .mx_auto()
+                        .px(px(page.side))
+                        .child(padded),
+                )
+                .child(nested_wheel(list.clone()))
+                .child(app_vertical_scrollbar(&list));
+        }
         div()
             .relative()
             .w_full()

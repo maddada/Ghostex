@@ -368,7 +368,7 @@ impl NativeChatView {
                                 .path("titlebar/star-filled.svg")
                                 .size(px(10.0 * s))
                                 .flex_shrink_0()
-                                .text_color(super::ask_card::ask_color(p).opacity(0.75)),
+                                .text_color(p.foreground),
                         )
                 })
                 .when_some(answer_description(answer), |button, description| {
@@ -1058,7 +1058,7 @@ impl NativeChatView {
                                 .path("titlebar/star-filled.svg")
                                 .size(px(9.0 * s))
                                 .flex_shrink_0()
-                                .text_color(super::ask_card::ask_color(p).opacity(0.75)),
+                                .text_color(p.foreground),
                         )
                         .tooltip(|window, cx| {
                             crate::app::screenshot_mode::tooltip("Recommended").build(window, cx)

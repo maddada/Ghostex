@@ -352,14 +352,15 @@ pub(super) fn set_native_view_frame(
 ) {
     // AppKit child views are positioned in points (logical pixels); the
     // backing scale is AppKit's own concern, so the GPUI scale factor from
-    // the shared shell is intentionally unused here.
+    // the shared shell is intentionally unused here, but the app's zoom is ours.
+    let zoom = f64::from(crate::app::app_zoom::app_zoom());
     unsafe {
         GhostexGpuiCEFSetNativeViewFrame(
             native_view,
-            x as c_double,
-            y as c_double,
-            width as c_double,
-            height as c_double,
+            (x * zoom) as c_double,
+            (y * zoom) as c_double,
+            (width * zoom) as c_double,
+            (height * zoom) as c_double,
         );
     }
 }

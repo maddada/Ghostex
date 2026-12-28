@@ -438,7 +438,7 @@ fn main() {
         shared_settings::sidebar_rail_bell::migrate_sidebar_rail_hey_ghostex_once();
         // Classic and Flow are ordinary rail icons; Flow goes first (the same file).
         shared_settings::sidebar_rail_bell::migrate_sidebar_rail_flow_once();
-        // Flow's overview got its button, first on the rail (the same file).
+        // Flow's overview got its button, right under Flow (the same file).
         shared_settings::sidebar_rail_bell::migrate_sidebar_rail_all_panes_once();
         // The 2026-11-21 dark look is the default for a new install; an existing, set-up settings file
         // keeps the look it had (shared_settings/dark_look_default.rs). Before the first settings read too.
@@ -523,6 +523,8 @@ fn main() {
         // While Display scale is Automatic, follow the desktop's scale live (#1735).
         #[cfg(target_os = "linux")]
         linux_display_scale_watch::start(cx);
+        // Before the first window opens, which is placed in zoomed points.
+        crate::app::interface_scale_zoom::sync_app_zoom(cx);
         gpui_component::init(cx);
         gpui_component::Theme::update(cx, |theme| {
             theme.cursor_blink = gpui_component::input::CursorBlink::default()
@@ -684,6 +686,7 @@ fn main() {
         // surface has focus.
         crate::app::shell_hotkeys::gpui_bind_hotkeys_from_settings(cx);
         gpui_prewarm_ghostex_editor_daemon();
+        crate::app::interface_scale_zoom::answer_zoom_keys_everywhere(cx);
         cx.on_action(|_: &NewGhostexGpuiWindow, cx| {
             // A key press dispatches while its window is mid-update; the new window reads that
             // window's frame and project, so it opens on the next turn.
