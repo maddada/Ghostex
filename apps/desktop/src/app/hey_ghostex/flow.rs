@@ -64,8 +64,8 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(25);
 const HEX_IS_SLOW: Duration = Duration::from_millis(500);
 const TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(120);
 const NOTE_FOR: Duration = Duration::from_secs(6);
-/// After a pause nobody waits for the message to go, so the small model has at least this long.
-const FIND_CHAT: Duration = Duration::from_secs(5);
+/// Once the user is done, the small model has this long to say which chat. Then the user is asked.
+pub(super) const FIND_CHAT: Duration = Duration::from_secs(5);
 
 impl GhostexGpuiApp {
     /// Called once the app entity exists, in the window that leads.
@@ -400,7 +400,6 @@ impl GhostexGpuiApp {
             doubt: false,
             finished: None,
             due: None,
-            going_to: None,
             at_once: false,
             change: false,
             changed: now,
@@ -422,7 +421,6 @@ impl GhostexGpuiApp {
             looks,
             used,
             about: HashMap::new(),
-            likely: None,
             on_screen,
             shown: None,
             pick: None,
@@ -749,9 +747,6 @@ impl GhostexGpuiApp {
             Stage::Moving { until, .. } if now >= *until => self.fade_hey_ghostex_card(cx),
             _ => {}
         }
-        if let Some(talk) = self.hey_ghostex.talk.as_mut() {
-            talk.note_going_to(now);
-        }
         self.redraw_hey_ghostex(cx);
     }
 
@@ -868,13 +863,7 @@ impl GhostexGpuiApp {
         };
         let by_pause = talk.by_pause;
         talk.stage = Stage::Finishing { message: None };
-        talk.due = Some(
-            done + talk.wait.max(if talk.by_pause {
-                FIND_CHAT
-            } else {
-                Duration::ZERO
-            }),
-        );
+        talk.due = Some(done + FIND_CHAT);
         let live = talk.words.clone();
         let began = talk.began;
         // Asked while the final words are written down, unless "over" asked already.

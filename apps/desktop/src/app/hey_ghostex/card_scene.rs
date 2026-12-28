@@ -83,7 +83,6 @@ pub(super) enum Beside {
 pub(super) enum Main {
     Send,
     SendNow,
-    PickNow,
     SendIt,
     TryAgain,
 }
@@ -93,7 +92,6 @@ impl Main {
         match self {
             Self::Send => "Send",
             Self::SendNow => "Send now",
-            Self::PickNow => "Pick now",
             Self::SendIt => "Send it",
             Self::TryAgain => "Try again",
         }
@@ -198,23 +196,9 @@ impl Scene {
             Stage::Talking => {
                 let over = matches!(talk.ending(), Ending::Over(_)) && talk.stroke.is_none();
                 let said = Self::saying(talk, quiet);
-                if over {
-                    let now = Instant::now();
-                    let due = now + talk.wait.saturating_sub(talk.quiet(now));
-                    said.counting(talk, talk.goes_at(due))
-                } else {
-                    said
-                }
+                if over { said.finding(talk) } else { said }
             }
-            Stage::Finishing { .. } => {
-                // After a pause the seconds begin once the chat is known: until then the ring turns.
-                let at = match talk.due {
-                    _ if talk.by_pause => talk.began,
-                    Some(due) => talk.goes_at(due),
-                    None => talk.goes_at(Instant::now()),
-                };
-                Self::saying(talk, quiet).counting(talk, at)
-            }
+            Stage::Finishing { .. } => Self::saying(talk, quiet).finding(talk),
             Stage::Choosing {
                 targets,
                 picked,
@@ -286,6 +270,7 @@ impl Scene {
                 count: Some((*at, talk.count_of_going())),
                 label: Some("Going to".to_string()),
                 title: chat(talk, &message.target, &message.title),
+                // CDXC:HeyGhostex 2026-12-26 DECISION: User: "the word is not undo. You need another word, not undo, when I'm at the stage of it's already at the stage of sending it." Nothing was sent yet, so this is Change; "undo" is for a message a chat has.
                 beside: Some(Beside::Change),
                 main: Some(Main::SendNow),
                 ..quiet
@@ -378,12 +363,8 @@ impl Scene {
                 Some(_) => Mark::Talks,
                 None => Mark::Voice,
             },
-            // Where it would go so far, so a wrong chat shows before anything is sent.
-            label: talk.likely.as_ref().map(|_| hint.to_string()),
-            title: match &talk.likely {
-                Some(target) => chat(talk, &target.id, &target.title),
-                None => Title::Hint(hint.to_string()),
-            },
+            // CDXC:HeyGhostex 2026-12-28 DECISION: User: "It's guessing wrong and keep showing that below the words "say over to send". Don't show me who you're gonna send to until the end. When I say over, then you can show me who you're gonna send to. Because right now you're showing me something and then it changes at the last minute to something else and then you send it." So no guess is on the card while the user talks or types. The chat shows once the message has ended and is final then: only the user changes it, and the seconds before it is sent begin with its name on the card (`send_hey_ghostex_to`). Supersedes that the chat of the words so far showed under them, and that the seconds after "over" counted from the last word (2026-12-26).
+            title: Title::Hint(hint.to_string()),
             beside: talk.has_open_picture().then_some(Beside::NextPicture),
             sends,
             main: Some(Main::Send),
@@ -391,44 +372,18 @@ impl Scene {
         }
     }
 
-    /// The user is done talking: which chat it goes to, and in how long.
-    fn counting(self, talk: &Talk, at: Instant) -> Self {
-        let answer = talk.pick.as_ref().and_then(|pick| pick.answer.as_ref());
-        let counting = Self {
+    /// The user is done talking, and it isn't sure yet which chat it goes to. The ring turns.
+    fn finding(self, talk: &Talk) -> Self {
+        Self {
             mark: Mark::Countdown,
-            count: Some((at, talk.wait)),
+            count: Some((talk.began, talk.wait)),
             tools: None,
             sends: None,
             beside: None,
+            label: Some("Going to".to_string()),
+            title: Title::Finding,
             main: Some(Main::SendNow),
             ..self
-        };
-        match answer {
-            Some(Picked::One(target)) => Self {
-                label: Some("Going to".to_string()),
-                title: chat(talk, &target.id, &target.title),
-                // CDXC:HeyGhostex 2026-12-26 DECISION: User: "the word is not undo. You need another word, not undo, when I'm at the stage of it's already at the stage of sending it." Nothing was sent yet, so this is Change; "undo" is for a message a chat has.
-                beside: Some(Beside::Change),
-                ..counting
-            },
-            // The list comes next.
-            Some(Picked::Ask { .. }) => Self {
-                title: Title::Note {
-                    title: "Then you pick a chat".to_string(),
-                    detail: if talk.by_pause {
-                        "What you say now isn\u{2019}t added".to_string()
-                    } else {
-                        "Keep talking to add more".to_string()
-                    },
-                },
-                main: Some(Main::PickNow),
-                ..counting
-            },
-            None => Self {
-                label: Some("Going to".to_string()),
-                title: Title::Finding,
-                ..counting
-            },
         }
     }
 }

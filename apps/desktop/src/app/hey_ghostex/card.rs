@@ -1171,7 +1171,7 @@ impl Card<'_> {
         let fills = self.c.main;
         let act: Act = match pressed {
             Main::Send => |app, cx| app.finish_hey_ghostex_talk(Instant::now(), cx),
-            Main::SendNow | Main::PickNow => |app, cx| app.skip_hey_ghostex_wait(cx),
+            Main::SendNow => |app, cx| app.skip_hey_ghostex_wait(cx),
             Main::SendIt => |app, cx| app.confirm_picked_hey_ghostex(cx),
             Main::TryAgain => |app, cx| app.send_hey_ghostex_now(false, cx),
         };

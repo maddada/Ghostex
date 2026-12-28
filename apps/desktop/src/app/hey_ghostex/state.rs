@@ -26,9 +26,6 @@ use crate::app::voice_agent::recorder::ActiveRecording;
 const WRITING: Duration = Duration::from_millis(1500);
 const A_PAUSE: Duration = Duration::from_millis(1000);
 const ONE_WORD: Duration = Duration::from_millis(1200);
-/// A message goes to no chat whose name wasn't on the card for this long.
-const READ_WHERE: Duration = Duration::from_secs(2);
-/// CDXC:HeyGhostex 2026-12-26 WHY: it was three seconds. It is part of the time a message can be undone (`send::wait`), so a longer pause leaves less of that time with the chat's name and Change on the card.
 pub(super) const OVER_PAUSE: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
@@ -105,10 +102,9 @@ pub(super) struct Talk {
     pub(super) doubt: bool,
     /// What a pause ended, while it is written down for good and `words` has the answer already.
     pub(super) finished: Option<String>,
-    /// When the message goes out, once the user is done talking.
+    /// The user is done talking: until then the small model has time to say which chat, and after it
+    /// the user is asked.
     pub(super) due: Option<Instant>,
-    /// The chat the card says it goes to, by its id, and since when.
-    pub(super) going_to: Option<(String, Instant)>,
     /// A click on the countdown: it goes out as soon as its words and its chat are there.
     pub(super) at_once: bool,
     /// Change was pressed before the message was ready: the list comes, whatever the words say.
@@ -148,8 +144,6 @@ pub(super) struct Talk {
     pub(super) used: Vec<Used>,
     /// What each chat works on, by its id, as its computer tells it (`chats::ask_about`).
     pub(super) about: HashMap<String, Vec<String>>,
-    /// The chat the words so far are for, shown while the user still talks.
-    pub(super) likely: Option<Target>,
     /// The chat that was open when Ghostex itself was in front.
     pub(super) on_screen: Option<String>,
     /// The message the user picks a chat for.
@@ -171,7 +165,8 @@ pub(super) struct Talk {
 }
 
 /// The small model is asked this often while the user talks, and each time about this many words
-/// more: it costs a little of the user's plan.
+/// more: it costs a little of the user's plan. When those were all the words, its answer is there as
+/// soon as the user is done. Nobody sees it before (`card_scene::CardScene::saying`).
 const LOOKS_AHEAD: u32 = 4;
 const WORDS_AHEAD: usize = 5;
 
@@ -349,34 +344,6 @@ impl Talk {
     pub(super) fn quiet(&self, now: Instant) -> Duration {
         let written = now - self.changed;
         written.max((now - self.loud).min(written + WRITING))
-    }
-
-    /// Notes which chat the card names while the countdown runs.
-    pub(super) fn note_going_to(&mut self, now: Instant) {
-        let counting = match self.stage {
-            Stage::Talking => matches!(self.ending(), Ending::Over(_)),
-            Stage::Finishing { .. } => true,
-            _ => return,
-        };
-        let named = match self.pick.as_ref().and_then(|pick| pick.answer.as_ref()) {
-            Some(Picked::One(target)) if counting => Some(target.id.clone()),
-            _ => None,
-        };
-        self.name_going_to(named, now);
-    }
-
-    pub(super) fn name_going_to(&mut self, named: Option<String>, now: Instant) {
-        if self.going_to.as_ref().map(|(id, _)| id) != named.as_ref() {
-            self.going_to = named.map(|id| (id, now));
-        }
-    }
-
-    /// When a message that is due at `due` goes out: its chat's name is on the card for a moment
-    /// first, also when the words took long.
-    pub(super) fn goes_at(&self, due: Instant) -> Instant {
-        self.going_to.as_ref().map_or(due, |(_, since)| {
-            due.max(*since + READ_WHERE.min(self.wait))
-        })
     }
 
     /// "Over", then this long without another word, ends the talk.

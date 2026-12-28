@@ -259,7 +259,7 @@ impl GhostexGpuiApp {
         }
         talk.words_were_typed = true;
         talk.stage = Stage::Finishing { message: None };
-        talk.due = Some(Instant::now() + talk.wait);
+        talk.due = Some(Instant::now() + super::flow::FIND_CHAT);
         if !text.is_empty() {
             self.pick_hey_ghostex_target(&text, cx);
         }
@@ -282,7 +282,7 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Where the words so far would go, once the user stops typing for a moment.
+    /// Asks where the words so far would go, once the user stops typing for a moment.
     pub(super) fn look_ahead_of_typing(&mut self, cx: &mut Context<Self>) {
         let talk = self.hey_ghostex.talk.as_mut();
         let Some(talk) = talk.filter(|talk| {

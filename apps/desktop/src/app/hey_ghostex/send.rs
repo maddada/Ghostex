@@ -38,9 +38,9 @@ const MOVING_FOR: Duration = Duration::from_millis(1500);
 const LEFT_OVER_TRIES: u32 = 24;
 const LEFT_OVER_EVERY: Duration = Duration::from_secs(5);
 
-/// How long a message can be undone, counted from the last word.
+/// How long a message can be undone, counted from when the card names its chat.
 ///
-/// CDXC:HeyGhostex 2026-12-26 DECISION: User: "I want to reduce the time it takes for Hey Ghost text thingy to send the message to 5 seconds or it should be the same time that I have for unsend basically". One value for both, Settings › Chat › Unsend for; 5 seconds while Unsend is off. The pause after "over" and writing the words down are part of it. Supersedes the 10 seconds of 2026-12-24 (Q2472), which began after those. The message waits here that long, because a chat that got it has started on it.
+/// CDXC:HeyGhostex 2026-12-26 DECISION: User: "I want to reduce the time it takes for Hey Ghost text thingy to send the message to 5 seconds or it should be the same time that I have for unsend basically". One value for both, Settings › Chat › Unsend for; 5 seconds while Unsend is off. Supersedes the 10 seconds of 2026-12-24 (Q2472). The message waits here that long, because a chat that got it has started on it.
 /// SEE-ALSO: packages/gx-chat-core/src/composer/unsend.rs.
 pub(super) fn wait() -> Duration {
     let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
@@ -139,12 +139,6 @@ impl GhostexGpuiApp {
             }),
             _ => None,
         };
-        if let Some(answer) = &answer {
-            talk.likely = match answer {
-                Picked::One(target) => Some(target.clone()),
-                Picked::Ask { .. } => None,
-            };
-        }
         let asking = if answer.is_some() {
             Task::ready(())
         } else {
@@ -194,7 +188,6 @@ impl GhostexGpuiApp {
                     {
                         let picked = picked
                             .and_then(|id| talk.targets.iter().find(|target| target.id == id));
-                        talk.likely = picked.cloned();
                         pick.answer = Some(match picked {
                             Some(target) => Picked::One(target.clone()),
                             None => Picked::Ask {
@@ -203,7 +196,8 @@ impl GhostexGpuiApp {
                             },
                         });
                     }
-                    app.hey_ghostex_late_answer(cx);
+                    // Once a chat is on the card, no answer changes it any more.
+                    app.go_on_with_hey_ghostex(cx);
                 });
             })
         };
@@ -317,14 +311,8 @@ impl GhostexGpuiApp {
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
-        // No chat is known yet, as when a request is typed fast: the list would ask what the small model
-        // is about to say, so it has until the message is due. After a pause nobody said "over", and what
-        // the first words were for isn't enough.
-        let likely = talk
-            .likely
-            .clone()
-            .filter(|_| !talk.by_pause || talk.at_once);
-        let unknown = talk.pick.as_ref().is_some_and(Pick::waits) && likely.is_none();
+        // The small model still reads the words: what the first of them were for isn't enough.
+        let unknown = talk.pick.as_ref().is_some_and(Pick::waits);
         let early = talk.due.is_some_and(|due| Instant::now() < due);
         if unknown && early && !talk.change {
             return;
@@ -335,14 +323,11 @@ impl GhostexGpuiApp {
         let Some(message) = message.take() else {
             return;
         };
-        // The small model still reads the last words, and nobody waits for it: it goes where the card
-        // said it would, or the list is there. `hey_ghostex_late_answer` has the rest.
         let picked = talk.pick.as_ref().and_then(|pick| pick.answer.clone());
-        let ask = Picked::Ask {
+        let picked = picked.unwrap_or(Picked::Ask {
             guess: None,
             likely: false,
-        };
-        let picked = picked.unwrap_or_else(|| likely.map_or(ask, Picked::One));
+        });
         if let Picked::One(target) = &picked
             && talk.change
         {
@@ -373,33 +358,6 @@ impl GhostexGpuiApp {
             }
             Picked::One(target) => self.send_hey_ghostex_to(target, message, cx),
             Picked::Ask { .. } => self.ask_where_hey_ghostex_goes(message, why, cx),
-        }
-    }
-
-    /// The small model read all the words while the message was on its way already, to the chat the
-    /// words before them belong to. When it now says another one, that one gets the message, with the
-    /// whole time to undo it.
-    fn hey_ghostex_late_answer(&mut self, cx: &mut Context<Self>) {
-        let Some(talk) = self.hey_ghostex.talk.as_mut() else {
-            return;
-        };
-        let Stage::Going { message, .. } = &talk.stage else {
-            return self.go_on_with_hey_ghostex(cx);
-        };
-        let mut message = message.clone();
-        match talk.pick.as_ref().and_then(|pick| pick.answer.clone()) {
-            Some(Picked::One(target)) if target.id != message.target => {
-                talk.due = None;
-                self.send_hey_ghostex_to(target, message, cx);
-            }
-            Some(Picked::Ask { .. }) => {
-                self.hey_ghostex.saved.waiting = None;
-                self.hey_ghostex.saved.save();
-                // Not a wrong one: it can still be the best guess.
-                message.target.clear();
-                self.ask_where_hey_ghostex_goes(message, Why::Unsure, cx);
-            }
-            _ => {}
         }
     }
 
@@ -477,17 +435,8 @@ impl GhostexGpuiApp {
             self.fade_hey_ghostex_card(cx);
             return self.hand_over_hey_ghostex(message, None, true, cx);
         }
-        let now = Instant::now();
-        let at = match talk.due {
-            // The user learns only now that it is about to go, and where to.
-            _ if talk.by_pause => now + talk.count_of_going(),
-            Some(due) => {
-                talk.name_going_to(Some(message.target.clone()), now);
-                talk.goes_at(due)
-            }
-            // Picked from the list.
-            None => now + talk.wait,
-        };
+        // The user learns only now where it goes.
+        let at = Instant::now() + talk.count_of_going();
         if talk.shown.is_none() {
             let previews = talk.pictures.iter().map(|picture| picture.preview.clone());
             talk.shown = Some(Shown {
