@@ -138,8 +138,8 @@ impl InboxPage {
                 .tip(tip)
                 .draw("inbox-run-approve", p)
                 .when(!roomy, |button| button.text_size(at(12.0)))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.pick_run_answer(on.clone(), &row, 0, cx);
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.pick_run_answer(on.clone(), &row, 0, window, cx);
                 }))
         });
         Some(buttons.children(approve).into_any_element())
