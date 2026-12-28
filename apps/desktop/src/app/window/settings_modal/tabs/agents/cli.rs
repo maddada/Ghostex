@@ -309,14 +309,14 @@ impl CliState {
     }
 
     /// The number in what the CLI says about its version ("Claude Code 2.1.267", "2.1.345 (Claude
-    /// Code)"), or all of it when it has none.
+    /// Code)").
     pub(super) fn version_number(&self) -> Option<String> {
-        let text = self.version.as_deref()?.trim();
-        let number = text
+        self.version
+            .as_deref()?
             .split_whitespace()
             .map(|word| word.trim_start_matches('v'))
-            .find(|word| word.contains('.') && word.starts_with(|c: char| c.is_ascii_digit()));
-        Some(number.unwrap_or(text).to_string())
+            .find(|word| word.contains('.') && word.starts_with(|c: char| c.is_ascii_digit()))
+            .map(str::to_string)
     }
 
     /// What the newer release is called: its version, else the CLI's own words.
