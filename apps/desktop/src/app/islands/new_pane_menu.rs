@@ -278,9 +278,9 @@ impl IslandsStage {
             .on_click(cx.listener(move |stage, _, window, cx| {
                 cx.stop_propagation();
                 let app = stage.app.clone();
-                window.defer(cx, move |_, cx| {
+                window.defer(cx, move |window, cx| {
                     let _ = app.update(cx, |app, cx| {
-                        app.run_new_pane_menu(&open_view_command(mode, tile.0), cx);
+                        app.run_new_pane_menu(&open_view_command(mode, tile.0), window, cx);
                     });
                 });
             }))
@@ -512,12 +512,23 @@ impl GhostexGpuiApp {
         row
     }
 
-    /// A row of the menu was picked: its pane opens beside the one whose button it was.
-    pub(super) fn run_new_pane_menu(&mut self, command: &Value, cx: &mut Context<Self>) {
+    /// A row of the menu was picked: its pane opens beside the one whose button it was, or in that
+    /// one while it is still empty.
+    pub(super) fn run_new_pane_menu(
+        &mut self,
+        command: &Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.go_to_tile_of_button(command["island"].as_u64().map(TileId), cx);
         let Some(mode) = command["mode"].as_str() else {
             return self.islands_open_new_pane(cx);
         };
+        if let Some(pane) = self.focused_island_picker()
+            && let Some(mode) = TitlebarMode::from_slug(mode)
+        {
+            return self.open_view_card(Some(pane.0), mode, window, cx);
+        }
         match TitlebarMode::from_slug(mode) {
             Some(TitlebarMode::Agents) => self.gx_store_start_flow_chat(cx),
             // A new one, as in an empty pane; a view that is open already comes to the front.
