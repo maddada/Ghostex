@@ -34,13 +34,18 @@ fn flag(value: &Value, key: &str) -> bool {
 }
 
 /// The pill's menu: `{ rows, count, working, waiting, meta }`, oldest side chat first, or `null`
-/// while the session has none.
-pub fn project(side_chats: Option<&Value>) -> Value {
+/// while the session has none. One whose Delete is on its way (`call`) is gone from the press on, and
+/// back when gxserver refuses it.
+pub fn project(side_chats: Option<&Value>, call: Option<&SideChatCall>) -> Value {
+    let deleting = match call {
+        Some(SideChatCall::Delete(Some(id))) => id.trim(),
+        _ => "",
+    };
     let rows = side_chats
         .and_then(Value::as_array)
         .map_or(&[][..], Vec::as_slice)
         .iter()
-        .filter(|row| !text(row, "sessionId").is_empty())
+        .filter(|row| !text(row, "sessionId").is_empty() && text(row, "sessionId") != deleting)
         .map(|row| {
             let waiting = if flag(row, "needsApproval") {
                 "approval"

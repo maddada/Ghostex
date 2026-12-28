@@ -223,6 +223,29 @@ pub fn settle_card_reply(
     state.core.request_publish();
 }
 
+/// The bubble of a message a press somewhere else in the chat sends as call `request_id` (Mention
+/// and Restart on a page being built, Mark answered). [`settle_press_message`] ends it.
+pub fn begin_press_message(
+    state: &mut ChatState,
+    context: &ChatContext,
+    request_id: u64,
+    text: &str,
+) {
+    if let Some(bubble) = begin_card_reply(state, context, text) {
+        state.pending.press_messages.insert(request_id, bubble);
+    }
+}
+
+pub fn settle_press_message(
+    state: &mut ChatState,
+    request_id: u64,
+    answer: Result<&serde_json::Value, ()>,
+) {
+    if let Some(bubble) = state.pending.press_messages.remove(&request_id) {
+        settle_card_reply(state, &bubble, answer);
+    }
+}
+
 /// CDXC:SessionChat 2026-10-22 WHY:
 /// Codex takes a message sent while it works into the running turn instead of queueing it: live on 2026-10-22, Codex 0.163 recorded the chat's mid-turn send as a `UserMessage` of that turn about a second after the send, and its queued-message preview never appeared. So the echo is not marked queued and carries no play button ("Queued, click to interrupt and send"): its Escape could only interrupt the turn now answering the message (the 2026-10-22 DECISION in server/src/session_chat_send/queued_prompt_escape.rs).
 pub(crate) fn steers_into_running_turn(state: &ChatState) -> bool {
