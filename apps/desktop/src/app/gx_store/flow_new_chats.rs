@@ -21,8 +21,22 @@ impl GhostexGpuiApp {
     pub(crate) fn gx_store_flow_lane_of(&self, session: &SessionKey) -> Option<String> {
         match self.gx_store_flow_place(session) {
             Some(place) => Some(place.lane.clone()),
-            None => self.gx_store_flow_lane_of_project(&session.project_key()),
+            // No list has a side chat: it is where its main chat is.
+            None => match self.gx_store_main_chat_of(session) {
+                Some(main) => self.gx_store_flow_lane_of(&main),
+                None => self.gx_store_flow_lane_of_project(&session.project_key()),
+            },
         }
+    }
+
+    /// The main chat `session` is a side chat of.
+    pub(crate) fn gx_store_main_chat_of(&self, session: &SessionKey) -> Option<SessionKey> {
+        let row = self.gx_store.core.presentation().session(session)?;
+        let main = row.side_chat_parent_session_id.clone()?;
+        (main != session.session_id).then(|| SessionKey {
+            session_id: main,
+            ..session.clone()
+        })
     }
 
     pub(crate) fn gx_store_flow_lane_of_project(&self, project: &ProjectKey) -> Option<String> {

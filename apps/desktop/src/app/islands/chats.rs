@@ -100,6 +100,13 @@ pub(super) struct News {
 }
 
 impl News {
+    pub(super) fn gone(id: ContentId) -> Self {
+        Self {
+            gone: vec![id],
+            ..Self::default()
+        }
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.gone.is_empty()
             && self.moved.is_empty()
@@ -389,6 +396,13 @@ impl GhostexGpuiApp {
                 true => self.islands.seen_at_rest = Some(key.clone()),
                 false => self.gx_store_acknowledge_attention(key.clone(), cx),
             }
+            // A side chat has no row in the sidebar; its main chat's is the one selected, as in Classic.
+            let opened_from = self.islands.focused;
+            let opened_from = opened_from.and_then(|id| self.islands.contents.from(id));
+            let main = self
+                .gx_store_main_chat_of(&key)
+                .or_else(|| self.islands.contents.key(opened_from?).cloned());
+            let key = main.unwrap_or(key);
             if self.gx_store.session_in_front() != Some(&key) {
                 self.gx_store_select_opened_session(&key, cx);
                 self.gx_store_persist_remembered_sessions(cx);

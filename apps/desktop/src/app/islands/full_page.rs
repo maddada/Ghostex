@@ -162,6 +162,12 @@ impl GhostexGpuiApp {
             TitlebarMode::Agents => {}
             TitlebarMode::Browser => self.islands_new_page(None, cx),
             TitlebarMode::Terminal => self.islands_terminal(cx),
+            TitlebarMode::SideChat => {
+                let side_chat = self.current_side_chat_tab().and_then(|tab| tab.key());
+                if let Some(side_chat) = side_chat {
+                    self.islands_open_side_chat(side_chat, None, cx);
+                }
+            }
             _ => {
                 let open = self.islands_view_in_strip(mode, project.as_deref(), cx);
                 match open {

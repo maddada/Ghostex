@@ -143,6 +143,11 @@ impl GhostexGpuiApp {
             if self.is_popped_out(id) {
                 continue;
             }
+            // A side chat made a moment ago is in no list that says whose it is.
+            let main = self.islands.contents.from(id);
+            let session = main
+                .and_then(|main| self.islands.contents.key(main))
+                .unwrap_or(session);
             // When nobody can say yet, it stays where it is.
             if let Some(lane) = self.gx_store_flow_lane_of(session) {
                 open.entry(lane).or_default().push(id);
