@@ -36,6 +36,9 @@ pub(super) struct Pull {
     /// Lets go where it began, so that nothing has moved afterwards.
     #[serde(default = "yes")]
     home: bool,
+    /// Real events come from outside; this only writes down.
+    #[serde(default)]
+    listen: bool,
 }
 
 fn rate() -> f32 {
@@ -111,20 +114,22 @@ pub(super) async fn run(
     cx: &mut AsyncApp,
 ) -> anyhow::Result<Value> {
     let from = (plan.x, plan.y);
-    send(window, moved(from, false), cx)?;
-    pause(120.0, cx).await;
-    send(
-        window,
-        PlatformInput::MouseDown(MouseDownEvent {
-            button: MouseButton::Left,
-            position: point(px(from.0), px(from.1)),
-            modifiers: Modifiers::default(),
-            click_count: 1,
-            first_mouse: false,
-        }),
-        cx,
-    )?;
-    pause(40.0, cx).await;
+    if !plan.listen {
+        send(window, moved(from, false), cx)?;
+        pause(120.0, cx).await;
+        send(
+            window,
+            PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: point(px(from.0), px(from.1)),
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        )?;
+        pause(40.0, cx).await;
+    }
 
     let refresh = window.update(cx, |_, window, cx| window.refresh_interval(cx))?;
     let stats = Rc::new(RefCell::new(Vec::new()));
@@ -141,23 +146,28 @@ pub(super) async fn run(
     let clock = clock();
     let (sender, mut moves) = unbounded::<(Instant, (f32, f32))>();
     let hand = plan.clone();
-    std::thread::Builder::new()
-        .name("pull-hand".into())
-        .spawn(move || {
-            let step = Duration::from_secs_f32(1.0 / hand.rate.max(20.0));
-            let mut due = start;
-            while start.elapsed().as_secs_f32() * 1000.0 < hand.ms {
-                due += step;
-                if let Some(wait) = due.checked_duration_since(Instant::now()) {
-                    std::thread::sleep(wait);
+    if plan.listen {
+        drop(sender);
+        pause(plan.ms, cx).await;
+    } else {
+        std::thread::Builder::new()
+            .name("pull-hand".into())
+            .spawn(move || {
+                let step = Duration::from_secs_f32(1.0 / hand.rate.max(20.0));
+                let mut due = start;
+                while start.elapsed().as_secs_f32() * 1000.0 < hand.ms {
+                    due += step;
+                    if let Some(wait) = due.checked_duration_since(Instant::now()) {
+                        std::thread::sleep(wait);
+                    }
+                    let now = Instant::now();
+                    let at = hand.at((now - start).as_secs_f32());
+                    if sender.unbounded_send((now, at)).is_err() {
+                        return;
+                    }
                 }
-                let now = Instant::now();
-                let at = hand.at((now - start).as_secs_f32());
-                if sender.unbounded_send((now, at)).is_err() {
-                    return;
-                }
-            }
-        })?;
+            })?;
+    }
 
     let mut heard: Vec<Heard> = Vec::with_capacity(4000);
     while let Some((mut sent, mut at)) = moves.next().await {
@@ -176,24 +186,26 @@ pub(super) async fn run(
         });
     }
     counting.set(false);
-    let end = if plan.home {
-        from
-    } else {
-        plan.at(plan.ms / 1000.0)
-    };
-    send(window, moved(end, true), cx)?;
-    pause(120.0, cx).await;
-    send(
-        window,
-        PlatformInput::MouseUp(MouseUpEvent {
-            button: MouseButton::Left,
-            position: point(px(end.0), px(end.1)),
-            modifiers: Modifiers::default(),
-            click_count: 1,
-        }),
-        cx,
-    )?;
-    pause(120.0, cx).await;
+    if !plan.listen {
+        let end = if plan.home {
+            from
+        } else {
+            plan.at(plan.ms / 1000.0)
+        };
+        send(window, moved(end, true), cx)?;
+        pause(120.0, cx).await;
+        send(
+            window,
+            PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position: point(px(end.0), px(end.1)),
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }),
+            cx,
+        )?;
+        pause(120.0, cx).await;
+    }
 
     let own = window.window_id().as_u64();
     let since = |at: Instant| match at.checked_duration_since(start) {
