@@ -2,10 +2,6 @@
 
 ## Unreleased
 
-### 📥 Inbox
-
-- **You see at once what waits for your yes.** Every row in Pings and Review now ends with how long ago it came, instead of "To check" or "To answer" on each one. Only a row that waits for your yes has a mark before the time: Merge?, Allow? or Secret. Finished work that waits to be merged stands first in Review and its button says Merge. On the computer and the phone.
-
 ## 15.0.0 - 2026-12-28
 
 **Ghostex 15.0.0 is out.** It is a much smaller download, Ghostex Flow is easier to find your way around in, every answer you send from the Inbox has Undo, MP4 videos play in the Browser, Claude needs one sign-in a year on all your computers, and Hey Ghostex sends when you stop talking.
@@ -47,6 +43,8 @@
 
 ### 📥 Inbox, Catch up and the bell
 
+- **You see at once what waits for your yes.** Every row in Pings and Review now ends with how long ago it came, instead of "To check" or "To answer" on each one. Only a row that waits for your yes says so before the time: Merge?, Allow? or Secret. Finished work that waits to be merged stands first in Review and its button says Merge. On the computer and the phone.
+- **Old pages stay read.** Live pages you opened weeks ago no longer come back into Review as new.
 - **Undo on every answer you send.** An answer, a reply or an approval from the Inbox, Catch up or a Live page now waits as long as Unsend in Settings > Chat before your agent gets it. Undo brings back the card with your words and picks. On the phone too.
 - **Ghostex asks once if you want to keep Unsend.** After you send a message, a small card at the bottom of the sidebar asks whether to keep it on or turn it off. One answer counts on all your computers. New users start with Unsend off: turn it on in Settings > Chat, and messages wait 5 seconds. Answers from the Inbox, Catch up and Live pages can be undone for 5 seconds even with Unsend off.
 - **Mute a project or a Space.** It is in their right-click menus and in the Inbox. Nothing comes through until you unmute it: no sound, notification, dot or number, on all your computers and the phone. Its chats go on working.
