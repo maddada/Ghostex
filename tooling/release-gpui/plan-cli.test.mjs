@@ -8,8 +8,15 @@
 
 import { describe, expect, test } from 'vitest';
 
-import { parsePlanCliArgs, planGithubOutputs, renderPlanMarkdown, resolvePlanScope } from './plan-cli.mjs';
-import { resolveComponentIdentities } from './plan-cli.mjs';
+import {
+  THREADED_REASON_MAX_CHARS,
+  compactPlanForThreading,
+  parsePlanCliArgs,
+  planGithubOutputs,
+  renderPlanMarkdown,
+  resolveComponentIdentities,
+  resolvePlanScope,
+} from './plan-cli.mjs';
 import { assertPlansAgree } from './publish-provenance.mjs';
 import { computePlan, validatePlan } from './plan.mjs';
 import { createFixtureRepo, releaseBaselineFromPlan } from './plan-test-fixtures.mjs';
@@ -170,6 +177,24 @@ describe('plan-cli workflow outputs', () => {
     expect(() => validatePlan(threaded)).not.toThrow();
     /* assemble.mjs compares the threaded copy against the uploaded full plan. */
     expect(assertPlansAgree(threaded, plan)).toBe(true);
+  });
+
+  test('caps verbose non-skip reasons in the threaded plan while preserving skip reasons', () => {
+    const scoped = planFor(repo, { scope: defaultScope({ android: false }) });
+    const longReason = `${'packages/foo/**, '.repeat(30)}changed since v15.0.0`;
+    const withVerboseReason = {
+      ...scoped,
+      products: {
+        ...scoped.products,
+        'macos-arm64': { ...scoped.products['macos-arm64'], reason: longReason },
+      },
+    };
+    const compacted = compactPlanForThreading(withVerboseReason);
+    expect(compacted.products['macos-arm64'].reason.length).toBe(THREADED_REASON_MAX_CHARS);
+    expect(compacted.products['macos-arm64'].reason.endsWith('…')).toBe(true);
+    expect(compacted.products.android.reason).toBe(scoped.products.android.reason);
+    expect(() => validatePlan(compacted)).not.toThrow();
+    expect(assertPlansAgree(compacted, withVerboseReason)).toBe(true);
   });
 });
 
