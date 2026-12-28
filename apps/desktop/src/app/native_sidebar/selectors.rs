@@ -251,7 +251,8 @@ impl GhostexGpuiApp {
             .max(2.0) as usize;
         let overflow = user_spaces.len() + 1 > capacity;
         let row_cut = if overflow {
-            capacity - 2
+            // The Space you are in keeps its tile in the tightest row too.
+            (capacity - 2).max(usize::from(user_spaces.iter().any(|space| space.selected)))
         } else {
             user_spaces.len()
         };

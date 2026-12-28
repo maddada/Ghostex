@@ -627,6 +627,14 @@ impl SidebarMenuPanel {
         search.query = query;
         self.narrow_rows();
         self.select_first_row();
+        // Enter takes a match, never what always stands below the list (New Space).
+        if self.is_typed_into()
+            && self
+                .selected
+                .is_some_and(|index| self.items[index]["foot"] == true)
+        {
+            self.selected = None;
+        }
         self.scroll.scroll_to_item(0);
         #[cfg(test)]
         {
@@ -648,6 +656,10 @@ impl SidebarMenuPanel {
         target: &str,
         after: bool,
     ) -> Option<Vec<String>> {
+        // Typed into while a row was held: the rows left are not the whole list to put in order.
+        if self.is_typed_into() {
+            return None;
+        }
         let space = |row: &Value| {
             row[super::menus::space_rows::DRAG_SPACE]
                 .as_str()
@@ -1429,6 +1441,11 @@ mod tests {
             labels(&panel.items),
             ["Old clock", "Client", "--", "New Space"]
         );
+        // Nothing is put in order while only some of the rows show, and Enter takes no New Space.
+        assert_eq!(panel.move_space_row("Client", "Old clock", false), None);
+        assert!(panel.search_key(&typed("z")));
+        assert_eq!(labels(&panel.items), ["No matches", "--", "New Space"]);
+        assert_eq!(panel.selected, None);
     }
 
     #[test]

@@ -337,10 +337,7 @@ pub(super) fn write_sidebar_mode(object: &mut Map<String, Value>, mode: SidebarM
     }
 }
 
-/// `normalizeStoredRecentSessionIdsBySpace`: non-empty section key, non-empty Space id, a list of
-/// unique non-empty ids cut to the cap. A section or a Space that normalizes to nothing is dropped
-/// rather than stored empty, which is what keeps the written object equal to the one the sidebar
-/// wrote before this port.
+/// The Spaces used last by section key: unique non-empty ids, cut to the cap.
 fn normalize_recent_spaces(value: Option<&Value>) -> BTreeMap<String, Vec<String>> {
     let Some(Value::Object(object)) = value else {
         return BTreeMap::new();
@@ -361,6 +358,10 @@ fn normalize_recent_spaces(value: Option<&Value>) -> BTreeMap<String, Vec<String
         .collect()
 }
 
+/// `normalizeStoredRecentSessionIdsBySpace`: non-empty section key, non-empty Space id, a list of
+/// unique non-empty ids cut to the cap. A section or a Space that normalizes to nothing is dropped
+/// rather than stored empty, which is what keeps the written object equal to the one the sidebar
+/// wrote before this port.
 fn normalize_recent_sessions(
     value: Option<&Value>,
 ) -> BTreeMap<String, BTreeMap<String, Vec<String>>> {
