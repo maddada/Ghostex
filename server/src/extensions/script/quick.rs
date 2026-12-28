@@ -27,6 +27,7 @@ pub(crate) fn prompt_max_chars(state: &AppState) -> Result<usize, String> {
     )
 }
 
+#[crate::one_copy]
 pub(crate) async fn ask(state: &AppState, prompt: &str, title: &str) -> Result<String, String> {
     if prompt.trim().is_empty() {
         return Err("ai.quick needs a prompt.".to_string());

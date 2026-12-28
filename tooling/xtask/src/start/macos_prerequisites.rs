@@ -3,11 +3,10 @@
 use super::Start;
 use crate::bail;
 use crate::rebuild::on_path;
-use crate::setup_worktree;
 use crate::util::{self, root, Res};
 
 impl Start {
-    /// CDXC:Build 2026-12-24 WHY: on a Mac that never built Ghostex each missing piece stopped its own start, one at a time and in the words of whatever tripped over it ("env: node: No such file or directory", "could not determine executable to run for package tailwindcss"), and the missing GhosttyKit showed up last, as a linker error after a full Rust compile. Everything is checked here first and listed at once.
+    /// CDXC:Build 2026-12-24 WHY: on a Mac that never built Ghostex each missing piece stopped its own start, one at a time and in the words of whatever tripped over it ("env: node: No such file or directory", "could not determine executable to run for package tailwindcss"). Everything is checked here first and listed at once.
     pub(super) fn check_macos_prerequisites(&self) -> Res {
         let mut missing = Vec::new();
         for (tool, install) in [
@@ -33,13 +32,6 @@ impl Start {
             missing.push(
                 "The JavaScript packages are not installed: bun install --frozen-lockfile".into(),
             );
-        }
-        if !setup_worktree::ghosttykit_is_built() {
-            missing.push(format!(
-                "GhosttyKit, the terminal library the app links, is not built. Copy {} from a checkout that has it, or build it once with full Xcode and its Metal Toolchain (the Command Line Tools have neither metal nor xcodebuild):\n{}",
-                setup_worktree::KIT,
-                setup_worktree::ghosttykit_build_command()
-            ));
         }
         if missing.is_empty() {
             return Ok(());

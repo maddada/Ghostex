@@ -88,6 +88,7 @@ pub(crate) struct PresentationDbWriteTrack {
     global_sidebar_commands_write_gen: AtomicU64,
     global_sidebar_commands_active_writers: AtomicUsize,
     any_pooled_write_gen: AtomicU64,
+    revision_write_gen: AtomicU64,
 }
 
 impl PresentationDbWriteTrack {
@@ -98,6 +99,7 @@ impl PresentationDbWriteTrack {
             global_sidebar_commands_write_gen: AtomicU64::new(1),
             global_sidebar_commands_active_writers: AtomicUsize::new(0),
             any_pooled_write_gen: AtomicU64::new(1),
+            revision_write_gen: AtomicU64::new(1),
         }
     }
 
@@ -160,6 +162,12 @@ impl PresentationDbWriteTrack {
 
     pub(crate) fn any_pooled_write_gen(&self) -> u64 {
         self.any_pooled_write_gen.load(Ordering::Acquire)
+    }
+
+    /// Moves with every presentation revision this process wrote to this database.
+    /// `presentation_revision_write_generation` moves with every database's.
+    pub(crate) fn revision_write_gen(&self) -> u64 {
+        self.revision_write_gen.load(Ordering::Acquire)
     }
 }
 
@@ -1329,6 +1337,11 @@ pub(crate) fn reserve_presentation_revisions(
             message: format!("SQLite presentation error: {error}"),
         })?;
     PRESENTATION_REVISION_WRITE_GEN.fetch_add(1, Ordering::AcqRel);
+    if let Some(db_path) = db.path().filter(|path| !path.is_empty()) {
+        presentation_db_write_track(db_path)
+            .revision_write_gen
+            .fetch_add(1, Ordering::AcqRel);
+    }
     invalidate_presentation_snapshot_cache(db);
     Ok(revision)
 }

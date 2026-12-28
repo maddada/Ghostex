@@ -1,5 +1,5 @@
-//! A Live page's send bar (count, (i); a page without questions has no count), drawn in the
-//! window's own row, across from its round buttons. The page is a native view nothing drawn in this
+//! A Live page's send bar (its count, or what became of a send), drawn in the window's own row
+//! beside the sender's name (`bar_group.rs`). The page is a native view nothing drawn in this
 //! window can sit above, so the page hands over a copy of its bar (`__ghostexHostBar`,
 //! send_bar.js) and this draws it; a press goes back to the page, which presses its own button.
 //!
@@ -7,12 +7,11 @@
 //! the CDXC:SessionChat 2026-12-23 and 2026-12-24 DECISIONs in
 //! server/src/visual_pages/kit/send_bar.js. The page hands the items over in the order to draw. A
 //! page from an older gxserver (another computer's) still hands over Submit, which is drawn here,
-//! and Skip all, which is left out.
+//! and Skip all and the (i), which are left out.
 //! SEE-ALSO: that file's `items` (what the page hands over) and `data-gx-fold` (the same steps by
 //! which a tight row gives way).
 
-use super::super::native_modal_kit::*;
-use super::super::page_band_geometry::{CONTROL_INSET, CONTROL_SIZE};
+use super::super::page_band_geometry::CONTROL_SIZE;
 use super::super::page_controls::{ControlGlass, control_fill};
 use super::GpuiVisualPageModalWindow;
 use gpui::{
@@ -27,10 +26,9 @@ use serde_json::Value;
 pub(super) const PAGE_SEND_BAR_SCRIPT: &str = include_str!("send_bar.js");
 
 /// Space the row always keeps free, to move the window by.
-const DRAG_ROOM: f32 = 34.0;
+pub(super) const DRAG_ROOM: f32 = 34.0;
 const GAP: f32 = 6.0;
 const PILL_PADDING: f32 = 11.0;
-const INFO_WIDTH: f32 = 22.0;
 /// The last step of the fold: everything short.
 const LAST_FOLD: u8 = 5;
 /// What a page may hand over: a bar has a handful of short words.
@@ -40,7 +38,6 @@ const MAX_LABEL: usize = 400;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ItemKind {
     Text,
-    Info,
     Button,
     Primary,
 }
@@ -65,6 +62,10 @@ struct SendBarItem {
 #[derive(Default)]
 pub(super) struct SendBar {
     items: Vec<SendBarItem>,
+    /// The page has a bar, whether or not it has anything to draw here.
+    page_has_bar: bool,
+    /// The page began to load again: this is what it said before.
+    last_page: bool,
     /// Which of the window's round buttons the Tab key is on ("more", "pin", "hide", "fit", "close").
     pub(super) focused_button: String,
     /// How far the row last gave way, and what the page was last told of it.
@@ -74,6 +75,14 @@ pub(super) struct SendBar {
 
 impl SendBar {
     pub(super) fn read(&mut self, state: &Value) {
+        if state.is_null() && self.page_has_bar {
+            self.last_page = true;
+            return;
+        }
+        if std::mem::take(&mut self.last_page) {
+            // The new document has not heard how far the row gave way.
+            self.told_fold = None;
+        }
         let text = |item: &Value, key: &str| -> String {
             item[key]
                 .as_str()
@@ -82,8 +91,9 @@ impl SendBar {
                 .take(MAX_LABEL)
                 .collect()
         };
-        self.items = state["items"]
-            .as_array()
+        let handed = state["items"].as_array();
+        self.page_has_bar = handed.is_some_and(|items| !items.is_empty());
+        self.items = handed
             .into_iter()
             .flatten()
             .take(MAX_ITEMS)
@@ -93,7 +103,6 @@ impl SendBar {
                     id: item["id"].as_str().filter(|id| !id.is_empty())?.to_string(),
                     kind: match item["kind"].as_str()? {
                         "text" => ItemKind::Text,
-                        "info" => ItemKind::Info,
                         "button" => ItemKind::Button,
                         "primary" => ItemKind::Primary,
                         _ => return None,
@@ -115,9 +124,18 @@ impl SendBar {
         }
     }
 
+    /// Empties the bar when it is still what the page said before it loaded again.
+    pub(super) fn forget_last_page(&mut self) -> bool {
+        let old = self.last_page;
+        if old {
+            *self = Self::default();
+        }
+        old
+    }
+
     /// Whether the page has a send bar, which has Ask for changes too.
-    pub(super) fn has_items(&self) -> bool {
-        !self.items.is_empty()
+    pub(super) fn page_has_bar(&self) -> bool {
+        self.page_has_bar
     }
 
     /// Whether the ⋯ menu has to offer Ask for changes, which the row has no room for.
@@ -133,12 +151,11 @@ impl SendBar {
 }
 
 impl SendBarItem {
-    /// The item's words at a fold step, or `None` when it is not shown. The (i) goes first, then
-    /// Ask for changes (it is in the ⋯ menu), then the long words. Step 3 was Skip all's; the page's
-    /// kit counts the same steps, so it stays, unused.
+    /// The item's words at a fold step, or `None` when it is not shown. Ask for changes goes first
+    /// (it is in the ⋯ menu), then the long words. Step 1 was the (i)'s and step 3 Skip all's; the
+    /// page's kit counts the same steps, so they stay, unused.
     fn shown(&self, fold: u8) -> Option<&str> {
         match (self.kind, self.id.as_str()) {
-            (ItemKind::Info, _) if fold >= 1 => None,
             (_, "ask") if fold >= 2 => None,
             (ItemKind::Text, _) if fold >= 4 => Some(self.short.as_str()),
             (ItemKind::Primary, _) if fold >= 5 => Some(self.short.as_str()),
@@ -170,9 +187,6 @@ fn text_size(kind: ItemKind) -> f32 {
 }
 
 fn item_width(item: &SendBarItem, words: &str, window: &Window) -> f32 {
-    if item.kind == ItemKind::Info {
-        return INFO_WIDTH + GAP;
-    }
     let mut style = window.text_style();
     style.font_family = crate::ui_fonts::UI_FONT.into();
     style.font_weight = if item.kind == ItemKind::Text {
@@ -201,16 +215,6 @@ fn item_width(item: &SendBarItem, words: &str, window: &Window) -> f32 {
 }
 
 impl GpuiVisualPageModalWindow {
-    /// The page's bar changed, or a new document began without one.
-    pub(super) fn send_bar_changed(&mut self, state: &Value, cx: &mut Context<Self>) {
-        self.send_bar.read(state);
-        // The menu's rows depend on it (Ask for changes).
-        if self.more_menu.is_some() {
-            self.refresh_more_menu(cx);
-        }
-        cx.notify();
-    }
-
     /// Presses the page's own button.
     pub(super) fn press_send_bar(&mut self, id: &str, cx: &mut Context<Self>) {
         self.close_more_menu(cx);
@@ -227,23 +231,18 @@ impl GpuiVisualPageModalWindow {
         });
     }
 
-    /// The bar for a row where the window's controls take `taken` points, or `None` for a page
-    /// without one.
+    /// The bar in at most `room` points and how wide it is, or `None` when the page has nothing to say
+    /// there.
     pub(super) fn send_bar(
         &mut self,
-        taken: f32,
+        room: f32,
         glass: ControlGlass,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<(AnyElement, f32)> {
         if self.send_bar.items.is_empty() {
             return None;
         }
-        let room = f32::from(self.page_area(window).size.width)
-            - taken
-            - DRAG_ROOM
-            - CONTROL_INSET
-            - self.sender_least_room();
         let fold = fold_for(&self.send_bar.items, room, |item, words| {
             item_width(item, words, window)
         });
@@ -265,13 +264,20 @@ impl GpuiVisualPageModalWindow {
                 });
             }
         }
-        let items = self.send_bar.items.clone();
-        let place = |wanted: fn(&SendBarItem) -> bool| items.iter().position(wanted);
-        // The (i) belongs to the count: the wider gap is on its other side.
-        let count_after_info =
-            place(|item| item.kind == ItemKind::Text) > place(|item| item.kind == ItemKind::Info);
+        let items: Vec<_> = (self.send_bar.items.iter())
+            .filter_map(|item| Some((item.clone(), item.shown(fold)?.to_string())))
+            .collect();
+        if items.is_empty() {
+            return None;
+        }
         let light = self.glass.light;
-        Some(
+        let most = room.max(CONTROL_SIZE);
+        let width = items
+            .iter()
+            .map(|(item, words)| item_width(item, words, window))
+            .sum::<f32>()
+            + GAP * (items.len() - 1) as f32;
+        Some((
             div()
                 .id("visual-page-send-bar")
                 .role(gpui::Role::Group)
@@ -281,20 +287,21 @@ impl GpuiVisualPageModalWindow {
                 .flex_none()
                 .items_center()
                 .gap(px(GAP))
-                .max_w(px(room.max(CONTROL_SIZE)))
-                .children(items.into_iter().filter_map(|item| {
-                    let words = item.shown(fold)?.to_string();
-                    Some(self.send_bar_item(item, words, count_after_info, glass, light, cx))
-                }))
+                .max_w(px(most))
+                .children(
+                    items
+                        .into_iter()
+                        .map(|(item, words)| self.send_bar_item(item, words, glass, light, cx)),
+                )
                 .into_any_element(),
-        )
+            width.min(most),
+        ))
     }
 
     fn send_bar_item(
         &self,
         item: SendBarItem,
         words: String,
-        count_after_info: bool,
         glass: ControlGlass,
         light: bool,
         cx: &mut Context<Self>,
@@ -347,6 +354,8 @@ impl GpuiVisualPageModalWindow {
             .flex()
             .items_center()
             .justify_center()
+            // The bar behind it moves the window.
+            .occlude()
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .when(!item.disabled && !item.away, |button| {
                 button
@@ -376,21 +385,6 @@ impl GpuiVisualPageModalWindow {
         let ringed = |button: gpui::Stateful<gpui::Div>| {
             button.when(item.focused, |button| button.child(focus_ring(ring)))
         };
-        if item.kind == ItemKind::Info {
-            let button = button.w(px(INFO_WIDTH)).rounded_full();
-            let button = if count_after_info {
-                button.ml(px(GAP))
-            } else {
-                button.mr(px(GAP))
-            };
-            return ringed(button)
-                .child(modal_icon(
-                    "titlebar/info-circle.svg",
-                    16.0,
-                    gpui::rgba(muted),
-                ))
-                .into_any_element();
-        }
         let button = button
             .px(px(PILL_PADDING))
             .rounded_full()

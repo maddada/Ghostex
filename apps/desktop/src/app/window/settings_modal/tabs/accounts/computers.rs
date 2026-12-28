@@ -67,7 +67,7 @@ impl Standing {
 }
 
 /// A laptop's icon for a name that says so, else a desktop's (as the usage pop-up draws them).
-fn device_icon(name: &str) -> &'static str {
+pub(super) fn device_icon(name: &str) -> &'static str {
     let name = name.to_lowercase();
     if ["book", "laptop", "notebook", "thinkpad"]
         .iter()

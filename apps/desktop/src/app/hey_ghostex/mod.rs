@@ -43,7 +43,7 @@ mod picture;
 pub(crate) mod rail;
 mod said;
 mod saved;
-mod screens;
+pub(crate) mod screens;
 mod send;
 pub(crate) mod setup;
 pub(crate) mod shortcut;

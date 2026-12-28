@@ -71,6 +71,7 @@ fn setup_steps(
     computer: &str,
     platform: &str,
     helper_installed: bool,
+    helper_download: Option<&ghostex_gx_protocol::remote_screen::RemoteScreenHelperDownload>,
     enabled: bool,
     perms: Option<ghostex_gx_protocol::remote_screen::RemoteScreenPermissions>,
     portal_token_saved: bool,
@@ -81,13 +82,20 @@ fn setup_steps(
     steps.push(json!({
         "id": "helper",
         "title": "Screen helper installed",
-        "detail": if helper_installed {
-            format!("Ghostex on {computer} has GhostexScreen.")
-        } else {
-            format!("Update Ghostex on {computer} to get GhostexScreen.")
+        "detail": match helper_download {
+            Some(download) => download.line(&computer),
+            None if helper_installed => format!("Ghostex on {computer} has GhostexScreen."),
+            None => format!("Update Ghostex on {computer} to get GhostexScreen."),
         },
-        "status": if helper_installed { "ready" } else { "missing" },
-        "required": true,
+        // `optional` while it downloads: a start waits for it, so it stops nothing.
+        "status": if helper_download.is_some() {
+            "optional"
+        } else if helper_installed {
+            "ready"
+        } else {
+            "missing"
+        },
+        "required": helper_download.is_none(),
     }));
 
     steps.push(json!({
@@ -226,7 +234,8 @@ fn entry_json(state: &AppState, caller: &Principal, params: &Map<String, Value>)
     let enabled = snap.enabled;
     let computer = crate::connected_computers::this_computer_name();
     let platform = gate::platform_label();
-    let helper_installed = helper::helper_binary().is_some();
+    let helper_installed = helper::helper_available();
+    let helper_download = helper::helper_download();
     let session = helper::current();
     let locked = watch::locked();
     let perms = permissions::cached();
@@ -235,6 +244,7 @@ fn entry_json(state: &AppState, caller: &Principal, params: &Map<String, Value>)
         &computer,
         platform,
         helper_installed,
+        helper_download.as_ref(),
         enabled,
         perms,
         portal_saved,
@@ -251,6 +261,7 @@ fn entry_json(state: &AppState, caller: &Principal, params: &Map<String, Value>)
         "enabled": enabled,
         "sharingEpoch": snap.sharing_epoch,
         "helperInstalled": helper_installed,
+        "helperDownload": helper_download,
         "running": session.is_some(),
         "locked": locked,
         "ready": steps_ready && !locked,
@@ -510,19 +521,19 @@ mod tests {
             screen_recording: false,
             accessibility: false,
         });
-        let (steps, ..) = setup_steps("MacBook", "macos", true, true, off, false, Some(27));
+        let (steps, ..) = setup_steps("MacBook", "macos", true, None, true, off, false, Some(27));
         let input = steps[3]["detail"].as_str().unwrap();
         assert!(input.contains("Privacy & Security > Device Control and Data Access"));
         assert!(steps[3]["title"]
             .as_str()
             .unwrap()
             .starts_with("Device Control and Data Access"));
-        let (steps, ..) = setup_steps("MacBook", "macos", true, true, off, false, Some(26));
+        let (steps, ..) = setup_steps("MacBook", "macos", true, None, true, off, false, Some(26));
         assert!(steps[3]["detail"]
             .as_str()
             .unwrap()
             .contains("Privacy & Security > Accessibility"));
-        let (steps, ..) = setup_steps("MacBook", "macos", true, true, off, false, Some(14));
+        let (steps, ..) = setup_steps("MacBook", "macos", true, None, true, off, false, Some(14));
         assert!(steps[2]["detail"]
             .as_str()
             .unwrap()
@@ -535,6 +546,7 @@ mod tests {
             "MacBook",
             "macos",
             true,
+            None,
             true,
             Some(RemoteScreenPermissions {
                 screen_recording: true,
@@ -557,6 +569,7 @@ mod tests {
             "MacBook",
             "macos",
             true,
+            None,
             false,
             Some(RemoteScreenPermissions {
                 screen_recording: true,

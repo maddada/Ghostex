@@ -1026,6 +1026,18 @@ pub(crate) enum ListItemStatus {
     Neutral,
 }
 
+impl ListItemStatus {
+    /// The dot's fill. Neutral follows the theme: a white wash can't be seen on a light card.
+    pub(crate) fn dot_color(self, p: &SettingsPalette) -> gpui::Rgba {
+        match self {
+            Self::Success => modal_rgba(0x34d399, 0.8),
+            Self::Warning => modal_rgba(0xfbbf24, 0.85),
+            Self::Neutral if p.light => p.foreground_alpha(0.45),
+            Self::Neutral => modal_rgba(0xffffff, 0.2),
+        }
+    }
+}
+
 /// `SettingsListItem`: a management row (agents, actions, open targets) on the setting rows'
 /// geometry: optional status dot and 32px icon, title and one-line detail, trailing controls,
 /// which take a line of their own when the text would get less than [`LIST_ITEM_TEXT_ROOM`].
@@ -1106,16 +1118,11 @@ fn list_item(
                 .gap(px(ROW_GAP))
                 .items_center()
                 .children(status.map(|status| {
-                    let color = match status {
-                        ListItemStatus::Success => modal_rgba(0x34d399, 0.8),
-                        ListItemStatus::Warning => modal_rgba(0xfbbf24, 0.85),
-                        ListItemStatus::Neutral => modal_rgba(0xffffff, 0.2),
-                    };
                     div()
                         .flex_shrink_0()
                         .size(px(LIST_ITEM_DOT))
                         .rounded_full()
-                        .bg(hsla(color))
+                        .bg(hsla(status.dot_color(p)))
                 }))
                 .children(icon.map(|icon| {
                     div()

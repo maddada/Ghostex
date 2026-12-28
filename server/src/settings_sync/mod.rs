@@ -16,9 +16,11 @@ mod lists_bridge;
 mod own_report;
 mod primary;
 mod runner;
+mod settings_file_owner;
 mod sidebar_tags;
 mod spaces_bridge;
 mod store;
+mod unsend_start;
 
 pub(crate) use engine::AppPatchQueue;
 pub(crate) use exchange::{handle_settings_sync_exchange, EXCHANGE_ENDPOINT};
@@ -27,6 +29,8 @@ pub(crate) use group_view::{
 };
 pub(crate) use http::{handle_settings_sync_http, set_main_computer, SETTINGS_SYNC_ENDPOINTS};
 pub(crate) use lists_bridge::agents_synced_from_elsewhere;
+#[cfg(test)]
+pub(crate) use runner::prepare_round;
 pub(crate) use runner::{nudge_presence_sync, nudge_settings_sync, start_settings_sync};
 pub(crate) use spaces_bridge::synced_project_spaces;
 

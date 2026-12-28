@@ -97,8 +97,9 @@ fn pick<'a>(
             .accounts
             .iter()
             .find(|d| account_id(d) == account.id)
-            .filter(|d| d.status == "ready" && d.usage_error.is_none() && !d.usage.is_empty())
+            .filter(|d| counts(d))
             .map(|d| Reading {
+                last_known: d.usage_stale,
                 windows: d
                     .usage
                     .iter()
@@ -118,6 +119,7 @@ fn pick<'a>(
                 (Some(left), Some(right)) => left
                     .exhausted()
                     .cmp(&right.exhausted())
+                    .then_with(|| left.last_known.cmp(&right.last_known))
                     .then_with(|| rank(&rule, left, right, now)),
                 (Some(_), None) => Ordering::Less,
                 (None, Some(_)) => Ordering::Greater,
@@ -193,8 +195,9 @@ fn pick_from_pool<'a>(
             .accounts
             .iter()
             .find(|d| account_id(d) == account.id)
-            .filter(|d| d.status == "ready" && d.usage_error.is_none() && !d.usage.is_empty())
+            .filter(|d| counts(d))
             .map(|d| Reading {
+                last_known: d.usage_stale,
                 windows: d
                     .usage
                     .iter()
@@ -211,6 +214,7 @@ fn pick_from_pool<'a>(
                 (Some(left), Some(right)) => left
                     .exhausted()
                     .cmp(&right.exhausted())
+                    .then_with(|| left.last_known.cmp(&right.last_known))
                     .then_with(|| rank(&rank_rule, left, right, now)),
                 (Some(_), None) => Ordering::Less,
                 (None, Some(_)) => Ordering::Greater,
@@ -230,8 +234,18 @@ fn reset_at(window: &UsageWindow) -> Option<DateTime<Utc>> {
         .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
         .map(|t| t.with_timezone(&Utc))
 }
+/// Whether the account's usage says something about its room: a current reading, or the last known
+/// one of an account on a one-year token, which has no usage page to poll (`last_known_room` in
+/// recovery.rs).
+fn counts(account: &DiscoveredAccount) -> bool {
+    account.status == "ready"
+        && !account.usage.is_empty()
+        && (account.usage_error.is_none() || account.long_token && account.usage_stale)
+}
 /// The usage windows that apply to the new session, each with whether its reset time has passed.
 struct Reading<'a> {
+    /// Not a current reading: it ranks after those.
+    last_known: bool,
     windows: Vec<(&'a UsageWindow, bool)>,
 }
 impl Reading<'_> {
@@ -467,5 +481,60 @@ mod tests {
             after_reset,
         );
         assert_eq!(picked.map(|a| &a.id), Some(&one.id));
+    }
+
+    /// An account on a one-year token has no usage page to poll: its last known usage still counts,
+    /// after every current reading and before none at all.
+    #[test]
+    fn last_known_usage_of_a_token_ranks_after_current_readings() {
+        let week = |used| vec![window("sevenDay", used, "2026-11-20T03:00:00Z", None)];
+        let old = |found: &mut DiscoveredAccount| {
+            found.long_token = true;
+            found.usage_stale = true;
+            found.usage_error = Some("Usage is from 2 hours ago.".into());
+        };
+        let (unread, mut unread_found) = account("1", Vec::new());
+        unread_found.usage_error = Some("Usage could not be read yet.".into());
+        let (token, mut token_found) = account("2", week(10.));
+        old(&mut token_found);
+        let (current, current_found) = account("3", week(90.));
+        let now = at("2026-11-18T00:21:02Z");
+        let picked = |saved: &[&SavedAccount], found: &[&DiscoveredAccount]| {
+            let registry = Registry {
+                accounts: saved.iter().map(|a| (*a).clone()).collect(),
+                ..Registry::default()
+            };
+            let snapshot = Snapshot {
+                accounts: found.iter().map(|a| (*a).clone()).collect(),
+                errors: BTreeMap::new(),
+                fetched_at: None,
+            };
+            let limited = super::super::recovery::ranked(
+                &registry,
+                &snapshot,
+                Provider::Claude,
+                None,
+                "",
+                Priority::LeastUsed,
+            )
+            .first()
+            .map(|a| a.id.clone());
+            let new = pick(&registry, &snapshot, Provider::Claude, "", now).map(|a| a.id.clone());
+            (new, limited)
+        };
+        assert_eq!(
+            picked(
+                &[&unread, &token, &current],
+                &[&unread_found, &token_found, &current_found]
+            ),
+            (Some(current.id.clone()), Some(current.id.clone()))
+        );
+        assert_eq!(
+            picked(&[&unread, &token], &[&unread_found, &token_found]),
+            (Some(token.id.clone()), Some(token.id.clone()))
+        );
+        // Full when last seen: a chat at its limit isn't sent there.
+        token_found.usage = week(100.);
+        assert_eq!(picked(&[&token], &[&token_found]).1, None);
     }
 }

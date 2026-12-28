@@ -115,6 +115,7 @@ fn card(session: &Value) -> Option<(String, String)> {
 /// Dismiss on the card: kept for the session's agent with the flags it names, and the card leaves
 /// every chat of that agent that names the same flags. With `never` ("Don't show again for this
 /// agent") it is kept for the agent whatever it skips, and leaves every chat of that agent.
+#[crate::one_copy]
 pub(crate) async fn answer_dismiss(
     state: &AppState,
     params: &Map<String, Value>,

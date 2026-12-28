@@ -330,6 +330,7 @@ impl NativeChatView {
                 };
                 let show_draft_dot =
                     reply.is_object() && !picked && !locked && self.has_reply_draft();
+                let stays_open = answer["staysOpen"] == true;
                 self.dock_tone_button(
                     gpui::SharedString::from(format!("work-answer:{key}:{index}")),
                     &label,
@@ -353,7 +354,11 @@ impl NativeChatView {
                         .as_str()
                         .filter(|tip| !tip.is_empty() && answer["recommended"] != true)
                         .and_then(|title| {
-                            crate::app::window::native_modal_kit::button_tooltip(&label, title, "")
+                            crate::app::window::native_modal_kit::button_tooltip(
+                                &label,
+                                title,
+                                &text(answer, "hotkey"),
+                            )
                         }),
                     |button, tip| button.tooltip(tip),
                 )
@@ -393,12 +398,12 @@ impl NativeChatView {
                                 "at": [f32::from(at.x), f32::from(at.y)],
                             });
                             this.open_row_reply(&command, window, cx);
-                        } else if command["type"] == "hostAction" {
-                            this.run_dock_host_action(&command, window, cx);
-                        } else if command["type"] == "openCoordinatorThread" {
-                            this.open_work_target(command.clone(), window, cx);
-                        } else if command.is_object() {
-                            this.invoke(command.clone(), cx);
+                        } else {
+                            this.run_row_answer(&command, window, cx);
+                            // Its card goes with it, as a question's does.
+                            if row_key.starts_with(super::notice_card::NOTICE_KEY) && !stays_open {
+                                this.close_dock_ask_modal(cx);
+                            }
                         }
                     }),
                 )
@@ -407,12 +412,32 @@ impl NativeChatView {
             .collect()
     }
 
+    /// What an answer's button does, or its number key on the row's card (card_keys.rs).
+    pub(super) fn run_row_answer(
+        &mut self,
+        command: &Value,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        if command["type"] == "hostAction" {
+            self.run_dock_host_action(command, window, cx);
+        } else if command["type"] == "openCoordinatorThread" {
+            self.open_work_target(command.clone(), window, cx);
+        } else if command.is_object() {
+            self.invoke(command.clone(), cx);
+        }
+    }
+
     /// Whether an approval's or a Collab message's row takes clicks yet: not for `APPROVAL_ARM_MS`
     /// after the row first appeared, so a click meant for the row that was there before it lands
     /// on nothing (security review of the dock rows: rows shift under the pointer, and a guest
     /// chooses when a message arrives). Every other row is always armed.
     pub(super) fn approval_armed(&self, key: &str) -> bool {
         const APPROVAL_ARM_MS: u128 = 400;
+        // On a notice's own card, which has its own watch (notice_card.rs).
+        if key.starts_with(super::notice_card::NOTICE_KEY) {
+            return self.notice_click_counts(key);
+        }
         if !key.starts_with("approval:") && !key.starts_with("collab:") {
             return true;
         }

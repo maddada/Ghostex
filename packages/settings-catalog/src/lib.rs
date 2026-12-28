@@ -20,6 +20,7 @@ mod data;
 pub mod default_agent;
 pub mod download_proxy;
 pub mod file_opening;
+pub mod first_start;
 pub mod flow;
 pub mod folder_trust;
 mod general;
@@ -52,15 +53,18 @@ pub mod swipe_keys;
 pub mod terminal_look;
 pub mod theme_colours;
 pub mod theme_roles;
+pub mod unsend;
 pub mod update_checks;
+pub mod windows_app;
 pub use search_keywords::{search_keywords, section_search_keywords};
 
 pub use data::{
     art_background_defaults, art_id_paints, artwork_by_id, artwork_file_name, clean_theme_fill,
     theme_gallery, your_image_key, Artwork, ARTWORKS, ARTWORK_RELEASE, BACKGROUNDS,
     BACKGROUND_KEYS, DEFAULT_CHAT_STATUS_LINE_FONT_SIZE_PX, DEFAULT_LOOK_ID, DEFAULT_LOOK_NAME,
-    MAX_CHAT_STATUS_LINE_FONT_SIZE_PX, MAX_WINDOW_ART_BLUR, MAX_WINDOW_ART_DIM,
-    MIN_CHAT_STATUS_LINE_FONT_SIZE_PX, NOTIFICATION_SOUND_VOLUME_KEY, YOUR_IMAGE_ART_ID,
+    DEFAULT_POP_UP_SECONDS, MAX_CHAT_STATUS_LINE_FONT_SIZE_PX, MAX_POP_UP_SECONDS,
+    MAX_WINDOW_ART_BLUR, MAX_WINDOW_ART_DIM, MIN_CHAT_STATUS_LINE_FONT_SIZE_PX, MIN_POP_UP_SECONDS,
+    NOTIFICATION_SOUND_VOLUME_KEY, YOUR_IMAGE_ART_ID,
 };
 pub use hotkey_chords::{
     customized_normal_hotkey, hotkey_keystroke, platform_hotkey, terminal_hotkey,
@@ -75,7 +79,9 @@ pub use hotkeys::{
 pub use intros::page_intro;
 pub use json::{Json, ToJson, J};
 pub use layout::{general_group, general_navigation, GeneralGroup, NavItem, GENERAL_GROUPS};
-pub use pages::{devices_page_title, DEVICES_PAGES, FLOW_BACK_FORWARD, FLOW_PAGE};
+pub use pages::{
+    devices_page_title, DEVICES_PAGES, FLOW_ASK_BEFORE_WINDOW_CLOSE, FLOW_BACK_FORWARD, FLOW_PAGE,
+};
 pub use pages_list::{is_settings_page, settings_page, OLD_SETTINGS_PAGES, SETTINGS_PAGES};
 pub use rows::{Page, RuntimeOptions, Section, SettingOption, SettingRow};
 
@@ -304,7 +310,7 @@ const EXPERIMENTAL_FEATURE_SWITCHES: &[(&str, bool, bool)] = &[
 /// instead", with each new switch off by default and someone who had the old switch on keeping
 /// everything it showed. The settings file stores every default, so most files carry
 /// `showBetaFeatures: false` and `connectorsHidden: false`: the old effective state is computed
-/// from both rather than left to the new defaults. Terminal shaders, GBots and Main Hub kept their
+/// from both rather than left to the new defaults. GBots and Main Hub kept their
 /// own switch under the old one and are not touched. The desktop saves this once at start
 /// (shared_settings/experimental_switches.rs); gxserver applies it to every settings read and
 /// before saving the file itself, so a gxserver that starts before the app, or runs without one,

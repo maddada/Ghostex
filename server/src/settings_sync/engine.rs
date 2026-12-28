@@ -96,6 +96,7 @@ pub(super) fn with_engine<T>(
         retry_keys: std::collections::BTreeSet::new(),
         fresh_report: false,
     };
+    engine.meet_settings_file();
     engine.keep_going_back();
     engine.decide_starting_switches(existed);
     let result = step(&mut engine)?;
@@ -354,6 +355,7 @@ impl Engine<'_> {
         self.welcome(&server_id, &name);
         self.take_over_when_picked();
         self.export_values()?;
+        self.say_how_unsend_started();
         self.report_own_values()?;
         self.offer_everything_else();
         self.sync_flow_lanes()?;

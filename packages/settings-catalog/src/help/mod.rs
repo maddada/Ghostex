@@ -31,11 +31,11 @@ use crate::data::{
     SESSION_CHAT_ZOOM_PERCENT_STEP, SIDEBAR_COLLAPSE_ANIMATION_DURATION_STEP_MS,
     SIDEBAR_TOOLTIP_DELAY_STEP_MS, TERMINAL_VIEW_WIDTH_PERCENT_STEP,
 };
-use crate::json::{J, Json, ToJson};
-use crate::layout::{GENERAL_GROUPS, general_group, general_navigation};
+use crate::json::{Json, ToJson, J};
+use crate::layout::{general_group, general_navigation, GENERAL_GROUPS};
 use crate::rows::{SettingOption, SettingRow};
-use crate::{Platform, default_value, defaults, extra_pages, general_sections, hotkey_definitions};
-use supplemental::{ABOUT, SUPPLEMENTAL_ROWS, THEME, Tab, interface_tab};
+use crate::{default_value, defaults, extra_pages, general_sections, hotkey_definitions, Platform};
+use supplemental::{Tab, ABOUT, SUPPLEMENTAL_ROWS, THEME};
 
 /// The Help's hand-written subtitle for setting `key`, if it has one.
 pub(crate) fn supplemental_subtitle(key: &str) -> Option<&'static str> {
@@ -288,6 +288,11 @@ fn number_range(key: &str) -> Option<NumberRange> {
         ),
         // Unsend's limits, as `MIN_WAIT_MS` and `MAX_WAIT_MS` in gx-chat-core composer/unsend.rs.
         "chatUnsendSeconds" => stepped(1.0, 60.0, 1.0),
+        "popUpSeconds" => stepped(
+            crate::data::MIN_POP_UP_SECONDS,
+            crate::data::MAX_POP_UP_SECONDS,
+            1.0,
+        ),
         "chatStatusLineFontSize" => stepped(
             crate::data::MIN_CHAT_STATUS_LINE_FONT_SIZE_PX,
             crate::data::MAX_CHAT_STATUS_LINE_FONT_SIZE_PX,
@@ -454,9 +459,8 @@ pub fn catalog() -> Catalog {
                 };
                 // A General page is its own tab (CDXC:Settings 2026-10-29 in layout.rs); only the
                 // Theme page still renders a group of this catalog.
-                // The Interface group's sections are pages of their own (interface_tab).
                 let location = Location {
-                    tab: tab.map_or((group.id, group.title), |_| interface_tab(section.id)),
+                    tab: tab.unwrap_or((group.id, group.title)),
                     group: tab.map(|_| (group.id, group.title)),
                     section: section.id.to_string(),
                     section_title: section.title.to_string(),
@@ -469,7 +473,7 @@ pub fn catalog() -> Catalog {
     for item in general_navigation() {
         place_group(None, item.id, &mut entries);
     }
-    // The `appearance` group is the rail's Interface group: its four pages follow the General pages.
+    // The `appearance` group is Themes, which follows the General pages.
     place_group(Some(THEME), "appearance", &mut entries);
 
     let grouped: HashSet<&str> = GENERAL_GROUPS

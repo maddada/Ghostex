@@ -35,6 +35,8 @@ pub(crate) struct ReplyArrival {
     newest: Option<String>,
     fade: Option<(String, Instant)>,
     hold: Option<ReplyHold>,
+    /// The chat was out of sight until now, so a reply that is new to the next frame came then.
+    out_of_sight: bool,
 }
 
 struct ReplyHold {
@@ -44,6 +46,8 @@ struct ReplyHold {
     /// The reply is too tall to follow, so its top is held at the top of the view. Until then the
     /// list follows and every paint checks again, since a streaming reply grows.
     placed: bool,
+    /// It came while the chat was out of sight.
+    unseen: bool,
     /// Last painted `(top, scroll_y)` when `scroll_by` was asked to move the list, so a hold
     /// pinned against the list's top or bottom clamp stops requesting animation frames instead of
     /// spinning the UI thread.
@@ -88,6 +92,10 @@ impl NativeChatView {
     pub(super) fn sync_reply_arrival(&mut self, cx: &gpui::App) {
         let newest = newest_reply(&self.items);
         let mut arrival = self.reply_arrival.borrow_mut();
+        let unseen = std::mem::take(&mut arrival.out_of_sight);
+        if unseen {
+            arrival.fade = None;
+        }
         if !arrival.seeded {
             if !self.items.is_empty() {
                 arrival.seeded = true;
@@ -127,7 +135,7 @@ impl NativeChatView {
             }
             return;
         };
-        if !cx.reduce_motion() {
+        if !unseen && !cx.reduce_motion() {
             arrival.fade = Some((id.clone(), Instant::now()));
         }
         let held_elsewhere = self.answer_hold_active()
@@ -146,9 +154,49 @@ impl NativeChatView {
                 extent: Rc::default(),
                 started: Instant::now(),
                 placed: false,
+                unseen,
                 stalled_at: None,
             });
         }
+    }
+
+    /// A reply that is new to the next frame came while the chat was out of sight.
+    pub(super) fn replies_came_out_of_sight(&self) {
+        self.reply_arrival.borrow_mut().out_of_sight = true;
+    }
+
+    /// Puts a long reply that came while the chat was out of sight at its top before the frame is
+    /// painted, and says whether that moved the rows. One that comes in sight takes that step
+    /// behind its fade, in the frame after its first; this one does not fade, so it would be seen
+    /// to jump.
+    pub(super) fn place_unseen_reply(&self) -> Box<dyn Fn() -> bool> {
+        let arrival = self.reply_arrival.clone();
+        let list = self.list.clone();
+        let margin = self.reply_margin();
+        Box::new(move || {
+            let mut arrival = arrival.borrow_mut();
+            let unseen = |hold: &&mut ReplyHold| hold.unseen && !hold.placed;
+            let Some(hold) = arrival.hold.as_mut().filter(unseen) else {
+                return false;
+            };
+            let Some((top, bottom)) = hold.extent.get() else {
+                return false;
+            };
+            let view = list.viewport_bounds();
+            let (view_top, view_bottom) = (view.top().as_f32(), view.bottom().as_f32());
+            let Some(at) = hold_line(view_top, view_bottom, top, bottom, margin) else {
+                return false;
+            };
+            hold.placed = true;
+            list.set_follow_mode(FollowMode::Normal);
+            list.scroll_by(px(top - at));
+            true
+        })
+    }
+
+    fn reply_margin(&self) -> f32 {
+        super::scroll_bottom::question_jump_margin()
+            * super::appearance::ChatAppearance::current(&self.snapshot).scale
     }
 
     /// A long reply holds the list at its top (following is off for it).
@@ -231,8 +279,7 @@ impl NativeChatView {
     pub(super) fn reply_hold_sync(&self) -> AnyElement {
         let arrival = self.reply_arrival.clone();
         let list = self.list.clone();
-        let margin = super::scroll_bottom::question_jump_margin()
-            * super::appearance::ChatAppearance::current(&self.snapshot).scale;
+        let margin = self.reply_margin();
         gpui::canvas(
             |_, _, _| {},
             move |_, _, window: &mut Window, _| {

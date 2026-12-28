@@ -935,6 +935,7 @@ scheduler call this, so a row can only ever be claimed once: the claim is a
 guarded UPDATE from `queued`/`failed` to `sending`, and a row already `sending`
 is refused rather than sent twice.
 */
+#[crate::one_copy]
 pub async fn deliver_session_chat_queued_prompt(
     paths: &GxserverPaths,
     server_id: &str,

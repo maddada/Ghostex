@@ -3,6 +3,11 @@
 use super::state::{NativeChatEvent, NativeChatView};
 use crate::app::native_sidebar::status::OptimisticSidebarPings;
 use gpui::{Bounds, Context, Pixels};
+use std::time::Duration;
+
+/// How long a chat that is shown again waits for what it missed, so its first picture has it. With
+/// nothing missed there is no wait to speak of.
+const SHOWN_AGAIN_WAIT: Duration = Duration::from_millis(16);
 
 /// The chat's card when one of its windows (a menu, a preview, a dialog) did not open.
 ///
@@ -66,8 +71,11 @@ impl NativeChatView {
             return;
         }
         self.pane_hidden = false;
+        self.came_back();
         self.cancel_hidden_image_trim();
         self.sync_pane_modal_windows(cx);
+        // A form that came while another chat was in front.
+        self.sync_resource_card(cx);
     }
 
     /// Stops or restarts this view's document (the runtime's `set_paused`).
@@ -75,9 +83,14 @@ impl NativeChatView {
     /// CDXC:SessionStatus 2026-12-25 WHY:
     /// A chat's own count of open questions goes before gxserver's in the sidebar, so an answer sent in it clears the pink dot in the same frame. A paused chat no longer hears of answers given elsewhere: one answered from the Inbox or Catch up kept its dot until the chat was opened, in Flow from the moment it left the screen, in Classic after its 20 seconds. So a paused chat reports no count, and gxserver's holds.
     pub(crate) fn set_document_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
-        self.document_paused = paused;
+        let was_paused = std::mem::replace(&mut self.document_paused, paused);
         if let Some(runtime) = &self.runtime {
-            runtime.set_paused(paused);
+            if was_paused && !paused {
+                runtime.resume_within(SHOWN_AGAIN_WAIT);
+                self.pump(cx);
+            } else {
+                runtime.set_paused(paused);
+            }
         }
         let view = cx.weak_entity();
         let session = &self.config.sidebar_session_id;
@@ -486,7 +499,7 @@ pub(super) fn pane_dialog_blur_region(glass: bool, radius: Pixels) -> Option<gpu
 /// Gives a pane dialog's blurred window the frosted menus' blur (see `pane_dialog_window_background`).
 pub(super) fn prepare_pane_dialog_window(window: &gpui::Window, glass: bool) {
     if glass {
-        crate::app::helpers::apply_frosted_dialog_blur(window);
+        crate::app::helpers::apply_frosted_menu_blur(window);
     }
 }
 

@@ -102,6 +102,11 @@ impl StackRoom {
         self.without_pills.get()
     }
 
+    /// The box is as it was when the chat was last on screen.
+    pub(super) fn keep_without_pills(&self, without: bool) {
+        self.without_pills.set(without);
+    }
+
     /// Goes into the transcript's stage, which the stack is laid over: its top, under the `header`
     /// the rows pass beneath.
     pub(super) fn measure(&self, header: f32) -> AnyElement {

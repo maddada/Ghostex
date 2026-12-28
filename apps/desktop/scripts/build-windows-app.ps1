@@ -68,11 +68,15 @@ function Invoke-CargoReleaseBuild([string[]]$CargoArguments) {
 }
 <#
 CDXC:Build 2026-11-25 DECISION:
-`cargo xtask start` (GHOSTEX_LOCAL_START=1) builds the two leaf crates, ghostex-gpui and gxserver, the way the macOS and Linux starts do: opt-level 0 with incremental codegen, unless `--optimized` (GHOSTEX_START_OPTIMIZED=1). Every dependency keeps release optimization and its profile hash, so kache still serves it. The release workflow runs this script without GHOSTEX_LOCAL_START and keeps the plain release profile.
+`cargo xtask start` (GHOSTEX_LOCAL_START=1) builds the two leaf crates, ghostex-gpui and gxserver, the way the macOS and Linux starts do: opt-level 0 with incremental codegen, unless `--optimized` (GHOSTEX_START_OPTIMIZED=1). Every dependency keeps release optimization and its profile hash, so kache still serves it. The release workflow runs this script without GHOSTEX_LOCAL_START: each of the two then reads its own release-size.toml, when it has one.
 SEE-ALSO: server/local-start/incremental.toml, build-linux-rust.sh, build-macos-rust.sh, tooling/xtask/src/util.rs (KACHE_INCREMENTAL_CRATES, without which kache strips the incremental flag).
 #>
-function Get-LocalStartProfileArguments([string]$CrateDir) {
-    if ($env:GHOSTEX_LOCAL_START -ne "1") { return @() }
+function Get-LeafProfileArguments([string]$CrateDir) {
+    if ($env:GHOSTEX_LOCAL_START -ne "1") {
+        $ReleaseSize = Join-Path $CrateDir "release-size.toml"
+        if (Test-Path -LiteralPath $ReleaseSize) { return @("--config", $ReleaseSize) }
+        return @()
+    }
     $Arguments = @("--config", (Join-Path $CrateDir "local-start/incremental.toml"))
     if ($env:GHOSTEX_START_OPTIMIZED -ne "1") {
         $Arguments += @("--config", (Join-Path $CrateDir "local-start/opt0.toml"))
@@ -109,23 +113,12 @@ if ($BuildPhase -notin @("all", "compile", "compile-app", "compile-runtime", "st
 $BuildApp = $BuildPhase -in @("all", "compile", "compile-app")
 $BuildRuntime = $BuildPhase -in @("all", "compile", "compile-runtime")
 
-# Same CEF cache location contract as build-macos-app.sh: cef-dll-sys's build
-# script downloads the CEF binary distribution into CEF_PATH.
-$CefCacheDir = Join-Path $GpuiDir "build/cef-cache"
-$env:CEF_PATH = $CefCacheDir
-# cef-dll-sys uses CEF_PATH/<CEF build>/ only when that folder exists and
-# otherwise accepts an older distribution sitting in CEF_PATH, so create the
-# pinned build's folder first and stage only from it (see cef-distribution.sh).
-# The runtime half links no CEF and runs without the cef-rs reference checkout.
+# The CEF build cargo links and the stage packages, fetched before both (see cef-distribution.sh).
+# The runtime half links no CEF and runs without it.
 if ($BuildPhase -ne "compile-runtime") {
-    $CefRsManifest = Join-Path $RepoRoot ".dependencies/cef-rs/Cargo.toml"
-    $CefBuildMatch = Select-String -Path $CefRsManifest -Pattern '^version = "[^"+]*\+([^"]+)"$' |
-        Select-Object -First 1
-    if (-not $CefBuildMatch) {
-        throw "Could not read the pinned CEF build from $CefRsManifest"
-    }
-    $CefVersionedDir = Join-Path $CefCacheDir $CefBuildMatch.Matches[0].Groups[1].Value
-    New-Item -ItemType Directory -Force -Path $CefVersionedDir | Out-Null
+    $env:CEF_PATH = Join-Path $GpuiDir "build/cef-cache/codecs"
+    $CefDistributionDir = & node (Join-Path $ScriptDir "fetch-cef.mjs") --cache $env:CEF_PATH --target $(if ($ReleaseArch -eq "arm64") { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" })
+    if ($LASTEXITCODE -ne 0 -or -not $CefDistributionDir) { throw "Could not fetch the pinned CEF build" }
 }
 $env:ZIG_GLOBAL_CACHE_DIR = Join-Path $RepoRoot "build/zig-global-cache"
 New-Item -ItemType Directory -Force -Path $env:ZIG_GLOBAL_CACHE_DIR | Out-Null
@@ -148,7 +141,7 @@ if ($BuildApp) {
     # libghostty-vt (GHOSTEX_ZIG override honored by apps/desktop/build.rs).
     Push-Location $GpuiDir
     try {
-        Invoke-CargoReleaseBuild (@("--bin", "ghostex-gpui-cef-bootstrap", "--bin", "ghostex-gpui", "--bin", "ghostex-gpui-cef-helper", "--bin", "ghostex-windows-installer", "--bin", "ghostex-windows-installer-pack") + (Get-LocalStartProfileArguments $GpuiDir))
+        Invoke-CargoReleaseBuild (@("--bin", "ghostex-gpui-cef-bootstrap", "--bin", "ghostex-gpui", "--bin", "ghostex-gpui-cef-helper", "--bin", "ghostex-windows-installer", "--bin", "ghostex-windows-installer-pack") + (Get-LeafProfileArguments $GpuiDir))
         if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
     }
     finally {
@@ -160,7 +153,7 @@ if ($BuildRuntime) {
     Push-Location (Join-Path $RepoRoot "server")
     try {
         # The app ships gxserver.exe alone (ghostex.exe is made on the PC, apps/desktop/src/windows_cli_link.rs); ghostex.exe is still compiled because .github/workflows/release-gpui-windows.yml checks and uploads it.
-        Invoke-CargoReleaseBuild (@("--bin", "gxserver", "--bin", "ghostex") + (Get-LocalStartProfileArguments (Join-Path $RepoRoot "server")))
+        Invoke-CargoReleaseBuild (@("--bin", "gxserver", "--bin", "ghostex") + (Get-LeafProfileArguments (Join-Path $RepoRoot "server")))
         if ($LASTEXITCODE -ne 0) { throw "Native Windows runtime build failed" }
     }
     finally { Pop-Location }
@@ -215,36 +208,14 @@ if (-not $NativeCodeOnDemand) {
     & (Join-Path $ScriptDir "build-windows-code-server.ps1")
 }
 
-# 3) Locate the extracted CEF distribution. cef-dll-sys may export either a
-# flat Windows payload or the upstream Release/ + Resources/ layout.
-$LibCef = Get-ChildItem -Path $CefVersionedDir -Recurse -File -Filter "libcef.dll" |
-    Select-Object -First 1
-if (-not $LibCef) {
-    throw "cef-rs did not produce libcef.dll under $CefVersionedDir"
+# 3) The CEF distribution is flat: DLLs, .pak/.dat/.bin resources and locales/ sit together.
+foreach ($Required in @("libcef.dll", "icudtl.dat")) {
+    if (-not (Test-Path (Join-Path $CefDistributionDir $Required))) { throw "The CEF build at $CefDistributionDir has no $Required" }
 }
-$CefRelease = $LibCef.Directory
+$CefRelease = Get-Item -LiteralPath $CefDistributionDir
 $CefResources = $CefRelease.FullName
-if (-not (Test-Path (Join-Path $CefResources "icudtl.dat"))) {
-    $CefResources = Join-Path (Split-Path -Parent $CefRelease.FullName) "Resources"
-    if (-not (Test-Path (Join-Path $CefResources "icudtl.dat"))) {
-        throw "CEF resources with icudtl.dat were not found beside libcef.dll or at $CefResources"
-    }
-}
-$CefDistributionRoot = if (Test-Path (Join-Path $CefRelease.FullName "include/cef_version.h")) {
-    $CefRelease.FullName
-} else {
-    Split-Path -Parent $CefRelease.FullName
-}
-$CefVersionHeader = Join-Path $CefDistributionRoot "include/cef_version.h"
-if (-not (Test-Path $CefVersionHeader)) {
-    throw "Could not locate cef_version.h for $($CefRelease.FullName)"
-}
-$CefVersionMatch = Select-String -Path $CefVersionHeader -Pattern '^#define CEF_VERSION "([^"]+)"$' |
-    Select-Object -First 1
-if (-not $CefVersionMatch) {
-    throw "Could not resolve the CEF component version from $CefVersionHeader"
-}
-$CefComponentVersion = $CefVersionMatch.Matches[0].Groups[1].Value -replace '[^A-Za-z0-9._-]', '-'
+$CefPin = Get-Content -Raw (Join-Path $GpuiDir "cef-distribution.json") | ConvertFrom-Json
+$CefComponentVersion = ($CefPin.cefVersion -replace '[^A-Za-z0-9._-]', '-') + $CefPin.componentSuffix
 
 # CDXC:PlatformSupport 2026-09-14 WHY:
 # Native session hosts outlive the app and keep their executable mapped.
@@ -309,7 +280,8 @@ Copy-Item -Recurse (Join-Path $GpuiDir "dist/sidebar") (Join-Path $AppDir "dist/
 # Keep in step with build-windows-app-wsl.sh, build-linux-app.sh and the macOS asset list in build-macos-app.sh.
 $SoundResources = Join-Path $AppDir "resources/sounds"
 New-Item -ItemType Directory -Force -Path $SoundResources | Out-Null
-Copy-Item (Join-Path $RepoRoot "media/sounds/*.mp3") $SoundResources
+& node (Join-Path $RepoRoot "tooling/first-use-parts/sounds.mjs") app "windows-$ReleaseArch" $SoundResources
+if ($LASTEXITCODE -ne 0) { throw "Could not stage the sounds" }
 # The licence notices of the bundled third-party parts (the theme preset palettes among them).
 Copy-Item (Join-Path $RepoRoot "THIRD_PARTY_NOTICES.md") (Join-Path $AppDir "resources")
 
@@ -318,7 +290,9 @@ $ComponentAssetDir = Join-Path $ComponentRoot "assets"
 $ComponentManifest = Join-Path $ComponentRoot "components.json"
 if ($OnDemandComponents) {
     $CefComponentStage = Join-Path $ComponentRoot "cef-windows-$ReleaseArch-stage"
-    $CefComponentAsset = Join-Path $ComponentAssetDir "cef-$CefComponentVersion-windows-$ReleaseArch.tar.gz"
+    $CefComponentName = & node (Join-Path $RepoRoot "tooling/release-gpui/component-archive-name.mjs") cef $CefComponentVersion "windows-$ReleaseArch"
+    if ($LASTEXITCODE -ne 0 -or -not $CefComponentName) { throw "Could not name the Windows CEF component archive" }
+    $CefComponentAsset = Join-Path $ComponentAssetDir $CefComponentName
     New-Item -ItemType Directory -Force -Path $ComponentAssetDir | Out-Null
     # CDXC:Build 2026-10-18 WHY: Windows PowerShell 5.1 (what local `cargo xtask start` runs) writes UTF8 with a BOM, which the Node component sealer rejects.
     [IO.File]::WriteAllText($ComponentManifest, '{"components":{}}' + "`n", [Text.UTF8Encoding]::new($false))
@@ -337,6 +311,7 @@ if ($OnDemandComponents) {
     & node (Join-Path $RepoRoot "tooling/release-gpui/publish-component.mjs") `
         --metadata-only `
         --require-published-match `
+        --extension "tar$([IO.Path]::GetExtension($CefComponentAsset))" `
         --component cef `
         --version $CefComponentVersion `
         --platform "windows-$ReleaseArch" `
@@ -345,10 +320,15 @@ if ($OnDemandComponents) {
     if ($LASTEXITCODE -ne 0) { throw "Could not seal Windows CEF component metadata" }
 }
 
-$PromptEditorResources = Join-Path $AppDir "resources/GhostexEditor"
-New-Item -ItemType Directory -Force -Path $PromptEditorResources | Out-Null
-Copy-Item (Join-Path $RepoRoot "apps/editor/desktop/target/release/ghostex-editor.exe") (Join-Path $PromptEditorResources "GhostexEditor.exe")
-Copy-Item (Join-Path $RepoRoot "apps/editor/dist/web") (Join-Path $PromptEditorResources "web") -Recurse
+# The Ctrl+G editor: a release leaves it out and the app downloads it at the first Ctrl+G
+# (packages/first-use/parts.json).
+& node (Join-Path $RepoRoot "tooling/first-use-parts/parts.mjs") left-out prompt-editor "windows-$ReleaseArch"
+if ($LASTEXITCODE -ne 0) {
+    $PromptEditorResources = Join-Path $AppDir "resources/GhostexEditor"
+    New-Item -ItemType Directory -Force -Path $PromptEditorResources | Out-Null
+    Copy-Item (Join-Path $RepoRoot "apps/editor/desktop/target/release/ghostex-editor.exe") (Join-Path $PromptEditorResources "GhostexEditor.exe")
+    Copy-Item (Join-Path $RepoRoot "apps/editor/dist/web") (Join-Path $PromptEditorResources "web") -Recurse
+}
 
 # Both environments ship their matching runtime. Source/code-server remains
 # an optional WSL component.
@@ -359,10 +339,14 @@ Copy-Item (Join-Path $RepoRoot "server/target/release/gxserver.exe") $NativeReso
 Copy-Item (Join-Path $RepoRoot ".dependencies/wmx/target/release/wmx.exe") $NativeResources
 Copy-Item (Join-Path $RepoRoot "apps/tray-helper/target/release/ghostex-tray.exe") $NativeResources
 # The remote screen helper, which gxserver starts from beside itself (helper_binary in
-# server/src/remote_screen/helper.rs). tooling/build-screen-helper.ps1 builds it: the release runs it
-# and windows.ps1 refuses an app without it; a local start ships it once it was built by hand.
+# server/src/remote_screen/helper/launch.rs). A release leaves it out and seals it as a first-use
+# part (tooling/first-use-parts); a local start ships it once tooling/build-screen-helper.ps1 was run
+# by hand.
 $ScreenHelper = Join-Path $RepoRoot "build/windows-screen-helper"
-if (Test-Path (Join-Path $ScreenHelper "ghostex-screen.exe")) {
+& node (Join-Path $RepoRoot "tooling/first-use-parts/parts.mjs") left-out screen-helper "windows-$ReleaseArch"
+if ($LASTEXITCODE -eq 0) {
+    Write-Host "The remote screen helper downloads on first use."
+} elseif (Test-Path (Join-Path $ScreenHelper "ghostex-screen.exe")) {
     Copy-Item (Join-Path $ScreenHelper "*") $NativeResources
 } else {
     Write-Host "Skipping the remote screen helper: tooling/build-screen-helper.ps1 has not built it."
@@ -528,6 +512,11 @@ if ($OnDemandComponents -or ($WslCodeServerArchive -and (Test-Path $WslCodeServe
         & $GitBash (Join-Path $RepoRoot "tooling/code-grammars/seal-component.sh") "windows-$ReleaseArch" $ComponentManifest
         if ($LASTEXITCODE -ne 0) { throw "Could not record the code-grammars component" }
     }
+    # The parts that download on first use (packages/first-use/parts.json); release builds only.
+    if ($env:GHOSTEX_FIRST_USE_PARTS_SEAL -eq "1") {
+        & node (Join-Path $RepoRoot "tooling/first-use-parts/parts.mjs") seal "windows-$ReleaseArch" $ComponentManifest
+        if ($LASTEXITCODE -ne 0) { throw "Could not record the first-use parts" }
+    }
     & node (Join-Path $RepoRoot "tooling/release-gpui/on-demand-manifest.mjs") seal `
         --build-manifest $OnDemandBuildManifest `
         --component-manifest $ComponentManifest `
@@ -571,6 +560,43 @@ if (-not $OnDemandComponents -and $env:GHOSTEX_LOCAL_CODE_GRAMMARS -ne "0") {
     & $GitBash (Join-Path $RepoRoot "tooling/code-grammars/build-component.sh") --platform "windows-$ReleaseArch" `
         --library $CodeGrammarsLibrary --stage-only $CodeGrammarsDir | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Could not stage the code-grammars library" }
+}
+# The code-colouring languages the app used to build in: a release downloads them the first time one
+# is needed (packages/first-use/parts.json), any other build carries the library.
+if ($env:GHOSTEX_LOCAL_CODE_GRAMMARS -ne "0") {
+    & node (Join-Path $RepoRoot "tooling/first-use-parts/parts.mjs") left-out code-grammars-common "windows-$ReleaseArch"
+    if ($LASTEXITCODE -ne 0) {
+        $CommonGrammarsTarget = Join-Path $RepoRoot "build/code-grammars/common-target"
+        Push-Location (Join-Path $RepoRoot "tooling/code-grammars-common")
+        try {
+            cargo build --release --locked --lib --target-dir $CommonGrammarsTarget
+            if ($LASTEXITCODE -ne 0) { throw "The common code-grammars library build failed" }
+        }
+        finally { Pop-Location }
+        $CommonGrammarsDir = Join-Path $AppDir "resources/code-grammars-common"
+        New-Item -ItemType Directory -Force -Path $CommonGrammarsDir | Out-Null
+        $env:GHOSTEX_CODE_GRAMMARS_COMMON_LIBRARY = (Join-Path $CommonGrammarsTarget "release/ghostex_code_grammars_common.dll").Replace('\', '/')
+        & $GitBash (Join-Path $RepoRoot "tooling/first-use-parts/recipes/code-grammars-common.sh") "windows-$ReleaseArch" $CommonGrammarsDir.Replace('\', '/') local | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Could not stage the common code-grammars library" }
+        Remove-Item Env:GHOSTEX_CODE_GRAMMARS_COMMON_LIBRARY
+    }
+}
+# What draws Mermaid diagrams and maths formulas, the same way.
+& node (Join-Path $RepoRoot "tooling/first-use-parts/parts.mjs") left-out diagrams-maths "windows-$ReleaseArch"
+if ($LASTEXITCODE -ne 0) {
+    $DiagramsMathsTarget = Join-Path $RepoRoot "build/diagrams-maths-target"
+    Push-Location (Join-Path $RepoRoot "tooling/diagrams-maths")
+    try {
+        cargo build --release --locked --lib --target-dir $DiagramsMathsTarget
+        if ($LASTEXITCODE -ne 0) { throw "The diagrams and maths library build failed" }
+    }
+    finally { Pop-Location }
+    $DiagramsMathsDir = Join-Path $AppDir "resources/diagrams-maths"
+    New-Item -ItemType Directory -Force -Path $DiagramsMathsDir | Out-Null
+    $env:GHOSTEX_DIAGRAMS_MATHS_LIBRARY = (Join-Path $DiagramsMathsTarget "release/ghostex_diagrams_maths.dll").Replace('\', '/')
+    & $GitBash (Join-Path $RepoRoot "tooling/first-use-parts/recipes/diagrams-maths.sh") "windows-$ReleaseArch" $DiagramsMathsDir.Replace('\', '/') local | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Could not stage the diagrams and maths library" }
+    Remove-Item Env:GHOSTEX_DIAGRAMS_MATHS_LIBRARY
 }
 # A local build carries its own copy of every language file in resources/languages/<code>/strings.json,
 # since it has no sealed record to download one from (CDXC:Languages 2026-12-03 in

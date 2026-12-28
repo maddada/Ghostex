@@ -442,7 +442,9 @@ async fn executor_call(
     for _ in 0..MAX_PAUSES {
         let (request_id, key, label, input) = match step {
             Err(error) => return text_result(error, true),
-            Ok(Step::Done(result)) => return result,
+            Ok(Step::Done(result)) => {
+                return super::super::executor::agent::flatten_audio_content(result);
+            }
             Ok(Step::Approval {
                 request_id,
                 key,

@@ -151,7 +151,7 @@ jobs:
         id: cache_keys
         run: |
           {
-            printf 'cef=%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)"
+            printf 'cef=%s-%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)" "$(git rev-parse --short=12 HEAD:apps/desktop/cef-distribution.json)"
             printf 'zig=%s\n' "$(git rev-parse HEAD:.dependencies/ghostty)"
           } >> "$GITHUB_OUTPUT"
       - name: Restore Cargo registry cache
@@ -178,22 +178,8 @@ jobs:
             ~/.cache/zig
           key: zig-macos-arm64-${{ steps.cache_keys.outputs.zig }}
           restore-keys: zig-macos-arm64-
-      # Warm-only cache. apps/desktop/build.rs links the GhosttyKit static
-      # archive into the ghostex-gpui binaries, so the desktop cargo build
-      # cannot finish without it. The release builds it fresh inside
-      # `macos.sh --phase prepare`; here it is a pure function of the vendored
-      # ghostty tree and the pinned Zig, so it is cached on that revision. The
-      # archive is a link input only, never a kache key input.
-      - name: Restore GhosttyKit build cache
-        uses: actions/cache@v6
-        id: ghosttykit_cache
-        with:
-          path: .dependencies/ghostty/macos/GhosttyKit.xcframework
-          key: warm-ghosttykit-macos-arm64-zig0.17.1-releasesafe-${{ steps.cache_keys.outputs.zig }}
-      # x264, opus and pkg-config build the remote screen helper (tooling/build-screen-helper.sh links
-      # them statically into GhostexScreen.app, #1702).
       - name: Install build tools
-        run: tooling/release-gpui/retry.sh 3 5 -- brew install cmake ninja rsync xcodegen x264 opus pkg-config
+        run: tooling/release-gpui/retry.sh 3 5 -- brew install cmake ninja rsync xcodegen
       - name: Install pinned Zig toolchain
         run: |
           tooling/release-gpui/retry.sh 3 5 -- bash -c 'curl -fsSL https://mise.run | sh'
@@ -210,28 +196,6 @@ jobs:
         run: tooling/release-gpui/prepare-references.sh
       - name: Pre-fetch Zig package dependencies
         run: tooling/release-gpui/fetch-zig-deps.sh ghostty
-      # DUPLICATED COMMAND (not a cargo command): mirrors the GhosttyKit build
-      # in tooling/release-gpui/macos.sh prepare_ghosttykit (the
-      # `zig build -Demit-xcframework -Dxcframework-target=universal
-      # -Demit-macos-app=false -Doptimize=ReleaseSafe` block with DEVELOPER_DIR / SDKROOT /
-      # GHOSTTY_METAL_DEVELOPER_DIR). Only runs on a GhosttyKit cache miss.
-      - name: Build GhosttyKit
-        if: ${{ steps.ghosttykit_cache.outputs.cache-hit != 'true' }}
-        run: |
-          [[ "$("$GHOSTEX_ZIG" version)" == "0.17.1" ]]
-          GHOSTTY_DEVELOPER_DIR="$(xcode-select -p)"
-          GHOSTTY_SDKROOT="$(DEVELOPER_DIR="$GHOSTTY_DEVELOPER_DIR" xcrun --sdk macosx --show-sdk-path)"
-          cd .dependencies/ghostty
-          env \
-            DEVELOPER_DIR="$GHOSTTY_DEVELOPER_DIR" \
-            SDKROOT="$GHOSTTY_SDKROOT" \
-            GHOSTTY_METAL_DEVELOPER_DIR="$GHOSTTY_DEVELOPER_DIR" \
-            "$GHOSTEX_ZIG" build \
-            -Demit-xcframework \
-            -Dxcframework-target=universal \
-            -Demit-macos-app=false \
-            -Doptimize=ReleaseSafe
-          [[ -d macos/GhosttyKit.xcframework ]]
       # macos.sh refuses every phase but the prepare ones unless the release output
       # directory already exists (the prologue of tooling/release-gpui/macos.sh);
       # `prepare` itself needs the gxserver and code-server archives, which no
@@ -269,7 +233,6 @@ jobs:
             echo "- Cargo registry cache: ${{ steps.cargo_cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }}"
             echo "- CEF distribution cache: ${{ steps.cef_cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }}"
             echo "- Zig package cache: ${{ steps.zig_cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }}"
-            echo "- GhosttyKit build cache: ${{ steps.ghosttykit_cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }}"
           } >> "$GITHUB_STEP_SUMMARY"
 
   # Mirrors jobs.build in .github/workflows/release-gpui-windows.yml with
@@ -292,7 +255,7 @@ jobs:
         shell: bash
         run: |
           {
-            printf 'cef=%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)"
+            printf 'cef=%s-%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)" "$(git rev-parse --short=12 HEAD:apps/desktop/cef-distribution.json)"
             printf 'zig=%s\n' "$(git rev-parse HEAD:.dependencies/ghostty)"
           } >> "$GITHUB_OUTPUT"
       - name: Restore Cargo registry cache
@@ -395,7 +358,7 @@ jobs:
         shell: bash
         run: |
           {
-            printf 'cef=%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)"
+            printf 'cef=%s-%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)" "$(git rev-parse --short=12 HEAD:apps/desktop/cef-distribution.json)"
             printf 'zig=%s\n' "$(git rev-parse HEAD:.dependencies/ghostty)"
           } >> "$GITHUB_OUTPUT"
       - name: Restore Cargo registry cache
@@ -511,7 +474,7 @@ jobs:
         id: cache_keys
         run: |
           {
-            printf 'cef=%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)"
+            printf 'cef=%s-%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)" "$(git rev-parse --short=12 HEAD:apps/desktop/cef-distribution.json)"
             printf 'zig=%s\n' "$(git rev-parse HEAD:.dependencies/ghostty)"
           } >> "$GITHUB_OUTPUT"
       - name: Restore Cargo registry cache

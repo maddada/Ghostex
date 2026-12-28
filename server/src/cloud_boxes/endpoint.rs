@@ -22,6 +22,7 @@ use crate::domain::DomainStateError;
 use crate::server::AppState;
 
 /// `starter`: who starts the box a `create` or `resume` is about.
+#[crate::one_copy]
 pub(crate) async fn dispatch(
     state: Arc<AppState>,
     params: &Map<String, Value>,

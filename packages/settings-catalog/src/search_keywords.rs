@@ -344,7 +344,7 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "turkish",
         ],
         "readChatsOutsideGhostex" => OUTSIDE_CHATS,
-        // The Size & Zoom page (the Interface page's UI Scale group until 2026-11-18).
+        // General's size rows (the Size & Zoom page until 2026-12-28).
         "interfaceScalePercent"
         | "interfaceScaleAreasSeparately"
         | "agentManagerZoomPercent"
@@ -543,6 +543,13 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "background command",
             "background model",
         ],
+        "popUpSeconds" => &[
+            "popup duration",
+            "toast duration",
+            "notification timeout",
+            "how long pop-up messages stay",
+            "dismiss messages faster",
+        ],
         "chatUnsend" | "chatUnsendSeconds" => &[
             "undo",
             "undo send",
@@ -604,6 +611,12 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "trustProjectFoldersAutomatically"
         | "agentApprovePlanExit"
         | "agentCheckDeletesWithSupervisor" => AUTO_APPROVE_PERMISSIONS,
+        "sidebarSessionLinks" => &[
+            "github links",
+            "pr number",
+            "pull request number",
+            "hide links",
+        ],
         "analyticsEnabled" => &[
             "privacy",
             "telemetry",
@@ -714,6 +727,14 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "zcode",
         ],
         "remoteScreenApprovedDevices" => &["remote screen", "trusted devices"],
+        crate::pages::FLOW_ASK_BEFORE_WINDOW_CLOSE => &[
+            "confirm close",
+            "quit",
+            "exit",
+            "by mistake",
+            "close button",
+            "x button",
+        ],
         crate::pages::FLOW_BACK_FORWARD => &[
             "navigation",
             "history",
@@ -792,6 +813,12 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
 pub fn section_search_keywords(section_id: &str) -> &'static [&'static str] {
     match section_id {
         "sidebarTags" => &["sidebar tags"],
+        // The one page left of the Interface group, which a search for the group still finds.
+        "theming" => &["interface"],
+        // Pages of their own until 2026-12-28 (CDXC:Settings in layout.rs).
+        "textFonts" => &["text & fonts", "text and fonts"],
+        "sizeZoom" => &["size & zoom", "size and zoom"],
+        "windowLayout" => &["window and layout"],
         // Terminal's Colors and Text and cursor were Terminal colours (Themes) and Terminal text
         // (Text & Fonts) until 2026-12-27.
         "terminalColours" => &["terminal colours", "terminal colors"],

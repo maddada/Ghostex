@@ -21,7 +21,7 @@ use gpui::{
     StatefulInteractiveElement as _, Window, px, size,
 };
 
-use super::super::page_controls::{ControlGlass, control_button};
+use super::super::page_controls::{ControlGlass, size_button};
 use super::{GpuiVisualPageModalWindow, frame};
 
 mod desktop;
@@ -195,12 +195,8 @@ impl GpuiVisualPageModalWindow {
         glass: ControlGlass,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let (icon, label) = if self.window_fit.fills_screen {
-            (crate::TITLEBAR_ICON_WINDOW_RESTORE, "Center over Ghostex")
-        } else {
-            (crate::TITLEBAR_ICON_WINDOW_MAXIMIZE, "Maximize")
-        };
-        control_button("visual-page-window-fit", icon, label, glass)
+        let fills = self.window_fit.fills_screen;
+        size_button("visual-page-window-fit", fills, glass, 1.0)
             .on_click(cx.listener(|this, _, window, cx| this.toggle_window_fit(window, cx)))
     }
 
@@ -220,6 +216,25 @@ impl GpuiVisualPageModalWindow {
                 let _ = page.update(cx, |this, cx| this.toggle_window_fit(window, cx));
             }),
         )
+    }
+
+    /// The window's edges on a desktop that gives it none. A press on one is the reader's, so the
+    /// frame it makes counts as theirs at once.
+    #[cfg(all(target_os = "linux", not(ghostex_web)))]
+    pub(super) fn edge_strips(
+        &self,
+        width: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::Div> {
+        crate::app::render::linux_window_edges::window_edge_strips(px(width), window)
+            .into_iter()
+            .map(|strip| {
+                strip.capture_any_mouse_down(
+                    cx.listener(|this, _, _, _| this.window_fit.grabbed = true),
+                )
+            })
+            .collect()
     }
 
     pub(super) fn toggle_window_fit(&mut self, window: &mut Window, cx: &mut Context<Self>) {

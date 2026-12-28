@@ -306,6 +306,15 @@ pub(crate) fn authorize_screen_caller(
 pub(crate) async fn list_windows(_paths: &GxserverPaths) -> Result<WindowListResult, WindowError> {
     #[cfg(target_os = "macos")]
     {
+        helper::fetch_helper().await.map_err(|error| match error {
+            helper::StartError::Diagnosed(problems) => WindowError::Failed(
+                problems
+                    .first()
+                    .map(diagnose::Problem::message)
+                    .unwrap_or_default(),
+            ),
+            _ => WindowError::HelperMissing,
+        })?;
         list_windows_macos().await
     }
     // Single-window capture is currently macOS-only; never offer windows that cannot be shared.
@@ -363,6 +372,7 @@ fn run_helper_list_windows() -> Result<WindowListResult, WindowError> {
 
 #[cfg(target_os = "macos")]
 fn read_helper_window_list() -> Result<Value, WindowError> {
+    helper::wait_for_helper(Duration::from_secs(60));
     let Some(binary) = helper::helper_binary() else {
         return Err(WindowError::HelperMissing);
     };

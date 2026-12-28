@@ -339,6 +339,11 @@ fn content_from(saved: &Value) -> Option<(What, ContentKind)> {
                 .get("mode")
                 .and_then(Value::as_str)
                 .and_then(mode_from_slug);
+            // Before 15.0.0 Flow opened a side chat as this view, which stayed empty and doesn't
+            // say which side chat it was.
+            if mode == Some(TitlebarMode::SideChat) {
+                return None;
+            }
             let project = saved.get("project").and_then(Value::as_str);
             let project = project.map(str::to_string);
             let view = ViewKey { id, mode, project };

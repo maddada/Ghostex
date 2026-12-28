@@ -658,17 +658,20 @@ impl SuggestedSessionLink {
 ///
 /// CDXC:SessionLinks 2026-10-24 DECISION:
 /// User, of the four ways to see a session's links without hovering: "i want a, b, c,d to be options in settings so people pick but they want (fully disabled should be option too)". Always (A), Selected session (B), Badge (C), Open work only (D) and Off.
-/// CDXC:SessionLinks 2026-10-27 DECISION:
-/// User: "and also please make the sidebar show as badge by default". Badge is the default; a person who picked an option keeps it. This replaces the 2026-10-24 Always default ("i want all the settings related to the sidebar links we added to match what i have set now").
+/// CDXC:SessionLinks 2026-12-28 DECISION:
+/// User: "i dont personally like these github links thing at all", and picked Nothing on the page that asked what the sidebar should show by default. Off is the default for everyone who never chose; a person who picked an option keeps it. This replaces the 2026-10-27 Badge default ("and also please make the sidebar show as badge by default").
+/// SEE-ALSO: server/src/ghostex_cli/sessions/mobile_summary.rs, which tells phones the value in use.
 /// CDXC:SessionLinks 2026-10-24 DECISION:
 /// User: "i think i we don't need a separate thing called "work mode" and instead we can just do this". Work mode cards follow this setting too; their permanent chip line (CDXC:WorkMode 2026-10-09) is gone, except while a merged PR's Clean up / Keep offer waits. This supersedes the 2026-10-24 rule that kept the sidebar line Work-mode-only.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SessionLinksDisplay {
     Always,
     Selected,
-    #[default]
     Badge,
     OpenOnly,
+    /// The badge only while a link is open; a row whose links are all merged or closed shows none.
+    OpenBadge,
+    #[default]
     Off,
 }
 
@@ -683,9 +686,20 @@ impl SessionLinksDisplay {
         match value {
             Some("always") => Self::Always,
             Some("selected") => Self::Selected,
+            Some("badge") => Self::Badge,
             Some("open") => Self::OpenOnly,
-            Some("off") => Self::Off,
-            _ => Self::Badge,
+            Some("openBadge") => Self::OpenBadge,
+            _ => Self::Off,
+        }
+    }
+
+    /// Whether a Unified card names its pull request, in the same setting's words: never with Off,
+    /// and only while it is open with the two options for open work.
+    pub fn shows_card_pull_request(self, state: &str) -> bool {
+        match self {
+            Self::Off => false,
+            Self::OpenOnly | Self::OpenBadge => !matches!(state, "merged" | "closed"),
+            Self::Always | Self::Selected | Self::Badge => true,
         }
     }
 
@@ -861,6 +875,19 @@ impl SessionLinks {
                     .collect(),
                 None,
             ),
+            SessionLinksDisplay::OpenBadge => (
+                Vec::new(),
+                self.badge_label()
+                    .filter(|_| self.items.iter().any(|link| !link.finished))
+                    .map(|(label, more)| SessionLinksBadge {
+                        count: self.items.len(),
+                        tone: self.most_pressing_tone(),
+                        suggested: false,
+                        label,
+                        more,
+                        watched: self.watches_open_link(),
+                    }),
+            ),
             SessionLinksDisplay::Off => unreachable!(),
         };
         SessionLinksRow {
@@ -948,7 +975,7 @@ mod tests {
     }
 
     #[test]
-    fn the_setting_reads_every_option_and_defaults_to_badge() {
+    fn the_setting_reads_every_option_and_defaults_to_off() {
         use SessionLinksDisplay::*;
         for (value, display) in [
             ("always", Always),
@@ -956,18 +983,18 @@ mod tests {
             ("badge", Badge),
             ("open", OpenOnly),
             ("off", Off),
-            ("nonsense", Badge),
+            ("nonsense", Off),
         ] {
             assert_eq!(SessionLinksDisplay::from_setting(Some(value)), display);
         }
-        // A person who picked Always keeps it; only an unset setting is Badge.
-        assert_eq!(SessionLinksDisplay::from_setting(Some("always")), Always);
-        assert_eq!(SessionLinksDisplay::from_setting(None), Badge);
+        // A person who picked Badge keeps it; only an unset setting is Off.
+        assert_eq!(SessionLinksDisplay::from_setting(Some("badge")), Badge);
+        assert_eq!(SessionLinksDisplay::from_setting(None), Off);
         assert_eq!(
             SessionLinksDisplay::from_settings_json(&serde_json::json!({})),
-            Badge
+            Off
         );
-        assert_eq!(SessionLinksDisplay::default(), Badge);
+        assert_eq!(SessionLinksDisplay::default(), Off);
     }
 
     #[test]

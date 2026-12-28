@@ -188,7 +188,7 @@ fn is_dropped_setting(entry: &SyncEntry) -> bool {
 
 impl Engine<'_> {
     /// The settings `incoming` deletes, each with the value to keep: the synced one, else what this
-    /// computer has.
+    /// computer has, unless that is only how Unsend started here (unsend_start.rs).
     pub(super) fn settings_dropped_by(&self, incoming: &[SyncEntry]) -> Vec<(String, Value)> {
         incoming
             .iter()
@@ -200,6 +200,9 @@ impl Engine<'_> {
                     .get(&entry.key)
                     .and_then(|known| known.value.clone());
                 let value = synced.or_else(|| {
+                    if self.unsend_only_started_so(&entry.key) {
+                        return None;
+                    }
                     let (mut own, _) =
                         category_setting_values(key_category(&entry.key), self.settings());
                     own.remove(&entry.key)
@@ -486,14 +489,18 @@ impl Engine<'_> {
             // CDXC:Spaces 2026-12-12 WHY: the catalog keeps true for older profiles. A new
             // computer's initial false must not turn Spaces off on those computers when it
             // joins sync. Once a baseline exists, changes in either direction are real edits.
+            let key = ghostex_gx_core::settings_sync::setting_sync_key(
+                prefix,
+                ghostex_settings_catalog::spaces::SWITCH_KEY,
+            );
             if prefix == SIDEBAR_ORGANIZATION
-                && !self.store.value_baselines.contains_key(prefix)
-                && crate::native_mode_default::spaces_started_off(&self.state.paths)
+                && !(self.store.value_baselines.get(prefix))
+                    .is_some_and(|baseline| baseline.contains_key(&key))
+                && match self.windows_app_profile() {
+                    Some(app) => super::settings_file_owner::spaces_started_off(&app),
+                    None => crate::native_mode_default::spaces_started_off(&self.state.paths),
+                }
             {
-                let key = ghostex_gx_core::settings_sync::setting_sync_key(
-                    prefix,
-                    ghostex_settings_catalog::spaces::SWITCH_KEY,
-                );
                 if current.get(&key) == Some(&Value::Bool(false)) {
                     defaults.insert(key);
                 } else if self
@@ -503,6 +510,9 @@ impl Engine<'_> {
                 {
                     defaults.remove(&key);
                 }
+            }
+            if prefix == ALWAYS_CATEGORY {
+                self.unsend_start_is_no_choice(&mut defaults);
             }
             // The Session Tags list an older app saved without the status entries went in with
             // them put back; the baseline still takes the list as saved here (sidebar_tags.rs).
@@ -553,8 +563,11 @@ impl Engine<'_> {
                         if baseline.contains_key(key) || setting_of_sync_key(key).is_none() {
                             if baseline.get(key) != Some(value)
                                 && !drops_sign_ins_choice(key, value)
+                                && self.edit(key, Some(value.clone()))
+                                && setting_of_sync_key(key)
+                                    == Some(ghostex_settings_catalog::unsend::ASKED_KEY)
                             {
-                                self.edit(key, Some(value.clone()));
+                                self.unsend_follows_its_answer();
                             }
                             continue;
                         }
@@ -618,6 +631,7 @@ impl Engine<'_> {
                 .entries
                 .values()
                 .filter(|entry| key_category(&entry.key) == prefix && value_key(prefix, &entry.key))
+                .filter(|entry| entry.key != super::unsend_start::STARTED_KEY)
                 .filter(|entry| current.get(&entry.key) != entry.value.as_ref())
                 .filter(|entry| !is_dropped_setting(entry))
                 .filter(|entry| !self.playbook_entry_ignored(entry, &current))

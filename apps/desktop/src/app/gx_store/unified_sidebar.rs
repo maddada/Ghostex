@@ -700,7 +700,9 @@ impl UnifiedSidebarHost {
 
         for (machine, _) in machines {
             let lane = self.lanes.entry(machine.clone()).or_default();
-            lane.inputs = unified_lane_inputs(list_inputs, machine);
+            let next_inputs = unified_lane_inputs(list_inputs, machine);
+            let settings_moved = lane.inputs.settings != next_inputs.settings;
+            lane.inputs = next_inputs;
             let machine_changes = changes.for_machine(machine);
             let (model_changed, retired) =
                 lane.model
@@ -731,7 +733,12 @@ impl UnifiedSidebarHost {
                     .as_ref()
                     .is_some_and(|cached| Arc::ptr_eq(cached, hud))
                 && lane.cached_menu_host.as_ref() == Some(menu_host);
-            if !model_changed && carry_same {
+            let menu_inputs_moved = machine_changes.side_state.custom_session_tags
+                || machine_changes.side_state.project_collections
+                || machine_changes.side_state.spaces
+                || !machine_changes.machines_reloaded.is_empty()
+                || settings_moved;
+            if !model_changed && carry_same && !menu_inputs_moved {
                 continue;
             }
             moved = true;

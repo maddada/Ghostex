@@ -14,7 +14,7 @@ use super::fields::{
 };
 use super::model::SettingsTabId;
 use super::off_page::page_is_off;
-use super::page::{CONTENT_GUTTER, CONTENT_MAX_WIDTH};
+use super::page::{CONTENT_GUTTER, CONTENT_MAX_WIDTH, TITLE_ROW_HEIGHT};
 use super::palette::SettingsPalette;
 use super::shell::{BODY_PADDING, GpuiSettingsModalWindow};
 use super::store::SettingsStore;
@@ -34,6 +34,9 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 use std::collections::HashSet;
+
+/// Space above the title row, below the search field.
+pub(crate) const TITLE_TOP: f32 = 8.0;
 
 const PICKER_ID: &str = "settings-machine-picker";
 
@@ -66,7 +69,7 @@ fn reach(store: &SettingsStore, tab: SettingsTabId) -> Reach {
         | "voiceAgent" => Reach::Picked,
         // Each lists its computers itself, or is one setting for all of them.
         "broadcastMode" | "cloudBoxes" | "mediaGen" | "sync" => Reach::AllComputers,
-        "theme" | "textFonts" | "windowLayout" => synced("syncAppearance"),
+        "theme" => synced("syncAppearance"),
         "sidebar" => synced("syncSpaces"),
         "boosts" => synced("syncBoosts"),
         "hotkeys" => synced("syncKeybindings"),
@@ -105,9 +108,12 @@ pub(crate) fn draws_title(store: &SettingsStore, tab: SettingsTabId) -> bool {
     if store.request().air {
         return super::air::page_title(tab).is_none() && other_computer(store, tab).is_some();
     }
-    true && !tab.is_devices_page()
-        && tab != SettingsTabId::MacPermissions
-        && store_choices(store).len() > 1
+    !tab.is_devices_page() && tab != SettingsTabId::MacPermissions && names_computers(store)
+}
+
+/// Whether the pages' titles name a computer: there is more than one.
+pub(crate) fn names_computers(store: &SettingsStore) -> bool {
+    !store.request().air && store_choices(store).len() > 1
 }
 
 /// The name of the other computer `tab` changes; `None` while it changes this one.
@@ -288,7 +294,7 @@ pub(crate) fn title_line(
     };
     h_flex()
         .w_full()
-        .min_h(px(34.0))
+        .min_h(px(TITLE_ROW_HEIGHT))
         .px(px(2.0))
         .gap_x(px(9.0))
         .gap_y(px(6.0))
@@ -425,7 +431,7 @@ impl GpuiSettingsModalWindow {
         let back = (reach == Reach::Picked && picked.is_some())
             .then(|| back_to_this_computer(p, &store, cx));
         let line = title_line(p, tab, word, computer, back);
-        Some(self.title_column(line.mt(px(8.0)).into_any_element()))
+        Some(self.title_column(line.mt(px(TITLE_TOP)).into_any_element()))
     }
 
     fn computer_list(

@@ -13,6 +13,8 @@ import {
   awaitRunArtifacts,
   classifyArtifactDownloadFailure,
   downloadRunArtifacts,
+  listRunArtifacts,
+  listRunJobs,
   missingArtifacts,
   parseAwaitArgs,
 } from './await-run-artifacts.mjs';
@@ -246,5 +248,54 @@ describe('downloading the awaited artifacts', () => {
   test('classifies unnamed download failures as retryable and integrity failures as fatal', () => {
     expect(classifyArtifactDownloadFailure(new Error('something odd happened')).retryable).toBe(true);
     expect(classifyArtifactDownloadFailure(new Error('hash mismatch')).retryable).toBe(false);
+  });
+});
+
+describe('paginated run listings', () => {
+  test('listRunArtifacts and listRunJobs flatten multi-page slurped gh api responses', () => {
+    const seenArgs = [];
+    const artifacts = listRunArtifacts({
+      repo: 'maddada/Ghostex',
+      runId: '123',
+      run: (cmd, args) => {
+        seenArgs.push([cmd, args]);
+        return {
+          status: 0,
+          stdout: JSON.stringify([
+            {
+              artifacts: [
+                { expired: false, name: 'a-1' },
+                { expired: true, name: 'a-expired' },
+              ],
+            },
+            { artifacts: [{ expired: false, name: 'a-101' }] },
+          ]),
+        };
+      },
+    });
+    expect([...artifacts]).toEqual(['a-1', 'a-101']);
+    expect(seenArgs[0][1]).toContain('--paginate');
+    expect(seenArgs[0][1]).toContain('--slurp');
+
+    const jobs = listRunJobs({
+      repo: 'maddada/Ghostex',
+      runId: '123',
+      run: (cmd, args) => {
+        seenArgs.push([cmd, args]);
+        return {
+          status: 0,
+          stdout: JSON.stringify([
+            { jobs: [{ conclusion: 'success', name: 'prepare', status: 'completed' }] },
+            { jobs: [{ conclusion: null, name: 'first_use_parts_build_only / sounds (any)', status: 'in_progress' }] },
+          ]),
+        };
+      },
+    });
+    expect(jobs).toEqual([
+      { conclusion: 'success', name: 'prepare', status: 'completed' },
+      { conclusion: null, name: 'first_use_parts_build_only / sounds (any)', status: 'in_progress' },
+    ]);
+    expect(seenArgs[1][1]).toContain('--paginate');
+    expect(seenArgs[1][1]).toContain('--slurp');
   });
 });

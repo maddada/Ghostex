@@ -83,58 +83,24 @@ ghostex-islands-core = { path = "../../packages/islands-core" }
 ghostex-gx-air-core = { path = "../../packages/gx-air-core" }
 ghostex-settings-catalog = { path = "../../packages/settings-catalog" }
 ghostex-i18n = { path = "../../packages/i18n" }
+# The pieces of the app that download the first time they are needed (app/first_use.rs).
+ghostex-first-use = { path = "../../packages/first-use" }
 ghostex-agent-sync = { path = "../../packages/agent-sync" }
 ghostex-docs = { path = "../../packages/project-docs" }
-# CDXC:Docs 2026-09-24 DECISION: User: build native Docs on zorite-editor, the MIT crate from packetThrower/zorite ("you can look at the gpl code but dont copy it verbatim"). The live-preview editor, math (RaTeX) and Mermaid (mermaid-rs-renderer, rasterized by resvg) are the prototype the user reviewed ("ok this looks AWESOME ... let's keep going this way").
+# CDXC:Docs 2026-09-24 DECISION: User: build native Docs on zorite-editor, the MIT crate from packetThrower/zorite ("you can look at the gpl code but dont copy it verbatim"). The live-preview editor, math (RaTeX) and Mermaid (mermaid-rs-renderer, rasterized by resvg) are the prototype the user reviewed ("ok this looks AWESOME ... let's keep going this way"). RaTeX and mermaid-rs-renderer are in the first-use part tooling/diagrams-maths since 2026-12-27.
 zorite-editor = { path = "../../.dependencies/zorite/zorite-editor" }
-ratex-gpui = { path = "../../.dependencies/zorite/ratex-gpui" }
-# CDXC:SessionChat 2026-12-03 WHY: the chat's maths (native_chat/math_render.rs) typesets a formula inside a sentence in text style and needs its baseline, which `ratex_gpui::render` does not give, so it drives the same RaTeX crates ratex-gpui uses directly (already in the lock file at these versions).
-ratex-parser = "0.1"
-ratex-layout = "0.1"
-ratex-render = { version = "0.1", features = ["embed-fonts"] }
-mermaid-rs-renderer = { version = "0.3.1", default-features = false }
 resvg = { version = "0.50.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 similar = "3"
 gpui = { git = "https://github.com/zed-industries/zed" }
 gpui_platform = { git = "https://github.com/zed-industries/zed", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
-# CDXC:SessionChat 2026-09-18 WHY: every tree-sitter grammar in gpui-component sits behind an off-by-default feature, and `TextView` silently renders an unhighlighted fence when the language cannot be resolved. Without this the native transcript shows plain grey code while the React one colours the same fence through Shiki, so the feature list is part of chat parity, not an optional extra.
-# CDXC:Highlighting 2026-12-03 DECISION: User (Q5947, "Do it"): the ten heaviest grammars (SQL, Kotlin, C#, Swift, Scala, C++, Ruby, PHP, Elixir, and PowerShell from native_docs/grammars.rs; about 42 MB of the installed program) are no longer built in. They download, signed, the first time a file, chat fence or diff needs one (the `code-grammars` component, tooling/code-grammars; native_docs/code_grammars.rs), so chat parity still holds once they arrive and the text is plain until then, as an unknown language is. The list below is `tree-sitter-languages` without those nine features; keep it in step with gpui-component's umbrella when the fork adds a grammar.
-gpui-component = { path = "../../.dependencies/gpui-component/crates/component", features = [
-    "tree-sitter-astro",
-    "tree-sitter-bash",
-    "tree-sitter-c",
-    "tree-sitter-cmake",
-    "tree-sitter-css",
-    "tree-sitter-diff",
-    "tree-sitter-ejs",
-    "tree-sitter-erb",
-    "tree-sitter-go",
-    "tree-sitter-graphql",
-    "tree-sitter-html",
-    "tree-sitter-java",
-    "tree-sitter-javascript",
-    "tree-sitter-jsdoc",
-    "tree-sitter-lua",
-    "tree-sitter-make",
-    "tree-sitter-markdown",
-    "tree-sitter-proto",
-    "tree-sitter-python",
-    "tree-sitter-rust",
-    "tree-sitter-svelte",
-    "tree-sitter-toml",
-    "tree-sitter-tsx",
-    "tree-sitter-typescript",
-    "tree-sitter-yaml",
-    "tree-sitter-zig",
-] }
+# CDXC:Highlighting 2026-12-26 DECISION: User (Q5947 on 2026-12-03, "Do it", for the ten heaviest; the app size plan on 2026-12-26, "all the above sound good to me", for the rest): no code-colouring grammar but JSON is built in. They download, signed, the first time a file, chat fence or diff needs one (native_docs/code_grammars.rs; the `code-grammars` component, tooling/code-grammars, and the first-use part `code-grammars-common`, tooling/code-grammars-common), and the text is plain until then, as an unknown language is. When the gpui-component fork adds a grammar, add it to the common pack and to `COMMON_LANGUAGES`; with neither, a fence in it silently stays grey.
+gpui-component = { path = "../../.dependencies/gpui-component/crates/component", features = ["tree-sitter"] }
 gpui-component-assets = { package = "gpui-kit-assets", path = "../../.dependencies/gpui-component/crates/assets" }
 # CDXC:Settings 2026-09-28 WHY: the native Settings slider is drawn on GPUI-Kit's unstyled slider primitives (`gpui_base::{Slider, SliderTrack, SliderIndicator, SliderThumb}`); `gpui_component::slider::Slider` fixes a 6px track tinted from the bar colour, which cannot match the React 4px track. gpui-base was already in the graph through gpui-component.
 gpui-base = { path = "../../.dependencies/gpui-component/crates/base" }
-# CDXC:Docs 2026-10-17 DECISION: User (Q219): CSV and TSV files open in the Files view as a "native table" (read-only, with a Raw switch); `csv` reads them. User (Q221): "mapping and top grammars": Dockerfile, PowerShell and Terraform/HCL get real grammars (MIT, MIT, Apache-2.0), registered with the editor's highlighter by `native_docs/grammars.rs`; `tree-sitter` is the version gpui-component already links.
+# CDXC:Docs 2026-10-17 DECISION: User (Q219): CSV and TSV files open in the Files view as a "native table" (read-only, with a Raw switch); `csv` reads them. User (Q221): "mapping and top grammars": Dockerfile, PowerShell and Terraform/HCL get real grammars (MIT, MIT, Apache-2.0), which the downloaded packs hold; `tree-sitter` is the version gpui-component already links.
 csv = "1"
 tree-sitter = "0.26"
-tree-sitter-containerfile = "0.9"
-tree-sitter-hcl = "1.1"
 # The downloaded grammars (native_docs/code_grammars.rs): the library is opened with libloading and
 # each parser's C entry point becomes a `tree_sitter::Language` through tree-sitter-language.
 tree-sitter-language = "0.1"
@@ -210,7 +176,7 @@ plist = "1"
 # Windowless browser frames stay on the GPU: CEF's IOSurface is wrapped as a CVPixelBuffer that
 # GPUI's Metal renderer samples with no copy (cef/shell/offscreen/gpu_frames/macos.rs). All three
 # are already in the graph through gpui at these exact versions.
-objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std"] }
+objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "CFArray", "CFLocale", "CFString"] }
 objc2-core-video = { version = "=0.3.2", default-features = false, features = ["std", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferIOSurface", "CVReturn", "objc2-io-surface"] }
 objc2-io-surface = { version = "=0.3.2", default-features = false, features = ["std", "IOSurfaceRef", "objc2-core-foundation"] }
 
@@ -234,7 +200,7 @@ zbus = { version = "5", default-features = false, features = ["blocking-api"] }
 # CDXC:CefRuntime 2026-12-03 WHY: already in the graph through `cef`; named here only so build.rs gets its `DEP_CEF_DLL_WRAPPER_CEF_DIR` and reads the exact Linux API hash the libcef loader checks (src/cef/linux_libcef_loader.rs).
 cef-dll-sys = { path = "../../.dependencies/cef-rs/sys", default-features = false }
 # CDXC:RemoteScreen 2026-12-06 WHY: Linux native GPUI remote screen viewer (app/window/remote_screen/native_viewer.rs).
-# Ghostex's CEF omits H.264 and GPUI on Wayland cannot reparent a GTK/WebKitGTK child view, so the
+# Ghostex's CEF had no H.264 until 2026-12-27, and GPUI on Wayland cannot reparent a GTK/WebKitGTK child view, so the
 # Linux viewer decodes voxl's H.264 stream with OpenH264 where there is no NVIDIA card to do it (BSD-2-Clause, compiled from source,
 # zero external runtime libraries) over tungstenite (already in the lockfile via tokio-tungstenite).
 openh264 = { version = "0.9", default-features = false, features = ["source"] }
@@ -306,6 +272,7 @@ windows-sys = { version = "0.61", features = [
 [build-dependencies]
 cc = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
+serde_json = "1"
 # Packs the terminal font faces into one frame at build time (build.rs); none of it ships in the app.
 zstd = { version = "0.14", default-features = false }
 
@@ -328,16 +295,7 @@ async-task = { git = "https://github.com/smol-rs/async-task.git", rev = "b4486cd
 # Matches .dependencies/zed's oo7 fork rev; keep in sync whenever bumping .dependencies/zed.
 oo7 = { git = "https://github.com/zed-industries/oo7", rev = "731c1215edb6905876c6137ab300428c7b8d7c13" }
 
-# Native regression probe: a real Metal window, no effect textures allocated.
-[[test]]
-name = "shader-canvas"
-path = "tests/shader_canvas.rs"
-harness = false
-test = false
-required-features = ["shader-canvas-probe"]
-
 [features]
-shader-canvas-probe = ["gpui/test-support"]
 # The native-modal-demo's offscreen PNG snapshot (GHOSTEX_NATIVE_MODAL_DEMO_SNAPSHOT): draws a
 # preview to an image without showing a window, for agents that can't use a virtual display.
 modal-demo-snapshot = ["gpui/test-support", "gpui_platform/test-support"]

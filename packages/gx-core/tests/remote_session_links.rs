@@ -213,9 +213,9 @@ fn a_remote_sessions_row_shows_its_links_and_names_its_machine() {
         .links
         .as_ref()
         .expect("it has its link")
-        .row(SessionLinksDisplay::default(), false)
+        .row(SessionLinksDisplay::Badge, false)
         .badge
-        .expect("Badge, the default, draws a badge");
+        .expect("Badge draws a badge");
     assert_eq!((badge.count, badge.tone), (1, SessionLinkTone::Draft));
 }
 

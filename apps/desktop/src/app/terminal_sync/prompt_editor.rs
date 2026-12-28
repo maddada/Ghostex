@@ -34,7 +34,11 @@ impl GhostexGpuiApp {
         shell_session_id: TerminalSessionId,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.agents_chat_mode_sessions.contains(&shell_session_id) {
+        if self.session_shows_chat(shell_session_id, cx)
+            || self
+                .side_panel_chat_key_for_shell_session(shell_session_id)
+                .is_some()
+        {
             self.request_session_chat_stash_prompt(shell_session_id, cx);
         } else {
             self.request_gpui_stash_current_prompt(shell_session_id, cx);
@@ -189,6 +193,32 @@ impl GhostexGpuiApp {
                 });
             })
             .detach();
+            return;
+        }
+        if gpui_prompt_editor_backend_setting_is_monaco()
+            && gpui_resolved_ghostex_editor_executable().is_none()
+            && crate::app::first_use::obtainable(crate::app::first_use::PROMPT_EDITOR)
+        {
+            // The first Ctrl+G: the editor downloads (about 1 MB), then the key goes on its way.
+            // When it can't come, the key still does, and the computer's own editor opens.
+            self.wait_for_first_use_part(
+                crate::app::first_use::PROMPT_EDITOR,
+                "the prompt editor",
+                cx,
+                move |this, came, cx| {
+                    let _viewer_lease = viewer_lease;
+                    if came {
+                        gpui_prewarm_ghostex_editor_daemon();
+                    }
+                    if this.gpui_terminal_viewer_matches_entity(target, originating_view_id) {
+                        this.send_prompt_editor_shortcut_to_gpui_engine_terminal(
+                            target,
+                            runtime_session_id,
+                            cx,
+                        );
+                    }
+                },
+            );
             return;
         }
         self.warn_if_monaco_prompt_editor_helper_is_missing(cx);

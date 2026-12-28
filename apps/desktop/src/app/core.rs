@@ -669,6 +669,9 @@ pub struct GhostexGpuiApp {
     /// Keyed by the chat's computer, project and session, never its `TerminalSessionId`: that number restarts in every project, and text can arrive after a project switch (a launch draft gxserver hands over while the user moves to another project), so a number key put it into the other project's chat with the same number. Being keyed this way it also needs no parking with its project.
     pub(crate) pending_session_chat_composer_insert:
         HashMap<GpuiWorkspaceTerminalSessionKey, String>,
+    /// The chats whose text waiting there was typed for them before they had a box
+    /// (`box_opens_with`): it goes before what the box has by then.
+    pub(crate) session_chats_typed_ahead: HashSet<GpuiWorkspaceTerminalSessionKey>,
     /// Keystrokes typed right after switching to a chat while its view was still mounting,
     /// drained in order into the composer once it exists.
     pub(crate) pending_session_chat_typed_keys: HashMap<
@@ -887,6 +890,8 @@ pub struct GhostexGpuiApp {
     pub(crate) keyboard_handoff_requested_at: Option<std::time::Instant>,
     /// True while the pending handoff is the one a closing modal asked for, or one that waited for a menu to close, which yields to a text field the user focused in the meantime.
     pub(crate) pending_keyboard_handoff_returns_from_modal: bool,
+    /// The pending handoff was asked for while a dialog was already open.
+    pub(crate) pending_keyboard_handoff_over_dialog: bool,
     /// The composited terminal the keyboard router currently treats as owner, with the native root it was claimed on, so a terminal that stops rendering can be released.
     pub(crate) composited_terminal_keyboard_owner: Option<(usize, GpuiEngineTerminalEventTarget)>,
     pub(crate) agents_terminal_startup_body_slot_geometries:
@@ -1021,8 +1026,7 @@ pub struct GhostexGpuiApp {
     On every OS, sessions are claimed exactly when their queued launch payload
     is consumed. Agents, command-pane, restored, and newly launched
     terminals render the composited TerminalElement in the same body slot.
-    GhosttyKit owners remain available in the macOS build but are never selected
-    while this engine is enabled. Records are never persisted.
+    Records are never persisted.
     */
     pub(crate) agents_gpui_engine_terminals:
         HashMap<TerminalSessionId, terminal_gpui_engine::GpuiEngineTerminalRecord>,
