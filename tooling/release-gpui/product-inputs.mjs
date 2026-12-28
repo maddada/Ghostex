@@ -431,13 +431,14 @@ const COMPOSED_NODES = {
   cef: {
     /*
      * §4.3: the component identity is CEF_VERSION, which is a pure function of
-     * the pinned cef-rs checkout. Fingerprinting the gitlink keeps planning
+     * the pinned cef-rs checkout, plus the suffix in cef-distribution.json, which
+     * also names the build it is packed from. Fingerprinting both keeps planning
      * offline and submodule-checkout free while tracking the identity exactly.
      */
     composedFrom: [],
     id: 'cef',
     kind: 'component',
-    pathspecs: [{ pathspec: '.dependencies/cef-rs' }],
+    pathspecs: [{ pathspec: '.dependencies/cef-rs' }, { pathspec: 'apps/desktop/cef-distribution.json' }],
     values: {},
     versionStamped: false,
   },

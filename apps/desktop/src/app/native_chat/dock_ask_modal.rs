@@ -38,8 +38,8 @@
 
 use super::chat_text_look::{PROSE_LINE_HEIGHT, PROSE_SIZE};
 use super::floating_card::{
-    CARD_MARGIN, CARD_MAX_SHARE, CARD_PAD_X, CARD_WIDTH, CardFrame, CardHeights, band_height,
-    card_band,
+    CARD_MARGIN, CARD_MAX_SHARE, CARD_PAD_X, CARD_RADIUS, CARD_TITLE_LINE, CARD_WIDTH, CardFrame,
+    CardHeights, band_height, card_band,
 };
 use super::work_cards::OPENED_ROW_GAP;
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
@@ -121,7 +121,7 @@ pub(super) fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_h
             .sum::<f32>()
     };
     let unscaled_width = (width / scale).max(320.0);
-    let title_line = PROSE_LINE_HEIGHT + 3.0;
+    let title_line = CARD_TITLE_LINE;
     // The title and the text share the panel's full width.
     let body_col = unscaled_width - 2.0 * CARD_PAD_X;
     let title_lines = wrapped_lines(&text(row, "title"), 7.8, body_col).max(1.0);
@@ -446,7 +446,9 @@ impl Render for DockAskPanel {
         let measured = self.measured.clone();
         let content = self.chat.update(cx, |chat, cx| {
             let glass = crate::app::helpers::window_glass_active_for(chat.main_window);
-            let mut p = ChatAppearance::current(&chat.snapshot).on_window_glass(glass);
+            let mut p = ChatAppearance::current(&chat.snapshot)
+                .on_window_glass(glass)
+                .on_floating_card();
             if glass {
                 p.muted = crate::app::window::native_modal_kit::card_grey_text(
                     p.muted.into(),
@@ -480,7 +482,7 @@ impl Render for DockAskPanel {
             Some(color) => crate::app::helpers::card_glass(
                 self.frozen.as_ref(),
                 color,
-                px(0.0),
+                px(CARD_RADIUS),
                 light,
                 crate::app::helpers::CardPlace::OwnWindow,
             ),
@@ -582,21 +584,12 @@ impl Render for DockAskPanel {
                 }
             })
             .child(content)
-            .when(
-                cfg!(all(target_os = "linux", not(ghostex_web))) && !held,
-                |panel| {
-                    // The edge every dialog has there (CDXC:AppModal 2026-11-16 in
-                    // window/modal_window_frame.rs).
-                    panel.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .rounded(glass.radius)
-                            .border_1()
-                            .border_color(self.border),
-                    )
-                },
-            )
+            .when(cfg!(not(ghostex_web)) && !held, |panel| {
+                panel.child(super::floating_card::card_rim(
+                    crate::app::helpers::own_window_corners(glass.radius),
+                    light,
+                ))
+            })
             .child(self.fit_tracker(moved_on))
             .into_any_element()
     }

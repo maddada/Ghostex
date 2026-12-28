@@ -1247,7 +1247,8 @@ const DICTATED_INTO_GLYPH: f32 = 13.0;
 const DICTATED_INTO_GAP: f32 = 6.0;
 
 /// A question's note box, and the form's notes box: one look. `paste` takes a pasted image
-/// (form_attachments.rs). `dictated_into` marks the box a running dictation will type into: the
+/// (form_attachments.rs). `focused`: it has the keyboard, which only the box on the floating card
+/// shows on its edge. `dictated_into` marks the box a running dictation will type into: the
 /// chat box's focus colour on its border and a small microphone at its right end, inside the
 /// box, in room the box keeps free at all times.
 ///
@@ -1257,23 +1258,29 @@ pub(super) fn note_box(
     label: &'static str,
     paste: impl Fn(&gpui::ClipboardItem, &mut Window, &mut gpui::App) -> bool + 'static,
     dictated_into: bool,
+    focused: bool,
     p: &ChatAppearance,
 ) -> AnyElement {
     let s = p.scale;
-    div()
+    let shell = if p.on_card {
+        super::floating_card::card_text_box(focused, p)
+    } else {
+        div()
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
+            .border_1()
+            .border_color(if dictated_into {
+                p.ring
+            } else {
+                p.input_border
+            })
+            .bg(if p.light { p.background } else { p.card_row })
+    };
+    shell
         .relative()
         .w_full()
         .pl(px(10.0 * s))
         .pr(px((10.0 + DICTATED_INTO_GLYPH + DICTATED_INTO_GAP) * s))
         .py(px(6.0 * s))
-        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
-        .border_1()
-        .border_color(if dictated_into {
-            p.ring
-        } else {
-            p.input_border
-        })
-        .bg(if p.light { p.background } else { p.card_row })
         .when(dictated_into, |this| {
             this.child(
                 div()

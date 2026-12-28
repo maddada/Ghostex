@@ -10,7 +10,9 @@
 //! phone draws the same in apps/mobile/app/src/chat/native/cards/BeingBuilt.tsx.
 
 use super::chat_text_look::{PROSE_LINE_HEIGHT, PROSE_SIZE};
-use super::floating_card::{CARD_PAD_X, CardFrame, CardHeights};
+use super::floating_card::{
+    CARD_PAD_X, CARD_TITLE_LINE, CARD_TITLE_SIZE, CARD_TITLE_WEIGHT, CardFrame, CardHeights,
+};
 use super::tone_card::ToneButton;
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use gpui::{
@@ -107,7 +109,6 @@ impl NativeChatView {
             cx,
         );
 
-        let title_line = PROSE_LINE_HEIGHT + 3.0;
         let head = div()
             .flex()
             .flex_shrink_0()
@@ -119,9 +120,9 @@ impl NativeChatView {
                     .role(gpui::Role::Heading)
                     .flex_1()
                     .min_w_0()
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_size(px((PROSE_SIZE + 2.0) * s))
-                    .line_height(px(title_line * s))
+                    .font_weight(CARD_TITLE_WEIGHT)
+                    .text_size(px(CARD_TITLE_SIZE * s))
+                    .line_height(px(CARD_TITLE_LINE * s))
                     .text_color(p.strengthened(p.prose))
                     .child(title.clone()),
             );

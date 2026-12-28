@@ -4,7 +4,7 @@
 //! the ones to come each a jump, the ones done ticked), the current item as a card beside it (look.rs), and a bar fixed at
 //! the panel's bottom with every action (Later, Snooze, Dismiss; Seen, an ask's answers, Go to
 //! the asks, Back to the chat), and the Live page window's controls in the header's right corner
-//! (⋯ with Pop out, the Keep open pin, ×). A Live page (a status or a ping that is a page) shows
+//! (⋯ with Pop out, the Keep open pin, the size button (size.rs), ×). A Live page (a status or a ping that is a page) shows
 //! as itself, grown out of its card, to read, scroll and answer there (catch_up_page.rs, one copy per host); anything else
 //! (a to-do style status, an ask, a to-do, a decision, an approval) shows its floating card's content
 //! in its card, its answers numbered right above the bar (answers.rs) and that
@@ -26,6 +26,9 @@ use super::{
     transcript::text,
 };
 use crate::app::native_chat::cursor::ChatCursor as _;
+use crate::app::window::page_controls::{
+    ControlGlass, keep_open_button, scaled_control_button, size_button,
+};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -42,15 +45,16 @@ mod list;
 pub(crate) mod look;
 pub(crate) mod low_room;
 pub(crate) mod seats;
+mod size;
 
 pub(super) use keys::CatchUpKeys;
 pub(super) use look::CatchUpLook;
 use look::{CardDeck, PageCard};
 
-/// The card's largest size, the same for every step.
+/// The panel's largest size while it is centered, the same for every step.
 const PAGE_PANEL_MAX_WIDTH: f32 = 1180.0;
 const PAGE_PANEL_MAX_HEIGHT: f32 = 1040.0;
-/// How far the card stays from the window's edges.
+/// How far the centered panel stays from the window's edges.
 const WINDOW_MARGIN: f32 = 28.0;
 /// The widest a card's text and answers run.
 const COLUMN_WIDTH: f32 = 588.0;
@@ -102,14 +106,19 @@ fn page_head(meta: String, why: Option<AnyElement>, p: &ChatAppearance) -> AnyEl
         .into_any_element()
 }
 
+/// The run open in `snapshot`, or `Null`. A notice on its own card (`solo`) is notice_card.rs's.
+fn open_run(snapshot: &Value) -> &Value {
+    static NOTHING: Value = Value::Null;
+    match &snapshot["workDock"]["catchUp"] {
+        value if value["solo"] == true => &NOTHING,
+        value => value,
+    }
+}
+
 impl NativeChatView {
-    /// The open run, or `Null`. A notice on its own card (`solo`) is notice_card.rs's.
+    /// The open run, or `Null`.
     pub(super) fn inbox_catch_up(&self) -> &Value {
-        static NOTHING: Value = Value::Null;
-        match &self.snapshot["workDock"]["catchUp"] {
-            value if value["solo"] == true => &NOTHING,
-            value => value,
-        }
+        open_run(&self.snapshot)
     }
 
     /// The Inbox bar's Catch up button: ▶ and how many things it goes through ("▶ 4"), a quiet
@@ -441,7 +450,7 @@ impl NativeChatView {
     }
 
     /// CDXC:Coordinators 2026-12-10 DECISION:
-    /// User (W281, #1551): "add a pin icon at the top right of Catch up; remove the Pop out button from the bottom; show the Live page window's buttons at the top right of Catch up". The header's right corner wears the Live page window's round controls in its order (⋯, the Keep open pin, ×; window/visual_page_modal.rs `top_band`). Pop out moved from the bar into the ⋯ menu (Enter still pops out). The pin keeps the card open when the dimmed window around it is clicked. The page window's Hide has no place here: closing keeps everything in the Inbox, and ▶ starts again.
+    /// User (W281, #1551): "add a pin icon at the top right of Catch up; remove the Pop out button from the bottom; show the Live page window's buttons at the top right of Catch up". The header's right corner wears the Live page window's round controls in its order (⋯, the Keep open pin, since 2026-12-28 the size button (size.rs), ×; window/visual_page_modal.rs `top_band`). Pop out moved from the bar into the ⋯ menu (Enter still pops out). The pin keeps the card open when the dimmed window around it is clicked. The page window's Hide has no place here: closing keeps everything in the Inbox, and ▶ starts again.
     fn catch_up_controls(
         &mut self,
         close: Value,
@@ -449,20 +458,19 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
-        let fills = p.neutral_button_fills();
-        let keep_open = self.board.catch_up_keep_open;
+        let glass = ControlGlass::for_theme(p.light);
         let more_bounds = self.board.catch_up_more.clone();
         let measured = more_bounds.clone();
-        let more = round_control(
+        let more = scaled_control_button(
             "inbox-catch-up-more",
             "titlebar/dots.svg",
-            fills,
-            p.card_muted,
-            p,
+            "More",
+            glass,
+            s,
         )
-        .aria_label("More")
+        .relative()
         .when(self.chat_menu_is_open(MORE_TRIGGER), |button| {
-            button.bg(fills.pressed)
+            button.bg(glass.fills.pressed)
         })
         .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();
@@ -493,48 +501,32 @@ impl NativeChatView {
             this.menu_side = Some(super::option_menu::MenuSide::Right);
             this.show_chat_menu(rows, more_bounds.get(), 240.0, window, cx);
         }))
-        .with_tip("More")
         .child(
             gpui::canvas(move |bounds, _, _| measured.set(bounds), |_, _, _, _| {})
                 .absolute()
                 .inset(px(0.0)),
         );
-        let pin = round_control(
+        let pin = keep_open_button(
             "inbox-catch-up-keep-open",
-            if keep_open {
-                "titlebar/pin-filled.svg"
-            } else {
-                "titlebar/pin-outline.svg"
-            },
-            fills,
-            if keep_open {
-                p.foreground
-            } else {
-                p.card_muted
-            },
-            p,
+            self.board.catch_up_keep_open,
+            "Kept open: clicks around it don't close it",
+            glass,
+            s,
         )
-        .aria_label("Keep open")
         .on_click(cx.listener(|this, _, _, cx| {
             cx.stop_propagation();
             this.board.catch_up_keep_open = !this.board.catch_up_keep_open;
             cx.notify();
-        }))
-        .with_tip(if keep_open {
-            "Kept open: clicks around it don't close it"
-        } else {
-            "Keep open"
-        });
-        let close = round_control(
+        }));
+        let size = self.catch_up_size_button(glass, s, cx);
+        let close = scaled_control_button(
             "inbox-catch-up-close",
             "titlebar/x.svg",
-            fills,
-            p.card_muted,
-            p,
+            "Close; the rest stays in your Inbox",
+            glass,
+            s,
         )
-        .aria_label("Close")
-        .on_click(cx.listener(move |this, _, _, cx| this.invoke(close.clone(), cx)))
-        .with_tip("Close; the rest stays in your Inbox");
+        .on_click(cx.listener(move |this, _, _, cx| this.invoke(close.clone(), cx)));
         div()
             .flex_shrink_0()
             .flex()
@@ -542,6 +534,7 @@ impl NativeChatView {
             .gap(px(6.0 * s))
             .child(more)
             .child(pin)
+            .child(size)
             .child(close)
             .into_any_element()
     }
@@ -563,8 +556,8 @@ impl NativeChatView {
         }
     }
 
-    /// The run (Q1008 B): one card of a fixed size centered over the window, the same for every
-    /// step. The list of everything it goes through on the left (hidden when the window is
+    /// The run (Q1008 B): one card of a fixed size centered over the window or filling it (size.rs),
+    /// the same for every step. The list of everything it goes through on the left (hidden when the window is
     /// narrow), the card itself on the right with its bar fixed at the bottom.
     pub(super) fn inbox_catch_up_overlay(
         &mut self,
@@ -572,14 +565,15 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let value = self.inbox_catch_up().clone();
+        let snapshot = self.snapshot.clone();
+        let value = open_run(&snapshot);
         if !value.is_object() {
             self.drop_catch_up_page(cx);
             return None;
         }
         let s = p.scale;
-        let phase = text(&value, "phase");
-        let page_url = Self::catch_up_page_url(&value);
+        let phase = text(value, "phase");
+        let page_url = Self::catch_up_page_url(value);
         if page_url.is_empty() {
             self.hide_catch_up_page(cx);
         }
@@ -596,17 +590,29 @@ impl NativeChatView {
         } else {
             WINDOW_MARGIN
         } * s;
-        let panel_width = (window_width - 2.0 * margin)
-            .min(PAGE_PANEL_MAX_WIDTH * s)
-            .max(0.0);
-        let panel_height = (window_height - 2.0 * margin)
-            .min(PAGE_PANEL_MAX_HEIGHT * s)
-            .max(0.0);
-        let show_list = panel_width >= LIST_SHOWN_FROM * s;
+        let centered = gpui::size(
+            px((window_width - 2.0 * margin)
+                .min(PAGE_PANEL_MAX_WIDTH * s)
+                .max(0.0)),
+            px((window_height - 2.0 * margin)
+                .min(PAGE_PANEL_MAX_HEIGHT * s)
+                .max(0.0)),
+        );
+        let window = gpui::size(px(window_width), px(window_height));
+        let panel_at = self.look_mut().size.place(window, centered);
+        let (panel_width, panel_height) = (
+            f32::from(panel_at.size.width),
+            f32::from(panel_at.size.height),
+        );
+        let size = &self.look().size;
+        // A list the panel has room for once it stands still is there from the start of its way.
+        let show_list = f32::from(size.goes_to().size.width) >= LIST_SHOWN_FROM * s;
+        let margin = margin * (1.0 - size.filled());
+        let header_left = size.header_left(20.0 * s);
         // A page's own window lies over everything this one draws and would show a still picture
         // under a notice, so without a list the header has a page's.
         let notice_in_header = low || (!show_list && !page_url.is_empty());
-        let radius = 14.0 * s;
+        let radius = size.corners(14.0 * s);
         let close = value["close"].clone();
         let header = div()
             .relative()
@@ -617,23 +623,33 @@ impl NativeChatView {
             .flex()
             .items_center()
             .gap(px(8.0 * s))
-            .pl(px(20.0 * s))
             .pr(px(12.0 * s))
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.foreground)
-                    .child(text(&value, "title")),
-            )
-            .child(
+            .child(Self::catch_up_size_band(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .text_color(p.card_muted)
-                    .child(text(&value, "counts")),
-            )
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0 * s))
+                    .pl(px(header_left))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.foreground)
+                            .child(text(value, "title")),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(p.card_muted)
+                            .child(text(value, "counts")),
+                    ),
+                cx,
+            ))
             .children(
                 notice_in_header
                     .then(|| self.catch_up_low_notice(&value["done"], p, cx))
@@ -734,8 +750,8 @@ impl NativeChatView {
             self.catch_up_deck_card(content, p, cx)
         } else {
             match phase.as_str() {
-                "status" => self.catch_up_status_card(&value, &page_url, show_list, p, cx),
-                "ask" => self.catch_up_page_ask(&value, &page_url, show_list, p, cx),
+                "status" => self.catch_up_status_card(value, &page_url, show_list, p, cx),
+                "ask" => self.catch_up_page_ask(value, &page_url, show_list, p, cx),
                 "pause" => {
                     let pause = self.catch_up_pause(&value["pause"], p);
                     self.catch_up_deck_card(pause, p, cx)
@@ -766,8 +782,8 @@ impl NativeChatView {
         // Many answers scroll in their own room, so the text above keeps most of the card.
         let most = px(300.0 * s).min(px(height) * low_room::ANSWERS_SHARE);
         let around = gpui::size(px(room), px(height));
-        let answers = self.catch_up_answers(answers::of(&value), around, most, p, cx);
-        let bar = self.catch_up_bar(&value, room, beside, p, cx);
+        let answers = self.catch_up_answers(answers::of(value), around, most, p, cx);
+        let bar = self.catch_up_bar(value, room, beside, p, cx);
         let card = div()
             .flex_1()
             .min_w_0()
@@ -796,11 +812,16 @@ impl NativeChatView {
                 .flex_shrink_0()
                 .h_full()
                 .ml(slid)
-                .child(self.catch_up_list(&value, in_list, !low, p, cx))
+                .child(self.catch_up_list(value, in_list, !low, p, cx))
         });
         let panel = self
             .catch_up_backed(
-                div().relative().w(px(panel_width)).h(px(panel_height)),
+                div()
+                    .absolute()
+                    .left(panel_at.origin.x)
+                    .top(panel_at.origin.y)
+                    .w(panel_at.size.width)
+                    .h(panel_at.size.height),
                 radius,
                 p,
                 1.0,
@@ -874,9 +895,6 @@ impl NativeChatView {
                                     backdrop.child(crate::app::element::page_cover())
                                 }
                             })
-                            .flex()
-                            .items_center()
-                            .justify_center()
                             .bg(gpui::black().opacity(if p.light { 0.22 } else { 0.45 }))
                             .occlude()
                             // CDXC:Coordinators 2026-12-10 WHY:
@@ -1559,32 +1577,6 @@ fn key_cap(key: &str, p: &ChatAppearance) -> AnyElement {
         .text_color(p.card_muted)
         .child(label)
         .into_any_element()
-}
-
-/// A round header control (⋯, the Keep open pin, ×): the Live page window's look
-/// (window/page_controls.rs `control_button`), the neutral filled button's fills and no border.
-fn round_control(
-    id: &'static str,
-    icon: &'static str,
-    fills: super::appearance::ChatButtonFills,
-    icon_color: gpui::Hsla,
-    p: &ChatAppearance,
-) -> gpui::Stateful<gpui::Div> {
-    let s = p.scale;
-    div()
-        .id(id)
-        .relative()
-        .role(gpui::Role::Button)
-        .flex_shrink_0()
-        .size(px(28.0 * s))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .chat_filled(fills, true)
-        .chat_cursor_pointer()
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(svg().path(icon).size(px(14.0 * s)).text_color(icon_color))
 }
 
 /// CDXC:Coordinators 2026-12-09 DECISION: User (W136): "please have tooltips for all the buttons

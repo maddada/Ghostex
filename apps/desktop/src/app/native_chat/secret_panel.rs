@@ -13,7 +13,9 @@
 
 use super::chat_text_look::{PROSE_LINE_HEIGHT, PROSE_SIZE};
 use super::edit_shortcuts::typed_text;
-use super::floating_card::{CARD_PAD_X, CardFrame, CardHeights};
+use super::floating_card::{
+    CARD_PAD_X, CARD_TITLE_LINE, CARD_TITLE_SIZE, CARD_TITLE_WEIGHT, CardFrame, CardHeights,
+};
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use gpui::{
     AnyElement, Context, EntityInputHandler as _, Focusable as _, InteractiveElement as _,
@@ -313,6 +315,8 @@ impl NativeChatView {
             }
         }
         let s = p.scale;
+        self.secret_request_inputs.field_focused =
+            field.read(cx).focus_handle(cx).is_focused(window);
         let parts = self.open_secret_parts(&card, true, p, cx)?;
         let title = text(&card, "label");
         let head = div()
@@ -321,9 +325,9 @@ impl NativeChatView {
             .flex_shrink_0()
             .px(px(CARD_PAD_X * s))
             .pb(px(10.0 * s))
-            .text_size(px((PROSE_SIZE + 2.0) * s))
-            .line_height(px((PROSE_LINE_HEIGHT + 3.0) * s))
-            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_size(px(CARD_TITLE_SIZE * s))
+            .line_height(px(CARD_TITLE_LINE * s))
+            .font_weight(CARD_TITLE_WEIGHT)
             .text_color(p.strengthened(p.prose))
             .child(title.clone());
         let busy = card["busy"] == true;

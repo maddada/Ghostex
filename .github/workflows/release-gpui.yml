@@ -366,7 +366,7 @@ jobs:
             directory: server
             kache_store_set: gxserver-linux-x64-1
     env:
-      CEF_PATH: ${{ github.workspace }}/apps/desktop/build/cef-cache
+      CEF_PATH: ${{ github.workspace }}/apps/desktop/build/cef-cache/codecs
       CARGO_INCREMENTAL: '0'
       ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/build/zig-global-cache
     steps:
@@ -395,7 +395,7 @@ jobs:
         id: cache_keys
         run: |
           {
-            printf 'cef=%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)"
+            printf 'cef=%s-%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)" "$(git rev-parse --short=12 HEAD:apps/desktop/cef-distribution.json)"
             printf 'zig=%s\n' "$(git rev-parse HEAD:.dependencies/ghostty)"
           } >> "$GITHUB_OUTPUT"
       - name: Restore Cargo registry cache

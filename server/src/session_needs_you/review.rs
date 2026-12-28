@@ -42,7 +42,7 @@ const MAX_WAIT_MS: i64 = 90_000;
 /// What is added to the client's `waitMs`, for an Undo pressed at the last moment on a slow link.
 const UNDO_TRIP_MS: i64 = 2_000;
 
-/// The wait of an approval: as long as its Undo shows, none while Unsend is off.
+/// The wait of an approval: as long as its Undo shows, none for a client that shows no Undo.
 fn wait_of(params: &Map<String, Value>) -> i64 {
     match params.get("waitMs").and_then(Value::as_i64) {
         None => UNDO_WAIT_MS,

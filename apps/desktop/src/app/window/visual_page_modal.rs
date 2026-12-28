@@ -83,7 +83,7 @@ const RESIZE_EDGE: f32 = if cfg!(all(target_os = "windows", not(ghostex_web))) {
     0.0
 };
 use super::page_band_geometry::{CONTROL_INSET, CONTROL_SIZE};
-use super::page_controls::{ControlGlass, control_button};
+use super::page_controls::{ControlGlass, control_button, keep_open_button};
 use place::close_more_menu_on_press_beside;
 pub(crate) use place::{PageArea, PagePlace};
 /// The Refresh pill at its widest ("Refreshing…") with its gap.
@@ -93,8 +93,6 @@ const ICON_MORE: &str = "titlebar/dots.svg";
 const ICON_REFRESH: &str = "titlebar/refresh.svg";
 const ICON_HIDE: &str = "titlebar/window-minimize.svg";
 /// The pin pair the app's other pins use (session popup, links list, account usage).
-const ICON_PIN_OFF: &str = "titlebar/pin-outline.svg";
-const ICON_PIN_ON: &str = "titlebar/pin-filled.svg";
 /// A focus loss this soon after a press in another window is that press, already counted.
 const SAME_CLICK: Duration = Duration::from_millis(400);
 /// Its own browser profile, so a page's storage never mixes with the Browser's or an
@@ -1312,25 +1310,17 @@ impl GpuiVisualPageModalWindow {
         let fit = self.window_fit_button(glass, cx);
         // CDXC:SessionChat 2026-11-26 DECISION:
         // User: "in live page swap pin with 3 dots button pls". The Keep open pin sits beside Hide and the ⋯ button beyond it: ⋯, pin, Hide, × in the right corner, and the mirror of that in the left corner (×, Hide, pin, ⋯); since 2026-12-27 the size button stands between Hide and the ×. Supersedes the pin beyond the ⋯ button, as it was first built for #778.
-        // The pin is filled and in the page's ink while it is on, as the mockup's pin is.
-        let (pin_icon, pin_label, pin_glass) = if self.keep_open {
-            (
-                ICON_PIN_ON,
-                "Kept open: clicks in Ghostex don't hide it",
-                ControlGlass {
-                    icon: glass.text,
-                    ..glass
-                },
-            )
-        } else {
-            (ICON_PIN_OFF, "Keep open", glass)
-        };
-        let pin = control_button("visual-page-keep-open", pin_icon, pin_label, pin_glass).on_click(
-            cx.listener(|this, _, _, cx| {
-                this.close_more_menu(cx);
-                this.toggle_keep_open(cx);
-            }),
-        );
+        let pin = keep_open_button(
+            "visual-page-keep-open",
+            self.keep_open,
+            "Kept open: clicks in Ghostex don't hide it",
+            glass,
+            1.0,
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.close_more_menu(cx);
+            this.toggle_keep_open(cx);
+        }));
         // The ⋯ menu (Export page, Import answers, Open in browser) is one button among these
         // controls (CDXC:SessionChat 2026-11-13 DECISION in more_menu.rs), beyond the pin; its
         // button's bounds place the menu.
