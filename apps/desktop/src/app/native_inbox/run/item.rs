@@ -692,7 +692,7 @@ impl InboxPage {
             )
             .when(recommended, |line| {
                 line.relative()
-                    .child(recommended_corner_star(chat_scale(), p.light))
+                    .child(recommended_corner_star(chat_scale(), hsla(p.foreground)))
                     .tooltip(|window, cx| {
                         crate::app::screenshot_mode::tooltip("Recommended").build(window, cx)
                     })
