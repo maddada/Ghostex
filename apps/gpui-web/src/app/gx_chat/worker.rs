@@ -257,6 +257,11 @@ impl ChatHostHandle {
         }));
     }
 
+    /// The host shares the page's thread: nothing to wait for.
+    pub(crate) fn resume_within(&self, _most: Duration) {
+        self.set_paused(false);
+    }
+
     pub(crate) fn set_focused(&self, focused: bool) {
         submit(Some(HostCommand::Focus {
             key: self.key.clone(),

@@ -3,9 +3,10 @@
 //! Two fingers sideways slide the strip, which always comes to rest on a stop (`coast`). While a
 //! chat has the focus, up and down belongs to the island under the pointer (its chat scrolls), except over the
 //! ground, an island's bar, a gap or a slice at the edge, where it changes lanes. With nothing
-//! focused, or with the keys for it held, it changes lanes from anywhere. A web page that can
-//! scroll sideways under the pointer gets a swipe before the strip does, which has it from the
-//! page's edge. A gesture keeps the direction it started with, and whoever it began with.
+//! focused, or with the keys for it held, it changes lanes from anywhere. A web page or a view that
+//! can scroll sideways under the pointer gets a swipe before the strip does, which has it from the
+//! edge. A gesture keeps the direction it started with, and whoever it began with. So do the
+//! notches of a mouse wheel turned sideways, until it rests.
 //!
 //! CDXC:Islands 2026-12-23 DECISION:
 //! The user: "if no chat or browser tab is focused then i want 2 finger swipe up/down inside the app to go between the different lanes" and "pinching to zoom out gesture should take us to the overview look".
@@ -52,6 +53,23 @@ pub enum Sideways {
     Content,
     /// The content has not said yet. The strip stands still, and catches up when it gets the swipe.
     Asked,
+    /// The content's as far as it has room towards its start and its end.
+    Scrolls {
+        to_start: bool,
+        to_end: bool,
+    },
+}
+
+impl Sideways {
+    /// The same for fingers or a wheel going by `dx`: more than 0 shows what is towards the start.
+    fn going(self, dx: f32) -> Self {
+        match self {
+            Self::Scrolls { to_start, .. } if dx > 0.0 && to_start => Self::Content,
+            Self::Scrolls { to_end, .. } if dx < 0.0 && to_end => Self::Content,
+            Self::Scrolls { .. } => Self::Strip,
+            whose => whose,
+        }
+    }
 }
 
 /// Who gets a scroll event.
@@ -130,6 +148,8 @@ pub(crate) struct Swipe {
     /// The part of a notch a wheel has turned, and when it last did.
     turned: f32,
     turned_at: f64,
+    /// When the content last had a notch to the side.
+    content_at: f64,
 }
 
 impl Swipe {
@@ -383,7 +403,7 @@ impl Scene {
                 _ if !sideways || self.in_overview() || !self.on_content(s.pos) => Sideways::Strip,
                 // The fingers are gone before it said anything.
                 Sideways::Asked if s.phase == Phase::Ended => Sideways::Strip,
-                whose => whose,
+                whose => whose.going(sum.x),
             };
             if whose == Sideways::Asked {
                 self.swipe.asked_at.get_or_insert(sum.x - s.dx);
@@ -516,7 +536,8 @@ impl Scene {
     /// Lanes changed with nothing focused stay that way, so the next swipe goes on to the next lane
     /// instead of scrolling the chat that happens to be under the pointer.
     fn swipe_to_lane(&mut self, to: i32) {
-        let nothing = self.focused().is_none();
+        // One with nothing open on the way has no focus either, and takes it from none of the others.
+        let nothing = self.unfocused;
         if self.go_lane(to) && nothing {
             self.blur();
         }
@@ -536,6 +557,10 @@ impl Scene {
         if !sideways && !self.in_overview() && !s.always && self.scrolls_vertically(s.pos) {
             return Route::Content;
         }
+        if sideways && self.wheel_scrolls(s, dx) {
+            self.swipe.content_at = self.now;
+            return Route::Content;
+        }
         if self.now - self.swipe.wheel_at < NOTCH {
             return Route::Taken;
         }
@@ -553,6 +578,19 @@ impl Scene {
         self.swipe.wheel_at = self.now;
         self.step(sideways, turn < 0.0);
         Route::Taken
+    }
+
+    /// Whether a notch to the side is for what it is over. One that brings the content to its edge is
+    /// followed by more of the same turn, which would take the strip away from under the pointer.
+    fn wheel_scrolls(&self, s: Scroll, dx: f32) -> bool {
+        let Sideways::Scrolls { .. } = s.sideways else {
+            return false;
+        };
+        let turning = |since: f64| self.now - since < TURN_REST;
+        !self.in_overview()
+            && self.on_content(s.pos)
+            && !turning(self.swipe.wheel_at)
+            && (turning(self.swipe.content_at) || s.sideways.going(dx) == Sideways::Content)
     }
 
     /// One island along the lane, or one lane on: what a notch of a mouse wheel is worth.

@@ -225,6 +225,21 @@ wrap_load_handler! {
     }
 
     impl LoadHandler {
+        fn on_load_error(
+            &self,
+            browser: Option<&mut cef::Browser>,
+            frame: Option<&mut Frame>,
+            error_code: cef::Errorcode,
+            _error_text: Option<&CefString>,
+            _failed_url: Option<&CefString>,
+        ) {
+            if let (Some(browser), Some(frame)) = (browser, frame)
+                && frame.is_main() != 0
+            {
+                note_page_load_failed(browser.identifier(), error_code);
+            }
+        }
+
         fn on_loading_state_change(
             &self,
             _browser: Option<&mut cef::Browser>,
@@ -257,6 +272,8 @@ wrap_load_handler! {
                 && frame.is_main() != 0
             {
                 forget_typed_in_frame(browser.identifier());
+                // Only a page that arrived gets here, not Chromium's error page.
+                forget_page_load_failed(browser.identifier());
                 if let Some(sound) = &self.page_sound {
                     sound.mute_new_document(browser);
                 }
@@ -265,6 +282,17 @@ wrap_load_handler! {
                 // 2026-12-09 in app/element/page_frame.rs).
                 if windowless_page_has_focus(browser.identifier())
                     && let Some(host) = browser.host()
+                {
+                    host.set_focus(1);
+                }
+                // CDXC:FocusRouting 2026-12-28 WHY:
+                // On Windows a new page's window takes the keyboard while it is made, before its first navigation, whose own focus request is refused (lifecycle.rs `on_set_focus`). Chromium then thinks the page has no focus and drops every key: Escape and Page Down did nothing in a Live page's window until the first click in it.
+                #[cfg(target_os = "windows")]
+                if let Some(host) = browser.host()
+                    && !is_windowless_view_key(host_view_key(&host))
+                    && platform::native_view_owns_first_responder(platform::native_view_ptr(
+                        host.window_handle(),
+                    ))
                 {
                     host.set_focus(1);
                 }

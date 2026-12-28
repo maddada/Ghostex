@@ -232,6 +232,8 @@ pub enum TerminalCursorShape {
     Underline,
 }
 
+/// Ghostty's `TerminalColor`: a colour, or the word `cell-foreground` or `cell-background` for a
+/// colour of the cell the cursor or the selection is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TerminalConfiguredColor {
     Rgb(Rgb),
@@ -240,11 +242,22 @@ pub enum TerminalConfiguredColor {
 }
 
 impl TerminalConfiguredColor {
-    fn resolve(self, frame: &TerminalSnapshot) -> Rgb {
+    /// The cell's colours are the ones it shows, so an inverse cell gives them swapped, and `faint`
+    /// does not dim them, as in Ghostty (`rebuildCells` in
+    /// `.dependencies/ghostty/src/renderer/generic.zig`).
+    fn resolve(
+        self,
+        cell: Option<&SnapshotCell>,
+        frame: &TerminalSnapshot,
+        bold_color: Option<TerminalBoldColor>,
+    ) -> Rgb {
+        let (foreground, background) = cell.map_or((frame.foreground, None), |cell| {
+            undimmed_cell_colors(cell, frame, bold_color)
+        });
         match self {
             Self::Rgb(color) => color,
-            Self::CellForeground => frame.foreground,
-            Self::CellBackground => frame.background,
+            Self::CellForeground => foreground,
+            Self::CellBackground => background.unwrap_or(frame.background),
         }
     }
 }
@@ -281,8 +294,6 @@ pub struct TerminalViewSettings {
     /// Carry the resolved terminal appearance so these controls follow the terminal's override independently of the app theme.
     pub light_theme: bool,
     pub cursor_shape: TerminalCursorShape,
-    #[cfg(all(target_os = "macos", not(ghostex_web)))]
-    pub shaders: Option<crate::terminal_shaders::TerminalShaderSettings>,
     pub background_image: Option<TerminalBackgroundImage>,
     /// How much of the default background the pane paints itself; window glass sets it to 0 so the
     /// frosted surface behind the pane shows through. Cells with an explicit background still
@@ -290,7 +301,13 @@ pub struct TerminalViewSettings {
     pub background_alpha: f32,
     pub cursor_blink: bool,
     pub cursor_opacity: f32,
+    /// `cursor-color` when it names a cell colour. A plain colour is the terminal's own cursor
+    /// colour instead (`GpuiTerminalColorDefaults::cursor`), which programs can ask for and change;
+    /// one a program sets wins over this.
+    pub cursor_color: Option<TerminalConfiguredColor>,
     pub cursor_text: Option<TerminalConfiguredColor>,
+    /// Only drawn when `selection_uses_cell_colors`; otherwise selected text keeps its own colours.
+    pub selection_foreground: Option<TerminalConfiguredColor>,
     pub selection_background: Option<TerminalConfiguredColor>,
     pub selection_clear_on_copy: bool,
     pub selection_clear_on_typing: bool,
@@ -311,13 +328,13 @@ impl Default for TerminalViewSettings {
         Self {
             light_theme: false,
             cursor_shape: TerminalCursorShape::Block,
-            #[cfg(all(target_os = "macos", not(ghostex_web)))]
-            shaders: None,
             background_image: None,
             background_alpha: 1.0,
             cursor_blink: false,
             cursor_opacity: 1.0,
+            cursor_color: None,
             cursor_text: None,
+            selection_foreground: None,
             selection_background: None,
             selection_clear_on_copy: false,
             selection_clear_on_typing: true,
@@ -332,6 +349,17 @@ impl Default for TerminalViewSettings {
             scrollbar_visible: true,
             scroll_to_bottom_when_typing: true,
         }
+    }
+}
+
+impl TerminalViewSettings {
+    /// Whether a selection colour names a cell colour, so every selected cell has colours of its
+    /// own (`selected_cell_colors`) and one tint over the row can't show them.
+    fn selection_uses_cell_colors(&self) -> bool {
+        [self.selection_foreground, self.selection_background]
+            .into_iter()
+            .flatten()
+            .any(|color| !matches!(color, TerminalConfiguredColor::Rgb(_)))
     }
 }
 
@@ -641,8 +669,6 @@ pub struct TerminalView {
     exit: Option<TerminalExit>,
     pub cursor_shape: TerminalCursorShape,
     settings: TerminalViewSettings,
-    #[cfg(all(target_os = "macos", not(ghostex_web)))]
-    shader_state: crate::terminal_shaders::TerminalShaderState,
     /// Selection over viewport cells, driven by the mouse handlers below.
     pub selection: Option<TerminalSelection>,
     /// IME marked (pre-edit) text drawn at the cursor, driven by the
@@ -828,8 +854,6 @@ impl TerminalView {
             exit: None,
             cursor_shape: TerminalCursorShape::Block,
             settings: TerminalViewSettings::default(),
-            #[cfg(all(target_os = "macos", not(ghostex_web)))]
-            shader_state: Default::default(),
             selection: None,
             marked_text: None,
             marked_selection_utf16: None,
@@ -1014,12 +1038,6 @@ impl TerminalView {
     }
 
     pub fn apply_settings(&mut self, settings: TerminalViewSettings) {
-        #[cfg(all(target_os = "macos", not(ghostex_web)))]
-        if self.settings.shaders != settings.shaders {
-            // A re-enabled or replaced chain starts with fresh cursor/focus
-            // history, so its first frame cannot trail from stale coordinates.
-            self.shader_state = crate::terminal_shaders::TerminalShaderState::default();
-        }
         self.cursor_shape = settings.cursor_shape;
         self.cursor_blink_visible = true;
         self.settings = settings;
@@ -1382,8 +1400,6 @@ impl TerminalView {
             self.drag = None;
         }
         self.frame = Some(frame);
-        #[cfg(all(target_os = "macos", not(ghostex_web)))]
-        self.shader_state.invalidate();
         self.recompute_search_matches();
         self.update_scroll_button_visibility();
     }
@@ -1610,6 +1626,10 @@ impl TerminalView {
         let keystroke = &event.keystroke;
         let modifiers = &keystroke.modifiers;
         self.last_modifiers = *modifiers;
+        // Windows closes the window with this key, once nobody here took it.
+        if closes_window_on_windows(keystroke) {
+            return;
+        }
         // A Cmd-A release lost to a focus change must not swallow a later one.
         self.select_all_release_pending = false;
         // A text key AppKit never committed must not pair with later text.
@@ -1905,6 +1925,9 @@ impl TerminalView {
     fn handle_key_up(&mut self, event: &KeyUpEvent, caps_lock: bool) {
         let keystroke = &event.keystroke;
         self.last_modifiers = keystroke.modifiers;
+        if closes_window_on_windows(keystroke) {
+            return;
+        }
         self.awaiting_text_key = None;
         // Shift+Insert's press went to the browser paste event, so its release
         // must not reach the PTY either.
@@ -3159,6 +3182,18 @@ impl TerminalView {
             self.row_mask_key = mask_key;
             self.row_cache.fill(None);
         }
+        let mut selection_spans =
+            layout_selection(self.selection, frame, self.settings.selection_background);
+        let mut selected_cols: HashMap<usize, Range<u16>> = HashMap::new();
+        if self.settings.selection_uses_cell_colors() {
+            // These rows draw the selection themselves. They leave the cache before the masks are
+            // worked out, which skips cached rows, and again below, as the selection can change
+            // without the row changing.
+            for (row, span) in selection_spans.drain(..) {
+                self.row_cache[usize::from(row)] = None;
+                selected_cols.insert(usize::from(row), span.col..span.col + span.len);
+            }
+        }
         let row_masks = mask_key
             .map(|_| broadcast_row_masks(frame, &mut self.row_cache, &mut self.row_key_block));
         for (index, row) in frame.rows.iter().enumerate() {
@@ -3167,10 +3202,21 @@ impl TerminalView {
                     .as_ref()
                     .map(|masks| masks[index].as_slice())
                     .filter(|masked| !masked.is_empty());
+                let selected = selected_cols
+                    .get(&index)
+                    .map(|cols| (cols.clone(), &self.settings));
                 self.row_cache[index] = Some(Arc::new(build_row_layout(
-                    row, frame, &self.font, metrics, masked, window,
+                    row, frame, &self.font, metrics, masked, selected, window,
                 )));
             }
+        }
+        let rows = self
+            .row_cache
+            .iter()
+            .map(|row| row.clone().expect("row layout built above"))
+            .collect();
+        for row in selected_cols.keys() {
+            self.row_cache[*row] = None;
         }
 
         let images = layout_images(&mut self.image_textures, frame, metrics, window);
@@ -3195,16 +3241,8 @@ impl TerminalView {
         TerminalLayout {
             metrics,
             background: rgb_to_hsla(frame.background),
-            rows: self
-                .row_cache
-                .iter()
-                .map(|row| row.clone().expect("row layout built above"))
-                .collect(),
-            selection_spans: layout_selection(
-                self.selection,
-                frame,
-                self.settings.selection_background,
-            ),
+            rows,
+            selection_spans,
             search_spans: layout_search(self.search.as_ref(), frame),
             link_underline: self.hovered_link.as_ref().map(|link| {
                 (
@@ -3221,8 +3259,7 @@ impl TerminalView {
             } else {
                 layout_cursor(
                     self.cursor_shape,
-                    self.settings.cursor_opacity,
-                    self.settings.cursor_text,
+                    &self.settings,
                     self.focused,
                     frame,
                     &self.font,
@@ -3344,15 +3381,16 @@ fn hide_mouse_cursor_until_mouse_moves() {
 fn hide_mouse_cursor_until_mouse_moves() {}
 
 impl Render for TerminalView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The screen as text, one node per row, so a screen reader or an e2e run reads what the
-        // terminal shows without pixels. Built only while an assistive client is connected: gpui
-        // calls the closure only then, and the row strings are made inside it.
-        let a11y_rows: Vec<String> = self
-            .frame
-            .as_ref()
-            .map(|frame| frame.rows.iter().map(SnapshotRow::text).collect())
-            .unwrap_or_default();
+        // terminal shows without pixels. Made only while an assistive client is connected; gpui
+        // redraws when one connects.
+        let a11y_rows: Vec<String> = match &self.frame {
+            Some(frame) if window.is_a11y_active() => {
+                frame.rows.iter().map(SnapshotRow::text).collect()
+            }
+            _ => Vec::new(),
+        };
         let a11y_label = self.title.clone().unwrap_or_else(|| "Terminal".to_string());
         let mut root = div()
             .id("terminal-view")
@@ -4177,38 +4215,7 @@ impl Element for TerminalElement {
         cx: &mut App,
     ) {
         self.register_input(bounds, &prepaint.hitbox, window, cx);
-        #[cfg(all(target_os = "macos", not(ghostex_web)))]
-        if let Some((effect, background_alpha)) =
-            self.shader_effect(bounds, &prepaint.layout, window, cx)
-        {
-            // CDXC:Terminal 2026-09-30 WHY: Ghostty shaders sample the theme's
-            // premultiplied background, even when Ghostex's ordinary terminal
-            // uses a transparent Glass surface. A Metal compile failure still
-            // shows this usable, unshaded capture; the off switch restores the
-            // ordinary Glass path below.
-            let mut paint_content = |window: &mut Window| {
-                self.paint_content(bounds, &prepaint.layout, Some(background_alpha), window, cx);
-            };
-            if let Some(effect) = effect {
-                window.paint_effect(bounds, effect, paint_content);
-            } else {
-                paint_content(window);
-            }
-            return;
-        }
-        self.paint_content(bounds, &prepaint.layout, None, window, cx);
-    }
-}
-
-impl TerminalElement {
-    fn paint_content(
-        &mut self,
-        bounds: Bounds<Pixels>,
-        layout: &TerminalLayout,
-        background_alpha: Option<f32>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
+        let layout = &prepaint.layout;
         let origin = bounds.origin;
         let cell_width = layout.metrics.cell_width;
         let line_height = layout.metrics.line_height;
@@ -4221,8 +4228,7 @@ impl TerminalElement {
             )
         };
 
-        let background_alpha =
-            background_alpha.unwrap_or_else(|| self.terminal.read(cx).settings.background_alpha);
+        let background_alpha = self.terminal.read(cx).settings.background_alpha;
         window.paint_quad(fill(
             bounds,
             Hsla {
@@ -4374,93 +4380,6 @@ impl TerminalElement {
                 ));
             }
         });
-    }
-
-    #[cfg(all(target_os = "macos", not(ghostex_web)))]
-    fn shader_effect(
-        &self,
-        bounds: Bounds<Pixels>,
-        layout: &TerminalLayout,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<(Option<gpui::ShaderEffect>, f32)> {
-        use crate::terminal_shaders::{ShaderAnimation, ShaderCursor};
-
-        // Every terminal paints through here on every frame; with shaders off
-        // (the default) leave before touching the window or leasing the view.
-        let view = self.terminal.read(cx);
-        let background_alpha = view
-            .settings
-            .shaders
-            .as_ref()
-            .filter(|settings| settings.enabled)?
-            .background_alpha;
-        if !window.supports_shader_effects() || view.frame.is_none() {
-            return None;
-        }
-        let canvas = window.shader_effect_size(bounds);
-        // Match GPUI's texture eligibility before advancing uniforms or
-        // scheduling an animation the renderer cannot display.
-        if canvas.width.0 <= 0
-            || canvas.height.0 <= 0
-            || canvas.width.0 > gpui::MAX_SHADER_EFFECT_TEXTURE_SIZE
-            || canvas.height.0 > gpui::MAX_SHADER_EFFECT_TEXTURE_SIZE
-        {
-            // GPUI previously painted this unshaded with the shader alpha.
-            // Keep that background treatment without preparing an effect.
-            return Some((None, background_alpha));
-        }
-        let scale = window.scale_factor();
-        self.terminal.update(cx, |view, _| {
-            let settings = view.settings.shaders.as_ref()?;
-            let snapshot = view.frame.as_ref()?;
-            let focused = view.focused && window.is_window_active();
-            let cursor = layout.cursor.as_ref().map(|cursor| {
-                let width = f32::from(layout.metrics.cell_width) * scale;
-                let height = f32::from(layout.metrics.line_height) * scale;
-                let (cursor_width, cursor_height, style) = match cursor.shape {
-                    TerminalCursorShape::Bar => (2.0 * scale, height, 2),
-                    TerminalCursorShape::Underline => {
-                        (width * f32::from(cursor.width_cells), 2.0 * scale, 3)
-                    }
-                    TerminalCursorShape::Block => (
-                        width * f32::from(cursor.width_cells),
-                        height,
-                        i32::from(cursor.hollow),
-                    ),
-                };
-                let color = cursor.color.to_rgb();
-                ShaderCursor {
-                    rect: [
-                        width * f32::from(cursor.col),
-                        height * (f32::from(cursor.row) + 1.0),
-                        cursor_width,
-                        cursor_height,
-                    ],
-                    color: [color.r, color.g, color.b, color.a],
-                    style,
-                }
-            });
-            let animate = settings.animation == ShaderAnimation::Always
-                || (settings.animation == ShaderAnimation::Focused && focused);
-            if animate {
-                window.request_animation_frame();
-            }
-            Some((
-                Some(gpui::ShaderEffect {
-                    id: view.shader_state.id,
-                    shaders: settings.sources.clone(),
-                    uniforms: view.shader_state.uniforms(
-                        [canvas.width.0 as f32, canvas.height.0 as f32],
-                        cursor,
-                        focused,
-                        animate,
-                        snapshot,
-                    ),
-                }),
-                background_alpha,
-            ))
-        })
     }
 }
 
@@ -4664,6 +4583,38 @@ fn resolve_cell_colors(
     frame: &TerminalSnapshot,
     bold_color: Option<TerminalBoldColor>,
 ) -> (Rgb, Option<Rgb>) {
+    let (mut fg, bg) = undimmed_cell_colors(cell, frame, bold_color);
+    if cell.faint {
+        fg = blend_rgb(fg, bg.unwrap_or(frame.background), 0.5);
+    }
+    (fg, bg)
+}
+
+/// `resolve_cell_colors` for a selected cell when a selection colour names a cell colour. Ghostty's
+/// rule: a selection key that is not set is the other default colour of the terminal.
+fn selected_cell_colors(
+    cell: &SnapshotCell,
+    frame: &TerminalSnapshot,
+    settings: &TerminalViewSettings,
+    bold_color: Option<TerminalBoldColor>,
+) -> (Rgb, Rgb) {
+    let resolve = |color: Option<TerminalConfiguredColor>, unset: Rgb| {
+        color.map_or(unset, |color| color.resolve(Some(cell), frame, bold_color))
+    };
+    let mut fg = resolve(settings.selection_foreground, frame.background);
+    let bg = resolve(settings.selection_background, frame.foreground);
+    if cell.faint {
+        fg = blend_rgb(fg, bg, 0.5);
+    }
+    (fg, bg)
+}
+
+/// `resolve_cell_colors` before `faint`.
+fn undimmed_cell_colors(
+    cell: &SnapshotCell,
+    frame: &TerminalSnapshot,
+    bold_color: Option<TerminalBoldColor>,
+) -> (Rgb, Option<Rgb>) {
     let mut fg = match bold_color {
         Some(bold_color) if cell.bold => match (cell.fg_palette, cell.fg, bold_color) {
             (Some(index), _, _) if index < 8 => frame.palette[usize::from(index) + 8],
@@ -4679,43 +4630,68 @@ fn resolve_cell_colors(
         fg = bg.unwrap_or(frame.background);
         bg = Some(inverted_bg);
     }
-    if cell.faint {
-        fg = blend_rgb(fg, bg.unwrap_or(frame.background), 0.5);
-    }
     (fg, bg)
 }
 
-fn cell_text_run(cell: &SnapshotCell, fg: Rgb, len: usize, config: &TerminalFontConfig) -> TextRun {
-    let underline = match cell.underline {
-        CellUnderline::None => None,
-        // gpui underlines are plain or wavy; Double/Dotted/Dashed render as
-        // Single for now (P1e parity polish).
-        CellUnderline::Curly => Some(GpuiUnderlineStyle {
-            thickness: px(1.),
-            color: Some(rgb_to_hsla(cell.underline_color.unwrap_or(fg))),
-            wavy: true,
-        }),
-        CellUnderline::Single
-        | CellUnderline::Double
-        | CellUnderline::Dotted
-        | CellUnderline::Dashed => Some(GpuiUnderlineStyle {
-            thickness: px(1.),
-            color: Some(rgb_to_hsla(cell.underline_color.unwrap_or(fg))),
-            wavy: false,
-        }),
-    };
-    let strikethrough = cell.strikethrough.then(|| StrikethroughStyle {
-        thickness: px(1.),
-        color: Some(rgb_to_hsla(fg)),
-    });
-    TextRun {
-        len,
-        font: base_font(config, cell.bold, cell.italic),
-        color: rgb_to_hsla(fg),
-        // Backgrounds paint as merged quads, not text decorations.
-        background_color: None,
-        underline,
-        strikethrough,
+/// How a cell's text is drawn: cells that agree on it and touch become one text run.
+///
+/// CDXC:Terminal 2026-12-26 WHY:
+/// Small and `Copy` on purpose. A row used to build a whole `TextRun` for every cell just to compare it with the run before it, and a `TextRun` owns a `Font` (its name, features and fallbacks), so a full repaint cloned, compared and dropped one for each of its 10,000 cells. Now one is built per run.
+#[derive(Clone, Copy, PartialEq)]
+struct CellLook {
+    fg: Rgb,
+    weight: FontWeight,
+    italic: bool,
+    /// The colour, and whether it is wavy.
+    underline: Option<(Rgb, bool)>,
+    strikethrough: bool,
+}
+
+impl CellLook {
+    fn of(cell: &SnapshotCell, fg: Rgb, config: &TerminalFontConfig) -> Self {
+        let wavy = match cell.underline {
+            CellUnderline::None => None,
+            // gpui underlines are plain or wavy; Double/Dotted/Dashed render as
+            // Single for now (P1e parity polish).
+            CellUnderline::Curly => Some(true),
+            CellUnderline::Single
+            | CellUnderline::Double
+            | CellUnderline::Dotted
+            | CellUnderline::Dashed => Some(false),
+        };
+        Self {
+            fg,
+            weight: if cell.bold {
+                config.bold_weight
+            } else {
+                config.weight
+            },
+            italic: cell.italic,
+            underline: wavy.map(|wavy| (cell.underline_color.unwrap_or(fg), wavy)),
+            strikethrough: cell.strikethrough,
+        }
+    }
+
+    fn text_run(self, len: usize, config: &TerminalFontConfig) -> TextRun {
+        let color = rgb_to_hsla(self.fg);
+        let mut font = base_font(config, false, self.italic);
+        font.weight = self.weight;
+        TextRun {
+            len,
+            font,
+            color,
+            // Backgrounds paint as merged quads, not text decorations.
+            background_color: None,
+            underline: self.underline.map(|(color, wavy)| GpuiUnderlineStyle {
+                thickness: px(1.),
+                color: Some(rgb_to_hsla(color)),
+                wavy,
+            }),
+            strikethrough: self.strikethrough.then_some(StrikethroughStyle {
+                thickness: px(1.),
+                color: Some(color),
+            }),
+        }
     }
 }
 
@@ -4729,15 +4705,21 @@ fn cell_is_blank(cell: &SnapshotCell) -> bool {
             && !cell.strikethrough)
 }
 
-fn push_span(spans: &mut Vec<CellSpan>, col: u16, color: Hsla) {
-    if let Some(last) = spans.last_mut()
-        && last.color == color
-        && last.col + last.len == col
+/// `last` is the colour of the last span, so that only a new one is converted.
+fn push_span(spans: &mut Vec<CellSpan>, last: &mut Option<Rgb>, col: u16, color: Rgb) {
+    if *last == Some(color)
+        && let Some(span) = spans.last_mut()
+        && span.col + span.len == col
     {
-        last.len += 1;
+        span.len += 1;
         return;
     }
-    spans.push(CellSpan { col, len: 1, color });
+    *last = Some(color);
+    spans.push(CellSpan {
+        col,
+        len: 1,
+        color: rgb_to_hsla(color),
+    });
 }
 
 /// CDXC:Terminal 2026-09-28 WHY:
@@ -4745,10 +4727,15 @@ fn push_span(spans: &mut Vec<CellSpan>, col: u16, color: Hsla) {
 fn push_cell_graphics(
     ch: char,
     col: u16,
-    color: Hsla,
+    color: Rgb,
     metrics: CellMetrics,
     graphics: &mut Vec<(Bounds<Pixels>, Hsla)>,
 ) -> bool {
+    // Box drawing and block elements; everything else leaves here.
+    if !matches!(ch, '\u{2500}'..='\u{259f}') {
+        return false;
+    }
+    let color = rgb_to_hsla(color);
     let mut rect = |x: f32, y: f32, width: f32, height: f32| {
         graphics.push((
             Bounds::new(
@@ -4983,51 +4970,57 @@ fn build_row_layout(
     config: &TerminalFontConfig,
     metrics: CellMetrics,
     masked: Option<&[std::ops::Range<u16>]>,
+    selected: Option<(Range<u16>, &TerminalViewSettings)>,
     window: &mut Window,
 ) -> RowLayout {
     let mut bg_spans: Vec<CellSpan> = Vec::new();
     let mut overline_spans: Vec<CellSpan> = Vec::new();
     let mut runs: Vec<PositionedRun> = Vec::new();
     let mut graphics = Vec::new();
+    let (mut last_bg, mut last_overline) = (None, None);
 
     let mut batch_col: u16 = 0;
     let mut batch_cells: u16 = 0;
     let mut batch_text = String::new();
-    let mut batch_run: Option<TextRun> = None;
+    let mut batch_look: Option<CellLook> = None;
 
-    let flush = |batch_run: &mut Option<TextRun>,
-                 batch_text: &mut String,
-                 batch_col: u16,
+    // Shapes the batched cells, if any, and empties the batch.
+    let flush = |look: Option<CellLook>,
+                 text: &mut String,
+                 col: u16,
                  force_width: Option<Pixels>,
                  runs: &mut Vec<PositionedRun>,
                  window: &mut Window| {
-        let Some(mut run) = batch_run.take() else {
+        let Some(look) = look else {
             return;
         };
-        run.len = batch_text.len();
         let shaped = window.text_system().shape_line(
-            SharedString::from(std::mem::take(batch_text)),
+            SharedString::new(text.as_str()),
             config.size,
-            std::slice::from_ref(&run),
+            &[look.text_run(text.len(), config)],
             force_width,
         );
-        runs.push(PositionedRun {
-            col: batch_col,
-            shaped,
-        });
+        text.clear();
+        runs.push(PositionedRun { col, shaped });
     };
 
     for (col, cell) in row.cells.iter().enumerate() {
         let col = col as u16;
-        let (fg, bg) = resolve_cell_colors(cell, frame, config.bold_color);
+        let (fg, bg) = match &selected {
+            Some((cols, settings)) if cols.contains(&col) => {
+                let (fg, bg) = selected_cell_colors(cell, frame, settings, config.bold_color);
+                (fg, Some(bg))
+            }
+            _ => resolve_cell_colors(cell, frame, config.bold_color),
+        };
 
         // Spacer cells carry the wide char's style: include their background
         // so wide-cell backgrounds cover both columns, but never their text.
         if let Some(bg) = bg {
-            push_span(&mut bg_spans, col, rgb_to_hsla(bg));
+            push_span(&mut bg_spans, &mut last_bg, col, bg);
         }
         if cell.overline {
-            push_span(&mut overline_spans, col, rgb_to_hsla(fg));
+            push_span(&mut overline_spans, &mut last_overline, col, fg);
         }
         match cell.width {
             VtCellWide::SpacerTail | VtCellWide::SpacerHead => continue,
@@ -5036,83 +5029,27 @@ fn build_row_layout(
         if cell_is_blank(cell) {
             continue;
         }
+        let mut look = CellLook::of(cell, fg, config);
         // Broadcast mode: a masked cell draws one bullet per cell it covers (`broadcast_row_masks`).
-        if masked.is_some_and(|masked| masked.iter().any(|range| range.contains(&col))) {
-            let cells: u16 = if cell.width == VtCellWide::Wide { 2 } else { 1 };
-            let mut run = cell_text_run(cell, fg, 0, config);
-            run.underline = None;
-            run.strikethrough = None;
-            let appendable = batch_run.as_ref().is_some_and(|batch| {
-                batch.font == run.font
-                    && batch.color == run.color
-                    && batch.underline == run.underline
-                    && batch.strikethrough == run.strikethrough
-            }) && batch_col + batch_cells == col;
-            if !appendable {
-                flush(
-                    &mut batch_run,
-                    &mut batch_text,
-                    batch_col,
-                    Some(metrics.cell_width),
-                    &mut runs,
-                    window,
-                );
-                batch_col = col;
-                batch_cells = 0;
-                batch_run = Some(run);
-            }
-            for _ in 0..cells {
-                batch_text.push('•');
-            }
-            batch_cells += cells;
-            continue;
-        }
-        if cell.width == VtCellWide::Narrow
+        let masked = masked.is_some_and(|masked| masked.iter().any(|range| range.contains(&col)));
+        if masked {
+            look.underline = None;
+            look.strikethrough = false;
+        } else if cell.width == VtCellWide::Narrow
             && cell.combining.is_none()
-            && cell.underline == CellUnderline::None
-            && !cell.strikethrough
-            && push_cell_graphics(cell.base, col, rgb_to_hsla(fg), metrics, &mut graphics)
+            && look.underline.is_none()
+            && !look.strikethrough
+            && push_cell_graphics(cell.base, col, fg, metrics, &mut graphics)
         {
             continue;
         }
 
-        let mut cell_text = String::new();
-        cell_text.push(cell.base);
-        if let Some(combining) = &cell.combining {
-            cell_text.push_str(combining);
-        }
-        let run = cell_text_run(cell, fg, cell_text.len(), config);
-
-        if cell.width == VtCellWide::Wide {
-            // Wide glyphs take two columns; forced single-cell advance would
-            // misplace anything batched after them, so they run alone.
+        // Wide glyphs take two columns; forced single-cell advance would
+        // misplace anything batched after them, so they run alone.
+        let alone = cell.width == VtCellWide::Wide && !masked;
+        if alone || batch_look != Some(look) || batch_col + batch_cells != col {
             flush(
-                &mut batch_run,
-                &mut batch_text,
-                batch_col,
-                Some(metrics.cell_width),
-                &mut runs,
-                window,
-            );
-            let shaped = window.text_system().shape_line(
-                SharedString::from(cell_text),
-                config.size,
-                &[run],
-                None,
-            );
-            runs.push(PositionedRun { col, shaped });
-            continue;
-        }
-
-        let appendable = batch_run.as_ref().is_some_and(|batch| {
-            batch.font == run.font
-                && batch.color == run.color
-                && batch.underline == run.underline
-                && batch.strikethrough == run.strikethrough
-        }) && batch_col + batch_cells == col;
-        if !appendable {
-            flush(
-                &mut batch_run,
+                batch_look.take(),
                 &mut batch_text,
                 batch_col,
                 Some(metrics.cell_width),
@@ -5121,13 +5058,28 @@ fn build_row_layout(
             );
             batch_col = col;
             batch_cells = 0;
-            batch_run = Some(run);
         }
-        batch_text.push_str(&cell_text);
-        batch_cells += 1;
+        if masked {
+            let cells: u16 = if cell.width == VtCellWide::Wide { 2 } else { 1 };
+            for _ in 0..cells {
+                batch_text.push('•');
+            }
+            batch_cells += cells;
+        } else {
+            batch_text.push(cell.base);
+            if let Some(combining) = &cell.combining {
+                batch_text.push_str(combining);
+            }
+            batch_cells += 1;
+        }
+        if alone {
+            flush(Some(look), &mut batch_text, col, None, &mut runs, window);
+        } else {
+            batch_look = Some(look);
+        }
     }
     flush(
-        &mut batch_run,
+        batch_look,
         &mut batch_text,
         batch_col,
         Some(metrics.cell_width),
@@ -5141,6 +5093,15 @@ fn build_row_layout(
         runs,
         graphics,
     }
+}
+
+/// Alt+F4. A program in the terminal never gets it, as in Windows' own terminal, and a web page
+/// drawn in the window (page_keys.rs) doesn't either, as in a browser.
+pub(crate) fn closes_window_on_windows(keystroke: &Keystroke) -> bool {
+    cfg!(target_os = "windows")
+        && keystroke.key == "f4"
+        && keystroke.modifiers.alt
+        && keystroke.modifiers.number_of_modifiers() == 1
 }
 
 /// CDXC:Terminal 2026-09-11 WHY:
@@ -5802,15 +5763,15 @@ fn layout_selection(
             (end, start)
         }
     };
-    // Selection tint: default foreground at low alpha adapts to any theme.
-    let mut color = rgb_to_hsla(
-        configured_background
-            .map(|color| color.resolve(frame))
-            .unwrap_or(frame.foreground),
-    );
-    if configured_background.is_none() {
-        color.a = 0.25;
-    }
+    // Selection tint: default foreground at low alpha adapts to any theme. A cell colour is not one
+    // tint, so the caller colours those cells and only takes the columns from here.
+    let color = match configured_background {
+        Some(TerminalConfiguredColor::Rgb(color)) => rgb_to_hsla(color),
+        _ => Hsla {
+            a: 0.25,
+            ..rgb_to_hsla(frame.foreground)
+        },
+    };
 
     let mut spans = Vec::new();
     for viewport_row in 0..viewport_rows {
@@ -5987,10 +5948,27 @@ fn selection_row_cols(
     col_start..col_end
 }
 
+/// The cursor's colour and the colour of the glyph a block cursor covers. A program's own cursor
+/// colour (OSC 12) and a plain `cursor-color` both arrive as `frame.cursor_color`.
+fn cursor_colors(
+    cell: Option<&SnapshotCell>,
+    frame: &TerminalSnapshot,
+    settings: &TerminalViewSettings,
+    bold_color: Option<TerminalBoldColor>,
+) -> (Rgb, Rgb) {
+    let resolve = |color: TerminalConfiguredColor| color.resolve(cell, frame, bold_color);
+    (
+        frame
+            .cursor_color
+            .or_else(|| settings.cursor_color.map(resolve))
+            .unwrap_or(frame.foreground),
+        settings.cursor_text.map_or(frame.background, resolve),
+    )
+}
+
 fn layout_cursor(
     shape: TerminalCursorShape,
-    opacity: f32,
-    configured_text: Option<TerminalConfiguredColor>,
+    settings: &TerminalViewSettings,
     focused: bool,
     frame: &TerminalSnapshot,
     config: &TerminalFontConfig,
@@ -6009,8 +5987,9 @@ fn layout_cursor(
         Some(VtCellWide::Wide) => 2,
         _ => 1,
     };
-    let mut color = rgb_to_hsla(frame.cursor_color.unwrap_or(frame.foreground));
-    color.a = opacity.clamp(0.0, 1.0);
+    let (cursor_color, text_color) = cursor_colors(cell, frame, settings, config.bold_color);
+    let mut color = rgb_to_hsla(cursor_color);
+    color.a = settings.cursor_opacity.clamp(0.0, 1.0);
 
     // Unfocused terminals draw a hollow block regardless of the configured
     // shape (ghostty/Zed convention) and keep the covered glyph as-is.
@@ -6037,11 +6016,7 @@ fn layout_cursor(
             let run = TextRun {
                 len: text.len(),
                 font: base_font(config, cell.bold, cell.italic),
-                color: rgb_to_hsla(
-                    configured_text
-                        .map(|color| color.resolve(frame))
-                        .unwrap_or(frame.background),
-                ),
+                color: rgb_to_hsla(text_color),
                 background_color: None,
                 underline: None,
                 strikethrough: None,
@@ -6288,5 +6263,182 @@ mod caps_lock_key_tests {
             vt_key_mods(&control(), true),
             ffi::GHOSTTY_MODS_CTRL | ffi::GHOSTTY_MODS_CAPS_LOCK
         );
+    }
+}
+
+#[cfg(test)]
+mod configured_color_tests {
+    use super::*;
+
+    const WHITE: Rgb = rgb(0xff, 0xff, 0xff);
+    const BLACK: Rgb = rgb(0, 0, 0);
+    const RED: Rgb = rgb(0xff, 0, 0);
+    const BLUE: Rgb = rgb(0, 0, 0xff);
+    const GREEN: Rgb = rgb(0, 0xff, 0);
+    const FOREGROUND: Option<TerminalConfiguredColor> =
+        Some(TerminalConfiguredColor::CellForeground);
+    const BACKGROUND: Option<TerminalConfiguredColor> =
+        Some(TerminalConfiguredColor::CellBackground);
+    const PLAIN: Option<TerminalConfiguredColor> = Some(TerminalConfiguredColor::Rgb(GREEN));
+
+    const fn rgb(r: u8, g: u8, b: u8) -> Rgb {
+        Rgb { r, g, b }
+    }
+
+    fn cell(base: char, fg: Option<Rgb>, bg: Option<Rgb>) -> SnapshotCell {
+        SnapshotCell {
+            base,
+            combining: None,
+            width: VtCellWide::Narrow,
+            fg,
+            fg_palette: None,
+            bg,
+            bold: false,
+            italic: false,
+            faint: false,
+            blink: false,
+            inverse: false,
+            invisible: false,
+            strikethrough: false,
+            overline: false,
+            underline: CellUnderline::None,
+            underline_color: None,
+            has_hyperlink: false,
+        }
+    }
+
+    /// White on black.
+    fn frame(cells: Vec<SnapshotCell>) -> TerminalSnapshot {
+        TerminalSnapshot {
+            cols: cells.len() as u16,
+            rows: vec![SnapshotRow {
+                dirty: true,
+                wraps: false,
+                wrap_continuation: false,
+                cells,
+            }],
+            dirty: VtDirty::Full,
+            cursor: Some((0, 0)),
+            cursor_visible: true,
+            background: BLACK,
+            foreground: WHITE,
+            cursor_color: None,
+            scrollbar: VtScrollbar {
+                total: 1,
+                offset: 0,
+                len: 1,
+            },
+            alternate_screen: false,
+            images: Vec::new(),
+            cell_size_px: (8, 17),
+            palette: crate::ghostty_vt::default_color_palette(),
+        }
+    }
+
+    fn cursor(
+        cell: &SnapshotCell,
+        color: Option<TerminalConfiguredColor>,
+        text: Option<TerminalConfiguredColor>,
+    ) -> (Rgb, Rgb) {
+        let settings = TerminalViewSettings {
+            cursor_color: color,
+            cursor_text: text,
+            ..TerminalViewSettings::default()
+        };
+        cursor_colors(Some(cell), &frame(vec![cell.clone()]), &settings, None)
+    }
+
+    fn selected(
+        cell: &SnapshotCell,
+        foreground: Option<TerminalConfiguredColor>,
+        background: Option<TerminalConfiguredColor>,
+    ) -> (Rgb, Rgb) {
+        let settings = TerminalViewSettings {
+            selection_foreground: foreground,
+            selection_background: background,
+            ..TerminalViewSettings::default()
+        };
+        assert!(settings.selection_uses_cell_colors());
+        selected_cell_colors(cell, &frame(vec![cell.clone()]), &settings, None)
+    }
+
+    #[test]
+    fn the_cursor_takes_the_colours_of_the_cell_it_is_on() {
+        let plain = cell('a', None, None);
+        let colored = cell('a', Some(RED), Some(BLUE));
+        let mut inverse = colored.clone();
+        inverse.inverse = true;
+        let mut faint = colored.clone();
+        faint.faint = true;
+
+        assert_eq!(cursor(&colored, None, None), (WHITE, BLACK));
+        // `cursor-invert-fg-bg = true` is this pair.
+        assert_eq!(cursor(&plain, FOREGROUND, BACKGROUND), (WHITE, BLACK));
+        assert_eq!(cursor(&colored, FOREGROUND, BACKGROUND), (RED, BLUE));
+        assert_eq!(cursor(&colored, BACKGROUND, FOREGROUND), (BLUE, RED));
+        assert_eq!(cursor(&inverse, FOREGROUND, BACKGROUND), (BLUE, RED));
+        assert_eq!(cursor(&faint, FOREGROUND, BACKGROUND), (RED, BLUE));
+        assert_eq!(cursor(&colored, FOREGROUND, PLAIN), (RED, GREEN));
+    }
+
+    #[test]
+    fn a_cursor_colour_the_terminal_has_wins_over_the_cells() {
+        let colored = cell('a', Some(RED), Some(BLUE));
+        let mut frame = frame(vec![colored.clone()]);
+        frame.cursor_color = Some(GREEN);
+        let settings = TerminalViewSettings {
+            cursor_color: FOREGROUND,
+            ..TerminalViewSettings::default()
+        };
+        assert_eq!(
+            cursor_colors(Some(&colored), &frame, &settings, None),
+            (GREEN, BLACK)
+        );
+    }
+
+    #[test]
+    fn a_selected_cell_takes_its_own_colours_or_the_terminals_other_default() {
+        let plain = cell('a', None, None);
+        let colored = cell('a', Some(RED), Some(BLUE));
+        let mut inverse = colored.clone();
+        inverse.inverse = true;
+
+        // `selection-invert-fg-bg = true` is this pair.
+        assert_eq!(selected(&plain, BACKGROUND, FOREGROUND), (BLACK, WHITE));
+        assert_eq!(selected(&colored, BACKGROUND, FOREGROUND), (BLUE, RED));
+        assert_eq!(selected(&inverse, BACKGROUND, FOREGROUND), (RED, BLUE));
+        assert_eq!(selected(&colored, None, FOREGROUND), (BLACK, RED));
+        assert_eq!(selected(&colored, None, BACKGROUND), (BLACK, BLUE));
+        assert_eq!(selected(&colored, PLAIN, FOREGROUND), (GREEN, RED));
+        assert_eq!(selected(&colored, FOREGROUND, PLAIN), (RED, GREEN));
+        assert_eq!(selected(&colored, BACKGROUND, None), (BLUE, WHITE));
+    }
+
+    #[test]
+    fn plain_selection_colours_keep_the_one_tint() {
+        let selection = TerminalSelection {
+            start_row: 0,
+            start_col: 0,
+            end_row: 0,
+            end_col: 2,
+            rectangular: false,
+        };
+        let frame = frame(vec![cell('a', Some(RED), None), cell('b', None, None)]);
+        for (foreground, background, tint) in [
+            (None, None, rgb_to_hsla(WHITE).opacity(0.25)),
+            (PLAIN, None, rgb_to_hsla(WHITE).opacity(0.25)),
+            (PLAIN, PLAIN, rgb_to_hsla(GREEN)),
+        ] {
+            let settings = TerminalViewSettings {
+                selection_foreground: foreground,
+                selection_background: background,
+                ..TerminalViewSettings::default()
+            };
+            assert!(!settings.selection_uses_cell_colors());
+            let spans = layout_selection(Some(selection), &frame, settings.selection_background);
+            assert_eq!(spans.len(), 1);
+            assert_eq!((spans[0].1.col, spans[0].1.len), (0, 2));
+            assert_eq!(spans[0].1.color, tint);
+        }
     }
 }

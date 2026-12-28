@@ -15,8 +15,8 @@ use gpui::{Context, Focusable as _, IntoElement, Styled as _, Window, px};
 use serde_json::{Value, json};
 use std::{cell::Cell, rc::Rc};
 
-/// Scrolls the form popup to what the question keys have in focus, once after each step: a
-/// form taller than the popup keeps its notes box and Send below the fold.
+/// Scrolls a form's floating card to what the question keys have in focus, once after each step: a
+/// form taller than the card keeps its notes box and Send below the fold.
 pub(super) struct StepScroll {
     handle: gpui::ScrollHandle,
     pending: Rc<Cell<bool>>,
@@ -165,10 +165,8 @@ impl NativeChatView {
                 });
                 // Leaving a note box hands the keyboard back to the chat box, or to the popup
                 // while the form is in it.
-                if let Some(popup) = self.stepped_form_popup(cx) {
-                    cx.defer(move |cx| {
-                        popup.update(cx, |popup, cx| popup.focus_in_panel(None, cx))
-                    });
+                if self.stepped_form_on_card() {
+                    self.focus_on_card(self.board.dock_modal_focus.clone(), cx);
                 } else if self.focused_form_box(window, cx).is_some() {
                     self.focus_composer_from_hotkey(window, cx);
                 }
@@ -271,25 +269,28 @@ impl NativeChatView {
         false
     }
 
-    /// The popup showing the stepped form, while it is open.
-    fn stepped_form_popup(
-        &self,
-        cx: &gpui::App,
-    ) -> Option<gpui::Entity<super::option_menu::ChatOptionMenu>> {
-        let form = &self.question_step.as_ref()?.form;
-        if text(&self.snapshot["resourceModal"], "id") != *form {
-            return None;
-        }
-        self.option_menu.clone().filter(|menu| {
-            menu.read(cx).pill() == Some(super::resource_modal::RESOURCE_MODAL_TRIGGER)
+    /// Whether the stepped form is on its floating card (resource_modal.rs).
+    fn stepped_form_on_card(&self) -> bool {
+        self.question_step.as_ref().is_some_and(|step| {
+            self.open_resource().as_ref() == Some(&step.form)
+                && self.board.dock_modal_window.is_some()
         })
+    }
+
+    /// Puts the keyboard at `place` in the floating card's window.
+    fn focus_on_card(&self, place: Option<gpui::FocusHandle>, cx: &mut Context<Self>) {
+        if let (Some(place), Some(handle)) = (place, self.board.dock_modal_window) {
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| place.focus(window, cx));
+            });
+        }
     }
 
     /// Puts the keyboard in the form box `key` (`{form}:{question}` or `{form}:notes`): the
     /// popup's own box while the form is in the popup, since the transcript's would take the
     /// keyboard into the chat's window and the popup closes when it loses it.
     fn focus_form_box(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(popup) = self.stepped_form_popup(cx) {
+        if self.stepped_form_on_card() {
             let Some(input) = self
                 .modal_form_inputs
                 .get(key)
@@ -297,7 +298,7 @@ impl NativeChatView {
             else {
                 return;
             };
-            cx.defer(move |cx| popup.update(cx, |popup, cx| popup.focus_in_panel(Some(input), cx)));
+            self.focus_on_card(Some(input), cx);
             return;
         }
         let Some(input) = self.form_inputs.get(key).map(|entry| entry.input.clone()) else {
@@ -316,8 +317,8 @@ impl NativeChatView {
     }
 
     /// The slot of form `form` the question keys have in focus, and the answer in focus there.
-    /// Next opens a form in its popup (resource_modal.rs), so the popup draws the step as well as
-    /// the transcript; the popup is the one in view.
+    /// Next opens a form on its floating card (resource_modal.rs), so the card draws the step as
+    /// well as the transcript; the card is the one in view.
     pub(super) fn stepped_form_slot(&self, form: &str) -> Option<(FormSlot, Option<usize>)> {
         let current = self
             .question_step

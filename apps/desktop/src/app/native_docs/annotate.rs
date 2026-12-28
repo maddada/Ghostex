@@ -312,6 +312,7 @@ impl GhostexGpuiApp {
                 answer(json!({ "annotate": {
                     "on": on,
                     "theme": if light { "light" } else { "dark" },
+                    "bundle": crate::app::helpers::browser::ANNOTATE_AGENTATION_BUNDLE,
                     "settings": settings,
                     "notes": notes,
                     "hotkey": page_hotkey(),

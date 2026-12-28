@@ -33,17 +33,17 @@ use cef::{
     MediaAccessPermissionTypes, MenuModel, PermissionHandler, PermissionPromptCallback,
     PermissionRequestResult, PermissionRequestTypes, PopupFeatures, ProcessId, ProcessMessage,
     RenderProcessHandler, Request, RequestHandler, ResourceHandler, ResourceReadCallback,
-    ResourceRequestHandler, Response, ReturnValue, State, StreamReader, Task, ThreadId, V8Handler,
-    V8Propertyattribute, V8Value, ValueType, WindowInfo, WindowOpenDisposition, WrapApp,
-    WrapBrowserProcessHandler, WrapClient, WrapContextMenuHandler, WrapDisplayHandler,
-    WrapDownloadHandler, WrapDownloadImageCallback, WrapFindHandler, WrapFocusHandler,
-    WrapJsdialogHandler, WrapLifeSpanHandler, WrapLoadHandler, WrapPermissionHandler,
-    WrapRenderProcessHandler, WrapRequestHandler, WrapResourceHandler, WrapResourceRequestHandler,
-    WrapTask, WrapV8Handler, ZoomCommand, post_task, stream_reader_create_for_file,
-    string_multimap_alloc, string_multimap_append, wrap_app, wrap_browser_process_handler,
-    wrap_client, wrap_context_menu_handler, wrap_display_handler, wrap_download_handler,
-    wrap_download_image_callback, wrap_find_handler, wrap_focus_handler, wrap_jsdialog_handler,
-    wrap_life_span_handler, wrap_load_handler, wrap_permission_handler,
+    ResourceRequestHandler, ResourceSkipCallback, Response, ReturnValue, State, StreamReader, Task,
+    ThreadId, V8Handler, V8Propertyattribute, V8Value, ValueType, WindowInfo,
+    WindowOpenDisposition, WrapApp, WrapBrowserProcessHandler, WrapClient, WrapContextMenuHandler,
+    WrapDisplayHandler, WrapDownloadHandler, WrapDownloadImageCallback, WrapFindHandler,
+    WrapFocusHandler, WrapJsdialogHandler, WrapLifeSpanHandler, WrapLoadHandler,
+    WrapPermissionHandler, WrapRenderProcessHandler, WrapRequestHandler, WrapResourceHandler,
+    WrapResourceRequestHandler, WrapTask, WrapV8Handler, ZoomCommand, post_task,
+    stream_reader_create_for_file, string_multimap_alloc, string_multimap_append, wrap_app,
+    wrap_browser_process_handler, wrap_client, wrap_context_menu_handler, wrap_display_handler,
+    wrap_download_handler, wrap_download_image_callback, wrap_find_handler, wrap_focus_handler,
+    wrap_jsdialog_handler, wrap_life_span_handler, wrap_load_handler, wrap_permission_handler,
     wrap_render_process_handler, wrap_request_handler, wrap_resource_handler,
     wrap_resource_request_handler, wrap_task, wrap_v8_handler,
 };
@@ -171,6 +171,7 @@ mod offscreen;
 mod page_bridge;
 mod page_first_paint;
 mod page_keep_awake;
+mod page_load_failed;
 mod page_pdf;
 mod page_screenshot;
 mod page_sound;
@@ -206,6 +207,7 @@ pub(crate) use offscreen::*;
 pub(crate) use page_bridge::*;
 pub(crate) use page_first_paint::*;
 pub(crate) use page_keep_awake::*;
+use page_load_failed::*;
 pub(crate) use page_screenshot::*;
 pub(crate) use page_swipe::*;
 pub(crate) use remote_browser::*;

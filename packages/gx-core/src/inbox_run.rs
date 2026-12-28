@@ -27,7 +27,7 @@
 //! SEE-ALSO: apps/desktop/src/app/native_inbox/run/ (the computer's and Ghostex web's page),
 //! apps/mobile/app/src/inbox/run.ts (the phone's copy of these rules).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use serde_json::Value;
 
@@ -197,6 +197,23 @@ pub struct InboxRunSection<'a> {
     pub entries: Vec<&'a InboxRunEntry>,
 }
 
+#[derive(Clone, Copy)]
+enum Head {
+    Urgent,
+    Project(usize),
+    Suggestions,
+}
+
+/// Where the entries of each section are in the run ([`InboxRun::places`]).
+pub struct InboxRunPlaces(Vec<(Head, Vec<usize>)>);
+
+impl InboxRunPlaces {
+    /// Each section's, for `InboxRun::entry_at`.
+    pub fn entries(&self) -> impl Iterator<Item = &[usize]> {
+        self.0.iter().map(|(_, entries)| entries.as_slice())
+    }
+}
+
 /// How a section's head reads while the run is on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InboxSectionState {
@@ -226,6 +243,8 @@ struct Before {
 
 /// Starts what [`InboxRun::undo`] gives for answers taken back; the page's id follows.
 const PUT_BACK: &str = "put-answer-back:";
+/// What a page sent from the run is called while it can be taken back, before the page's id.
+const PAGE_WAITS: &str = "page-waits:";
 
 /// Something done in the run. The newest stays named beside the item as long as the run is open
 /// (CDXC:Coordinators 2026-12-26 in gx-chat-core `inbox_catch_up/steps.rs`).
@@ -493,41 +512,58 @@ impl InboxRun {
     /// The list as it stands beside the item: Urgent, the projects in the sidebar's order, then the
     /// suggestions.
     pub fn sections(&self) -> Vec<InboxRunSection<'_>> {
+        self.sections_at(&self.places())
+    }
+
+    /// The sections by the places of what is in them, good for as long as nothing in the run
+    /// changes.
+    pub fn places(&self) -> InboxRunPlaces {
         // A project left out takes its urgent items and suggestions with it, under its own row.
-        let urgent = |entry: &InboxRunEntry| {
-            entry.urgent && self.entries.len() > 1 && !self.is_off(&entry.project)
-        };
-        let suggested = |entry: &InboxRunEntry| {
-            entry.part == InboxPart::Suggestion && !urgent(entry) && !self.is_off(&entry.project)
-        };
-        let of = |project: &InboxRunProject, wanted: &dyn Fn(&InboxRunEntry) -> bool| {
-            (self.entries.iter())
-                .filter(|entry| entry.project == project.key && wanted(entry))
-                .collect::<Vec<_>>()
-        };
-        let mut sections = Vec::new();
-        let mut stopped: Vec<_> = self.entries.iter().filter(|entry| urgent(entry)).collect();
-        stopped.sort_by_key(|entry| crate::inbox_list::secrets_first(&entry.row));
-        sections.push(InboxRunSection {
-            group: InboxRunGroup::Urgent,
-            entries: stopped,
-        });
-        for project in &self.projects {
-            let mut entries = of(project, &|entry| !urgent(entry) && !suggested(entry));
-            entries.sort_by_key(|entry| entry.part.rank());
-            sections.push(InboxRunSection {
-                group: InboxRunGroup::Project(project),
-                entries,
-            });
+        let several = self.entries.len() > 1;
+        let of: HashMap<&str, usize> = (self.projects.iter().enumerate())
+            .map(|(at, project)| (project.key.as_str(), at))
+            .collect();
+        let mut stopped = Vec::new();
+        let mut own = vec![Vec::new(); self.projects.len()];
+        let mut suggested = vec![Vec::new(); self.projects.len()];
+        for (at, entry) in self.entries.iter().enumerate() {
+            let off = self.is_off(&entry.project);
+            if entry.urgent && several && !off {
+                stopped.push(at);
+            } else if let Some(project) = of.get(entry.project.as_str()) {
+                let suggestion = entry.part == InboxPart::Suggestion && !off;
+                let list = if suggestion { &mut suggested } else { &mut own };
+                list[*project].push(at);
+            }
         }
-        sections.push(InboxRunSection {
-            group: InboxRunGroup::Suggestions,
-            entries: (self.projects.iter())
-                .flat_map(|project| of(project, &suggested))
-                .collect(),
-        });
-        sections.retain(|section| !section.entries.is_empty());
-        sections
+        stopped.sort_by_key(|at| crate::inbox_list::secrets_first(&self.entries[*at].row));
+        for entries in &mut own {
+            entries.sort_by_key(|at| self.entries[*at].part.rank());
+        }
+        let own = own.into_iter().enumerate();
+        let sections = std::iter::once((Head::Urgent, stopped))
+            .chain(own.map(|(at, entries)| (Head::Project(at), entries)))
+            .chain([(Head::Suggestions, suggested.concat())])
+            .filter(|(_, entries)| !entries.is_empty());
+        InboxRunPlaces(sections.collect())
+    }
+
+    /// The sections of `places`, which are this run's as it is now.
+    pub fn sections_at(&self, places: &InboxRunPlaces) -> Vec<InboxRunSection<'_>> {
+        (places.0.iter())
+            .map(|(head, entries)| InboxRunSection {
+                group: match head {
+                    Head::Urgent => InboxRunGroup::Urgent,
+                    Head::Project(at) => InboxRunGroup::Project(&self.projects[*at]),
+                    Head::Suggestions => InboxRunGroup::Suggestions,
+                },
+                entries: entries.iter().map(|at| &self.entries[*at]).collect(),
+            })
+            .collect()
+    }
+
+    pub fn entry_at(&self, place: usize) -> Option<&InboxRunEntry> {
+        self.entries.get(place)
     }
 
     pub fn section_state(&self, section: &InboxRunSection<'_>) -> InboxSectionState {
@@ -1030,8 +1066,18 @@ impl InboxRun {
         (self.entries.iter()).find(|entry| entry.row["page"]["pageId"] == page_id)
     }
 
-    /// A Live page was sent, or a change to it was asked for: it goes at once and has no Undo.
-    pub fn page_sent(&mut self, page_id: &str) {
+    /// The page an Undo has to take back before it goes out, from what [`Self::undo`] gave.
+    pub fn page_waits(sent: &str) -> Option<&str> {
+        sent.strip_prefix(PAGE_WAITS)
+    }
+
+    /// A Live page was sent, or a change to it was asked for. It `waits` behind its Undo when it
+    /// was sent from here; said again without, it is on its way.
+    pub fn page_sent(&mut self, page_id: &str, waits: bool) {
+        let sent = format!("{PAGE_WAITS}{page_id}");
+        if !waits {
+            self.undo_over(&sent, false);
+        }
         self.done.retain(|done| {
             (done.sent.as_deref()).is_none_or(|sent| Self::puts_back(sent) != Some(page_id))
         });
@@ -1055,7 +1101,14 @@ impl InboxRun {
             entry.leaving = true;
         }
         if let Some(title) = here {
-            self.note_sent("Sent", title, before);
+            self.done.push(InboxRunUndo {
+                what: "Sent".to_string(),
+                title,
+                sent: waits.then_some(sent),
+                mark: None,
+                over: !waits,
+                before,
+            });
             self.advance();
         }
     }
@@ -1094,8 +1147,9 @@ impl InboxRun {
         }
     }
 
-    /// It did not go through after all.
+    /// It did not go through after all, or was taken back.
     pub fn page_not_sent(&mut self, page_id: &str) {
+        self.undo_failed(&format!("{PAGE_WAITS}{page_id}"));
         for entry in &mut self.entries {
             if entry.row["page"]["pageId"] == page_id && entry.leaving {
                 entry.mark = None;

@@ -69,6 +69,7 @@ pub(crate) fn allowed<'a>(method: &Method, path: &'a str) -> Option<&'a str> {
                 | "/image"
                 | "/answers"
                 | "/card"
+                | "/hold"
                 | "/notice"
                 | "/request-changes"
                 | "/video-check"

@@ -46,12 +46,12 @@ const RETRY_GROWTH: f64 = 0.1;
 /// How far towards the size Ghostex compacts a coordinator at its summary is prepared.
 ///
 /// CDXC:Coordinators 2026-12-26 WHY:
-/// Ghostex compacts a coordinator at 175K to 210K (server/coordinator_compaction.rs), below the
+/// Ghostex compacts a coordinator from 200K (server/coordinator_compaction.rs), below the
 /// 239K where 65% of Claude's own 367K point starts a summary, so no coordinator ever had one
 /// ready and its user waited the whole time (116 s on 2026-12-26). Later than 65%, because the
 /// messages after the summary are kept word for word and count towards the next compaction: at 85%
-/// about 26K tokens are left, five minutes or more in the 14 compactions measured, for a summary
-/// that takes one to two minutes.
+/// about 30K tokens are left. 26K lasted five minutes or more in the 14 compactions measured, for a
+/// summary that takes one to two minutes.
 const COORDINATOR_START_RATIO: f64 = 0.85;
 
 /// What the host knows about a chat's background compaction.
@@ -167,19 +167,11 @@ pub(crate) fn enabled() -> bool {
 
 /// The size at which Ghostex compacts this chat by itself, when it is a coordinator.
 fn coordinator_point() -> Option<u64> {
-    use crate::coordinators::{COORDINATOR_GENERATION_ENV, COORDINATOR_ROLE_ENV};
-    if std::env::var(COORDINATOR_ROLE_ENV).as_deref() != Ok("coordinator") {
+    if std::env::var(crate::coordinators::COORDINATOR_ROLE_ENV).as_deref() != Ok("coordinator") {
         return None;
     }
     let settings = crate::agents::claude_idle_compaction::ClaudeCompaction::read();
-    let is_v2 = std::env::var(COORDINATOR_GENERATION_ENV).as_deref() == Ok("v2");
-    settings.idle_compaction.then(|| {
-        if is_v2 {
-            crate::server::v2_compaction_thresholds(settings.min_tokens).0
-        } else {
-            settings.min_tokens
-        }
-    })
+    settings.idle_compaction.then_some(settings.min_tokens)
 }
 
 /// Whether the settings file itself says on, rather than the default: what a Codex chat needs where

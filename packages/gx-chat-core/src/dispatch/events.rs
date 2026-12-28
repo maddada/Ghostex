@@ -53,7 +53,7 @@ pub fn dispatch(state: &mut ChatState, event: &Event, context: &ChatContext) -> 
     }
     // Dismiss all left a row alone because the user's answer to it is on its way from another
     // device: the row is back, and there is nothing to report (extras/inbox_dismiss_all.rs).
-    if answered_elsewhere(event) {
+    if matches!(event, Event::RpcSettled { outcome, .. } if answered_elsewhere(outcome)) {
         effects.retain(|effect| !matches!(effect, Effect::Toast { .. }));
         state.core.claim_refusal();
     }
@@ -72,11 +72,8 @@ pub fn dispatch(state: &mut ChatState, event: &Event, context: &ChatContext) -> 
     effects
 }
 
-fn answered_elsewhere(event: &Event) -> bool {
-    let Event::RpcSettled { outcome, .. } = event else {
-        return false;
-    };
-    matches!(outcome.as_ref(), RpcOutcome::Err { code: Some(code), .. } if code == "answeredElsewhere")
+pub(crate) fn answered_elsewhere(outcome: &RpcOutcome) -> bool {
+    matches!(outcome, RpcOutcome::Err { code: Some(code), .. } if code == "answeredElsewhere")
 }
 
 /// One settle per family, in assembly order.

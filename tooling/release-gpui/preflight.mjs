@@ -62,34 +62,24 @@ function remoteReleaseTag() {
 }
 
 /*
- * CDXC:Release 2026-10-19 WHY:
- * A build-only run (release-gpui.yml `build_only`) must not publish anything:
- * every publish stage is skipped, and the Linux job seals its CEF component
- * without uploading it. The other desktop jobs and a code-server component
- * build publish components from inside the build job, so build-only is limited
- * to the Linux packages and the gxserver runtimes, with the code-server
- * component reused from its live tag.
+ * CDXC:Release 2026-10-19 WHY (extended 2026-12-28):
+ * A build-only run (release-gpui.yml `build_only`) must not publish anything
+ * anywhere: every publish stage is skipped, every build-only job runs with
+ * read-only token permissions and no publishing secrets (no COMPONENTS_GITHUB_TOKEN,
+ * no SPARKLE_PRIVATE_KEY, no store/AUR/OTA upload tokens), and desktop jobs
+ * seal their components metadata-only and upload them as 3-day run artifacts.
+ * A code-server component build is still refused so code-server is always reused
+ * from its live attested tag.
  */
-const BUILD_ONLY_PRODUCTS = new Set([
-  'gxserver-linux-x64',
-  'gxserver-linux-arm64',
-  'linux-deb-x64',
-  'linux-rpm-x64',
-  'linux-tar-x64',
-  'linux-appimage-x64',
-  'linux-deb-arm64',
-  'linux-rpm-arm64',
-  'linux-tar-arm64',
-  'linux-appimage-arm64',
-]);
+const FORBIDDEN_BUILD_ONLY_SECRETS = [
+  COMPONENTS_GITHUB_TOKEN_ENV,
+  'SPARKLE_PRIVATE_KEY',
+  'GOOGLE_PLAY_SERVICE_ACCOUNT_JSON',
+  'AUR_SSH_PRIVATE_KEY',
+  'GHOSTEX_OTA_UPLOAD_TOKEN',
+];
 
 function validateBuildOnlyPlan(plan) {
-  const outside = (plan.expectedPlatforms ?? []).filter((productId) => !BUILD_ONLY_PRODUCTS.has(productId));
-  if (outside.length > 0) {
-    throw new Error(
-      `A build-only run covers the Linux packages and gxserver runtimes only; this scope also has ${outside.join(', ')}`
-    );
-  }
   const componentBuilds = Object.entries(plan.jobs ?? {})
     .filter(([job, action]) => job.startsWith('code_server_') && action === 'build')
     .map(([job]) => job);
@@ -197,6 +187,15 @@ if (updateSparkle && !platforms.macos) {
 if (prerelease && updateSparkle) {
   throw new Error('A prerelease cannot advance the production Sparkle feed');
 }
+if (buildOnly && updateSparkle) {
+  throw new Error('A build-only run cannot advance the production Sparkle feed');
+}
+if (buildOnly) {
+  const presentPublishingSecrets = FORBIDDEN_BUILD_ONLY_SECRETS.filter((name) => process.env[name]);
+  if (presentPublishingSecrets.length > 0) {
+    throw new Error(`A build-only run must not receive publishing secrets: ${presentPublishingSecrets.join(', ')}`);
+  }
+}
 if (platforms.macos && (!platforms.gxserverLinuxX64 || !platforms.gxserverLinuxArm64)) {
   throw new Error('macOS requires both gxserver Linux runtimes for its sealed on-demand manifest');
 }
@@ -264,7 +263,7 @@ const componentManifestPath =
   process.env.GHOSTEX_RELEASE_COMPONENT_MANIFEST || path.resolve('build/on-demand-components/components.json');
 const componentPlatformsEnabled =
   platforms.macos || linuxX64Enabled || linuxArm64Enabled || platforms.windowsX64 || platforms.windowsArm64;
-if (componentPlatformsEnabled) {
+if (componentPlatformsEnabled && !buildOnly) {
   /* Component tags live in a separate repository that github.token cannot write; the PAT must exist before any builder starts. */
   requireValues(`Component publishing to ${componentsGithubRepo()}`, [COMPONENTS_GITHUB_TOKEN_ENV]);
 }

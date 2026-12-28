@@ -26,11 +26,16 @@ struct ViewGeometry {
 /// The text input state Chromium reports, for the input method's candidate window.
 #[derive(Clone, Debug, Default)]
 pub struct OffscreenImeState {
-    /// Each composed character's box, in DIPs inside the page.
+    /// Document UTF-16 range of the active composition, when Chromium reported one.
+    pub composition_range: Option<std::ops::Range<usize>>,
+    /// Each composed character's box (indexed from `composition_range.start`), in DIPs inside the
+    /// page.
     pub character_bounds: Vec<Rect>,
+    /// Document UTF-16 selection range and whether it is reversed, from `on_text_selection_changed`.
+    pub selection_range: Option<(std::ops::Range<usize>, bool)>,
     /// The caret or selection box when nothing is being composed, in DIPs inside the page.
     pub selection_bounds: Option<Rect>,
-    /// The caret as the page itself says (page_caret.rs, Linux only), in DIPs inside the page.
+    /// The caret as the page itself says (page_caret.rs), in DIPs inside the page.
     pub caret: Option<Rect>,
 }
 
@@ -52,6 +57,7 @@ pub struct OffscreenView {
     /// The text of the page's own tooltip under the pointer (`title="…"`).
     tooltip: Mutex<Option<String>>,
     ime: Mutex<OffscreenImeState>,
+    ime_bounds_changed: AtomicBool,
     caret: PageCaret,
     drag: Mutex<Option<OffscreenDrag>>,
     rate: PageFrameRate,
@@ -83,6 +89,22 @@ pub struct PagePlace {
     pub display: Option<HostDisplay>,
 }
 
+fn rect_eq(a: &Rect, b: &Rect) -> bool {
+    a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height
+}
+
+fn opt_rect_eq(a: Option<&Rect>, b: Option<&Rect>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => rect_eq(a, b),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+fn rects_eq(a: &[Rect], b: &[Rect]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| rect_eq(a, b))
+}
+
 fn cef_rect((x, y, width, height): (i32, i32, i32, i32)) -> Rect {
     Rect {
         x,
@@ -107,6 +129,7 @@ impl OffscreenView {
             cursor: Mutex::new(gpui::CursorStyle::Arrow),
             tooltip: Mutex::new(None),
             ime: Mutex::default(),
+            ime_bounds_changed: AtomicBool::new(false),
             caret: PageCaret::default(),
             drag: Mutex::new(None),
             rate: PageFrameRate::new(driven),
@@ -287,11 +310,39 @@ impl OffscreenView {
         self.caret.ask(browser, self);
     }
 
-    pub(super) fn set_caret(&self, caret: Option<Rect>) {
-        self.ime
+    pub(super) fn has_composition_bounds(&self) -> bool {
+        !self
+            .ime
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
-            .caret = caret;
+            .character_bounds
+            .is_empty()
+    }
+
+    /// True once after Chromium reports updated composition character boxes or caret bounds, so
+    /// the host can call `Window::invalidate_character_coordinates`.
+    pub fn take_ime_bounds_changed(&self) -> bool {
+        self.ime_bounds_changed.swap(false, Ordering::AcqRel)
+    }
+
+    fn mark_ime_bounds_changed(&self) {
+        self.ime_bounds_changed.store(true, Ordering::Release);
+        self.frames.wake();
+    }
+
+    pub(super) fn set_caret(&self, caret: Option<Rect>) {
+        let should_notify = {
+            let mut ime = self.ime.lock().unwrap_or_else(|poison| poison.into_inner());
+            if opt_rect_eq(ime.caret.as_ref(), caret.as_ref()) {
+                false
+            } else {
+                ime.caret = caret;
+                ime.character_bounds.is_empty() && ime.caret.is_some()
+            }
+        };
+        if should_notify {
+            self.mark_ime_bounds_changed();
+        }
     }
 
     /// The drag the page is running, if any (the element moves and drops it).
@@ -516,26 +567,51 @@ wrap_render_handler! {
         fn on_ime_composition_range_changed(
             &self,
             _browser: Option<&mut cef::Browser>,
-            _selected_range: Option<&cef::Range>,
+            selected_range: Option<&cef::Range>,
             character_bounds: Option<&[Rect]>,
         ) {
-            let mut ime = self.view.ime.lock().unwrap_or_else(|poison| poison.into_inner());
-            ime.character_bounds = character_bounds.map(<[Rect]>::to_vec).unwrap_or_default();
+            let changed = {
+                let mut ime = self.view.ime.lock().unwrap_or_else(|poison| poison.into_inner());
+                let range = selected_range
+                    .filter(|range| range.from != u32::MAX && range.to != u32::MAX)
+                    .map(|range| {
+                        (range.from.min(range.to) as usize)..(range.from.max(range.to) as usize)
+                    });
+                let bounds = character_bounds.map(<[Rect]>::to_vec).unwrap_or_default();
+                let changed =
+                    ime.composition_range != range || !rects_eq(&ime.character_bounds, &bounds);
+                ime.composition_range = range;
+                ime.character_bounds = bounds;
+                changed
+            };
+            if changed {
+                self.view.mark_ime_bounds_changed();
+            }
         }
 
         fn on_text_selection_changed(
             &self,
             _browser: Option<&mut cef::Browser>,
             _selected_text: Option<&CefString>,
-            _selected_range: Option<&cef::Range>,
+            selected_range: Option<&cef::Range>,
         ) {
             // Chromium reports the caret's box only through the composition range; a new selection
             // ends a composition, so its boxes no longer apply.
             let mut ime = self.view.ime.lock().unwrap_or_else(|poison| poison.into_inner());
+            ime.selection_range = selected_range
+                .filter(|range| range.from != u32::MAX && range.to != u32::MAX)
+                .map(|range| {
+                    let reversed = range.from > range.to;
+                    (
+                        (range.from.min(range.to) as usize)..(range.from.max(range.to) as usize),
+                        reversed,
+                    )
+                });
             if let Some(last) = ime.character_bounds.last().cloned() {
                 ime.selection_bounds = Some(last);
             }
             ime.character_bounds.clear();
+            ime.composition_range = None;
         }
     }
 }

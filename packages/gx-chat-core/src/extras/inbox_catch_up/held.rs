@@ -1,11 +1,8 @@
-//! Undo on Catch up's answers: an answer, Allow, Reply, Snooze or Dismiss given in the run waits
-//! [`UNDO_MS`] before it goes out, and Undo drops it.
+//! Undo on what is answered in the Inbox, in Catch up and on a notice: an answer, Allow, Reply,
+//! Snooze or Dismiss waits before it goes out, and Undo drops it.
 //!
-//! CDXC:Coordinators 2026-12-23 DECISION:
-//! User, on the Catch up page, picked "Undo answers": the answer waits a few seconds before it goes
-//! out. The run moves on at once. The next answer, closing Catch up or the wait running out sends
-//! it, through the same command and with the same refusals as from the Inbox; a refused one comes
-//! back into the run.
+//! CDXC:Coordinators 2026-12-28 DECISION:
+//! User: "When I answer something from the catch-up in a thread, it's not giving me the ability to undo. When I send to an agent, I need this ... If I have 5 seconds' undo, I should see a toast for 5 seconds so I can undo what I just did on a live page or on something like this. Undo is very important to me." Every answer given there waits as long as Unsend is set to (Settings > Chat, one number for the computer and the phone) and has an Undo for exactly that long; with Unsend off that is 5 seconds (`composer::unsend::answer_wait_from_settings`). Each one has its own time: the next answer, or closing Catch up, no longer sends the one before it early, and Undo takes back the newest that still waits. A refused one comes back. Supersedes the fixed 5 seconds of 2026-12-23. An agent's question answered in the open chat still never waits (composer/unsend.rs).
 //!
 //! CDXC:Coordinators 2026-12-23 WHY:
 //! A wait kept only here would lose the answer when the app closes inside it, so gxserver holds a
@@ -34,8 +31,8 @@ use super::super::coordinator_board;
 use super::steps::{self, Step};
 use super::Took;
 
-/// How long an answer can be taken back.
-pub const UNDO_MS: i64 = 5_000;
+/// How long what tells no agent (Snooze, Dismiss) can at least be undone, also with Unsend set to less.
+const QUIET_MS: i64 = 5_000;
 /// How much longer gxserver keeps its copy, for a slow link.
 const COPY_GRACE_MS: i64 = 4_000;
 /// An ask takes an answer only this long after it was shown, as an approval's row in the Inbox does.
@@ -45,11 +42,14 @@ const TIMER: &str = "extras.catchUpHeld";
 const CANCEL_TIMER: &str = "extras.catchUpUndo";
 const CANCEL_RETRY_MS: i64 = 1_000;
 
-/// The answer waiting out its Undo.
+/// An answer waiting out its Undo.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Held {
-    /// The run's id of the item it answers: an ask's row key or a status's id.
+    /// Which press this is, so a renderer shows one notice per press.
+    pub id: u64,
+    /// The item it answers: an ask's row key or a status's id.
     pub item: String,
+    pub from: Place,
     /// The command, as JSON: `UserAction` compares and clones cheaply that way.
     command: String,
     /// The holds gxserver keeps for it, one per call the command makes.
@@ -59,6 +59,42 @@ pub struct Held {
     /// Its page is marked read once the words went out (a Reply on a finished page).
     read_after: Option<String>,
     until_ms: i64,
+    /// "Sent: Merge", and what it answered.
+    words: String,
+    title: String,
+    /// Whether its row leaves the Inbox: words on a whole page leave its questions open.
+    leaves: bool,
+    /// The work card shown as answered meanwhile (`coordinator_board::answers`).
+    card: Option<String>,
+}
+
+/// Where an answer was given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// In the open Catch up, whose own notice has the Undo while it is open.
+    Run,
+    /// On one notice's card (`solo`), which Undo opens again.
+    Notice,
+    /// On a row of the Inbox.
+    Row,
+}
+
+/// What is about to wait.
+pub(crate) struct Answer<'a> {
+    pub item: &'a str,
+    pub title: &'a str,
+    /// "answered", "snoozed" or "dismissed".
+    pub how: &'a str,
+    pub action: &'a UserAction,
+    pub read_after: Option<String>,
+    pub from: Place,
+}
+
+/// The answers that were ticked on a row, for it to open with them after Undo.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GivenBack {
+    pub item: String,
+    pub picks: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -131,9 +167,11 @@ fn said(state: &ChatState, action: &UserAction, how: &str) -> String {
         "snoozed" => "Snoozed".to_string(),
         "dismissed" => "Dismissed".to_string(),
         _ => match action.kind {
+            ActionKind::RequestPageChanges => "Asked for changes".to_string(),
             ActionKind::InboxStatuses if field("answer") == Some("do") => {
                 crate::extras::suggestion_queue::said(state).to_string()
             }
+            ActionKind::RecentReply if field("undoLabel").is_none() => "Replied".to_string(),
             ActionKind::QuestionsReply
             | ActionKind::InlineAnswerText
             | ActionKind::InboxStatuses => "Replied".to_string(),
@@ -144,27 +182,76 @@ fn said(state: &ChatState, action: &UserAction, how: &str) -> String {
             }
             _ => field("undoLabel")
                 .or_else(|| field("label"))
+                .map(str::to_string)
+                .or_else(|| {
+                    let picks = strings(action.param("picks"));
+                    (!picks.is_empty()).then(|| picks.join(", "))
+                })
                 .map(|label| format!("Sent: {label}"))
                 .unwrap_or_else(|| "Answered".to_string()),
         },
     }
 }
 
-/// Puts `action`, the answer to `item`, behind its Undo and moves the run on. `None` when there is
-/// nothing to hold (it opens something, or it was refused at once): the caller runs it as usual.
-pub(super) fn hold(
+fn strings(value: Option<&Value>) -> Vec<String> {
+    (value.and_then(Value::as_array).into_iter().flatten())
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect()
+}
+
+/// What was typed in a Reply, for Undo to put back into its box.
+fn typed(action: &UserAction) -> Option<&str> {
+    let field = |name: &str| action.param(name).and_then(Value::as_str);
+    match action.kind {
+        ActionKind::QuestionsReply => field("reply"),
+        ActionKind::InlineAnswerText | ActionKind::RequestPageChanges => field("text"),
+        ActionKind::InboxStatuses if field("answer") == Some("reply") => field("text"),
+        ActionKind::CoordinatorBoardAnswer if field("op") == Some("reply") => field("label"),
+        ActionKind::RecentReply if field("op") == Some("reply") => field("text"),
+        _ => None,
+    }
+    .filter(|words| !words.trim().is_empty())
+}
+
+/// Puts an answer behind its Undo and moves the run on. `None` when there is nothing to hold (it
+/// opens something, was refused at once, or the host shows no Undo outside a run): the caller runs it as
+/// usual.
+pub(crate) fn hold(
     state: &mut ChatState,
     context: &ChatContext,
-    item: &str,
-    title: &str,
-    how: &str,
-    action: &UserAction,
-    read_after: Option<String>,
+    answer: Answer,
 ) -> Option<Vec<Effect>> {
-    // What went before goes out first, so answers reach the agent in the order they were given.
-    let mut effects = flush(state, context);
+    let setting = context.undo_ms.map(|ms| ms as i64);
+    let quiet = answer.how != "answered";
+    let wait = match setting {
+        Some(ms) if quiet => ms.max(QUIET_MS),
+        Some(ms) => ms,
+        None => 0,
+    };
+    if wait == 0 && answer.from != Place::Run {
+        return None;
+    }
+    let Answer {
+        item,
+        title,
+        how,
+        action,
+        read_after,
+        from,
+    } = answer;
+    // Run on a copy that has the answers before it, as it will find them when its turn comes.
     let mut probe = state.clone();
-    let calls: Vec<(ChatRpcMethod, Value, Option<Value>)> = run_now(&mut probe, action, context)
+    for before in std::mem::take(&mut probe.extras.panels.inbox_catch_up.held) {
+        if let Ok(before) = serde_json::from_str::<UserAction>(&before.command) {
+            run_now(&mut probe, &before, context);
+        }
+    }
+    let effects = run_now(&mut probe, action, context);
+    if effects.is_empty() || effects.iter().any(|e| matches!(e, Effect::Toast { .. })) {
+        return None;
+    }
+    let calls: Vec<(ChatRpcMethod, Value, Option<Value>)> = effects
         .into_iter()
         .filter_map(|effect| match effect {
             Effect::SendRpc {
@@ -178,17 +265,25 @@ pub(super) fn hold(
             _ => None,
         })
         .collect();
-    if calls.is_empty() {
-        if effects.is_empty() {
-            return None;
-        }
-        effects.extend(run_now(state, action, context));
-        return Some(effects);
+    if calls.is_empty() && !quiet {
+        return None;
     }
+    let leaves = !super::is_listed(&probe, context, item);
+    let card = (action.param("key").and_then(Value::as_str))
+        .filter(|_| action.kind == ActionKind::CoordinatorBoardAnswer && wait > 0)
+        .filter(|key| coordinator_board::show_answered(state, &probe, key))
+        .map(str::to_string);
     let now = context.now_millis();
+    // Never before the one pressed earlier, also when the setting got shorter in between.
+    let until_ms = (state.extras.panels.inbox_catch_up.held.last())
+        .map_or(now + wait, |before| before.until_ms.max(now + wait));
+    let mut effects = Vec::new();
     let mut holds = Vec::new();
     let mut requests = Vec::new();
     for (index, (method, body, then)) in calls.into_iter().enumerate() {
+        if wait == 0 {
+            break;
+        }
         let name = |call: &Value| call["sendRequestId"].as_str().map(str::to_string);
         let send_request_id = name(&body);
         let message_id = then.as_ref().and_then(name);
@@ -208,7 +303,8 @@ pub(super) fn hold(
                 "op": "hold",
                 "holdId": id,
                 "item": item,
-                "forMs": UNDO_MS + COPY_GRACE_MS,
+                "leaves": leaves,
+                "forMs": until_ms - now + COPY_GRACE_MS,
                 "method": method.as_str(),
                 "body": body,
                 "then": then,
@@ -220,26 +316,55 @@ pub(super) fn hold(
             message_id,
         });
     }
+    let words = said(state, action, how);
+    let id = state.core.allocate_request_id();
     let run = &mut state.extras.panels.inbox_catch_up;
-    if !run.settled.iter().any(|(settled, _)| settled == item) {
-        run.settled.push((item.to_string(), how.to_string()));
+    if from == Place::Run {
+        if !run.settled.iter().any(|(settled, _)| settled == item) {
+            run.settled.push((item.to_string(), how.to_string()));
+        }
+        run.stand_at(item);
     }
-    run.stand_at(item);
-    run.held = Some(Held {
+    run.given_back.retain(|given| given.item != item);
+    run.held.push(Held {
+        id,
         item: item.to_string(),
+        from,
         command: serde_json::to_string(action).unwrap_or_default(),
         holds,
         requests,
         read_after,
-        until_ms: now + UNDO_MS,
+        until_ms,
+        words: words.clone(),
+        title: title.to_string(),
+        leaves,
+        card,
     });
-    let words = said(state, action, how);
-    let mut step = Step::new(Took::Held, vec![item.to_string()], &words, title);
-    step.until_ms = Some(now + UNDO_MS);
-    steps::note(state, context, step.from(Some(item.to_string())));
-    state.core.timers.arm(TIMER, context.now_ms, UNDO_MS as f64);
+    if from == Place::Run {
+        let mut step = Step::new(Took::Held, vec![item.to_string()], &words, title);
+        step.until_ms = Some(until_ms);
+        steps::note(state, context, step.from(Some(item.to_string())));
+    }
+    if wait == 0 {
+        let last = state.extras.panels.inbox_catch_up.held.len() - 1;
+        effects.extend(send_up_to(state, context, last));
+    }
+    arm(state, context);
     state.core.request_publish();
     Some(effects)
+}
+
+/// The clock of the answer whose time ends first.
+fn arm(state: &mut ChatState, context: &ChatContext) {
+    match state.extras.panels.inbox_catch_up.held.first() {
+        Some(next) => {
+            let left = (next.until_ms - context.now_millis()).max(0);
+            state.core.timers.arm(TIMER, context.now_ms, left as f64);
+        }
+        None => {
+            state.core.timers.cancel(TIMER);
+        }
+    }
 }
 
 /// Runs `action` the way it runs from the Inbox, past [`super::intercept`].
@@ -254,14 +379,24 @@ pub(crate) fn run_now(
     effects
 }
 
-/// Sends the waiting answer now.
-pub(crate) fn flush(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
-    let Some(held) = state.extras.panels.inbox_catch_up.held.take() else {
-        return Vec::new();
-    };
-    state.core.timers.cancel(TIMER);
-    steps::went_out(state);
+/// Sends the waiting answers up to the one at `last` now, in the order they were given.
+fn send_up_to(state: &mut ChatState, context: &ChatContext, last: usize) -> Vec<Effect> {
+    let waiting = &mut state.extras.panels.inbox_catch_up.held;
+    let due: Vec<Held> = waiting.drain(..(last + 1).min(waiting.len())).collect();
+    let sent = due
+        .into_iter()
+        .flat_map(|held| send(state, context, held))
+        .collect();
+    arm(state, context);
     state.core.request_publish();
+    sent
+}
+
+fn send(state: &mut ChatState, context: &ChatContext, held: Held) -> Vec<Effect> {
+    steps::went_out(state, &held.item);
+    if let Some(card) = &held.card {
+        coordinator_board::show_open(state, card);
+    }
     let Ok(action) = serde_json::from_str::<UserAction>(&held.command) else {
         return Vec::new();
     };
@@ -328,18 +463,104 @@ fn keep_for_retry(state: &mut ChatState, request_id: u64, params: &Value) -> boo
     true
 }
 
-/// Undo on the waiting answer: it never goes out, and its item is the run's again.
-pub(super) fn undo(state: &mut ChatState) -> Vec<Effect> {
-    let Some(held) = state.extras.panels.inbox_catch_up.held.take() else {
-        return Vec::new();
-    };
-    state.core.timers.cancel(TIMER);
+/// Undo on the answer `which` finds, the newest of them: it never goes out, and its item is open
+/// again with what was ticked on it. `None` when none waits.
+fn undo(
+    state: &mut ChatState,
+    context: &ChatContext,
+    which: impl Fn(&Held) -> bool,
+) -> Option<(Held, Vec<Effect>)> {
+    let run = &mut state.extras.panels.inbox_catch_up;
+    let at = run.held.iter().rposition(which)?;
+    let mut held = run.held.remove(at);
+    if let Some(card) = &held.card {
+        coordinator_board::show_open(state, card);
+    }
     let run = &mut state.extras.panels.inbox_catch_up;
     run.settled.retain(|(settled, _)| *settled != held.item);
-    held.holds
+    let action = serde_json::from_str::<UserAction>(&held.command).ok();
+    let picks = strings(action.as_ref().and_then(|action| action.param("picks")));
+    if !picks.is_empty() {
+        run.given_back.push(GivenBack {
+            item: held.item.clone(),
+            picks,
+        });
+    }
+    let effects = std::mem::take(&mut held.holds)
         .into_iter()
         .map(|hold| cancel(state, hold.id, held.until_ms, true))
-        .collect()
+        .collect();
+    arm(state, context);
+    state.core.request_publish();
+    Some((held, effects))
+}
+
+/// Undo in the open run: the answer to `item`.
+pub(super) fn undo_item(state: &mut ChatState, context: &ChatContext, item: &str) -> Vec<Effect> {
+    undo(state, context, |held| held.item == item)
+        .map(|(_, effects)| effects)
+        .unwrap_or_default()
+}
+
+/// Undo on the toast of press `id`. A notice's card opens again where it was answered.
+pub(super) fn undo_press(state: &mut ChatState, context: &ChatContext, id: u64) -> Vec<Effect> {
+    let Some((held, mut effects)) = undo(state, context, |held| held.id == id) else {
+        return vec![Effect::Toast {
+            level: "error".to_string(),
+            message: "Too late to undo. Your answer was already sent.".to_string(),
+        }];
+    };
+    steps::forget(state, &held.item);
+    if held.from == Place::Notice && !state.extras.panels.inbox_catch_up.open {
+        effects.extend(super::solo::open(state, context, &held.item));
+    }
+    effects
+}
+
+/// The newest waiting answer, as the dock's `undoToast`: the line under it names what it answered. One given in the open run has that run's own notice.
+pub(crate) fn undo_toast(state: &ChatState, now_ms: i64) -> Option<Value> {
+    let run = &state.extras.panels.inbox_catch_up;
+    let held = (run.held.iter().rev())
+        .find(|held| held.from != Place::Run || !run.open)
+        .filter(|held| held.until_ms > now_ms)?;
+    let typed = serde_json::from_str::<UserAction>(&held.command)
+        .ok()
+        .and_then(|action| typed(&action).map(str::to_string));
+    Some(json!({
+        "id": held.id,
+        "label": held.words,
+        "detail": held.title,
+        "undoLabel": "Undo",
+        "remainingMs": held.until_ms - now_ms,
+        // `typed` goes back into the Reply box of `row`, which the renderer owns.
+        "command": {
+            "type": "inboxCatchUp", "op": "undoHeld", "id": held.id, "typed": typed, "row": held.item,
+        },
+    }))
+}
+
+/// What was typed for `item` and still waits, for the Undo of the open run.
+pub(super) fn typed_for(state: &ChatState, item: &str) -> Option<String> {
+    let held = (state.extras.panels.inbox_catch_up.held.iter()).find(|held| held.item == item)?;
+    typed(&serde_json::from_str(&held.command).ok()?).map(str::to_string)
+}
+
+/// The answers ticked on the row `item` when it was answered and undone.
+pub(crate) fn picks_given_back(state: &ChatState, item: &str) -> Vec<String> {
+    (state.extras.panels.inbox_catch_up.given_back.iter())
+        .find(|given| given.item == item)
+        .map(|given| given.picks.clone())
+        .unwrap_or_default()
+}
+
+/// Whether an answer to `item` waits.
+pub(crate) fn is_held(state: &ChatState, item: &str) -> bool {
+    (state.extras.panels.inbox_catch_up.held.iter()).any(|held| held.item == item)
+}
+
+/// Whether the row `item` is out of the Inbox while its answer waits.
+pub(crate) fn hides(state: &ChatState, item: &str) -> bool {
+    (state.extras.panels.inbox_catch_up.held.iter()).any(|held| held.leaves && held.item == item)
 }
 
 fn cancel(state: &mut ChatState, hold: String, until_ms: i64, undo: bool) -> Effect {
@@ -365,11 +586,19 @@ fn cancel_call(request_id: u64, hold: &str) -> Effect {
 /// The clocks above: the wait ran out, and an Undo that got no answer goes again.
 pub(crate) fn tick(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     steps::tick(state);
-    let mut effects = if state.core.timer_fired(TIMER) {
-        flush(state, context)
-    } else {
-        Vec::new()
-    };
+    let mut effects = Vec::new();
+    if state.core.timer_fired(TIMER) {
+        let now = context.now_millis();
+        let waiting = &state.extras.panels.inbox_catch_up.held;
+        // The timer counts in fractions of a millisecond.
+        let due = (waiting.iter())
+            .take_while(|held| held.until_ms <= now + 1)
+            .count();
+        match due {
+            0 => arm(state, context),
+            due => effects.extend(send_up_to(state, context, due - 1)),
+        }
+    }
     if state.core.timer_fired(CANCEL_TIMER) {
         for at in 0..state.extras.panels.inbox_catch_up.cancels.len() {
             if state.extras.panels.inbox_catch_up.cancels[at]
@@ -423,14 +652,14 @@ fn unanswered(code: Option<&str>) -> bool {
     crate::session::reads::is_unreachable(code) || code == Some("serverStarting")
 }
 
-/// How long the waiting answer can still be taken back.
+/// How long the newest waiting answer can still be taken back.
 pub(super) fn left_ms(state: &ChatState, now_ms: i64) -> Option<i64> {
     state
         .extras
         .panels
         .inbox_catch_up
         .held
-        .as_ref()
+        .last()
         .map(|held| (held.until_ms - now_ms).max(0))
 }
 
@@ -461,14 +690,10 @@ pub(crate) fn settle(
             RpcOutcome::Err { code, .. }
                 if matches!(code.as_deref(), Some("notFound" | "unknownEndpoint"))
         );
-        let waiting = run
-            .held
-            .as_ref()
-            .is_some_and(|held| held.requests.contains(&request_id));
-        return if unknown && waiting {
-            flush(state, context)
-        } else {
-            Vec::new()
+        let waiting = (run.held.iter()).position(|held| held.requests.contains(&request_id));
+        return match waiting {
+            Some(at) if unknown => send_up_to(state, context, at),
+            _ => Vec::new(),
         };
     }
     let Some(at) = run

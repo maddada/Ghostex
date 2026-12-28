@@ -1,15 +1,16 @@
 //! What is on the ground around the islands: in the overview each strip's name over it, and the name of
 //! a strip as it comes into view.
 
-use ghostex_islands_core::{Frame, Rect, RowFrame, geom::lerp};
+use ghostex_islands_core::{Action, Frame, Rect, RowFrame, geom::lerp};
 use gpui::{
-    AnyElement, Corners, Div, Hsla, IntoElement as _, ParentElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, Corners, Div, Hsla, IntoElement as _, ParentElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use super::element::at;
 use super::lanes::lane_name;
 use super::stage::IslandsStage;
+use crate::GhostexGpuiApp;
 use crate::app::helpers::chrome_palette::*;
 use crate::app::helpers::floating_glass::*;
 use crate::app::helpers::titlebar::chrome_colors::*;
@@ -41,6 +42,23 @@ fn text(words: impl Into<String>, size: f32, color: Hsla) -> Div {
         .text_size(px(size))
         .text_color(color)
         .child(words.into())
+}
+
+impl GhostexGpuiApp {
+    pub(super) fn islands_in_overview(&self, cx: &App) -> bool {
+        let stage = self.islands.stage.as_ref().filter(|_| self.islands_on());
+        stage.is_some_and(|stage| stage.read(cx).scene.in_overview())
+    }
+
+    /// Whether the overview is what the window shows, for its button on the rail.
+    pub(crate) fn islands_overview_shown(&self, cx: &App) -> bool {
+        self.islands_in_overview(cx) && !self.islands_covered()
+    }
+
+    pub(crate) fn toggle_islands_overview(&mut self, cx: &mut Context<Self>) {
+        self.islands_act(Action::ToggleOverview, cx);
+        cx.notify();
+    }
 }
 
 impl IslandsStage {
@@ -78,7 +96,9 @@ impl IslandsStage {
     /// Which lane this is now, for a moment, at the top of the strip.
     fn arrived(&self, frame: &Frame, window: &Window) -> Option<AnyElement> {
         let (lane, shown) = frame.arrived?;
-        let name = lane_name(self.scene.lanes.get(lane)?);
+        // An empty one has its name in the middle.
+        let lane = self.scene.lanes.get(lane).filter(|lane| !lane.is_empty());
+        let name = lane_name(lane?);
         let view = self.scene.view();
         let y = view.y + self.scene.header + lerp(4.0, 12.0, shown);
         let ink = Hsla::from(chrome_ink());

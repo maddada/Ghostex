@@ -86,6 +86,8 @@ impl NativeChatView {
                 let chat=chat.clone();
                 move |window,cx| {
                     window.set_background_corner_radius(px(12.0 * appearance.scale));
+                    crate::app::helpers::glass_behind_window(window);
+                    crate::app::window::window_name::name_window(window, "Context", cx);
                     crate::app::window::popup_frame::strip_gpui_popup_window_frame(window);
                     crate::app::window::attach_gpui_app_modal_window_to_main_window(window,parent);
                     let view=cx.new(|cx| {

@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 use ghostex_hey_ghostex::words;
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, Keystroke, Pixels, ScrollHandle,
-    Subscription, Task, WeakEntity, Window, WindowBackgroundAppearance, div, point, px, size,
+    App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, Keystroke, Pixels, Point,
+    ScrollHandle, Subscription, Task, WeakEntity, Window, WindowBackgroundAppearance, div, point,
+    px, size,
 };
 use gpui_component::input::{
     IndentInline, InlineToken, InputContent, InputEvent, Position, TextareaState,
@@ -21,7 +22,7 @@ use super::card::{self, Card, Colors, Motion, Next};
 use super::card_list;
 use super::card_scene::{List, Mark, Scene};
 use super::drawing::{Stroke, Tool};
-use super::floating::{CARD_TITLE, Floating};
+use super::floating::{Floating, Piece};
 use super::screens;
 use super::state::{Stage, Talk};
 use crate::GhostexGpuiApp;
@@ -61,6 +62,8 @@ pub(super) struct CardWindow {
     pub(super) keyboard: bool,
     /// It has the keyboard only for the tools, and gives it back when they go.
     pub(super) keys_for_tools: bool,
+    #[cfg(target_os = "linux")]
+    watched: bool,
     glass: Option<FrozenGlass>,
     /// Not in the pictures of the screens that are being taken.
     pub(super) hidden: bool,
@@ -73,6 +76,10 @@ pub(super) struct CardWindow {
 impl CardWindow {
     pub(super) fn is_open(&self) -> bool {
         self.window.is_some()
+    }
+
+    pub(super) fn native(&self) -> Option<platform::NativeWindow> {
+        self.window.as_ref().map(|window| window.native)
     }
 
     pub(super) fn unseen(&self) -> bool {
@@ -237,8 +244,9 @@ impl GhostexGpuiApp {
             let window = wanted.then(|| {
                 let made = made.clone();
                 Floating::open(
-                    CARD_TITLE,
+                    Piece::Card,
                     frame,
+                    None,
                     WindowBackgroundAppearance::Transparent,
                     cx,
                     move |window, cx| {
@@ -286,6 +294,24 @@ impl GhostexGpuiApp {
         });
     }
 
+    /// The app's zoom is `by` times what it was, with Hey Ghostex on the screen.
+    pub(crate) fn zoom_hey_ghostex(&mut self, by: f32, cx: &mut Context<Self>) {
+        self.zoom_hey_ghostex_tab(by, cx);
+        let card = &mut self.hey_ghostex.card;
+        let Some(window) = card.window.as_mut() else {
+            return;
+        };
+        window.follow_zoom(by, cx);
+        card.frame = Some(window.frame);
+        let native = Some((window.native, window.scale));
+        if let Some(view) = &card.view {
+            view.update(cx, |view, cx| {
+                view.native = native;
+                cx.notify();
+            });
+        }
+    }
+
     /// The card has faded away: its window closes, unless it is to come back.
     fn hey_ghostex_card_gone(&mut self, cx: &mut Context<Self>) {
         let hey = &mut self.hey_ghostex;
@@ -296,31 +322,16 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The card goes for the pictures of the screens (`pen.rs`).
+    /// The card goes for the pictures of the screens (`pen.rs`), where they can't be taken without it.
     pub(super) fn hide_hey_ghostex_card(&mut self, cx: &mut Context<Self>) {
         self.hey_ghostex.card.hidden = true;
         self.hey_ghostex.card.unseen = false;
         self.redraw_hey_ghostex(cx);
     }
 
-    /// The pictures are taken: it comes back over them, with what is behind it now.
+    /// The pictures are taken: it is there again over them, as it was.
     pub(super) fn unhide_hey_ghostex_card(&mut self, cx: &mut Context<Self>) {
-        let hey = &mut self.hey_ghostex;
-        if hey.card.window.is_some()
-            && let (Some(talk), Some(frame)) = (hey.talk.as_ref(), hey.card.frame)
-            && let Some(entry) = talk
-                .screens
-                .iter()
-                .find(|entry| entry.screen.bounds.contains(&frame.center()))
-            && window_glass_active()
-        {
-            let (shot, screen) = (entry.shot.clone(), entry.screen.bounds);
-            let glass = glass_of(frame, move || Some(behind(&shot, screen, frame)));
-            if let Some(old) = hey.card.glass.replace(glass) {
-                old.forget(cx);
-            }
-        }
-        hey.card.hidden = false;
+        self.hey_ghostex.card.hidden = false;
         self.redraw_hey_ghostex(cx);
     }
 
@@ -340,12 +351,16 @@ impl GhostexGpuiApp {
             return;
         };
         let (handle, native) = (window.handle, window.native);
+        #[cfg(target_os = "linux")]
+        let once = self.hey_ghostex_cursor();
+        #[cfg(target_os = "linux")]
+        self.watch_hey_ghostex_presses(cx);
         cx.defer(move |cx| {
             // No window manager looks after this window on Linux, so none gives it the keyboard.
             #[cfg(target_os = "linux")]
             {
                 platform::show_window(native, true);
-                crate::linux_hyprland::keyboard::take();
+                crate::linux_hyprland::keyboard::take(once);
             }
             #[cfg(not(target_os = "linux"))]
             platform::focus_window(native);
@@ -353,6 +368,42 @@ impl GhostexGpuiApp {
                 view.update(cx, |view, cx| view.take_keys(types, window, cx))
             });
         });
+    }
+
+    /// While the user talks with the cursor, a press beside the card gives the keyboard back.
+    ///
+    /// CDXC:HeyGhostex 2026-12-28 WHY: X11 lets the card keep the keyboard after a click into an app that is in front already: no window manager looks after the card, so nothing tells anybody that the user is in the app now. What they typed there chose tools.
+    #[cfg(target_os = "linux")]
+    fn watch_hey_ghostex_presses(&mut self, cx: &mut Context<Self>) {
+        const EVERY: std::time::Duration = std::time::Duration::from_millis(16);
+        if std::mem::replace(&mut self.hey_ghostex.card.watched, true) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(EVERY).await;
+                let more = this.update(cx, |app, cx| {
+                    if app.hey_ghostex.talk.is_none() {
+                        app.hey_ghostex.card.watched = false;
+                        return false;
+                    }
+                    let window = app.hey_ghostex.card.window.as_ref();
+                    if let Some(native) = window.map(|window| window.native)
+                        && app.hey_ghostex_cursor()
+                        && platform::pressed_beside(native)
+                    {
+                        app.hey_ghostex_card_left(cx);
+                        // Whatever the card thinks: X11 may have given it back meanwhile.
+                        platform::give_keyboard_back(native);
+                    }
+                    true
+                });
+                if !more.unwrap_or(false) {
+                    return;
+                }
+            }
+        })
+        .detach();
     }
 
     /// The app the user is in has the keyboard again, and the card stays.
@@ -390,8 +441,27 @@ impl GhostexGpuiApp {
         });
     }
 
+    /// The mouse moved over the card, or left it.
+    pub(super) fn hey_ghostex_card_pointed(&mut self, at: Option<Point<Pixels>>) {
+        if let Some(talk) = self.hey_ghostex.talk.as_mut() {
+            talk.point(at);
+        }
+    }
+
+    /// A press on the tools or the card: nothing goes by itself just now, and a list the user works
+    /// in stays until they answer.
+    pub(super) fn hey_ghostex_touched(&mut self) {
+        if let Some(talk) = self.hey_ghostex.talk.as_mut() {
+            talk.touch();
+            if matches!(talk.stage, Stage::Choosing { .. }) {
+                talk.by_itself = None;
+            }
+        }
+    }
+
     /// A click anywhere on the card while it asks where the message goes.
     pub(super) fn hey_ghostex_card_pressed(&mut self, cx: &mut Context<Self>) {
+        self.hey_ghostex_touched();
         let asks = self
             .hey_ghostex
             .talk
@@ -411,24 +481,30 @@ impl GhostexGpuiApp {
         self.confirm_hey_ghostex(picked, cx);
     }
 
-    fn hey_ghostex_key(&mut self, stroke: &Keystroke, cx: &mut Context<Self>) {
+    pub(super) fn hey_ghostex_key(&mut self, stroke: &Keystroke, cx: &mut Context<Self>) {
+        self.hey_ghostex_touched();
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
         let key = stroke.key.as_str();
         let held = &stroke.modifiers;
         if matches!(talk.stage, Stage::Talking) {
+            // Otherwise the letters are the text's.
+            let tools = talk.draws || !talk.types();
             match key {
                 "escape" if talk.stroke.take().is_some() => {
                     return self.redraw_hey_ghostex_ink(cx);
                 }
+                "escape" if talk.opening_pen || !talk.screens.is_empty() => {
+                    return self.hey_ghostex_mouse(cx);
+                }
                 "tab" => return self.switch_hey_ghostex_keys(cx),
-                "z" if talk.draws && !held.alt => return self.undo_hey_ghostex_drawing(cx),
+                "z" if tools && !held.alt => return self.undo_hey_ghostex_drawing(cx),
                 _ if held.control || held.alt || held.platform => return,
-                "backspace" if talk.draws => return self.undo_hey_ghostex_drawing(cx),
-                "x" if talk.draws => return self.next_hey_ghostex_picture(cx),
-                "v" if talk.draws => return self.hey_ghostex_mouse(cx),
-                _ if talk.draws => {
+                "backspace" if tools => return self.undo_hey_ghostex_drawing(cx),
+                "x" if tools => return self.next_hey_ghostex_picture(cx),
+                "v" if tools => return self.hey_ghostex_mouse(cx),
+                _ if tools => {
                     if let Some(tool) = Tool::of_key(key) {
                         return self.use_hey_ghostex_tool(tool, cx);
                     }
@@ -468,7 +544,7 @@ impl GhostexGpuiApp {
             Stage::Going { .. } if key == "enter" => self.send_hey_ghostex_now(true, cx),
             Stage::Going { .. } if key == "escape" => self.undo_hey_ghostex(cx),
             Stage::Talking if key == "escape" => self.cancel_hey_ghostex(cx),
-            Stage::Talking if key == "enter" => self.finish_hey_ghostex_talk(Instant::now(), cx),
+            Stage::Talking if key == "enter" => self.finish_hey_ghostex_talk(cx),
             _ => {}
         }
     }
@@ -491,6 +567,8 @@ pub(super) struct CardView {
     scene: Option<Scene>,
     /// Something changed since `scene` was made.
     stale: bool,
+    /// It went for the pictures of the screens.
+    hidden: bool,
     /// Kept while they close.
     list: Option<List>,
     rows: ScrollHandle,
@@ -500,6 +578,7 @@ pub(super) struct CardView {
     /// What takes clicks now.
     places: Vec<(Bounds<Pixels>, f32)>,
     soon: Option<Task<()>>,
+    _left: Subscription,
     _observe: Subscription,
 }
 
@@ -554,6 +633,7 @@ impl CardView {
             motion: Motion::default(),
             scene: None,
             stale: true,
+            hidden: false,
             list: None,
             rows: ScrollHandle::new(),
             picked: 0,
@@ -561,6 +641,12 @@ impl CardView {
             rested: true,
             places: Vec::new(),
             soon: None,
+            _left: cx.observe_window_activation(window, |this: &mut Self, window, cx| {
+                // On Linux it comes and goes while Hyprland and X11 settle it, and a press tells it.
+                if !cfg!(target_os = "linux") && !window.is_window_active() {
+                    let _ = this.app.update(cx, |app, cx| app.hey_ghostex_card_left(cx));
+                }
+            }),
             _observe: cx.observe(redraw, |this, _, cx| {
                 this.stale = true;
                 cx.notify();
@@ -673,8 +759,10 @@ impl CardView {
         };
         let draws = talk.and_then(|talk| talk.stroke.as_ref()).is_some_and(over);
         let here = talk.is_some() && !hey.card.hidden && !draws && self.native.is_some();
+        // For the pictures it goes and comes back at once: nobody asked it to move.
+        let at_once = std::mem::replace(&mut self.hidden, hey.card.hidden) || hey.card.hidden;
         self.motion
-            .show(here, hey.card.sent, still || !self.see_through);
+            .show(here, hey.card.sent, still || at_once || !self.see_through);
         let level = talk
             .filter(|_| here)
             .and_then(|talk| talk.recording.as_ref())
@@ -684,6 +772,8 @@ impl CardView {
             .as_ref()
             .and_then(|scene| scene.count)
             .filter(|_| here);
+        let sends = self.scene.as_ref().and_then(|scene| scene.sends);
+        let sends = sends.filter(|_| here);
         let passed = now.duration_since(self.drawn).as_secs_f32();
         let dt = if self.rested {
             0.0
@@ -691,7 +781,7 @@ impl CardView {
             passed.min(if here { LONGEST_STEP } else { LAST_STEP })
         };
         self.drawn = now;
-        let next = self.motion.step(dt, count, level, still, now);
+        let next = self.motion.step(dt, count, sends, level, still, now);
         self.rested = next == Next::Nothing;
         self.soon = None;
         match next {

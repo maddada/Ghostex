@@ -78,6 +78,7 @@ pub(crate) async fn submit_http(
 
 /// In-process page answer submit with a known caller (`Autopilot`, `AutopilotSupervisor`,
 /// `VoiceAgent`, `FlowPageSeen`).
+#[crate::one_copy]
 pub(crate) async fn submit_from(
     state: Arc<AppState>,
     path: String,
@@ -87,6 +88,7 @@ pub(crate) async fn submit_from(
     submit_inner(state, path, None, body, Some(origin)).await
 }
 
+#[crate::one_copy]
 async fn submit_inner(
     state: Arc<AppState>,
     path: String,
@@ -600,6 +602,7 @@ pub(super) fn note_flow_page_seen(state: &AppState, record: &Value, answers: &Va
 /// (and `flow_page_seen`) through `submit`, silently without sending a chat message (CDXC:SessionChat
 /// 2026-12-06 DECISION). `false` for any other page, or one already answered, which Seen dismisses
 /// quietly via `set_removed` (session_chat_dismissed.rs).
+#[crate::one_copy]
 pub(crate) async fn mark_flow_page_seen(state: &AppState, id: &str) -> bool {
     let record = {
         let state_dir = state.paths.root_dir.clone();
@@ -647,6 +650,7 @@ pub(super) async fn deliver(
     .await
 }
 
+#[crate::one_copy]
 pub(crate) async fn deliver_message(
     state: &Arc<AppState>,
     project_id: String,
@@ -726,6 +730,7 @@ pub(crate) async fn deliver_message(
     (error, wait_for_idle)
 }
 
+#[crate::one_copy]
 async fn send_error(response: RoutedResponse) -> Option<String> {
     if response.response.status().is_success() {
         return None;

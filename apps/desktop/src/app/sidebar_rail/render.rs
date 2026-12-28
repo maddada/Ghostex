@@ -13,8 +13,8 @@ use gpui_component::ElementExt as _;
 use gpui_component::v_flex;
 
 use ghostex_gx_core::sidebar_rail::{
-    RAIL_FOOT_ITEM, RAIL_ITEMS, RailKept, RailSection, is_rail_foot_item, is_rail_window_item,
-    rail_item,
+    RAIL_ALL_PANES_ITEM, RAIL_FLOW_ITEM, RAIL_FOOT_ITEM, RAIL_ITEMS, RailKept, RailSection,
+    is_rail_foot_item, is_rail_window_item, rail_item,
 };
 
 use super::fold::{rail_attention_dot, rail_fold_clip};
@@ -71,9 +71,10 @@ pub(super) fn rail_button_artwork(face: &RailButtonFace, color: Hsla) -> AnyElem
 }
 
 /// Whether a lit `key` has something open to get back to, so it stays in sight when it is tucked
-/// away. Hey Ghostex listens all the time, and its pill shows that already.
+/// away. Hey Ghostex listens all the time, and its pill shows that already; the overview is left with
+/// a click on a pane.
 fn has_page(key: &str) -> bool {
-    key != "heyGhostex"
+    key != "heyGhostex" && key != RAIL_ALL_PANES_ITEM
 }
 
 /// The face of rail item `key`.
@@ -119,7 +120,7 @@ pub(crate) fn window_lights_tab(left: f32, top: f32) -> crate::app::element::Wor
     }
 }
 
-/// The straight 2px horizontal drop-reorder line (matching `native_sidebar/drag.rs::drop_line`).
+/// The straight 2px horizontal drop-reorder line (matching `native_sidebar/drop_lines.rs`).
 const RAIL_DROP_LINE_HEIGHT: f32 = 2.0;
 const RAIL_DROP_LINE_COLOR: u32 = 0x60a5fa;
 /// Padding above and below each rail slot so `pb + border_t + pt == RAIL_GAP` and the 2px drop
@@ -145,7 +146,7 @@ const RAIL_DASHED_LINE: f32 = 7.0;
 /// CDXC:Sidebar 2026-11-22 DECISION:
 /// User: the curved drop-position line (from `border_t_2` on a rounded rail button) looked wrong;
 /// use a plain straight horizontal line between icons (and separators), matching the sidebar's
-/// drag-reorder line (`native_sidebar/drag.rs::drop_line`).
+/// drag-reorder line (`native_sidebar/drop_lines.rs`).
 pub(super) fn rail_drop_slot(
     child: AnyElement,
     drop_target: Option<RailDropTarget>,
@@ -291,6 +292,7 @@ impl GhostexGpuiApp {
                     place,
                     separator: true,
                     window_kind: false,
+                    all_panes: false,
                     dot: false,
                 });
                 continue;
@@ -354,6 +356,7 @@ impl GhostexGpuiApp {
                 place,
                 separator: false,
                 window_kind: is_rail_window_item(key),
+                all_panes: key == RAIL_ALL_PANES_ITEM,
                 dot,
             });
         }
@@ -418,6 +421,7 @@ pub(super) struct SidebarRailKey {
     fullscreen: bool,
     window_active: bool,
     getting_started: Option<u8>,
+    overview: bool,
 }
 
 /// Cached GPUI view hosting the sidebar rail so frames driven only by child chat views (scroll
@@ -452,6 +456,9 @@ impl GhostexGpuiApp {
             fullscreen: window.is_fullscreen(),
             window_active: window.is_window_active(),
             getting_started: self.getting_started_rail_percent(cx),
+            overview: self
+                .sidebar_rail_item_state(RAIL_ALL_PANES_ITEM, cx)
+                .showing,
         };
 
         let app = cx.weak_entity();
@@ -613,10 +620,14 @@ impl GhostexGpuiApp {
         let window_kinds = top
             .kept
             .iter()
-            .take_while(|entry| entry.window_kind)
+            .take_while(|entry| entry.window_kind || entry.all_panes)
             .count();
         let under_them = top.kept.get(window_kinds);
-        if window_kinds > 0 && under_them.is_some_and(|entry| !entry.separator) {
+        if top.kept[..window_kinds]
+            .iter()
+            .any(|entry| entry.window_kind)
+            && under_them.is_some_and(|entry| !entry.separator)
+        {
             top.kept
                 .insert(window_kinds, rail_window_line(appearance.muted));
         }
@@ -955,6 +966,20 @@ impl GhostexGpuiApp {
         // The chord goes last, where the tooltip draws a trailing "(⌘P)" as its key icons.
         let tooltip = match rail_item_hotkey(&key) {
             Some(hotkey) => titlebar_tooltip_label(&name, hotkey).to_string(),
+            #[cfg(not(ghostex_web))]
+            None if key == RAIL_FLOW_ITEM && self.flow_button_goes_to_classic() => {
+                ghostex_i18n::tr("Switch to Classic").to_string()
+            }
+            #[cfg(not(ghostex_web))]
+            None if key == RAIL_FLOW_ITEM && !self.islands_on() => {
+                ghostex_i18n::tr("Switch to Flow").to_string()
+            }
+            // The web build has no Flow, so no overview.
+            #[cfg(not(ghostex_web))]
+            None if key == RAIL_ALL_PANES_ITEM => {
+                let keys = crate::app::islands::overview_chord_label();
+                format!("{} ({keys})", ghostex_i18n::tr(&name))
+            }
             None => name,
         };
         let color = if key == "heyGhostex" {
@@ -983,11 +1008,18 @@ impl GhostexGpuiApp {
             .when(key == "remote", |button| {
                 // Preserve Remote's keyboard focus stop and visible ring when moved.
                 let ring = appearance.ring;
-                button.focusable().tab_stop(true).focus_visible(move |v| {
-                    v.shadow(crate::app::native_sidebar::focus_order::sidebar_focus_ring(
-                        ring, 1., true,
-                    ))
-                })
+                button
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(move |v| {
+                        v.shadow(crate::app::native_sidebar::focus_order::sidebar_focus_ring(
+                            ring, 1., true,
+                        ))
+                    })
+                    // A press leaves the keyboard where it is, as `rail_plain_button` does.
+                    .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                        window.prevent_default();
+                    })
             })
             .relative()
             .flex_shrink_0()
@@ -1435,6 +1467,7 @@ fn rail_window_line(color: Hsla) -> RailEntry {
         place: RailPlace::Kept,
         separator: true,
         window_kind: false,
+        all_panes: false,
         dot: false,
     }
 }

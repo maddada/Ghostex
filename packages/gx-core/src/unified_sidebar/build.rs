@@ -178,6 +178,9 @@ impl UnifiedStatus {
 /// no yellow working dot: a card's status is also what its folded header's dot shows, and headers
 /// don't count workers.
 pub(crate) fn unified_row_status(row: &SessionRow) -> Option<UnifiedStatus> {
+    if row.muted {
+        return None;
+    }
     if !row.is_worker() {
         return unified_status(row);
     }
@@ -190,7 +193,9 @@ pub(crate) fn unified_row_status(row: &SessionRow) -> Option<UnifiedStatus> {
 
 /// The status a row shows, most urgent first, in the order the classic row's dots use.
 pub fn unified_status(row: &SessionRow) -> Option<UnifiedStatus> {
-    if row.awaiting_approval {
+    if row.muted {
+        None
+    } else if row.awaiting_approval {
         Some(UnifiedStatus::Approval)
     } else if row.has_question() {
         Some(UnifiedStatus::Question)

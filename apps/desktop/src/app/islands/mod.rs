@@ -6,7 +6,7 @@
 //! `packages/islands-core` knows where islands and lanes are and how they move. Here: `switch` (which
 //! of the two this window shows), `saved` (the lanes in the window's saved layout), `open` (what
 //! opening or closing a session does), `chats`, `terminals` and `pages` (the live ones), `body`,
-//! `terminal_pane` and `page_pane` (what an island shows of them), `from_sidebar` (a session dragged there from the sidebar), `flow` (the sidebar's projects, which the
+//! `terminal_pane` and `page_pane` (what an island shows of them), `from_sidebar` (a session dragged there from the sidebar), `empty_project` (a strip with nothing open), `flow` (the sidebar's projects, which the
 //! strips are: the window only knows what of each is open and where), `lanes` (what happens to whole strips),
 //! `stage` with `driver`, `pointer`, `element`, `bar`, `bar_buttons`, `menu` and `overview` (what is on screen),
 //! `picture` and `bar_picture` (how a chat and its bar are drawn while they move or are small),
@@ -34,6 +34,8 @@ mod body;
 mod caption;
 mod card;
 mod chats;
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+mod close_window;
 mod code_runtimes;
 mod comeback;
 // Never in a published app: the freeze detector's feature is what sets a local start's build apart
@@ -43,6 +45,7 @@ pub(crate) mod control;
 mod doorstep;
 mod driver;
 mod element;
+mod empty_project;
 mod finishing;
 mod flow;
 mod from_sidebar;
@@ -77,6 +80,7 @@ mod project;
 mod saved;
 mod stage;
 pub(crate) mod start;
+mod start_failed;
 mod switch;
 mod tabs;
 mod terminal_pane;
@@ -88,6 +92,8 @@ mod views;
 pub(crate) mod words;
 
 pub(crate) use chats::workspace_key;
-pub(crate) use keys::key_goes_where_a_swipe_stops;
+pub(crate) use keys::{
+    key_goes_where_a_swipe_stops, overview_chord_label, overview_key_over_the_strip,
+};
 pub(crate) use page_history::ISLAND_PAGE_PANE;
 pub(crate) use switch::Islands;

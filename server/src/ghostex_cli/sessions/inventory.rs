@@ -301,9 +301,82 @@ fn cli_session_list_from(
         None => call_gxserver_rpc("/api/readPresentationSnapshot", &snapshot_params, flags)?,
     };
     let snapshot = presentation_response.get("snapshot");
+    let recent_projects = recent_projects_response
+        .and_then(|response| response.get("recentProjects"))
+        .cloned()
+        .unwrap_or_else(|| json!([]));
+    Ok(build_cli_session_list_object(
+        &active_projects,
+        &project_by_id,
+        &listed_sessions,
+        recent_projects,
+        sessions_response.get("requestId"),
+        snapshot,
+        false,
+        None,
+    ))
+}
+
+/// In-process counterpart to [`cli_session_list_from`] used by gxserver's `sessionsList` stream:
+/// consumes borrowed project rows, live (non-stopped) sessions, recent projects, and the cached
+/// full presentation snapshot directly without loopback HTTP serialization.
+pub(crate) fn assemble_cli_session_list_in_process(
+    projects: &[Value],
+    recent_projects: Vec<Value>,
+    sessions: &[Value],
+    revision: &Value,
+    snapshot: &Value,
+    chosen_icon_refs: bool,
+) -> Value {
+    let active_projects: Vec<&Value> = projects
+        .iter()
+        .filter(|project| is_active_gxserver_inventory_project(project))
+        .collect();
+    let mut project_by_id: HashMap<Option<String>, &Value> =
+        HashMap::with_capacity(active_projects.len());
+    for project in &active_projects {
+        project_by_id.insert(value_key(project.get("projectId")), *project);
+    }
+    let listed_sessions: Vec<&Value> = sessions
+        .iter()
+        .filter(|session| project_by_id.contains_key(&value_key(session.get("projectId"))))
+        .filter(|session| !is_stopped_gxserver_session(session))
+        .collect();
+    build_cli_session_list_object(
+        &active_projects,
+        &project_by_id,
+        &listed_sessions,
+        Value::Array(recent_projects),
+        Some(revision),
+        Some(snapshot),
+        true,
+        Some(chosen_icon_refs),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_cli_session_list_object(
+    active_projects: &[&Value],
+    project_by_id: &HashMap<Option<String>, &Value>,
+    listed_sessions: &[&Value],
+    recent_projects: Value,
+    revision: Option<&Value>,
+    snapshot: Option<&Value>,
+    filter_snapshot_order_to_listed: bool,
+    slim_chosen_icon_refs: Option<bool>,
+) -> Value {
     let snapshot_sessions = snapshot.and_then(|snapshot| snapshot.get("sessions"));
     let presentation_by_session_key = presentation_session_map(snapshot_sessions);
-    let presentation_order_by_session_key = presentation_session_order_map(snapshot_sessions);
+    let presentation_order_by_session_key = if filter_snapshot_order_to_listed {
+        let listed_keys: std::collections::HashSet<String> = listed_sessions
+            .iter()
+            .map(|session| cli_session_key(session.get("projectId"), session.get("sessionId")))
+            .filter(|key| !key.is_empty())
+            .collect();
+        presentation_session_order_map_filtered(snapshot_sessions, &listed_keys)
+    } else {
+        presentation_session_order_map(snapshot_sessions)
+    };
     let cli_sessions: Vec<Value> = listed_sessions
         .iter()
         .enumerate()
@@ -364,6 +437,9 @@ fn cli_session_list_from(
         "autopilotSupervisorProject",
         // The No project project (server/src/no_project/project.rs), found by gxserver's folder.
         "isNoProject",
+        // Muted by itself or with its Space (inbox_list/mutes.rs).
+        "muted",
+        "mutedBySpace",
         // CDXC:Projects 2026-11-20 WHY: whether the project's folder is missing and why are read by
         // gxserver's folder watch (project_folder_problem.rs); the phone draws the header's mark and
         // its sheet from them.
@@ -387,7 +463,13 @@ fn cli_session_list_from(
             active_projects
                 .iter()
                 .map(|project| {
-                    let mut merged = (*project).clone();
+                    let mut merged = match slim_chosen_icon_refs {
+                        None => (*project).clone(),
+                        Some(false) => crate::domain::repository::slim_project(project),
+                        Some(true) => {
+                            crate::domain::repository::slim_project_with_chosen_icon_ref(project)
+                        }
+                    };
                     let project_id = value_key(project.get("projectId"));
                     let discovered = project_id
                         .as_ref()
@@ -429,14 +511,8 @@ fn cli_session_list_from(
                 .collect(),
         ),
     );
-    result.insert(
-        "recentProjects".to_string(),
-        recent_projects_response
-            .and_then(|response| response.get("recentProjects"))
-            .cloned()
-            .unwrap_or_else(|| json!([])),
-    );
-    insert_present(&mut result, "revision", sessions_response.get("requestId"));
+    result.insert("recentProjects".to_string(), recent_projects);
+    insert_present(&mut result, "revision", revision);
     result.insert("sessions".to_string(), Value::Array(cli_sessions));
     /*
      * CDXC:Sessions 2026-07-12-00:00:
@@ -526,7 +602,7 @@ fn cli_session_list_from(
         "capabilities",
         snapshot.and_then(|snapshot| snapshot.get("capabilities")),
     );
-    Ok(Value::Object(result))
+    Value::Object(result)
 }
 
 /// One key (`discoveredIconDataUrl`, `workTracker`) per projectId from the
@@ -570,6 +646,27 @@ fn presentation_session_order_map(sessions: Option<&Value>) -> HashMap<String, u
             let key = cli_session_key(session.get("projectId"), session.get("sessionId"));
             if !key.is_empty() {
                 map.entry(key).or_insert(index);
+            }
+        }
+    }
+    map
+}
+
+/// Assigns contiguous `0, 1, 2, ...` `sortOrder` indices over only the presentation sessions that
+/// belong to `listed_keys`, matching the indices produced after `onlySessions` snapshot filtering
+/// without cloning or filtering the snapshot array.
+fn presentation_session_order_map_filtered(
+    sessions: Option<&Value>,
+    listed_keys: &std::collections::HashSet<String>,
+) -> HashMap<String, usize> {
+    let mut map = HashMap::with_capacity(listed_keys.len());
+    if let Some(list) = sessions.and_then(Value::as_array) {
+        let mut index = 0usize;
+        for session in list {
+            let key = cli_session_key(session.get("projectId"), session.get("sessionId"));
+            if !key.is_empty() && listed_keys.contains(&key) {
+                map.entry(key).or_insert(index);
+                index += 1;
             }
         }
     }

@@ -175,7 +175,7 @@ pub(super) fn press(
         id: next_request_id(),
         label: done_label(back.len(), section),
         stayed: stayed_label(stayed),
-        expires_at_ms: context.now_millis() + super::actions::UNDO_TOAST_MS,
+        expires_at_ms: context.now_millis() + super::actions::quiet_undo_ms(context),
         back,
     });
     state.core.request_publish();

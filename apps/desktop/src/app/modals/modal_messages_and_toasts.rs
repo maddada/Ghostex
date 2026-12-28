@@ -188,7 +188,7 @@ impl GhostexGpuiApp {
         self.app_toast_epoch = self.app_toast_epoch.wrapping_add(1);
         toast.epoch = self.app_toast_epoch;
         let auto_dismiss =
-            (!toast.persistent).then(|| (toast.id.clone(), toast.epoch, toast.duration_ms));
+            (!toast.persistent).then(|| (toast.id.clone(), toast.epoch, toast.shown_ms()));
         if let Some(existing) = self
             .app_toasts
             .iter_mut()
@@ -218,6 +218,9 @@ impl GhostexGpuiApp {
                 self.accept_gpui_switch_request_toast(None, cx);
             }
             GpuiAppToastAction::ChatUndo(undo) => undo.run(cx),
+            GpuiAppToastAction::FirstUsePart { name, title } => {
+                self.wait_for_first_use_part(name, title, cx, |_, _, _| {});
+            }
             GpuiAppToastAction::OpenAccounts { provider } => {
                 self.open_gpui_settings_accounts_page_for_provider(provider.as_deref(), None, cx);
             }
@@ -264,6 +267,9 @@ impl GhostexGpuiApp {
             }
             GpuiAppToastAction::OpenAgentSettings => {
                 self.open_gpui_settings_tab("agents", None, cx);
+            }
+            GpuiAppToastAction::OpenSyncSettings { .. } => {
+                self.open_gpui_settings_tab("sync", None, cx);
             }
             GpuiAppToastAction::InstallAgent {
                 agent_id,

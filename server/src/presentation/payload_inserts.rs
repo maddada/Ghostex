@@ -154,7 +154,8 @@ pub(crate) struct SessionChatQueuePresentationCounts {
 }
 
 impl SessionChatQueuePresentationCounts {
-    fn add(&mut self, text: &str, state: &str) {
+    /// `held`: a new chat's message that waits for its worktree, which is no queue to look at.
+    fn add(&mut self, text: &str, state: &str, held: bool) {
         self.total += 1;
         self.failed +=
             u64::from(state == crate::session_chat_queue::SESSION_CHAT_QUEUE_STATE_FAILED);
@@ -162,7 +163,8 @@ impl SessionChatQueuePresentationCounts {
         // A startup send can also be the user's own message, so use the sender
         // envelope and the bare notices emitted by the coordinator runtime.
         let text = text.trim();
-        if !text.starts_with("Ghostex thread report:")
+        if !held
+            && !text.starts_with("Ghostex thread report:")
             && !text.starts_with("Ghostex thread note:")
             && !text.starts_with("Ghostex active pipeline check:")
             && !text.starts_with("Ghostex active trigger:")
@@ -190,9 +192,10 @@ pub(crate) fn read_session_chat_queue_counts(
     db: &Connection,
 ) -> HashMap<(String, String), SessionChatQueuePresentationCounts> {
     let mut counts = HashMap::new();
-    let Ok(mut statement) =
-        db.prepare("SELECT projectId, sessionId, text, state FROM session_chat_queued_prompts")
-    else {
+    let Ok(mut statement) = db.prepare(
+        "SELECT projectId, sessionId, text, state, startupSend = 1 AND paused = 1
+         FROM session_chat_queued_prompts",
+    ) else {
         return counts;
     };
     let Ok(mut rows) = statement.query([]) else {
@@ -205,10 +208,11 @@ pub(crate) fn read_session_chat_queue_counts(
             row.get_ref(2).ok().and_then(|v| v.as_str().ok()),
             row.get_ref(3).ok().and_then(|v| v.as_str().ok()),
         ) {
-            counts
-                .entry((project, session))
-                .or_default()
-                .add(text, state);
+            counts.entry((project, session)).or_default().add(
+                text,
+                state,
+                row.get(4).unwrap_or(false),
+            );
         }
     }
     counts
@@ -259,7 +263,8 @@ pub(crate) fn insert_session_chat_queue_session_projection(
     if let Some(object) = session.as_object_mut() {
         let mut counts = SessionChatQueuePresentationCounts::default();
         for prompt in &snapshot.queue {
-            counts.add(&prompt.text, &prompt.state);
+            let held = prompt.startup_send && prompt.paused;
+            counts.add(&prompt.text, &prompt.state, held);
         }
         counts.insert(object);
     }

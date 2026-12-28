@@ -22,6 +22,7 @@ pub(crate) mod device_checks;
 mod disclosure;
 pub(crate) mod drag;
 mod drag_source;
+mod drop_lines;
 mod empty;
 pub(crate) mod extension_panel;
 #[cfg(not(ghostex_web))]
@@ -50,6 +51,7 @@ mod machines;
 mod menu_state;
 mod menu_tile_fit;
 mod move_to_project;
+mod muted;
 mod own_line;
 /// The sidebar menu's row metrics, which the coordinator board's card menu takes too.
 pub(crate) use menu_state::{
@@ -80,6 +82,7 @@ mod scroll;
 pub(crate) use scroll::{FLASH_SECONDS, paint_flash_ring};
 mod scroll_fade;
 mod section_move;
+mod section_rows;
 mod sections;
 mod selection_drag;
 pub(crate) mod selectors;
@@ -91,11 +94,13 @@ mod space_drag;
 mod space_gesture;
 mod space_hold;
 mod space_row_fit;
+mod space_tabs;
 mod space_tint;
 pub(crate) mod state;
 pub(crate) mod status;
 mod sticky;
 pub(crate) mod threads;
+mod unsend_card;
 // The Unified store builds the Project sidebar's "N older threads" row for its cards (gx_store/unified_sidebar.rs).
 pub(crate) use threads::OlderThreadsRow;
 #[cfg(not(ghostex_web))]

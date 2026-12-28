@@ -262,6 +262,7 @@ action_kinds! {
     MarkAllInboxRead => "markAllInboxRead",
     UndoMarkAllInboxRead => "undoMarkAllInboxRead",
     MarkInboxUnread => "markInboxUnread",
+    RecentReply => "recentReply",
     QuestionRestore => "questionRestore",
     PageOpened => "pageOpened",
     QuestionsReply => "questionsReply",

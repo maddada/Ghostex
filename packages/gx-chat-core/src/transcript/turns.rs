@@ -40,117 +40,17 @@ pub struct CompletedWorkTurn {
     pub answer_id: Option<String>,
 }
 
-/// One compact row in summary mode.
+/// A prompt that opened a turn and the reply it got, for the minimap's rail.
 #[derive(Clone, Debug, PartialEq)]
-pub struct SummaryModeTurn {
-    pub active: bool,
-    pub active_work: Vec<ChatRow>,
-    /// The replies the agent gave before `final_message` in the same turn, oldest first.
-    pub earlier_replies: Vec<ChatRow>,
-    pub final_message: Option<ChatRow>,
+pub struct PromptTurn {
     pub user: ChatRow,
-    /// The rows that end a turn the agent wrote no reply to (a command's output, an interruption).
-    pub outcome: Vec<ChatRow>,
-    /// While the turn runs: the id of the agent's newest row, whose tool calls start open so the
-    /// running call shows. `None` once the turn has settled.
-    pub running_row: Option<String>,
-    /// The agent's messages in the turn that hold generated content (a page card, a question form
-    /// or a chart), drawn in full under the prompt and never inside a fold (`content_rows`).
-    pub cards: Vec<ChatRow>,
-    /// Where the running work starts in `active_work`: past the reply the agent gave before
-    /// something woke it again in the same turn (`summary_mode_turns`), else 0.
-    pub running_from: usize,
-}
-
-/// The agent's rows of `work` that hold generated content: a published page's card, a question
-/// form that asks something, or a chart.
-///
-/// CDXC:SessionChat 2026-10-27 DECISION:
-/// User: "in summary mode view please make the inline htmls appear shown not hidden under folds so i can scroll to older inline htmls", then "when i pick "Summary" please always show these: "Html" "Q&A" "Charts", messages that contain them shouoldn't be hidden under toggles". In summary mode every message of a turn that holds a page card (```visual page from `ghostex show`), a question form or a chart is drawn in full under the prompt, and the turn's "Agent reply" and "Active work" folds leave it out, so it is never folded and never drawn twice. Supersedes the same day's rule that hoisted only the cards and only while their fold was closed. Normal mode is unchanged.
-/// SEE-ALSO: apps/desktop/src/app/native_chat/transcript.rs and apps/mobile/app/src/chat/native/transcript/TranscriptItemRow.tsx draw them.
-pub fn content_rows(work: &[ChatRow]) -> Vec<ChatRow> {
-    work.iter()
-        .filter(|row| row.role == ChatRole::Assistant && row.id != STREAMING_ID)
-        .filter(|row| {
-            !crate::transcript::question_forms::content_fences(
-                &crate::transcript::prose::prose_markdown(&row.blocks),
-            )
-            .is_empty()
-        })
-        .cloned()
-        .collect()
-}
-
-/// The rows of a summary turn drawn in full under the prompt: those holding a page or a chart, and
-/// those asking a question that still waits on the reader (`waiting`, by message id), a form or
-/// one-click answers alike, in the order they came.
-///
-/// CDXC:SessionChat 2026-11-12 DECISION: User, on the Summary view page (Q2766), of what may show besides their messages and the newest reply: "questions and forms still waiting on the user (fold once answered), pages and charts the agent made (as today), pictures the agent opened as a strip under the closed reply, and Interrupted and command output lines". A form or a one-click question stays drawn in full only until it is answered, then it folds into the turn's "Agent reply" like any reply; pages and charts keep the 2026-10-27 rule. Everything else hides, answered forms and work item cards included. Supersedes, for forms, the 2026-10-27 rule above that kept every form in full.
-pub fn summary_cards(
-    work: &[ChatRow],
-    cards: &[ChatRow],
-    waiting: impl Fn(&str) -> bool,
-) -> Vec<ChatRow> {
-    use crate::transcript::question_forms::{content_fences, ContentKind};
-    work.iter()
-        .filter(|row| row.role == ChatRole::Assistant && row.id != STREAMING_ID)
-        .filter(|row| {
-            let carded = cards.iter().any(|card| card.id == row.id);
-            (carded
-                && content_fences(&crate::transcript::prose::prose_markdown(&row.blocks))
-                    .iter()
-                    .any(|fence| fence.kind != ContentKind::Form))
-                || waiting(&row.id)
-                || starts_helpers(row)
-        })
-        .cloned()
-        .collect()
-}
-
-/// Whether a row made the Antigravity call that started helpers, whose card is the only place the
-/// chat shows them.
-///
-/// CDXC:SessionChat 2026-11-29 DECISION:
-/// User, on the mockup page for the agent GUI picks (Q5521, option B): Antigravity's helpers show as a card in the chat where they were started and not in the Subagents pill, "One place only". Quiet View folds a turn's work away, so with the pill gone the card would show nowhere unless its row is drawn like a page or a chart; this adds it to what Q2766 (above) lets a summary turn show.
-fn starts_helpers(row: &ChatRow) -> bool {
-    row.blocks.iter().any(|block| {
-        matches!(
-            block,
-            ChatBlock::ToolCall { call_id: Some(id), .. }
-                if id.starts_with(crate::transcript::workflow_card::HELPERS_CARD_PREFIX)
-        )
-    })
-}
-
-/// The closed line above the newest reply that holds the turn's earlier replies and the messages
-/// other agents sent into it: "2 earlier replies · 1 report".
-pub fn earlier_label(earlier: &[&ChatMessage]) -> String {
-    let reports = earlier
-        .iter()
-        .filter(|row| is_agent_conversation(row))
-        .count();
-    let replies = earlier.len() - reports;
-    let mut parts = Vec::new();
-    if replies > 0 {
-        parts.push(format!(
-            "{replies} earlier {}",
-            if replies == 1 { "reply" } else { "replies" }
-        ));
-    }
-    if reports > 0 {
-        parts.push(format!(
-            "{reports} {}",
-            if reports == 1 { "report" } else { "reports" }
-        ));
-    }
-    parts.join(" \u{b7} ")
+    /// `None` while the turn has no reply, or is the newest and still runs.
+    pub final_message: Option<ChatRow>,
 }
 
 /// A message between agents: another agent's message delivered into the chat (an orchestrator's
 /// brief, a thread's report, `ghostex agents send`) rather than the user's own words.
 ///
-/// CDXC:SessionChat 2026-10-27 DECISION:
-/// User: "when i use summary we should hide messages to and from agents under the "Agent reply" collapsed areas there". In summary mode a message from another agent opens no turn of its own: it and the agent's answer to it fold into the "Agent reply" of the turn the user's own prompt opened, beside the agent's replies, so the summary is the user's own conversation. A chat that starts with one (a thread's brief) still opens its first turn with it. The agent's own sends to other agents are tool calls, already inside the folds.
 pub fn is_agent_conversation(message: &ChatMessage) -> bool {
     if message.role != ChatRole::User {
         return false;
@@ -207,141 +107,44 @@ fn is_accepted_user_prompt(message: &ChatMessage) -> bool {
     message.role == ChatRole::User && !message.queued && suppressed_turn_label(message).is_none()
 }
 
-/// A row that opens a summary-mode turn: a prompt the agent took, or a slash command the reader
+/// A row that opens a turn on the minimap's rail: a prompt the agent took, or a slash command the reader
 /// sent. A row the list never shows opens nothing.
 pub fn opens_turn(message: &ChatMessage) -> bool {
     (is_accepted_user_prompt(message) || is_command_turn(message)) && !is_hidden_message(message)
 }
 
-/// One compact row per genuine user prompt, paired with its settled final reply.
-///
-/// CDXC:SessionChat 2026-10-13 DECISION: User: "ok if the issue was that i had summary mode on, i think we should just expand the currently running agent's work even in this status you know? (the stuff under the last user message basically needs to not be all hidden like this)" and "also yea why not, if you can show the description of the tool call would be nice". While a summary-mode turn runs, its "Active work" fold starts open (`workOpen`) and the agent's newest row opens its tool calls (`running_row`, `toolsOpen`), so the work under the last prompt shows as it does with summary mode off; the reader can close the fold for the rest of that turn, and the settled turn folds as before. (A tool row's description label, which this decision first gave Simple mode, now applies in every mode: see `tool_description` in `tool_summary.rs`.) Supersedes the same day's rule that kept the newest message and running row in view under a closed fold. Exception (the chat look's contributor, 2026-11-09, merged by the user): under Agent work Reduced and Quiet the running work starts shut and Quiet hides it while the agent runs (`presentation::turn_items`).
-pub fn summary_mode_turns(
+/// One entry per genuine user prompt, paired with its settled final reply. A message from another
+/// agent opens none, but for the one a chat starts with (a thread's brief).
+pub fn prompt_turns(
     messages: &[ChatRow],
     final_assistant_message_ids: &[String],
     is_working: bool,
-) -> Vec<SummaryModeTurn> {
-    let mut turns: Vec<SummaryModeTurn> = Vec::new();
-    let wakes: Vec<&str> = (0..messages.len())
-        .filter(|at| opens_omp_turn(messages, *at))
-        .map(|at| messages[at].id.as_str())
-        .collect();
+) -> Vec<PromptTurn> {
+    let mut turns: Vec<PromptTurn> = Vec::new();
     for message in messages {
         // A held prompt (agent-CLI queue row, mid-turn send echo) has not started its own response
-        // yet: it stays inside the working turn's activeWork instead of opening a turn whose reply
-        // would never come.
+        // yet, so it opens no turn.
         if opens_turn(message)
             && (turns.is_empty()
                 || !(is_agent_conversation(message)
                     || crate::transcript::internal_wake::is_system_prompt(message)))
         {
-            turns.push(SummaryModeTurn {
-                active: false,
-                active_work: Vec::new(),
-                earlier_replies: Vec::new(),
-                final_message: None,
+            turns.push(PromptTurn {
                 user: message.clone(),
-                outcome: Vec::new(),
-                running_row: None,
-                cards: Vec::new(),
-                running_from: 0,
+                final_message: None,
             });
         } else if let Some(current) = turns.last_mut() {
-            current.active_work.push(message.clone());
             if final_assistant_message_ids.contains(&message.id) {
                 current.final_message = Some(message.clone());
             }
         }
     }
-    for turn in &mut turns {
-        // The "Worktree ready" line is no work of the agent's: it stays right under the prompt.
-        let (ready, work) = std::mem::take(&mut turn.active_work)
-            .into_iter()
-            .partition::<Vec<_>, _>(|row| is_worktree_ready_row(row));
-        turn.active_work = work;
-        turn.cards = content_rows(&turn.active_work);
-        if let Some(final_message) = &turn.final_message {
-            turn.earlier_replies = earlier_replies(&turn.active_work, final_message, &wakes);
-        }
-        let final_at = turn.final_message.as_ref().and_then(|final_message| {
-            turn.active_work
-                .iter()
-                .position(|row| row.id == final_message.id)
-        });
-        let ended = turn
-            .active_work
-            .iter()
-            .enumerate()
-            .filter(|(at, row)| {
-                // A compaction after the reply, or under a `/compress` that has none, is the seam
-                // before the next turn, as in verbose mode.
-                let seam = final_at.is_none_or(|final_at| *at > final_at);
-                is_command_output_turn(row)
-                    || suppressed_turn_label(row).as_deref() == Some("Interrupted")
-                    || crate::transcript::delivery_notice::is_delivery_notice(row)
-                    || (seam
-                        && is_turn_seam(row)
-                        && !crate::transcript::published_pages::is_published_page_row(row))
-                    // A side question stays in view in summary mode too.
-                    || crate::transcript::side_question::is_side_question_message(row)
-            })
-            .map(|(_, row)| row.clone());
-        turn.outcome = ready.into_iter().chain(ended).collect();
-    }
     if is_working {
         if let Some(newest) = turns.last_mut() {
-            // CDXC:SessionChat 2026-11-12 DECISION: User picked "build this fix" on the Summary view page (Q2765): work after a reply in the same turn must not hide. A thread's report or a background task that wakes the agent after it replied makes that reply final (`final_assistant_message_ids`) while the turn opens no new row, so the turn drew the old reply and nothing of the running work until the agent finished. While the newest turn runs, a reply it already has is one of its earlier replies, with the reports that came after it, and the work after them is the turn's Active work.
-            if let Some(reply) = newest.final_message.take() {
-                let after = newest
-                    .active_work
-                    .iter()
-                    .position(|row| row.id == reply.id)
-                    .map_or(newest.active_work.len(), |at| at + 1);
-                newest.earlier_replies.push(reply);
-                newest.earlier_replies.extend(
-                    newest.active_work[after..]
-                        .iter()
-                        .filter(|row| is_agent_conversation(row) && !is_hidden_message(row))
-                        .cloned(),
-                );
-                newest.running_from = after;
-            }
-            newest.active = true;
-            newest.running_row = newest
-                .active_work
-                .iter()
-                .rev()
-                .find(|row| matches!(row.role, ChatRole::Assistant | ChatRole::Reasoning))
-                .map(|row| row.id.clone());
+            newest.final_message = None;
         }
     }
     turns
-}
-
-/// CDXC:SessionChat 2026-09-26 DECISION: User: in summary mode, expanding "Agent reply" must show all of the agent's replies to that prompt, not only the last one. A turn the harness broke up (a background task finishing, a held prompt) gets one reply per stretch, the same replies verbose mode leaves outside its "Worked for" folds; text before the final reply inside its own stretch is still commentary.
-///
-/// `wakes` are the OMP rows that woke the agent after a reply (`opens_omp_turn`), which end a
-/// stretch as a background task's user row does.
-fn earlier_replies(work: &[ChatRow], final_message: &ChatMessage, wakes: &[&str]) -> Vec<ChatRow> {
-    let Some(final_at) = work.iter().position(|row| row.id == final_message.id) else {
-        return Vec::new();
-    };
-    let mut replies = Vec::new();
-    let mut reply: Option<&ChatRow> = None;
-    for row in &work[..final_at] {
-        if row.role == ChatRole::User || wakes.contains(&row.id.as_str()) {
-            if let Some(settled) = reply.take() {
-                replies.push(settled.clone());
-            }
-            // Another agent's message folds in among the replies (`is_agent_conversation`).
-            if is_agent_conversation(row) && !is_hidden_message(row) {
-                replies.push(row.clone());
-            }
-        } else if has_agent_response_content(row) {
-            reply = Some(row);
-        }
-    }
-    replies
 }
 
 pub fn is_visible_assistant_artifact(message: &ChatMessage) -> bool {
@@ -362,7 +165,7 @@ pub fn partition_completed_work(
     let mut visible_artifacts = Vec::new();
     let mut collapsed_work = Vec::new();
     for message in messages {
-        // The "Interrupted" marker stays in view as it does in summary mode; Claude's used to be a user row, gxserver's own is a system row.
+        // The "Interrupted" marker stays in view; Claude's used to be a user row, gxserver's own is a system row.
         // A model or effort change made while the turn ran stays in view too, as a status row.
         if is_visible_assistant_artifact(message)
             || (message.role == ChatRole::User
@@ -1090,40 +893,6 @@ mod tests {
         )
     }
 
-    #[test]
-    fn a_summary_turn_keeps_its_content_messages_in_full() {
-        let messages = vec![
-            row("u1", "user", "Make mockups"),
-            row(
-                "w1",
-                "assistant",
-                &format!("Here they are.\n\n{PAGE}\n\nMore words."),
-            ),
-            row(
-                "w2",
-                "assistant",
-                "Working on it, no cards here. ```inline``` is not a fence.",
-            ),
-            row("w3", "assistant", &format!("Runs this week:\n\n{CHART}")),
-            row("f1", "assistant", &format!("Done. One question:\n\n{FORM}")),
-            row("u2", "user", "Thanks"),
-            row("f2", "assistant", "You're welcome."),
-        ];
-        let turns = summary_mode_turns(&messages, &["f1".to_string(), "f2".to_string()], false);
-        assert_eq!(turns.len(), 2);
-        let ids: Vec<&str> = turns[0].cards.iter().map(|card| card.id.as_str()).collect();
-        assert_eq!(
-            ids,
-            vec!["w1", "w3", "f1"],
-            "whole messages: pages, charts and forms"
-        );
-        assert_eq!(
-            turns[0].cards[0], messages[1],
-            "the message itself, words and all"
-        );
-        assert!(turns[1].cards.is_empty());
-    }
-
     /// A form the agent asked before it kept working stays below the finished turn's fold, so the
     /// ? pill's jump lands on a card the reader can see.
     #[test]
@@ -1142,14 +911,7 @@ mod tests {
     }
 
     #[test]
-    fn a_withdrawal_is_no_content() {
-        let withdraw = "```questions\n{\"withdraw\":[\"Q1\"]}\n```";
-        let rows = vec![row("a", "assistant", withdraw)];
-        assert!(content_rows(&rows).is_empty());
-    }
-
-    #[test]
-    fn messages_between_agents_fold_into_the_users_turn() {
+    fn messages_between_agents_open_no_turn_of_their_own() {
         let messages = vec![
             row("u1", "user", "Fix the sidebar"),
             row("r1", "assistant", "Started a thread."),
@@ -1162,22 +924,12 @@ mod tests {
             row("r3", "assistant", "Anything else?"),
         ];
         let finals = ["r1", "r2", "r3"].map(str::to_string);
-        let turns = summary_mode_turns(&messages, &finals, false);
+        let turns = prompt_turns(&messages, &finals, false);
         assert_eq!(turns.len(), 2, "the report opens no turn of its own");
         assert_eq!(turns[0].user.id, "u1");
         assert_eq!(
             turns[0].final_message.as_ref().map(|m| m.id.as_str()),
             Some("r2")
-        );
-        let folded: Vec<&str> = turns[0]
-            .earlier_replies
-            .iter()
-            .map(|m| m.id.as_str())
-            .collect();
-        assert_eq!(
-            folded,
-            vec!["r1", "t1"],
-            "the report folds in among the replies"
         );
     }
 
@@ -1187,7 +939,7 @@ mod tests {
             agent_message("b1", "Task: fix the sidebar"),
             row("r1", "assistant", "On it."),
         ];
-        let turns = summary_mode_turns(&messages, &["r1".to_string()], false);
+        let turns = prompt_turns(&messages, &["r1".to_string()], false);
         assert_eq!(turns.len(), 1);
         assert_eq!(turns[0].user.id, "b1");
         assert!(is_agent_conversation(&messages[0]));

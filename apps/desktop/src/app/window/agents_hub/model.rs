@@ -38,14 +38,22 @@ impl AgentsHubTab {
     }
 }
 
-/// A view of the library. Home sits at the bottom of the Hub's stack and "‹ <previous>" pops.
+/// A view of the library. Home sits at the bottom of the Hub's stack; the parts beside it in the strip
+/// of icons come next, and what one of them opened after that.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum HubView {
     Home,
+    Attention,
+    Instructions,
+    /// Every skill, or only the open project's.
+    Skills {
+        project: bool,
+    },
     Skill(String),
     File(HubFileTarget),
-    Folders,
     BuiltIn(String),
+    /// One skill an agent brought with it, to read.
+    BuiltInSkill(HubReadTarget),
     Hooks,
     Commands,
     SettingsFiles,
@@ -57,14 +65,43 @@ impl HubView {
     pub(crate) fn back_label(&self) -> String {
         match self {
             HubView::Home => "Agents Hub".into(),
+            HubView::Attention => "Needs attention".into(),
+            HubView::Instructions => "Instruction files".into(),
+            HubView::Skills { project: true } => "This project's skills".into(),
+            HubView::Skills { project: false } => "All skills".into(),
             HubView::Skill(name) => name.clone(),
             HubView::File(file) => file.title.clone(),
-            HubView::Folders => "Folder files".into(),
             HubView::BuiltIn(_) => "Built into your agents".into(),
+            HubView::BuiltInSkill(target) => target.name.clone(),
             HubView::Hooks => "Hooks".into(),
             HubView::Commands => "Subagents and commands".into(),
             HubView::SettingsFiles => "Agent settings files".into(),
             HubView::Sharing => "Sharing between agents".into(),
+        }
+    }
+
+    /// One of the strip's icons under Home.
+    pub(crate) fn is_part(&self) -> bool {
+        self.has_list() || matches!(self, HubView::Attention | HubView::Hooks | HubView::Sharing)
+    }
+
+    /// A part that is a list with what is picked in it beside it.
+    pub(crate) fn has_list(&self) -> bool {
+        matches!(
+            self,
+            HubView::Instructions
+                | HubView::Skills { .. }
+                | HubView::BuiltIn(_)
+                | HubView::Commands
+                | HubView::SettingsFiles
+        )
+    }
+
+    /// Whether both show the same thing, however each was reached (a file at another line).
+    pub(crate) fn same_thing(&self, other: &HubView) -> bool {
+        match (self, other) {
+            (HubView::File(a), HubView::File(b)) => a.path == b.path && a.place == b.place,
+            _ => self == other,
         }
     }
 }
@@ -83,6 +120,31 @@ pub(crate) struct HubFileTarget {
     pub(crate) line: Option<usize>,
     /// The other computer the file is on; `None` for this one.
     pub(crate) place: Option<HubPlace>,
+}
+
+/// A skill an agent brought with it, as its reading page shows it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct HubReadTarget {
+    pub(crate) agent_id: String,
+    /// The agent whose folder it is in, when that is another one.
+    pub(crate) folder_of: Option<String>,
+    pub(crate) name: String,
+    pub(crate) description: String,
+    pub(crate) plugin: Option<String>,
+    pub(crate) skill_file: String,
+}
+
+impl HubReadTarget {
+    pub(crate) fn new(agent_id: &str, skill: &HubBuiltInSkill) -> Self {
+        Self {
+            agent_id: agent_id.to_string(),
+            folder_of: skill.folder_of.clone(),
+            name: skill.name.clone(),
+            description: skill.description.clone(),
+            plugin: skill.plugin.clone(),
+            skill_file: skill.skill_file.clone(),
+        }
+    }
 }
 
 /// A project on another computer, for the rules files found there.
@@ -171,6 +233,25 @@ pub(crate) struct HubInstructionFile {
     pub(crate) modified_ms: Option<u64>,
 }
 
+impl HubInstructionFile {
+    /// The file as the editor opens it.
+    pub(crate) fn target(&self, project: &HubProject) -> HubFileTarget {
+        let place = if self.folder.is_empty() {
+            "project folder"
+        } else {
+            &self.folder
+        };
+        HubFileTarget {
+            path: self.path.clone(),
+            title: self.name.clone(),
+            subtitle: format!("{} · {place}", project.name),
+            readers: self.readers.clone(),
+            instructions: true,
+            ..HubFileTarget::default()
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct HubEveryProject {
@@ -179,6 +260,19 @@ pub(crate) struct HubEveryProject {
     pub(crate) readers: Vec<String>,
     pub(crate) not_reading: Vec<String>,
     pub(crate) modified_ms: Option<u64>,
+}
+
+impl HubEveryProject {
+    pub(crate) fn target(&self) -> HubFileTarget {
+        HubFileTarget {
+            path: self.path.clone(),
+            title: "Rules for every project".into(),
+            subtitle: "~/.agents/main.md".into(),
+            readers: self.readers.clone(),
+            instructions: true,
+            ..HubFileTarget::default()
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -224,6 +318,8 @@ pub(crate) struct HubBuiltInSkill {
     pub(crate) description: String,
     pub(crate) plugin: Option<String>,
     pub(crate) skill_file: String,
+    /// One in another agent's folder (Antigravity reads Claude's), that agent.
+    pub(crate) folder_of: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -342,6 +438,41 @@ impl HubAnswer {
             (rank, skill.name.to_lowercase())
         });
         skills
+    }
+
+    /// The AGENTS.md of a project that has none yet: Save creates it.
+    pub(crate) fn new_instructions(&self, project: &HubProject) -> HubFileTarget {
+        HubFileTarget {
+            path: format!("{}/AGENTS.md", project.path.trim_end_matches('/')),
+            title: "AGENTS.md".into(),
+            subtitle: format!("{} · project folder", project.name),
+            readers: self.agents.iter().map(|agent| agent.id.clone()).collect(),
+            instructions: true,
+            ..HubFileTarget::default()
+        }
+    }
+
+    /// The instruction file at `path`, when it is one of the listed ones.
+    pub(crate) fn instructions_at(&self, path: &str) -> Option<HubFileTarget> {
+        let every = &self.instructions.every_project;
+        if every.exists && every.path == path {
+            return Some(every.target());
+        }
+        let project = self.project.as_ref()?;
+        self.instructions
+            .project
+            .iter()
+            .chain(&self.instructions.folders)
+            .find(|file| file.path == path)
+            .map(|file| file.target(project))
+    }
+
+    /// The built-in skill whose SKILL.md is `path`.
+    pub(crate) fn built_in_at(&self, path: &str) -> Option<HubReadTarget> {
+        self.built_in.iter().find_map(|agent| {
+            let skill = agent.skills.iter().find(|skill| skill.skill_file == path)?;
+            Some(HubReadTarget::new(&agent.agent_id, skill))
+        })
     }
 
     /// How many skills the agents brought with them, all agents together.

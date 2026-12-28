@@ -77,6 +77,7 @@ mod sidebar_bulk;
 mod sidebar_clock;
 mod sidebar_close_confirm;
 pub(crate) use sidebar_close_confirm::close_confirm_mode;
+mod mute;
 mod sidebar_close_project;
 mod sidebar_drag;
 mod sidebar_drop_queue;
@@ -112,7 +113,7 @@ pub(crate) use create::AskedFrom;
 pub(crate) use host::GxStoreHost;
 pub(crate) use inbox::{
     InboxItemRef, InboxSweep, InboxWrite, PageAsk, SnoozeSection, can_read_pings, can_sweep,
-    offered, queued_in,
+    done_words, offered, queued_in,
 };
 #[allow(unused_imports)]
 pub(crate) use primary_launcher::{

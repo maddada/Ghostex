@@ -364,17 +364,6 @@ pub fn hide_work(
                 keeps_live_row(message, live, finished_before, before.contains(&at))
             }
             // The Summary view's running turn: its "Active work" fold holds the same rows.
-            TranscriptItem::Summary { work, .. } => {
-                let rows: Vec<Option<&Value>> = work.iter().map(|row| Some(&**row)).collect();
-                let before = before_question(&rows, live);
-                let mut place = 0usize;
-                work.retain_mut(|message| {
-                    let at = place;
-                    place += 1;
-                    keeps_live_row(message, live, finished_before, before.contains(&at))
-                });
-                true
-            }
             _ => true,
         }
     });
@@ -419,55 +408,8 @@ pub fn hide_live_calls(items: &mut Vec<TranscriptItem>, live: &std::collections:
     };
     items.retain_mut(|item| match item {
         TranscriptItem::Message { message } => keep(message),
-        TranscriptItem::Summary { work, .. } => {
-            work.retain_mut(|message| keep(message));
-            true
-        }
         _ => true,
     });
-}
-
-/// The Summary view under Agent work Reduced and Quiet, where the running turn's "Active work"
-/// starts shut: every row of it that needs the user (`chat_look::needs_the_user`: a question, an
-/// approval, a picture, a card) joins the rows drawn in full under the prompt (`cards`, which the
-/// fold leaves out), in the order they came, with its calls as one quiet line. Runs once the
-/// waiting call is marked and Quiet has hidden the rest. Marking a waiting call opens the fold
-/// around it (`approval_wait::mark_waiting_call`); once its row is drawn here the fold goes back
-/// to shut, so an approval never opens the earlier work beside it.
-///
-/// CDXC:SessionChat 2026-11-09 WHY: the summary turn only hoisted fenced forms, pages and charts (`turns::content_rows`), which was enough while the running fold started open; shut, it also hid one-click answers in a sentence, shared pictures and approvals, which must surface at once (the 2026-11-08 decision on `chat_look::needs_the_user`).
-pub fn keep_in_view_while_shut(items: &mut [TranscriptItem]) {
-    for item in items {
-        let TranscriptItem::Summary {
-            active: true,
-            work,
-            work_open,
-            cards,
-            ..
-        } = item
-        else {
-            continue;
-        };
-        if work.iter().any(|row| waits_on_approval(row)) {
-            *work_open = false;
-        }
-        let id = |row: &crate::document::ProjectedMessage| row["id"].as_str().map(str::to_string);
-        let carded: Vec<Option<String>> = cards.iter().map(id).collect();
-        let mut kept: Vec<crate::document::ProjectedMessage> = work
-            .iter()
-            .filter(|row| carded.contains(&id(row)) || needs_the_user(row))
-            .map(|row| {
-                let mut row = row.clone();
-                if let Value::Object(fields) = std::sync::Arc::make_mut(&mut row) {
-                    fields.insert("toolsShowAllRows".into(), Value::Bool(false));
-                }
-                row
-            })
-            .collect();
-        let shown: Vec<Option<String>> = kept.iter().map(id).collect();
-        kept.extend(cards.drain(..).filter(|card| !shown.contains(&id(card))));
-        *cards = kept;
-    }
 }
 
 /// [`hide_work`] for one row: whether it stays, and what of it.

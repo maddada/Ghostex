@@ -85,7 +85,7 @@ impl GhostexGpuiApp {
             return asked;
         };
         let mut from = entry.asked.clone();
-        from.typing_stays = asked.typing_stays;
+        from.typing_stays &= asked.typing_stays;
         // Classic goes to the row in the click, so the user is on it until they go elsewhere. A row
         // that waited too long is gone by itself.
         if entry.selected
@@ -231,10 +231,23 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// The pane they were on at `asked` made room for what they picked in it (an empty pane of
+    /// Flow), which is still on its way: they did not leave.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn gx_store_pane_made_room(&mut self, asked: &AskedFrom) {
+        let now = self.users_stop();
+        for entry in &mut self.gx_store.create.pending_creates {
+            if entry.asked.stops.iter().any(|at| asked.stops.contains(at)) {
+                entry.asked.stops.push(now.clone());
+            }
+        }
+    }
+
     fn users_stop(&self) -> Option<String> {
         #[cfg(not(ghostex_web))]
         if self.islands_on() {
-            return self.islands_navigation_stop().map(|stop| stop.key());
+            let stop = self.islands_navigation_stop().map(|stop| stop.key());
+            return stop.or_else(|| self.islands_empty_stop());
         }
         let model = self.gx_store.sidebar_list.model();
         sidebar_navigation_entry(model, self.gx_store.core.focus()).map(|stop| stop.key())

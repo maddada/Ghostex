@@ -5,11 +5,13 @@ use gpui::{Context, Entity, Window, point, px};
 use serde_json::{Value, json};
 
 use super::page_bar::PageWish;
+use super::page_links::Near;
 use super::pages::PageKey;
 use crate::GhostexGpuiApp;
 use crate::app::browser_tab_sound::mute;
 use crate::app::element::cef_surface::CefSurface;
 use crate::app::open_outside::Closed;
+use crate::app::open_outside_notice::OutsideFrom;
 use crate::app::window::GpuiTitlebarPopupKind;
 use crate::app::workspace_reconcile::browser_page_gpui_context_menu;
 use crate::cef;
@@ -17,9 +19,11 @@ use crate::cef;
 /// What an island's menu can do with its page, by what a picked row says.
 const HISTORY: (&str, &str, &str) = ("history", "History", "history");
 pub(super) const OPEN_OUTSIDE: &str = "Open in default browser";
+const DUPLICATE: (&str, &str, &str) = ("duplicate", "Duplicate", "copy-plus");
 const OUTSIDE: (&str, &str, &str) = ("openOutside", OPEN_OUTSIDE, "external-link");
 
-/// `outside`: the default browser can open the page, and no button in the bar does.
+/// `outside`: the default browser can open the page, and no button in the bar does. `duplicate`: it
+/// is the menu of the page's own tab, and the page has an address.
 ///
 /// CDXC:Islands 2026-12-25 DECISION:
 /// User, of these rows: "remove open in classic please and copy address and make open in default browser a button".
@@ -30,6 +34,7 @@ pub(super) fn page_rows(
     page: ContentId,
     muted: bool,
     outside: bool,
+    duplicate: bool,
     row: impl Fn(&str, &str, Value) -> Value,
 ) -> Vec<Value> {
     let mute = match muted {
@@ -37,16 +42,22 @@ pub(super) fn page_rows(
         false => ("toggleMuted", "Mute tab", "volume-off"),
     };
     let outside = outside.then_some(OUTSIDE);
-    let rows = [HISTORY].into_iter().chain(outside).chain([mute]);
+    let duplicate = duplicate.then_some(DUPLICATE);
+    let rows = duplicate.into_iter().chain([HISTORY]);
+    let rows = rows.chain(outside).chain([mute]);
     rows.map(|(does, label, icon)| row(label, icon, json!({ "do": does, "content": page.0 })))
         .collect()
 }
 
 pub(super) fn wish_of_row(does: &str) -> Option<PageWish> {
     Some(match does {
+        "duplicate" => PageWish::Duplicate,
         "history" => PageWish::History,
         "toggleMuted" => PageWish::ToggleMuted,
-        "openOutside" => PageWish::OpenOutside,
+        "openOutside" => PageWish::OpenOutside {
+            from: OutsideFrom::Menu,
+            typed: None,
+        },
         _ => return None,
     })
 }
@@ -64,16 +75,45 @@ impl GhostexGpuiApp {
         let Some(origin) = surface.and_then(|surface| surface.read(cx).view_origin()) else {
             return;
         };
-        let position = point(origin.x + px(menu.x), origin.y + px(menu.y));
+        let position = origin + menu.place();
         browser_page_gpui_context_menu(menu).show_for_app(cx.entity(), position, window, cx);
     }
 
     /// Escape, which only the page got (CDXC:ContextMenus 2026-12-15 in cef/shell/lifecycle.rs).
     pub(super) fn close_island_page_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_outside_notice(cx);
         let menu = GpuiTitlebarPopupKind::ContextMenu;
         if self.titlebar_popup_menu_open(menu) {
             self.close_gpui_titlebar_popup(Some(menu), window, cx);
         }
+    }
+
+    pub(super) fn duplicate_island_page(
+        &mut self,
+        id: ContentId,
+        page: &PageKey,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.island_page_tab(page).filter(|tab| !tab.has_no_page()) else {
+            return;
+        };
+        let (machine, url, profile) = (
+            tab.remote_machine_id.clone(),
+            tab.url.clone(),
+            tab.profile_id,
+        );
+        let project = page.project.clone();
+        let Some(tab) = self.add_project_page(&project, machine, url) else {
+            return;
+        };
+        // With the sign-ins the page has.
+        if let Some(tabs) = self.browser_tabs_of_mut(&project)
+            && let Some(copy) = tabs.tabs.iter_mut().find(|copy| copy.id == tab)
+        {
+            copy.profile_id = profile;
+        }
+        self.islands_put_page(PageKey { project, tab }, Near::Tab(id), true, cx);
+        self.persist_shell_layout_state();
     }
 
     pub(super) fn toggle_island_page_muted(
@@ -90,15 +130,26 @@ impl GhostexGpuiApp {
 
     /// In the default browser; its tab then closes here, and its pane with its last one
     /// (CDXC:Browser 2026-12-27 DECISION in app/open_outside.rs).
-    pub(super) fn open_island_page_outside(&mut self, page: &PageKey, cx: &mut Context<Self>) {
-        let Some(tab) = self.island_page_tab(page).cloned() else {
+    pub(super) fn open_island_page_outside(
+        &mut self,
+        page: &PageKey,
+        from: OutsideFrom,
+        typed: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut tab) = self.island_page_tab(page).cloned() else {
             return;
         };
         let id = self.islands.contents.id_of_page(page);
         let surface = id.and_then(|id| self.island_page_surface(id)).cloned();
         let page = page.clone();
         let address = tab.url.clone();
-        self.open_browser_page_externally(&tab, surface.as_ref(), cx, move |this, _, cx| {
+        if let Some(typed) = typed {
+            tab.url = typed;
+        }
+        let project = Some(page.project.clone());
+        let surface = surface.as_ref();
+        self.open_browser_page_externally(&tab, project, from, surface, cx, move |this, _, cx| {
             let same = this
                 .island_page_tab(&page)
                 .is_some_and(|tab| tab.url == address);

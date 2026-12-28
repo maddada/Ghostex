@@ -206,7 +206,7 @@ impl GhostexGpuiApp {
         toasts.epoch = toasts.epoch.wrapping_add(1);
         toast.epoch = toasts.epoch;
         let auto_dismiss =
-            (!toast.persistent).then(|| (toast.id.clone(), toast.epoch, toast.duration_ms));
+            (!toast.persistent).then(|| (toast.id.clone(), toast.epoch, toast.shown_ms()));
         if let Some(existing) = toasts
             .toasts
             .iter_mut()
@@ -252,6 +252,8 @@ impl GhostexGpuiApp {
                 let _ = self.accept_gpui_switch_request_toast(None, cx);
             }
             GpuiAppToastAction::ChatUndo(undo) => undo.run(cx),
+            // Raised only by the app, which has the parts (app/first_use.rs).
+            GpuiAppToastAction::FirstUsePart { .. } => {}
             GpuiAppToastAction::OpenAccounts { .. } => self.dispatch_gpui_workspace_action_toast(
                 "info",
                 "Not in the browser",
@@ -284,7 +286,8 @@ impl GhostexGpuiApp {
             GpuiAppToastAction::OpenUpdateDownloadPage => {}
             // Raised only by the app's settings sync notes (gx_store/settings_sync.rs), which a page
             // does not get.
-            GpuiAppToastAction::UndoSyncedChange { .. } => {}
+            GpuiAppToastAction::UndoSyncedChange { .. }
+            | GpuiAppToastAction::OpenSyncSettings { .. } => {}
             // Raised only by the Linux app at launch (display_scale_offer.rs); a page's size
             // follows the browser.
             GpuiAppToastAction::ResetInterfaceScale => {}

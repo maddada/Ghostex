@@ -147,6 +147,16 @@ impl IslandsStage {
         cx: &mut Context<Self>,
     ) -> bool {
         let mut phase = gesture_phase(event.touch_phase);
+        match phase {
+            Phase::Began => self.fingers_left = false,
+            Phase::Ended => self.fingers_left = true,
+            // Windows gives its coasting no name of its own: it is what follows the end. On Linux
+            // that can be a trackpoint, which never says when it begins.
+            Phase::Changed if cfg!(target_os = "windows") && self.fingers_left => {
+                phase = Phase::Momentum;
+            }
+            _ => {}
+        }
         let (dx, dy, notch) = match event.delta {
             ScrollDelta::Pixels(delta) => {
                 (delta.x.as_f32() * FINGERS, delta.y.as_f32() * FINGERS, 0.0)
@@ -168,7 +178,7 @@ impl IslandsStage {
         self.catch_up();
         let keys = event.modifiers;
         let pos = on_stage(event.position, self.origin);
-        let sideways = self.whose_swipe(pos, phase, cx);
+        let sideways = self.whose_swipe(pos, phase, window, cx);
         let route = self.scene.scroll(Scroll {
             pos,
             dx,
@@ -268,6 +278,9 @@ impl IslandsStage {
         self.scene.finish_pinch();
         self.scene.stop_coasting();
         self.middle_pressed = None;
+        if event.click_count == 1 {
+            self.click_closed = false;
+        }
         let at = on_stage(event.position, self.origin);
         let hit = self.scene.hit(at);
         let left = event.button == MouseButton::Left;
@@ -347,10 +360,21 @@ impl IslandsStage {
     ) {
         match what {
             DragSource::Tab(tile, tab) => {
+                // A tab on its own stands where a title would, and does what that does.
+                let tiles = &self.scene.lanes;
+                let alone = tiles.tile(tile).is_some_and(|tile| tile.tabs.len() == 1);
+                if alone && event.click_count == 2 {
+                    if !self.click_closed {
+                        self.act(Action::ToggleFill, cx);
+                    }
+                    return;
+                }
                 self.act(Action::SelectTab(tile, tab), cx);
             }
             DragSource::Tile(_) if event.click_count == 2 => {
-                self.act(Action::ToggleFill, cx);
+                if !self.click_closed {
+                    self.act(Action::ToggleFill, cx);
+                }
                 return;
             }
             DragSource::Tile(_) => {}
@@ -420,7 +444,10 @@ impl IslandsStage {
 
     fn drag_to(&mut self, at: Point, window: &mut Window, cx: &mut Context<Self>) {
         match self.held.as_ref().map(|hold| hold.what) {
-            Some(Held::Island | Held::Zoomed(_)) => self.scene.drag_move(at),
+            Some(Held::Island | Held::Zoomed(_)) => {
+                self.note_tab_spots();
+                self.scene.drag_move(at);
+            }
             Some(Held::Gap(_)) => self.scene.resize_move(at),
             None => return,
         }
@@ -450,7 +477,10 @@ impl IslandsStage {
                 self.scene.resize_end();
                 true
             }
-            (Some(Held::Island), Some(at)) => self.scene.drag_end(at),
+            (Some(Held::Island), Some(at)) => {
+                self.note_tab_spots();
+                self.scene.drag_end(at)
+            }
             (Some(Held::Zoomed(island)), Some(at)) => {
                 if !self.scene.drag_end(at) {
                     self.scene.press_island(island);

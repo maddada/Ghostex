@@ -81,6 +81,7 @@ async fn free_worktree_path(
 }
 
 /// `pullBranch`.
+#[crate::one_copy]
 pub(crate) async fn pull_box_branch(
     state: &AppState,
     row: &CloudBox,

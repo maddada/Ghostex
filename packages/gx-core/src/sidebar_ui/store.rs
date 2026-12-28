@@ -457,30 +457,13 @@ impl SidebarUiStore {
     /// `toggleProjects`: collapse every drawn project when any is expanded, else put back the ones
     /// that were expanded last time, falling back to every drawn project.
     fn toggle_all_projects(&mut self, input: ToggleAllProjectsInput) -> SidebarUiOutcome {
-        let collapsed = &mut self.state.collapse.collapsed_groups;
-        let expanded: Vec<String> = input
-            .group_ids
-            .iter()
-            .filter(|group_id| !collapsed.contains(*group_id))
-            .cloned()
-            .collect();
-        let mut moved = false;
-        if expanded.is_empty() {
-            let restore = self
-                .previous_expanded_groups
-                .get(&input.machine_id)
-                .cloned()
-                .unwrap_or(input.group_ids);
-            for group_id in restore {
-                moved |= collapsed.remove(&group_id);
-            }
-        } else {
+        let moved = crate::fold_all::toggle_fold_all(
+            &mut self.state.collapse.collapsed_groups,
+            input.group_ids,
             self.previous_expanded_groups
-                .insert(input.machine_id, expanded);
-            for group_id in input.group_ids {
-                moved |= collapsed.insert(group_id);
-            }
-        }
+                .entry(input.machine_id)
+                .or_default(),
+        );
         outcome(moved, SidebarPersistSet::collapse())
     }
 }

@@ -37,15 +37,9 @@ pub(crate) enum SettingsTabId {
     FilesLinks,
     /// Browser (id `browser`), right after Files & Links (CDXC:Settings 2026-11-26 at `RAIL_ORDER`).
     Browser,
-    /// Browser Profiles (id `browserProfiles`), right after Browser (CDXC:Browser 2026-12-06 at
-    /// `RAIL_ORDER`).
-    BrowserProfiles,
     PowerSleep,
     /// Themes (id `theme`): the first page of the rail's Interface group.
     Theme,
-    TextFonts,
-    SizeZoom,
-    WindowLayout,
     /// Broadcast Mode (id `broadcastMode`): what Ghostex hides while the screen is shared
     /// (tabs/broadcast_mode.rs), the Interface group's last page.
     BroadcastMode,
@@ -142,11 +136,10 @@ pub(crate) enum RailTier {
     Updates,
     /// General on its own, right under Updates.
     Experience,
-    /// Themes, Text & Fonts, Size & Zoom, Window & Layout, Sidebar, Sessions, Broadcast Mode
-    /// (CDXC:Settings 2026-11-18 at `SettingsTabId::tier`).
+    /// Themes, Sidebar, Sessions, Flow, Broadcast Mode (CDXC:Settings 2026-11-18 at
+    /// `SettingsTabId::tier`).
     Interface,
-    /// Chat, Boosts, Sidebar & Sessions, Terminal, Files & Links, Browser, Browser Profiles,
-    /// Projects.
+    /// Chat, Boosts, Sidebar & Sessions, Terminal, Files & Links, Browser, Projects.
     Working,
     /// Input: Hotkeys, Dictation, Voice Agent.
     Input,
@@ -272,13 +265,10 @@ impl SettingsTabId {
     /// The rail order across all its entries (CDXC:Settings 2026-12-05 at `RailTier`). Pages the
     /// shell filters (Collab while uninstalled, OS Integration, Connectors, the built-in
     /// extensions' pages while off) leave the rail while hidden.
-    pub(crate) const RAIL_ORDER: [SettingsTabId; 60] = [
+    pub(crate) const RAIL_ORDER: [SettingsTabId; 56] = [
         SettingsTabId::Updates,
         SettingsTabId::Experience,
         SettingsTabId::Theme,
-        SettingsTabId::TextFonts,
-        SettingsTabId::SizeZoom,
-        SettingsTabId::WindowLayout,
         // CDXC:Settings 2026-12-07 DECISION (#1353, in the settings catalog's general/sidebar.rs `sidebar_look`): the Sidebar page sits right before Sidebar & Sessions.
         SettingsTabId::SidebarLook,
         SettingsTabId::Sidebar,
@@ -296,9 +286,6 @@ impl SettingsTabId {
         // CDXC:Settings 2026-11-26 DECISION:
         // User (Q5021-Q5023, #762): a Settings > Browser page gathers the Browser's settings, in the Working group right after Files & Links: Let agents open and switch pages without asking (new, `agentPagesOpenWithoutAsking`) and Agents open pages in; Open links in and Open session links in (from Files & Links > Browser); Show pages in their own row and Reload open pages on launch (from Files & Links > Browser), and Browser sleeps after (from Power & Sleep > Auto Sleep, whose Views auto sleep after still sets it); the Chromium runtime (CEF) row (from Integrations > Embedded browser, which keeps a line pointing here because the runtime also serves the VS Code view, website views and HTML in Files); and this window's workspace's Browser sign-ins and Site permissions (Workspaces keeps them for every workspace). The Grok Bot rows stay on Files & Links (superseded 2026-12-10: they are the Grok Bot Embed extension's own page, CDXC:Settings in the catalog's general/tools.rs `grok_web`). It is a catalog group like the other General pages (packages/settings-catalog/src/general/browser.rs), so search, the Help files and `initialTab`/`initialSection: "browser"` reach it.
         SettingsTabId::Browser,
-        // CDXC:Browser 2026-12-06 DECISION:
-        // User (#1261): "This settings page needs to be next to the browser-related pages, like files and links. We can have one there called \"Browser Profiles\"". Its rows are packages/settings-catalog/src/pages/browser_profiles.rs; the page is tabs/browser_profiles.rs.
-        SettingsTabId::BrowserProfiles,
         SettingsTabId::Projects,
         SettingsTabId::Hotkeys,
         SettingsTabId::Dictation,
@@ -383,13 +370,10 @@ impl SettingsTabId {
             SettingsTabId::Experience => RailTier::Experience,
             SettingsTabId::About => RailTier::About,
             // CDXC:Settings 2026-11-18 DECISION:
-            // User (Q4153 and Q4154's note): the Interface page is four focused pages "under a new section in the sidebar called interface", where Interface was: Themes (themes, colours and glass in one place, keeping the `theme` id), Text & Fonts, Size & Zoom and Window & Layout. Supersedes Interface as one page in the top group (Q2510, 2026-11-11, above).
+            // User (Q4153 and Q4154's note): the Interface page is four focused pages "under a new section in the sidebar called interface", where Interface was: Themes (themes, colours and glass in one place, keeping the `theme` id), Text & Fonts, Size & Zoom and Window & Layout. Supersedes Interface as one page in the top group (Q2510, 2026-11-11, above). Since 2026-12-28 only Themes is left of the four: the rows of the other three are on General (CDXC:Settings in the settings catalog's layout.rs).
             SettingsTabId::Theme
-            | SettingsTabId::TextFonts
-            | SettingsTabId::SizeZoom
-            | SettingsTabId::WindowLayout
             // CDXC:Settings 2026-12-07 DECISION:
-            // User: "please move sidebar related stuff to interface since it's interface not "working" IMO". Sidebar and Sidebar & Sessions are Interface pages, right after Window & Layout (only Broadcast Mode follows them since 2026-12-23); Working keeps Chat, Boosts, Terminal, Files & Links, Browser, Browser Profiles and Projects.
+            // User: "please move sidebar related stuff to interface since it's interface not "working" IMO". Sidebar and Sidebar & Sessions are Interface pages, right after Themes (only Broadcast Mode follows them since 2026-12-23); Working keeps Chat, Boosts, Terminal, Files & Links, Browser and Projects.
             | SettingsTabId::SidebarLook
             | SettingsTabId::Sidebar
             | SettingsTabId::Flow
@@ -400,7 +384,6 @@ impl SettingsTabId {
             | SettingsTabId::Terminal
             | SettingsTabId::FilesLinks
             | SettingsTabId::Browser
-            | SettingsTabId::BrowserProfiles
             | SettingsTabId::Boosts
             | SettingsTabId::Projects => RailTier::Working,
             SettingsTabId::Hotkeys | SettingsTabId::Dictation | SettingsTabId::VoiceAgent => {
@@ -493,12 +476,8 @@ impl SettingsTabId {
             SettingsTabId::Notifications => "notifications",
             SettingsTabId::FilesLinks => "tools",
             SettingsTabId::Browser => "browser",
-            SettingsTabId::BrowserProfiles => "browserProfiles",
             SettingsTabId::PowerSleep => "system",
             SettingsTabId::Theme => "theme",
-            SettingsTabId::TextFonts => "textFonts",
-            SettingsTabId::SizeZoom => "sizeZoom",
-            SettingsTabId::WindowLayout => "windowLayout",
             SettingsTabId::BroadcastMode => "broadcastMode",
             SettingsTabId::Flow => ghostex_settings_catalog::FLOW_PAGE,
             SettingsTabId::Integrations => "integrations",
@@ -622,13 +601,9 @@ impl SettingsTabId {
             SettingsTabId::Notifications => "Notifications",
             SettingsTabId::FilesLinks => "Files & Links",
             SettingsTabId::Browser => "Browser",
-            SettingsTabId::BrowserProfiles => "Browser Profiles",
             SettingsTabId::PowerSleep => "Power & Sleep",
             // CDXC:Settings 2026-10-31 DECISION: User: "let's also rename the theme page in settings to Interface". Only its name changed: its stored id stays `theme`, so saved navigation, `ghostex settings open --tab theme` and old deep links keep working, and `interface` opens it too. Since 2026-11-18 (`tier`) Interface names the rail group and this first page of it is Themes; `theme` and `interface` still open it.
             SettingsTabId::Theme => "Themes",
-            SettingsTabId::TextFonts => "Text & Fonts",
-            SettingsTabId::SizeZoom => "Size & Zoom",
-            SettingsTabId::WindowLayout => "Window & Layout",
             SettingsTabId::BroadcastMode => "Broadcast Mode",
             SettingsTabId::Flow => "Flow",
             SettingsTabId::Integrations => "Integrations",
@@ -688,14 +663,9 @@ impl SettingsTabId {
             SettingsTabId::MacPermissions => "modals/settings/lock-open.svg",
             SettingsTabId::Notifications => "modals/settings/bell.svg",
             SettingsTabId::FilesLinks => "modals/settings/file-text.svg",
-            // browser.svg is Window & Layout's.
             SettingsTabId::Browser => "modals/settings/world.svg",
-            SettingsTabId::BrowserProfiles => "titlebar/user-circle.svg",
             SettingsTabId::PowerSleep => "modals/settings/moon.svg",
             SettingsTabId::Theme => "modals/settings/palette.svg",
-            SettingsTabId::TextFonts => "modals/settings/typography.svg",
-            SettingsTabId::SizeZoom => "modals/settings/arrows-maximize.svg",
-            SettingsTabId::WindowLayout => "modals/settings/browser.svg",
             SettingsTabId::BroadcastMode => "titlebar/broadcast.svg",
             SettingsTabId::Flow => "titlebar/islands.svg",
             SettingsTabId::Integrations => "modals/settings/tools.svg",
@@ -840,6 +810,17 @@ fn optional_text(message: &Value, key: &str) -> Option<String> {
     message.get(key).and_then(Value::as_str).map(str::to_string)
 }
 
+/// The section a link to a page that was merged into another one opens at: the page's old id, which
+/// its section kept (Text & Fonts, Size & Zoom, Window & Layout and Browser Profiles since
+/// 2026-12-28). A link that also brings a search shows the search.
+fn merged_page_section(message: &Value) -> Option<String> {
+    let id = message.get("initialTab").and_then(Value::as_str)?;
+    let merged = ghostex_settings_catalog::settings_page(id).is_some_and(|page| page != id)
+        && ghostex_settings_catalog::general_group(ghostex_settings_catalog::settings_page(id)?)
+            .is_some_and(|page| page.sections.contains(&id));
+    (merged && message.get("initialSearchQuery").is_none()).then(|| id.to_string())
+}
+
 impl SettingsOpenRequest {
     /// Reads an `open` message for one of the Settings kinds (`settings`, `hotkeys`,
     /// `configureAgents`, `configureActions`, `openTargets`), the way modal-host.tsx (deleted 2026-10-01) does.
@@ -870,7 +851,9 @@ impl SettingsOpenRequest {
                     .and_then(Value::as_str)
                     .and_then(SettingsTabId::from_id)
             },
-            initial_section: initial_section.filter(|_| !old_broadcast_section),
+            initial_section: initial_section
+                .filter(|_| !old_broadcast_section)
+                .or_else(|| merged_page_section(message)),
             initial_boost_text: optional_text(message, "initialBoostText"),
             initial_sidebar_tags_action: optional_text(message, "initialSidebarTagsAction")
                 .filter(|action| action == "createTag"),
@@ -1119,6 +1102,24 @@ mod tests {
             SettingsTabId::from_id("tools"),
             Some(SettingsTabId::FilesLinks)
         );
+        // The pages merged on 2026-12-28 open where their rows went.
+        for (old, page) in [
+            ("textFonts", SettingsTabId::Experience),
+            ("sizeZoom", SettingsTabId::Experience),
+            ("windowLayout", SettingsTabId::Experience),
+            ("browserProfiles", SettingsTabId::Browser),
+        ] {
+            assert_eq!(SettingsTabId::from_id(old), Some(page), "{old}");
+            let open = super::SettingsOpenRequest::from_open_message(
+                "settings",
+                &serde_json::json!({ "initialTab": old }),
+            );
+            assert_eq!(open.initial_section.as_deref(), Some(old));
+            assert_eq!(
+                super::super::search::general_page_of_section(old),
+                Some(page)
+            );
+        }
         assert_eq!(SettingsTabId::FilesLinks.title(), "Files & Links");
         assert_eq!(
             SettingsTabId::general_page("system"),
@@ -1158,16 +1159,7 @@ mod tests {
                 (
                     "Interface",
                     "Interface",
-                    vec![
-                        "Themes",
-                        "Text & Fonts",
-                        "Size & Zoom",
-                        "Window & Layout",
-                        "Sidebar",
-                        "Sessions",
-                        "Flow",
-                        "Broadcast Mode"
-                    ]
+                    vec!["Themes", "Sidebar", "Sessions", "Flow", "Broadcast Mode"]
                 ),
                 (
                     "Working",
@@ -1180,7 +1172,6 @@ mod tests {
                         "Terminal",
                         "Files & Links",
                         "Browser",
-                        "Browser Profiles",
                         "Projects"
                     ]
                 ),

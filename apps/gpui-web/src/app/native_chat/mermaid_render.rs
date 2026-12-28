@@ -2,10 +2,21 @@
 //!
 //! CDXC:SessionChat 2026-09-30 WHY: mermaid-rs-renderer times its layout passes with `std::time::Instant`, which panics on wasm32-unknown-unknown, so the page cannot draw a diagram; it shows the diagram's source with this note, and has no larger viewer to open.
 
+use crate::app::window::native_modal_kit::PartMark;
 use gpui::RenderImage;
 use std::sync::Arc;
 
-pub(super) fn svg(_source: &str, _light: bool) -> Result<(Arc<str>, f32, f32), String> {
+pub(super) fn waiting_mark() -> Option<PartMark> {
+    None
+}
+
+pub(super) fn try_again() {}
+
+pub(super) fn drawing_generation() -> u64 {
+    0
+}
+
+pub(super) async fn svg(_source: &str, _light: bool) -> Result<(Arc<str>, f32, f32), String> {
     Err("Diagrams are drawn in the Ghostex app. This is the diagram’s source.".to_string())
 }
 

@@ -242,6 +242,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::MarkAllInboxRead
         | ActionKind::UndoMarkAllInboxRead
         | ActionKind::MarkInboxUnread
+        | ActionKind::RecentReply
         | ActionKind::SnoozeWorkAsk
         | ActionKind::SetWorkTopic
         | ActionKind::UnsnoozeWorkAsk
@@ -340,12 +341,14 @@ pub fn dispatch(state: &mut ChatState, action: &UserAction, context: &ChatContex
     // Every `action` call is its own promise, so what it awaits is a chain of its own. A dispatch
     // nested inside another (the controller's own `restoreReturned` effect) hands the outer chain
     // back when it returns.
-    // An answer given in Catch up waits behind its Undo first (extras/inbox_catch_up/held.rs).
+    // An answer given in the Inbox or in Catch up waits behind its Undo first
+    // (extras/inbox_catch_up/held.rs).
     if state.core.controller_started {
         if let Some(effects) = crate::extras::inbox_catch_up::intercept(state, action, context) {
             return effects;
         }
     }
+    let action = &*crate::extras::inbox_undo::plain(action);
     state.core.quiet_action = renders_nothing(&action.kind);
     let outer_chain = state.core.publish_chain;
     state.core.begin_publish_chain();
@@ -490,6 +493,7 @@ fn clears_error(kind: &ActionKind) -> bool {
         | ActionKind::MarkAllInboxRead
         | ActionKind::UndoMarkAllInboxRead
         | ActionKind::MarkInboxUnread
+        | ActionKind::RecentReply
         | ActionKind::SnoozeWorkAsk
         | ActionKind::SetWorkTopic
         | ActionKind::UnsnoozeWorkAsk

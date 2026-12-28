@@ -253,6 +253,9 @@ fn graphical_session() -> bool {
         .into_iter()
         .flatten()
         .flatten()
+        // systemd 255 keeps `<id>.ref` named pipes alongside session files; reading one blocks
+        // until that login session ends.
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
         .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
         .any(|text| {
             let has = |line: &str| text.lines().any(|l| l == line);

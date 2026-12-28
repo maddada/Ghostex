@@ -561,6 +561,11 @@ fn decorate_notice(raw: &Value, notice: &TerminalNotice, agent: Option<&str>) ->
                         .cloned()
                         .unwrap_or_default();
                     row.insert("answer".to_string(), answer.unwrap_or(Value::Null));
+                    if !crate::questions::terminal_prompts::terminal_notice_action_shortcut_eligible(
+                        action,
+                    ) {
+                        row.insert("shortcutEligible".to_string(), json!(false));
+                    }
                     if is_approval_notice {
                         let visible = row
                             .get("label")

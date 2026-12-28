@@ -22,23 +22,8 @@ patch_files() {
 	0001-build-lib-vt-shared-option-and-themes-install)
 		echo "build.zig src/build/Config.zig src/build/GhosttyResources.zig"
 		;;
-	0002-build-xcframework-lazy-universal)
-		echo "src/build/GhosttyXCFramework.zig"
-		;;
-	0003-build-metallib-developer-dir-override)
-		echo "src/build/MetallibStep.zig"
-		;;
-	0005-embed-config-string-apis)
-		echo "src/config/CApi.zig include/ghostty.h"
-		;;
 	0006-mouse-cmd-click-encode-and-mod-dedupe)
 		echo "src/input/mouse_encode.zig"
-		;;
-	0007-teardown-deadlock-hardening)
-		echo "src/Surface.zig src/renderer/generic.zig src/termio/Exec.zig src/termio/Termio.zig src/termio/mailbox.zig src/termio/stream_handler.zig"
-		;;
-	0008-embed-custom-shader-msl-api)
-		echo "src/apprt/embedded.zig"
 		;;
 	0009-translate-c-windows-cross-libc)
 		echo "pkg/translate-c/build.zig"
@@ -52,12 +37,7 @@ patch_files() {
 
 PATCH_NAMES=(
 	0001-build-lib-vt-shared-option-and-themes-install
-	0002-build-xcframework-lazy-universal
-	0003-build-metallib-developer-dir-override
-	0005-embed-config-string-apis
 	0006-mouse-cmd-click-encode-and-mod-dedupe
-	0007-teardown-deadlock-hardening
-	0008-embed-custom-shader-msl-api
 	0009-translate-c-windows-cross-libc
 )
 
@@ -90,7 +70,7 @@ stage_patched_tree() {
 # CDXC:Build 2026-10-26 WHY: the root .gitignore's `build/` rule silently hid
 # two new upstream files in the Zig 0.17 sync (src/build/GhosttyPkgConfig.zig,
 # src/build/libghostty-vt.pc.in), so the commit lacked them and a fresh
-# checkout's GhosttyKit build failed. Every file of the staged tree must be one
+# checkout's build failed. Every file of the staged tree must be one
 # git would add: a path that is ignored and not already tracked fails the sync
 # before the vendored tree is replaced. Files already in the index are never
 # reported, since git keeps tracking them whatever the ignore rules say.
@@ -178,7 +158,6 @@ sync() {
 		--exclude '/.zig-cache/' \
 		--exclude '/zig-out/' \
 		--exclude '/zig-pkg/' \
-		--exclude '/macos/GhosttyKit.xcframework/' \
 		"$workdir/tree/" "$GHOSTTY_DIR/"
 
 	sed -i '' -e "s/^commit=.*/commit=$sha/" -e "s/^synced=.*/synced=$(date +%Y-%m-%d)/" \
@@ -189,10 +168,11 @@ sync() {
 Synced to $sha. Now verify (see .dependencies/ghostty-patches/README.md):
   1. cd .dependencies/ghostty && zig build test-lib-vt
   2. cd apps/desktop && cargo check
-  3. Re-audit apps/desktop/src/ghostty_vt/ffi.rs + ghostty_kit.rs against .dependencies/ghostty/include/
-     (implicit C enums renumber when upstream inserts entries!)
-  4. cd .dependencies/ghostty && zig build -Demit-xcframework -Dxcframework-target=universal \\
-       -Demit-macos-app=false -Doptimize=ReleaseSafe
+  3. Re-audit apps/desktop/src/ghostty_vt/ffi.rs against .dependencies/ghostty/include/ (implicit C
+     enums renumber when upstream inserts entries!), and what does the same as Ghostty's own code:
+     apps/desktop/src/terminal_ghostty_surface/config_file.rs (src/config/Config.zig, src/config/path.zig,
+     src/cli/args.zig), apps/desktop/src/crash_report/catcher.rs (src/crash/sentry.zig) and
+     apps/desktop/scripts/build-crash-catcher.sh (src/build/SharedDeps.zig)
 EOF
 }
 

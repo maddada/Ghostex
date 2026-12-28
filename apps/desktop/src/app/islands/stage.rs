@@ -22,7 +22,9 @@ use super::bar_buttons::DrawnBar;
 use super::body::Body;
 use super::driver::Driver;
 use super::element::StageElement;
+use super::empty_project::EmptyProjects;
 use super::from_sidebar::Carried;
+use super::new_pane_menu::PinnedView;
 use super::page_bar::{Address, PageAsked, PageFace};
 use super::page_swipe::Asked;
 use super::picture::Pictures;
@@ -32,6 +34,7 @@ use crate::GhostexGpuiApp;
 use crate::app::element::GroundCards;
 use crate::app::model::{BrowserFaviconFetchSource, BrowserFaviconImage};
 use crate::app::native_chat::zoom::chat_scale;
+use crate::app::native_sidebar::menus::MenuOwner;
 use crate::app::panel_motion::{panel_motion_duration, panel_motion_pace};
 
 /// What an island's bar says about its session, page or view, and the live view of it once there is one.
@@ -93,7 +96,7 @@ pub(crate) struct OtherViewAsked(pub(super) ContentId);
 /// A menu row wants the session in a window of its own.
 pub(crate) struct PopOutAsked(pub(super) ContentId);
 
-/// The `+` button in a view island's bar wants a new tab added inside that same island.
+/// The `+` behind an island's tabs wants a new tab added inside that same island.
 pub(crate) struct AddTabAsked(pub(super) TileId);
 
 /// Where the window is among its lanes, as `StageChanged` last said.
@@ -119,8 +122,13 @@ pub(crate) struct IslandsStage {
     pub(super) middle_pressed: Option<TileId>,
     /// Where the middle button closed a tab, until the pointer moves away.
     pub(super) middle_closed_tab: Option<gpui::Point<Pixels>>,
+    /// The last click closed a tab or a pane. A second one right after it is no double-click on
+    /// the bar that is under the pointer then.
+    pub(super) click_closed: bool,
     /// The last swipe or turn of the wheel was for a bar's tabs.
     pub(super) tabs_scrolled: bool,
+    /// The last swipe has ended and what still comes of it coasts.
+    pub(super) fingers_left: bool,
     /// The sidebar's row that is over the strip.
     pub(super) carried: Option<Carried>,
     /// The Escape being handled let go of something, which is all it does.
@@ -137,6 +145,7 @@ pub(crate) struct IslandsStage {
     faces: HashMap<ContentId, Face>,
     /// With nothing open: a chat is being started.
     pub(super) chat_comes: bool,
+    pub(super) empty: EmptyProjects,
     /// The page whose address is being typed.
     pub(super) address: Option<Address>,
     /// The page the last swipe began over.
@@ -157,6 +166,10 @@ pub(crate) struct IslandsStage {
     pub(super) busy: Rc<Cell<bool>>,
     pub(super) pictures: RefCell<Pictures>,
     pub(super) bars: RefCell<HashMap<TileId, DrawnBar>>,
+    /// The views in the bar of the pane the user is in (new_pane_menu.rs).
+    pub(super) pinned_views: Vec<PinnedView>,
+    /// Where New pane is while nothing is open, for its menu.
+    pub(super) first_pane: MenuOwner,
     /// Where the islands are, for the ground's tint to leave out.
     pub(super) ground_cards: GroundCards,
     /// The trigger id of the currently open native menu, so a chat island's bar keeps its buttons
@@ -191,7 +204,9 @@ impl IslandsStage {
             held: None,
             middle_pressed: None,
             middle_closed_tab: None,
+            click_closed: false,
             tabs_scrolled: false,
+            fingers_left: false,
             carried: None,
             escape_used: false,
             origin: gpui::Point::default(),
@@ -200,7 +215,10 @@ impl IslandsStage {
             closed_hand: Cell::new(false),
             pinched: None,
             faces: HashMap::new(),
+            pinned_views: Vec::new(),
+            first_pane: MenuOwner::default(),
             chat_comes: true,
+            empty: EmptyProjects::default(),
             address: None,
             asked: None,
             coasted: false,
@@ -219,7 +237,13 @@ impl IslandsStage {
     }
 
     /// The app says what the sessions look like now. A closing island keeps its last look.
-    pub(super) fn show(&mut self, faces: HashMap<ContentId, Face>, place: Place) {
+    pub(super) fn show(
+        &mut self,
+        faces: HashMap<ContentId, Face>,
+        pinned_views: Vec<PinnedView>,
+        place: Place,
+    ) {
+        self.pinned_views = pinned_views;
         let mut last = std::mem::replace(&mut self.faces, faces);
         for tile in &self.scene.frame().closed {
             let id = tile.content().id;

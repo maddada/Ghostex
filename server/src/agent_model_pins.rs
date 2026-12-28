@@ -237,6 +237,17 @@ pub(crate) fn default_pins() -> BTreeMap<String, Value> {
         .collect()
 }
 
+static DEFAULTS_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Monotonic counter bumped whenever remembered per-agent default model pins change.
+pub(crate) fn defaults_generation() -> u64 {
+    DEFAULTS_GENERATION.load(std::sync::atomic::Ordering::Acquire)
+}
+
+fn bump_defaults_generation() {
+    DEFAULTS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+}
+
 /// Another computer's remembered default for `family`, brought by settings sync (`None` forgets
 /// this computer's). The agent's own settings file is snapshotted here, as for a pick made here.
 pub(crate) fn set_synced_default(family: &str, pin: Option<&Value>) {
@@ -247,6 +258,7 @@ pub(crate) fn set_synced_default(family: &str, pin: Option<&Value>) {
                 return;
             };
             if store.file.defaults.remove(family).is_some() {
+                bump_defaults_generation();
                 save(&store);
             }
         }
@@ -925,6 +937,7 @@ pub(crate) fn record_default(family: &str, pin: ModelPin) {
             recorded_at: crate::agents::now_iso(),
         },
     );
+    bump_defaults_generation();
     save(&store);
 }
 
@@ -1035,6 +1048,7 @@ pub(crate) fn observe_detection(
         store.file.sessions.remove(&key);
         if forget_default {
             store.file.defaults.remove(family);
+            bump_defaults_generation();
         }
         save(&store);
         return;
@@ -1073,6 +1087,7 @@ pub(crate) fn observe_detection(
                 recorded_at: crate::agents::now_iso(),
             },
         );
+        bump_defaults_generation();
     }
     save(&store);
 }

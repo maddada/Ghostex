@@ -31,20 +31,6 @@ fn replies_newest_first<'a>(items: &'a [TranscriptItem], final_ids: &[Value]) ->
         // when empty holds nothing either way.
         let fields: Vec<&Value> = match item {
             TranscriptItem::Message { message } => vec![message],
-            TranscriptItem::Summary {
-                user,
-                final_message,
-                earlier_replies,
-                work,
-                outcome,
-                ..
-            } => std::iter::once(user)
-                .chain(final_message)
-                .chain(earlier_replies)
-                .chain(work)
-                .chain(outcome)
-                .map(|model| &**model)
-                .collect(),
             TranscriptItem::CompletedWork {
                 stats,
                 files_card,
@@ -192,7 +178,7 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> bool {
         // The pings the Inbox draws: beside the docked Work panel, not the ones it lists.
-        let has_rows = !self.inbox_rows_shown().0.is_empty();
+        let has_rows = !self.inbox_rows_shown().is_empty();
         if !has_rows {
             return false;
         }
