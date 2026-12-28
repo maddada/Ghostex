@@ -59,6 +59,7 @@ pub fn document_with(
                     context.clock_format,
                 );
                 crate::questions::notice_checkboxes::decorate(object);
+                crate::questions::other_agent::decorate(object, state);
                 crate::questions::sign_in::decorate(
                     object,
                     state

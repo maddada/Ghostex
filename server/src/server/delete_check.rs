@@ -136,7 +136,7 @@ pub(super) fn still_checked(project_id: &str, session_id: &str) -> bool {
         .as_ref()
         .and_then(Value::as_object)
         .is_some_and(ghostex_settings_catalog::permission_level::delete_check_on);
-    on && crate::acp::channel::channel_state(project_id, session_id)
+    on && crate::acp::channel::channel_state_fresh(project_id, session_id)
         .as_ref()
         .and_then(|host| host.get("approvalLevel"))
         .and_then(Value::as_str)

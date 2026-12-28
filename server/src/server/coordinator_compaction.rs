@@ -445,7 +445,11 @@ impl CoordinatorCompactionTracker {
 
             // Fast path when idle compaction is off: skip disk/statusline/transcript reads unless
             // an outside compaction is active or this coordinator is already tracked as compacting.
-            let compacting_before_refresh = coordinator_is_compacting(&session);
+            // Lazily read ACP `channel_state` at most once per coordinator per tick and reuse it
+            // across compaction and idle checks.
+            let mut acp_state_slot: Option<Option<Value>> = None;
+            let compacting_before_refresh =
+                coordinator_is_compacting(&session, &mut acp_state_slot);
             let active_entry = self.entries.get(key).is_some_and(|entry| {
                 entry.holding || !matches!(entry.phase, CompactPhase::Idle { .. })
             });
@@ -468,7 +472,8 @@ impl CoordinatorCompactionTracker {
 
             // Refresh any lingering screen-owned compacting marker while we are watching a
             // compacting coordinator so completion is noticed even when nobody has its chat open.
-            if matches!(entry.phase, CompactPhase::Compacting { .. })
+            let refreshed_session = matches!(entry.phase, CompactPhase::Compacting { .. });
+            if refreshed_session
                 && crate::session_chat_compacting::session_chat_compacting_detected_at(&session)
                     .is_some()
             {
@@ -476,14 +481,18 @@ impl CoordinatorCompactionTracker {
                     state, &session,
                 );
             }
-            let session = if matches!(entry.phase, CompactPhase::Compacting { .. }) {
+            let session = if refreshed_session {
                 sessions.invalidate(key);
                 sessions.get(key).unwrap_or(session)
             } else {
                 session
             };
 
-            let compacting_now = coordinator_is_compacting(&session);
+            let compacting_now = if refreshed_session {
+                coordinator_is_compacting(&session, &mut acp_state_slot)
+            } else {
+                compacting_before_refresh
+            };
 
             // Never hold while Idle (only Starting and Compacting hold reports).
             if entry.holding && matches!(entry.phase, CompactPhase::Idle { .. }) {
@@ -546,8 +555,15 @@ impl CoordinatorCompactionTracker {
                         continue;
                     }
 
-                    let idle_now =
-                        coordinator_is_idle(db, transcript_gates, key, &session, now_iso);
+                    let idle_now = coordinator_is_idle(
+                        db,
+                        transcript_gates,
+                        key,
+                        &session,
+                        now_iso,
+                        compacting_now,
+                        &mut acp_state_slot,
+                    );
                     let dropped = matches!(
                         (*before_tokens, tokens),
                         (Some(before), Some(after)) if after < before
@@ -643,8 +659,15 @@ impl CoordinatorCompactionTracker {
                         continue;
                     }
 
-                    let idle_now =
-                        coordinator_is_idle(db, transcript_gates, key, &session, now_iso);
+                    let idle_now = coordinator_is_idle(
+                        db,
+                        transcript_gates,
+                        key,
+                        &session,
+                        now_iso,
+                        compacting_now,
+                        &mut acp_state_slot,
+                    );
                     if !idle_now {
                         *idle_since = None;
                         *worked_since_compaction = true;
@@ -1029,18 +1052,32 @@ pub(super) async fn run_coordinator_compaction(
     }
 }
 
+/// Read the coordinator's ACP channel state at most once per tick, reusing the memoized result.
+fn cached_coordinator_acp_state<'a>(
+    session: &Value,
+    acp_state_slot: &'a mut Option<Option<Value>>,
+) -> Option<&'a Value> {
+    if acp_state_slot.is_none() {
+        let fetched = match (
+            session.get("projectId").and_then(Value::as_str),
+            session.get("sessionId").and_then(Value::as_str),
+        ) {
+            (Some(project_id), Some(session_id)) => {
+                crate::acp::channel::channel_state(project_id, session_id)
+            }
+            _ => None,
+        };
+        *acp_state_slot = Some(fetched);
+    }
+    acp_state_slot.as_ref().and_then(Option::as_ref)
+}
+
 /// Whether the coordinator session is actively compacting right now (CLI screen marker or ACP).
-fn coordinator_is_compacting(session: &Value) -> bool {
+fn coordinator_is_compacting(session: &Value, acp_state_slot: &mut Option<Option<Value>>) -> bool {
     if crate::session_chat_compacting::session_chat_compacting_detected_at(session).is_some() {
         return true;
     }
-    let (Some(project_id), Some(session_id)) = (
-        session.get("projectId").and_then(Value::as_str),
-        session.get("sessionId").and_then(Value::as_str),
-    ) else {
-        return false;
-    };
-    crate::acp::channel::channel_state(project_id, session_id).is_some_and(|acp_state| {
+    cached_coordinator_acp_state(session, acp_state_slot).is_some_and(|acp_state| {
         acp_state.get("compacting").and_then(Value::as_bool) == Some(true)
             || acp_state
                 .pointer("/liveActivity/kind")
@@ -1056,11 +1093,13 @@ fn coordinator_is_idle(
     coordinator: &SessionKey,
     session: &Value,
     now_iso: &str,
+    compacting_now: bool,
+    acp_state_slot: &mut Option<Option<Value>>,
 ) -> bool {
     if effective_lifecycle_state(session) != "running" {
         return false;
     }
-    if coordinator_is_compacting(session) {
+    if compacting_now {
         return false;
     }
     let activity = crate::presentation::presentation_activity(session, now_iso);
@@ -1081,7 +1120,7 @@ fn coordinator_is_idle(
     {
         return false;
     }
-    if crate::acp::channel::channel_state(&coordinator.0, &coordinator.1).is_some_and(|acp_state| {
+    if cached_coordinator_acp_state(session, acp_state_slot).is_some_and(|acp_state| {
         acp_state.get("working").and_then(Value::as_bool) == Some(true)
             || acp_state
                 .pointer("/liveActivity/kind")

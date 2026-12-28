@@ -29,7 +29,7 @@ pub(super) fn insert_last_line(
     }
 }
 
-fn gx_air_on() -> bool {
+pub(crate) fn gx_air_on() -> bool {
     let settings = crate::shared_settings_file::read_shared_settings_arc(
         &crate::paths::get_gxserver_paths(None),
     );

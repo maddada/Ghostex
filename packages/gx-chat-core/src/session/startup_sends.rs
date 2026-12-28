@@ -122,6 +122,9 @@ pub fn pending_with_startup_sends(
             wait_reason: queue_field(prompt, "waitReason")
                 .filter(|value| !value.is_empty())
                 .map(str::to_string),
+            slow_start: queue_field(prompt, "slowStart")
+                .filter(|value| !value.is_empty())
+                .map(str::to_string),
         };
         match at {
             Some(at) => {
@@ -154,7 +157,12 @@ pub fn pending_with_startup_sends(
                         .startup_delivery
                         .as_ref()
                         .and_then(|value| value.wait_reason.clone())
-                        != delivery.wait_reason;
+                        != delivery.wait_reason
+                    || entry
+                        .startup_delivery
+                        .as_ref()
+                        .and_then(|value| value.slow_start.clone())
+                        != delivery.slow_start;
                 if changed {
                     entry.queued_prompt_id = Some(prompt_id.to_string());
                     if text_changed {
@@ -233,6 +241,7 @@ pub fn settle_rows_gone_from_queue(
                     state: "sending".to_string(),
                     error_message: None,
                     wait_reason: None,
+                    slow_start: None,
                 }
             } else {
                 StartupDelivery {
@@ -240,6 +249,7 @@ pub fn settle_rows_gone_from_queue(
                     state: DELIVERY_UNCONFIRMED.to_string(),
                     error_message: None,
                     wait_reason: Some(LEFT_QUEUE_UNCONFIRMED_WORDS.to_string()),
+                    slow_start: None,
                 }
             });
             Some(entry)

@@ -233,7 +233,6 @@ impl<'a> DomainRepository<'a> {
         create_agent_session: bool,
     ) -> DomainResult<Value> {
         let project_id = read_string_field(project, "projectId")?;
-        let session_id = self.create_unique_session_id(&project_id)?;
         let timestamp = now_iso();
         let mut normalized_params = if create_agent_session {
             normalize_create_agent_session_params(params)
@@ -265,16 +264,23 @@ impl<'a> DomainRepository<'a> {
             }
         }
         stamp_custom_agent_icon(project, &mut normalized_params);
-        let session = normalize_session_input(
-            &self.server_id,
-            &project_id,
-            &session_id,
-            &timestamp,
-            &normalized_params,
-        )?;
-        self.db
-            .execute(
-                r#"
+        // Allocate a globally-unique `Gxxxx` session ID, insert into `sessions`, and record
+        // `id_allocations` inside one short `BEGIN IMMEDIATE` write transaction (reusing any
+        // caller-owned transaction) so concurrent session creates across connections or processes
+        // can never collide on `sessionId` (within or across projects).
+        let (session_id, session) = crate::coordinators::in_write_transaction(self.db, |db| {
+            let tx_repo = DomainRepository::new(db, self.server_id.as_str());
+            for _ in 0..MAX_ID_GENERATION_ATTEMPTS {
+                let candidate_id = tx_repo.create_unique_session_id(&project_id)?;
+                let candidate = normalize_session_input(
+                    &self.server_id,
+                    &project_id,
+                    &candidate_id,
+                    &timestamp,
+                    &normalized_params,
+                )?;
+                match db.execute(
+                    r#"
                 INSERT INTO sessions (
                   projectId, sessionId, kind, title, lifecycleState, providerStateJson, zmxName, cwd,
                   agentId, commandId, isPinned, isFavorite, sessionTag, restoredFromSessionId, restoredFromHistoryId,
@@ -289,11 +295,28 @@ impl<'a> DomainRepository<'a> {
                   ?26, ?27, ?28, ?29, ?30, ?31
                 )
                 "#,
-                session_insert_params(&session)?,
-            )
-            .map_err(sql_error)?;
+                    session_insert_params(&candidate)?,
+                ) {
+                    Ok(_) => {
+                        tx_repo.record_id_allocation(
+                            "session",
+                            &project_id,
+                            &candidate_id,
+                            &timestamp,
+                        )?;
+                        return Ok((candidate_id, candidate));
+                    }
+                    Err(error) if crate::coordinators::is_unique_constraint_error(&error) => {
+                        continue;
+                    }
+                    Err(error) => return Err(sql_error(error)),
+                }
+            }
+            Err(DomainStateError::bad_request(
+                "Unable to generate a unique gxserver session ID.",
+            ))
+        })?;
         note_sessions_written();
-        self.record_id_allocation("session", &project_id, &session_id, &timestamp)?;
         let is_stopped_external_import = session
             .pointer("/runtimeSettings/externalSession")
             .and_then(Value::as_bool)

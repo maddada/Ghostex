@@ -19,6 +19,7 @@
 //! server/src/secret_requests/store.rs (`put_away`: a thread's secret, which ends with gxserver).
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use serde::{Deserialize, Serialize};
@@ -203,6 +204,13 @@ fn quiet() -> MutexGuard<'static, Quiet> {
         .unwrap_or_else(PoisonError::into_inner)
 }
 
+static DISMISSED_CARDS_GEN: AtomicU64 = AtomicU64::new(1);
+
+/// Monotonic in-process generation bumped whenever coordinator-dismissed wait cards change.
+pub(crate) fn dismissed_cards_generation() -> u64 {
+    DISMISSED_CARDS_GEN.load(Ordering::Acquire)
+}
+
 #[derive(Default)]
 struct Quiet {
     threads: HashMap<(String, SessionKey), (String, String)>,
@@ -235,6 +243,7 @@ impl Quiet {
                 self.threads.remove(&id);
             }
         }
+        DISMISSED_CARDS_GEN.fetch_add(1, Ordering::AcqRel);
     }
 }
 
