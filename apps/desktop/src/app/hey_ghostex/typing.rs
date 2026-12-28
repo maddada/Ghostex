@@ -29,6 +29,16 @@ pub(super) fn joined(before: &str, said: &str) -> String {
     }
 }
 
+/// The final words of what was said after `before`, without the name.
+///
+/// CDXC:HeyGhostex 2026-12-28 WHY: the live words hide the name, but it came back with the final ones for who clicked the microphone and said it out of habit. Nothing heard the name here, so only a sure one goes: `words::without_name` would also take "He goes to".
+pub(super) fn joined_final(before: &str, said: &str, like: &[String]) -> String {
+    match words::after_name_as(said.trim(), like, false) {
+        Some(rest) => joined(before, &words::sentence(rest)),
+        None => joined(before, said),
+    }
+}
+
 impl Talk {
     /// What was drawn while the microphone was on has its number in the text from now on.
     fn type_drawings(&mut self) {
@@ -176,7 +186,7 @@ impl GhostexGpuiApp {
                     };
                     // The final words are better, unless the user changed the others by now.
                     if let Some(text) = written.text.filter(|_| talk.words == live) {
-                        talk.words = joined(&before, &text);
+                        talk.words = joined_final(&before, &text, &app.hey_ghostex.saved.like);
                     }
                     talk.type_drawings();
                     app.redraw_hey_ghostex(cx);
