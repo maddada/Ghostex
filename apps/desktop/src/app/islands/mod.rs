@@ -27,7 +27,6 @@
 pub(crate) mod back_forward;
 mod bar;
 mod bar_buttons;
-#[cfg(target_os = "macos")]
 mod bar_picture;
 mod body;
 #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -75,7 +74,6 @@ mod page_sign_ins;
 mod page_sleep;
 mod page_swipe;
 mod pages;
-#[cfg_attr(not(target_os = "macos"), path = "picture_live.rs")]
 mod picture;
 mod pointer;
 mod popouts;

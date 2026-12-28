@@ -1,6 +1,6 @@
 //! What an island of the overview says while there is nothing to see of its chat or terminal yet.
 //! A page that has not run since the start is not run for the overview: its card says which it is.
-//! Where the engine has no pictures (Linux, Windows) that is all an island of the overview shows.
+//! Where pictures have no small size (Linux, Windows) that is all an island of the overview shows.
 
 use ghostex_islands_core::Tile;
 use gpui::{

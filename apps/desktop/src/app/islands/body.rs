@@ -1,15 +1,12 @@
 //! What an island shows: its session's chat or terminal, or a web page, each a view of its own.
 
-#[cfg(target_os = "macos")]
-use gpui::AnyElement;
-use gpui::{AnyView, App, Context, Entity, EntityId, FocusHandle, Subscription};
+use gpui::{AnyElement, AnyView, App, Context, Entity, EntityId, FocusHandle, Subscription};
 
 use super::page_pane::PagePane;
 use super::stage::IslandsStage;
 use super::terminal_pane::TerminalPane;
 use super::view_pane::ViewPane;
 use crate::app::element::cef_surface::CefSurface;
-#[cfg(target_os = "macos")]
 use crate::app::native_chat::indicator_overlay::{hosted_chat, hosted_picture};
 use crate::app::native_chat::state::NativeChatView;
 
@@ -107,13 +104,11 @@ impl Body {
     }
 
     /// It fades in, which it tells nobody of, and a picture would keep the step it was taken in.
-    #[cfg(target_os = "macos")]
     pub(super) fn arrives(&self, cx: &App) -> bool {
         matches!(self, Self::Chat(chat) if chat.read(cx).transcript_arrives())
     }
 
     /// For who had it painted into a picture, which takes no input.
-    #[cfg(target_os = "macos")]
     pub(super) fn set_painted_focused(&self, focused: bool, cx: &App) {
         match self {
             Self::Chat(chat) => chat.read(cx).set_composer_painted_focused(focused),
@@ -124,7 +119,6 @@ impl Body {
     }
 
     /// Around the live view: a chat's moving parts are drawn over it.
-    #[cfg(target_os = "macos")]
     pub(super) fn host(&self, view: AnyElement) -> AnyElement {
         match self {
             Self::Chat(chat) => hosted_chat(chat.entity_id(), view),
@@ -133,7 +127,6 @@ impl Body {
     }
 
     /// The same around a picture of it, drawn this far from where it was taken.
-    #[cfg(target_os = "macos")]
     pub(super) fn host_picture(
         &self,
         by: gpui::Point<gpui::Pixels>,
