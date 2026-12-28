@@ -5,7 +5,8 @@
 //! chat core's (gx-chat-core extras/recent_answers.rs, with the user's decision).
 
 use super::chat_text_look::{PROSE_LINE_HEIGHT, PROSE_SIZE};
-use super::dock_ask_modal::{PANEL_PAD_X, title_markdown};
+use super::dock_ask_modal::title_markdown;
+use super::floating_card::{CARD_PAD_X, CardFrame, CardHeights};
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::prelude::FluentBuilder as _;
@@ -15,8 +16,6 @@ use gpui::{
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use serde_json::Value;
-use std::cell::Cell;
-use std::rc::Rc;
 
 /// The panel's key for the history window (`board.dock_modal`).
 pub(super) const RECENT_HISTORY_KEY: &str = "recent-history";
@@ -228,7 +227,7 @@ impl NativeChatView {
     pub(super) fn recent_history_panel(
         &mut self,
         p: &ChatAppearance,
-        measured: Rc<Cell<(f32, f32, f32)>>,
+        measured: CardHeights,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -263,7 +262,7 @@ impl NativeChatView {
             .flex_col()
             .flex_shrink_0()
             .gap(px(10.0 * s))
-            .px(px(PANEL_PAD_X * s))
+            .px(px(CARD_PAD_X * s))
             .pb(px(10.0 * s))
             .child(
                 div()
@@ -333,61 +332,17 @@ impl NativeChatView {
                     }),
             );
         }
-        let measure = |part: usize, measured: Rc<Cell<(f32, f32, f32)>>| {
-            gpui::canvas(
-                move |bounds, _, _| {
-                    let mut now = measured.get();
-                    let height = f32::from(bounds.size.height);
-                    if part == 0 {
-                        now.0 = height;
-                    } else {
-                        now.1 = height;
-                    }
-                    measured.set(now);
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .inset_0()
-        };
-        measured.set((measured.get().0, measured.get().1, 0.0));
         Some(
-            div()
-                .id("recent-history-content")
-                .relative()
-                .size_full()
-                .flex()
-                .flex_col()
-                .min_h_0()
-                .text_color(p.primary)
-                .role(gpui::Role::Dialog)
-                .aria_label("Answered in the last 24 hours")
-                .child(
-                    div()
-                        .relative()
-                        .flex_shrink_0()
-                        .flex()
-                        .flex_col()
-                        .child(band)
-                        .child(head)
-                        .child(measure(0, measured.clone())),
-                )
-                .child(
-                    div()
-                        .id("recent-history-list")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .child(
-                            div()
-                                .relative()
-                                .px(px((PANEL_PAD_X - 8.0) * s))
-                                .pb(px(16.0 * s))
-                                .child(list)
-                                .child(measure(1, measured)),
-                        ),
-                )
-                .into_any_element(),
+            CardFrame::new(
+                "recent-history-content",
+                "Answered in the last 24 hours".to_string(),
+                band,
+                head,
+            )
+            .body(list)
+            .body_pad_x(CARD_PAD_X - 8.0)
+            .draw(Some(measured), p)
+            .into_any_element(),
         )
     }
 
@@ -454,7 +409,7 @@ impl NativeChatView {
         &mut self,
         row: &Value,
         p: &ChatAppearance,
-        measured: Rc<Cell<(f32, f32, f32)>>,
+        measured: CardHeights,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let s = p.scale;
@@ -534,7 +489,7 @@ impl NativeChatView {
             .flex_col()
             .gap(px(4.0 * s))
             .flex_shrink_0()
-            .px(px(PANEL_PAD_X * s))
+            .px(px(CARD_PAD_X * s))
             .pb(px(10.0 * s))
             .child(
                 div()
@@ -701,120 +656,47 @@ impl NativeChatView {
                 cx,
             )
         });
-        let foot = (show.is_object() || status_action.is_some() || reply.is_some()).then(|| {
-            div()
-                .flex()
-                .flex_shrink_0()
-                .items_center()
-                .justify_between()
-                .gap(px(8.0 * s))
-                .px(px(PANEL_PAD_X * s))
-                .py(px(12.0 * s))
-                .border_t_1()
-                .border_color(p.foreground.opacity(0.08))
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .flex()
-                        .items_center()
-                        .children(status_action),
-                )
-                .child(div().flex_1())
-                .when(show.is_object(), |foot| {
-                    foot.child(
-                        div()
-                            .id("recent-answer-show")
-                            .role(gpui::Role::Button)
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0 * s))
-                            .px(px(12.0 * s))
-                            .py(px(5.0 * s))
-                            .rounded(px(7.0 * s))
-                            .border_1()
-                            .border_color(p.foreground.opacity(0.1))
-                            .bg(p.foreground.opacity(0.05))
-                            .text_size(px(13.0 * s))
-                            .text_color(p.foreground)
-                            .chat_cursor_pointer()
-                            .hover(|style| style.bg(p.foreground.opacity(0.09)))
-                            .child(
-                                svg()
-                                    .path("titlebar/message-share.svg")
-                                    .size(px(13.0 * s))
-                                    .text_color(p.muted),
-                            )
-                            .child("Show in chat")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.close_dock_ask_modal(cx);
-                                this.invoke(show.clone(), cx);
-                            })),
+        let mut buttons: Vec<AnyElement> = Vec::new();
+        if show.is_object() {
+            buttons.push(
+                div()
+                    .id("recent-answer-show")
+                    .role(gpui::Role::Button)
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0 * s))
+                    .px(px(12.0 * s))
+                    .py(px(5.0 * s))
+                    .rounded(px(7.0 * s))
+                    .border_1()
+                    .border_color(p.foreground.opacity(0.1))
+                    .bg(p.foreground.opacity(0.05))
+                    .text_size(px(13.0 * s))
+                    .text_color(p.foreground)
+                    .chat_cursor_pointer()
+                    .hover(|style| style.bg(p.foreground.opacity(0.09)))
+                    .child(
+                        svg()
+                            .path("titlebar/message-share.svg")
+                            .size(px(13.0 * s))
+                            .text_color(p.muted),
                     )
-                })
-                .children(reply)
-        });
-        let has_foot = foot.is_some();
-        let measure = |part: usize, measured: Rc<Cell<(f32, f32, f32)>>| {
-            gpui::canvas(
-                move |bounds, _, _| {
-                    let mut now = measured.get();
-                    let height = f32::from(bounds.size.height);
-                    match part {
-                        0 => now.0 = height,
-                        1 => now.1 = height,
-                        _ => now.2 = height,
-                    }
-                    measured.set(now);
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .inset_0()
-        };
-        if !has_foot {
-            measured.set((measured.get().0, measured.get().1, 0.0));
+                    .child("Show in chat")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.close_dock_ask_modal(cx);
+                        this.invoke(show.clone(), cx);
+                    }))
+                    .into_any_element(),
+            );
         }
+        buttons.extend(reply);
         Some(
-            div()
-                .id("recent-answer-content")
-                .relative()
-                .size_full()
-                .flex()
-                .flex_col()
-                .min_h_0()
-                .text_color(p.primary)
-                .role(gpui::Role::Dialog)
-                .aria_label(title.clone())
-                .child(
-                    div()
-                        .relative()
-                        .flex_shrink_0()
-                        .flex()
-                        .flex_col()
-                        .child(band)
-                        .child(head)
-                        .child(measure(0, measured.clone())),
-                )
-                .child(
-                    div()
-                        .id("recent-answer-text")
-                        .on_mouse_down(gpui::MouseButton::Right, cx.listener(Self::panel_text_menu))
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .child(
-                            div()
-                                .relative()
-                                .px(px(PANEL_PAD_X * s))
-                                .pb(px(16.0 * s))
-                                .child(column)
-                                .child(measure(1, measured.clone())),
-                        ),
-                )
-                .when_some(foot, |panel, foot| {
-                    panel.child(div().relative().child(foot).child(measure(2, measured)))
-                })
+            CardFrame::new("recent-answer-content", title.clone(), band, head)
+                .body(column)
+                .on_text_menu(cx.listener(Self::panel_text_menu))
+                .foot(status_action.into_iter().collect(), buttons, false)
+                .draw(Some(measured), p)
                 .into_any_element(),
         )
     }
