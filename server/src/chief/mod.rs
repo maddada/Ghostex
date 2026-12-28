@@ -43,8 +43,8 @@ pub(crate) use presentation::{
 };
 pub(crate) use record::{chief_key, read_record, ChiefRecord};
 pub(crate) use session::{
-    carry_restored_chat, chief_agent_rows, dated_title, open_record, spawn_start_provider,
-    start_provider, CHIEF_GOAL,
+    carry_restored_chat, chief_agent_rows, dated_title, open_record, restored_chat_title,
+    spawn_start_provider, start_provider, CHIEF_GOAL,
 };
 pub(crate) use sweep::start_chief_sweep;
 pub(crate) use welcome::{remember_asked, welcome_state, welcome_state_cached};

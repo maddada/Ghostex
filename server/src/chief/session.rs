@@ -478,6 +478,19 @@ pub(crate) fn carry_restored_chat(db: &Connection, old: &SessionKey, new: &Sessi
     let _ = super::record::store_record(db, &record);
 }
 
+/// The title a closed Ghostex AI chat comes back with when it was closed as the current one, still
+/// called "Ghostex AI" like the row: the one it has under Earlier Chats. `None` for any other chat.
+pub(crate) fn restored_chat_title(
+    db: &Connection,
+    old: &SessionKey,
+    title: &str,
+    created_at: &str,
+) -> Option<String> {
+    let is_plain = title == super::CHIEF_TITLE || super::OLD_CHIEF_TITLES.contains(&title);
+    (is_plain && read_record(db).is_some_and(|record| record.owns(old)))
+        .then(|| dated_title(super::CHIEF_TITLE, created_at))
+}
+
 /// What a chat called `title` is called once a new one took its place: "Ghostex AI · 8 Nov, 13:30",
 /// after the moment it started. Flow's chats are renamed the same way (flow_agent/chat.rs).
 pub(crate) fn dated_title(title: &str, created_at: &str) -> String {

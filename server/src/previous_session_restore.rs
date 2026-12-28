@@ -196,6 +196,20 @@ pub fn restore_previous_session_with_db(
         ));
     };
     let mut create_body = create_params(project_id, session_id, row, stored.as_ref());
+    if let (Some(title), Some(created_at)) = (
+        create_body["title"].as_str(),
+        create_body["createdAt"].as_str(),
+    ) {
+        let old = (project_id.to_string(), session_id.to_string());
+        let dated = db_access.with_db(|_, db| {
+            Ok(crate::chief::restored_chat_title(
+                db, &old, title, created_at,
+            ))
+        })?;
+        if let Some(dated) = dated {
+            create_body["title"] = json!(dated);
+        }
+    }
     if !is_user_device {
         if let Some(obj) = create_body.as_object_mut() {
             if let Some(launch) = obj.get_mut("launchSettings").and_then(Value::as_object_mut) {
