@@ -6,6 +6,8 @@
 # Usage:
 #   tooling/sync-ghostty.sh <upstream-ref>   # sync to ref (e.g. origin/main or a SHA)
 #   tooling/sync-ghostty.sh --regen          # regenerate patches from the current tree
+#   tooling/sync-ghostty.sh --check-patches  # only check that every change to the vendored
+#                                            # tree is in a patch file (sync and --regen do too)
 #   tooling/sync-ghostty.sh --check-ignored [<upstream-ref>]
 #                                            # only check that git would track every file
 #                                            # of the patched tree at ref (default: pinned)
@@ -82,14 +84,14 @@ clone_upstream() {
 	git clone --quiet --filter=blob:none "$UPSTREAM_URL" "$workdir/upstream"
 }
 
-# Extract upstream at $2 into $1/tree and apply the patch series; exits on a
-# conflicting patch so nothing outside the temp dir is touched.
+# Extract upstream at $2 into $1/${3:-tree} and apply the patch series; exits on
+# a conflicting patch so nothing outside the temp dir is touched.
 stage_patched_tree() {
-	local workdir="$1" sha="$2"
-	mkdir "$workdir/tree"
-	git -C "$workdir/upstream" archive "$sha" | tar -x -C "$workdir/tree"
+	local workdir="$1" sha="$2" tree="$1/${3:-tree}"
+	mkdir "$tree"
+	git -C "$workdir/upstream" archive "$sha" | tar -x -C "$tree"
 	for name in "${PATCH_NAMES[@]}"; do
-		if ! (cd "$workdir/tree" && patch -p1 --no-backup-if-mismatch -s <"$PATCH_DIR/$name.patch"); then
+		if ! (cd "$tree" && patch -p1 --no-backup-if-mismatch -s <"$PATCH_DIR/$name.patch"); then
 			echo "" >&2
 			echo "PATCH FAILED: $name.patch" >&2
 			echo "Rebase it by hand: apply the others, port the change onto the new" >&2
@@ -130,6 +132,46 @@ check_tree_not_ignored() {
 	echo "Every vendored Ghostty file is trackable by git."
 }
 
+# CDXC:Build 2026-12-28 WHY: the fix for the macOS crash in GitHub #653 changed src/global.zig and src/os/open.zig without a patch file, so the next sync dropped it and no test noticed.
+# The vendored tree must equal the pinned upstream plus the patch series. A sync checks that before it replaces the tree, and --regen checks its own result.
+check_tree_recorded() {
+	local workdir="$1" status=0 changes
+	stage_patched_tree "$workdir" "$(pinned_commit)" recorded
+	mkdir "$workdir/vendored"
+	# What git tracks or would add, so build output stays out; a deleted file is missing from the copy.
+	git -C "$GHOSTTY_DIR" ls-files -z --cached --others --exclude-standard |
+		(cd "$GHOSTTY_DIR" && while IFS= read -r -d '' f; do
+			if [[ -e "$f" || -L "$f" ]]; then printf '%s\0' "$f"; fi
+		done) |
+		rsync -a --from0 --files-from=- "$GHOSTTY_DIR/" "$workdir/vendored/"
+	changes="$(cd "$workdir" && git diff --no-index --no-renames --name-status recorded vendored)" || status=$?
+	# git diff exits 1 when the trees differ; anything above that is an error.
+	if ((status > 1)); then
+		echo "git diff failed (exit $status)." >&2
+		exit 1
+	fi
+	if [[ -n "$changes" ]]; then
+		echo "" >&2
+		echo "UNRECORDED CHANGES: these files in .dependencies/ghostty/ differ from upstream" >&2
+		echo "$(pinned_commit) plus the patch files, so a sync would drop the change:" >&2
+		sed -E 's#\t(recorded|vendored)/#  #; s/^/  /' <<<"$changes" >&2
+		echo "(M = changed, A = only in our tree, D = missing from our tree)" >&2
+		echo "Add each file to a patch in this script's manifest, then run: tooling/sync-ghostty.sh --regen" >&2
+		exit 1
+	fi
+	echo "Every change to the vendored Ghostty tree is in a patch file."
+}
+
+check_patches() {
+	local workdir
+	workdir="$(mktemp -d)"
+	local cleanup_command
+	printf -v cleanup_command 'rm -rf -- %q' "$workdir"
+	trap "$cleanup_command" EXIT
+	clone_upstream "$workdir"
+	check_tree_recorded "$workdir"
+}
+
 check_ignored() {
 	local workdir
 	workdir="$(mktemp -d)"
@@ -164,6 +206,7 @@ regen() {
 		done
 		echo "  $name.patch ($(wc -l <"$PATCH_DIR/$name.patch" | tr -d ' ') lines)"
 	done
+	check_tree_recorded "$workdir"
 	echo "Done. Review with: git diff .dependencies/ghostty-patches/"
 }
 
@@ -176,6 +219,7 @@ sync() {
 	trap "$cleanup_command" EXIT
 
 	clone_upstream "$workdir"
+	check_tree_recorded "$workdir"
 	local sha
 	sha="$(git -C "$workdir/upstream" rev-parse "$ref^{commit}")"
 	echo "Syncing .dependencies/ghostty/ to upstream $sha"
@@ -211,9 +255,10 @@ EOF
 
 case "${1:-}" in
 --regen) regen ;;
+--check-patches) check_patches ;;
 --check-ignored) check_ignored "${2:-}" ;;
 "")
-	echo "usage: $(basename "$0") <upstream-ref> | --regen | --check-ignored [<upstream-ref>]" >&2
+	echo "usage: $(basename "$0") <upstream-ref> | --regen | --check-patches | --check-ignored [<upstream-ref>]" >&2
 	exit 64
 	;;
 *) sync "$1" ;;

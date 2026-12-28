@@ -9,7 +9,10 @@ re-appliable on the next upstream sync.
 
 Everything not covered by a patch here is pristine upstream. If you change a
 file under `.dependencies/ghostty/`, regenerate the affected patch (see below)
-in the same commit, or the next sync will silently drop your change.
+in the same commit. A sync stops and names the files when a change is in no
+patch file, and so does `--regen` when a changed file is missing from the
+script's manifest. `tooling/sync-ghostty.sh --check-patches` runs only that
+check.
 
 ## Sync procedure
 
