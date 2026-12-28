@@ -111,7 +111,7 @@ impl GhostexGpuiApp {
     }
 
     /// CDXC:RemoteMachines 2026-09-23 WHY:
-    /// A loopback link names the session's computer. The OS browser would open this computer instead, so remote chat and terminal links use the machine's embedded SOCKS context even when ordinary web links prefer the external browser. Carry the originating terminal identity through the deferred open, and scope tab reuse to that same machine.
+    /// A loopback link names the session's computer. The OS browser would open this computer instead, so a remote terminal link that opens in Ghostex uses the machine's embedded SOCKS context. One that goes to the default browser takes `open_link_outside` instead. Carry the originating terminal identity through the deferred open, and scope tab reuse to that same machine.
     pub(crate) fn try_open_remote_loopback_link(
         &mut self,
         url: &str,

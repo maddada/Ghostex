@@ -159,7 +159,10 @@ impl GhostexGpuiApp {
             }
             EditorEvent::OpenLink(target) => self.native_docs_open_link(&path, target, window, cx),
             EditorEvent::LinkMenu { url, position } => {
-                crate::app::link_menu::show_link_menu(url, *position, window, cx);
+                let computer = self
+                    .native_docs_remote_project()
+                    .map(|project| project.remote_machine_id);
+                crate::app::link_menu::show_link_menu(url, computer, *position, window, cx);
             }
             EditorEvent::OpenWikiLink(target) => {
                 let wanted = target
@@ -204,7 +207,8 @@ impl GhostexGpuiApp {
             return;
         }
         if crate::app::helpers::gpui_terminal_link_is_web_url(target) {
-            self.open_session_chat_link(target, None, false, false, window, cx);
+            let remote_project = self.native_docs_remote_project();
+            self.open_web_link(target, remote_project, false, false, window, cx);
             return;
         }
         let is_file_url = target
@@ -256,6 +260,14 @@ impl GhostexGpuiApp {
             self.native_docs_persist_open_files(cx);
             self.native_docs_notify(cx);
         }
+    }
+
+    /// The project Files shows, when it is on another computer.
+    fn native_docs_remote_project(
+        &self,
+    ) -> Option<crate::app::helpers::remote::types::GpuiRemoteProjectReference> {
+        let project = self.native_docs.project.as_ref()?;
+        crate::app::helpers::gpui_remote_project_reference_from_project_id(&project.project_id)
     }
 
     /// Opens a linked file (or folder) in this computer's default app for it, as Option-click
