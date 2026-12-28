@@ -148,7 +148,7 @@ pub(crate) fn prepare_cloud_runtime(
         .ok_or_else(|| DomainStateError::bad_request("This project has no folder."))?;
     let repo = crate::work_mode::work_repo_of(path).ok_or_else(|| {
         DomainStateError::bad_request(
-            "Claude (cloud) gets the code from GitHub, and this project isn't there. Pick another agent, or change the Default agent in Settings > Agents.",
+            "Claude (cloud) gets the code from GitHub, and this project isn't there. Pick another agent, or change New chats start with in Settings > Agents.",
         )
     })?;
     let task = runtime_settings

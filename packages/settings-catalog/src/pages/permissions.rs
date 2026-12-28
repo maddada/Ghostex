@@ -69,7 +69,7 @@ fn overrides() -> Section {
         "Overrides",
         vec![
             row("agentPermissionLevelProjects", "Project levels", "Give a project its own level; its worktrees follow it. Projects without one use this computer's level."),
-            row("permissionsAgentModes", "Agent modes", "An agent's own permission mode, set in its row under Settings > Agents, wins over the level for that agent."),
+            row("permissionsAgentModes", "Agent modes", "An agent's own answer, set with What it may do on Settings > Agents, wins over the level for that agent."),
         ],
     )
 }

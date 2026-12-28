@@ -236,6 +236,21 @@ const MACOS_CONTROL: &[&str] = &[
 /// Settings > Updates > Release notes on GitHub (CDXC:Updates 2026-12-04).
 const RELEASE_NOTES: &[&str] = &["changelog", "release notes", "releases", "what's new"];
 
+/// The names a Settings row had before, which still open its page when typed whole (Settings
+/// search's `pages_with_row_named`): the user looked for "default agent" and could not find it
+/// (CDXC:AgentLauncher 2026-12-20 in packages/gx-core/src/sidebar_menu/agent_choice.rs).
+pub fn earlier_names(key: &str) -> &'static [&'static str] {
+    match key {
+        "defaultAgentId" => &["default agent"],
+        "agentPermissionModes" => &["permission mode"],
+        "preferredAgentInterface" => &["default view for compatible agents"],
+        "agentSessionMode" => &["session mode"],
+        "preferredAgentInterfaceOverrides" => &["default view per agent", "default interface"],
+        "agentResumeHooks" => &["session resume hooks"],
+        _ => &[],
+    }
+}
+
 /// The extra search words of a row key or hotkey id; empty for most.
 pub fn search_keywords(key: &str) -> &'static [&'static str] {
     match key {
@@ -246,6 +261,11 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "codeServerNewWindowsAsTabs"
         | "switchSourceView" => CODE_EDITOR,
         "agentSignIns" => SIGN_INS,
+        "agentPermissionModes" => &["permission mode", "full permissions", "auto mode"],
+        "preferredAgentInterface" => &["default view for compatible agents", "default agent view"],
+        "agentSessionMode" => &["session mode", "native", "terminal-based"],
+        "preferredAgentInterfaceOverrides" => &["default interface", "default view"],
+        "agentResumeHooks" => &["session resume hooks", "resume hook"],
         "computerUsePermissions" | "macPermissionNotifications" | "macPermissionsAskedLater" => {
             MACOS_PERMISSIONS
         }
@@ -412,6 +432,7 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         // until the user renamed them (Q4207, Q4208); a search for the old names still finds them.
         // CDXC:AgentLauncher 2026-12-20 in default_agent.rs: the user searched for it and found nothing.
         "defaultAgentId" => &[
+            "default agent",
             "default",
             "new chat agent",
             "new session agent",

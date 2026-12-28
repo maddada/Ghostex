@@ -1,4 +1,4 @@
-//! Settings > Agents > Default agent: the agent new chats start with, at the top of the page for
+//! Settings > Agents > New chats start with, the default agent: the agent new chats start with, at the top of the page for
 //! everyone, and the line under it while some projects keep starting another agent
 //! (CDXC:AgentLauncher 2026-12-20 in packages/settings-catalog/src/default_agent.rs).
 use super::super::super::fields::{
@@ -89,22 +89,32 @@ impl AgentsTab {
         let current = self.default_agent_facts.current.clone();
         // With one choice for every project, a chat's pick is the choice until the next one here.
         let everywhere = values.string("newSessionAgentScope") == "everywhere";
+        // An agent that only runs in a terminal can't start a chat while those are hidden, so new
+        // chats start with the last one picked. The choice stays saved for Daily (CDXC:Settings
+        // 2026-12-28 in packages/settings-catalog/src/agents_in_terminal.rs).
+        let terminal_shown = self.terminal_agents_shown(cx);
+        let hidden_default = !terminal_shown
+            && self
+                .roster
+                .iter()
+                .flatten()
+                .any(|agent| agent.agent_id == saved && agent.terminal_only);
+        let saved = if hidden_default { String::new() } else { saved };
         let shown = match &current {
             Some(current) if everywhere && !saved.is_empty() => current.clone(),
             _ => saved.clone(),
         };
         let mut options: Vec<DropdownOption> = agents
             .iter()
-            .filter(|agent| agent.enabled)
+            .filter(|agent| agent.enabled && (terminal_shown || !agent.terminal_only))
             .map(|agent| DropdownOption {
                 value: agent.agent_id.clone(),
                 label: agent_name(agents, &agent.agent_id),
                 icon: Some(agent.icon.clone().unwrap_or_else(|| "custom".to_string())),
             })
             .collect();
-        let spec = RowSpec::new("Default agent").hint(
-            "New chats start with this agent, in every project where you haven't picked another one.",
-        );
+        let spec = RowSpec::new("New chats start with")
+            .hint("In every project where you haven't picked another agent.");
         if options.is_empty() {
             return vec![setting_row(
                 p,

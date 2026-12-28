@@ -867,7 +867,7 @@ impl PermissionsTab {
         }
         rows.push(note_line(
             p,
-            "A project's worktrees follow it. An agent's own permission mode, set in its row under Settings > Agents, wins over these for that agent.",
+            "A project's worktrees follow it. An agent's own answer, set with What it may do on Settings > Agents, wins over these for that agent.",
         ));
         settings_section(
             p,

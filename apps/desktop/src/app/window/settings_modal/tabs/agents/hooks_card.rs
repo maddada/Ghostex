@@ -1,15 +1,17 @@
-//! The Session resume hooks card at the bottom of the Agents page: what hooks do, Install all
-//! (for the agents that are on, only while one lacks its hook), a ⋯ menu with Uninstall all, an
-//! icon-only Refresh, the hook state folder, and whether a hook installs without asking when an
-//! agent is turned on.
+//! Agents in the terminal, on Settings > Agents while Settings > General shows them (Daily): how
+//! their chats open, and whether they pick up where they left off (their session resume hooks), with
+//! Install while one is missing and a ⋯ menu with the rest. With another computer picked it is that
+//! computer's card, whatever this one shows.
 //!
 //! CDXC:AgentHooks 2026-10-06 DECISION:
 //! User: "ok implement the plan" for the Agents page redesign. The bulk hook tools leave the top of the agent list for this card at the bottom; the list keeps only a summary line (counting agents that are on) with Fix all. This replaces the 2026-08-28 roster toolbar ("quiet whole-set controls, a readiness chip and an info tooltip"), because a "3/23 hooks ready" count of every supported agent named agents the user never turned on.
 use super::super::super::super::native_modal_kit::*;
+use super::super::super::catalog::{module, settings_catalog};
 use super::super::super::fields::notice::settings_notice_colors;
 use super::super::super::fields::{
-    ButtonSize, ButtonVariant, SettingsDialogSpec, card_inset, dialog_footer, settings_button,
-    settings_button_sized, settings_dialog, settings_icon, settings_icon_button, settings_section,
+    ButtonSize, ButtonVariant, MenuRow, RowSpec, SettingsDialogSpec, dialog_footer,
+    render_more_menu, reset_key, select_field, setting_row, settings_button, settings_button_sized,
+    settings_dialog, settings_section,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::search::{TabSearch, should_show_setting};
@@ -19,19 +21,74 @@ use super::icons;
 use super::model::{any_hook_removable, hook_agent_id};
 
 use gpui::{
-    Anchor, AnchoredPositionMode, AnyElement, Bounds, Context, Div, InteractiveElement as _,
-    IntoElement as _, MouseDownEvent, ParentElement as _, Pixels, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div, point, px,
+    AnyElement, Context, Div, IntoElement as _, ParentElement as _, SharedString, Styled as _,
+    Window, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::json;
 
+const PREFERRED_INTERFACE: &str = "preferredAgentInterface";
+/// What a session resume hook does for the user, here and on an agent's own page.
+pub(super) const PICK_UP_LABEL: &str = "Pick up where you left off after a restart";
+// CDXC:AgentHooks 2026-11-13 WHY: Claude Code, Codex and OpenCode need no hook
+// (server/src/agent_hooks/hook_free.rs), so this no longer says hooks are what make resume work;
+// Use agent hooks is among the page's Power User Flags.
+pub(super) const PICK_UP_DETAIL: &str = "Claude Code, Codex and OpenCode need nothing for this. Other agents in the terminal use a session resume hook, a small helper that lets Ghostex resume the exact conversation after sleep, reload or a restart.";
+
+/// "Copilot", "Copilot and Amp CLI", "Copilot, Amp CLI and 2 more".
+fn helper_names(hooks: &[String]) -> String {
+    let name = |hook: &String| {
+        super::model::default_agent_by_id(hook)
+            .map(|agent| agent.name.clone())
+            .unwrap_or_else(|| hook.clone())
+    };
+    match hooks {
+        [] => String::new(),
+        [one] => name(one),
+        [one, two] => format!("{} and {}", name(one), name(two)),
+        [one, two, rest @ ..] => {
+            format!("{}, {} and {} more", name(one), name(two), rest.len())
+        }
+    }
+}
+
 impl AgentsTab {
+    /// Open their chats in: Chat or Terminal, for the agents that have both.
+    fn preferred_interface_row(
+        &mut self,
+        p: &SettingsPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let values = self.store.read(cx).values();
+        let options =
+            settings_catalog().options(module::SETTINGS, "PREFERRED_AGENT_INTERFACE_OPTIONS");
+        let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
+        let current = values.choice(PREFERRED_INTERFACE, &allowed);
+        select_field(
+            self,
+            p,
+            PREFERRED_INTERFACE,
+            RowSpec::new("Open their chats in")
+                .description("Chat switches on automatically as soon as Ghostex detects a compatible agent. The terminal stays live in the background.")
+                .keyed(&values, PREFERRED_INTERFACE),
+            Some(reset_key::<Self>(PREFERRED_INTERFACE)),
+            &options,
+            &current,
+            None,
+            |page: &mut Self, value, _window, cx| {
+                page.save(PREFERRED_INTERFACE, json!(value), cx)
+            },
+            window,
+            cx,
+        )
+    }
+
     pub(super) fn render_hooks_card(
         &mut self,
         p: &SettingsPalette,
         search: &TabSearch,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let section = search.section(super::HOOKS_ANCHOR);
@@ -68,209 +125,149 @@ impl AgentsTab {
         on_hooks.sort();
         on_hooks.dedup();
         let mut rows: Vec<AnyElement> = Vec::new();
+        // Every row here is about agents that run in a terminal, so the card goes with them.
+        if !remote && !self.terminal_agents_shown(cx) {
+            return None;
+        }
+        if !remote && should_show_setting(&section, PREFERRED_INTERFACE, self.row_tier) {
+            rows.push(self.preferred_interface_row(p, window, cx));
+        }
         // The picked machine, when its Ghostex is too old to answer for its hooks.
         let mut older_remote: Option<String> = None;
         if should_show_setting(&section, "agentResumeHooks", self.row_tier) {
-            let ready = status.as_ref().map_or(0, |status| {
-                on_hooks
-                    .iter()
-                    .filter(|hook| {
-                        status
-                            .item(hook)
-                            .is_some_and(|item| item.status == "installed")
-                    })
-                    .count()
-            });
+            let installed = |hook: &String| {
+                status
+                    .as_ref()
+                    .and_then(|status| status.item(hook))
+                    .is_some_and(|item| item.status == "installed")
+            };
+            let missing: Vec<String> = on_hooks
+                .iter()
+                .filter(|hook| !installed(hook))
+                .cloned()
+                .collect();
+            let mut error = None;
             let summary = match &status {
                 Some(status) if status.error_message.is_some() => {
-                    "Ghostex could not check the hooks.".to_string()
+                    // CDXC:AgentHooks 2026-11-08 WHY: a machine on an older Ghostex showed that
+                    // message twice, here in red under the same words at the top of the page (the
+                    // remote tile audit, finding 6). The card says only what it means for hooks:
+                    // a notice card under it with Update (`older_remote_notice`).
+                    let message = status.error_message.clone().unwrap_or_default();
+                    if message.contains("runs an older Ghostex") && self.shown_machine.is_some() {
+                        older_remote = self.shown_machine.clone();
+                    } else {
+                        error = Some(message);
+                    }
+                    "Ghostex could not check this.".to_string()
                 }
                 Some(_) if remote && on_hooks.is_empty() => format!(
-                    "No agent CLI with a hook is installed on {}.",
+                    "No agent that needs a helper for this is installed on {}.",
                     self.cli_machine_label()
                 ),
-                Some(_) if remote => {
-                    let total = on_hooks.len();
-                    if total == 1 {
-                        format!(
-                            "{ready} of 1 agent CLI on {} {} its hook.",
-                            self.cli_machine_label(),
-                            ghostex_gx_protocol::plural_word(ready, "has", "have")
-                        )
-                    } else {
-                        format!(
-                            "{ready} of the {total} agent CLIs on {} {} their hook.",
-                            self.cli_machine_label(),
-                            ghostex_gx_protocol::plural_word(ready, "has", "have")
-                        )
-                    }
+                Some(_) if on_hooks.is_empty() => {
+                    "The agents you use need nothing for this.".to_string()
                 }
+                Some(_) if missing.is_empty() => "Ready.".to_string(),
                 Some(_) => {
-                    let total = on_hooks.len();
-                    if total == 1 {
-                        format!(
-                            "{ready} of 1 agent CLI you use {} its hook.",
-                            ghostex_gx_protocol::plural_word(ready, "has", "have")
-                        )
+                    let names = helper_names(&missing);
+                    if missing.len() == 1 {
+                        format!("{names} needs a small helper for this.")
                     } else {
-                        format!(
-                            "{ready} of the {total} agent CLIs you use {} their hook.",
-                            ghostex_gx_protocol::plural_word(ready, "has", "have")
-                        )
+                        format!("{names} need a small helper for this.")
                     }
                 }
-                None if loading => "Checking hooks…".to_string(),
-                None => "Hooks not checked yet.".to_string(),
+                None if loading => "Checking…".to_string(),
+                None => "Not checked yet.".to_string(),
             };
             let loading_reason: SharedString = "Hook status is being checked.".into();
-            let removable = any_hook_removable(status.as_ref());
-            let install_ids = on_hooks.clone();
             // CDXC:Settings 2026-10-10 DECISION:
-            // User: "i dont like 3 buttons next to each other like this. and make the refresh button just refresh icon". The row is [Install all] (only while an agent that is on lacks its hook), a ⋯ menu holding Uninstall all, and an icon-only Refresh.
-            let needs_install = !install_ids.is_empty()
-                && status.as_ref().is_none_or(|status| {
-                    status.error_message.is_some()
-                        || install_ids.iter().any(|hook| {
-                            status
-                                .item(hook)
-                                .is_none_or(|item| item.status != "installed")
-                        })
-                });
-            let menu_open = self.hooks_menu_open && !loading && removable;
-            let trigger_bounds = self.hooks_menu_trigger.clone();
-            let menu_trigger = div()
-                .flex_shrink_0()
-                .on_children_prepainted(capture_child_bounds(trigger_bounds.clone(), 0))
-                .child(settings_icon_button(
-                    p,
-                    "agents-hooks-more",
-                    icons::DOTS,
-                    16.0,
-                    28.0,
-                    ButtonVariant::Ghost,
-                    Some(if loading {
-                        loading_reason.clone()
-                    } else if !removable {
-                        "No Ghostex hooks are installed.".into()
-                    } else {
-                        "More".into()
-                    }),
-                    loading || !removable,
-                    |page: &mut Self, _window, cx| {
-                        page.hooks_menu_open = !page.hooks_menu_open;
-                        cx.notify();
-                    },
-                    cx,
-                ));
-            let mut buttons = h_flex()
-                .flex_shrink_0()
-                .flex_wrap()
-                .items_center()
-                .justify_end()
-                .gap(px(6.0));
-            if needs_install {
-                buttons = buttons.child(settings_button_sized(
+            // User: "i dont like 3 buttons next to each other like this. and make the refresh button just refresh icon". The row is [Install] (only while one is missing) and a ⋯ menu; Refresh joined the menu with layout A of the Agents page (2026-12-28), whose drawing has one button here.
+            let needs_install = !on_hooks.is_empty()
+                && status
+                    .as_ref()
+                    .is_none_or(|status| status.error_message.is_some() || !missing.is_empty());
+            let install = needs_install.then(|| {
+                let install_ids = on_hooks.clone();
+                settings_button_sized(
                     p,
                     "agents-hooks-install-all",
-                    "Install all",
+                    "Install",
                     Some(icons::DOWNLOAD),
-                    ButtonVariant::Ghost,
+                    ButtonVariant::Outline,
                     ButtonSize::Sm,
                     loading,
-                    Some(loading_reason.clone()),
+                    Some(loading_reason),
                     move |page: &mut Self, _window, cx| {
                         page.install_hooks(Some(install_ids.clone()), cx);
                         cx.notify();
                     },
                     cx,
+                )
+            });
+            let mut menu = vec![
+                MenuRow::action("Check again", |page: &mut Self, cx| {
+                    page.request_hook_status(cx)
+                })
+                .enabled(!loading),
+            ];
+            // The folder the hooks keep their state in.
+            if let Some(folder) = status
+                .as_ref()
+                .map(|status| status.hook_state_directory.clone())
+                .filter(|folder| !folder.is_empty())
+            {
+                menu.push(MenuRow::action(
+                    "Copy the helpers' folder",
+                    move |page: &mut Self, cx| {
+                        super::super::super::store::store_copy_to_clipboard(
+                            &page.store,
+                            folder.clone(),
+                            cx,
+                        );
+                    },
                 ));
             }
-            buttons = buttons.child(menu_trigger).child(settings_icon_button(
+            if any_hook_removable(status.as_ref()) {
+                menu.push(
+                    MenuRow::window_action("Uninstall all", |page: &mut Self, window, cx| {
+                        page.confirming_uninstall_hooks = true;
+                        page.confirm_focus.focus(window, cx);
+                    })
+                    .enabled(!loading)
+                    .group(),
+                );
+            }
+            let more = render_more_menu(self, p, "hooks", "More", menu, cx);
+            let mut spec = RowSpec::new(PICK_UP_LABEL)
+                .description(PICK_UP_DETAIL)
+                .hint(summary);
+            if let Some(error) = error {
+                spec = spec.hint(error);
+            }
+            rows.push(setting_row(
                 p,
-                "agents-hooks-refresh",
-                icons::REFRESH,
-                16.0,
-                28.0,
-                ButtonVariant::Ghost,
-                Some(if loading {
-                    loading_reason
-                } else {
-                    "Refresh".into()
-                }),
-                loading,
-                |page: &mut Self, _window, cx| {
-                    page.request_hook_status(cx);
-                    cx.notify();
-                },
-                cx,
-            ));
-            if menu_open && let Some(bounds) = trigger_bounds.get() {
-                let hook_folder = status
-                    .as_ref()
-                    .map(|status| status.hook_state_directory.clone())
-                    .filter(|folder| !folder.is_empty());
-                buttons = buttons.child(self.hooks_menu_popup(p, bounds, hook_folder, cx));
-            }
-            let small = |text: String| {
-                div()
-                    .min_w_0()
-                    .text_size(px(12.5))
-                    .line_height(px(18.0))
-                    .text_color(hsla(p.muted))
-                    .child(text)
-            };
-            let mut text = v_flex()
-                .flex_1()
-                .flex_basis(px(200.0))
-                .min_w_0()
-                .gap(px(2.0))
-                .child(
-                    div()
-                        .text_size(px(14.0))
-                        .line_height(px(20.0))
-                        .text_color(hsla(p.foreground))
-                        // CDXC:AgentHooks 2026-11-13 WHY: Claude Code, Codex and OpenCode need no
-                        // hook (server/src/agent_hooks/hook_free.rs), so the card no longer says
-                        // hooks are what make resume work; Use agent hooks is in the Advanced fold.
-                        .child(ghostex_i18n::tr("Claude Code, Codex and OpenCode need no hook. Other agents use one to resume the exact conversation after sleep, reload or restart.")),
-                )
-                .child(small(summary));
-            if let Some(status) = &status {
-                if let Some(message) = &status.error_message {
-                    // CDXC:AgentHooks 2026-11-08 WHY: a machine on an older Ghostex showed that
-                    // message twice, here in red under the same words at the top of the page (the
-                    // remote tile audit, finding 6). The card says only what it means for hooks:
-                    // a notice card under it with Update (`older_remote_notice`).
-                    if message.contains("runs an older Ghostex")
-                        && let Some(machine_id) = self.shown_machine.clone()
-                    {
-                        older_remote = Some(machine_id);
-                    } else {
-                        text = text.child(
-                            div()
-                                .text_size(px(12.5))
-                                .text_color(hsla(p.destructive))
-                                .child(message.clone()),
-                        );
-                    }
-                }
-                // The hook folder's path is not shown here (finding 7: a raw path in the card).
-            }
-            rows.push(card_inset(
+                "agentResumeHooks",
+                spec,
+                None,
                 h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .flex_wrap()
+                    .flex_shrink_0()
+                    .gap(px(10.0))
                     .items_center()
-                    .justify_between()
-                    .gap(px(12.0))
-                    .child(text)
-                    .child(buttons),
+                    .children(install)
+                    .child(more)
+                    .into_any_element(),
+                cx,
             ));
         }
         // Install the hook when I turn on an agent is in the page's Power User Flags since
         // CDXC:Settings 2026-11-27 (config.rs `render_agents_advanced`).
-        let section = settings_section(p, "Session resume hooks", None, None, rows)?;
+        let title = if remote {
+            "Session resume hooks"
+        } else {
+            "Agents in the terminal"
+        };
+        let section = settings_section(p, title, None, None, rows)?;
         Some(match older_remote {
             Some(machine_id) => v_flex()
                 .w_full()
@@ -316,107 +313,6 @@ impl AgentsTab {
             },
         )
         .render(&settings_notice_colors(p))
-    }
-
-    /// The ⋯ menu under its trigger: one row, Uninstall all.
-    fn hooks_menu_popup(
-        &mut self,
-        p: &SettingsPalette,
-        trigger: Bounds<Pixels>,
-        hook_folder: Option<String>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let p = *p;
-        let hover = p.popup_hover;
-        // The folder the hooks keep their state in, once a line of the card ("Hook state: …").
-        let copy_folder = hook_folder.map(|folder| {
-            h_flex()
-                .id("agents-hooks-copy-folder")
-                .role(gpui::Role::MenuItem)
-                .aria_label(SharedString::from("Copy hook folder"))
-                .w_full()
-                .min_h(px(32.0))
-                .px(px(8.0))
-                .py(px(6.0))
-                .gap(px(8.0))
-                .items_center()
-                .rounded(px(6.0))
-                .text_size(px(14.0))
-                .line_height(px(20.0))
-                .text_color(hsla(p.foreground))
-                .cursor_pointer()
-                .hover(move |this| this.bg(hsla(hover)))
-                .on_press(cx, move |page, _window, cx| {
-                    page.hooks_menu_open = false;
-                    super::super::super::store::store_copy_to_clipboard(
-                        &page.store,
-                        folder.clone(),
-                        cx,
-                    );
-                    cx.notify();
-                })
-                .child(settings_icon(
-                    "modals/settings/copy.svg",
-                    16.0,
-                    p.foreground,
-                ))
-                .child(ghostex_i18n::tr("Copy hook folder"))
-        });
-        let row = h_flex()
-            .id("agents-hooks-uninstall-all")
-            .role(gpui::Role::MenuItem)
-            .aria_label(SharedString::from("Uninstall all"))
-            .w_full()
-            .min_h(px(32.0))
-            .px(px(8.0))
-            .py(px(6.0))
-            .gap(px(8.0))
-            .items_center()
-            .rounded(px(6.0))
-            .text_size(px(14.0))
-            .line_height(px(20.0))
-            .text_color(hsla(p.foreground))
-            .cursor_pointer()
-            .hover(move |this| this.bg(hsla(hover)))
-            .on_press(cx, |page, window, cx| {
-                page.hooks_menu_open = false;
-                page.confirming_uninstall_hooks = true;
-                page.confirm_focus.focus(window, cx);
-                cx.notify();
-            })
-            .child(settings_icon(icons::TRASH, 16.0, p.foreground))
-            .child(ghostex_i18n::tr("Uninstall all"));
-        deferred(
-            anchored()
-                .position_mode(AnchoredPositionMode::Window)
-                .anchor(Anchor::TopRight)
-                .position(point(
-                    trigger.origin.x + trigger.size.width,
-                    trigger.origin.y + trigger.size.height + px(4.0),
-                ))
-                .snap_to_window_with_margin(px(8.0))
-                .child(
-                    super::super::super::fields::settings_menu_panel(p, v_flex())
-                        .id("agents-hooks-menu")
-                        .occlude()
-                        .w(px(176.0))
-                        .p(px(4.0))
-                        .font_family(MODAL_UI_FONT)
-                        .on_mouse_down_out(cx.listener(
-                            move |page, event: &MouseDownEvent, _window, cx| {
-                                if trigger.contains(&event.position) {
-                                    return;
-                                }
-                                page.hooks_menu_open = false;
-                                cx.notify();
-                            },
-                        ))
-                        .children(copy_folder)
-                        .child(row),
-                ),
-        )
-        .with_priority(1)
-        .into_any_element()
     }
 
     /// The Uninstall hooks for all agents? confirmation, in the Skip permissions? dialog's style.

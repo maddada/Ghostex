@@ -456,7 +456,10 @@ pub(crate) fn pages_with_row_named(
     let mut pages = Vec::new();
     for (page, section) in general.chain(others) {
         let named = section.settings.iter().any(|row| {
-            row_matches_exact_name_with(&query, &row.title, &tr_text)
+            (row_matches_exact_name_with(&query, &row.title, &tr_text)
+                || ghostex_settings_catalog::earlier_names(&row.key)
+                    .iter()
+                    .any(|name| row_matches_exact_name_with(&query, name, &tr_text)))
                 && shown(page, &section.id, &row.key)
         });
         if named && !pages.contains(&page) {

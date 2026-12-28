@@ -21,7 +21,10 @@
 //! like Antigravity open, its command with `--agent=`), `agents-native` (Grok Build and Antigravity
 //! set to Native, Grok's panel open: no hook warning or hook rows) and `agents-terminal` (Grok
 //! Build Terminal-based, its panel open: its hook warning and rows). One panel at a time: both open would draw
-//! Antigravity's CLI group twice. The page reads the page states from `preview_state`.
+//! Antigravity's CLI group twice. `agents-list` is a lived-in page: agents that are on and used, an
+//! agent of the user's own, one turned off, the rest under Add an agent; `agents-list-broken` has
+//! OpenCode missing and Grok's update failed, `agents-list-claude` opens Claude's page, and
+//! `agents-list-find-<words>` searches Settings for the words (`-` for a space). The page reads the page states from `preview_state`.
 use crate::settings_modal::catalog::{module, settings_catalog};
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
@@ -52,6 +55,16 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
             settings.insert(
                 "agentSessionMode".into(),
                 json!({ "grok": "agent-cli", "antigravity": "agent-cli" }),
+            );
+        }
+        _ if state.starts_with("agents-list") => {
+            settings.insert(
+                "agentDefaultModels".into(),
+                json!({ "claude": "claude-opus-5-6", "reviewer": "claude-sonnet-5-6" }),
+            );
+            settings.insert(
+                "agentDefaultEfforts".into(),
+                json!({ "claude": "high", "reviewer": "high" }),
             );
         }
         _ => {}
@@ -114,9 +127,67 @@ fn default_agent_buttons() -> Value {
     ])
 }
 
+/// The roster of the `agents-list` states.
+fn lived_in_agents() -> Value {
+    let used = |days: i64| {
+        (chrono::Utc::now() - chrono::Duration::days(days))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    };
+    let mut agents = default_agent_buttons();
+    let mut list: Vec<Value> = agents
+        .as_array_mut()
+        .map(std::mem::take)
+        .unwrap_or_default();
+    let broken = state() == "agents-list-broken";
+    for agent in &mut list {
+        let id = agent["agentId"].as_str().unwrap_or_default().to_string();
+        let on = matches!(id.as_str(), "claude" | "codex" | "pi" | "grok" | "copilot")
+            || (broken && id == "opencode");
+        agent["enabled"] = json!(on);
+        if on {
+            agent["lastUsedAt"] = json!(used(1));
+        }
+        if id == "antigravity" {
+            agent["lastUsedAt"] = json!(used(22));
+        }
+        if matches!(
+            id.as_str(),
+            "cursor" | "copilot" | "droid" | "amp" | "mastra"
+        ) {
+            agent["terminalOnly"] = json!(true);
+        }
+        if id == "codex" {
+            agent["acceptAllMode"] = json!("disabled");
+        }
+    }
+    list.push(json!({
+        "agentId": "reviewer", "command": "claude --add-dir ~/docs", "icon": "claude",
+        "isDefault": false, "name": "Reviewer", "enabled": true, "lastUsedAt": used(3),
+    }));
+    let order = [
+        "claude",
+        "codex",
+        "pi",
+        "grok",
+        "copilot",
+        "reviewer",
+        "antigravity",
+    ];
+    list.sort_by_key(|agent| {
+        let id = agent["agentId"].as_str().unwrap_or_default();
+        order
+            .iter()
+            .position(|known| *known == id)
+            .unwrap_or(order.len())
+    });
+    json!(list)
+}
+
 pub(super) fn extend_sidebar_state(message: &mut Value) {
     message["hud"]["agents"] = if state() == "agents-empty" {
         json!([])
+    } else if state().starts_with("agents-list") {
+        lived_in_agents()
     } else {
         default_agent_buttons()
     };
@@ -182,7 +253,11 @@ pub(super) fn open_message(state: &str) -> Option<Value> {
         "agents-home" => message["initialSection"] = json!("homeFolder"),
         "agents-home-open" => message["initialSearchQuery"] = json!("can't read"),
         "agents-no-match" => message["initialSearchQuery"] = json!("tailscale"),
-        _ => {}
+        _ => {
+            if let Some(words) = state.strip_prefix("agents-list-find-") {
+                message["initialSearchQuery"] = json!(words.replace('-', " "));
+            }
+        }
     }
     Some(message)
 }
@@ -246,6 +321,27 @@ pub(super) fn answers(message: &Value) -> Vec<Value> {
 
 /// One agent's CLI state in the preview.
 fn cli_state(agent_id: &str) -> Value {
+    // A lived-in page has every program it uses, and nothing failed.
+    let list = state().starts_with("agents-list");
+    if list
+        && matches!(agent_id, "copilot" | "opencode" | "antigravity")
+        && !(state() == "agents-list-broken" && agent_id == "opencode")
+    {
+        return json!({
+            "agentId": agent_id, "platform": "linux",
+            "executablePath": format!("/home/you/.local/bin/{agent_id}"), "version": "1.4.2",
+            "latestVersion": "1.4.2", "updateAvailable": false, "detectedMethodId": "npm",
+            "methods": [{ "id": "npm", "label": "npm", "command": format!("npm install -g {agent_id}@latest") }],
+        });
+    }
+    if list && agent_id == "grok" && state() != "agents-list-broken" {
+        return json!({
+            "agentId": "grok", "platform": "linux",
+            "executablePath": "/home/you/.local/bin/grok", "version": "grok 0.2.93",
+            "latestVersion": "0.2.93", "updateAvailable": false, "detectedMethodId": "native",
+            "methods": [{ "id": "native", "label": "Official installer", "command": "grok update" }],
+        });
+    }
     let npm = |package: &str| json!({ "id": "npm", "label": "npm", "command": format!("npm install -g {package}@latest") });
     if state() == "agents-cli-pacman" {
         let pacman = |agent: &str, name: &str, package: &str| json!({ "id": "pacman", "label": "pacman", "command": format!("sudo pacman -S {package}"), "unavailableReason": format!("Needs the password on this computer: Run in terminal opens a terminal there that asks for it."), "runInTerminal": format!("agentSystemUpdate:{agent}"), "name": name });

@@ -1,16 +1,16 @@
 //! The agent CLI install and update controls of Settings > Agents: the job lifecycle of
 //! packages/core-ui/agent-cli/use-agent-cli-job.ts (deleted 2026-10-01) (read, poll every 1.5s while a job is queued or
 //! running, `onInstalled` once per succeeded job id, a start whose reply failed still re-reads),
-//! the one `list` read of use-agent-cli-list.ts (deleted 2026-10-01), the expanded row's `AgentCliControls`
-//! (controls.tsx) and the collapsed row's `AgentCliRowAction` (row-action.tsx (deleted 2026-10-01)), all over gxserver's
+//! the one `list` read of use-agent-cli-list.ts (deleted 2026-10-01), the agent's page's `AgentCliControls`
+//! (controls.tsx) and the row's `AgentCliRowAction` (row-action.tsx (deleted 2026-10-01)), all over gxserver's
 //! `/api/agentCliMaintenance` (server/src/agent_cli/endpoint.rs).
 //!
 //! CDXC:AgentProviders 2026-09-28 SEE-ALSO:
-//! The row action and the expanded controls keep separate job states, as their two React hooks do. Every request goes to the machine the page's machine picker shows (tabs/machine_picker.rs): this computer's gxserver, or a connected remote machine's through its tunnel.
+//! The row action and the page's controls keep separate job states, as their two React hooks do. Every request goes to the machine the page's machine picker shows (tabs/machine_picker.rs): this computer's gxserver, or a connected remote machine's through its tunnel.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    ButtonSize, ButtonVariant, run_in_terminal_button, settings_button_sized, settings_icon,
-    tooltip_text,
+    ButtonSize, ButtonVariant, MenuRow, ROW_PADDING_X, render_more_menu, run_in_terminal_button,
+    settings_button_sized, settings_icon, settings_list_item, tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_machine_gxserver_rpc};
@@ -308,6 +308,17 @@ impl CliState {
         })
     }
 
+    /// The number in what the CLI says about its version ("Claude Code 2.1.267", "2.1.345 (Claude
+    /// Code)"), or all of it when it has none.
+    pub(super) fn version_number(&self) -> Option<String> {
+        let text = self.version.as_deref()?.trim();
+        let number = text
+            .split_whitespace()
+            .map(|word| word.trim_start_matches('v'))
+            .find(|word| word.contains('.') && word.starts_with(|c: char| c.is_ascii_digit()));
+        Some(number.unwrap_or(text).to_string())
+    }
+
     /// What the newer release is called: its version, else the CLI's own words.
     fn newer_release(&self) -> Option<String> {
         self.latest_version
@@ -316,7 +327,7 @@ impl CliState {
     }
 }
 
-/// Which of an agent's two job hooks: the collapsed row's action or the expanded controls.
+/// Which of an agent's two job hooks: its row's action or the program row of its own page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum CliSlot {
     Row,
@@ -461,7 +472,7 @@ impl AgentsTab {
             })
     }
 
-    /// Mounts the expanded controls' job (`eager`: read as soon as it exists).
+    /// Mounts the program row's job (`eager`: read as soon as it exists).
     pub(super) fn cli_mount_panel(&mut self, agent_id: &str, cx: &mut Context<Self>) {
         if self
             .cli
@@ -474,9 +485,14 @@ impl AgentsTab {
         self.cli_read(CliSlot::Panel, agent_id, cx);
     }
 
-    /// Unmounts a job (a collapsed row, a row whose action went away, the page left).
+    /// Unmounts a job (a row whose action went away, the page left).
     pub(super) fn cli_unmount(&mut self, slot: CliSlot, agent_id: &str) {
         self.cli.jobs.remove(&(slot, agent_id.to_string()));
+    }
+
+    /// Drops what the page of an agent read about its program.
+    pub(super) fn cli_close_page(&mut self) {
+        self.cli.jobs.retain(|(slot, _), _| *slot != CliSlot::Panel);
     }
 
     pub(super) fn cli_reset(&mut self) {
@@ -758,7 +774,7 @@ impl AgentsTab {
                 if page.cli.list_seq != seq {
                     return;
                 }
-                // Rows fall back to hook status on a failed list; the expanded controls show the error.
+                // Rows fall back to hook status on a failed list; the program row shows the error.
                 let value = match result {
                     Ok(value) => value,
                     Err(error) => {
@@ -859,7 +875,7 @@ impl AgentsTab {
                 p,
                 id("install"),
                 if error.is_some() {
-                    "Retry install"
+                    "Try again"
                 } else {
                     // User: "call install just install not install cli" (the row's button).
                     "Install"
@@ -894,7 +910,9 @@ impl AgentsTab {
         }
         let state = state?;
         let detected = state.detected_method_id.clone()?;
-        if !state.update_offered() {
+        // A failed update is offered again even while nothing says which version is out.
+        let update_failed = self.cli_update_failed(agent_id);
+        if !state.update_offered() && !update_failed {
             return None;
         }
         let title = error.clone().unwrap_or_else(|| {
@@ -920,14 +938,28 @@ impl AgentsTab {
                 None => update,
             }
         });
-        // CDXC:AgentLauncher 2026-10-06 DECISION: User: "ok implement the plan": an available update is not a problem, so the row offers it as a muted link instead of a button.
+        if update_failed {
+            return Some(cli_titled_button(
+                p,
+                id("update-again"),
+                "Try again",
+                icons::REFRESH,
+                title,
+                move |page: &mut Self, _window, cx| page.cli_retry_update(&agent, cx),
+                cx,
+            ));
+        }
+        // CDXC:AgentLauncher 2026-10-06 DECISION: User: "ok implement the plan": an available
+        // update is not a problem, so the row offers it quietly (`cli_quiet_link`) and it never
+        // moves the agent to Needs you. Its word is Update since layout A of the Agents page,
+        // picked 2026-12-28: the row's second line says which version is out.
         Some(cli_quiet_link(
             p,
             id("update"),
             if error.is_some() {
-                "Retry update"
+                "Try again"
             } else {
-                "Update available"
+                "Update"
             },
             title,
             move |page: &mut Self, _window, cx| {
@@ -935,6 +967,188 @@ impl AgentsTab {
             },
             cx,
         ))
+    }
+
+    /// The version on this computer, if its CLI is here and says one.
+    pub(super) fn cli_version(&self, agent_id: &str) -> Option<String> {
+        self.cli_row_state(agent_id)
+            .filter(|state| state.executable_path.is_some())
+            .and_then(|state| state.version_number())
+    }
+
+    /// "Version 2.1.267 · 2.1.300 is out", a row's second line.
+    pub(super) fn cli_version_note(&self, agent_id: &str) -> Option<String> {
+        let state = self.cli_row_state(agent_id)?;
+        state.executable_path.as_ref()?;
+        let version = match state.version_number() {
+            Some(version) => format!("Version {version}"),
+            None => "Installed".to_string(),
+        };
+        Some(
+            match state.latest_version.filter(|_| state.update_available) {
+                Some(latest) => format!("{version} · {latest} is out"),
+                None => version,
+            },
+        )
+    }
+
+    /// Whether the last thing Ghostex ran for this CLI, if it failed, was an update.
+    fn cli_failed_run(&self, agent_id: &str) -> Option<bool> {
+        let running = [CliSlot::Row, CliSlot::Panel].into_iter().any(|slot| {
+            self.cli
+                .jobs
+                .get(&(slot, agent_id.to_string()))
+                .is_some_and(CliJob::running)
+        });
+        if running {
+            return None;
+        }
+        let job = self.cli_row_state(agent_id)?.job?;
+        (job.status == "failed").then_some(job.operation == "update")
+    }
+
+    /// Its last update failed and nothing says it is up to date since (someone updated it by hand).
+    pub(super) fn cli_update_failed(&self, agent_id: &str) -> bool {
+        self.cli_failed_run(agent_id) == Some(true)
+            && self.cli_row_state(agent_id).is_some_and(|state| {
+                state.executable_path.is_some()
+                    && (state.update_available || state.latest_version.is_none())
+            })
+    }
+
+    pub(super) fn cli_install_failed(&self, agent_id: &str) -> bool {
+        self.cli_failed_run(agent_id) == Some(false)
+    }
+
+    /// Runs the update that failed again, as Try again on its row does.
+    pub(super) fn cli_retry_update(&mut self, agent_id: &str, cx: &mut Context<Self>) {
+        let method = self
+            .cli_row_state(agent_id)
+            .and_then(|state| state.detected_method_id);
+        if let Some(method) = method {
+            self.cli_start(CliSlot::Row, agent_id, "update", &method, cx);
+        }
+    }
+
+    /// Its program: one row that names the CLI, its version and the button it needs, with the
+    /// rest (how it is installed, its path, the output of a run) under Show details. Details show
+    /// by themselves while something is wrong with it.
+    pub(super) fn render_program(
+        &mut self,
+        p: &SettingsPalette,
+        agent_id: &str,
+        missing: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let definition = cli_definition(agent_id)?;
+        let state = self.cli_row_state(agent_id);
+        let details = self.program_details
+            || missing
+            || self.cli_update_failed(agent_id)
+            || self.cli_job_failed(agent_id)
+            || state
+                .as_ref()
+                .is_some_and(|state| state.path_directory.is_some());
+        let controls = details
+            .then(|| self.render_cli_controls(p, agent_id, window, cx))
+            .flatten();
+        if missing {
+            // The details are what installs it, so they stand alone.
+            return controls.map(|controls| {
+                div()
+                    .px(px(ROW_PADDING_X))
+                    .child(controls)
+                    .into_any_element()
+            });
+        }
+        let name = super::model::default_agent_by_id(agent_id)
+            .map(|default| default.name.clone())
+            .unwrap_or_else(|| definition.binary.clone());
+        let title = match self.cli_version(agent_id) {
+            Some(version) => format!("{name} {version}"),
+            None => name,
+        };
+        let note = match self.cli_update_failed(agent_id) {
+            true => Some("The last update failed. This version still runs.".to_string()),
+            false => state.as_ref().and_then(|state| {
+                if let Some(held_back) = &state.update_held_back {
+                    Some(held_back.clone())
+                } else if state.update_checking {
+                    Some("Checking for updates…".to_string())
+                } else if state.update_available {
+                    state
+                        .newer_release()
+                        .map(|newer| match &state.latest_version {
+                            Some(latest) => format!("Version {latest} is out."),
+                            None => newer,
+                        })
+                } else if state.latest_version.is_some() {
+                    Some("Up to date.".to_string())
+                } else {
+                    None
+                }
+            }),
+        };
+        let action = self.render_cli_row_action(p, agent_id, false, cx);
+        let refresh_agent = agent_id.to_string();
+        let docs_url = definition.docs_url.clone();
+        let open = self.program_details;
+        let mut menu = vec![
+            MenuRow::action("Check again", move |page: &mut Self, cx| {
+                page.cli_list_refresh(cx);
+                if page.program_details {
+                    page.cli_refresh(CliSlot::Panel, &refresh_agent, cx);
+                }
+            }),
+            MenuRow::action(
+                if open { "Hide details" } else { "Show details" },
+                |page: &mut Self, cx| {
+                    page.program_details = !page.program_details;
+                    page.store.update(cx, |store, _| store.blocks_changed());
+                },
+            ),
+        ];
+        if !docs_url.is_empty() {
+            menu.push(MenuRow::action(
+                "Open its install guide",
+                move |page: &mut Self, cx| {
+                    let url = docs_url.clone();
+                    page.store.update(cx, |store, cx| {
+                        store.post_message(json!({ "type": "openExternalUrl", "url": url }), cx)
+                    });
+                },
+            ));
+        }
+        let more = render_more_menu(self, p, &format!("program-{agent_id}"), "More", menu, cx);
+        let row = settings_list_item(
+            p,
+            None,
+            None,
+            title,
+            note.map(|note| div().child(note).into_any_element()),
+            Some(
+                h_flex()
+                    .gap(px(10.0))
+                    .items_center()
+                    .children(action)
+                    .child(more)
+                    .into_any_element(),
+            ),
+        );
+        Some(
+            v_flex()
+                .w_full()
+                .child(row)
+                .children(controls.map(|controls| {
+                    div()
+                        .px(px(ROW_PADDING_X))
+                        .border_t_1()
+                        .border_color(hsla(p.hairline))
+                        .child(controls)
+                }))
+                .into_any_element(),
+        )
     }
 
     /// Whether a row shows its CLI action (`showCliAction` of `SettingsAgentRow`).
@@ -961,7 +1175,7 @@ impl AgentsTab {
         }
     }
 
-    /// The last install or update of `agent_id`'s CLI from its panel failed, or could not start.
+    /// The last install or update of `agent_id`'s CLI from its page failed, or could not start.
     pub(super) fn cli_job_failed(&self, agent_id: &str) -> bool {
         self.cli
             .jobs
@@ -976,7 +1190,7 @@ impl AgentsTab {
             })
     }
 
-    /// `AgentCliControls` of an expanded row.
+    /// `AgentCliControls` in the program row.
     pub(super) fn render_cli_controls(
         &mut self,
         p: &SettingsPalette,

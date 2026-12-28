@@ -1,6 +1,6 @@
 //! Where the Agents card's rows come from: gxserver's `agentRoster` (every agent, on and off,
 //! with when it was last used), the switches flipped here that have not come back yet, the
-//! dragged order, and the split between the list and the "More agents" grid.
+//! dragged order, and the split between the list and Add an agent.
 use super::super::super::store::store_gxserver_rpc;
 use super::AgentsTab;
 use super::model::{
@@ -16,7 +16,7 @@ const SETTLE_AFTER: Duration = Duration::from_millis(2500);
 
 impl AgentsTab {
     /// Reads `readSidebarHud { includeAgentRoster }`. An older gxserver answers without the
-    /// roster, and the page keeps showing `hud.agents` (every row on, no More agents).
+    /// roster, and the page keeps showing `hud.agents` (every row on, nothing under Add an agent).
     pub(super) fn roster_refresh(&mut self, cx: &mut Context<Self>) {
         self.roster_refresh_with(Vec::new(), cx);
     }
@@ -98,6 +98,13 @@ impl AgentsTab {
         }
     }
 
+    /// Settings > General shows agents that run in a terminal (Daily).
+    pub(super) fn terminal_agents_shown(&self, cx: &Context<Self>) -> bool {
+        use ghostex_settings_catalog::agents_in_terminal;
+        agents_in_terminal::answer(Some(&self.store.read(cx).string(agents_in_terminal::KEY)))
+            .shows_agents_in_terminal()
+    }
+
     /// Every agent in the shared order, with the switches flipped here applied.
     pub(super) fn all_agents(&self, cx: &Context<Self>) -> Vec<AgentButton> {
         let mut agents = match &self.roster {
@@ -105,12 +112,11 @@ impl AgentsTab {
             None => agents_from_hud(self.store.read(cx).hud()),
         };
         // Agents that only run in a terminal have no row while those are hidden (CDXC:Experience
-        // 2026-12-27 in packages/settings-catalog/src/agents_in_terminal.rs).
-        use ghostex_settings_catalog::agents_in_terminal;
-        let answer =
-            agents_in_terminal::answer(Some(&self.store.read(cx).string(agents_in_terminal::KEY)));
-        if !answer.shows_agents_in_terminal() {
-            agents.retain(|agent| !agent.terminal_only);
+        // 2026-12-27 in packages/settings-catalog/src/agents_in_terminal.rs). The user's own stay:
+        // one made of a plain command would vanish the moment it is added, so its row says why no
+        // chat offers it (roster.rs `row_note`).
+        if !self.terminal_agents_shown(cx) {
+            agents.retain(|agent| !agent.terminal_only || !agent.is_default);
         }
         for agent in &mut agents {
             if let Some(enabled) = self.pending_enabled.get(&agent.agent_id) {
@@ -143,7 +149,7 @@ impl AgentsTab {
             .collect()
     }
 
-    /// The "More agents" grid: built-in agents that are off and were never used, the ones whose
+    /// The tiles of Add an agent: built-in agents that are off and were never used, the ones whose
     /// CLI is already on this computer first.
     pub(super) fn unlisted_agents(&self, cx: &Context<Self>) -> Vec<AgentButton> {
         let mut agents: Vec<AgentButton> = self
@@ -170,13 +176,26 @@ impl AgentsTab {
             .is_some_and(|state| state.executable_path.is_some())
     }
 
+    /// A drop in the list. `from` and `to` count the rows the list shows; an agent under Needs you
+    /// is not one of them and keeps its place in the order.
     pub(super) fn move_agent(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
-        let ids: Vec<String> = self
-            .ordered_agents(cx)
+        let ids = |agents: Vec<AgentButton>| -> Vec<String> {
+            agents.into_iter().map(|agent| agent.agent_id).collect()
+        };
+        let all = ids(self.ordered_agents(cx));
+        let shown = ids(self.listed_agents(cx));
+        let moved = super::super::super::fields::move_index(&shown, from, to);
+        let mut moved = moved.into_iter();
+        let next: Vec<String> = all
             .into_iter()
-            .map(|agent| agent.agent_id)
+            .map(|id| {
+                if shown.contains(&id) {
+                    moved.next().unwrap_or(id)
+                } else {
+                    id
+                }
+            })
             .collect();
-        let next = super::super::super::fields::move_index(&ids, from, to);
         self.draft_agent_ids = Some(next.clone());
         self.post(
             json!({ "agentIds": next, "requestId": super::model::reorder_request_id(), "type": "syncSidebarAgentOrder" }),
