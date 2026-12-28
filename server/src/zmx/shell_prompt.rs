@@ -27,6 +27,12 @@ const FISH_LOOKS: u32 = 4;
 /// Alt+#: fish makes what is typed a comment and enters it.
 #[cfg(unix)]
 const FISH_COMMENT_LINE: &str = "\u{1b}#";
+/// Home and Left: the start of fish's line, or the end of the one above it.
+#[cfg(unix)]
+const FISH_LINE_START: &str = "\u{1b}[H\u{1b}[D";
+/// End.
+#[cfg(unix)]
+const FISH_LINE_END: &str = "\u{1b}[F";
 
 /// CDXC:Terminal 2026-12-25 WHY:
 /// Run in terminal types into a terminal that is already open. Going by the processes in front was not enough: macOS tells nothing about those of root, so `sudo` waiting for a password looked like an empty prompt and would have taken the command as the password, and in `curl … | sh` the program in front is only called `sh`. So the session's own shell must hold the terminal alone, and its line editor must be reading: zsh and bash turn off line mode, echo and the literal-next key while it does, and none of `read`, `read -s` and `read -n1` turns off all three. fish turns off the suspend key instead (3.7 to 4.9), also for its own `read`. Any other shell counts as busy, as does one started inside the first. What this can't tell from a prompt is the line editor itself waiting for something else in the user's own shell: a question asked with it (`vared`, bash's `read -e`, zsh's `select`, fish's `read`), which is cancelled, or an unfinished command (an open quote, a `for` loop), which is dropped like any other text at the prompt (`clear_prompt`).
@@ -96,7 +102,7 @@ fn shell_in_front(zmx_name: &str) -> Option<ShellInFront> {
 /// Nothing tells whether something is typed at a prompt, and Ctrl-U does not always clear it: bash keeps what is right of the cursor, and after Escape in vi mode or on the second line of an open quote the command joined the old text and ran with it. Ctrl-C clears all of these. As a key it goes to whatever is in front by then, so it could stop a program started since the look, and Linux throws away what is typed right after it. The signal goes to the shell alone. The changed screen says that the shell has dealt with it: until then the prompt still looks free, and the command would be dropped with the old text. Something else may have changed it, so the command clears the line once more (`interrupted_prompt_text`).
 ///
 /// CDXC:Terminal 2026-12-28 WHY:
-/// fish since 4.4 (not yet in 4.0) wipes the line from the screen when it is interrupted, and the user wants half-typed text to stay there to read. So fish first makes it a comment with its own Alt+#, which leaves it on the screen and in its history; where that key does nothing (4.0) the interrupt alone leaves it. On an empty prompt the interrupt changes nothing on fish's screen, so there several looks in a row say that fish has dealt with it.
+/// fish since 4.4 (not yet in 4.0) wipes the line from the screen when it is interrupted, and the user wants half-typed text to stay there to read. So fish first makes it a comment with its own Alt+#, which leaves it on the screen and in its history. That key toggles: on several lines it also takes the # off a line the user had commented out and runs it, and on an empty prompt it does so with the last comment in the history. So only one line that surely stands there alone gets it (`fish_line`). An empty prompt needs only the interrupt, and with more than one row the terminal counts as busy, so its text stays as it is. A single line that is a comment already is lost from the screen. On an empty prompt the interrupt changes nothing on fish's screen, so there several looks in a row say that fish has dealt with it.
 #[cfg(unix)]
 fn clear_prompt(zmx_name: &str) -> bool {
     let screen = || super::read_zmx_session_grid_capture(zmx_name).map(|screen| screen.text);
@@ -117,9 +123,14 @@ fn clear_prompt(zmx_name: &str) -> bool {
         free == looks && still_in_front()
     };
     if shell.fish {
-        let kept = super::session_chat_zmx_write(zmx_name, FISH_COMMENT_LINE);
-        if !matches!(kept, Ok(0)) || !returns(None, FISH_LOOKS) {
-            return false;
+        let press = |keys: &str| {
+            matches!(super::session_chat_zmx_write(zmx_name, keys), Ok(0))
+                && returns(None, FISH_LOOKS)
+        };
+        match fish_line(zmx_name, &press) {
+            Some(FishLine::Empty) => {}
+            Some(FishLine::OneRow) if press(FISH_COMMENT_LINE) => {}
+            _ => return false,
         }
     }
     let Ok(before) = screen() else {
@@ -133,6 +144,49 @@ fn clear_prompt(zmx_name: &str) -> bool {
         true => returns(None, FISH_LOOKS),
         false => returns(Some(&before), 2),
     }
+}
+
+/// What stands at fish's prompt.
+#[cfg(unix)]
+enum FishLine {
+    Empty,
+    OneRow,
+    MoreRows,
+}
+
+/// Looks where the cursor goes with Home and Left, then with End, which fish binds in its normal
+/// and its vi mode. fish may still be busy with a key: then the cursor has not moved, which counts
+/// as empty, or it is found in another row.
+#[cfg(unix)]
+fn fish_line(zmx_name: &str, press: impl Fn(&str) -> bool) -> Option<FishLine> {
+    let cursor = || {
+        let screen = super::read_zmx_session_grid_capture_vt(zmx_name).ok()?;
+        cursor_cell(&screen.text)
+    };
+    let stood = cursor()?;
+    let start = press(FISH_LINE_START).then(cursor)??;
+    let end = press(FISH_LINE_END).then(cursor)??;
+    let screen = super::read_zmx_session_grid_capture(zmx_name).ok()?;
+    let mut below = screen.text.lines().skip(end.0);
+    let more_rows = below.any(|row| !row.trim().is_empty())
+        || start.0 != stood.0
+        || end.0 != stood.0
+        || end.1 < start.1;
+    Some(match more_rows {
+        true => FishLine::MoreRows,
+        false if end == start => FishLine::Empty,
+        false => FishLine::OneRow,
+    })
+}
+
+/// The cursor's row and column, from 1: a styled capture of the grid ends with moving it there.
+#[cfg(unix)]
+fn cursor_cell(styled: &str) -> Option<(usize, usize)> {
+    styled.rsplit("\u{1b}[").find_map(|sequence| {
+        let (cell, _) = sequence.split_once('H')?;
+        let (row, column) = cell.split_once(';')?;
+        Some((row.parse().ok()?, column.parse().ok()?))
+    })
 }
 
 /// Whether a shell's line editor reads the terminal (`ttys003`, `pts/3`) with nothing typed ahead.
