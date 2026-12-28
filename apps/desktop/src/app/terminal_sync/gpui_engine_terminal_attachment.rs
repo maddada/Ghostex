@@ -244,7 +244,8 @@ impl GhostexGpuiApp {
             );
             return;
         };
-        let Some(remote_target) = self.gpui_remote_gxserver_own_target(&remote_machine_id) else {
+        let Some(remote_target) = self.gpui_remote_gxserver_request_target(&remote_machine_id)
+        else {
             self.dispatch_gpui_workspace_action_toast(
                 "warning",
                 "Attachment unavailable",

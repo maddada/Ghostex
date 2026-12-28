@@ -463,7 +463,7 @@ impl GhostexGpuiApp {
                 let name = machine_name(&machine_id);
                 match (
                     settings_remote_params(&path, &params),
-                    self.gpui_remote_gxserver_own_target(&machine_id),
+                    self.gpui_remote_gxserver_request_target(&machine_id),
                 ) {
                     (None, _) => Err(format!("Ghostex can't send that request to {name}.")),
                     (_, None) => Err(format!(

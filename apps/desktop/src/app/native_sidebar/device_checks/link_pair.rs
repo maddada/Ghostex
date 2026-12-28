@@ -53,7 +53,7 @@ impl GhostexGpuiApp {
         if !connected_for_pairing(self, id) {
             return None;
         }
-        self.gpui_remote_gxserver_own_target(id).map(Some)
+        self.gpui_remote_gxserver_request_target(id).map(Some)
     }
 
     /// Whether `a` and `b` match `job`'s pair in either order.

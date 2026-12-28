@@ -487,7 +487,7 @@ impl GhostexGpuiApp {
             };
             // The computer was not connected yet when its chat was made.
             if let Some(machine_id) = machine_id
-                && let Some(target) = self.gpui_remote_gxserver_request_target(&machine_id)
+                && let Some(target) = self.gpui_remote_gxserver_chat_target(&machine_id)
             {
                 if let Some(base_url) = target.tunnel_origin() {
                     crate::app::gx_chat::set_endpoint(&machine_id, &base_url, &target.token);
@@ -548,7 +548,7 @@ impl GhostexGpuiApp {
             MachineId::Local => (crate::app::gx_chat::LOCAL_MACHINE_ID.to_string(), None),
             MachineId::Remote(machine_id) => (
                 machine_id.clone(),
-                self.gpui_remote_gxserver_request_target(machine_id),
+                self.gpui_remote_gxserver_chat_target(machine_id),
             ),
         };
         NativeChatConfig {

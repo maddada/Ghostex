@@ -215,7 +215,7 @@ impl GhostexGpuiApp {
         if let Some(snapshot) = &self.native_sidebar.snapshot {
             for machine in &snapshot.machines {
                 if machine.id != ghostex_gx_core::LOCAL_MACHINE_ID
-                    && let Some(target) = self.gpui_remote_gxserver_own_target(&machine.id)
+                    && let Some(target) = self.gpui_remote_gxserver_request_target(&machine.id)
                 {
                     sources.push((machine.label.clone(), Some(target)));
                     ids.push(Some(machine.id.clone()));
@@ -229,7 +229,7 @@ impl GhostexGpuiApp {
             if !ids.iter().any(|v| v.as_ref() == Some(id))
                 && connected_for_pairing(self, id)
                 && let Some(name) = gpui_remote_machine_name_from_settings(id)
-                && let Some(target) = self.gpui_remote_gxserver_own_target(id)
+                && let Some(target) = self.gpui_remote_gxserver_request_target(id)
             {
                 sources.push((name, Some(target)));
                 ids.push(Some(id.clone()));
@@ -726,7 +726,7 @@ impl GhostexGpuiApp {
             return;
         };
         let target = match checks.sources.get(i) {
-            Some(Some(id)) => self.gpui_remote_gxserver_own_target(id).map(Some),
+            Some(Some(id)) => self.gpui_remote_gxserver_request_target(id).map(Some),
             Some(None) => Some(None),
             None => None,
         };

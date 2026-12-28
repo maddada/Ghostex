@@ -303,7 +303,7 @@ impl GhostexGpuiApp {
             return OutsideAddress::Opens(url.to_string());
         };
         let resolved = self
-            .gpui_remote_gxserver_own_target(machine_id)
+            .gpui_remote_gxserver_request_target(machine_id)
             .map(|target| gpui_remote_machine_url(url, &target));
         match resolved {
             Some(GpuiRemoteMachineUrl::Gxserver(url)) => OutsideAddress::Opens(url),
@@ -554,7 +554,7 @@ impl GhostexGpuiApp {
             self.stop_remote_browser_tunnel(machine_id);
         }
         if let Some(tunnel) = shared_remote_browser_tunnel(machine_id) {
-            if let Some(target) = self.gpui_remote_gxserver_own_target(machine_id) {
+            if let Some(target) = self.gpui_remote_gxserver_request_target(machine_id) {
                 tunnel.use_gxserver_route(&target);
             }
             self.remote_browser.errors.remove(machine_id);
@@ -571,7 +571,7 @@ impl GhostexGpuiApp {
         {
             return None;
         }
-        let target = self.gpui_remote_gxserver_own_target(machine_id)?;
+        let target = self.gpui_remote_gxserver_request_target(machine_id)?;
         let settings = shared_settings::shared_sidebar_settings_snapshot();
         let config = gpui_remote_machine_config_from_settings(settings.object(), machine_id)?;
         let generation = self
@@ -608,7 +608,7 @@ impl GhostexGpuiApp {
                         let tunnel = match shared_remote_browser_tunnel(&machine_id) {
                             Some(shared) => {
                                 if let Some(target) =
-                                    this.gpui_remote_gxserver_own_target(&machine_id)
+                                    this.gpui_remote_gxserver_request_target(&machine_id)
                                 {
                                     shared.use_gxserver_route(&target);
                                 }

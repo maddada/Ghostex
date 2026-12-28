@@ -68,6 +68,15 @@ fn set_over_link(id: &str, sid: Option<&str>) -> bool {
     }
 }
 
+fn saved_ids_over_link() -> Vec<String> {
+    OVER_LINK
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .keys()
+        .cloned()
+        .collect()
+}
+
 /// The server id of a computer that is only linked, not saved.
 pub(crate) fn link_only(id: &str) -> Option<&str> {
     id.strip_prefix(PREFIX).filter(|s| {
@@ -366,7 +375,8 @@ impl GhostexGpuiApp {
 
     /// The link of a saved computer stopped answering: it is as away as its own connection says.
     fn saved_computer_left_link(&mut self, id: &str) {
-        if !set_over_link(id, None) || self.remote_gxserver_connections.contains_key(id) {
+        set_over_link(id, None);
+        if self.remote_gxserver_connections.contains_key(id) || !self.rows_live(id) {
             return;
         }
         let output = self.gx_store.core.handle(
@@ -379,8 +389,18 @@ impl GhostexGpuiApp {
         self.gx_store.sidebar_list.note_changes(&output.changes);
     }
 
+    /// Whether this window shows the computer's rows as live. Another window reads the same link
+    /// at its own time, so the shared `OVER_LINK` can't say it for this one.
+    fn rows_live(&self, id: &str) -> bool {
+        self.gx_store
+            .core
+            .presentation()
+            .machine(&MachineId::Remote(id.to_owned()))
+            .is_some_and(|entry| entry.connection().phase == ghostex_gx_core::ConnectionPhase::Live)
+    }
+
     fn link_shows_connected(&self, id: &str) -> bool {
-        over_link(id).is_some()
+        (over_link(id).is_some() && self.rows_live(id))
             || (link_only(id).is_some()
                 && self
                     .remote_machine_connect_states
@@ -461,6 +481,15 @@ impl GhostexGpuiApp {
                 self.gx_store.sidebar_list.note_changes(&output.changes);
                 self.gx_store.run_effects(output.effects);
                 changed = true;
+            }
+        }
+        // One whose link went away while no window was open.
+        for id in saved_ids_over_link() {
+            if !next
+                .get(&id)
+                .is_some_and(|row| row.allowed && row.registered)
+            {
+                self.saved_computer_left_link(&id);
             }
         }
         changed |= previous != next;
@@ -632,7 +661,7 @@ impl GhostexGpuiApp {
         if read.is_some() {
             self.note_remote_contact(id, cx);
         }
-        let was_online = self.link_shows_connected(id);
+        let was_live = self.rows_live(id);
         let Some(row) = self
             .gx_store
             .remote
@@ -664,7 +693,7 @@ impl GhostexGpuiApp {
             was.as_deref() != Some(state)
         } else {
             set_over_link(id, online.then_some(row.sid.as_str()));
-            was_online != online
+            was_live != online
         };
         let machine = MachineId::Remote(id.into());
         let mut events = Vec::new();

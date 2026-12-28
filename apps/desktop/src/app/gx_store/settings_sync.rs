@@ -20,7 +20,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let target = match remote_machine_id {
-            Some(machine_id) => match self.gpui_remote_gxserver_own_target(machine_id) {
+            Some(machine_id) => match self.gpui_remote_gxserver_request_target(machine_id) {
                 Some(target) => Some(target),
                 None => return,
             },

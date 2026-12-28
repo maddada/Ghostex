@@ -13,18 +13,9 @@ use crate::app::model::runtime_state::*;
 use crate::app::model::sidebar_bridge_messages::*;
 
 impl GhostexGpuiApp {
-    /// The way to a computer: its own connection, else its link, which carries its chats only.
+    /// The way to a computer. For a saved one that is its own connection only, so terminals,
+    /// Actions, files, approvals, updates and settings never start over a link that can't carry them.
     pub(crate) fn gpui_remote_gxserver_request_target(
-        &self,
-        remote_machine_id: &str,
-    ) -> Option<GpuiRemoteGxserverRequestTarget> {
-        self.gpui_remote_gxserver_own_target(remote_machine_id)
-            .or_else(|| crate::app::gx_store::linked::target(remote_machine_id))
-    }
-
-    /// [`Self::gpui_remote_gxserver_request_target`] without a saved computer's link: for
-    /// approvals, Devices, updates and settings, which a link never carries.
-    pub(crate) fn gpui_remote_gxserver_own_target(
         &self,
         remote_machine_id: &str,
     ) -> Option<GpuiRemoteGxserverRequestTarget> {
@@ -37,6 +28,16 @@ impl GhostexGpuiApp {
                 crate::app::gx_store::linked::link_only(remote_machine_id)?;
                 crate::app::gx_store::linked::target(remote_machine_id)
             })
+    }
+
+    /// [`Self::gpui_remote_gxserver_request_target`] for a chat, which also goes over a saved
+    /// computer's link while its own connection is down (gx_store/linked.rs).
+    pub(crate) fn gpui_remote_gxserver_chat_target(
+        &self,
+        remote_machine_id: &str,
+    ) -> Option<GpuiRemoteGxserverRequestTarget> {
+        self.gpui_remote_gxserver_request_target(remote_machine_id)
+            .or_else(|| crate::app::gx_store::linked::target(remote_machine_id))
     }
 
     pub(crate) fn handle_gpui_app_modal_recent_project_path_action(

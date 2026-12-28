@@ -737,7 +737,7 @@ impl GhostexGpuiApp {
                     .map(Way::from)
             }));
         };
-        let target = self.gpui_remote_gxserver_own_target(machine_id)?;
+        let target = self.gpui_remote_gxserver_request_target(machine_id)?;
         let settings = shared_settings::shared_sidebar_settings_snapshot();
         let config = gpui_remote_attach_machine_config(settings.object(), machine_id);
         let reference = GpuiRemoteAttachSessionReference {

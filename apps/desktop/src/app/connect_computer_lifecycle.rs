@@ -229,7 +229,8 @@ impl GhostexGpuiApp {
                 remote_machine_id,
                 handover,
             } => {
-                let Some(target) = self.gpui_remote_gxserver_own_target(&remote_machine_id) else {
+                let Some(target) = self.gpui_remote_gxserver_request_target(&remote_machine_id)
+                else {
                     return;
                 };
                 let asked = cx.background_executor().spawn(async move {
@@ -407,7 +408,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let name = saved_machine_name(&remote_machine_id);
-        let target = self.gpui_remote_gxserver_own_target(&remote_machine_id);
+        let target = self.gpui_remote_gxserver_request_target(&remote_machine_id);
         cx.spawn(async move |this, cx| {
             let background = cx.background_executor().clone();
             let progress = |this: &gpui::WeakEntity<Self>,

@@ -164,7 +164,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let started = std::time::Instant::now();
-        let target = self.gpui_remote_gxserver_request_target(&machine_id);
+        let target = self.gpui_remote_gxserver_chat_target(&machine_id);
         let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let answered = background

@@ -181,7 +181,7 @@ impl GhostexGpuiApp {
     ) {
         let target = match machine.remote_id() {
             None => None,
-            Some(machine_id) => match self.gpui_remote_gxserver_own_target(machine_id) {
+            Some(machine_id) => match self.gpui_remote_gxserver_request_target(machine_id) {
                 Some(target) if target.capabilities.remote_screen => Some(target),
                 _ => return,
             },
@@ -240,7 +240,7 @@ impl GhostexGpuiApp {
 
     /// A connected computer has Remote screen turned on, so its Open screen entries show.
     pub(crate) fn remote_screen_open_available(&self, machine_id: &str) -> bool {
-        self.gpui_remote_gxserver_own_target(machine_id)
+        self.gpui_remote_gxserver_request_target(machine_id)
             .is_some_and(|target| target.capabilities.remote_screen)
             && status_of(machine_id).is_some_and(|status| status.enabled)
     }
@@ -270,7 +270,7 @@ impl GhostexGpuiApp {
     /// A connected computer has Remote screen off and lets you turn it on from here, so its card
     /// shows Turn on (server/src/remote_screen/switch.rs).
     pub(crate) fn remote_screen_can_turn_on(&self, machine_id: &str) -> bool {
-        self.gpui_remote_gxserver_own_target(machine_id)
+        self.gpui_remote_gxserver_request_target(machine_id)
             .is_some_and(|target| target.capabilities.remote_screen_switch)
             && status_of(machine_id).is_some_and(|status| !status.enabled)
     }
@@ -305,7 +305,7 @@ impl GhostexGpuiApp {
             return;
         }
         let Some(target) = self
-            .gpui_remote_gxserver_own_target(&machine_id)
+            .gpui_remote_gxserver_request_target(&machine_id)
             .filter(|target| target.capabilities.remote_screen_switch)
         else {
             return;

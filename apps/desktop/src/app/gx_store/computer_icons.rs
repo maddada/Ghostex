@@ -441,7 +441,7 @@ impl GhostexGpuiApp {
             let remote = if machine_id == LOCAL_MACHINE_ID {
                 None
             } else {
-                match self.gpui_remote_gxserver_own_target(&machine_id) {
+                match self.gpui_remote_gxserver_request_target(&machine_id) {
                     Some(target) => Some(target),
                     None => continue,
                 }
@@ -566,7 +566,7 @@ impl GhostexGpuiApp {
         pick: Value,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(remote) = self.gpui_remote_gxserver_own_target(&machine_id) else {
+        let Some(remote) = self.gpui_remote_gxserver_request_target(&machine_id) else {
             return;
         };
         cx.spawn(async move |this, cx| {
@@ -659,7 +659,7 @@ impl GhostexGpuiApp {
         let remote = if machine_id == LOCAL_MACHINE_ID {
             None
         } else {
-            match self.gpui_remote_gxserver_own_target(&machine_id) {
+            match self.gpui_remote_gxserver_request_target(&machine_id) {
                 Some(target) => Some(target),
                 None => {
                     self.dispatch_gpui_workspace_action_toast(
@@ -745,7 +745,7 @@ impl GhostexGpuiApp {
         let remote = if machine_id == LOCAL_MACHINE_ID {
             None
         } else {
-            match self.gpui_remote_gxserver_own_target(&machine_id) {
+            match self.gpui_remote_gxserver_request_target(&machine_id) {
                 Some(target) => Some(target),
                 None => {
                     self.dispatch_gpui_workspace_action_toast(
@@ -796,7 +796,7 @@ impl GhostexGpuiApp {
         let remote = if machine_id == LOCAL_MACHINE_ID {
             None
         } else {
-            match self.gpui_remote_gxserver_own_target(&machine_id) {
+            match self.gpui_remote_gxserver_request_target(&machine_id) {
                 Some(target) => Some(target),
                 None => {
                     self.dispatch_gpui_workspace_action_toast(
