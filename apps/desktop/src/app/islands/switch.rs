@@ -1,6 +1,7 @@
 //! Which of the two windows this one shows, and the switch between them.
 
 use std::collections::{BTreeSet, HashMap};
+use std::time::Instant;
 
 use ghostex_gx_core::sidebar_rail::{RAIL_CLASSIC_ITEM, RAIL_FLOW_ITEM, rail_kept, rail_layout};
 use ghostex_gx_core::{ProjectKey, SessionKey};
@@ -109,6 +110,9 @@ pub(crate) struct Islands {
     /// What the views show (`view_project_snapshot`); `None` while Classic shows.
     pub(super) project: Option<GpuiProjectSnapshot>,
     pub(super) asked_slot: Option<AskedSlot>,
+    /// The pane with tabs whose empty tab made room for a chat or terminal that is on its way, and
+    /// since when (`tab_that_waits`).
+    pub(super) tab_waits: Option<(TileId, Instant)>,
     /// Whose menu of New pane was opened last.
     pub(super) new_pane_menu: Option<Option<TileId>>,
     /// Classic came back and the keyboard is still with what the strip last drew.
@@ -163,6 +167,7 @@ impl Islands {
             chat_in_front: None,
             project: None,
             asked_slot: None,
+            tab_waits: None,
             new_pane_menu: None,
             keyboard_left_behind: false,
         }

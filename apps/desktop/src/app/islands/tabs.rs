@@ -1,4 +1,4 @@
-//! The tabs in the bar of an island that holds several.
+//! The tabs in the bar of an island that holds several, or one that is not a chat (`adds_tabs`).
 
 use ghostex_islands_core::metrics::{HEADER_H, RADIUS as ISLAND_RADIUS};
 use ghostex_islands_core::{Action, DragSource, Hit, Phase, TabId, Tile, TileId};
@@ -35,6 +35,8 @@ const ICON: f32 = 13.0;
 const GAP: f32 = 6.0;
 /// The place of the dot, and of the close button instead of it under the pointer.
 const CLOSE: f32 = 16.0;
+/// The least of a tab: its icon and its close button.
+const CLOSEABLE: f32 = PAD + ICON + 2.0 * GAP + CLOSE + END;
 /// Between two tabs.
 pub(super) const BETWEEN: f32 = WORKAREA_VIEW_TAB_GAP;
 /// About three letters and the "…". A title that is longer and has less room than this is left out.
@@ -92,7 +94,8 @@ impl IslandsStage {
             (drawn.strip.clone(), drawn.scroll.clone())
         };
         let width = strip.held_width();
-        let width = width.unwrap_or_else(|| even_tab_width(room, count));
+        // One is never wider than the room for all, or its close button would be out of sight.
+        let width = width.unwrap_or_else(|| even_tab_width(room, count).min(room.max(CLOSEABLE)));
         strip.drew(width);
         let tabs = (0..count).filter_map(|i| self.tab(tile, i, width, window, cx));
         let tabs = tabs.collect::<Vec<_>>();
@@ -165,8 +168,9 @@ impl IslandsStage {
         };
         let bars = self.bars.borrow();
         let scroll = &bars.get(&tile)?.scroll;
-        let several = self.scene.lanes.tile(tile)?.tabs.len() > 1;
-        (several && scroll.max_offset().x > px(0.0) && scroll.bounds().contains(&position))
+        let island = self.scene.lanes.tile(tile)?;
+        let tabs = island.tabs.len() > 1 || self.adds_tabs(island);
+        (tabs && scroll.max_offset().x > px(0.0) && scroll.bounds().contains(&position))
             .then(|| (tile, scroll.clone()))
     }
 

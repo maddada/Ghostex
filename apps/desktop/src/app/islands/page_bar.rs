@@ -12,7 +12,7 @@ use gpui_component::ElementExt as _;
 use gpui_component::input::{Escape, Input, InputEvent, InputState};
 use gpui_component::{Sizable as _, Size as ComponentSize};
 
-use super::bar::{FAINT, button, button_that_says, still_button, text_width};
+use super::bar::{FAINT, button, button_that_says, still_button};
 use super::page_cover::shown_address;
 use super::page_menu::OPEN_OUTSIDE;
 use super::pages::PageKey;
@@ -38,12 +38,12 @@ const BUTTON: f32 = 26.0;
 const ADDRESS_LEAST: f32 = 60.0;
 /// What is left of it in the narrowest pane, which has Back and Forward and fill in its bar too.
 const ADDRESS_SHORTEST: f32 = 36.0;
-const ADDRESS_MOST: f32 = 340.0;
-/// Room for a whole address while it is typed.
+/// Room for a whole address while it is typed, and as wide before, so a click moves nothing.
 const FIELD: f32 = 420.0;
 const GAP: f32 = 2.0;
 /// Beside the letters of the address.
-const ADDRESS_PAD: f32 = 10.0;
+const ADDRESS_PAD: f32 = 9.0;
+const NEW_ADDRESS: &str = "Search or enter address";
 /// The button after the address that opens the page in the default browser, with the space before
 /// it. A narrow bar goes without it.
 pub(super) const OUTSIDE: f32 = BUTTON + GAP;
@@ -70,7 +70,7 @@ pub(super) struct PageFace {
     /// The default browser can open it: no blank page, and no file of this computer.
     pub(super) web: bool,
     /// It has no address yet.
-    empty: bool,
+    pub(super) empty: bool,
     back: bool,
     forward: bool,
     loading: bool,
@@ -94,6 +94,8 @@ pub(super) enum PageWish {
     Annotate,
     History,
     ToggleMuted,
+    /// The same address in a tab right behind.
+    Duplicate,
     OpenOutside {
         from: OutsideFrom,
         /// The address in the field of a page that has none itself.
@@ -163,22 +165,6 @@ fn short(address: &str) -> &str {
 }
 
 impl IslandsStage {
-    /// How wide a page's buttons and its address are when there is room for all of it.
-    pub(super) fn page_controls_width(
-        &self,
-        page: ContentId,
-        face: &PageFace,
-        annotate: bool,
-        window: &Window,
-    ) -> f32 {
-        let editing = self.address.as_ref();
-        let address = match editing.is_some_and(|address| address.page == page) {
-            true => FIELD,
-            false => (text_width(&face.site, TEXT, window) + 2.0 * ADDRESS_PAD).min(ADDRESS_MOST),
-        };
-        buttons_width(annotate) + address
-    }
-
     pub(super) fn page_controls(
         &self,
         island: TileId,
@@ -303,6 +289,8 @@ impl IslandsStage {
             }))
     }
 
+    /// CDXC:Browser 2026-12-28 DECISION:
+    /// User picked "Give the address a quiet field of its own, always visible", for it was plain text that nobody took for something to type in, and with two pages side by side tabs and addresses ran into each other. It is drawn in the text's own colour, so it shows in both themes and over an artwork.
     fn address(
         &self,
         island: TileId,
@@ -312,32 +300,42 @@ impl IslandsStage {
     ) -> AnyElement {
         let whole = face.address.clone();
         let scale = self.scale;
+        let new = face.site.is_empty();
+        let site = match new {
+            true => ghostex_i18n::tr(NEW_ADDRESS).to_string().into(),
+            false => face.site.clone(),
+        };
         div()
             .id("address")
             .role(Role::Button)
             .aria_label(ghostex_i18n::tr("Edit address").to_string())
+            .w(px(FIELD * scale))
             .min_w_0()
-            .max_w(px(ADDRESS_MOST * scale))
             .h(px(BUTTON * scale))
             .px(px(ADDRESS_PAD * scale))
             .rounded(px(6.0 * scale))
+            .border_1()
+            .border_color(titlebar_text_color().opacity(0.14))
+            .bg(titlebar_text_color().opacity(0.06))
             .flex()
             .items_center()
             .cursor_text()
-            .hover(|address| address.bg(titlebar_button_hover_color()))
+            .hover(|address| address.bg(titlebar_text_color().opacity(0.11)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |stage, _, window, cx| {
                 stage.act(Action::FocusTile(island), cx);
                 stage.edit_address(page, false, window, cx);
             }))
-            .tooltip(move |window, cx| titlebar_tooltip(whole.clone(), window, cx))
+            .when(!whole.is_empty(), |address| {
+                address.tooltip(move |window, cx| titlebar_tooltip(whole.clone(), window, cx))
+            })
             .child(
                 div()
                     .min_w_0()
                     .truncate()
                     .text_size(px(TEXT * scale))
-                    .text_color(titlebar_text_color().opacity(0.6))
-                    .child(face.site.clone()),
+                    .text_color(titlebar_text_color().opacity(if new { 0.5 } else { 0.7 }))
+                    .child(site),
             )
             .into_any_element()
     }
@@ -351,7 +349,7 @@ impl IslandsStage {
             .w(px(FIELD * scale))
             .min_w_0()
             .h(px(BUTTON * scale))
-            .px(px(9.0 * scale))
+            .px(px(ADDRESS_PAD * scale))
             .rounded(px(6.0 * scale))
             .border_1()
             .border_color(titlebar_text_color().opacity(0.5))
@@ -412,7 +410,7 @@ impl IslandsStage {
         };
         let input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Search or enter address")
+                .placeholder(NEW_ADDRESS)
                 .default_value(address.clone())
         });
         let subscription = cx.subscribe_in(
@@ -535,6 +533,7 @@ impl GhostexGpuiApp {
             PageWish::OpenOutside { from, typed } => {
                 self.open_island_page_outside(&page, *from, typed.clone(), cx);
             }
+            PageWish::Duplicate => self.duplicate_island_page(asked.page, &page, cx),
             PageWish::OpenInClassic => self.open_island_page_in_classic(&page, cx),
             PageWish::Annotate => self.annotate_island_page(&page, surface.as_ref(), cx),
             _ => {}
@@ -558,6 +557,7 @@ impl GhostexGpuiApp {
             | PageWish::Annotate
             | PageWish::History
             | PageWish::ToggleMuted
+            | PageWish::Duplicate
             | PageWish::OpenOutside { .. }
             | PageWish::OpenInClassic => {}
             PageWish::Zoom(GpuiFocusedSurfaceZoomCommand::In) => surface.zoom_in(),
