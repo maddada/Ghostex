@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use ghostex_first_use::{Failure, Host, Part, Parts, Phase, SealedPart};
 
-use crate::components::{self, reason_for_request, DownloadFailureReason};
+use crate::components::{self, reason_for_body_read, reason_for_request, DownloadFailureReason};
 
 /// The program that shares this computer's screen.
 pub(crate) const SCREEN_HELPER: &str = "screen-helper";
@@ -84,13 +84,10 @@ fn fetch(part: &SealedPart, to: &Path, progress: &dyn Fn(u64)) -> Result<(), Fai
     // More bytes than were sealed are never written; the check that follows refuses the rest.
     while done <= part.size_bytes {
         let read = reader.read(&mut buffer).map_err(|error| {
-            let reason = match error.kind() {
-                std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted => {
-                    DownloadFailureReason::Blocked
-                }
-                _ => DownloadFailureReason::Server,
-            };
-            Failure::new(reason, format!("the download stopped: {error}"))
+            Failure::new(
+                reason_for_body_read(&error),
+                format!("the download stopped: {error}"),
+            )
         })?;
         if read == 0 {
             break;
