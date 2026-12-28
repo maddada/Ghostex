@@ -298,7 +298,6 @@ impl GhostexGpuiApp {
                         title: title.unwrap_or_else(|| "Live page".to_string()),
                     },
                     remote,
-                    None,
                     cx,
                 );
             }

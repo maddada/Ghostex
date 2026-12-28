@@ -215,16 +215,14 @@ pub(crate) fn is_port_share_blocked(port: u16, process: Option<&str>) -> Option<
     None
 }
 
-/// Opens the frosted Share link popover window for a Live page or localhost port, over `owner`
-/// (the main window without one). There is one at a time.
+/// Opens the frosted Share link popover window for a Live page or localhost port. There is one at a
+/// time.
 pub(crate) fn open_share_link_popover(
     target: ShareLinkTarget,
     remote: Option<GpuiRemoteGxserverRequestTarget>,
-    owner: Option<AnyWindowHandle>,
     cx: &mut App,
 ) {
     close_share_link_popover(cx);
-    let owner = owner.or_else(|| main_window_handle(cx));
     let bounds = WindowBounds::centered(size(px(POPOVER_WIDTH), px(POPOVER_INITIAL_HEIGHT)), cx);
     let glass = window_glass_active();
     let options = WindowOptions {
@@ -235,8 +233,6 @@ pub(crate) fn open_share_link_popover(
         kind: WindowKind::PopUp,
         is_movable: true,
         is_resizable: false,
-        #[cfg(target_os = "linux")]
-        x11_parent: owner,
         window_background: if glass {
             WindowBackgroundAppearance::Blurred
         } else {
@@ -252,7 +248,7 @@ pub(crate) fn open_share_link_popover(
         #[cfg(all(target_os = "windows", not(ghostex_web)))]
         super::popup_frame::round_popup_window(window, px(popup_menu_frame().radius), true);
         crate::app::helpers::glass_behind_window(window);
-        cx.new(|cx| ShareLinkPopoverWindow::new(target, remote, owner, window, cx))
+        cx.new(|cx| ShareLinkPopoverWindow::new(target, remote, window, cx))
     });
     OPEN.set(opened.ok().map(Into::into));
 }
@@ -278,42 +274,22 @@ pub(crate) fn close_share_link_popover(cx: &mut App) -> bool {
 /// Closes the popover on Escape in any Ghostex window, and on Linux on a press in another one.
 ///
 /// CDXC:Sharing 2026-12-28 WHY:
-/// On Linux only its X closed the popover. It opened without an owner, and an override-redirect window without one is never given the keyboard (gpui_linux `focus_on_map`), so over a Live page's window Escape closed the page and left the popover; and nothing closed it on a press beside it. It has its owner now, and Escape closes it wherever the keyboard is: Hyprland gives the keyboard to the window the pointer moves onto, and a chat menu that opened it hands the keyboard back to the main window. A page that has the keyboard reports its Escape to its own window, which asks here first (`close_window_over`).
+/// On Linux only its X closed the popover: over a Live page's window Escape closed the page and left the popover, and a press beside it did nothing. X11 never gives an override-redirect window without an owner the keyboard (gpui_linux `focus_on_map`), and it stays that way on purpose: the popover has nothing to type in, and with an owner it took the keyboard and a plain Hyprland gave it to no window once the popover closed. So Escape closes it wherever the keyboard is. A page that has the keyboard reports its Escape to its own window, which asks here first (`close_window_over`).
 fn close_on_escape_and_press_beside(
-    owner: Option<AnyWindowHandle>,
     window: &mut Window,
     cx: &mut Context<ShareLinkPopoverWindow>,
 ) -> Vec<Subscription> {
     vec![
-        cx.intercept_keystrokes(move |event, _, cx| {
+        cx.intercept_keystrokes(|event, _, cx| {
             let key = &event.keystroke;
             if key.key == "escape" && !key.modifiers.modified() && close_share_link_popover(cx) {
                 cx.stop_propagation();
-                give_keyboard_back(owner, cx);
             }
         }),
         super::popup_dismissal::observe_main_window_press(window, cx, |_, _, cx| {
             close_share_link_popover(cx);
         }),
     ]
-}
-
-/// Linux: no window manager gives the keyboard back once an override-redirect window closed.
-fn give_keyboard_back(owner: Option<AnyWindowHandle>, cx: &mut App) {
-    if !cfg!(target_os = "linux") {
-        return;
-    }
-    if let Some(owner) = owner {
-        cx.defer(move |cx| {
-            let _ = owner.update(cx, |_, window, _| {
-                crate::app::window_activation::activate_window_if_allowed(
-                    window,
-                    true,
-                    "share link popover",
-                );
-            });
-        });
-    }
 }
 
 fn format_remaining(expires_at_ms: Option<i64>) -> String {
@@ -342,7 +318,6 @@ pub(crate) struct ShareLinkPopoverWindow {
     copied: Option<&'static str>,
     fit: ModalFit,
     focus_handle: FocusHandle,
-    owner: Option<AnyWindowHandle>,
     _close: Vec<Subscription>,
 }
 
@@ -350,7 +325,6 @@ impl ShareLinkPopoverWindow {
     fn new(
         target: ShareLinkTarget,
         remote: Option<GpuiRemoteGxserverRequestTarget>,
-        owner: Option<AnyWindowHandle>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -369,8 +343,7 @@ impl ShareLinkPopoverWindow {
             copied: None,
             fit: ModalFit::new(),
             focus_handle,
-            owner,
-            _close: close_on_escape_and_press_beside(owner, window, cx),
+            _close: close_on_escape_and_press_beside(window, cx),
         };
         // Opened again while its link is still being made: it says so, and hears how it goes.
         let id = popover.action_id();
@@ -797,10 +770,9 @@ impl Render for ShareLinkPopoverWindow {
                             .size(px(14.0))
                             .text_color(hsla(p.muted)),
                     )
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_click(|_, _, cx| {
                         close_share_link_popover(cx);
-                        give_keyboard_back(this.owner, cx);
-                    })),
+                    }),
             );
 
         let mut body = v_flex().w_full().gap(px(12.0));

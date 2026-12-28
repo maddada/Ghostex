@@ -685,7 +685,6 @@ impl RemoteSitesPanel {
                                     title: share_title.clone(),
                                 },
                                 None,
-                                None,
                                 cx,
                             );
                         })),
