@@ -17,13 +17,19 @@ use crate::app::workspace_reconcile::browser_page_gpui_context_menu;
 use crate::cef;
 
 /// What an island's menu can do with its page, by what a picked row says.
-const HISTORY: (&str, &str, &str) = ("history", "History", "history");
+type PageRow = (&'static str, &'static str, &'static str);
+/// Only the pane's three dots have it: it is the project's, not that of one tab.
+///
+/// CDXC:Islands 2026-12-28 DECISION:
+/// User, of a tab's right-click menu: "why history in right click on tab? doesn't make sense keep it in 3 dots instead?"
+pub(super) const HISTORY: PageRow = ("history", "History", "history");
 pub(super) const OPEN_OUTSIDE: &str = "Open in default browser";
-const DUPLICATE: (&str, &str, &str) = ("duplicate", "Duplicate", "copy-plus");
-const OUTSIDE: (&str, &str, &str) = ("openOutside", OPEN_OUTSIDE, "external-link");
+/// Only the menu of the page's own tab has it.
+pub(super) const DUPLICATE: PageRow = ("duplicate", "Duplicate", "copy-plus");
+const OUTSIDE: PageRow = ("openOutside", OPEN_OUTSIDE, "external-link");
 
-/// `outside`: the default browser can open the page, and no button in the bar does. `duplicate`: it
-/// is the menu of the page's own tab, and the page has an address.
+/// `first`: the row that only this menu has. `outside`: the default browser can open the page, and no
+/// button in the bar does.
 ///
 /// CDXC:Islands 2026-12-25 DECISION:
 /// User, of these rows: "remove open in classic please and copy address and make open in default browser a button".
@@ -32,9 +38,9 @@ const OUTSIDE: (&str, &str, &str) = ("openOutside", OPEN_OUTSIDE, "external-link
 /// The button is right after the address, where Classic's toolbar has its own. Where none is drawn (a narrow bar, a tab in the background, the overview) this row is the only way, so it stays there.
 pub(super) fn page_rows(
     page: ContentId,
+    first: Option<PageRow>,
     muted: bool,
     outside: bool,
-    duplicate: bool,
     row: impl Fn(&str, &str, Value) -> Value,
 ) -> Vec<Value> {
     let mute = match muted {
@@ -42,9 +48,7 @@ pub(super) fn page_rows(
         false => ("toggleMuted", "Mute tab", "volume-off"),
     };
     let outside = outside.then_some(OUTSIDE);
-    let duplicate = duplicate.then_some(DUPLICATE);
-    let rows = duplicate.into_iter().chain([HISTORY]);
-    let rows = rows.chain(outside).chain([mute]);
+    let rows = first.into_iter().chain(outside).chain([mute]);
     rows.map(|(does, label, icon)| row(label, icon, json!({ "do": does, "content": page.0 })))
         .collect()
 }

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::bar::{FILL_KEYS, menu_trigger};
 use super::chats::shell_id;
 use super::page_bar::PageAsked;
-use super::page_menu::{page_rows, wish_of_row};
+use super::page_menu::{DUPLICATE, HISTORY, page_rows, wish_of_row};
 use super::stage::{CloseAsked, IslandsStage, OtherViewAsked, PopOutAsked};
 use super::view_menu::ViewAsked;
 use crate::GhostexGpuiApp;
@@ -182,8 +182,11 @@ impl IslandsStage {
             let bars = self.bars.borrow();
             let button = !bare && in_front && bars.get(&tile).is_some_and(|bar| bar.outside);
             let web = face.is_some_and(|page| page.web);
-            let duplicate = tab.is_some() && face.is_some_and(|page| !page.empty);
-            groups.push(page_rows(page.id, muted, web && !button, duplicate, row));
+            let first = match tab {
+                Some(_) => face.is_some_and(|page| !page.empty).then_some(DUPLICATE),
+                None => Some(HISTORY),
+            };
+            groups.push(page_rows(page.id, first, muted, web && !button, row));
         }
         if let Some(content) = content
             && let Some(face) = self.face(content.id)
