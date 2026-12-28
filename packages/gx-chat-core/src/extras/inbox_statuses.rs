@@ -147,31 +147,18 @@ fn is_requested_page(state: &ChatState, id: &str) -> bool {
         .is_requested_page_ignore_ascii_case(id)
 }
 
-/// When a status was sent, as its row says it: the clock time today ("2:14 PM"), the
-/// hours since up to 48 ("26h", `age_label`), the weekday within a week ("Mon"), else the date ("04/12", in the user's date order).
+/// How long ago a status was sent, as its row says it: "30m", "26h", "3d".
+///
+/// CDXC:Inbox 2026-12-29 DECISION:
+/// User, of the "12:01 AM" on a suggestion above the chat box: "please never show the time here like you show 12:01 AM, always say 30m 1h etc". The hover (`sentTitle`) has the date and time. Supersedes the clock time today, the weekday and the date.
 pub fn sent_label(at: i64, context: &ChatContext) -> String {
-    use crate::transcript::message_time::{civil, clock_label};
-    let now_ms = context.now_millis();
-    let sent = civil(at, context.utc_offset_minutes);
-    let today = civil(context.now_millis(), context.utc_offset_minutes);
-    match today.local_day - sent.local_day {
-        days if days <= 0 => clock_label(at, context),
-        _ if now_ms - at < 48 * 3_600_000 => crate::transcript::message_time::age_label(now_ms, at),
-        days if days < 7 => {
-            // 1970-01-01 was a Thursday.
-            const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
-            DAYS[sent.local_day.rem_euclid(7) as usize].to_string()
-        }
-        _ => context.clock_format.short_date(sent.month, sent.day),
-    }
+    crate::transcript::message_time::age_label(context.now_millis(), at)
 }
 
-/// "Sent 2:14 PM", "Sent 26h ago", "Sent Mon", of a [`sent_label`].
+/// "Sent 26h ago", "Sent now", of a [`sent_label`].
 pub(super) fn sent_words(sent: &str) -> String {
-    let elapsed = sent
-        .strip_suffix(['h', 'm'])
-        .is_some_and(|count| count.parse::<u32>().is_ok());
-    format!("Sent {sent}{}", if elapsed { " ago" } else { "" })
+    let ago = if sent == "now" { "" } else { " ago" };
+    format!("Sent {sent}{ago}")
 }
 
 /// A status's row: the dock's own row for the page, with the thread that sent it, when, and its
