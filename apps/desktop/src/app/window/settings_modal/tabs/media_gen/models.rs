@@ -305,7 +305,7 @@ fn ready_models(media: &Snapshot, kind: &str) -> Vec<Pick> {
         let place = |pick: &Pick| {
             SOUND_GROUPS
                 .iter()
-                .position(|(_, group)| pick.group == Some(group))
+                .position(|(_, group)| pick.group == Some(*group))
                 .map_or(0, |place| place + 1)
         };
         picks.sort_by_key(place);
