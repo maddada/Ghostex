@@ -189,6 +189,12 @@ impl GhostexGpuiApp {
         &self,
         session: &ghostex_gx_core::SessionKey,
     ) -> Option<gpui::Entity<crate::app::native_chat::state::NativeChatView>> {
+        // In Flow a chat is a column of the strip, which no tab knows.
+        if self.islands_on()
+            && let Some(chat) = self.island_chat_view_of(session)
+        {
+            return Some(chat);
+        }
         self.native_chat_view_for_shell_session(self.session_popup_shell_session(session)?)
     }
 }
