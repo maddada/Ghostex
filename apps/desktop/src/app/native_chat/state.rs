@@ -679,7 +679,7 @@ pub(crate) struct NativeChatView {
     pub(super) held_log: Option<super::send_watch::HeldLog>,
     pub(crate) composer_ready: bool,
     /// What the box opened with from the store.
-    stored_draft: String,
+    stored_draft: ghostex_gx_chat_core::composer::view_drafts::StoredDraft,
     pub(crate) expanded: FoldKeys,
     /// Pending page-answers disclosure cards waiting to move onto their settled transcript row.
     pub(super) retired_answer_cards: std::collections::VecDeque<RetiredAnswerCard>,
@@ -1234,7 +1234,7 @@ impl NativeChatView {
             last_send_at: None,
             held_log: None,
             composer_ready: false,
-            stored_draft: String::new(),
+            stored_draft: Default::default(),
             expanded: FoldKeys::default(),
             retired_answer_cards: Default::default(),
             recent_real_answer_rows: Default::default(),
@@ -2392,7 +2392,11 @@ impl NativeChatView {
                     self.draft_id = entry["version"]["draftId"].as_str().unwrap_or_default().to_string();
                     self.draft_revision = entry["version"]["revision"].as_u64().unwrap_or(1);
                     let restored = if entry["parked"] == true || entry["submitted"] == true { String::new() } else { entry["text"].as_str().unwrap_or_default().to_string() };
-                    self.stored_draft.clone_from(&restored);
+                    self.stored_draft = ghostex_gx_chat_core::composer::view_drafts::StoredDraft::new(
+                        &restored,
+                        entry["updatedAt"].as_f64(),
+                        crate::app::gx_chat::now_millis() as f64,
+                    );
                     // Text that went in before the chat box was ready (typed keys or a review
                     // comment pill) joins the restored draft.
                     let draft = match &local_draft {

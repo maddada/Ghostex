@@ -144,13 +144,33 @@ impl ViewDrafts {
 /// How long after its last letter a stored draft is still being typed.
 const STILL_TYPING_MS: f64 = 10_000.0;
 
+fn still_typing(written_at: Option<f64>, now_ms: f64) -> bool {
+    written_at.is_some_and(|at| now_ms - at < STILL_TYPING_MS)
+}
+
+/// The stored draft a chat box opened with.
+#[derive(Default)]
+pub struct StoredDraft {
+    text: String,
+    /// It was being typed when the box opened, so letters typed ahead go on right behind it.
+    still_typing: bool,
+}
+
+impl StoredDraft {
+    pub fn new(text: &str, written_at: Option<f64>, now_ms: f64) -> Self {
+        Self {
+            text: text.to_string(),
+            still_typing: still_typing(written_at, now_ms),
+        }
+    }
+}
+
 /// What a chat box holds that was typed in (`early`) before its stored draft was read. A draft
 /// written a moment ago came over from another chat in the middle of a sentence
 /// (`menus/draft_worktree_along.rs`), so the letters go on right behind it. An older one the user
 /// did not see while typing, and a pill, stay apart from it.
 pub fn join_early_text(draft: &str, written_at: Option<f64>, early: &str, now_ms: f64) -> String {
-    let still_typing = written_at.is_some_and(|at| now_ms - at < STILL_TYPING_MS);
-    if still_typing && !early.starts_with('[') {
+    if still_typing(written_at, now_ms) && !early.starts_with('[') {
         return format!("{draft}{early}");
     }
     crate::composer::review_comments::append_to_draft(draft, early)
@@ -161,17 +181,19 @@ pub fn join_early_text(draft: &str, written_at: Option<f64>, early: &str, now_ms
 ///
 /// CDXC:Drafts 2026-12-28 WHY:
 /// The text a chat starts with took the place of what the user had typed since. It goes first and apart, so that the rest goes on where they are typing.
-pub fn opening_text(starts: &str, stored: &str, typed: &str, draft: &str) -> String {
-    let since = draft.strip_prefix(stored).filter(|_| !stored.is_empty());
-    let (stored, since) = match since {
-        Some(since) => (stored, since.trim_start_matches('\n')),
-        // Nothing was stored, or it was changed since.
-        None if stored.is_empty() => ("", draft),
-        None => (draft, ""),
+pub fn opening_text(starts: &str, stored: &StoredDraft, typed: &str, draft: &str) -> String {
+    let before = stored.text.as_str();
+    let (before, last) = match draft.strip_prefix(before) {
+        // Nothing was typed ahead: what the box holds is one text.
+        _ if typed.is_empty() => ("", draft.to_string()),
+        Some(since) if stored.still_typing => ("", format!("{before}{typed}{since}")),
+        Some(since) if before.is_empty() => ("", format!("{typed}{since}")),
+        Some(since) => (before, format!("{typed}{}", since.trim_start_matches('\n'))),
+        // It was changed since.
+        None => (draft, typed.to_string()),
     };
-    let last = format!("{typed}{since}");
     let mut text = String::new();
-    for part in [starts, stored, last.as_str()] {
+    for part in [starts, before, last.as_str()] {
         if !part.trim().is_empty() {
             text = crate::composer::review_comments::append_to_draft(&text, part);
         }
@@ -181,32 +203,47 @@ pub fn opening_text(starts: &str, stored: &str, typed: &str, draft: &str) -> Str
 
 #[cfg(test)]
 mod tests {
-    use super::opening_text;
+    use super::{opening_text, StoredDraft};
 
-    #[test]
-    fn nothing_typed_is_lost_when_the_starting_text_comes() {
-        assert_eq!(
-            opening_text("Fix it.", "", "", "my wor"),
-            "Fix it.\n\nmy wor"
-        );
-        assert_eq!(
-            opening_text("Fix it.", "", "my w", "or"),
-            "Fix it.\n\nmy wor"
-        );
-        assert_eq!(opening_text("Fix it.", "", "", ""), "Fix it.");
-        assert_eq!(opening_text("", "", "my w", "or"), "my wor");
+    fn stored(text: &str, still_typing: bool) -> StoredDraft {
+        StoredDraft {
+            text: text.to_string(),
+            still_typing,
+        }
     }
 
     #[test]
-    fn a_stored_draft_stays_apart_from_what_was_typed_ahead() {
+    fn nothing_typed_is_lost_when_the_starting_text_comes() {
+        let none = stored("", false);
+        let opens = |typed, draft| opening_text("Fix it.", &none, typed, draft);
+        assert_eq!(opens("", "my wor"), "Fix it.\n\nmy wor");
+        assert_eq!(opens("my w", "or"), "Fix it.\n\nmy wor");
+        assert_eq!(opens("", ""), "Fix it.");
+        assert_eq!(opening_text("", &none, "my w", "or"), "my wor");
+    }
+
+    #[test]
+    fn a_stored_draft_the_user_goes_on_writing_stays_one_text() {
+        for still_typing in [false, true] {
+            let half = stored("please fix th", still_typing);
+            assert_eq!(
+                opening_text("Fix it.", &half, "", "please fix the bug"),
+                "Fix it.\n\nplease fix the bug"
+            );
+        }
+        let half = stored("please fix th", true);
         assert_eq!(
-            opening_text("", "old", "my w", "old\n\nor"),
-            "old\n\nmy wor"
+            opening_text("Fix it.", &half, "e b", "please fix thug"),
+            "Fix it.\n\nplease fix the bug"
         );
-        assert_eq!(
-            opening_text("", "old", "my w", "changed"),
-            "changed\n\nmy w"
-        );
-        assert_eq!(opening_text("Fix it.", "old", "", "old"), "Fix it.\n\nold");
+    }
+
+    #[test]
+    fn an_older_draft_stays_apart_from_what_was_typed_ahead() {
+        let old = stored("old", false);
+        let opens = |typed, draft| opening_text("", &old, typed, draft);
+        assert_eq!(opens("my w", "old\n\nor"), "old\n\nmy wor");
+        assert_eq!(opens("my w", "changed"), "changed\n\nmy w");
+        assert_eq!(opening_text("Fix it.", &old, "", "old"), "Fix it.\n\nold");
     }
 }
