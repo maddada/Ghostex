@@ -466,6 +466,15 @@ pub(crate) mod message {
         json!({ "type": "copyText", "text": text })
     }
 
+    /// The same for a file or folder, with the other computer it is on, which the notice says.
+    pub(crate) fn copy_path(path: &str, computer: Option<&str>) -> Value {
+        let mut message = copy_text(path);
+        if let Some(computer) = computer {
+            message["computer"] = json!(computer);
+        }
+        message
+    }
+
     /// The same, with what the text is, which the copied notice says.
     pub(crate) fn copy_named_text(text: &str, name: &str) -> Value {
         json!({ "type": "copyText", "text": text, "name": name })

@@ -29,6 +29,7 @@ pub mod computer_letters;
 pub mod computer_short_names;
 pub mod confirm_in_place;
 mod connection;
+pub mod copy_path;
 mod core;
 pub mod custom_links;
 mod doc_sync;

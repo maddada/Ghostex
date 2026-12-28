@@ -117,7 +117,7 @@ impl GhostexGpuiApp {
             );
             return;
         };
-        // CDXC:Navigation 2026-10-17 WHY: a remote file follows Settings > File opening too, but an editor app or the system app on this computer cannot reach a file on the session computer: an editor choice opens it in Files, and video, audio and what only the system app could show (HEIC, JPEG XL) keep opening in Code as they did before.
+        // CDXC:Navigation 2026-10-17 WHY: a remote file follows Settings > File opening too, but an editor app or the system app on this computer cannot reach a file on the session computer: an editor choice opens it in Files, and what only the system app could show (HEIC, JPEG XL) keeps opening in Code as it did before. Video and audio play in the browser, through the other computer's link (since 2026-12-28): Code shows neither (CDXC:SessionChat 2026-09-24 in packages/gx-chat-core/src/composer/reference_pills.rs).
         let video_or_audio = matches!(
             crate::app::native_docs::state::DocsMediaKind::for_path(path),
             Some(
@@ -128,8 +128,9 @@ impl GhostexGpuiApp {
         // HTML, SVG and PDF open in a browser by default, through the other computer's link
         // (CDXC:SessionChat 2026-12-05 in server/src/project_docs/browser_link.rs).
         if requested_view.is_none()
-            && crate::app::native_docs::entry::file_open_target_for_path(Path::new(path))
-                == shared_settings::SharedFileOpenTarget::Browser
+            && (video_or_audio
+                || crate::app::native_docs::entry::file_open_target_for_path(Path::new(path))
+                    == shared_settings::SharedFileOpenTarget::Browser)
         {
             let external =
                 !shared_settings::shared_sidebar_settings_snapshot().web_links_open_in_app();
@@ -137,9 +138,6 @@ impl GhostexGpuiApp {
             return;
         }
         let preferred = requested_view.or_else(|| {
-            if video_or_audio {
-                return None;
-            }
             match crate::app::native_docs::entry::file_open_target_for_path(Path::new(path)) {
                 shared_settings::SharedFileOpenTarget::Code
                 | shared_settings::SharedFileOpenTarget::SystemApp
@@ -240,36 +238,12 @@ impl GhostexGpuiApp {
             );
             return;
         };
-        let path = if path.to_ascii_lowercase().starts_with("file://") {
-            let url_path = &path[7..];
-            let url_path = if url_path.starts_with('/') {
-                Some(url_path)
-            } else {
-                url_path
-                    .find('/')
-                    .filter(|index| url_path[..*index].eq_ignore_ascii_case("localhost"))
-                    .map(|index| &url_path[index..])
-            };
-            let Some(url_path) = url_path else {
-                self.report_session_chat_file_open_failure(
-                    "That file URL is not a path on the session computer.",
-                    cx,
-                );
+        let path = match gpui_chat_file_url_path(path) {
+            Ok(path) => path,
+            Err(reason) => {
+                self.report_session_chat_file_open_failure(reason, cx);
                 return;
-            };
-            let Some(decoded) =
-                browser_favicon_percent_decode(url_path, GPUI_PROJECT_CONTRACT_STRING_MAX_CHARS)
-                    .and_then(|bytes| String::from_utf8(bytes).ok())
-            else {
-                self.report_session_chat_file_open_failure(
-                    "That file link is not a path Files can open.",
-                    cx,
-                );
-                return;
-            };
-            decoded
-        } else {
-            path.to_string()
+            }
         };
         let (relative, outside) =
             gpui_remote_chat_file_place(&path, project_path.unwrap_or_default());
@@ -461,6 +435,26 @@ impl GhostexGpuiApp {
             cx,
         );
     }
+}
+
+/// The path behind a chat's `file://` link; any other path as it is.
+pub(crate) fn gpui_chat_file_url_path(path: &str) -> Result<String, &'static str> {
+    if !path.to_ascii_lowercase().starts_with("file://") {
+        return Ok(path.to_string());
+    }
+    let url_path = &path[7..];
+    let url_path = if url_path.starts_with('/') {
+        Some(url_path)
+    } else {
+        url_path
+            .find('/')
+            .filter(|index| url_path[..*index].eq_ignore_ascii_case("localhost"))
+            .map(|index| &url_path[index..])
+    };
+    let url_path = url_path.ok_or("That file URL is not a path on the session computer.")?;
+    browser_favicon_percent_decode(url_path, GPUI_PROJECT_CONTRACT_STRING_MAX_CHARS)
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .ok_or("That file link is not a path Files can open.")
 }
 
 /// Where a chat link's path sits on a remote computer: the path the Files request carries

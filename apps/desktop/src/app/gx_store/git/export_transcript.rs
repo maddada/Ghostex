@@ -310,8 +310,18 @@ impl GhostexGpuiApp {
         let message = match result {
             Ok((path, can_reveal)) => {
                 self.pending_export_transcript_reveal_path = can_reveal.then(|| path.clone());
+                let computer = self
+                    .gx_store
+                    .git
+                    .export
+                    .request
+                    .as_ref()
+                    .map(|request| request.session.machine.clone())
+                    .filter(|_| !can_reveal)
+                    .and_then(|machine| self.coordinator_remote_computer_name(&machine));
                 json!({
                     "canReveal": can_reveal,
+                    "computer": computer,
                     "ok": true,
                     "path": path,
                     "requestId": request_id,

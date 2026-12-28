@@ -20,7 +20,9 @@ use gpui::ClipboardItem;
 use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
-use crate::app::helpers::{gpui_copy_named_to_clipboard, gpui_copy_to_clipboard};
+use crate::app::helpers::{
+    gpui_copy_named_to_clipboard, gpui_copy_path_to_clipboard, gpui_copy_to_clipboard,
+};
 use crate::app::window::toast::{GpuiAppToastAction, gpui_app_toast_from_bridge_message};
 
 /// What this app run did with the actions the store owns. Memory only; the record lines are built
@@ -122,8 +124,16 @@ impl GhostexGpuiApp {
         }
         for effect in &plan.effects {
             match effect {
-                ActionEffect::CopyText { text, name } => {
+                ActionEffect::CopyText {
+                    text,
+                    name,
+                    computer,
+                } => {
                     self.gx_store.sidebar_actions.copy_text += 1;
+                    if computer.is_some() {
+                        gpui_copy_path_to_clipboard(text.clone(), computer.as_deref(), cx);
+                        continue;
+                    }
                     self.gpui_copy_session_details_text(text, name.as_deref(), cx);
                 }
                 ActionEffect::NativeProjectPathAction { payload } => {
@@ -159,8 +169,23 @@ impl GhostexGpuiApp {
                             if let Some(mut toast) =
                                 gpui_app_toast_from_bridge_message(&request, id)
                             {
+                                // Copy Path on a refused Open In names the project's computer.
+                                let computer = button.payload["projectId"]
+                                    .as_str()
+                                    .filter(|_| button.payload["action"] == "copyRemoteProjectPath")
+                                    .and_then(ProjectKey::parse_workspace_project_id)
+                                    .and_then(|project| {
+                                        self.coordinator_remote_computer_name(&project.machine)
+                                    });
                                 toast.action = Some(GpuiAppToastAction::NativeProjectPathAction {
-                                    label: button.label.clone(),
+                                    label: match computer {
+                                        Some(computer) => {
+                                            ghostex_gx_core::copy_path::copy_path_row(Some(
+                                                &computer,
+                                            ))
+                                        }
+                                        None => button.label.clone(),
+                                    },
                                     payload: button.payload.clone(),
                                 });
                                 self.upsert_gpui_app_toast(toast, cx);

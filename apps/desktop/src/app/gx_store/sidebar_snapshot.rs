@@ -737,6 +737,9 @@ pub(super) fn group_element(
             crate::app::native_sidebar::project_folders::NativeProjectFolders::from_project(
                 &core.group_id,
                 project,
+                core.remote_machine
+                    .as_ref()
+                    .map(|remote| remote.machine_name.as_str()),
             )
         }),
         folders_expanded: core.folders_expanded,
