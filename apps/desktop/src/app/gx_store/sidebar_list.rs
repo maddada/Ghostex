@@ -528,6 +528,10 @@ impl GhostexGpuiApp {
         self.gx_store_notification_feeds_store_changed(cx);
         self.gx_store_inbox_store_changed(cx);
         self.gx_store_quick_access_store_changed(true, cx);
+        // Compute before `std::mem::take(&mut last_inputs)` replaces `last_inputs` with Default;
+        // otherwise every desktop update compared against `SidebarSettings::default()` and saw
+        // `settings_moved == true`.
+        let settings_moved = self.gx_store.sidebar_list.last_inputs.settings != settings;
         let mut inputs = std::mem::take(&mut self.gx_store.sidebar_list.last_inputs);
         let unavailable = self.gx_store.sidebar_list.unavailable;
         let machine_tabs = self.gx_store_window_machine_tabs(&inputs);
@@ -545,7 +549,6 @@ impl GhostexGpuiApp {
         );
         inputs.host.start_failure = self.gx_store.sidebar_list.start_failure.clone();
         self.gx_store_indicators_changed(&changes, &inputs, cx);
-        let settings_moved = self.gx_store.sidebar_list.last_inputs.settings != inputs.settings;
         let last_update = LastUpdate {
             changes_empty: changes.is_empty(),
             sessions_changed: changes.sessions_changed.len(),
