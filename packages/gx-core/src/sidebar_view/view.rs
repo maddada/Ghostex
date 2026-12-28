@@ -29,9 +29,6 @@ pub struct SidebarView {
     /// Every machine tab, this computer first, with the counts its badge draws.
     pub machines: Vec<MachineTabView>,
     pub spaces_enabled: bool,
-    /// When the Active projects list next changes with the clock alone (a project's 8 hours run
-    /// out, `active_projects.rs`); `None` while nothing ends that way.
-    pub active_projects_until_ms: Option<u64>,
     pub spaces: Vec<SpaceView>,
     /// The list is a Space's whose tile shows its first project's icon, so its project headers
     /// draw no icons (CDXC:Spaces 2026-12-22 in gx-protocol space_icon.rs).
@@ -1363,6 +1360,9 @@ pub struct SessionTiming {
     /// `created_ms` standing in when absent.
     pub sidebar_order_at_ms: Option<i64>,
     pub last_interaction_ms: Option<i64>,
+    /// When its attention began, or the newest activity of a side chat that waits; `None` while
+    /// neither is known. What Active projects counts a wait from (`active_projects.rs`).
+    pub waiting_since_ms: Option<i64>,
     pub working_started_ms: Option<i64>,
     pub snoozed_until_ms: Option<i64>,
     pub quota_resets_at_ms: Option<i64>,

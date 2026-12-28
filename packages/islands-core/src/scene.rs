@@ -249,6 +249,8 @@ pub struct Scene {
     arrived: Option<Arrived>,
     pub(crate) closing: Vec<Closing>,
     pub(crate) drag: Option<Drag>,
+    /// Where the bars show their tabs (`set_tab_spots`).
+    pub(crate) tab_spots: HashMap<TileId, Vec<TabSpot>>,
     pub(crate) resize: Option<Resize>,
     /// The widths and shares before the gap was taken, to go back to.
     pub(crate) resize_before: Vec<(TileId, Width, f32)>,
@@ -300,6 +302,7 @@ impl Scene {
             arrived: None,
             closing: Vec::new(),
             drag: None,
+            tab_spots: HashMap::new(),
             resize: None,
             resize_before: Vec::new(),
             resized: false,

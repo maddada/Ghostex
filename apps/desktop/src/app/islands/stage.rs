@@ -96,7 +96,7 @@ pub(crate) struct OtherViewAsked(pub(super) ContentId);
 /// A menu row wants the session in a window of its own.
 pub(crate) struct PopOutAsked(pub(super) ContentId);
 
-/// The `+` button in a view island's bar wants a new tab added inside that same island.
+/// The `+` behind an island's tabs wants a new tab added inside that same island.
 pub(crate) struct AddTabAsked(pub(super) TileId);
 
 /// Where the window is among its lanes, as `StageChanged` last said.

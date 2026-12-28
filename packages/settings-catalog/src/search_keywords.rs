@@ -545,6 +545,13 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "background command",
             "background model",
         ],
+        "popUpSeconds" => &[
+            "popup duration",
+            "toast duration",
+            "notification timeout",
+            "how long pop-up messages stay",
+            "dismiss messages faster",
+        ],
         "chatUnsend" | "chatUnsendSeconds" => &[
             "undo",
             "undo send",
@@ -606,6 +613,12 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "trustProjectFoldersAutomatically"
         | "agentApprovePlanExit"
         | "agentCheckDeletesWithSupervisor" => AUTO_APPROVE_PERMISSIONS,
+        "sidebarSessionLinks" => &[
+            "github links",
+            "pr number",
+            "pull request number",
+            "hide links",
+        ],
         "analyticsEnabled" => &[
             "privacy",
             "telemetry",
