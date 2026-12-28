@@ -57,6 +57,8 @@ pub(crate) struct NativeSidebarState {
     pub(crate) bare: bool,
     pub(crate) handled_reveal: Option<u64>,
     pub(crate) scroll_animation: Option<super::scroll::SidebarScrollAnimation>,
+    /// Scrolls the list to what was opened in it.
+    pub(crate) opened: crate::opened_into_view::OpenedIntoView,
     pub(crate) reveal_flash: Option<(String, web_time::Instant)>,
     pub(crate) dragging: Option<(&'static str, String)>,
     /// The selected rows that go along with it.

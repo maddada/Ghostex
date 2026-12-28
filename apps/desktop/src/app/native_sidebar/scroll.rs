@@ -63,6 +63,9 @@ impl GhostexGpuiApp {
             cx.notify();
             return;
         }
+        if self.native_sidebar.opened.following() {
+            self.native_sidebar.scroll_animation = None;
+        }
         if let Some(animation) = &self.native_sidebar.scroll_animation {
             let t = (animation.started.elapsed().as_secs_f32() / 0.22).min(1.0);
             let eased = 1.0 - (1.0 - t).powi(3);
@@ -78,6 +81,17 @@ impl GhostexGpuiApp {
             window.request_animation_frame();
             cx.notify();
         }
+    }
+
+    /// The user's click or key opens or folds a row of the list, which scrolls to show what opens
+    /// (opened_into_view.rs). `heading` says the row is pinned to the list's top itself, so it
+    /// needs no room for the project header that is.
+    pub(crate) fn note_native_sidebar_opening(&mut self, heading: bool) {
+        let sidebar = &self.native_sidebar;
+        let scale = sidebar.focus_stops.scale();
+        let row = sidebar.focus_stops.pressed_row(sidebar.opened.pointer());
+        let pinned = if heading { 0.0 } else { PINNED_HEIGHT * scale };
+        sidebar.opened.pressed(&sidebar.scroll, row, pinned);
     }
 
     /// [`Self::reveal_native_session_bounds`] for the header of a lane, `row` being its lead or the

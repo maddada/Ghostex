@@ -239,6 +239,7 @@ impl GhostexGpuiApp {
             )
             .on_click(cx.listener(move |app, _, _, cx| {
                 cx.stop_propagation();
+                app.note_native_sidebar_opening(true);
                 let host = &mut app.gx_store.unified_sidebar;
                 let folded = !host.saved.folded_groups.remove(&toggle_key);
                 if folded {

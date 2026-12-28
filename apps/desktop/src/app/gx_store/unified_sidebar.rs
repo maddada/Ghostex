@@ -1608,6 +1608,7 @@ impl GhostexGpuiApp {
         older: bool,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.note_native_sidebar_opening(false);
         let host = &mut self.gx_store.unified_sidebar;
         if older {
             host.saved.toggle_older_threads(key);
