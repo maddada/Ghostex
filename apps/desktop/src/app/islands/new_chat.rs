@@ -120,9 +120,21 @@ impl GhostexGpuiApp {
         if !left.is_some_and(|(its, at)| its == popup && at.elapsed() < COMES_WITHIN) {
             return false;
         }
-        if self.island_takes_key(event) {
-            return true;
+        let taken = self.island_takes_key(event) || self.hands_key_to_main(event, cx);
+        if taken {
+            // One go of typing stays together, also on a desktop that lets no window come forward.
+            self.islands.left_popup = Some((popup, Instant::now()));
         }
+        taken
+    }
+
+    /// A click in a popped-out window: what is typed there is for its chat again.
+    pub(crate) fn islands_popup_pressed(&mut self) {
+        self.islands.left_popup = None;
+    }
+
+    /// Gives a key to the chat in front of the main window.
+    fn hands_key_to_main(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         let (Some(chat), Some(main)) = (self.chat_that_gets_keys(), self.main_window_handle) else {
             return false;
         };

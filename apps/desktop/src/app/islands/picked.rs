@@ -382,13 +382,15 @@ impl GhostexGpuiApp {
     }
 
     /// The pane that waits for a new chat of `project` in which nothing was typed yet: as good as
-    /// another one. Not while a pick has no row, which would take the next one.
+    /// another one. Not the pane of a copy or of a closed chat on its way back, and none while a pick
+    /// has no row, which would take the next one.
     pub(super) fn island_waits_unused(&self, project: &ProjectKey) -> Option<ContentId> {
         let mut picked = self.islands.picked.iter();
         let unused = picked.find(|picked| {
             let its = picked.project.as_ref() == Some(project);
-            let row = picked.row.as_ref();
-            its && !picked.terminal && !picked.closed && picked.typed.is_empty() && row.is_some()
+            let new = (picked.row.as_ref())
+                .is_some_and(|row| self.gx_store_chat_is_unused(row) == Some(true));
+            its && new && !picked.terminal && !picked.closed && picked.typed.is_empty()
         });
         let unused = unused.filter(|_| !self.islands_pick_has_no_row());
         unused.map(|picked| picked.pane)

@@ -313,6 +313,11 @@ impl Render for SessionPopupRoot {
                     cx.stop_propagation();
                 }
             }))
+            .capture_any_mouse_down(cx.listener(|root, _, _, cx| {
+                if let Some(app) = root.app.upgrade() {
+                    app.update(cx, |app, _| app.islands_popup_pressed());
+                }
+            }))
             // The Dictate shortcut's key coming up (voice_agent/dictate_hotkey.rs), as in the main
             // window (render/root.rs).
             .capture_key_up(cx.listener(|root, event: &gpui::KeyUpEvent, window, cx| {
