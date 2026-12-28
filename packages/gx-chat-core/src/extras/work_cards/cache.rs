@@ -578,7 +578,7 @@ impl DockInputs {
     }
 }
 
-/// Kept dock: its inputs, the clock it was built at, the moment any age/countdown/midnight on it
+/// Kept dock: its inputs, the clock it was built at, the moment any age/countdown on it
 /// moves, and the shared JSON value.
 pub type KeptDock = (DockInputs, i64, Option<i64>, crate::document::SharedValue);
 
@@ -627,22 +627,11 @@ fn dock_changes_at(
     if let Some(at) = reset_countdown_changes_at(state, now_ms) {
         note(at);
     }
-    // Next local midnight (for `inbox_statuses::sent_label`: Today -> hours -> Weekday -> Date).
-    if dock["statuses"].is_object() {
-        let offset_ms = i64::from(context.utc_offset_minutes) * 60_000;
-        let local_ms = now_ms + offset_ms;
-        let next_local_day = (local_ms.div_euclid(DAY_MS) + 1) * DAY_MS;
-        note(next_local_day - offset_ms);
-        // Finished notes can be the only ticking rows. They come from needsYou.statuses,
-        // outside the asks and pages checked below.
-        for row in dock["statuses"]["rows"].as_array().into_iter().flatten() {
-            if let Some(at) = row["at"].as_i64() {
-                // A suggestion says hours only once its day is over (`sent_label`).
-                let today = next_local_day - DAY_MS - offset_ms;
-                if row["section"] != "suggestions" || (now_ms - 2 * DAY_MS..today).contains(&at) {
-                    note(next_age(at));
-                }
-            }
+    // Finished notes can be the only ticking rows. They come from needsYou.statuses,
+    // outside the asks and pages checked below.
+    for row in dock["statuses"]["rows"].as_array().into_iter().flatten() {
+        if let Some(at) = row["at"].as_i64() {
+            note(next_age(at));
         }
     }
     // Every `at` in `work` items, asks, `needs_you`, `askers`, `recent`, `beingBuilt`, `statuses`.
@@ -762,7 +751,7 @@ fn patch_dock_toggles(dock: &Value, state: &ChatState) -> Value {
     next
 }
 
-/// [`dock_with`], reused while its inputs hold and no age/countdown/midnight on it moved.
+/// [`dock_with`], reused while its inputs hold and no age/countdown on it moved.
 pub fn dock_kept(
     state: &ChatState,
     context: &ChatContext,

@@ -45,7 +45,7 @@ pub(super) fn of(note: &Value, context: &ChatContext) -> Value {
         let own = text(report, "id");
         json!({
             "id": own,
-            // "5 Dec · Fix the sidebar"
+            // "3d · Fix the sidebar"
             "from": from.join(" \u{b7} "),
             "title": text(report, "title"),
             "body": ask_markdown(text(report, "detail")),
