@@ -1,10 +1,11 @@
 //! Panel sizes (the sidebar's width on double-click) and Panels (Animations, Close side panel with
-//! its last tab) in General's Power User Flags (general_page.rs), and the Commands pane's side and height for
-//! Settings > Terminal (CDXC:Settings 2026-12-27 in the settings catalog's general/terminal.rs).
+//! its last tab) in General's Power User Flags (general_page.rs), the Commands pane's side and height for
+//! Settings > Terminal (CDXC:Settings 2026-12-27 in the settings catalog's general/terminal.rs), and
+//! Pop-ups in Themes' own Power User Flags.
 use super::super::super::catalog::{module, settings_catalog};
 use super::super::super::fields::{
-    PageAction, RowSpec, SliderBinding, reset_key, segmented_field, select_field, settings_section,
-    slider_number_field, toggle_field,
+    PageAction, RowSpec, SliderBinding, number_box_field, reset_key, segmented_field, select_field,
+    settings_section, slider_number_field, toggle_field,
 };
 use super::{ThemeCx, ThemeTab};
 use gpui::{AnyElement, Context, IntoElement, Window};
@@ -17,6 +18,7 @@ const ANIMATION_KEY: &str = "panelAnimationSpeed";
 const FOLD_SPEED_KEY: &str = "sidebarCollapseAnimationDurationMs";
 const CLOSE_SIDE_PANEL_KEY: &str = "closeSidePanelWithLastTab";
 const KEEP_PAGE_OPEN_KEY: &str = "keepPageOpenWhenOpenedOutside";
+const POP_UP_SECONDS_KEY: &str = "popUpSeconds";
 const COMMANDS_SIDE_KEY: &str = "commandsPanelSide";
 pub(super) const SCROLLBARS_KEY: &str = "scrollbars";
 
@@ -185,6 +187,42 @@ impl ThemeTab {
         }
         settings_section(&p, "Panels", None, None, rows).map(IntoElement::into_any_element)
     }
+
+    /// Pop-ups: how long a plain one stays. The last of Themes' Power User Flags
+    /// (CDXC:Settings 2026-12-28 in the settings catalog's general/theme.rs).
+    pub(super) fn pop_ups_section(
+        &mut self,
+        t: &ThemeCx,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let p = t.p;
+        let mut rows = Vec::new();
+        if t.visible(POP_UP_SECONDS_KEY) {
+            rows.push(number_box_field(
+                self,
+                &p,
+                t.spec(
+                    POP_UP_SECONDS_KEY,
+                    "Pop-ups stay for",
+                    "How many seconds a pop-up message stays before it goes away, from 1 to 60. It stays longer while you point at it. Pop-ups with Undo keep their own time.",
+                ),
+                Some(reset_key::<Self>(POP_UP_SECONDS_KEY)),
+                SliderBinding {
+                    key: POP_UP_SECONDS_KEY,
+                    min: ghostex_settings_catalog::MIN_POP_UP_SECONDS,
+                    max: ghostex_settings_catalog::MAX_POP_UP_SECONDS,
+                    step: 1.0,
+                },
+                t.values.f64(POP_UP_SECONDS_KEY),
+                "seconds",
+                window,
+                cx,
+            ));
+        }
+        settings_section(&p, "Pop-ups", None, None, rows).map(IntoElement::into_any_element)
+    }
+
     /// Settings > Terminal's Commands pane: where it docks and how tall it opens.
     pub(super) fn commands_pane_look_rows(
         &mut self,

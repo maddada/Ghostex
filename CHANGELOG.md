@@ -91,6 +91,7 @@
 - **Installing Ghostex on Windows no longer resets your other computers.** A new Windows app that used a WSL where Ghostex was already set up sent its fresh settings to all your computers. Now their settings stay as they are.
 - **Computers reconnect again when several are connected.** On computers with fewer CPU cores, or with several Ghostex windows open, connecting as many computers as CPU cores left notices stuck on screen and stopped dropped computers from reconnecting.
 - **New users start with fewer views.** Storybook, Jira and Canvas are off on a new install. Turn them on in Settings > Extensions. If you already use Ghostex, nothing changes.
+- **Choose how long pop-ups stay.** Type the seconds, from 1 to 60, in **Pop-ups stay for**, the last row under Power User Flags in Settings > Interface. They stay 8 seconds until you change it. Pop-ups with Undo keep their own time.
 
 ### 🎨 Sidebar, size and themes
 

@@ -288,6 +288,11 @@ fn number_range(key: &str) -> Option<NumberRange> {
         ),
         // Unsend's limits, as `MIN_WAIT_MS` and `MAX_WAIT_MS` in gx-chat-core composer/unsend.rs.
         "chatUnsendSeconds" => stepped(1.0, 60.0, 1.0),
+        "popUpSeconds" => stepped(
+            crate::data::MIN_POP_UP_SECONDS,
+            crate::data::MAX_POP_UP_SECONDS,
+            1.0,
+        ),
         "chatStatusLineFontSize" => stepped(
             crate::data::MIN_CHAT_STATUS_LINE_FONT_SIZE_PX,
             crate::data::MAX_CHAT_STATUS_LINE_FONT_SIZE_PX,

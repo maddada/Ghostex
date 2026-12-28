@@ -78,6 +78,7 @@ pub const PAGES: &[PageFlags] = &[
             "windowGlassMenuBlurRadius",
             "windowGlassMenuBlurRadiusLight",
             "themeRoles",
+            "popUpSeconds",
         ],
     },
     PageFlags {
