@@ -1064,7 +1064,7 @@ impl GhostexGpuiApp {
         }
         let (flashed, count) = c.search_flash;
         // The same card as the ones under it (settings_modal/tabs/remote/your_devices.rs).
-        let fill = SettingsPalette::resolve(&self.gpui_native_panel_palette()).raised;
+        let palette = SettingsPalette::resolve(&self.gpui_native_panel_palette());
         let card = v_flex()
             .id("your-computers")
             .relative()
@@ -1073,7 +1073,7 @@ impl GhostexGpuiApp {
             .rounded(px(if c.air { 18. } else { 12. }))
             .border_1()
             .border_color(titlebar_popup_menu_border_color())
-            .when(!c.air, |card| card.bg(fill))
+            .when(!c.air, |card| card.bg(palette.raised))
             .child(list)
             .children((flashed == Some(YOUR_COMPUTERS)).then(|| controls::search_flash(count)));
         if c.air {
@@ -1092,6 +1092,7 @@ impl GhostexGpuiApp {
                         div()
                             .text_size(px(16.))
                             .font_weight(FontWeight::MEDIUM)
+                            .text_color(palette.foreground)
                             .child("Your computers"),
                     )
                     .children(about),
