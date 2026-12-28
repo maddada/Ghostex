@@ -2,7 +2,7 @@
 //! launches that need to know.
 //!
 //! CDXC:AgentProviders 2026-12-28 WHY:
-//! These questions were asked in line, once per process, so a `claude --help` that never answered held every new chat (68 to 746 s on a Mac, 5 s each time after the time limit), and each Native chat's host asked again although the server had just asked. A question now runs on a thread of its own with a time limit. The launch waits a moment (`Question::wait`) for a program nobody asked before, and never for one that failed to answer last time; it then starts without the optional flags. The answer is kept in a file, so the hosts and a restarted server read it instead of asking.
+//! These questions were asked in line, once per process, so a `claude --help` that never answered held every new chat (68 to 746 s on a Mac, 5 s each time after the time limit), and each Native chat's host asked again although the server had just asked. A question now runs on a thread of its own with a time limit. The launch waits a moment (`Question::wait`) for an answer nobody has, and not at all for a program that said nothing last time; it then starts without the optional flags. The answer is kept in a file, so the hosts and a restarted server read it instead of asking.
 //! SEE-ALSO: server/src/managed_tools/probe_cache.rs (the same for the tools in Settings, whose callers may wait).
 
 use std::collections::HashMap;
@@ -19,12 +19,9 @@ use crate::managed_tools::probe_cache::backoff_pause;
 pub(crate) const SHORT_WAIT: Duration = Duration::from_secs(1);
 /// A program that has not answered by then is ended, with everything it started.
 const LIMIT: Duration = Duration::from_secs(10);
-/// The pause before a program that failed to answer is asked again, doubling up to the longest.
+/// The pause before a program that said nothing is asked again, doubling up to the longest.
 const FIRST_PAUSE: Duration = Duration::from_secs(5);
 const LONGEST_PAUSE: Duration = Duration::from_secs(10 * 60);
-/// A program at least this large is the agent itself. A smaller one starts something else, which
-/// can be updated without a change to the file that was asked.
-const WHOLE_PROGRAM: u64 = 1024 * 1024;
 /// Most answers kept: every path a program was found at has its own.
 const MOST_FILES: usize = 64;
 
@@ -33,18 +30,20 @@ const MOST_FILES: usize = 64;
 pub(crate) struct Question {
     /// The start of its files' names.
     pub id: &'static str,
-    /// How long the answer of a small launcher stands (`WHOLE_PROGRAM`).
+    /// How long an answer stands. The next launch then asks again: a shim, however large, stays the
+    /// same file when the program behind it is updated.
     pub stands: Duration,
     /// How long a launch waits for an answer nobody has yet, counted from when it was asked.
     pub wait: Duration,
-    /// An older answer can stop the agent from starting (a feature that is gone), so a launch
-    /// first waits for the new one. Otherwise it goes on with the older one.
+    /// An older answer can stop the agent from starting (a feature that is gone), so a launch waits
+    /// for the new one, and goes on without any when it doesn't come. Otherwise it goes on with the
+    /// older one.
     pub can_mislead: bool,
 }
 
 /// The answer to `question` from `program`, which `run` asks within the time it is given. Waits
-/// for it `Question::wait` at most, and not at all when the program did not answer last time. `None` when
-/// nobody knows.
+/// for it `Question::wait` at most, and not at all when the program said nothing last time. `None`
+/// when nobody knows.
 pub(crate) fn ask(
     question: Question,
     program: &Path,
@@ -78,15 +77,7 @@ pub(crate) fn is_answered(question: Question, program: &Path) -> bool {
 
 /// Asks a program that failed to answer `question` again at once, for a user who just repaired it.
 pub(crate) fn forget_failures(question: Question) {
-    let slots = lock(&ANSWERS.slots);
-    for ((id, program), slot) in slots.iter() {
-        if *id == question.id {
-            lock(&slot.state).known.failed = None;
-            if let Some(file) = ANSWERS.file(question, program) {
-                let _ = std::fs::remove_file(file);
-            }
-        }
-    }
+    ANSWERS.forget_failures(question);
 }
 
 static ANSWERS: LazyLock<Answers> = LazyLock::new(|| Answers {
@@ -133,26 +124,33 @@ struct Answer {
     text: String,
 }
 
+impl Answer {
+    fn stands(&self, question: Question, now: u64) -> bool {
+        age(self.at, now) < question.stands
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 struct Failure {
     of: Stamp,
     at: u64,
     attempts: u32,
-    /// How many seconds it said nothing. `None` when it ended without an answer.
-    #[serde(default)]
-    silent_for: Option<u64>,
+    /// How many seconds passed without an answer: none when it ended with an error at once.
+    silent_for: u64,
 }
 
 impl Failure {
-    /// Whether a launch that would wait for `question` knows from this that it need not.
-    fn is_enough_for(&self, question: Question) -> bool {
-        (self.silent_for).is_none_or(|seconds| seconds >= question.wait.as_secs())
+    /// Whether a launch would have waited for `question` in vain. One that failed sooner holds
+    /// nobody up, so it is asked and waited for each time.
+    fn outlasts(&self, question: Question) -> bool {
+        self.silent_for >= question.wait.as_secs()
     }
 }
 
 impl Known {
-    fn failed_again(&self, of: &Stamp, silent_for: Option<u64>) -> Failure {
-        let before = self.failed.as_ref().filter(|failed| failed.of == *of);
+    fn failed_again(&self, of: &Stamp, silent_for: u64) -> Failure {
+        let before = self.failed.as_ref();
+        let before = before.filter(|failed| failed.of == *of && failed.silent_for > 0);
         Failure {
             of: of.clone(),
             at: now(),
@@ -167,24 +165,16 @@ impl Known {
 struct Stamp {
     modified: Option<u64>,
     len: u64,
-    /// The file is a launcher that starts another program (`WHOLE_PROGRAM`).
-    launcher: bool,
 }
 
 impl Stamp {
     fn of(program: &Path) -> Option<Self> {
         let file = std::fs::metadata(program).ok()?;
         let since = |time: SystemTime| time.duration_since(SystemTime::UNIX_EPOCH).ok();
-        // Every mise shim is a link to mise itself.
-        let mise = || {
-            let real = std::fs::canonicalize(program).ok();
-            real.is_some_and(|real| real.file_stem().is_some_and(|name| name == "mise"))
-        };
         Some(Self {
             modified: (file.modified().ok().and_then(since))
                 .and_then(|time| u64::try_from(time.as_nanos()).ok()),
             len: file.len(),
-            launcher: file.len() < WHOLE_PROGRAM || mise(),
         })
     }
 }
@@ -201,16 +191,16 @@ enum Next {
 }
 
 fn next(question: Question, known: &Known, stamp: &Stamp, now: u64) -> Next {
-    let age = |at: u64| Duration::from_secs(now.saturating_sub(at));
     let answer = known.answer.as_ref().filter(|answer| answer.of == *stamp);
-    let failed = known.failed.as_ref();
-    let failed = failed.filter(|failed| failed.of == *stamp && failed.is_enough_for(question));
-    if answer.is_some_and(|answer| !stamp.launcher || age(answer.at) < question.stands) {
+    if answer.is_some_and(|answer| answer.stands(question, now)) {
         return Next::GoOn;
     }
-    match failed {
-        Some(failed) => {
-            if age(failed.at) < backoff_pause(failed.attempts, FIRST_PAUSE, LONGEST_PAUSE) {
+    let failed = known.failed.as_ref();
+    let silent = failed.filter(|failed| failed.of == *stamp && failed.outlasts(question));
+    match silent {
+        Some(silent) => {
+            let pause = backoff_pause(silent.attempts, FIRST_PAUSE, LONGEST_PAUSE);
+            if age(silent.at, now) < pause {
                 Next::GoOn
             } else {
                 Next::AskBeside
@@ -219,6 +209,10 @@ fn next(question: Question, known: &Known, stamp: &Stamp, now: u64) -> Next {
         None if answer.is_some() && !question.can_mislead => Next::AskBeside,
         None => Next::AskAndWait,
     }
+}
+
+fn age(at: u64, now: u64) -> Duration {
+    Duration::from_secs(now.saturating_sub(at))
 }
 
 impl Answers {
@@ -235,13 +229,14 @@ impl Answers {
             .or_default()
             .clone();
         let file = self.file(question, program);
+        let now = now();
         let mut state = lock(&slot.state);
-        let mut then = next(question, &state.known, &stamp, now());
+        let mut then = next(question, &state.known, &stamp, now);
         if then != Next::GoOn && state.asking.is_none() {
             // Another process may have asked since.
             if let Some(known) = file.as_deref().and_then(read) {
                 state.known = known;
-                then = next(question, &state.known, &stamp, now());
+                then = next(question, &state.known, &stamp, now);
             }
         }
         if then == Next::AskAndWait && !patiently && self.is_silent(question, program, &stamp) {
@@ -287,29 +282,61 @@ impl Answers {
             if let (Next::AskAndWait, Some(_), Some(file)) = (then, state.asking, &file) {
                 let mut known = state.known.clone();
                 known.program = program.to_string_lossy().into_owned();
-                known.failed = Some(known.failed_again(&stamp, Some(question.wait.as_secs())));
+                known.failed = Some(known.failed_again(&stamp, question.wait.as_secs()));
                 write(file, &known);
             }
         }
-        let answer = state.known.answer.as_ref();
-        answer
-            .filter(|answer| !patiently || answer.of == stamp)
-            .map(|answer| answer.text.clone())
+        let answer = state.known.answer.as_ref().filter(|answer| {
+            let current = answer.of == stamp;
+            if question.can_mislead {
+                current && answer.stands(question, now)
+            } else {
+                current || !patiently
+            }
+        });
+        answer.map(|answer| answer.text.clone())
+    }
+
+    fn forget_failures(&self, question: Question) {
+        for ((id, _), slot) in lock(&self.slots).iter() {
+            if *id == question.id {
+                lock(&slot.state).known.failed = None;
+            }
+        }
+        // Also those of a process before this one, which may not have asked yet.
+        let its = format!("{}-", question.id);
+        for file in self.files() {
+            let is_its =
+                (file.file_name()).is_some_and(|name| name.to_string_lossy().starts_with(&its));
+            let Some(mut known) = is_its.then(|| read(&file)).flatten() else {
+                continue;
+            };
+            if known.failed.take().is_some() {
+                write(&file, &known);
+            }
+        }
+    }
+
+    fn files(&self) -> impl Iterator<Item = PathBuf> {
+        let folder = self.folder.as_ref();
+        let files = folder.and_then(|folder| std::fs::read_dir(folder).ok());
+        let files = files
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|file| file.path());
+        files.filter(|file| file.extension().is_some_and(|kind| kind == "json"))
     }
 
     /// Whether `program` said nothing to another question for as long as `question` would wait.
     fn is_silent(&self, question: Question, program: &Path, stamp: &Stamp) -> bool {
-        let files = self
-            .folder
-            .as_ref()
-            .and_then(|folder| std::fs::read_dir(folder).ok());
         let its = format!("-{}.json", name_of(program));
-        files.into_iter().flatten().flatten().any(|file| {
-            let is_its = file.file_name().to_string_lossy().ends_with(&its);
-            let known = is_its.then(|| read(&file.path())).flatten();
-            known.and_then(|known| known.failed).is_some_and(|failed| {
-                failed.of == *stamp && failed.silent_for.is_some() && failed.is_enough_for(question)
-            })
+        self.files().any(|file| {
+            let is_its =
+                (file.file_name()).is_some_and(|name| name.to_string_lossy().ends_with(&its));
+            let known = is_its.then(|| read(&file)).flatten();
+            let failed = known.and_then(|known| known.failed);
+            failed.is_some_and(|failed| failed.of == *stamp && failed.outlasts(question))
         })
     }
 
@@ -344,10 +371,10 @@ impl Drop for Asking {
             }
             None => {
                 let took = state.asking.map_or(Duration::ZERO, |since| since.elapsed());
-                let silent_for = (took >= LIMIT).then_some(took.as_secs());
-                state.known.failed = Some(state.known.failed_again(&self.stamp, silent_for));
+                let took = took.as_secs();
+                state.known.failed = Some(state.known.failed_again(&self.stamp, took));
                 eprintln!(
-                    "[agent-answers] no answer to {} from {}; new chats start without waiting for it",
+                    "[agent-answers] no answer to {} from {} ({took} s)",
                     self.question.id,
                     self.program.display()
                 );
