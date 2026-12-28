@@ -21,7 +21,7 @@ use super::card::{self, Card, Colors, Motion, Next};
 use super::card_list;
 use super::card_scene::{List, Mark, Scene};
 use super::drawing::{Stroke, Tool};
-use super::floating::{CARD_TITLE, Floating};
+use super::floating::{Floating, Piece};
 use super::screens;
 use super::state::{Stage, Talk};
 use crate::GhostexGpuiApp;
@@ -237,7 +237,7 @@ impl GhostexGpuiApp {
             let window = wanted.then(|| {
                 let made = made.clone();
                 Floating::open(
-                    CARD_TITLE,
+                    Piece::Card,
                     frame,
                     WindowBackgroundAppearance::Transparent,
                     cx,

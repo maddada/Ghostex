@@ -102,11 +102,19 @@ fn menu_window_rule_requests() -> [String; 2] {
 /// The request for Hey Ghostex's card, pen and tab: windows larger than what they show. Hyprland's
 /// blur would show the whole of them, and only a click, never the mouse passing by, may move the
 /// keyboard to one while the user types on the card.
-fn hey_ghostex_rule_request() -> String {
-    use crate::app::hey_ghostex::floating::{CARD_TITLE, TITLE};
-    format!(
-        r#"eval hl.window_rule({{ match = {{ class = "^(ghostex)$", initial_title = "^({TITLE}|{CARD_TITLE})$" }}, no_anim = true, no_blur = true, no_follow_mouse = true }})"#
-    )
+///
+/// CDXC:HeyGhostex 2026-12-28 WHY: Hyprland put a clicked Ghostex window, and one in full screen, over the tab and the card, though no window manager looks after those. Only its pinned windows stay over all others and on every workspace. The pictures are not pinned: a click on a pinned one put it over the card.
+fn hey_ghostex_rule_requests() -> [String; 2] {
+    use crate::app::hey_ghostex::floating::{CARD_TITLE, TITLE, TITLES};
+    let all = TITLES.join("|");
+    [
+        format!(
+            r#"eval hl.window_rule({{ match = {{ class = "^(ghostex)$", initial_title = "^({all})$" }}, no_anim = true, no_blur = true, no_follow_mouse = true }})"#
+        ),
+        format!(
+            r#"eval hl.window_rule({{ match = {{ class = "^(ghostex)$", initial_title = "^({TITLE}|{CARD_TITLE})$" }}, pin = true }})"#
+        ),
+    ]
 }
 
 /// CDXC:Titlebar 2026-11-15 WHY:
@@ -245,7 +253,9 @@ fn apply_rule(directory: &PathBuf) {
     apply_first_accepted(directory, &owned_window_rule_requests(), "the dialog rules");
     apply_first_accepted(directory, &menu_window_rule_requests(), "the menu rule");
     let _ = send_request(directory, &own_frame_rule_request());
-    let _ = send_request(directory, &hey_ghostex_rule_request());
+    for request in hey_ghostex_rule_requests() {
+        let _ = send_request(directory, &request);
+    }
     // Refused where the titlebar plugin is not loaded, which needs no rule.
     for request in titlebar_requests() {
         if send_request(directory, &request).is_ok_and(|answer| answer.trim() == "ok") {
