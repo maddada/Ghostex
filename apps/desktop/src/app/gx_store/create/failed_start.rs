@@ -182,7 +182,8 @@ impl GhostexGpuiApp {
             project_id: start.project.project_id.clone(),
             session_id: String::new(),
         });
-        let awaited = self.gx_store_still_where_asked(&asked, &place);
+        let awaited =
+            self.gx_store_still_where_asked(&asked, &place) || self.islands_user_waits_for(&place);
         let key = pending.or_else(|| self.gx_store_stage_start(&start, awaited, cx));
         let Some(key) = key else {
             // There is no such project any more, and so no place for a card.
@@ -201,6 +202,7 @@ impl GhostexGpuiApp {
             self.hand_over_staged_tabs();
             self.islands_show_failed_start(&key, awaited, cx);
         } else {
+            self.islands_pick_ended(Some(&key), cx);
             self.show_failed_start_tab(&key, awaited, cx);
         }
         self.watch_box_of_failed_start(&key, cx);

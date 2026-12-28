@@ -4,8 +4,8 @@
 //! created) ends here instead of in a tab of today's window.
 
 use ghostex_gx_core::{
-    MachineId, SessionKey, session_chat_view_unavailable_showing_cloud_pages,
-    session_claude_cloud_page,
+    MachineId, SessionKey, is_pending_session_id,
+    session_chat_view_unavailable_showing_cloud_pages, session_claude_cloud_page,
 };
 use ghostex_islands_core::{Action, Content, ContentId, ContentKind};
 use gpui::{Context, Entity};
@@ -117,6 +117,10 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> Option<Content> {
         let asked = self.take_row_open(&session);
+        if is_pending_session_id(&session.session_id) && self.failed_start(&session).is_none() {
+            self.islands_wait_for_row(&session, asked, cx);
+            return None;
+        }
         if self.session_popups.containing(&session).is_some() && self.pops_out_now(&session) {
             self.islands_follow_popups(cx);
         }
@@ -135,6 +139,7 @@ impl GhostexGpuiApp {
             .map(|content| content.kind)
             .or_else(|| self.island_kind(&session, wants))
         else {
+            self.islands_pick_ended(Some(&session), cx);
             self.islands_open_cloud_chat(&session, cx);
             return None;
         };
@@ -149,8 +154,13 @@ impl GhostexGpuiApp {
                 self.request_session_chat_launch_draft(shell_id(content.id), cx);
             }
         }
+        let waited = self.island_gives_place(&session);
+        let waited = waited.filter(|_| open.is_none());
+        if let Some(pane) = waited {
+            self.island_is_now(pane, content, session.clone(), cx);
+        }
         let (row, order) = self.islands_row_for(&session, Some(content.id), cx);
-        let over = match asked {
+        let over = match asked.filter(|_| waited.is_none()) {
             Some(RowOpen::InPlace) => self.islands_chats_by_use(cx),
             Some(RowOpen::Beside) | None => Vec::new(),
         };
@@ -172,7 +182,7 @@ impl GhostexGpuiApp {
     /// The chats open in the strips, the one used last first: what a click in the sidebar opens a
     /// session in the place of. An agent's session is one in its terminal too; it goes on running
     /// like any chat that is closed here. A plain terminal is none: closing it would end it.
-    fn islands_chats_by_use(&self, cx: &gpui::App) -> Vec<ContentId> {
+    pub(super) fn islands_chats_by_use(&self, cx: &gpui::App) -> Vec<ContentId> {
         let Some(stage) = self.islands.stage.as_ref() else {
             return Vec::new();
         };
@@ -335,6 +345,9 @@ impl GhostexGpuiApp {
             }
             return;
         }
+        for content in &closing {
+            self.island_pick_was_closed(content.id, cx);
+        }
         let pages = closing
             .iter()
             .filter_map(|content| {
@@ -493,7 +506,7 @@ impl GhostexGpuiApp {
         true
     }
 
-    fn island_is_now(
+    pub(super) fn island_is_now(
         &mut self,
         island: ContentId,
         chat: Content,

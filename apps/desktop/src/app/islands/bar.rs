@@ -252,10 +252,12 @@ impl IslandsStage {
         let content = tile.content().id;
         let current = self.is_current(tile);
         let page = self.face(content).and_then(|face| face.page.as_ref());
+        // One that waits for a chat or terminal has that one's face, and becomes it.
+        let is_view = |id| self.face(id).is_some_and(|face| face.view_icon.is_some());
         let has_view = tile
             .tabs
             .iter()
-            .any(|tab| tab.content.kind == ContentKind::View);
+            .any(|tab| tab.content.kind == ContentKind::View && is_view(tab.content.id));
         let alone = tile.tabs.len() == 1;
         let back_forward = self.bar_back_forward(tile, cx).and_then(|_| {
             let buttons = |app: &mut GhostexGpuiApp, cx: &mut Context<GhostexGpuiApp>| {

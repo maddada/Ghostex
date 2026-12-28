@@ -99,14 +99,23 @@ impl GhostexGpuiApp {
         // In Flow every chat, website and terminal is a pane of its own, not a view with tabs: a new
         // one comes where the picker was.
         let asked = self.gx_store_asked_from();
-        match mode {
-            TitlebarMode::Agents => self.gx_store_start_flow_chat(cx),
+        let waits = match mode {
+            TitlebarMode::Agents => {
+                self.island_waits_for_pick(id, false, Self::gx_store_start_flow_chat, cx)
+            }
             TitlebarMode::Browser => {
                 let project = self.view_project_id().map(str::to_string);
                 self.islands_new_page(project, cx);
+                false
             }
-            TitlebarMode::Terminal => self.islands_new_terminal(cx),
+            TitlebarMode::Terminal => {
+                self.island_waits_for_pick(id, true, Self::islands_new_terminal, cx)
+            }
             _ => return self.island_view_picked(id, mode, None, cx),
+        };
+        if waits {
+            self.islands_reconcile(cx);
+            return;
         }
         // A chat or a terminal comes once gxserver has answered. Where the picker was all there is,
         // the strip is empty until then and would put a message box of its own beside it.
@@ -165,6 +174,7 @@ impl GhostexGpuiApp {
     /// Keeps only the live `ViewPane` entities whose content is still open in the strip.
     pub(super) fn keep_island_views(&mut self, open: &BTreeSet<ContentId>) {
         self.islands.views.retain(|id, _| open.contains(id));
+        self.islands_keep_picks(open);
     }
 
     /// Creates live `ViewPane` entities for view tabs that are on screen.

@@ -98,6 +98,8 @@ pub(crate) struct Islands {
     pub(super) finishing: super::finishing::FinishingChats,
     /// The islands in the order they had the focus, the last one last.
     pub(super) by_use: Vec<ContentId>,
+    /// The panes that wait for what was picked in them.
+    pub(super) picked: Vec<super::picked::Picked>,
     /// The chat or terminal each lane had the focus on last, of those that count for its strip
     /// (`islands_counts_for`), and its project, which is still known once it is closed.
     pub(super) last_chats: HashMap<LaneId, (ContentId, ProjectKey)>,
@@ -155,6 +157,7 @@ impl Islands {
             seen_at_rest: None,
             finishing: Default::default(),
             by_use: Vec::new(),
+            picked: Vec::new(),
             last_chats: HashMap::new(),
             last_agents: HashMap::new(),
             chat_in_front: None,

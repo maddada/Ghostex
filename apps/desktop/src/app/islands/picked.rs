@@ -1,0 +1,282 @@
+//! What was picked in an empty pane and is not there yet: the pane stays and says that it starts,
+//! and the chat, the terminal or the card of one that can't start takes its place. It is the picker
+//! again when nothing comes.
+//!
+//! CDXC:Islands 2026-12-28 WHY:
+//! The empty pane went away with the click, so on a busy computer only a row in the sidebar showed that anything was coming, and the panes beside it moved twice.
+
+use std::collections::BTreeSet;
+use std::time::Duration;
+
+use ghostex_gx_core::{SessionKey, is_pending_session_id};
+use ghostex_islands_core::{ContentId, ContentKind, geom::smoothstep};
+use gpui::{
+    Animation, AnimationExt as _, AnyElement, Context, IntoElement as _, ParentElement as _,
+    Styled as _, div, px,
+};
+
+use super::chats::shell_id;
+use crate::GhostexGpuiApp;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::helpers::*;
+use crate::app::model::GpuiPreferredAgentInterface;
+use crate::app::row_open::RowOpen;
+use crate::app::view_skeletons::{ViewSkeletonKind, render_view_skeleton};
+
+/// How long a pick waits for its row, which comes after a look at the agent's hooks.
+const ROW_COMES_WITHIN: Duration = Duration::from_secs(60);
+/// How long one that was made may take to open.
+const OPENS_WITHIN: Duration = Duration::from_secs(20);
+/// One that is there at once shows no words before.
+const SAYS_SO_AFTER: Duration = Duration::from_millis(500);
+
+pub(super) struct Picked {
+    pane: ContentId,
+    terminal: bool,
+    /// The row that stands for it, and then the session.
+    row: Option<SessionKey>,
+    /// It was no empty pane before: a click on the row opened it, and it goes when nothing comes.
+    of_row: bool,
+}
+
+impl GhostexGpuiApp {
+    /// `start` makes what was picked in `pane`. Whether the pane waits for it now.
+    pub(super) fn island_waits_for_pick(
+        &mut self,
+        pane: ContentId,
+        terminal: bool,
+        start: impl FnOnce(&mut Self, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.islands.picked.retain(|picked| picked.pane != pane);
+        self.islands.picked.push(Picked {
+            pane,
+            terminal,
+            row: None,
+            of_row: false,
+        });
+        start(self, cx);
+        let Some(picked) = self.picked_in(pane) else {
+            // Its card is there already.
+            return true;
+        };
+        if picked.row.is_none() && (terminal || !self.gx_store_flow_chat_asked()) {
+            self.islands.picked.retain(|picked| picked.pane != pane);
+            return false;
+        }
+        cx.spawn(async move |app, cx| {
+            cx.background_executor().timer(ROW_COMES_WITHIN).await;
+            let _ = app.update(cx, |app, cx| {
+                let waits = app.picked_in(pane);
+                if waits.is_some_and(|picked| picked.row.is_none()) {
+                    app.islands.picked.retain(|picked| picked.pane != pane);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+        true
+    }
+
+    fn picked_in(&self, pane: ContentId) -> Option<&Picked> {
+        self.islands
+            .picked
+            .iter()
+            .find(|picked| picked.pane == pane)
+    }
+
+    /// Whether `pane` waits, and for a terminal.
+    pub(super) fn island_waits(&self, pane: ContentId) -> Option<bool> {
+        self.picked_in(pane).map(|picked| picked.terminal)
+    }
+
+    /// The row whose name the waiting pane has.
+    pub(super) fn island_waits_for(&self, pane: ContentId) -> Option<&SessionKey> {
+        self.picked_in(pane)?.row.as_ref()
+    }
+
+    /// A row stands for a new chat or terminal: the one that was picked first has it now.
+    pub(crate) fn islands_pick_has_row(&mut self, row: &SessionKey, terminal: bool) {
+        let mut picked = self.islands.picked.iter_mut();
+        let first = picked.find(|picked| picked.row.is_none() && picked.terminal == terminal);
+        if let Some(picked) = first {
+            picked.row = Some(row.clone());
+        }
+    }
+
+    /// The row is the session `real` now, which opens next. In Classic that is not in the strip, and
+    /// a project of another window opens it there.
+    pub(crate) fn islands_pick_was_made(
+        &mut self,
+        row: &SessionKey,
+        real: &SessionKey,
+        cx: &mut Context<Self>,
+    ) {
+        let mut picked = self.islands.picked.iter_mut();
+        let Some(picked) = picked.find(|picked| picked.row.as_ref() == Some(row)) else {
+            return;
+        };
+        picked.row = Some(real.clone());
+        if !self.islands_on() {
+            self.islands_pick_ended(Some(real), cx);
+            return;
+        }
+        let real = real.clone();
+        cx.spawn(async move |app, cx| {
+            cx.background_executor().timer(OPENS_WITHIN).await;
+            let _ = app.update(cx, |app, cx| app.islands_pick_ended(Some(&real), cx));
+        })
+        .detach();
+    }
+
+    /// Nothing comes for `row`: the pane is the picker again. Without a row, for what has
+    /// none yet.
+    pub(crate) fn islands_pick_ended(&mut self, row: Option<&SessionKey>, cx: &mut Context<Self>) {
+        let picked = std::mem::take(&mut self.islands.picked);
+        let (ended, wait): (Vec<_>, Vec<_>) = picked
+            .into_iter()
+            .partition(|picked| picked.row.as_ref() == row);
+        self.islands.picked = wait;
+        if ended.is_empty() {
+            return;
+        }
+        let gone = ended.iter().filter(|picked| picked.of_row);
+        let gone: Vec<_> = gone.map(|picked| picked.pane).collect();
+        if !gone.is_empty()
+            && let Some(stage) = self.islands.stage.clone()
+        {
+            stage.update(cx, |stage, cx| stage.remove_contents(&gone, cx));
+            // With nothing open now, a new message box would likely end the same way.
+            self.islands_expect_chat();
+            self.islands_reconcile(cx);
+        }
+        cx.notify();
+    }
+
+    /// The pane that waits for `session`, whose place it takes now.
+    pub(super) fn island_gives_place(&mut self, session: &SessionKey) -> Option<ContentId> {
+        let picked = &mut self.islands.picked;
+        let at = picked
+            .iter()
+            .position(|picked| picked.row.as_ref() == Some(session))?;
+        let pane = picked.remove(at).pane;
+        self.islands.contents.view(pane).map(|_| pane)
+    }
+
+    /// Whether the user is on the pane that waits for `session`.
+    pub(crate) fn islands_user_waits_for(&self, session: &SessionKey) -> bool {
+        let mut picked = self.islands.picked.iter();
+        self.islands_on()
+            && !self.islands_covered()
+            && picked.any(|picked| {
+                picked.row.as_ref() == Some(session) && self.islands.focused == Some(picked.pane)
+            })
+    }
+
+    /// `session` was made, or has its card, while the user went elsewhere: it is in the pane that
+    /// waited, and the strip and the keyboard stay where they are. `false` when none waited.
+    pub(crate) fn islands_fill_waiting_pane(
+        &mut self,
+        session: &SessionKey,
+        preferred_interface: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let wants = preferred_interface.and_then(GpuiPreferredAgentInterface::from_str);
+        let kind = self.island_kind(session, wants);
+        let Some(kind) = kind.filter(|_| self.islands_on()) else {
+            self.islands_pick_ended(Some(session), cx);
+            return false;
+        };
+        let Some(pane) = self.island_gives_place(session) else {
+            return false;
+        };
+        self.gx_store_note_created_attach(session);
+        let content = self.island_opened(session.clone(), kind);
+        if kind == ContentKind::Chat && !is_pending_session_id(&session.session_id) {
+            self.request_session_chat_launch_draft(shell_id(content.id), cx);
+        }
+        self.island_is_now(pane, content, session.clone(), cx);
+        true
+    }
+
+    /// A click on the row of what is on its way goes to the pane that waits for it, or opens one.
+    ///
+    /// CDXC:Islands 2026-12-28 WHY:
+    /// The row opened as a chat of its own, with a message box. No session was behind it, so it went away once there was one, with everything typed in it.
+    pub(super) fn islands_wait_for_row(
+        &mut self,
+        row: &SessionKey,
+        asked: Option<RowOpen>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut picked = self.islands.picked.iter();
+        let waits = picked.find(|picked| picked.row.as_ref() == Some(row));
+        if let Some(pane) = waits.map(|picked| picked.pane) {
+            self.islands_go_to(pane, cx);
+            return;
+        }
+        // Not one that is gone since.
+        if self.gx_store.core.presentation().session(row).is_none() {
+            return;
+        }
+        self.islands_uncover();
+        let stage = self.islands_stage(cx);
+        let content = self.islands.contents.view_opened(None);
+        self.islands.picked.push(Picked {
+            pane: content.id,
+            terminal: self.island_kind(row, None) == Some(ContentKind::Terminal),
+            row: Some(row.clone()),
+            of_row: true,
+        });
+        let (place, order) = self.islands_row_for(row, Some(content.id), cx);
+        let over = match asked {
+            Some(RowOpen::InPlace) => self.islands_chats_by_use(cx),
+            Some(RowOpen::Beside) | None => Vec::new(),
+        };
+        stage.update(cx, |stage, cx| {
+            stage.open_content(content, &place, &order, &over, cx)
+        });
+        self.islands_reconcile(cx);
+    }
+
+    /// Forgets the panes that are gone.
+    pub(super) fn islands_keep_picks(&mut self, open: &BTreeSet<ContentId>) {
+        self.islands
+            .picked
+            .retain(|picked| open.contains(&picked.pane));
+    }
+
+    pub(super) fn render_island_waiting(&self, pane: ContentId) -> Option<AnyElement> {
+        let body = div().size_full().flex().items_center().justify_center();
+        Some(if self.island_waits(pane)? {
+            let clear = glass_clear(workspace_terminal_placeholder_color());
+            let id = ("island-pick-skeleton", pane.0);
+            body.child(render_view_skeleton(ViewSkeletonKind::Terminal, id, clear))
+                .into_any_element()
+        } else {
+            body.text_size(px(14.0))
+                .text_color(titlebar_text_color().opacity(0.6))
+                .child(ghostex_i18n::tr("Starting a chat…").to_string())
+                .with_animation(
+                    ("island-pick-starts", pane.0),
+                    Animation::new(SAYS_SO_AFTER),
+                    |words, t| words.opacity(smoothstep(0.5, 1.0, t)),
+                )
+                .into_any_element()
+        })
+    }
+
+    /// The user closed `pane`: what it waited for isn't wanted any more, as with its row.
+    pub(super) fn island_pick_was_closed(&mut self, pane: ContentId, cx: &mut Context<Self>) {
+        let picked = &mut self.islands.picked;
+        let Some(at) = picked.iter().position(|picked| picked.pane == pane) else {
+            return;
+        };
+        let row = picked.remove(at).row;
+        if let Some(row) = row.filter(|row| is_pending_session_id(&row.session_id)) {
+            self.gx_store_close_pending_session_from_sidebar(&row, cx);
+        }
+    }
+}

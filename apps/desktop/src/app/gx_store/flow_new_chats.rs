@@ -184,6 +184,11 @@ impl GhostexGpuiApp {
             && self.gx_store_new_session_default_group_id().is_some()
     }
 
+    /// Whether a chat was just asked for that has no row yet.
+    pub(crate) fn gx_store_flow_chat_asked(&self) -> bool {
+        self.gx_store.flow_lanes.asked.is_some()
+    }
+
     /// Whether a chat was asked for and is not there yet.
     pub(crate) fn gx_store_flow_chat_comes(&self) -> bool {
         let asked = self.gx_store.flow_lanes.asked;
