@@ -186,7 +186,7 @@ impl SyncTab {
             rows.push(
                 div()
                     .w_full()
-                    .px(px(16.0))
+                    .px(px(20.0))
                     .py(px(8.0))
                     .children(super::turn_on::change_rows(p, &changes))
                     .into_any_element(),
