@@ -2349,15 +2349,25 @@ impl TerminalView {
         */
         #[cfg(all(target_os = "linux", not(ghostex_web)))]
         if event.button == MouseButton::Middle {
-            let primary = cx
-                .read_from_primary()
-                .and_then(|item| item.text())
-                .filter(|text| !text.is_empty());
-            if let Some(text) = primary.or_else(|| self.selection_text()) {
-                let _ = self.model.send_paste(&text);
-                self.after_send_input(cx);
-                cx.stop_propagation();
-            }
+            let read = cx.read_from_primary_async();
+            cx.spawn(async move |this, cx| {
+                let primary = read
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(|item| item.text())
+                    .filter(|text| !text.is_empty());
+                this.update(cx, |this, cx| {
+                    let Some(text) = primary.or_else(|| this.selection_text()) else {
+                        return;
+                    };
+                    let _ = this.model.send_paste(&text);
+                    this.after_send_input(cx);
+                })
+                .ok();
+            })
+            .detach();
+            cx.stop_propagation();
             return;
         }
         if event.button == MouseButton::Middle && self.settings.selection_clipboard_enabled {

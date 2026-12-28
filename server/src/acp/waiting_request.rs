@@ -19,7 +19,7 @@ pub(crate) enum HostRequest {
 /// BLOCKING (up to the channel's pickup timeout). The request this chat's Native host answers
 /// first, as a card built the way its activity report stores it.
 pub(crate) fn host_front_request(project_id: &str, session_id: &str) -> HostRequest {
-    let Some(state) = super::channel::channel_state(project_id, session_id) else {
+    let Some(state) = super::channel::channel_state_fresh(project_id, session_id) else {
         return HostRequest::NoAnswer;
     };
     match state

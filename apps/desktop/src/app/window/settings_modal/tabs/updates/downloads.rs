@@ -65,7 +65,7 @@ impl UpdatesTab {
             ));
         }
         // The address matters only while Download proxy says This address, so it is hidden
-        // otherwise (Settings rows that depend on another setting, AGENTS.md).
+        // otherwise (Settings rows that depend on another setting, ai/ui-rules.md).
         if picked == DOWNLOAD_PROXY_CUSTOM
             && search.row_visible(DOWNLOADS_SECTION, DOWNLOAD_PROXY_URL)
         {

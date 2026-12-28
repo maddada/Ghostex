@@ -31,11 +31,13 @@ mod allocator_tuning {
     const MI_OPTION_PURGE_DELAY: c_int = 15;
     const MI_OPTION_PAGE_RECLAIM_ON_FREE: c_int = 35;
     const MI_OPTION_PAGE_FULL_RETAIN: c_int = 36;
+    const MI_OPTION_ALLOW_THP: c_int = 43;
 
     extern "C" {
         fn mi_version() -> c_int;
         fn mi_option_set_default(option: c_int, value: c_long);
         fn mi_collect(force: bool);
+        fn mi_thread_set_in_threadpool();
     }
 
     thread_local! {
@@ -46,21 +48,39 @@ mod allocator_tuning {
     /// `MIMALLOC_*` environment variables win (`mi_option_set_default` leaves initialized options
     /// untouched).
     ///
-    /// CDXC:Memory 2026-12-16 WHY: mimalloc v3 defaults (`purge_delay = 1000 ms`,
-    /// `page_full_retain = 2`, `page_reclaim_on_free = 0`) held 2.5x more RSS than glibc under a
-    /// 64-client gxserver burst because 30+ Tokio worker/blocking threads each retained full
-    /// per-thread pages and cross-thread freed blocks. Matching mimalloc v2's 10 ms purge delay,
-    /// disabling empty-page hoarding per thread, and enabling cross-thread page reclaim on free —
-    /// paired with throttled `mi_collect(true)` when Tokio workers park — lets freed memory return
-    /// to the OS (`MADV_DONTNEED` on Linux) while improving tail latency.
+    /// CDXC:Memory 2026-12-28 WHY:
+    /// Supersedes the 2026-12-16 tuning (`page_reclaim_on_free = 1`, no threadpool hint, `no_thp`
+    /// feature alone). Live Linux profiling (W106/W107) and mimalloc v3 source inspection showed:
+    /// (1) `page_reclaim_on_free = 1` without `mi_thread_set_in_threadpool()` caused ~680K
+    /// cross-thread page reclaims per 20 s burst, adopting abandoned pages into live thread heaps
+    /// instead of freeing them on last free; setting `page_reclaim_on_free = 0` and marking every
+    /// Tokio and `gx-blocking` thread via `mi_thread_set_in_threadpool()` lets abandoned pages free
+    /// immediately back to the arena.
+    /// (2) `libmimalloc-sys` 0.1.49's `no_thp` feature defines `MI_NO_THP=1` rather than
+    /// `MI_DEFAULT_ALLOW_THP=0`, so `_mi_prim_mem_init` skipped `prctl(PR_SET_THP_DISABLE, 1)`.
+    /// Explicitly setting `allow_thp = 0` and calling `PR_SET_THP_DISABLE` prevents khugepaged from
+    /// collapsing 64 KiB slices into 2 MiB THPs on Linux hosts with `THP=always`.
+    /// (3) `purge_delay = 1000` ms (mimalloc v3's upstream default, replacing the earlier `10` ms
+    /// override) + `page_full_retain = 0` paired with non-forced `mi_collect(false)` on worker
+    /// park, blocking-pool idle, and thread exit. Live `m7-arch` profiling (W111) and cloud-box
+    /// benchmarks showed `purge_delay = 10` ms + `mi_collect(true)` (which bypasses `purge_delay`
+    /// and forces process-wide `MADV_DONTNEED` across every arena) caused 43k-72k `minflt/s`,
+    /// `lock_mm_and_find_vma` kernel contention, and 44-52 GiB of purge/re-fault churn under
+    /// active load. `mi_collect(false)` still drains cross-thread frees and frees empty pages
+    /// while respecting `purge_delay`, so active slices are reused without page faults and
+    /// truly-idle slices purge cleanly back to the OS once unused for 1 s.
     pub(super) fn configure_mimalloc() {
-        // SAFETY: `mi_version` and `mi_option_set_default` are thread-safe C entry points called
-        // once at process startup before worker threads exist.
+        // SAFETY: `mi_version`, `mi_option_set_default`, and `prctl` are called once at process
+        // startup before worker threads exist.
         unsafe {
             if mi_version() / 10_000 == 3 {
-                mi_option_set_default(MI_OPTION_PURGE_DELAY, 10);
-                mi_option_set_default(MI_OPTION_PAGE_RECLAIM_ON_FREE, 1);
+                mi_option_set_default(MI_OPTION_PURGE_DELAY, 1000);
+                mi_option_set_default(MI_OPTION_PAGE_RECLAIM_ON_FREE, 0);
                 mi_option_set_default(MI_OPTION_PAGE_FULL_RETAIN, 0);
+                mi_option_set_default(MI_OPTION_ALLOW_THP, 0);
+            }
+            if std::env::var_os("MIMALLOC_ALLOW_THP").is_none() {
+                let _ = libc::prctl(libc::PR_SET_THP_DISABLE, 1, 0, 0, 0);
             }
         }
     }
@@ -69,7 +89,7 @@ mod allocator_tuning {
         use std::sync::atomic::{AtomicU64, Ordering};
         use std::sync::OnceLock;
 
-        const GLIBC_TRIM_INTERVAL_SECS: u64 = 30;
+        const GLIBC_TRIM_INTERVAL_SECS: u64 = 10;
         static START: OnceLock<Instant> = OnceLock::new();
         static LAST_TRIM_SECS: AtomicU64 = AtomicU64::new(0);
 
@@ -90,10 +110,41 @@ mod allocator_tuning {
         }
     }
 
-    /// Reclaims cross-thread freed blocks and purges unused mimalloc pages when a Tokio worker
+    /// Tells mimalloc v3 that the current Tokio or `gx-blocking` thread belongs to a thread pool
+    /// so it avoids hoarding reclaimed abandoned pages while parked.
+    pub(super) fn on_thread_start() {
+        // SAFETY: `mi_thread_set_in_threadpool` operates on the current thread's mimalloc TLD.
+        unsafe {
+            mi_thread_set_in_threadpool();
+        }
+    }
+
+    /// Collects the exiting pool thread's heap without forcing process-wide arena purges on slices
+    /// still active on other threads (`_mi_thread_done` then abandons any remaining live pages).
+    pub(super) fn on_thread_stop() {
+        // SAFETY: `mi_collect(false)` operates on the current thread's mimalloc heap and purges
+        // only arena slices whose `purge_delay` has already expired.
+        unsafe {
+            mi_collect(false);
+        }
+        maybe_trim_glibc_heap(Instant::now());
+    }
+
+    /// Reclaims cross-thread freed blocks and purges expired mimalloc slices when a `gx-blocking`
+    /// thread transitions to idle (already gated by the pool's idle delay / periodic interval).
+    pub(super) fn collect_on_blocking_idle() {
+        // SAFETY: `mi_collect(false)` operates on the current thread's mimalloc heap and respects
+        // `purge_delay` so active threads do not suffer `MADV_DONTNEED` / minor-fault churn.
+        unsafe {
+            mi_collect(false);
+        }
+        maybe_trim_glibc_heap(Instant::now());
+    }
+
+    /// Reclaims cross-thread freed blocks and purges expired mimalloc slices when a Tokio worker
     /// thread parks, throttled per thread so burst throughput stays uncontended.
     pub(super) fn collect_on_thread_park() {
-        const COLLECT_INTERVAL: Duration = Duration::from_secs(3);
+        const COLLECT_INTERVAL: Duration = Duration::from_secs(2);
         let now = Instant::now();
         let should_collect = LAST_COLLECT.with(|last| match last.get() {
             Some(prev) if now.saturating_duration_since(prev) < COLLECT_INTERVAL => false,
@@ -103,9 +154,10 @@ mod allocator_tuning {
             }
         });
         if should_collect {
-            // SAFETY: `mi_collect` operates on the current thread's mimalloc heap.
+            // SAFETY: `mi_collect(false)` operates on the current thread's mimalloc heap and
+            // purges only arena slices whose `purge_delay` has expired.
             unsafe {
-                mi_collect(true);
+                mi_collect(false);
             }
             maybe_trim_glibc_heap(now);
         }
@@ -115,6 +167,9 @@ mod allocator_tuning {
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 mod allocator_tuning {
     pub(super) fn configure_mimalloc() {}
+    pub(super) fn on_thread_start() {}
+    pub(super) fn on_thread_stop() {}
+    pub(super) fn collect_on_blocking_idle() {}
     pub(super) fn collect_on_thread_park() {}
 }
 
@@ -193,6 +248,13 @@ fn main() {
         None | Some("--foreground")
     );
     let runtime = if is_daemon {
+        gxserver::server::set_blocking_pool_thread_hooks(
+            gxserver::server::BlockingPoolThreadHooks {
+                on_start: allocator_tuning::on_thread_start,
+                on_idle: allocator_tuning::collect_on_blocking_idle,
+                on_stop: allocator_tuning::on_thread_stop,
+            },
+        );
         let workers = env_usize_clamped("GXSERVER_TOKIO_WORKERS", 2, 64).unwrap_or_else(|| {
             std::thread::available_parallelism()
                 .map(|count| count.get())
@@ -200,15 +262,18 @@ fn main() {
                 .clamp(4, 12)
         });
         let max_blocking_threads =
-            env_usize_clamped("GXSERVER_TOKIO_MAX_BLOCKING_THREADS", 16, 512).unwrap_or(72);
+            env_usize_clamped("GXSERVER_TOKIO_MAX_BLOCKING_THREADS", 16, 512).unwrap_or(48);
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(workers)
-            // Long-lived PTY I/O lives on dedicated threads (`terminal_ws.rs`), so this pool only
-            // serves bounded blocking tasks (`http_dispatch::MAX_BLOCKED_SECTIONS = 64` plus
-            // headroom for git/zmx/fs `spawn_blocking` calls); idle threads reap quickly after bursts.
+            // Long-lived PTY I/O lives on dedicated threads (`terminal_ws.rs`) and bounded HTTP/DB
+            // sections run on the LIFO `gx-blocking` pool (`blocking_pool.rs`), so Tokio's FIFO
+            // blocking pool only serves `spawn_blocking` tasks (git/zmx/fs/background ticks); a
+            // 3 s keep-alive lets burst threads reap instead of staying pinned by low-rate polls.
             .max_blocking_threads(max_blocking_threads)
-            .thread_keep_alive(std::time::Duration::from_secs(10))
+            .thread_keep_alive(std::time::Duration::from_secs(3))
+            .on_thread_start(allocator_tuning::on_thread_start)
             .on_thread_park(allocator_tuning::collect_on_thread_park)
+            .on_thread_stop(allocator_tuning::on_thread_stop)
             .enable_all()
             .build()
             .expect("start the gxserver runtime")
