@@ -2024,7 +2024,7 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     HotkeyDefinition {
         id: "findInFocusedView",
         title: "Find",
-        description: "Find text in the focused terminal, browser page, chat or file. On Windows and Linux, Ctrl+F also finds anywhere but in a terminal.",
+        description: "Find text in the focused terminal, browser page, chat or file, or find in page on a Live page. On Windows and Linux, Ctrl+F also finds anywhere but in a terminal.",
         default_key: "cmd+f",
         windows_linux_default_key: None,
         alternate_default_keys: &[],
