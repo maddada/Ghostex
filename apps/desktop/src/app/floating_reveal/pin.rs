@@ -107,6 +107,13 @@ impl GhostexGpuiApp {
         if !self.floating_reveal.pinning {
             return;
         }
+        if self.sidebar_layout_collapsed() {
+            // A project switch or a narrow window took the docked sidebar away again: what floats
+            // is the hover's.
+            self.floating_reveal.pinning = false;
+            self.floating_reveal.docked_drawn = false;
+            return;
+        }
         let sidebar = &self.panel_motion.sidebar;
         let drawn = !sidebar.turns(true) && !sidebar.frame().animating;
         if !std::mem::replace(&mut self.floating_reveal.docked_drawn, drawn) || !drawn {
