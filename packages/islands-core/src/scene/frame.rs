@@ -51,6 +51,8 @@ pub struct RowFrame {
     /// those are.
     pub label: Option<Rect>,
     pub ungrouped: bool,
+    /// Nothing is open in it, so it has no island and `rect` is as large as the view.
+    pub empty: bool,
     /// It is the one in view, or the one zooming in goes to.
     pub active: bool,
 }
@@ -112,6 +114,7 @@ impl Scene {
                     )
                 }),
                 ungrouped: lane.ungrouped,
+                empty: lane.is_empty(),
                 active,
             });
             for (col, column) in lane.columns.iter().enumerate() {

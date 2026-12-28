@@ -149,6 +149,10 @@ impl GhostexGpuiApp {
                 self.request_session_chat_launch_draft(shell_id(content.id), cx);
             }
         }
+        let first = stage.read(cx).scene.lanes.list().is_empty();
+        if first && self.gx_store_chat_is_unused(&session) == Some(true) {
+            self.islands.lanes.message_boxes.insert(content.id);
+        }
         let (row, order) = self.islands_row_for(&session, Some(content.id), cx);
         let over = match asked {
             Some(RowOpen::InPlace) => self.islands_chats_by_use(cx),
