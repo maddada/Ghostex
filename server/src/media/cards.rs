@@ -478,7 +478,7 @@ pub(crate) async fn ask_video_model(
     duration_secs: u32,
     resolution: &str,
     options: &[CatalogModel],
-    today_spend: f64,
+    today_spend: Option<f64>,
     daily_cap: f64,
 ) -> Result<VideoPickOutcome, String> {
     let capped: Vec<CatalogModel> = options.iter().take(7).cloned().collect();
@@ -494,7 +494,7 @@ pub(crate) async fn ask_video_model(
         .iter()
         .map(|m| {
             let est = m.estimate_cost_usd(MediaKind::Video, Some(duration_secs), Some(resolution));
-            let cap_warn = if today_spend + est > daily_cap {
+            let cap_warn = if today_spend.is_some_and(|spent| spent + est > daily_cap) {
                 format!(" · over your {} a day", dollars(daily_cap))
             } else {
                 String::new()
@@ -516,12 +516,18 @@ pub(crate) async fn ask_video_model(
     });
 
     let rec = capped.iter().position(|m| m.recommended).unwrap_or(0);
+    let spent = match today_spend {
+        Some(spent) => format!(
+            "You have spent {} of {} today.",
+            dollars(spent),
+            dollars(daily_cap)
+        ),
+        None => "Ghostex can't read what was spent today.".to_string(),
+    };
     let questions = vec![
         SessionChatQuestion {
             question: format!(
-                "Which model should make this video? \"{prompt_snippet}\" ({duration_secs} s, {resolution}). You have spent {} of {} today. You can also type a provider:model.",
-                dollars(today_spend),
-                dollars(daily_cap)
+                "Which model should make this video? \"{prompt_snippet}\" ({duration_secs} s, {resolution}). {spent} You can also type a provider:model."
             ),
             header: Some("Video model".to_string()),
             multi_select: false,

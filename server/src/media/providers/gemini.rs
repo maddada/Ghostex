@@ -205,8 +205,8 @@ fn generate_video(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provid
         let pbody: Value = poll.body_mut().read_json().unwrap_or(Value::Null);
         if pbody.get("done").and_then(Value::as_bool) == Some(true) {
             if let Some(err) = pbody.pointer("/error/message").and_then(Value::as_str) {
-                // It says itself that it made nothing.
-                return Err(Failure::unpaid(format!("Google Veo failed: {err}")));
+                // Google doesn't say whether a failed one is free, so it counts.
+                return Err(format!("Google Veo failed: {err}").into());
             }
             break pbody;
         }

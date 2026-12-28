@@ -527,7 +527,7 @@ pub(crate) async fn run_generate(
                 duration_secs.unwrap_or(5),
                 resolution.as_deref().unwrap_or("720p"),
                 &ready_models_for_kind,
-                today_spend.unwrap_or(0.0),
+                today_spend,
                 config.daily_cap_usd,
             )
             .await
