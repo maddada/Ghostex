@@ -284,7 +284,8 @@ fn discovered(
 impl GhostexGpuiApp {
     // A tab can outlive its link when a saved machine takes over. A draft
     // and the user's choice of chat or terminal belong to that exact tab.
-    // Never move draft text or bypass a mode switch on the saved machine.
+    // Never move draft text while it is open (the next start does, linked_drafts.rs) or bypass a
+    // mode switch on the saved machine.
     pub(crate) fn offer_link_access(&mut self, id: &str, cx: &mut gpui::Context<Self>) -> bool {
         let Some(sid) = server(id) else {
             return false;

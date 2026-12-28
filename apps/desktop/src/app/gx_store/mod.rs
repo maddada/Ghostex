@@ -103,7 +103,7 @@ mod indicators;
 pub(crate) mod language_files;
 mod layout_persist;
 pub(crate) mod linked;
-mod linked_drafts;
+pub(crate) mod linked_drafts;
 mod live_snapshot;
 mod local_delayed_sends;
 mod local_focus;

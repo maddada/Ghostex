@@ -1,4 +1,4 @@
-//! Unsent text written on a computer's link, brought to the saved computer it is.
+//! What was typed and open on a computer's link, brought to the saved computer it is.
 //!
 //! CDXC:RemoteMachines 2026-12-28 WHY:
 //! While a saved computer's own connection was down, Ghostex up to 15.0 showed it a second time over its link (the DECISION in linked.rs), and what the user typed there was stored under the link's id. The computer shows once now, under its saved id, so that text would never be seen again. It moves once, at start, before a chat reads it. Text the saved computer already holds stays, and then the other stays where it is.
@@ -81,9 +81,66 @@ pub(super) fn move_to_saved_computers(now_ms: i64) {
     }
 }
 
+/// The chats a window's Flow strip had open on a link, as the saved computer's: the sidebar shows
+/// them there. One the strip has open there already stays as it was.
+pub(crate) fn open_chats_on_saved_computers(strip: &mut Value) {
+    let mut open = Vec::new();
+    each_chat(strip, &mut |chat| open.push(chat.clone()));
+    each_chat(strip, &mut |chat| {
+        let saved = chat["machine"]["remote"]
+            .as_str()
+            .and_then(super::linked::link_only)
+            .and_then(super::saved_machine_shown);
+        if let Some(saved) = saved {
+            show_on(chat, &saved, &open);
+        }
+    });
+}
+
+fn show_on(chat: &mut Value, saved: &str, open: &[Value]) {
+    let mut there = chat.clone();
+    there["machine"]["remote"] = saved.into();
+    if !open.contains(&there) {
+        *chat = there;
+    }
+}
+
+fn each_chat(value: &mut Value, visit: &mut dyn FnMut(&mut Value)) {
+    match value {
+        Value::Object(map) if map.contains_key("machine") && map.contains_key("sessionId") => {
+            visit(value)
+        }
+        Value::Object(map) => map.values_mut().for_each(|value| each_chat(value, visit)),
+        Value::Array(items) => items.iter_mut().for_each(|value| each_chat(value, visit)),
+        _ => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chat_open_on_a_link_opens_on_the_saved_computer_once() {
+        let chat = |machine: Value, session: &str| serde_json::json!({ "machine": machine, "projectId": "P1", "sessionId": session });
+        let on = |id: &str, session: &str| chat(serde_json::json!({ "remote": id }), session);
+        let mut strip = serde_json::json!({ "lanes": [{ "chats": [
+            on("remote-link-S1", "G1"), on("remote-link-S1", "G2"), on("remote-arch", "G2"),
+            chat("local".into(), "G3"),
+        ]}]});
+        let mut open = Vec::new();
+        each_chat(&mut strip, &mut |chat| open.push(chat.clone()));
+        assert_eq!(open.len(), 4);
+        each_chat(&mut strip, &mut |chat| {
+            if chat["machine"]["remote"] == "remote-link-S1" {
+                show_on(chat, "remote-arch", &open);
+            }
+        });
+        let chats = &strip["lanes"][0]["chats"];
+        assert_eq!(chats[0], on("remote-arch", "G1"));
+        assert_eq!(chats[1], on("remote-link-S1", "G2"));
+        assert_eq!(chats[2], on("remote-arch", "G2"));
+    }
 
     #[test]
     fn only_a_saved_computers_link_key_moves() {
