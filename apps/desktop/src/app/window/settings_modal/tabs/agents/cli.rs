@@ -1006,15 +1006,18 @@ impl AgentsTab {
         let state = self.cli_row_state(agent_id)?;
         state.executable_path.as_ref()?;
         let version = match state.version_number() {
-            Some(version) => format!("Version {version}"),
-            None => "Installed".to_string(),
+            Some(version) => ghostex_i18n::tr_args("Version {version}", &[("version", &version)]),
+            None => ghostex_i18n::tr("Installed").to_string(),
         };
         Some(
             match state
                 .latest_version
                 .filter(|_| state.update_available && state.update_held_back.is_none())
             {
-                Some(latest) => format!("{version} · {latest} is out"),
+                Some(latest) => format!(
+                    "{version} · {}",
+                    ghostex_i18n::tr_args("{version} is out", &[("version", &latest)])
+                ),
                 None => version,
             },
         )
@@ -1108,7 +1111,10 @@ impl AgentsTab {
                     state
                         .newer_release()
                         .map(|newer| match &state.latest_version {
-                            Some(latest) => format!("Version {latest} is out."),
+                            Some(latest) => ghostex_i18n::tr_args(
+                                "Version {version} is out.",
+                                &[("version", latest)],
+                            ),
                             None => newer,
                         })
                 } else if state.latest_version.is_some() {
@@ -1158,7 +1164,7 @@ impl AgentsTab {
             None,
             None,
             title,
-            note.map(|note| div().child(note).into_any_element()),
+            note.map(|note| div().child(tr_text(note)).into_any_element()),
             Some(
                 h_flex()
                     .gap(px(10.0))

@@ -127,11 +127,17 @@ impl AgentsTab {
         self.add_tile(
             p,
             SharedString::from(format!("agent-chip-{}", agent.agent_id)),
-            SharedString::from(format!("Turn on {}", agent.name)),
+            SharedString::from(ghostex_i18n::tr_args(
+                "Turn on {name}",
+                &[("name", &agent.name)],
+            )),
             SharedString::from(if found {
-                format!("Turn on {} (already on this computer)", agent.name)
+                ghostex_i18n::tr_args(
+                    "Turn on {name} (already on this computer)",
+                    &[("name", &agent.name)],
+                )
             } else {
-                format!("Turn on {}", agent.name)
+                ghostex_i18n::tr_args("Turn on {name}", &[("name", &agent.name)])
             }),
         )
         .hover(move |this| this.bg(hsla(hover)))

@@ -46,7 +46,10 @@ pub(crate) fn sub_page_header<V: 'static>(
             h_flex()
                 .id(SharedString::from(format!("{}-back", header.id)))
                 .role(gpui::Role::Button)
-                .aria_label(SharedString::from(format!("Back to {back}")))
+                .aria_label(SharedString::from(ghostex_i18n::tr_args(
+                    "Back to {page}",
+                    &[("page", &back)],
+                )))
                 .self_start()
                 .min_h(px(24.0))
                 .gap(px(6.0))

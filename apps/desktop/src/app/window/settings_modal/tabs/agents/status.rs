@@ -72,7 +72,7 @@ pub(super) fn problem_label(p: &SettingsPalette, text: &'static str) -> AnyEleme
         .text_size(px(12.5))
         .line_height(px(16.0))
         .text_color(hsla(p.muted))
-        .child(text)
+        .child(tr_text(text))
         .into_any_element()
 }
 
@@ -447,9 +447,10 @@ impl AgentsTab {
                 "Not installed on this computer, so its chats can't start.".to_string()
             }
             RowProblem::UpdateFailed => match self.cli_version(&cli_agent) {
-                Some(version) => {
-                    format!("The last update failed. It still runs on version {version}.")
-                }
+                Some(version) => ghostex_i18n::tr_args(
+                    "The last update failed. It still runs on version {version}.",
+                    &[("version", &version)],
+                ),
                 None => "The last update failed. It still runs on the version before.".to_string(),
             },
             RowProblem::HookOff { update: false } => {

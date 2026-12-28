@@ -55,6 +55,15 @@ const WIDE_LIST: f32 = 760.0;
 /// The logo tile of a row and what is left of it, which the second line starts under.
 const NARROW_INDENT: f32 = 94.0;
 
+/// A phrase in the middle of a line; only its first letter, since German nouns keep theirs.
+fn lower_first(text: &str) -> String {
+    let mut letters = text.chars();
+    letters
+        .next()
+        .map(|first| first.to_lowercase().chain(letters).collect())
+        .unwrap_or_default()
+}
+
 impl AgentsTab {
     /// Opens an agent's own page (own_page.rs). It stays until its Back, another page, another
     /// computer or another search.
@@ -268,7 +277,10 @@ impl AgentsTab {
         h_flex()
             .id(SharedString::from(format!("agent-row-open-{agent_id}")))
             .role(gpui::Role::Button)
-            .aria_label(SharedString::from(format!("{name} settings")))
+            .aria_label(SharedString::from(ghostex_i18n::tr_args(
+                "{name} settings",
+                &[("name", name)],
+            )))
             .flex_1()
             .flex_basis(px(164.0))
             .min_w_0()
@@ -313,7 +325,7 @@ impl AgentsTab {
                             .line_height(px(18.5714))
                             .text_color(hsla(p.muted))
                             .tooltip(wrapped_tooltip_text(note.clone()))
-                            .child(note)
+                            .child(tr_text(note))
                     })),
             )
             .into_any_element()
@@ -331,7 +343,7 @@ impl AgentsTab {
         ghost_icon_button(
             p,
             SharedString::from(format!("agent-row-chevron-{agent_id}")),
-            format!("{name} settings"),
+            ghostex_i18n::tr_args("{name} settings", &[("name", name)]),
             settings_icon(icons::CHEVRON_RIGHT, 16.0, p.muted).into_any_element(),
             false,
             false,
@@ -377,7 +389,11 @@ impl AgentsTab {
     ) -> Option<String> {
         if !agent.enabled {
             return Some(match &agent.last_used_at {
-                Some(at) => format!("Off · {}", last_used_label(at).to_lowercase()),
+                Some(at) => format!(
+                    "{} · {}",
+                    ghostex_i18n::tr("Off"),
+                    lower_first(&last_used_label(at))
+                ),
                 None => "Off".to_string(),
             });
         }
@@ -390,7 +406,9 @@ impl AgentsTab {
             return Some(match agent.icon.as_deref() {
                 Some("acp") => "Any ACP agent".to_string(),
                 icon => match super::model::default_agent_by_icon(icon) {
-                    Some(default) => format!("Works like {}", default.name),
+                    Some(default) => {
+                        ghostex_i18n::tr_args("Works like {name}", &[("name", &default.name)])
+                    }
                     None => agent
                         .command
                         .clone()
@@ -402,7 +420,7 @@ impl AgentsTab {
         let mut note = self.cli_version_note(cli_agent);
         if agent.terminal_only {
             note = Some(match note {
-                Some(note) => format!("{note} · Terminal only"),
+                Some(note) => format!("{note} · {}", ghostex_i18n::tr("Terminal only")),
                 None => "Terminal only".to_string(),
             });
         }
@@ -412,7 +430,7 @@ impl AgentsTab {
         });
         if memory_on {
             note = Some(match note {
-                Some(note) => format!("{note} · Memory is on"),
+                Some(note) => format!("{note} · {}", ghostex_i18n::tr("Memory is on")),
                 None => "Memory is on".to_string(),
             });
         }

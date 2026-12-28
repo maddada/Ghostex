@@ -35,13 +35,16 @@ fn remote_subtitle(state: &CliState) -> String {
         return "Not installed".to_string();
     }
     let mut text = match state.version_number() {
-        Some(version) => format!("Version {version}"),
-        None => "Installed".to_string(),
+        Some(version) => ghostex_i18n::tr_args("Version {version}", &[("version", &version)]),
+        None => ghostex_i18n::tr("Installed").to_string(),
     };
     if state.update_available
         && let Some(latest) = &state.latest_version
     {
-        text.push_str(&format!(" · {latest} is out"));
+        text.push_str(&format!(
+            " · {}",
+            ghostex_i18n::tr_args("{version} is out", &[("version", latest)])
+        ));
     } else if state.update_checking {
         text.push_str(" · checking for updates…");
     }
@@ -113,7 +116,7 @@ impl AgentsTab {
                             .text_size(px(13.0))
                             .line_height(px(18.0))
                             .text_color(hsla(p.muted))
-                            .child(text),
+                            .child(tr_text(text)),
                     )
                     .into_any_element(),
             );

@@ -146,7 +146,7 @@ impl AgentsTab {
             0,
             DropdownOption {
                 value: String::new(),
-                label: "Last one you picked".to_string(),
+                label: ghostex_i18n::tr("Last one you picked").to_string(),
                 icon: current
                     .as_ref()
                     .and_then(|current| agents.iter().find(|agent| agent.agent_id == *current))

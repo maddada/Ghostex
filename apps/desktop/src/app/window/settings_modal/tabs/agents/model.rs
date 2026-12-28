@@ -104,20 +104,28 @@ pub(super) fn roster_from_hud_answer(answer: &Value) -> Option<Vec<AgentButton>>
 /// "3 weeks ago" for a session time (RFC 3339).
 pub(super) fn last_used_label(at: &str) -> String {
     let Ok(time) = chrono::DateTime::parse_from_rfc3339(at) else {
-        return "Used before".to_string();
+        return ghostex_i18n::tr("Used before").to_string();
     };
     let days = (chrono::Utc::now() - time.with_timezone(&chrono::Utc))
         .num_days()
         .max(0);
-    let ago = match days {
-        0 => return "Last used today".to_string(),
-        1 => return "Last used yesterday".to_string(),
-        2..=13 => format!("{days} days"),
-        14..=59 => format!("{} weeks", days / 7),
-        60..=364 => format!("{} months", days / 30),
-        _ => return "Last used over a year ago".to_string(),
-    };
-    format!("Last used {ago} ago")
+    match days {
+        0 => ghostex_i18n::tr("Last used today").to_string(),
+        1 => ghostex_i18n::tr("Last used yesterday").to_string(),
+        2..=13 => ghostex_i18n::tr_args(
+            "Last used {count} days ago",
+            &[("count", &days.to_string())],
+        ),
+        14..=59 => ghostex_i18n::tr_args(
+            "Last used {count} weeks ago",
+            &[("count", &(days / 7).to_string())],
+        ),
+        60..=364 => ghostex_i18n::tr_args(
+            "Last used {count} months ago",
+            &[("count", &(days / 30).to_string())],
+        ),
+        _ => ghostex_i18n::tr("Last used over a year ago").to_string(),
+    }
 }
 
 /// One entry of `DEFAULT_SIDEBAR_AGENTS`.

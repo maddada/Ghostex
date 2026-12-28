@@ -60,7 +60,10 @@ pub(super) fn group_title(p: &SettingsPalette, title: &'static str) -> AnyElemen
 /// CDXC:Settings 2026-11-14 DECISION:
 /// User (W440, Q3107 "Also fix existing ones now"): a setting that only matters when its parent switch is on is hidden while it is off. A turned-off agent's panel showed every row as usable and only dimmed its header. Now, while an agent is off, its panel hides Start (Name, Works like, Command, Permission mode, Default interface), Context (Claude Code's idle compaction) and Session resume hook, and Reset to defaults with them, and says to turn the agent on to change them. It keeps what manages the agent while it is off: the CLI group (install, update, uninstall), Duplicate as custom agent and, for a custom agent, Delete agent. The switch in the row's header turns it back on.
 pub(super) fn off_note(name: &str) -> String {
-    format!("{name} is off. Turn it on to change its model and other settings.")
+    ghostex_i18n::tr_args(
+        "{name} is off. Turn it on to change its model and other settings.",
+        &[("name", name)],
+    )
 }
 
 /// Width of the Name and Command inputs.

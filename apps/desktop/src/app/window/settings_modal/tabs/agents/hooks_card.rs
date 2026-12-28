@@ -45,10 +45,15 @@ fn helper_names(hooks: &[String]) -> String {
     match hooks {
         [] => String::new(),
         [one] => name(one),
-        [one, two] => format!("{} and {}", name(one), name(two)),
-        [one, two, rest @ ..] => {
-            format!("{}, {} and {} more", name(one), name(two), rest.len())
-        }
+        [one, two] => ghostex_i18n::tr_args("{a} and {b}", &[("a", &name(one)), ("b", &name(two))]),
+        [one, two, rest @ ..] => ghostex_i18n::tr_args(
+            "{a}, {b} and {count} more",
+            &[
+                ("a", &name(one)),
+                ("b", &name(two)),
+                ("count", &rest.len().to_string()),
+            ],
+        ),
     }
 }
 
@@ -161,20 +166,26 @@ impl AgentsTab {
                     }
                     "Ghostex could not check this.".to_string()
                 }
-                Some(_) if remote && on_hooks.is_empty() => format!(
-                    "No agent that needs a helper for this is installed on {}.",
-                    self.cli_machine_label()
+                Some(_) if remote && on_hooks.is_empty() => ghostex_i18n::tr_args(
+                    "No agent that needs a helper for this is installed on {computer}.",
+                    &[("computer", &self.cli_machine_label().to_string())],
                 ),
                 Some(_) if on_hooks.is_empty() => {
                     "The agents you use need nothing for this.".to_string()
                 }
-                Some(_) if missing.is_empty() => "Ready.".to_string(),
+                Some(_) if missing.is_empty() => "Ready".to_string(),
                 Some(_) => {
                     let names = helper_names(&missing);
                     if missing.len() == 1 {
-                        format!("{names} needs a small helper for this.")
+                        ghostex_i18n::tr_args(
+                            "{names} needs a small helper for this.",
+                            &[("names", &names)],
+                        )
                     } else {
-                        format!("{names} need a small helper for this.")
+                        ghostex_i18n::tr_args(
+                            "{names} need a small helper for this.",
+                            &[("names", &names)],
+                        )
                     }
                 }
                 None if loading => "Checking…".to_string(),
