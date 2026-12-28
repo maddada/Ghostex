@@ -5,6 +5,7 @@
 //! User, on the Catch up page, picked "Number keys" (1 to 4 answer; the number stands in front of
 //! each answer, not on the bar) and "Allow inside" (a thread's approval is answered here, its
 //! command shown, without opening the thread).
+use super::super::ask_card::{RECOMMENDED_STAR_ROOM, recommended_corner_star};
 use super::low_room::{
     AnswerWords, answer_lines, answers_per_line, key_over, short_answers_per_line,
 };
@@ -14,7 +15,6 @@ use super::*;
 const GAP: f32 = 6.0;
 const AROUND_WORDS: f32 = 52.0;
 const MORE_SIZE: f32 = 12.5;
-const MARK_SIZE: f32 = 11.5;
 
 /// Which of the four number keys (Settings > Hotkeys) an answer's place has.
 const HOTKEYS: [&str; 4] = [
@@ -128,7 +128,6 @@ impl NativeChatView {
             let wide = |words: &str, weight: FontWeight, size: f32| {
                 super::super::fonts::label_width(words, &p.font, weight, size * s, cx)
             };
-            let mark = wide("Recommended", FontWeight::NORMAL, MARK_SIZE);
             let answers: Vec<AnswerWords> = (answers.iter().enumerate())
                 .map(|(index, answer)| {
                     let (label, more) = words(answer);
@@ -137,7 +136,7 @@ impl NativeChatView {
                     let key = crate::hotkey_label::key_cap_label(&key.unwrap_or_default());
                     AnswerWords {
                         label: if answer["recommended"] == true {
-                            label.max(mark)
+                            label + RECOMMENDED_STAR_ROOM * s
                         } else {
                             label
                         },
@@ -167,13 +166,6 @@ impl NativeChatView {
                 let busy = answer["busy"] == true;
                 let queues = answer["queues"] == true;
                 let command = answer["command"].clone();
-                let mark = || {
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(MARK_SIZE * s))
-                        .text_color(p.card_muted)
-                        .child("Recommended")
-                };
                 div()
                     .id(("inbox-catch-up-answer", index))
                     .role(gpui::Role::Button)
@@ -186,6 +178,7 @@ impl NativeChatView {
                         true => row.flex_1().min_w_0(),
                         false => row.w_full().flex_shrink_0(),
                     })
+                    .relative()
                     .flex()
                     .items_center()
                     .gap(px(10.0 * s))
@@ -219,6 +212,7 @@ impl NativeChatView {
                             div()
                                 .flex_1()
                                 .min_w_0()
+                                .when(recommended, |words| words.pr(px(RECOMMENDED_STAR_ROOM * s)))
                                 .child(div().font_weight(FontWeight::MEDIUM).child(label))
                                 .when(!description.is_empty(), |words| {
                                     words.child(
@@ -228,11 +222,16 @@ impl NativeChatView {
                                             .text_color(p.card_muted)
                                             .child(description),
                                     )
-                                })
-                                .when(recommended && beside, |words| words.child(mark())),
+                                }),
                         )
                     })
-                    .when(recommended && !beside, |row| row.child(mark()))
+                    .when(recommended && !queues, |row| {
+                        row.child(recommended_corner_star(s, p.light))
+                            .tooltip(|window, cx| {
+                                crate::app::screenshot_mode::tooltip("Recommended")
+                                    .build(window, cx)
+                            })
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         if !busy && this.look().settled() {

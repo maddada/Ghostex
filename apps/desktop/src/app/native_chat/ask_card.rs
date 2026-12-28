@@ -37,7 +37,11 @@ pub(super) enum AskTone {
 /// CDXC:SessionChat 2026-11-11 DECISION:
 /// User: "let's change these to the same #F472B6 color that we use to represent questions everywhere", then "All four" for the places that still drew a waiting question in amber. A question waiting for the reader (its tile's "?" badge, progress bars, the form's Waiting pill, the picked option, the star on a recommended answer, the jump highlight) takes the pink the sidebar's question dot uses (`QUESTION_COLOR`): #f472b6 on a dark chat, #be185d on a light one (the marked "Needs you" heading's pair, `NEED_DARK` and `NEED_LIGHT` in marked_look.rs), at the strengths the amber had. It supersedes the amber of 2026-10-11 and the user's #D2A024 badge (Q294 A, 2026-10-19). Answered stays green and a question that got no answer stays muted. The phone (cards/askCard.tsx) and the HTML pages (server/src/visual_pages/kit.rs) keep the same values.
 pub(super) fn ask_color(p: &ChatAppearance) -> Hsla {
-    rgb(if p.light {
+    need_color(p.light)
+}
+
+fn need_color(light: bool) -> Hsla {
+    rgb(if light {
         super::marked_look::NEED_LIGHT
     } else {
         super::marked_look::NEED_DARK
@@ -326,6 +330,26 @@ fn recommended_mark(s: f32, p: &ChatAppearance) -> AnyElement {
         .child("Recommended")
         .into_any_element()
 }
+
+/// The star in the top right corner of the answer an agent recommends, on Catch up's tall answer
+/// buttons, at the scale `s`. The button is `relative`, its words keep `RECOMMENDED_STAR_ROOM` free
+/// at their end, and its accessible name and tooltip say "Recommended".
+///
+/// CDXC:Inbox 2026-12-28 DECISION:
+/// User, of the word under an answer in Catch up on the phone: "I don't like how "recommended" looks here. Just put a star on the top right of the button, please, not write "recommended" on a second line. This looks ugly." The desktop's Catch up, in a chat and in the Inbox, does the same.
+/// SEE-ALSO: the phone's `RecommendedStar` (src/chat/native/cards/askCard.tsx).
+pub(crate) fn recommended_corner_star(s: f32, light: bool) -> gpui::Svg {
+    svg()
+        .path("titlebar/star-filled.svg")
+        .absolute()
+        .top(px(5.0 * s))
+        .right(px(6.0 * s))
+        .size(px(11.0 * s))
+        .text_color(need_color(light))
+}
+
+/// What an answer's words leave free at their end for `recommended_corner_star`.
+pub(crate) const RECOMMENDED_STAR_ROOM: f32 = 12.0;
 
 /// A muted keycap around an option's number or letter. A hotkey made of key icons (Allow's) stands
 /// alone, with no cap (CDXC:Hotkeys 2026-12-24 in settings-catalog key_icons.rs).
