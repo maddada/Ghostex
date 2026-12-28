@@ -392,10 +392,11 @@ impl Scene {
             Some(DragSource::Tab(id, _)) => Some(id),
             _ => None,
         };
-        // A tab that has hardly left its place in the bar must not open a column beside it.
-        let in_own_bar = own_tab
-            .and_then(|id| base.rect(id))
-            .is_some_and(|r| r.contains(p) && p.y - r.y < self.header);
+        // A tab that has hardly left its place in the bar must not open a column beside it. The
+        // topmost bar goes on above the island: in a maximized window that is the screen's edge.
+        let in_own_bar = own_tab.and_then(|id| base.rect(id)).is_some_and(|r| {
+            (r.x..=r.x + r.w).contains(&p.x) && p.y < r.y + self.header && (p.y >= r.y || r.y < 1.0)
+        });
         // The sidebar draws the card of its own rows, and in the overview islands are small.
         let by_card = !over && !self.carrying() && !in_own_bar;
         let apart = if over { OVERVIEW_GAP } else { 0.0 };
