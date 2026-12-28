@@ -16,8 +16,9 @@
 //! answer carries it.
 //!
 //! - `send.rs`: the computer that made it. Tells the ticked and unticked computers, again until
-//!   each has answered, and hands them the account's usage readings.
+//!   each has answered.
 //! - `receive.rs`: `/api/accountTokenRemote`, the computer that uses it.
+//! - `usage.rs`: the readings one computer hands to another.
 //! - `held.rs`: what that computer remembers of the tokens it got.
 //! - `night_cover.rs`: the token stands in on the computer that made it when the sign-in ends.
 //!
@@ -28,6 +29,7 @@ pub(crate) mod held;
 pub(crate) mod night_cover;
 mod receive;
 mod send;
+mod usage;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
