@@ -44,11 +44,9 @@ After a sync always:
    the old xcframework in place, so every desktop build keeps linking while
    this runs; building it in a staging copy first and swapping the files in
    right after the sync keeps the mismatch window to seconds.
-5. Refresh the web build's cached wasm archive
-   (`apps/gpui-web/target/libghostty-vt-wasm/`): `apps/gpui-web/build-wasm.mjs`
-   only builds it when it is missing, so after a sync delete it (or build a new
-   one with the flags in that script and swap it in) or the browser build keeps
-   the old Ghostty.
+5. Nothing to do for the web build: `cargo xtask` rebuilds its cached wasm
+   archive (`apps/gpui-web/target/libghostty-vt-wasm/`) by itself when
+   `UPSTREAM` or a patch file here has changed.
 6. Check `copy-on-select` and any other Ghostty config key whose values
    `apps/desktop/src/terminal_ghostty_surface.rs` parses from the finalized
    config string: upstream renames values there (Ghostty 1.4 did for
