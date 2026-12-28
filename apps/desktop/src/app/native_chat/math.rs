@@ -259,10 +259,12 @@ impl MarkdownPlugin for MathPlugin {
                             .px(px(12.0 * s))
                             .py(px(10.0 * s))
                             .flex()
-                            .justify_center()
                             .child(
+                                // Centred by its margins, which go when it is too wide:
+                                // `justify_center` would put its start out of reach.
                                 img(typeset.image.clone())
                                     .flex_none()
+                                    .mx_auto()
                                     .w(px(typeset.width))
                                     .h(px(typeset.height)),
                             ),
