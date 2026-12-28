@@ -1,12 +1,13 @@
 //! The Inbox beside an item: Urgent, every project, then Suggestions, with what is open now
 //! highlighted, what is done checked, and a section that is done folded to one line.
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use ghostex_gx_chat_core::extras::inbox_hints;
 use ghostex_gx_core::{
-    InboxMark, InboxPart, InboxRun, InboxRunEntry, InboxRunGroup, InboxRunPhase, InboxRunProject,
-    InboxRunSection, InboxSectionState, InboxStepId,
+    InboxMark, InboxPart, InboxRun, InboxRunEntry, InboxRunGroup, InboxRunPhase, InboxRunPlaces,
+    InboxRunProject, InboxRunSection, InboxSectionState, InboxStepId,
 };
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -19,7 +20,7 @@ use gpui_component::{ElementExt as _, h_flex, v_flex};
 use super::bar::{BAR_FOOT, NoticePlace};
 use super::parts::{key_of, tick_box};
 use super::{LIST_WIDTH, LIST_WIDTH_NARROW};
-use crate::app::element::{count_badge, on_screen};
+use crate::app::element::{RowHeights, RowKinds, count_badge, on_screen, rows_on_screen};
 use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_inbox::menus::done_menu;
 use crate::app::native_inbox::motion::{
@@ -43,7 +44,79 @@ const ROW: f32 = 30.0;
 const ROW_TITLE: (f32, f32) = (30.0, ROW / 2.0);
 const HEAD_NAME: (f32, f32) = (32.0, HEAD / 2.0);
 
+/// Where the rows of a run are and what they are called, read once per change of the run and not on
+/// every frame of a scroll.
+pub(super) struct RunLines {
+    run: Rc<InboxRun>,
+    /// The projects whose finished work is unfolded in the other list.
+    unfolded: HashSet<String>,
+    places: InboxRunPlaces,
+    sections: Vec<Rc<SectionLines>>,
+}
+
+struct SectionLines {
+    /// Each row's place in the run (`InboxRun::entry_at`).
+    entries: Vec<usize>,
+    names: Rc<[SharedString]>,
+    /// What each goes by in both lists.
+    in_both: Rc<[SharedString]>,
+    /// The one that is open.
+    open: Option<usize>,
+}
+
+impl SectionLines {
+    fn read(run: &InboxRun, entries: &[usize], unfolded: &HashSet<String>) -> Rc<Self> {
+        let mut folded = false;
+        let mut names = Vec::with_capacity(entries.len());
+        let mut in_both = Vec::with_capacity(entries.len());
+        let mut open = None;
+        let current = run.current().map(|id| id.0.as_str());
+        for (at, entry) in (entries.iter().filter_map(|at| run.entry_at(*at))).enumerate() {
+            // Folded in the other list, the first one comes out of the line they are folded into.
+            let unfolds =
+                entry.part == InboxPart::Finished && !folded && !unfolded.contains(&entry.project);
+            folded |= unfolds;
+            let name = row_name(&entry.key);
+            in_both.push(match unfolds {
+                true => finished_name(&entry.project),
+                false => name.clone(),
+            });
+            names.push(name);
+            if current == Some(entry.key.as_str()) {
+                open = Some(at);
+            }
+        }
+        Rc::new(Self {
+            entries: entries.to_vec(),
+            names: names.into(),
+            in_both: in_both.into(),
+            open,
+        })
+    }
+}
+
 impl InboxPage {
+    fn run_lines(&self, run: &Rc<InboxRun>) -> Rc<RunLines> {
+        let mut kept = self.run_view.lines.borrow_mut();
+        if let Some(lines) = &*kept
+            && Rc::ptr_eq(&lines.run, run)
+            && lines.unfolded == self.finished
+        {
+            return lines.clone();
+        }
+        let places = run.places();
+        let sections = (places.entries())
+            .map(|entries| SectionLines::read(run, entries, &self.finished))
+            .collect();
+        let lines = Rc::new(RunLines {
+            run: run.clone(),
+            unfolded: self.finished.clone(),
+            places,
+            sections,
+        });
+        kept.insert(lines).clone()
+    }
+
     pub(super) fn run_list_width(&self) -> f32 {
         if self.is_narrow() {
             LIST_WIDTH_NARROW
@@ -62,14 +135,15 @@ impl InboxPage {
     ) -> AnyElement {
         let width = self.run_list_width();
         let place = (self.split).rows(Side::Beside, split, &self.run_view.list_scroll);
-        let sections = run.sections();
+        let lines = self.run_lines(run);
+        let sections = run.sections_at(&lines.places);
         let count = sections.len();
         let mut column = v_flex()
             .w(at(width))
             .px(at(8.0))
             .pt(at(4.0))
             .pb(at(4.0) + self.run_notice_room(run));
-        for (index, section) in sections.iter().enumerate() {
+        for (index, (section, rows)) in sections.iter().zip(&lines.sections).enumerate() {
             column = column.child(
                 v_flex()
                     .w_full()
@@ -77,7 +151,7 @@ impl InboxPage {
                     .when(index + 1 < count, |section| {
                         section.border_b_1().border_color(hsla(p.hairline))
                     })
-                    .children(self.run_section(run, section, &place, p, cx)),
+                    .children(self.run_section(run, (section, rows), &place, p, cx)),
             );
         }
         let notice = self.run_notice(NoticePlace::List, run, p, window, cx);
@@ -110,7 +184,7 @@ impl InboxPage {
     fn run_section(
         &self,
         run: &Rc<InboxRun>,
-        section: &InboxRunSection<'_>,
+        (section, rows): (&InboxRunSection<'_>, &Rc<SectionLines>),
         place: &Rows,
         p: &ModalPalette,
         cx: &mut Context<Self>,
@@ -123,14 +197,14 @@ impl InboxPage {
             let off = (section.group.project()).is_some_and(|project| run.is_off(&project.key));
             let mut lines = vec![head(self.run_start_head(run, section, false, p, cx))];
             if !off {
-                lines.extend(self.run_rows(run, section, place, p, cx));
+                lines.extend(self.run_rows(run, rows, place, p, cx));
             }
             return lines;
         }
         match state {
             InboxSectionState::Open => {
                 let mut lines = vec![head(self.run_head(run, section, p, cx))];
-                lines.extend(self.run_rows(run, section, place, p, cx));
+                lines.extend(self.run_rows(run, rows, place, p, cx));
                 lines
             }
             InboxSectionState::Skipped => vec![head(self.run_fold(run, section, None, p, cx))],
@@ -434,38 +508,52 @@ impl InboxPage {
     fn run_rows(
         &self,
         run: &Rc<InboxRun>,
-        section: &InboxRunSection<'_>,
+        rows: &Rc<SectionLines>,
         place: &Rows,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let mut folded = false;
-        (section.entries.iter())
-            .map(|entry| {
-                // Folded in the other list, the first one comes out of the line they are folded into.
-                let unfolds = entry.part == InboxPart::Finished
-                    && !folded
-                    && !self.finished.contains(&entry.project);
-                folded |= unfolds;
-                let name = match unfolds {
-                    true => finished_name(&entry.project),
-                    false => row_name(&entry.key),
-                };
-                // The one that is open scrolls itself into view.
-                let open = (run.current()).is_some_and(|id| id.0 == entry.key);
-                let (page, run, p) = (cx.entity(), run.clone(), *p);
-                let key = entry.key.clone();
-                let line = on_screen(at(ROW), move |_, cx| {
-                    page.update(cx, |page, cx| match run.entry(&key) {
-                        Some(entry) => page.run_row(&run, entry, &p, cx),
-                        None => div().into_any_element(),
-                    })
+        let (page, p) = (cx.weak_entity(), *p);
+        let build = {
+            let (run, rows) = (run.clone(), rows.clone());
+            move |index: usize, cx: &mut gpui::App| {
+                page.update(cx, |page, cx| {
+                    let entry = run.entry_at(rows.entries[index])?;
+                    Some(page.run_row(&run, entry, &p, cx))
                 })
-                .always(open)
-                .follows_focus(&self.run_view.list_scroll, &self.run_view.follows_focus);
-                let line =
-                    (self.run_view.steady).row(row_name(&entry.key), line.into_any_element());
-                place.row(name, ROW_TITLE, line)
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| div().into_any_element())
+            }
+        };
+        let (scroll, follows) = (&self.run_view.list_scroll, &self.run_view.follows_focus);
+        let steady = &self.run_view.steady;
+        if !place.moving() {
+            let (steady, names) = (steady.clone(), rows.names.clone());
+            let lines = rows_on_screen(
+                RowKinds::alike(0, rows.entries.len()),
+                &RowHeights::default(),
+                chat_scale(),
+                move |index, _, cx| build(index, cx),
+            )
+            .tall(at(ROW))
+            // The one that is open scrolls itself into view.
+            .always(rows.open)
+            .follows_focus(scroll, follows)
+            .placed(move |_, layout, height, step| {
+                steady.lines(names.clone(), layout, height, step);
+            });
+            return vec![place.lines(rows.in_both.clone(), ROW_TITLE, lines.into_any_element())];
+        }
+        // On the way to or from the list alone each row goes to a place of its own.
+        (0..rows.entries.len())
+            .map(|index| {
+                let build = build.clone();
+                let line = on_screen(at(ROW), move |_, cx| build(index, cx))
+                    .always(rows.open == Some(index))
+                    .follows_focus(scroll, follows);
+                let line = steady.row(rows.names[index].clone(), line.into_any_element());
+                place.row(rows.in_both[index].clone(), ROW_TITLE, line)
             })
             .collect()
     }

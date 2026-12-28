@@ -101,6 +101,7 @@ pub(in crate::app::native_inbox) struct RunView {
     list_scroll: ScrollHandle,
     follows_focus: crate::app::element::FollowsFocus,
     steady: crate::app::native_chat::steady_list::SteadyList,
+    lines: std::cell::RefCell<Option<Rc<list::RunLines>>>,
     /// The list still has to be scrolled to the row that is open.
     reveal: Rc<Cell<bool>>,
     /// Where it scrolls to for that, and the glide it is on with when that last moved.

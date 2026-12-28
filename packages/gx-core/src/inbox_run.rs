@@ -27,7 +27,7 @@
 //! SEE-ALSO: apps/desktop/src/app/native_inbox/run/ (the computer's and Ghostex web's page),
 //! apps/mobile/app/src/inbox/run.ts (the phone's copy of these rules).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use serde_json::Value;
 
@@ -195,6 +195,23 @@ impl<'a> InboxRunGroup<'a> {
 pub struct InboxRunSection<'a> {
     pub group: InboxRunGroup<'a>,
     pub entries: Vec<&'a InboxRunEntry>,
+}
+
+#[derive(Clone, Copy)]
+enum Head {
+    Urgent,
+    Project(usize),
+    Suggestions,
+}
+
+/// Where the entries of each section are in the run ([`InboxRun::places`]).
+pub struct InboxRunPlaces(Vec<(Head, Vec<usize>)>);
+
+impl InboxRunPlaces {
+    /// Each section's, for `InboxRun::entry_at`.
+    pub fn entries(&self) -> impl Iterator<Item = &[usize]> {
+        self.0.iter().map(|(_, entries)| entries.as_slice())
+    }
 }
 
 /// How a section's head reads while the run is on.
@@ -495,41 +512,58 @@ impl InboxRun {
     /// The list as it stands beside the item: Urgent, the projects in the sidebar's order, then the
     /// suggestions.
     pub fn sections(&self) -> Vec<InboxRunSection<'_>> {
+        self.sections_at(&self.places())
+    }
+
+    /// The sections by the places of what is in them, good for as long as nothing in the run
+    /// changes.
+    pub fn places(&self) -> InboxRunPlaces {
         // A project left out takes its urgent items and suggestions with it, under its own row.
-        let urgent = |entry: &InboxRunEntry| {
-            entry.urgent && self.entries.len() > 1 && !self.is_off(&entry.project)
-        };
-        let suggested = |entry: &InboxRunEntry| {
-            entry.part == InboxPart::Suggestion && !urgent(entry) && !self.is_off(&entry.project)
-        };
-        let of = |project: &InboxRunProject, wanted: &dyn Fn(&InboxRunEntry) -> bool| {
-            (self.entries.iter())
-                .filter(|entry| entry.project == project.key && wanted(entry))
-                .collect::<Vec<_>>()
-        };
-        let mut sections = Vec::new();
-        let mut stopped: Vec<_> = self.entries.iter().filter(|entry| urgent(entry)).collect();
-        stopped.sort_by_key(|entry| crate::inbox_list::secrets_first(&entry.row));
-        sections.push(InboxRunSection {
-            group: InboxRunGroup::Urgent,
-            entries: stopped,
-        });
-        for project in &self.projects {
-            let mut entries = of(project, &|entry| !urgent(entry) && !suggested(entry));
-            entries.sort_by_key(|entry| entry.part.rank());
-            sections.push(InboxRunSection {
-                group: InboxRunGroup::Project(project),
-                entries,
-            });
+        let several = self.entries.len() > 1;
+        let of: HashMap<&str, usize> = (self.projects.iter().enumerate())
+            .map(|(at, project)| (project.key.as_str(), at))
+            .collect();
+        let mut stopped = Vec::new();
+        let mut own = vec![Vec::new(); self.projects.len()];
+        let mut suggested = vec![Vec::new(); self.projects.len()];
+        for (at, entry) in self.entries.iter().enumerate() {
+            let off = self.is_off(&entry.project);
+            if entry.urgent && several && !off {
+                stopped.push(at);
+            } else if let Some(project) = of.get(entry.project.as_str()) {
+                let suggestion = entry.part == InboxPart::Suggestion && !off;
+                let list = if suggestion { &mut suggested } else { &mut own };
+                list[*project].push(at);
+            }
         }
-        sections.push(InboxRunSection {
-            group: InboxRunGroup::Suggestions,
-            entries: (self.projects.iter())
-                .flat_map(|project| of(project, &suggested))
-                .collect(),
-        });
-        sections.retain(|section| !section.entries.is_empty());
-        sections
+        stopped.sort_by_key(|at| crate::inbox_list::secrets_first(&self.entries[*at].row));
+        for entries in &mut own {
+            entries.sort_by_key(|at| self.entries[*at].part.rank());
+        }
+        let own = own.into_iter().enumerate();
+        let sections = std::iter::once((Head::Urgent, stopped))
+            .chain(own.map(|(at, entries)| (Head::Project(at), entries)))
+            .chain([(Head::Suggestions, suggested.concat())])
+            .filter(|(_, entries)| !entries.is_empty());
+        InboxRunPlaces(sections.collect())
+    }
+
+    /// The sections of `places`, which are this run's as it is now.
+    pub fn sections_at(&self, places: &InboxRunPlaces) -> Vec<InboxRunSection<'_>> {
+        (places.0.iter())
+            .map(|(head, entries)| InboxRunSection {
+                group: match head {
+                    Head::Urgent => InboxRunGroup::Urgent,
+                    Head::Project(at) => InboxRunGroup::Project(&self.projects[*at]),
+                    Head::Suggestions => InboxRunGroup::Suggestions,
+                },
+                entries: entries.iter().map(|at| &self.entries[*at]).collect(),
+            })
+            .collect()
+    }
+
+    pub fn entry_at(&self, place: usize) -> Option<&InboxRunEntry> {
+        self.entries.get(place)
     }
 
     pub fn section_state(&self, section: &InboxRunSection<'_>) -> InboxSectionState {
