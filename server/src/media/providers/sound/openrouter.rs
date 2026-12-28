@@ -9,11 +9,11 @@ use ghostex_gx_protocol::sound_file::MAX_SOUND_BYTES;
 use serde_json::{json, Value};
 
 use super::{agent, json_answer, plain_line, refusal, MadeSound, SoundCall, ANSWER_TIMEOUT};
-use crate::media::providers::endpoint;
+use crate::media::providers::{endpoint, Failure};
 
 const NAME: &str = "OpenRouter";
 
-pub(super) fn make(key: &str, call: &SoundCall<'_>) -> Result<MadeSound, String> {
+pub(super) fn make(key: &str, call: &SoundCall<'_>) -> Result<MadeSound, Failure> {
     if call.sound == SoundType::Music {
         music(key, call)
     } else {
@@ -21,7 +21,7 @@ pub(super) fn make(key: &str, call: &SoundCall<'_>) -> Result<MadeSound, String>
     }
 }
 
-fn post(key: &str, path: &str, body: &Value) -> Result<ureq::http::Response<ureq::Body>, String> {
+fn post(key: &str, path: &str, body: &Value) -> Result<ureq::http::Response<ureq::Body>, Failure> {
     agent(ANSWER_TIMEOUT)
         .post(endpoint::openrouter(path))
         .header("Authorization", format!("Bearer {}", key.trim()))
@@ -30,14 +30,12 @@ fn post(key: &str, path: &str, body: &Value) -> Result<ureq::http::Response<ureq
         .header("Content-Type", "application/json")
         .send(body.to_string())
         .map_err(|error| {
-            format!(
-                "{NAME} did not answer: {}",
-                plain_line(&error.to_string(), key)
-            )
+            let why = plain_line(&error.to_string(), key);
+            Failure::unanswered(&error, format!("{NAME} did not answer: {why}"))
         })
 }
 
-fn speech(key: &str, call: &SoundCall<'_>) -> Result<MadeSound, String> {
+fn speech(key: &str, call: &SoundCall<'_>) -> Result<MadeSound, Failure> {
     // Google's voices have no MP3 here.
     let format = if call.model.starts_with("google/") {
         "wav"
@@ -71,12 +69,12 @@ fn speech(key: &str, call: &SoundCall<'_>) -> Result<MadeSound, String> {
         .read_to_end(&mut bytes)
         .map_err(|_| format!("The connection to {NAME} broke off."))?;
     if bytes.len() as u64 > MAX_SOUND_BYTES {
-        return Err(format!("The sound from {NAME} is too large."));
+        return Err(format!("The sound from {NAME} is too large.").into());
     }
-    MadeSound::new(bytes, &said, None, NAME)
+    Ok(MadeSound::new(bytes, &said, None, NAME)?)
 }
 
-fn music(key: &str, call: &SoundCall<'_>) -> Result<MadeSound, String> {
+fn music(key: &str, call: &SoundCall<'_>) -> Result<MadeSound, Failure> {
     let body = json!({
         "model": call.model,
         "modalities": ["audio", "text"],
@@ -94,13 +92,13 @@ fn music(key: &str, call: &SoundCall<'_>) -> Result<MadeSound, String> {
         key,
     )?;
     if bytes.is_empty() {
-        return Err(format!("{NAME} finished without a sound."));
+        return Err(format!("{NAME} finished without a sound.").into());
     }
-    MadeSound::new(bytes, "audio/mpeg", cost, NAME)
+    Ok(MadeSound::new(bytes, "audio/mpeg", cost, NAME)?)
 }
 
 /// The sound in a stream of `data:` lines, and what it cost. Each piece is base64 of its own.
-fn streamed(lines: impl std::io::BufRead, key: &str) -> Result<(Vec<u8>, Option<f64>), String> {
+fn streamed(lines: impl std::io::BufRead, key: &str) -> Result<(Vec<u8>, Option<f64>), Failure> {
     let (mut bytes, mut cost) = (Vec::new(), None);
     for line in lines.lines() {
         let line = line.map_err(|_| format!("The connection to {NAME} broke off."))?;
@@ -112,10 +110,11 @@ fn streamed(lines: impl std::io::BufRead, key: &str) -> Result<(Vec<u8>, Option<
         };
         if event.get("error").is_some_and(|error| !error.is_null()) {
             let said = event.pointer("/error/message").and_then(Value::as_str);
-            return Err(format!(
-                "{NAME} stopped: {}",
-                plain_line(said.unwrap_or("the music could not be made."), key)
-            ));
+            let said = plain_line(said.unwrap_or("the music could not be made."), key);
+            return Err(Failure {
+                why: format!("{NAME} stopped: {said}"),
+                maybe_paid: !bytes.is_empty() || cost.is_some(),
+            });
         }
         if let Some(piece) = event
             .pointer("/choices/0/delta/audio/data")
@@ -153,8 +152,13 @@ mod tests {
         );
         let refused = "data: {\"error\":{\"message\":\"Blocked\"}}\n";
         assert_eq!(
-            streamed(refused.as_bytes(), "").unwrap_err(),
+            streamed(refused.as_bytes(), "").unwrap_err().why,
             "OpenRouter stopped: Blocked"
         );
+        // What came before the end was made, so it may be charged.
+        let paid = |stream: &str| streamed(stream.as_bytes(), "").unwrap_err().maybe_paid;
+        assert!(!paid(refused));
+        let begun = "data: {\"choices\":[{\"delta\":{\"audio\":{\"data\":\"SUQz\"}}}]}\n";
+        assert!(paid(&format!("{begun}{refused}")));
     }
 }

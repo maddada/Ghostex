@@ -42,7 +42,7 @@ pub(crate) fn local_read_state(paths: &GxserverPaths) -> Value {
     let providers = keys::provider_status_list(paths, &config);
     let models = catalog::list_models(paths, &config, None, None, false, false);
     let spend = store::spend_by_provider(paths);
-    let today_spend = store::today_spend_usd(paths);
+    let today_spend = store::today_spend(paths);
     let total_items = store::total_count(paths);
     let of = |read: fn(&store::Spend) -> f64| -> Value {
         spend
@@ -54,18 +54,24 @@ pub(crate) fn local_read_state(paths: &GxserverPaths) -> Value {
     let effective_dir = store::effective_files_dir(paths, &config)
         .to_string_lossy()
         .into_owned();
-    json!({
+    let mut state = json!({
         "config": config,
         "providers": providers,
         "models": models,
-        "todaySpendUsd": today_spend,
         "todayByProvider": of(|spend| spend.today),
         "monthByProvider": of(|spend| spend.month),
         "totalCount": total_items,
         "madeCount": store::made_count(paths),
         "effectiveOutputDir": effective_dir,
         "computerName": crate::connected_computers::this_computer_name(),
-    })
+    });
+    if let (Some(state), Value::Object(spent)) = (
+        state.as_object_mut(),
+        second_model::spent_answer(today_spend),
+    ) {
+        state.extend(spent);
+    }
+    state
 }
 
 /// [`local_read_state`] for `params`: with `checkSignIn` each plan's `signedIn` too, from its own
@@ -422,7 +428,7 @@ pub(crate) async fn run_generate(
 
     let config: MediaConfig =
         serde_json::from_value(main_state["config"].clone()).unwrap_or_default();
-    let today_spend = main_state["todaySpendUsd"].as_f64().unwrap_or(0.0);
+    let today_spend = second_model::spent_in(&main_state);
 
     let ready_providers: Vec<MediaProviderId> = main_state["providers"]
         .as_array()
@@ -521,7 +527,7 @@ pub(crate) async fn run_generate(
                 duration_secs.unwrap_or(5),
                 resolution.as_deref().unwrap_or("720p"),
                 &ready_models_for_kind,
-                today_spend,
+                today_spend.unwrap_or(0.0),
                 config.daily_cap_usd,
             )
             .await
@@ -769,7 +775,7 @@ pub(super) struct Making<'a> {
     pub(super) first_ready: bool,
     pub(super) second: Option<SecondModel>,
     pub(super) config: &'a MediaConfig,
-    pub(super) spent_today: f64,
+    pub(super) spent_today: Option<f64>,
     /// The chat that can be asked: project and session.
     pub(super) session: Option<(String, String)>,
     pub(super) out_path: Option<&'a str>,
@@ -822,9 +828,11 @@ pub(super) async fn execute_and_deliver(
             running: exec_result["runningUsd"].as_f64().unwrap_or(0.0),
             ..Limits::of(
                 making.config,
-                exec_result["todaySpendUsd"]
-                    .as_f64()
-                    .unwrap_or(making.spent_today),
+                if exec_result["todaySpendUsd"].is_number() {
+                    second_model::spent_in(&exec_result)
+                } else {
+                    making.spent_today
+                },
             )
         };
         let Some((pid, sid)) = &making.session else {
@@ -1101,21 +1109,14 @@ pub(crate) async fn execute_resolved_on_main(
         let (first_info, first_cost) = priced(&primary);
         let within_limits = |model: &CatalogModel, cost: f64| {
             PaidTry::start_second(model, cost, &store::load_config(&paths), || {
-                store::today_spend_usd(&paths)
-            })
-        };
-        let ask_first = |limits: Limits, why: &str| {
-            json!({
-                "modelFailed": why,
-                "todaySpendUsd": limits.spent_today,
-                "runningUsd": limits.running,
+                store::today_spend(&paths)
             })
         };
         // A second model that is made first, because the first one isn't ready.
         let mut paid_try = if only_within_limits {
             match within_limits(&first_info, first_cost) {
                 Ok(started) => started,
-                Err(limits) => return Ok(ask_first(limits, "")),
+                Err(limits) => return Ok(limits.ask_first("")),
             }
         } else {
             PaidTry::start(&first_info, first_cost)
@@ -1165,8 +1166,14 @@ pub(crate) async fn execute_resolved_on_main(
         let (used_model, fallback_from, output) =
             match providers::execute_blocking(&paths, &primary, &call_primary) {
                 Ok(out) => (primary.clone(), came_from, out),
-                Err(primary_err) => {
-                    drop(paid_try.take());
+                Err(failure) => {
+                    let primary_err = second_model::count_failed(
+                        &paths,
+                        paid_try.take(),
+                        &first_info,
+                        first_cost,
+                        failure,
+                    );
                     // Saves the try that failed, so the user finds it in Media Gen.
                     let note_failure = |error: String, second: Option<&ModelRef>| {
                         let _ = store::save_generation(
@@ -1178,10 +1185,8 @@ pub(crate) async fn execute_resolved_on_main(
                     let Some(sec) = &secondary else {
                         note_failure(primary_err.clone(), None);
                         if report_failure {
-                            return Ok(json!({
-                                "modelFailed": primary_err,
-                                "todaySpendUsd": store::today_spend_usd(&paths),
-                            }));
+                            let limits = Limits::of(&config, store::today_spend(&paths));
+                            return Ok(limits.ask_first(&primary_err));
                         }
                         return Err(bad(primary_err));
                     };
@@ -1198,7 +1203,7 @@ pub(crate) async fn execute_resolved_on_main(
                         Err(limits) => {
                             note_failure(primary_err.clone(), None);
                             if report_failure {
-                                return Ok(ask_first(limits, &primary_err));
+                                return Ok(limits.ask_first(&primary_err));
                             }
                             // An older Ghostex asked, which can't show the question.
                             return Err(bad(format!(
@@ -1224,7 +1229,14 @@ pub(crate) async fn execute_resolved_on_main(
                             Some(format!("{} ({primary_err})", primary.to_spec())),
                             out,
                         ),
-                        Err(sec_err) => {
+                        Err(failure) => {
+                            let sec_err = second_model::count_failed(
+                                &paths,
+                                paid_try.take(),
+                                &sec_info,
+                                sec_cost,
+                                failure,
+                            );
                             let error = format!(
                                 "{} couldn't make it: {primary_err}; {} couldn't either: {sec_err}",
                                 primary.to_spec(),
@@ -1252,7 +1264,7 @@ pub(crate) async fn execute_resolved_on_main(
                 return bad(error);
             }
             let cost = output.actual_cost_usd.unwrap_or(est_cost_usd);
-            store::note_spend(&paths, &id, used_model.provider, cost);
+            second_model::count_spent(&paths, paid_try.take(), &info, cost);
             let price = second_model::paid(&info, output.actual_cost_usd, cost);
             bad(format!(
                 "The {} was made for {price}, but it couldn't be kept: {error}",
@@ -1291,7 +1303,13 @@ pub(crate) async fn execute_resolved_on_main(
             completed_at_ms: Some(store::now_ms()),
         };
 
-        store::save_generation(&paths, &item).map_err(bad)?;
+        if let Err(error) = store::save_generation(&paths, &item) {
+            if !item.included_in_plan {
+                let cost = item.actual_cost_usd.unwrap_or(item.est_cost_usd);
+                second_model::count_spent(&paths, paid_try.take(), &info, cost);
+            }
+            return Err(bad(error));
+        }
         drop(paid_try);
         let today_spend = store::today_spend_usd(&paths);
         event_hub.broadcast(json!({ "type": "mediaGalleryChanged", "id": item.id }));

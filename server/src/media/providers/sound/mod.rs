@@ -14,6 +14,7 @@ use ghostex_gx_protocol::sound_file::{self, MAX_SOUND_BYTES};
 use serde_json::Value;
 
 use crate::media::keys;
+use crate::media::providers::Failure;
 use crate::media::types::{MediaProviderId, ModelRef};
 use crate::paths::GxserverPaths;
 
@@ -122,7 +123,7 @@ fn json_answer(answer: ureq::http::Response<ureq::Body>) -> Value {
 }
 
 /// Why a provider said no, in its own words: one line, short, and never with the key in it.
-fn refusal(from: &str, status: u16, body: &Value, key: &str) -> String {
+fn refusal(from: &str, status: u16, body: &Value, key: &str) -> Failure {
     let said = body
         .pointer("/error/message")
         .or_else(|| body.pointer("/detail/0/msg"))
@@ -133,11 +134,12 @@ fn refusal(from: &str, status: u16, body: &Value, key: &str) -> String {
         .and_then(Value::as_str)
         .unwrap_or_default();
     let said = plain_line(said, key);
-    if said.is_empty() {
+    let why = if said.is_empty() {
         format!("{from} said no (HTTP {status}).")
     } else {
         format!("{from} said no (HTTP {status}): {said}")
-    }
+    };
+    Failure::refused(status, why)
 }
 
 /// Another program's words as one short line, without the key and without addresses: a link to a
@@ -165,24 +167,27 @@ pub fn make(
     paths: &GxserverPaths,
     model: &ModelRef,
     call: &SoundCall<'_>,
-) -> Result<MadeSound, String> {
+) -> Result<MadeSound, Failure> {
     let provider = model.provider;
     if provider == MediaProviderId::Codex {
-        return codex::make(call);
+        return Ok(codex::make(call)?);
     }
-    let key = keys::read_key(paths, provider)?.ok_or_else(|| {
-        format!(
-            "{} has no API key yet. Add it in Settings > Media Gen.",
-            provider.label()
-        )
-    })?;
+    let key = keys::read_key(paths, provider)
+        .map_err(Failure::unpaid)?
+        .ok_or_else(|| {
+            Failure::unpaid(format!(
+                "{} has no API key yet. Add it in Settings > Media Gen.",
+                provider.label()
+            ))
+        })?;
     match provider {
         MediaProviderId::Openrouter => openrouter::make(&key, call),
         MediaProviderId::Gemini => gemini::make(&key, call),
         MediaProviderId::Fal => fal::make(&key, call),
-        MediaProviderId::Codex | MediaProviderId::Antigravity => {
-            Err(format!("{} can't make sound.", provider.label()))
-        }
+        MediaProviderId::Codex | MediaProviderId::Antigravity => Err(Failure::unpaid(format!(
+            "{} can't make sound.",
+            provider.label()
+        ))),
     }
 }
 
@@ -196,7 +201,7 @@ mod tests {
         let body =
             json!({ "error": { "message": "Bad key sk-or-1234\nsee https://x.example/a?sig=1" } });
         assert_eq!(
-            refusal("OpenRouter", 401, &body, "sk-or-1234"),
+            refusal("OpenRouter", 401, &body, "sk-or-1234").why,
             "OpenRouter said no (HTTP 401): Bad key [key] see [link]"
         );
     }

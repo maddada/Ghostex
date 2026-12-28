@@ -7,22 +7,22 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::{decode_data_uri_or_b64, download_bytes, ProviderCallParams, ProviderOutput};
+use super::{decode_data_uri_or_b64, download_bytes, Failure, ProviderCallParams, ProviderOutput};
 use crate::media::types::MediaKind;
 
 const IMAGE_TIMEOUT: Duration = Duration::from_secs(180);
 const VIDEO_MAX_WAIT: Duration = Duration::from_secs(12 * 60);
 const VIDEO_POLL_EVERY: Duration = Duration::from_secs(6);
 
-pub fn generate(api_key: &str, call: &ProviderCallParams<'_>) -> Result<ProviderOutput, String> {
+pub fn generate(api_key: &str, call: &ProviderCallParams<'_>) -> Result<ProviderOutput, Failure> {
     match call.kind {
         MediaKind::Image | MediaKind::Edit => generate_image(api_key, call),
         MediaKind::Video => generate_video(api_key, call),
-        MediaKind::Audio => Err(super::NOT_A_PICTURE.to_string()),
+        MediaKind::Audio => Err(Failure::unpaid(super::NOT_A_PICTURE)),
     }
 }
 
-fn generate_image(api_key: &str, call: &ProviderCallParams<'_>) -> Result<ProviderOutput, String> {
+fn generate_image(api_key: &str, call: &ProviderCallParams<'_>) -> Result<ProviderOutput, Failure> {
     let agent = ureq::Agent::config_builder()
         .timeout_global(Some(IMAGE_TIMEOUT))
         .http_status_as_error(false)
@@ -62,7 +62,7 @@ fn generate_image(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provid
         .header("x-goog-api-key", api_key.trim())
         .header("Content-Type", "application/json")
         .send(payload.to_string())
-        .map_err(|e| format!("Google AI Studio request failed: {e}"))?;
+        .map_err(|e| Failure::unanswered(&e, format!("Google AI Studio request failed: {e}")))?;
 
     let status = resp.status().as_u16();
     let body: Value = resp
@@ -77,9 +77,12 @@ fn generate_image(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provid
             .pointer("/error/message")
             .and_then(Value::as_str)
             .unwrap_or("Google AI Studio rejected the request");
-        return Err(format!(
-            "Google AI Studio ({}) returned HTTP {status}: {msg}",
-            call.model
+        return Err(Failure::refused(
+            status,
+            format!(
+                "Google AI Studio ({}) returned HTTP {status}: {msg}",
+                call.model
+            ),
         ));
     }
 
@@ -120,12 +123,10 @@ fn generate_image(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provid
         .unwrap_or(
             "No image was returned (prompt may have been blocked or model returned text only).",
         );
-    Err(format!(
-        "Google AI Studio did not return an image: {text_reply}"
-    ))
+    Err(format!("Google AI Studio did not return an image: {text_reply}").into())
 }
 
-fn generate_video(api_key: &str, call: &ProviderCallParams<'_>) -> Result<ProviderOutput, String> {
+fn generate_video(api_key: &str, call: &ProviderCallParams<'_>) -> Result<ProviderOutput, Failure> {
     let agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(60)))
         .http_status_as_error(false)
@@ -165,7 +166,7 @@ fn generate_video(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provid
         .header("x-goog-api-key", api_key.trim())
         .header("Content-Type", "application/json")
         .send(payload.to_string())
-        .map_err(|e| format!("Google Veo request failed: {e}"))?;
+        .map_err(|e| Failure::unanswered(&e, format!("Google Veo request failed: {e}")))?;
 
     let status = resp.status().as_u16();
     let body: Value = resp.body_mut().read_json().unwrap_or(Value::Null);
@@ -174,9 +175,12 @@ fn generate_video(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provid
             .pointer("/error/message")
             .and_then(Value::as_str)
             .unwrap_or("Google AI Studio rejected the video request");
-        return Err(format!(
-            "Google AI Studio ({}) returned HTTP {status}: {msg}",
-            call.model
+        return Err(Failure::refused(
+            status,
+            format!(
+                "Google AI Studio ({}) returned HTTP {status}: {msg}",
+                call.model
+            ),
         ));
     }
 
@@ -190,9 +194,7 @@ fn generate_video(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provid
     let started = Instant::now();
     let done_body = loop {
         if started.elapsed() > VIDEO_MAX_WAIT {
-            return Err(format!(
-                "Google Veo job `{op_name}` timed out after 12 minutes."
-            ));
+            return Err(format!("Google Veo job `{op_name}` timed out after 12 minutes.").into());
         }
         thread::sleep(VIDEO_POLL_EVERY);
         let mut poll = agent
@@ -203,7 +205,8 @@ fn generate_video(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provid
         let pbody: Value = poll.body_mut().read_json().unwrap_or(Value::Null);
         if pbody.get("done").and_then(Value::as_bool) == Some(true) {
             if let Some(err) = pbody.pointer("/error/message").and_then(Value::as_str) {
-                return Err(format!("Google Veo failed: {err}"));
+                // It says itself that it made nothing.
+                return Err(Failure::unpaid(format!("Google Veo failed: {err}")));
             }
             break pbody;
         }
@@ -242,5 +245,9 @@ fn generate_video(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provid
         });
     }
 
-    Err("Google Veo finished without returning a downloadable video.".to_string())
+    Err(
+        "Google Veo finished without returning a downloadable video."
+            .to_string()
+            .into(),
+    )
 }
