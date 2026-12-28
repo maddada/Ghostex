@@ -35,6 +35,7 @@ impl IslandsStage {
         cx: &mut Context<Self>,
     ) {
         self.put_cards_away(of, cx);
+        self.outside_notice_meets_menu(Some(position), cx);
         let Some(items) = self.menu_items(of, cx) else {
             return;
         };
@@ -96,6 +97,7 @@ impl IslandsStage {
         cx: &mut Context<Self>,
     ) {
         self.put_cards_away(DragSource::Tile(id), cx);
+        self.outside_notice_meets_menu(press_position(press), cx);
         let (Some(items), Some(button)) = (self.menu_items(DragSource::Tile(id), cx), button)
         else {
             return;
@@ -106,6 +108,12 @@ impl IslandsStage {
             .toggled_by(menu_trigger(id), press_position(press));
         opener.align = SidebarMenuAlign::Right;
         GhostexGpuiApp::show_native_menu_in_region(&items, opener, room, window, cx);
+    }
+
+    fn outside_notice_meets_menu(&self, press: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+        let _ = self.app.update(cx, |app, _| {
+            app.outside_notice_meets_menu(press);
+        });
     }
 
     /// A chat's Work or Session details card hangs from the same three dots, in a window over this

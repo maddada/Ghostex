@@ -388,13 +388,7 @@ impl GhostexGpuiApp {
                     })
                 });
                 if !injected {
-                    window.push_notification(
-                        gpui_component::notification::Notification::warning(format!(
-                            "{} feedback is not ready on this page.",
-                            BROWSER_FEEDBACK_TOOL_AGENTATION_LABEL
-                        )),
-                        cx,
-                    );
+                    self.say_nothing_to_annotate(cx);
                 }
             }
             BrowserToolbarAction::ProfileMenu => {
