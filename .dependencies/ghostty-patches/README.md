@@ -51,6 +51,14 @@ After a sync always:
    config string: upstream renames values there (Ghostty 1.4 did for
    `copy-on-select`), and the parse matches on literal strings.
 
+7. Move the zmx fork's pin (`build.zig.zon` in the zmx repository) to the same
+   engine. zmx can only pin a repository, so a patch it needs (`src/terminal/`
+   fixes like `0012`) goes on a new branch and tag in maddada/ghostty; use
+   `zig fetch` for the content hash. **Never delete or move a branch
+   `ghostex/vt-…` or a tag `ghostex-vt-…` there**, also not after the pin has
+   moved on: every zmx and Ghostex version that pins the commit can only be
+   built while it can be fetched. The zmx fork's README lists them.
+
 ## The series
 
 - **0001-build-lib-vt-shared-option-and-themes-install** — adds
@@ -141,8 +149,8 @@ After a sync always:
   `ghostty.h` did not change.
 - The root `.gitignore` gained exceptions for `dist/`, where upstream added its
   documentation pages.
-- The zmx fork's `build.zig.zon` pins the same commit plus `0012`, from the
-  branch `ghostex/vt-1.1.0` of maddada/ghostty.
+- The zmx fork's `build.zig.zon` pins the same commit plus `0012`: commit
+  `39d7b642` of maddada/ghostty, by commit and content hash.
 
 ## Rebased in the 2026-11-06 sync (Ghostty 1.4.0 and the frozen C ABI)
 
