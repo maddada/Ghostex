@@ -44,17 +44,18 @@ impl GhostexGpuiApp {
             SETTLED.store(true, Ordering::Relaxed);
             return;
         };
-        let kind = match told_to {
-            ToldTo::WhoUpdates if self.islands_offered() => {
-                // Flow is on already.
-                SETTLED.store(true, Ordering::Relaxed);
-                flow_hello::mark_seen();
-                return;
-            }
-            ToldTo::WhoUpdates => FlowHelloKind::Offer,
-            ToldTo::NewUser => FlowHelloKind::NewUser,
+        let (kind, settled) = match told_to {
+            // Flow is on already.
+            ToldTo::WhoUpdates => (FlowHelloKind::Offer, self.islands_offered()),
+            // Flow was turned off meanwhile.
+            ToldTo::NewUser => (FlowHelloKind::NewUser, !self.islands_offered()),
         };
-        if !window.is_window_active() || !self.flow_hello_may_open(kind, cx) {
+        if settled {
+            SETTLED.store(true, Ordering::Relaxed);
+            flow_hello::mark_seen();
+            return;
+        }
+        if !window.is_window_active() || !self.flow_hello_may_open(cx) {
             QUIET_SINCE.set(None);
             return;
         }
@@ -75,7 +76,7 @@ impl GhostexGpuiApp {
                 let app = cx.weak_entity();
                 cx.defer(move |cx| {
                     let _ = app.update(cx, |app, cx| {
-                        if !app.flow_hello_may_open(kind, cx) {
+                        if !app.flow_hello_may_open(cx) {
                             QUIET_SINCE.set(None);
                             SETTLED.store(false, Ordering::Relaxed);
                         } else if flow_hello::mark_seen() {
@@ -103,14 +104,13 @@ impl GhostexGpuiApp {
     }
 
     /// Everything is there, and nothing else is on screen that wants an answer.
-    fn flow_hello_may_open(&self, kind: FlowHelloKind, cx: &Context<Self>) -> bool {
+    fn flow_hello_may_open(&self, cx: &Context<Self>) -> bool {
         let presentation = self.gx_store.core.presentation();
         let mut open_chats = self.gx_store.core.focus().visible_sessions.iter();
         self.native_sidebar.snapshot.is_some()
             && !self.gx_air_on()
-            // A new user sees it over the window it is about. In the first moments of a new install
-            // Flow still counts as off, so that is no reason to give up on them.
-            && (kind == FlowHelloKind::Offer || self.islands_on())
+            // A new user sees it over the window it is about.
+            && self.islands_offered() == self.islands_on()
             && !self.has_open_app_modal()
             && self.settings_window.is_none()
             && self.titlebar_popup_window.is_none()
