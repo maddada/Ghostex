@@ -86,8 +86,21 @@ pub fn sessions_command(args: &[String]) -> CliResult<()> {
 /// (server/src/server/sessions_list_stream.rs), so both carry the same fields. `write_cache` keeps
 /// the CLI's local fallback copy; gxserver itself, which is the source, passes false.
 pub(crate) fn mobile_summary_value(flags: &Flags, write_cache: bool) -> CliResult<Value> {
-    let result = fetch_session_list_result(flags, ListParts::Everything, write_cache)?;
     let settings = crate::ghostex_cli::settings::read_settings_file().unwrap_or_default();
+    let client_storage = crate::ghostex_cli::rpc::ghostex_home().join("client-storage.sqlite3");
+    mobile_summary_value_with_context(flags, write_cache, settings, &client_storage)
+}
+
+/// Same as [`mobile_summary_value`], using caller-supplied `settings` and `client_storage` path so
+/// unit tests can exercise the full legacy HTTP CLI path without mutating process environment
+/// variables.
+pub(crate) fn mobile_summary_value_with_context(
+    flags: &Flags,
+    write_cache: bool,
+    settings: Map<String, Value>,
+    client_storage: &std::path::Path,
+) -> CliResult<Value> {
+    let result = fetch_session_list_result(flags, ListParts::Everything, write_cache)?;
     // The phone lists no Actions while the Actions extension is off on this computer.
     let actions_on = ghostex_settings_catalog::built_in_extensions::enabled(
         &settings,
@@ -102,7 +115,7 @@ pub(crate) fn mobile_summary_value(flags: &Flags, write_cache: bool) -> CliResul
         flags.truthy("recentPreview"),
     );
     if flags.truthy("flowLanes") {
-        insert_flow_lanes(&mut merged, &Value::Object(settings), flags);
+        insert_flow_lanes_at(&mut merged, &Value::Object(settings), flags, client_storage);
     }
     Ok(Value::Object(merged))
 }

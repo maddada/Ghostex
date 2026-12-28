@@ -10,13 +10,18 @@ use serde_json::{json, Map, Value};
 
 use crate::flow_lanes::{list_from_sidebars, ComputerSidebar};
 use crate::ghostex_cli::args::Flags;
-use crate::ghostex_cli::rpc::{call_gxserver_rpc, ghostex_home};
+use crate::ghostex_cli::rpc::call_gxserver_rpc;
 
 use super::now_ms;
 
 /// Adds the lanes to `summary`. A gxserver that can't say them leaves it as it was, and the phone
 /// lists Classic's projects.
-pub(super) fn insert_flow_lanes(summary: &mut Map<String, Value>, settings: &Value, flags: &Flags) {
+pub(super) fn insert_flow_lanes_at(
+    summary: &mut Map<String, Value>,
+    settings: &Value,
+    flags: &Flags,
+    client_storage: &std::path::Path,
+) {
     let Ok(answer) = call_gxserver_rpc("/api/readFlowLanes", &json!({}), flags) else {
         return;
     };
@@ -37,7 +42,7 @@ pub(super) fn insert_flow_lanes(summary: &mut Map<String, Value>, settings: &Val
         server_id,
         snapshot,
         settings,
-        &ghostex_home().join("client-storage.sqlite3"),
+        client_storage,
     );
 }
 

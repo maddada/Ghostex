@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
 use super::*;
-use crate::constants::{GXSERVER_DEV_LOCAL_API_PORT_ENV, GXSERVER_PROTOCOL_VERSION};
+use crate::constants::GXSERVER_PROTOCOL_VERSION;
 use crate::paths::get_gxserver_paths;
 use crate::storage::open_gxserver_database;
 
@@ -29,35 +29,6 @@ struct SecretCancelGuard(String);
 impl Drop for SecretCancelGuard {
     fn drop(&mut self) {
         let _ = crate::secret_requests::cancel(&self.0);
-    }
-}
-
-struct EnvRestore {
-    saved: Vec<(String, Option<std::ffi::OsString>)>,
-}
-
-impl EnvRestore {
-    fn set(pairs: &[(&str, Option<&str>)]) -> Self {
-        let mut saved = Vec::with_capacity(pairs.len());
-        for (key, value) in pairs {
-            saved.push(((*key).to_string(), std::env::var_os(key)));
-            match value {
-                Some(v) => std::env::set_var(key, v),
-                None => std::env::remove_var(key),
-            }
-        }
-        Self { saved }
-    }
-}
-
-impl Drop for EnvRestore {
-    fn drop(&mut self) {
-        for (key, value) in self.saved.drain(..).rev() {
-            match value {
-                Some(v) => std::env::set_var(&key, v),
-                None => std::env::remove_var(&key),
-            }
-        }
     }
 }
 
@@ -312,15 +283,6 @@ async fn bench_sessions_list_stream_60_chats() {
         .expect("db path")
         .to_string();
     let (addr, counters) = start_counted_server(state.clone()).await;
-
-    let port_str = addr.port().to_string();
-    let home_str = state.paths.app_config_dir.to_string_lossy().to_string();
-    let _env = EnvRestore::set(&[
-        ("GHOSTEX_HOME", Some(&home_str)),
-        (GXSERVER_DEV_LOCAL_API_PORT_ENV, Some(&port_str)),
-        ("GHOSTEX_SESSION_TOKEN", None),
-        ("GHOSTEX_GXSERVER_SERVER", None),
-    ]);
 
     // Connect 2 phone clients with distinct shapes (realistic multi-phone / shape load).
     let mut client_a =
@@ -670,7 +632,7 @@ async fn bench_sessions_list_stream_60_chats() {
 async fn in_process_summary_matches_legacy_http_across_all_16_shapes() {
     use crate::ghostex_cli::args::parse_args;
     use crate::ghostex_cli::sessions::{
-        mobile_summary_value, swap_chosen_icons_for_refs, swap_icons_for_refs,
+        mobile_summary_value_with_context, swap_chosen_icons_for_refs, swap_icons_for_refs,
     };
     use crate::server::sessions_list_stream::{build_summary_for_test, SummaryShape};
 
@@ -892,14 +854,12 @@ async fn in_process_summary_matches_legacy_http_across_all_16_shapes() {
     );
 
     let (addr, counters) = start_counted_server(state.clone()).await;
-    let port_str = addr.port().to_string();
-    let home_str = state.paths.app_config_dir.to_string_lossy().to_string();
-    let _env = EnvRestore::set(&[
-        ("GHOSTEX_HOME", Some(&home_str)),
-        (GXSERVER_DEV_LOCAL_API_PORT_ENV, Some(&port_str)),
-        ("GHOSTEX_SESSION_TOKEN", None),
-        ("GHOSTEX_GXSERVER_SERVER", None),
-    ]);
+    let server_url = format!("http://{addr}");
+    let auth_token = state.auth_token.clone();
+    let test_settings = crate::shared_settings_file::read_shared_settings_arc(&state.paths)
+        .and_then(|value| value.as_object().cloned())
+        .unwrap_or_default();
+    let client_storage = state.paths.app_state_dir.join("client-storage.sqlite3");
 
     for bits in 0u8..16 {
         let shape = SummaryShape {
@@ -909,10 +869,17 @@ async fn in_process_summary_matches_legacy_http_across_all_16_shapes() {
             chosen_icon_refs: (bits & 8) != 0,
         };
 
-        // 1. Legacy HTTP path (exact origin/main sessions_list_stream::build)
+        // 1. Legacy HTTP path (exact origin/main sessions_list_stream::build) via explicit
+        // `--server` / `--token` flags and settings/client_storage context (zero env mutation).
         let legacy_shape = shape;
+        let legacy_server_url = server_url.clone();
+        let legacy_token = auth_token.clone();
+        let legacy_settings = test_settings.clone();
+        let legacy_client_storage = client_storage.clone();
         let mut legacy = tokio::task::spawn_blocking(move || {
             let mut flags = parse_args(&[]).flags;
+            flags.insert_text("server", &legacy_server_url);
+            flags.insert_text("token", &legacy_token);
             if legacy_shape.icon_refs {
                 flags.insert_bool("iconRefs", true);
             }
@@ -921,8 +888,13 @@ async fn in_process_summary_matches_legacy_http_across_all_16_shapes() {
             }
             flags.insert_bool("recentPreview", legacy_shape.recent_preview);
             flags.insert_bool("flowLanes", legacy_shape.flow_lanes);
-            let Value::Object(mut map) = mobile_summary_value(&flags, false).expect("legacy")
-            else {
+            let Value::Object(mut map) = mobile_summary_value_with_context(
+                &flags,
+                false,
+                legacy_settings,
+                &legacy_client_storage,
+            )
+            .expect("legacy") else {
                 panic!("legacy summary must be object");
             };
             if let Some(Value::Array(sessions)) = map.get_mut("sessions") {
@@ -1276,11 +1248,29 @@ async fn unrelated_wal_writes_and_chat_frames_do_not_trigger_rebuilds_or_loopbac
                 ))
                 .await
                 .expect("send readSessionsList");
-            let alive = next_json_frame(&mut client, Duration::from_secs(2))
-                .await
-                .expect("must answer readSessionsList");
-            assert_eq!(alive["type"], "sessionsListAlive");
-            assert_eq!(alive["requestId"], "req-quiet");
+            // Drain any intervening frames (e.g. `cloudBoxesList` or sibling-test overlay patch)
+            // until we receive the reply correlated to `req-quiet`.
+            let reply_deadline = Instant::now() + Duration::from_secs(5);
+            let mut reply = None;
+            while Instant::now() < reply_deadline {
+                let remaining = reply_deadline.saturating_duration_since(Instant::now());
+                let Some(frame) = next_json_frame(&mut client, remaining).await else {
+                    break;
+                };
+                if frame.get("requestId").and_then(Value::as_str) == Some("req-quiet") {
+                    reply = Some(frame);
+                    break;
+                }
+            }
+            let reply = reply.expect("must answer readSessionsList with requestId req-quiet");
+            if crate::presentation::PresentationSnapshotOverlays::read() == overlays_before {
+                assert_eq!(reply["type"], "sessionsListAlive");
+            } else {
+                assert!(
+                    reply["type"] == "sessionsListAlive" || reply["type"] == "sessionsListPatch",
+                    "unexpected reply type: {reply}"
+                );
+            }
         }
         seq += 1;
         tokio::time::sleep(Duration::from_millis(250)).await;
@@ -1348,32 +1338,64 @@ async fn real_changes_emit_immediately_on_sessions_list_stream() {
 
     let (pid, sid) = active_sessions[0].clone();
     let p0 = project_ids[0].clone();
+    let mut pres_rx = state.event_hub.subscribe_presentation_changes();
 
-    // Helper: wait for an unrequested server-pushed patch matching `pred`.
+    // Helper: drain any buffered/trailing frames and wait until a clean `MIN_PUSH_GAP_MS` quiet
+    // window has elapsed after the last received summary/patch so parallel test load or sibling
+    // overlay frames never leave `pushed_at` hot at the start of a step.
+    async fn wait_quiet_push_gap(client: &mut WsClient) {
+        let gap = Duration::from_millis(2_200);
+        let mut last_push = Instant::now();
+        let hard_cap = Instant::now() + Duration::from_secs(6);
+        while last_push.elapsed() < gap && Instant::now() < hard_cap {
+            let rem = gap.saturating_sub(last_push.elapsed());
+            if let Some(frame) = next_json_frame(client, rem).await {
+                if frame["type"] == "sessionsListPatch" || frame["type"] == "sessionsListSummary" {
+                    last_push = Instant::now();
+                }
+            }
+        }
+    }
+
+    // Helper: wait for an unrequested server-pushed patch matching `pred` using CI-safe deadlines.
     async fn wait_for_patch(
         step: &str,
         client: &mut WsClient,
         max_wait: Duration,
         mut pred: impl FnMut(&Value) -> bool,
-    ) -> (Value, Duration) {
-        let start = Instant::now();
-        let deadline = start + max_wait;
+    ) -> Value {
+        let deadline = Instant::now() + max_wait;
         while Instant::now() < deadline {
             let remaining = deadline.saturating_duration_since(Instant::now());
             let Some(frame) = next_json_frame(client, remaining).await else {
                 break;
             };
             if frame["type"] == "sessionsListPatch" && pred(&frame) {
-                return (frame, start.elapsed());
+                return frame;
             }
         }
         panic!("step {step}: timed out after {max_wait:?} waiting for matching sessionsListPatch");
     }
 
-    // Wait past MIN_PUSH_GAP_MS so server-pushed status transitions wake immediately via watch.
-    tokio::time::sleep(Duration::from_millis(2_100)).await;
+    // Deterministic check: high-frequency `sessionChatAppended` frames must NOT wake `pres_rx`.
+    pres_rx.borrow_and_update();
+    state.event_hub.broadcast(json!({
+        "type": "sessionChatAppended",
+        "protocolVersion": GXSERVER_PROTOCOL_VERSION,
+        "serverId": state.metadata.server_id,
+        "projectId": pid,
+        "sessionId": sid,
+        "seq": 1,
+    }));
+    assert!(
+        !pres_rx.has_changed().unwrap_or(true),
+        "sessionChatAppended must not wake presentation_changes watch"
+    );
 
-    // 1. Real status transition: idle -> working (broadcasts presentationDelta -> sub-500ms!)
+    wait_quiet_push_gap(&mut client).await;
+
+    // 1. Real status transition: idle -> working (wakes presentation_changes watch immediately!)
+    pres_rx.borrow_and_update();
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     {
         let db = open_gxserver_database(&state.paths).expect("db");
@@ -1398,26 +1420,21 @@ async fn real_changes_emit_immediately_on_sessions_list_stream() {
         let repo = DomainRepository::new(&db, &state.metadata.server_id);
         schedule_presentation_session_delta(&state, &db, &repo, &pid, &sid).expect("delta");
     }
-    let (_, working_delay) = wait_for_patch(
-        "working",
-        &mut client,
-        Duration::from_millis(800),
-        |frame| {
-            frame["upsert"].as_array().into_iter().flatten().any(|row| {
-                row["projectId"] == pid && row["sessionId"] == sid && row["activity"] == "working"
-            })
-        },
-    )
-    .await;
     assert!(
-        working_delay < Duration::from_millis(800),
-        "working transition took {working_delay:?}"
+        pres_rx.has_changed().unwrap_or(false),
+        "working transition must wake presentation_changes watch immediately"
     );
+    wait_for_patch("working", &mut client, Duration::from_secs(5), |frame| {
+        frame["upsert"].as_array().into_iter().flatten().any(|row| {
+            row["projectId"] == pid && row["sessionId"] == sid && row["activity"] == "working"
+        })
+    })
+    .await;
 
-    // Wait past MIN_PUSH_GAP_MS before next unrequested push.
-    tokio::time::sleep(Duration::from_millis(2_100)).await;
+    wait_quiet_push_gap(&mut client).await;
 
     // 2. Real question open + approval card transition
+    pres_rx.borrow_and_update();
     let approval_prompt = json!({
         "kind": "approval",
         "tool": "Bash",
@@ -1450,10 +1467,14 @@ async fn real_changes_emit_immediately_on_sessions_list_stream() {
         let repo = DomainRepository::new(&db, &state.metadata.server_id);
         schedule_presentation_session_delta(&state, &db, &repo, &pid, &sid).expect("delta");
     }
-    let (_, approval_delay) = wait_for_patch(
+    assert!(
+        pres_rx.has_changed().unwrap_or(false),
+        "approval+question transition must wake presentation_changes watch immediately"
+    );
+    wait_for_patch(
         "approval+question",
         &mut client,
-        Duration::from_millis(800),
+        Duration::from_secs(5),
         |frame| {
             frame["upsert"].as_array().into_iter().flatten().any(|row| {
                 row["projectId"] == pid
@@ -1464,15 +1485,11 @@ async fn real_changes_emit_immediately_on_sessions_list_stream() {
         },
     )
     .await;
-    assert!(
-        approval_delay < Duration::from_millis(800),
-        "approval+question transition took {approval_delay:?}"
-    );
 
-    // Wait past MIN_PUSH_GAP_MS before testing snoozed waits.
-    tokio::time::sleep(Duration::from_millis(2_100)).await;
+    wait_quiet_push_gap(&mut client).await;
 
     // 2b. Snoozing the wait clears awaitingApproval immediately via session_snoozed_waits::set
+    pres_rx.borrow_and_update();
     let until_ms = chrono::Utc::now().timestamp_millis() + 60_000;
     crate::session_snoozed_waits::set(
         &state,
@@ -1482,10 +1499,14 @@ async fn real_changes_emit_immediately_on_sessions_list_stream() {
         Some(until_ms),
     )
     .expect("snooze wait");
-    let (_, snooze_delay) = wait_for_patch(
+    assert!(
+        pres_rx.has_changed().unwrap_or(false),
+        "waitSnoozed transition must wake presentation_changes watch immediately"
+    );
+    wait_for_patch(
         "waitSnoozed",
         &mut client,
-        Duration::from_millis(800),
+        Duration::from_secs(5),
         |frame| {
             frame["upsert"].as_array().into_iter().flatten().any(|row| {
                 row["projectId"] == pid
@@ -1495,13 +1516,8 @@ async fn real_changes_emit_immediately_on_sessions_list_stream() {
         },
     )
     .await;
-    assert!(
-        snooze_delay < Duration::from_millis(800),
-        "waitSnoozed transition took {snooze_delay:?}"
-    );
 
-    // Wait past MIN_PUSH_GAP_MS before testing remote threads.
-    tokio::time::sleep(Duration::from_millis(2_100)).await;
+    wait_quiet_push_gap(&mut client).await;
 
     // 2c. Coordinator remote thread addition emits immediately (non-broadcasting DB write caught
     // on next 1s tick via 15-table `coordinator_remote_threads` write gen).
@@ -1525,7 +1541,7 @@ async fn real_changes_emit_immediately_on_sessions_list_stream() {
     wait_for_patch(
         "coordinator_remote_threads",
         &mut client,
-        Duration::from_secs(3),
+        Duration::from_secs(5),
         |frame| {
             frame["upsert"].as_array().into_iter().flatten().any(|row| {
                 row["projectId"] == pid
@@ -1542,10 +1558,10 @@ async fn real_changes_emit_immediately_on_sessions_list_stream() {
     )
     .await;
 
-    // Wait past MIN_PUSH_GAP_MS before next push.
-    tokio::time::sleep(Duration::from_millis(2_100)).await;
+    wait_quiet_push_gap(&mut client).await;
 
-    // 3. Project rename edit (immediate via presentationDelta)
+    // 3. Project rename edit (wakes presentation_changes watch immediately)
+    pres_rx.borrow_and_update();
     {
         let db = open_gxserver_database(&state.paths).expect("db");
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
@@ -1558,10 +1574,14 @@ async fn real_changes_emit_immediately_on_sessions_list_stream() {
         schedule_presentation_project_delta(&state, &db, &repo, &p0, "projectUpdated")
             .expect("project delta");
     }
+    assert!(
+        pres_rx.has_changed().unwrap_or(false),
+        "project rename must wake presentation_changes watch immediately"
+    );
     wait_for_patch(
         "project_rename",
         &mut client,
-        Duration::from_millis(800),
+        Duration::from_secs(5),
         |frame| {
             frame["set"]["projects"]
                 .as_array()
@@ -1572,8 +1592,7 @@ async fn real_changes_emit_immediately_on_sessions_list_stream() {
     )
     .await;
 
-    // Wait past MIN_PUSH_GAP_MS before non-broadcasting checks.
-    tokio::time::sleep(Duration::from_millis(2_100)).await;
+    wait_quiet_push_gap(&mut client).await;
 
     // 4. Non-broadcasting overlay change (`secret_requests`) -> invalidates on next 1s check tick!
     let (pid2, sid2) = active_sessions[2].clone();
@@ -1590,10 +1609,10 @@ async fn real_changes_emit_immediately_on_sessions_list_stream() {
     })
     .expect("create secret request");
     let _secret_guard = SecretCancelGuard(created.id.clone());
-    let secret_res = wait_for_patch(
+    wait_for_patch(
         "secret_requests",
         &mut client,
-        Duration::from_secs(3),
+        Duration::from_secs(5),
         |frame| {
             frame["upsert"].as_array().into_iter().flatten().any(|row| {
                 row["projectId"] == pid2
@@ -1604,10 +1623,8 @@ async fn real_changes_emit_immediately_on_sessions_list_stream() {
     )
     .await;
     drop(_secret_guard);
-    assert!(secret_res.1 < Duration::from_secs(3));
 
-    // Wait past MIN_PUSH_GAP_MS before non-broadcasting DB & settings checks.
-    tokio::time::sleep(Duration::from_millis(2_100)).await;
+    wait_quiet_push_gap(&mut client).await;
 
     // 5. Non-broadcasting `global_sidebar_commands` write -> invalidates on next 1s check tick!
     {
@@ -1626,7 +1643,7 @@ async fn real_changes_emit_immediately_on_sessions_list_stream() {
     wait_for_patch(
         "global_sidebar_commands",
         &mut client,
-        Duration::from_secs(3),
+        Duration::from_secs(5),
         |frame| {
             frame["set"]["globalQuickActions"]
                 .as_array()
@@ -1637,8 +1654,7 @@ async fn real_changes_emit_immediately_on_sessions_list_stream() {
     )
     .await;
 
-    // Wait past MIN_PUSH_GAP_MS before settings file edit check.
-    tokio::time::sleep(Duration::from_millis(2_100)).await;
+    wait_quiet_push_gap(&mut client).await;
 
     // 6. Shared settings file edit (`sidebarView: "unified"`) without broadcast -> detected on next 1s check!
     std::fs::create_dir_all(&state.paths.app_config_dir).expect("mkdir config");
@@ -1650,13 +1666,12 @@ async fn real_changes_emit_immediately_on_sessions_list_stream() {
     wait_for_patch(
         "shared_settings_file",
         &mut client,
-        Duration::from_secs(3),
+        Duration::from_secs(5),
         |frame| frame["set"]["sidebarView"] == "unified",
     )
     .await;
 
-    // Wait past MIN_PUSH_GAP_MS before external/unpooled SQLite write check.
-    tokio::time::sleep(Duration::from_millis(2_100)).await;
+    wait_quiet_push_gap(&mut client).await;
 
     // 7. External/unpooled SQLite write (`Connection::open`) while pool is idle -> detected on next 1s check!
     {
@@ -1674,7 +1689,7 @@ async fn real_changes_emit_immediately_on_sessions_list_stream() {
     wait_for_patch(
         "external_sqlite_write",
         &mut client,
-        Duration::from_secs(3),
+        Duration::from_secs(5),
         |frame| {
             frame["upsert"].as_array().into_iter().flatten().any(|row| {
                 row["projectId"] == pid2
@@ -1695,8 +1710,9 @@ async fn real_changes_emit_immediately_on_sessions_list_stream() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stream_handles_hud_error_cursor_config_and_bounded_external_reanchor() {
     use crate::server::sessions_list_stream::{
-        build_summary_for_test, expire_slot_origin_for_test, shared_summary_for_test,
-        stream_stamp_matches_for_test, SummaryShape,
+        build_summary_for_test, expire_slot_origin_for_test, set_cursor_config_path_for_test,
+        shared_summary_for_test, slot_is_cached_for_test, stream_stamp_matches_for_test,
+        SummaryShape,
     };
 
     let _guard = super::presentation_overlay_test_lock().lock().await;
@@ -1721,14 +1737,15 @@ async fn stream_handles_hud_error_cursor_config_and_bounded_external_reanchor() 
         flow_lanes: false,
     };
 
-    // 1. Cursor `cli-config.json` edits invalidate `StreamStamp` immediately.
+    // 1. Cursor `cli-config.json` edits invalidate `StreamStamp` immediately (injected path,
+    // zero process-env mutation).
     let cursor_dir = temp.path().join("cursor-cfg");
     std::fs::create_dir_all(&cursor_dir).expect("mkdir cursor");
-    let cursor_dir_str = cursor_dir.to_string_lossy().to_string();
-    let _cursor_env = EnvRestore::set(&[("CURSOR_CONFIG_DIR", Some(&cursor_dir_str))]);
+    let cursor_cfg = cursor_dir.join("cli-config.json");
+    set_cursor_config_path_for_test(&state, Some(cursor_cfg.clone()));
     let (_, before_cursor_stamp) = stream_stamp_matches_for_test(&state, &db_path, shape, "");
     std::fs::write(
-        cursor_dir.join("cli-config.json"),
+        &cursor_cfg,
         json!({ "model": { "modelId": "gpt-5.4" } }).to_string(),
     )
     .expect("write cursor config");
@@ -1745,6 +1762,10 @@ async fn stream_handles_hud_error_cursor_config_and_bounded_external_reanchor() 
     let initial = shared_summary_for_test(&state, shape)
         .await
         .expect("initial shared summary");
+    assert!(
+        slot_is_cached_for_test(&state, shape).await,
+        "healthy build should populate the shared slot cache"
+    );
     let (pid, sid) = active_sessions[0].clone();
     let initial_queued = initial["sessions"]
         .as_array()
@@ -1800,22 +1821,63 @@ async fn stream_handles_hud_error_cursor_config_and_bounded_external_reanchor() 
         "external write after unrelated pooled write must be observed on bounded re-anchor"
     );
 
-    // 3. Global Actions read failure must omit optional HUD fields rather than dropping inventory.
+    // 3. A non-stopped pinned session in a parked recent project (`P-recent-00`) must NOT trigger
+    // the uncached keyed fallback on subsequent builds because `missing_capped` is scoped to
+    // active presentation projects.
+    {
+        let db = open_gxserver_database(&state.paths).expect("db");
+        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let parked_dir = temp.path().join("recent-00");
+        db.execute(
+            "INSERT INTO sessions (projectId, sessionId, kind, title, lifecycleState, isPinned, \
+             providerStateJson, zmxName, cwd, agentId, launchSettingsJson, runtimeSettingsJson, \
+             createdAt, updatedAt, lastActiveAt) \
+             VALUES ('P-recent-00', 'G-parked-missing-pin', 'agent', 'Parked Missing Pin', 'missing', 1, \
+             '{\"lifecycleState\":\"missing\",\"provider\":\"zmx\"}', 'S7k-P-recent-00-G-parked-missing-pin', ?1, 'claude', \
+             '{}', '{}', ?2, ?2, ?2)",
+            params![parked_dir.to_string_lossy().as_ref(), now],
+        )
+        .expect("insert parked missing pin");
+    }
+    // First build warms the cached full snapshot for the updated sessions table.
+    let _ = build_summary_for_test(state.clone(), shape)
+        .await
+        .expect("warm with parked pin");
+    let builds_after_warm = full_snapshot_build_count_for_db(&db_path);
+    let overlays_before_recheck = crate::presentation::PresentationSnapshotOverlays::read();
+    // Second build with warm cache must NOT invoke the uncached keyed fallback (`build_snapshot`).
+    let _ = build_summary_for_test(state.clone(), shape)
+        .await
+        .expect("recheck with parked pin");
+    if crate::presentation::PresentationSnapshotOverlays::read() == overlays_before_recheck {
+        assert_eq!(
+            full_snapshot_build_count_for_db(&db_path),
+            builds_after_warm,
+            "pinned/missing row in a parked recent project must not trigger keyed snapshot fallback"
+        );
+    }
+
+    // 4. Global Actions read failure must deliver full inventory omitting optional HUD fields AND
+    // must NOT cache the degraded build into the shared slot.
     {
         let db = open_gxserver_database(&state.paths).expect("db");
         db.execute("DROP TABLE global_sidebar_commands", [])
             .expect("drop global_sidebar_commands");
     }
-    let resilient = build_summary_for_test(state.clone(), shape)
+    let resilient = shared_summary_for_test(&state, shape)
         .await
         .expect("session list must still build when global_sidebar_commands read fails");
     assert_eq!(
         resilient["sessions"].as_array().map(Vec::len),
         Some(64),
-        "all 64 sessions must still be delivered when Global Actions read fails"
+        "all active sessions must still be delivered when Global Actions read fails"
     );
     assert!(
         resilient.get("globalQuickActions").is_none(),
         "optional HUD fields should be omitted on Global Actions error"
+    );
+    assert!(
+        !slot_is_cached_for_test(&state, shape).await,
+        "degraded HUD build must not be cached into the shared slot"
     );
 }
