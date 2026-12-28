@@ -21,6 +21,10 @@ impl NativeChatView {
     /// that is still short or still near the top continues without another
     /// wheel event.
     pub(super) fn load_earlier_if_near_top(&mut self, cx: &mut Context<Self>) {
+        // The rows of a last picture are not the chat's own yet (last_picture.rs).
+        if self.opening.is_some() {
+            return;
+        }
         self.release_history_at_tail(cx);
         if self.snapshot["hasMore"] != true || self.snapshot["loadingEarlier"] == true {
             return;

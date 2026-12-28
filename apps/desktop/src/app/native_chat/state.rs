@@ -745,6 +745,14 @@ pub(crate) struct NativeChatView {
     pub(super) board_dock_host: Entity<super::coordinator_board::CoordinatorBoardDockHost>,
     /// The docked Session Details panel's own view so scrolling it never notifies `NativeChatView`.
     pub(super) session_details_dock_host: Entity<super::session_details::SessionDetailsDockHost>,
+    /// The chat has not shown its own contents yet (last_picture.rs).
+    pub(super) opening: Option<super::last_picture::Opening>,
+    /// The text its last picture put in the chat box, until its own draft is read.
+    pub(super) last_picture_draft: Option<String>,
+    /// Whether account emails were hidden when `snapshot` came.
+    pub(super) without_emails: bool,
+    /// When the pane came back on screen, until the view has caught up with what it missed.
+    pub(super) back_since: Option<web_time::Instant>,
     /// The loading hold and the fade that ends it (transcript_reveal.rs).
     pub(super) transcript_reveal: super::transcript_reveal::TranscriptReveal,
     /// Painted bounds of the composer overlay band (`ComposerHost`) so pointer/wheel handlers in
@@ -754,9 +762,12 @@ pub(crate) struct NativeChatView {
     pub(super) composer_outer_height: std::rc::Rc<std::cell::Cell<f32>>,
     /// Whether this frame overlays `ComposerHost` on top of a fixed-height `TranscriptHost`.
     pub(super) composer_overlay_active: bool,
-    /// The last frame drew rows, so the chat box over them has been measured with what it holds
-    /// beside them (`composer_overlay_active`).
+    /// The last frame drew rows, and whether the one before it had none.
     pub(super) rows_drawn: bool,
+    pub(super) first_rows: bool,
+    /// How far above the stage's bottom the overlaid rows were last laid out to end
+    /// (transcript_stage.rs).
+    pub(super) rows_end: std::rc::Rc<std::cell::Cell<f32>>,
     /// The transcript minimap's dashes, hover and measured column (minimap.rs).
     pub(super) minimap: super::minimap::MinimapState,
     /// The subagent viewer's list, kept apart so opening it never disturbs the main transcript's scroll.
@@ -956,7 +967,7 @@ impl NativeChatView {
         } else {
             ghostex_gx_chat_core::composer::policy::DESKTOP_COMPOSER_PLACEHOLDER
         };
-        Self {
+        let mut chat = Self {
             draft_id: format!(
                 "{}-{}",
                 config.client_id,
@@ -1248,11 +1259,17 @@ impl NativeChatView {
             jump_down_host,
             board_dock_host,
             session_details_dock_host,
+            opening: None,
+            last_picture_draft: None,
+            without_emails: false,
+            back_since: None,
             transcript_reveal: Default::default(),
             composer_outer_bounds: Default::default(),
             composer_outer_height: Default::default(),
             composer_overlay_active: false,
             rows_drawn: false,
+            first_rows: true,
+            rows_end: Default::default(),
             minimap: Default::default(),
             subagent_list,
             subagent_focus: cx.focus_handle(),
@@ -1276,7 +1293,9 @@ impl NativeChatView {
             right_rail_reach: 0.0,
             where_pill_shows_project: false,
             where_copied: None,
-        }
+        };
+        chat.open_on_last_picture(cx);
+        chat
     }
 
     pub(crate) fn composer_painted_focused(&self) -> bool {
@@ -1784,6 +1803,12 @@ impl NativeChatView {
     pub(crate) fn invoke(&mut self, action: Value, cx: &mut Context<Self>) {
         // A pick in the dock ask panel's ⋯ menu closes the panel as it goes (dock_ask_modal.rs).
         let action = self.unwrap_dock_ask_command(action, cx);
+        if self.shows_last_picture()
+            && let Some(kind) = action["type"].as_str()
+            && kind.starts_with("answer")
+        {
+            return;
+        }
         // Picked in an account card's dropdown (notice.rs `notice_action_menu_rows`): the app's own
         // Settings, never the chat core.
         if action.get("type").and_then(Value::as_str) == Some("openAccountsSettings") {
@@ -2049,6 +2074,9 @@ impl NativeChatView {
             match output {
                 ChatRuntimeOutput::Drained(output) => {
                     saw_drained = true;
+                    let Some(output) = self.hold_while_opening(output, cx) else {
+                        continue;
+                    };
                     changed |= self.apply_output(output, &mut row_details_before, cx);
                 }
                 ChatRuntimeOutput::Error(error) => {
@@ -2057,7 +2085,11 @@ impl NativeChatView {
                 }
             }
         }
+        for output in self.opening_ends(cx).into_iter().flatten() {
+            changed |= self.apply_output(output, &mut row_details_before, cx);
+        }
         if saw_drained {
+            self.caught_up_after_coming_back();
             // Whatever the batch carried, the host thread is alive (send_watch.rs); check once
             // against the settled items instead of rescanning on every intermediate frame.
             self.note_send_progress();
@@ -2099,6 +2131,7 @@ impl NativeChatView {
             && (dock_changed || self.snapshot["workDock"].is_object())
             && !self.config.sidebar_session_id.is_empty()
             && !self.document_paused
+            && self.opening.is_none()
         {
             let ping_count = self.snapshot["workDock"]["pingCount"].as_u64().unwrap_or(0);
             let async_q = u64::from(self.snapshot["asyncQuestion"].is_object());
@@ -2178,7 +2211,7 @@ impl NativeChatView {
 
     /// Applies one drained frame; returns whether anything changed and lazily captures the
     /// pre-batch `row_details` via `std::mem::replace` only when `rowDetails` actually mutates.
-    fn apply_output(
+    pub(super) fn apply_output(
         &mut self,
         output: DrainedFrame,
         row_details_before: &mut Option<Value>,
@@ -2241,6 +2274,7 @@ impl NativeChatView {
             .as_object_mut()
             .and_then(|output| output.remove("snapshot"))
         {
+            self.without_emails = crate::app::screenshot_mode::account_emails_hidden();
             self.retain_launch_welcome(&mut snapshot);
             if !self.staged_pending_actions.is_empty() {
                 for key in [
@@ -2323,6 +2357,7 @@ impl NativeChatView {
                             (self.draft_revision > 0 && !self.draft.is_empty())
                                 .then(|| self.draft.clone())
                         });
+                    let (local_draft, went_on_from_picture) = self.early_text(local_draft);
                     let entry = &request["params"]["entry"];
                     self.config.client_id = request["params"]["clientId"].as_str().unwrap_or_default().to_string();
                     self.draft_id = entry["version"]["draftId"].as_str().unwrap_or_default().to_string();
@@ -2331,6 +2366,7 @@ impl NativeChatView {
                     // Text that went in before the chat box was ready (typed keys or a review
                     // comment pill) joins the restored draft.
                     let draft = match &local_draft {
+                        Some(local) if went_on_from_picture => local.clone(),
                         Some(local) => ghostex_gx_chat_core::composer::view_drafts::join_early_text(
                             &restored,
                             entry["updatedAt"].as_f64(),

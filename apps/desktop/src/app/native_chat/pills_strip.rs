@@ -135,6 +135,8 @@ pub(super) struct PillsStripCells {
     shown: Cell<bool>,
     change: Cell<Option<(Option<Instant>, bool, u64)>>,
     changes: Cell<u64>,
+    /// The strip came or went while the chat was out of sight, if it did.
+    pub(super) at_once: Cell<bool>,
     /// The change whose end already has a redraw booked.
     settle_booked: Cell<Option<u64>>,
 }
@@ -885,9 +887,10 @@ impl NativeChatView {
         let shown = self.pills_strip_shown();
         let cells = &self.pills_strip;
         // CDXC:SessionChat 2026-12-27 WHY: a chat's first draw has no rows and mostly no pills yet, so the strip slid open right after the text came and pushed it up 36px, each time a chat was opened (user: "it's like shifting the session transcript down a bit then up every time"). What a chat opens with is there at once; only a strip that comes or goes later eases.
-        let chat_opens = !self.composer_overlay_active
-            && (self.list.item_count() > 0
-                || self.transcript_loading_stage(&self.snapshot).is_some());
+        let chat_opens = cells.at_once.take()
+            || self.first_rows
+                && (self.list.item_count() > 0
+                    || self.transcript_loading_stage(&self.snapshot).is_some());
         if cells.shown.replace(shown) != shown {
             let generation = cells.changes.get() + 1;
             cells.changes.set(generation);
