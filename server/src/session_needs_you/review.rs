@@ -650,6 +650,7 @@ pub(crate) fn resume(state: Arc<AppState>) {
         let paths = state.paths.clone();
         let jobs = tokio::task::spawn_blocking(move || {
             super::review_old::sort_once(&state);
+            crate::session_chat_open_questions::put_back_lost_opens_once(&state);
             let Ok(db) = crate::storage::open_gxserver_database(&paths) else {
                 return Vec::new();
             };
