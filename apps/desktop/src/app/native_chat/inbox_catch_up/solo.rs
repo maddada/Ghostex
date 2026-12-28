@@ -170,16 +170,14 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let close = close.clone();
-        round_control(
+        scaled_control_button(
             "inbox-notice-close",
             "titlebar/x.svg",
-            p.neutral_button_fills(),
-            p.card_muted,
-            p,
+            "Close; it stays in your Inbox",
+            ControlGlass::for_theme(p.light),
+            p.scale,
         )
-        .aria_label("Close")
         .on_click(cx.listener(move |this, _, _, cx| this.invoke(close.clone(), cx)))
-        .with_tip("Close; it stays in your Inbox")
         .into_any_element()
     }
 
