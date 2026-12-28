@@ -443,30 +443,43 @@ impl NativeChatView {
     /// page gave.
     #[cfg(not(ghostex_web))]
     pub(super) fn pick_exported_answers(&mut self, cx: &mut Context<Self>) {
+        use crate::app::helpers::file_dialog::*;
+
         let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
             prompt: Some("Import answers".into()),
         });
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else {
-                return;
-            };
-            let paths = paths
-                .into_iter()
-                .map(|path| path.to_string_lossy().into_owned())
-                .collect();
-            let _ = this.update(cx, |this, cx| {
-                if !this.import_exported_answers(paths, cx).is_empty() {
+        cx.spawn(async move |this, cx| match await_file_dialog(paths).await {
+            FileDialogOutcome::Picked(paths) => {
+                let paths = paths
+                    .into_iter()
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .collect();
+                let _ = this.update(cx, |this, cx| {
+                    if !this.import_exported_answers(paths, cx).is_empty() {
+                        cx.emit(super::state::NativeChatEvent::Host(json!({
+                            "type": "toast",
+                            "level": "warning",
+                            "title": "Answers not imported",
+                            "description": "Choose the .json file that an exported page gave.",
+                        })));
+                    }
+                });
+            }
+            FileDialogOutcome::Cancelled => {}
+            FileDialogOutcome::Unavailable(reason) => {
+                log_file_dialog_unavailable("sessionChat.importAnswers", &reason);
+                let _ = this.update(cx, |_, cx| {
                     cx.emit(super::state::NativeChatEvent::Host(json!({
                         "type": "toast",
                         "level": "warning",
-                        "title": "Answers not imported",
-                        "description": "Choose the .json file that an exported page gave.",
+                        "title": FileDialogKind::File.title(),
+                        "description": "Drop the answers file onto the chat box instead.",
                     })));
-                }
-            });
+                });
+            }
         })
         .detach();
     }
