@@ -477,7 +477,10 @@ impl GhostexGpuiApp {
                     .into(),
             );
         }
-        lines.push("Its own files and chats stay on it. So does an SSH password or key of its own that this computer accepts.".into());
+        lines.push("Its own files and chats stay on it.".into());
+        // Signed in that way it is this computer's user, whom Ghostex can't keep out, and its app
+        // connects again by itself.
+        lines.push("If it signs in here over SSH with its own password or key, it can still open this computer until you take that away.".into());
         lines
     }
 

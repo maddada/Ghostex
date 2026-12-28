@@ -35,7 +35,7 @@ const ABOUT: &[(&str, &str)] = &[
     ),
     (
         "Removing a computer",
-        "It ends everything between that computer and this one, and its agents can’t reach any of your computers any more. One that’s offline still trusts it until it’s back. If you connected it to another of your computers by itself, remove it there too. An SSH password or key of its own stays.",
+        "It ends everything between that computer and this one, and its agents can’t reach any of your computers any more. One that’s offline still trusts it until it’s back. If you connected it to another of your computers by itself, remove it there too. One that signs in over SSH with its own password or key can still open this computer until you take that away.",
     ),
     (
         "Who can change this",
