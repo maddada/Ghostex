@@ -1,7 +1,7 @@
 //! A freshly installed Windows app puts its settings file over the one of a WSL Ghostex already in
 //! use (settings_sync/settings_file_owner.rs): it must change nothing on the other computers.
 
-use super::settings_sync_follow_main::{existing, meet, Computer};
+use super::settings_sync_follow_main::{existing, follow, meet, Computer};
 use super::settings_sync_unsend::synced;
 use super::*;
 
@@ -125,4 +125,37 @@ async fn an_app_that_moves_to_a_wsl_that_synced_with_nobody_keeps_its_settings()
         assert_ne!(computer.settings()["chatQueueWhileWorking"], json!(true));
     }
     assert_eq!(wsl.settings()[SPACES], own[SPACES]);
+}
+
+#[tokio::test]
+async fn an_app_that_moves_to_a_wsl_with_a_main_computer_follows_it_and_can_go_back() {
+    let mut main = Computer::new("S1a", existing(json!({ "chatCopyOnSelect": true }))).await;
+    let old = existing(json!({ "chatInboxReplyArrow": false }));
+    let mut wsl = Computer::new("S2b", old).await;
+    follow(&mut main, &mut wsl).await;
+    main.call(
+        "/api/turnOnSettingsSync",
+        json!({ "switches": ["syncEverythingElse"] }),
+    )
+    .await;
+    meet(&mut main, &mut wsl).await;
+    assert_ne!(wsl.settings()["chatInboxReplyArrow"], json!(false));
+    let own = main.settings();
+
+    // The new app's user had chosen something: the main computer's setting wins there too.
+    wsl.write(moved_in(json!({ "chatTypeToReply": false })));
+    round_alone(&mut wsl).await;
+    meet(&mut main, &mut wsl).await;
+    assert_eq!(main.settings(), own);
+    assert_ne!(wsl.settings()["chatTypeToReply"], json!(false));
+    assert_eq!(wsl.settings()["chatCopyOnSelect"], json!(true));
+
+    // Go back brings that choice back here, and nothing of the app before it.
+    wsl.call("/api/restoreSettingsSyncBackup", json!({})).await;
+    wsl.app_saves().await;
+    meet(&mut main, &mut wsl).await;
+    assert_eq!(wsl.settings()["chatTypeToReply"], json!(false));
+    assert_ne!(wsl.settings()["chatInboxReplyArrow"], json!(false));
+    assert_ne!(wsl.settings()["chatCopyOnSelect"], json!(true));
+    assert_ne!(main.settings()["chatTypeToReply"], json!(false));
 }

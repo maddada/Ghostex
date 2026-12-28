@@ -2,7 +2,7 @@
 //! (packages/settings-catalog/src/windows_app.rs, which has the reason).
 
 use ghostex_gx_core::settings_sync::{
-    category_setting_values, setting_of_sync_key, PRIMARY_CATEGORY,
+    category_setting_values, setting_of_sync_key, PRIMARY_CATEGORY, SYNC_CATEGORIES,
 };
 use ghostex_settings_catalog::windows_app::{WindowsAppProfile, PROFILE_KEY};
 use serde_json::Value;
@@ -22,6 +22,8 @@ impl Engine<'_> {
     /// Before anything reads what changed: in another app's settings file only what its user chose
     /// is a change. A default, or what its first start saved, seeds as a new computer's does, and
     /// what is synced comes back to the app. So do the Sync switches, which gxserver sets itself.
+    /// Where this computer follows a main one, not even a choice goes out: whatever a computer had
+    /// before it follows is replaced and kept for Go back (follow_main.rs).
     pub(super) fn meet_settings_file(&mut self) {
         let Some(app) = self.windows_app_profile() else {
             return;
@@ -41,6 +43,15 @@ impl Engine<'_> {
             }
             return;
         }
+        let following: Vec<&str> = SYNC_CATEGORIES
+            .iter()
+            .map(|category| category.prefix)
+            .filter(|prefix| {
+                self.primary().is_some()
+                    && !self.is_primary()
+                    && self.enabled(&format!("{prefix}/"))
+            })
+            .collect();
         let mut baselines = std::mem::take(&mut self.store.value_baselines);
         for (prefix, baseline) in &mut baselines {
             let (_, defaults) = category_setting_values(prefix, self.settings());
@@ -50,12 +61,14 @@ impl Engine<'_> {
                 };
                 let saved = self.settings().and_then(|settings| settings.get(setting));
                 prefix != PRIMARY_CATEGORY
+                    && !following.contains(&prefix.as_str())
                     && !defaults.contains(key)
                     && (saved.is_none() || saved != app.started_with.get(setting))
                     && !self.unsend_only_started_so(key)
             });
         }
         self.store.value_baselines = baselines;
+        self.start_settings_copy_over(&following);
         self.store.settings_file_greetings = GREETINGS;
     }
 

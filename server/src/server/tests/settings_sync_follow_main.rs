@@ -50,7 +50,7 @@ impl Computer {
         serde_json::from_slice(&fs::read(self.file()).expect("settings file")).expect("settings")
     }
 
-    async fn call(&self, path: &str, params: Value) -> Value {
+    pub(super) async fn call(&self, path: &str, params: Value) -> Value {
         self.send(path, json!({ "params": params })).await
     }
 
@@ -170,7 +170,7 @@ fn decided_long_ago(computer: &Computer) {
 
 /// `main` picked as the main computer and met by `other`, with Everything else still undecided, as
 /// on an install from before it existed.
-async fn follow(main: &mut Computer, other: &mut Computer) {
+pub(super) async fn follow(main: &mut Computer, other: &mut Computer) {
     decided_long_ago(main);
     decided_long_ago(other);
     meet(main, other).await;
