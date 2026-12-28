@@ -17,6 +17,13 @@ struct Proof {
     saved: bool,
 }
 
+impl Proof {
+    /// They proved the same key: one computer, saved twice.
+    fn same_as(&self, other: &Self) -> bool {
+        self.keys.iter().any(|key| other.keys.contains(key))
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ComputerKeys(Vec<Proof>);
 
@@ -62,14 +69,24 @@ impl ComputerKeys {
             .is_some_and(|first| servers.any(|server| server != first))
     }
 
-    /// Two computers with keys of their own have the id `server`.
+    /// Two computers may have the id `server`: they have keys of their own, or both are saved and
+    /// nothing shows them to be one.
     fn shared(&self, server: &str) -> bool {
-        let with_id: Vec<&Proof> = (self.0.iter())
-            .filter(|one| one.server == server && !one.keys.is_empty())
-            .collect();
+        let with_id: Vec<&Proof> = (self.0.iter()).filter(|one| one.server == server).collect();
         with_id.iter().enumerate().any(|(n, one)| {
-            let apart = |other: &&&Proof| !one.keys.iter().any(|key| other.keys.contains(key));
-            with_id[n + 1..].iter().any(|other| apart(&other))
+            with_id[n + 1..].iter().any(|other| {
+                let both_proved = !one.keys.is_empty() && !other.keys.is_empty();
+                (both_proved || (one.saved && other.saved)) && !one.same_as(other)
+            })
+        })
+    }
+
+    /// Another saved entry has the id `server` and isn't known to be the same computer as `machine`.
+    pub(crate) fn has_twin(&self, machine: &str, server: &str) -> bool {
+        let mine = self.0.iter().find(|one| one.machine == machine);
+        self.0.iter().any(|one| {
+            let other = one.saved && one.server == server && one.machine != machine;
+            other && !mine.is_some_and(|mine| mine.same_as(one))
         })
     }
 
@@ -163,6 +180,9 @@ mod tests {
         assert!(!keys.is(Some("y-key"), None, Some("x"), Some("S8")));
         assert!(!keys.is(None, Some("S8"), Some("x"), Some("S8")));
         assert_eq!(keys.server_of(Some("x-key"), None), None);
+        // Both saved, and one of them never proved a key.
+        let one = known(&[("x", "S8", &[], true), ("y", "S8", &["y-key"], true)]);
+        assert!(one.nobodys(None, Some("S8")) && one.has_twin("y", "S8"));
         // One that proves another key than it was let in with is named, not taken for proved.
         assert!(keys.nobodys(Some("z-key"), None) && !keys.nobodys(Some("x-key"), None));
         // Copies of one disk, one of them removed.
@@ -176,6 +196,7 @@ mod tests {
         let twice = known(&[("a", "S1", &["key"], true), ("b", "S1", &["key"], true)]);
         assert!(!twice.is(Some("key"), None, Some("a"), None));
         assert!(twice.is(Some("key"), None, Some("a"), Some("S1")));
+        assert!(!twice.has_twin("a", "S1") && twice.server_of(Some("key"), None) == Some("S1"));
         // Added again: the entry that proved it is gone.
         let again = known(&[("old", "S1", &["key"], false), ("new", "S1", &[], true)]);
         assert!(again.is(Some("key"), None, Some("new"), Some("S1")));

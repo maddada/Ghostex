@@ -15,7 +15,7 @@ use super::menu::{MenuRow, item};
 use super::mesh::{Ask, Candidate, Operation, Shown};
 use super::*;
 use crate::app::gx_chat::session_directory::{computer_icon, this_computer_icon};
-use crate::app::owner_security::{computer_keys::ComputerKeys, re_added::another_saved_with};
+use crate::app::owner_security::computer_keys::ComputerKeys;
 use crate::app::window::native_modal_kit::ComputerGlyph;
 use crate::app::window::native_modal_kit::{
     RowSwitchA11y, RowToggle, SwitchOff, SwitchRowExt as _, SwitchShape, bind_press, draw_switch,
@@ -426,7 +426,7 @@ impl GhostexGpuiApp {
         members
             .iter()
             .find(|one| one.member.end.server_id == server && !one.doubled)
-            .filter(|_| another_saved_with(&server, machine).is_none())
+            .filter(|_| !ComputerKeys::now().has_twin(machine, &server))
             .cloned()
     }
 

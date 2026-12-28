@@ -456,7 +456,10 @@ impl GhostexGpuiApp {
                 lines.push("It can’t open this computer any more.".into())
             }
             Some(_) => {}
-            None if remove.own_server().is_some() || remove.pairing.is_some() => {
+            None if remove.own_server().is_some()
+                || remove.pairing.is_some()
+                || remove.saved_as().is_some_and(|id| keys.has_proved(id)) =>
+            {
                 lines.push("If it can open this computer, that ends too.".into())
             }
             None => {}
@@ -480,7 +483,12 @@ impl GhostexGpuiApp {
         lines.push("Its own files and chats stay on it.".into());
         // Signed in that way it is this computer's user, whom Ghostex can't keep out, and its app
         // connects again by itself.
-        lines.push("If it signs in here over SSH with its own password or key, it can still open this computer until you take that away.".into());
+        // Out of the group, its agents stay out all the same.
+        lines.push(if remove.member.is_some() {
+            "If it signs in here over SSH with its own password or key, it can still open this computer until you take that away.".into()
+        } else {
+            "If it signs in here over SSH with its own password or key, it and its agents can still use this computer until you take that away.".into()
+        });
         lines
     }
 
@@ -960,7 +968,7 @@ impl GhostexGpuiApp {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(ghostex_web)))]
 mod tests {
     use super::*;
 

@@ -139,6 +139,7 @@ impl GhostexGpuiApp {
             || request.initial_remote_section.is_some()
             || request.initial_section.is_some();
         let page = (named || !searching).then_some(page);
+        #[cfg(not(ghostex_web))]
         if was_on != page {
             // It told how something pressed on the page before went.
             checks.mesh.notice.clear();
