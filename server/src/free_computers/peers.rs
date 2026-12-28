@@ -164,7 +164,7 @@ pub(super) fn seen_reading(reading: &Value) -> Seen {
     Seen::Reading {
         state: Use::from_word(reading["state"].as_str().unwrap_or_default()),
         since: reading["since"].as_i64(),
-        memory_free: reading["memoryFreeBytes"].as_u64().unwrap_or(0),
+        memory_free: reading["memoryFreeBytes"].as_u64(),
         storage_free: reading["storageFreeBytes"].as_u64(),
     }
 }
