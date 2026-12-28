@@ -339,7 +339,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             thread::sleep(Duration::from_millis(500));
             let ending = proc_opt
                 .as_mut()
-                .map(|proc| super::out_of_memory::ending(&mut proc.child))
+                .map(|proc| crate::acp::out_of_memory::ending(&mut proc.child))
                 .unwrap_or_default();
             match restart_codex_process(
                 &mut proc_opt,
@@ -360,7 +360,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     ending.report(
                         endpoint.as_ref(),
                         "codex",
-                        super::out_of_memory::Next::StartedAgain,
+                        crate::acp::out_of_memory::Next::StartedAgain,
                     );
                     continue;
                 }
@@ -369,13 +369,13 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     ending.report(
                         endpoint.as_ref(),
                         "codex",
-                        super::out_of_memory::Next::WaitsForMessage,
+                        crate::acp::out_of_memory::Next::WaitsForMessage,
                     );
                     break;
                 }
             }
         }
-        super::out_of_memory::look();
+        crate::acp::out_of_memory::look();
         if let Some(proc) = proc_opt.as_ref() {
             recovery::poll(proc, &state, &activity);
         }

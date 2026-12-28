@@ -223,9 +223,9 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             crash_restarts.push_back(now);
             println!("\r\n[OpenCode Native] Server exited unexpectedly; restarting...");
             let _ = std::io::stdout().flush();
-            let mut ending = super::out_of_memory::Ending::default();
+            let mut ending = crate::acp::out_of_memory::Ending::default();
             if let Some(mut old) = proc_opt.take() {
-                ending = super::out_of_memory::ending(&mut old.child);
+                ending = crate::acp::out_of_memory::ending(&mut old.child);
                 stop_opencode_gracefully(&mut old.child, &mut old.lifetime, &child_pid);
             }
             thread::sleep(Duration::from_millis(500));
@@ -253,7 +253,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     ending.report(
                         endpoint.as_ref(),
                         "opencode",
-                        super::out_of_memory::Next::StartedAgain,
+                        crate::acp::out_of_memory::Next::StartedAgain,
                     );
                     continue;
                 }
@@ -262,13 +262,13 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     ending.report(
                         endpoint.as_ref(),
                         "opencode",
-                        super::out_of_memory::Next::WaitsForMessage,
+                        crate::acp::out_of_memory::Next::WaitsForMessage,
                     );
                     break;
                 }
             }
         }
-        super::out_of_memory::look();
+        crate::acp::out_of_memory::look();
 
         let Some(ep) = endpoint.as_ref() else {
             thread::sleep(Duration::from_millis(500));

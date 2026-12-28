@@ -300,14 +300,14 @@ pub(super) fn run(spec: &'static AcpAgentSpec, parsed: HostArgs) -> i32 {
         }
         if state.lock().unwrap_or_else(|p| p.into_inner()).child_exited {
             println!("\r\n[Native] Pi process exited.");
-            super::out_of_memory::ending(&mut child).report(
+            crate::acp::out_of_memory::ending(&mut child).report(
                 endpoint.as_ref(),
                 spec.family,
-                super::out_of_memory::Next::WaitsForMessage,
+                crate::acp::out_of_memory::Next::WaitsForMessage,
             );
             break;
         }
-        super::out_of_memory::look();
+        crate::acp::out_of_memory::look();
         let Some(ep) = endpoint.as_ref() else {
             thread::sleep(Duration::from_millis(500));
             continue;
