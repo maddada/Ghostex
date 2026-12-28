@@ -35,7 +35,7 @@ pub(crate) fn spawn_freebuff_activity_task(state: &Arc<AppState>) -> tokio::task
         let mut observed = HashMap::new();
         loop {
             let state = state.clone();
-            observed = tokio::task::spawn_blocking(move || {
+            observed = crate::server::blocking_background(move || {
                 refresh(&state, &mut observed);
                 observed
             })

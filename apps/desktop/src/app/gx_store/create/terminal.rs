@@ -16,7 +16,7 @@ use std::time::Duration;
 use ghostex_gx_core::protocol::SessionKind;
 use ghostex_gx_core::{
     ActiveGroup, CreateTarget, DEFAULT_TERMINAL_SESSION_TITLE, MachineId, ProjectKey, SessionKey,
-    created_session, open_remote_session_terminal, terminal_create_params, terminal_create_target,
+    created_session, terminal_create_params, terminal_create_target,
 };
 use serde_json::{Value, json};
 
@@ -85,6 +85,7 @@ impl GhostexGpuiApp {
         {
             return gpui::Task::ready(Ok(()));
         }
+        let asked = self.gx_store_asked_from();
         let pending = project_id.as_deref().and_then(|project_id| {
             self.gx_store_stage_pending_session(
                 &ProjectKey::local(project_id),
@@ -113,6 +114,7 @@ impl GhostexGpuiApp {
                         this.gx_store_cancel_pending_session(pending.as_ref(), cx);
                         return;
                     };
+                    let asked = this.gx_store_asked_for_row(pending.as_ref(), asked);
                     if let Some(created_project) = created_project.as_deref() {
                         let real = SessionKey::local(created_project, session_id.as_str());
                         if this.gx_store_finish_pending_create(pending.as_ref(), &real, cx) {
@@ -133,18 +135,20 @@ impl GhostexGpuiApp {
                     }
                     if let Some(created_project) = created_project {
                         // A plain shell has no agent view to follow.
-                        this.gx_store_focus_created_session(
-                            &created_project,
-                            &session_id,
+                        let session = SessionKey::local(&created_project, &session_id);
+                        if this.gx_store_open_created_session(
+                            &asked,
+                            &session,
                             false,
                             Some("terminal"),
                             cx,
-                        );
-                        this.show_created_terminal_tab_while_attaching(
-                            &created_project,
-                            &session_id,
-                            cx,
-                        );
+                        ) {
+                            this.show_created_terminal_tab_while_attaching(
+                                &created_project,
+                                &session_id,
+                                cx,
+                            );
+                        }
                     }
                 }
                 Err(error) => {
@@ -170,6 +174,7 @@ impl GhostexGpuiApp {
         let Some(machine_id) = project.machine.remote_id().map(str::to_string) else {
             return;
         };
+        let asked = self.gx_store_asked_from();
         let pending = self.gx_store_stage_pending_session(
             &project,
             SessionKind::Terminal,
@@ -206,6 +211,7 @@ impl GhostexGpuiApp {
                         created_project.clone(),
                         session_id.clone(),
                     );
+                    let asked = this.gx_store_asked_for_row(pending.as_ref(), asked);
                     if this.gx_store_finish_pending_create(pending.as_ref(), &session, cx) {
                         return;
                     }
@@ -219,12 +225,7 @@ impl GhostexGpuiApp {
                     }
                     // `setRemotePresentationSessionFocus` plus `openRemoteSessionTerminal`: the
                     // open's own tab selection moves the remote focus marks (sidebar_remote_focus.rs).
-                    let payload =
-                        open_remote_session_terminal(&session.to_sidebar_session_id(), false, None);
-                    this.receive_sidebar_native_project_path_action_payload(
-                        &payload.to_string(),
-                        cx,
-                    );
+                    this.gx_store_open_created_session(&asked, &session, false, None, cx);
                 }
                 Err(_) => {
                     this.gx_store_cancel_pending_session(pending.as_ref(), cx);

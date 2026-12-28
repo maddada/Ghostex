@@ -2,6 +2,7 @@
 //! sessions and reports back. The supervisor's clock is `server/coordinator_runtime/`.
 
 mod active_pipeline;
+mod answer_change;
 mod ask_guard;
 mod auto_sleep;
 mod board;
@@ -111,6 +112,7 @@ mod work_requests;
 mod worker_question_ping;
 
 pub use active_pipeline::*;
+pub use answer_change::*;
 pub use ask_guard::*;
 pub use auto_sleep::*;
 pub use board::*;
@@ -239,12 +241,13 @@ pub use v2_rollout::*;
 pub use version_upgrades::*;
 pub use versions::*;
 pub(crate) use waiting_asks::*;
-#[cfg(test)]
-pub(crate) use work::write_work_item;
 pub use work::*;
 pub(crate) use work::{
-    clear_window_target_for_coordinator, open_window_targets, work_items_active_writers,
+    clear_window_target_for_coordinator, is_unique_constraint_error, open_window_targets,
+    work_items_active_writers,
 };
+#[cfg(test)]
+pub(crate) use work::{insert_new_work_item, insert_work_item_strict, write_work_item};
 pub use work_prune::prune;
 pub(crate) use work_reports::report_on_item;
 pub use work_requests::*;

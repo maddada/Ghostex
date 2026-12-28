@@ -67,6 +67,7 @@ impl GhostexGpuiApp {
                     project_id,
                     session_id,
                 } => {
+                    // The dialog was in front until now.
                     app.gx_store_focus_created_session(&project_id, &session_id, false, None, cx);
                 }
                 CreateLinearTicketModalCommand::Created { identifier } => {

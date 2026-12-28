@@ -1345,8 +1345,10 @@ async fn rewind_session_chat(
         });
     }
     let target = resolve_session_chat_send_target(state, params, "rewindSessionChat")?;
-    if crate::server::blocking_section(|| {
-        crate::joined_chat::from_before_the_change(&target.session, &message_id)
+    let check_session = target.session.clone();
+    let check_message_id = message_id.clone();
+    if crate::server::blocking_section(move || {
+        crate::joined_chat::from_before_the_change(&check_session, &check_message_id)
     })
     .await
     {
@@ -1408,10 +1410,12 @@ async fn rewind_session_chat(
         .and_then(Value::as_str)
         .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
         .map(|at| at.timestamp_millis());
-    let rewind_target = crate::server::blocking_section(|| {
+    let resolve_transcript_path = transcript_path.clone();
+    let resolve_message_id = message_id.clone();
+    let rewind_target = crate::server::blocking_section(move || {
         resolve_rewind_target(
-            &transcript_path,
-            &message_id,
+            &resolve_transcript_path,
+            &resolve_message_id,
             returned_row.as_deref(),
             claude_started_ms,
         )

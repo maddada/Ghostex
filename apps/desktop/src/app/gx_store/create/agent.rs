@@ -31,9 +31,9 @@ use ghostex_gx_core::protocol::SessionKind;
 use ghostex_gx_core::{
     ProjectKey, SessionKey, TitleGenerationSettings, agent_session_default_title, created_session,
     created_session_is_native_chat, default_agent_id_for_icon, first_prompt_title_runtime_settings,
-    is_agentbox_run_location, local_agent_launch_params, open_created_remote_session_terminal,
-    remote_agent_launch_params, remote_launch_agent_id, replacing_empty_sessions,
-    resolve_sidebar_agent, start_provider_params, with_run_location,
+    is_agentbox_run_location, local_agent_launch_params, remote_agent_launch_params,
+    remote_launch_agent_id, replacing_empty_sessions, resolve_sidebar_agent, start_provider_params,
+    with_run_location,
 };
 use serde_json::{Value, json};
 
@@ -699,7 +699,36 @@ impl GhostexGpuiApp {
             if let Some(account_id) = account_id {
                 payload["accountId"] = json!(account_id);
             }
-            self.receive_sidebar_create_project_agent_payload(&payload.to_string(), cx);
+            let carried_draft = first_input_draft
+                .filter(|draft| !draft.trim().is_empty())
+                .or_else(|| {
+                    draft_move
+                        .as_ref()
+                        .map(|moved| moved.text.as_str())
+                        .filter(|draft| !draft.trim().is_empty())
+                });
+            if let Some(draft) = carried_draft {
+                payload["firstInputDraft"] = json!(draft);
+            }
+            if let Some(model) = draft_move
+                .as_ref()
+                .and_then(|moved| moved.agent_model.as_deref())
+                .filter(|value| !value.trim().is_empty())
+            {
+                payload["agentModel"] = json!(model);
+            }
+            if let Some(effort) = draft_move
+                .as_ref()
+                .and_then(|moved| moved.agent_effort.as_deref())
+                .filter(|value| !value.trim().is_empty())
+            {
+                payload["agentEffort"] = json!(effort);
+            }
+            self.receive_sidebar_create_project_agent_payload_with_draft_move(
+                &payload.to_string(),
+                draft_move,
+                cx,
+            );
             return gpui::Task::ready(Ok(()));
         }
         let hud = self.gx_store_launch_hud();
@@ -725,6 +754,10 @@ impl GhostexGpuiApp {
             .gx_store_bot_name(&project_id, &agent.agent_id)
             .unwrap_or_else(|| agent.name.clone());
         let title = agent_session_default_title(Some(&title_name));
+        let mut asked = self.gx_store_asked_from();
+        if draft_move.is_some() {
+            asked = asked.in_its_place();
+        }
         let pending = pending.or_else(|| {
             self.gx_store_stage_pending_session(
                 &ProjectKey::local(&project_id),
@@ -801,15 +834,17 @@ impl GhostexGpuiApp {
                             .entry(real_session.clone())
                             .or_insert_with(|| launch.clone());
                     }
+                    let asked = this.gx_store_asked_for_row(pending.as_ref(), asked);
                     if this.gx_store_finish_pending_create(pending.as_ref(), &real_session, cx) {
                         return;
                     }
+                    this.claim_agent_launch_placeholder(&real_session, cx);
                     if track_untouched {
-                        this.gx_store_track_untouched_draft(real_session);
+                        this.gx_store_track_untouched_draft(real_session.clone());
                     }
-                    this.gx_store_focus_created_session(
-                        created_project_id,
-                        &session_id,
+                    this.gx_store_open_created_session(
+                        &asked,
+                        &real_session,
                         true,
                         Some(if created_session_is_native_chat(&response) {
                             "chat"
@@ -922,6 +957,10 @@ impl GhostexGpuiApp {
             return;
         }
         let title = agent_session_default_title(Some(&agent_name));
+        let mut asked = self.gx_store_asked_from();
+        if draft_move.is_some() {
+            asked = asked.in_its_place();
+        }
         let pending = pending.or_else(|| {
             self.gx_store_stage_pending_session(
                 &project,
@@ -1034,28 +1073,25 @@ impl GhostexGpuiApp {
                     this.gx_store_cancel_pending_session(pending.as_ref(), cx);
                     return;
                 }
+                let asked = this.gx_store_asked_for_row(pending.as_ref(), asked);
                 if this.gx_store_finish_pending_create(pending.as_ref(), &session, cx) {
                     return;
                 }
                 if chat {
-                    this.adopt_remote_agent_launch_placeholder(
-                        machine_id.as_str(),
-                        created_project.as_str(),
-                        session_id.as_str(),
-                        cx,
-                    );
+                    this.claim_agent_launch_placeholder(&session, cx);
                 }
                 // `setRemotePresentationSessionFocus` put the session on screen through the tab
                 // reconcile; the native open is that same attach, with the view kept.
                 if track_untouched {
                     this.gx_store_track_untouched_draft(session.clone());
                 }
-                let payload = open_created_remote_session_terminal(
-                    &session.to_sidebar_session_id(),
+                this.gx_store_open_created_session(
+                    &asked,
+                    &session,
                     true,
                     (chat || created_session_is_native_chat(&response)).then_some("chat"),
+                    cx,
                 );
-                this.receive_sidebar_native_project_path_action_payload(&payload.to_string(), cx);
                 this.gx_store_finish_draft_move(draft_move, cx);
                 if chat {
                     return;

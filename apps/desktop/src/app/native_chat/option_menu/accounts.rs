@@ -235,7 +235,7 @@ fn blocks(panel: &Value, customize: bool) -> Vec<Block> {
             label: "Add account",
             icon: None,
             disabled: false,
-            action: Action::Close(json!({"type":"openAccountsSettings"})),
+            action: Action::Close(json!({"type":"openAccountsSettings","there":true})),
         });
         return out;
     }

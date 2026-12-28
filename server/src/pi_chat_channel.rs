@@ -56,6 +56,7 @@ struct Waiter {
     channel_key: ChannelKey,
     reply: mpsc::Sender<Outcome>,
     picked: bool,
+    is_state_probe: bool,
 }
 
 type ChannelKey = (String, String);
@@ -125,6 +126,7 @@ pub(crate) fn live(project_id: &str, session_id: &str) -> Option<ChannelInfo> {
 /// Mark an existing ACP channel so its very next poll pushes the persisted `acpApprovalLevel`
 /// once (covering busy/slow `acp-host` dropouts where `instance` did not change).
 pub(crate) fn mark_approval_sync_needed(project_id: &str, session_id: &str) {
+    crate::acp::channel::invalidate_channel_state(project_id, session_id);
     let mut channels = lock(&CHANNELS);
     if let Some(channel) = channels.get_mut(&key(project_id, session_id)) {
         channel.pending_approval_sync = true;
@@ -137,6 +139,7 @@ pub(crate) fn mark_approval_sync_needed(project_id: &str, session_id: &str) {
 /// dead host instead of waking the session.
 pub(crate) fn close_for_session(project_id: &str, session_id: &str) {
     crate::acp::startup_error::clear(project_id, session_id);
+    crate::acp::channel::invalidate_channel_state(project_id, session_id);
     let target = key(project_id, session_id);
     let removed = {
         let mut channels = lock(&CHANNELS);
@@ -165,6 +168,7 @@ const WITHDRAWABLE: &str = "withdrawable";
 /// `Unavailable`. The caller has already made `StillWanted` answer no, so with the check and the
 /// push under one lock nothing slips in behind this.
 pub(crate) fn withdraw_unwanted(project_id: &str, session_id: &str) {
+    crate::acp::channel::invalidate_channel_state(project_id, session_id);
     if let Some(channel) = lock(&CHANNELS).get_mut(&key(project_id, session_id)) {
         channel
             .queue
@@ -197,6 +201,27 @@ pub(crate) fn request_while(
     if live(project_id, session_id).is_none() {
         return Err(ChannelError::Unavailable("no open channel"));
     }
+    let is_state_probe = kind == "state";
+    struct MutationInvalidator<'a> {
+        project_id: &'a str,
+        session_id: &'a str,
+        active: bool,
+    }
+    impl Drop for MutationInvalidator<'_> {
+        fn drop(&mut self) {
+            if self.active {
+                crate::acp::channel::invalidate_channel_state(self.project_id, self.session_id);
+            }
+        }
+    }
+    if !is_state_probe {
+        crate::acp::channel::invalidate_channel_state(project_id, session_id);
+    }
+    let _invalidate_on_return = MutationInvalidator {
+        project_id,
+        session_id,
+        active: !is_state_probe,
+    };
     let target_key = key(project_id, session_id);
     let id = format!("gx-{}", uuid::Uuid::new_v4());
     let (reply, answer) = mpsc::channel();
@@ -206,6 +231,7 @@ pub(crate) fn request_while(
             channel_key: target_key.clone(),
             reply,
             picked: false,
+            is_state_probe,
         },
     );
     {
@@ -418,6 +444,7 @@ async fn poll(
     // Push the persisted ACP approval level ONCE on channel open/reconnect or when an earlier
     // live `"mode"` command timed out (`pending_approval_sync`). Normal polls never reconcile.
     let initial_approval_level = if is_acp && needs_approval_sync {
+        crate::acp::channel::invalidate_channel_state(&channel_key.0, &channel_key.1);
         // Reconcile stored `nonCliMode`/`acpMode` with this authenticated live `acp-host` BEFORE
         // kicking the queue so any message queued on a half-switched session routes via Native.
         crate::acp::channel::reconcile_live_host_mode(
@@ -533,6 +560,7 @@ async fn poll(
     drop(guard);
     let mut resp = json!({ "commands": commands, "holdMs": hold_duration.as_millis() as u64 });
     if woken_for_approval_sync {
+        crate::acp::channel::invalidate_channel_state(&channel_key.0, &channel_key.1);
         if let Some(level) =
             read_persisted_acp_approval_level(state, &channel_key.0, &channel_key.1).await
         {
@@ -562,6 +590,9 @@ fn ack(params: &Map<String, Value>) -> Result<Value, DomainStateError> {
     let Some(waiter) = waiter else {
         return Ok(json!({ "accepted": false }));
     };
+    if !waiter.is_state_probe {
+        crate::acp::channel::invalidate_channel_state(&caller_key.0, &caller_key.1);
+    }
     let message =
         || read_string(params, "error").unwrap_or_else(|| "The agent refused it.".to_string());
     let outcome = if params.get("ok").and_then(Value::as_bool) == Some(true) {
@@ -584,6 +615,8 @@ fn close(params: &Map<String, Value>) -> Result<Value, DomainStateError> {
         .is_some_and(|channel| channel.instance == instance)
     {
         if let Some(channel) = channels.remove(&channel_key) {
+            drop(channels);
+            crate::acp::channel::invalidate_channel_state(&channel_key.0, &channel_key.1);
             log_channel(
                 "piChatChannel.closed",
                 &channel_key,
@@ -601,6 +634,7 @@ fn startup_error(
     params: &Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
     let (project_id, session_id) = channel_key(params)?;
+    crate::acp::channel::invalidate_channel_state(&project_id, &session_id);
     let message = read_string(params, "message").ok_or_else(|| {
         DomainStateError::bad_request("A startup error report needs a non-empty message.")
     })?;
@@ -659,6 +693,7 @@ fn startup_error(
 /// the queued message waits as "updating" instead of "couldn't start".
 fn agent_updating(params: &Map<String, Value>) -> Result<Value, DomainStateError> {
     let (project_id, session_id) = channel_key(params)?;
+    crate::acp::channel::invalidate_channel_state(&project_id, &session_id);
     let family = read_string(params, "family").unwrap_or_default();
     crate::acp::startup_error::clear_failed_start(&project_id, &session_id);
     if crate::acp::agent_updating::note(&project_id, &session_id, &family) {
@@ -683,6 +718,7 @@ fn options_changed(
     params: &Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
     let (project_id, session_id) = channel_key(params)?;
+    crate::acp::channel::invalidate_channel_state(&project_id, &session_id);
     let family = read_string(params, "family")
         .or_else(|| {
             live(&project_id, &session_id)
@@ -896,6 +932,7 @@ mod tests {
                     channel_key: target.clone(),
                     reply,
                     picked: false,
+                    is_state_probe: false,
                 },
             );
             lock(&CHANNELS)

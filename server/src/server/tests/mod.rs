@@ -1,6 +1,8 @@
 //! gxserver HTTP server unit tests, grouped by what they cover. Shared fixtures
 //! (`test_app_state`, git helpers, RPC helpers) live in `helpers.rs`.
 mod account_login_thread;
+mod acp_channel_state_cache;
+mod acp_cpu_bench;
 mod agent_controls;
 mod agent_default_model_saves;
 mod approval_cards;
@@ -44,6 +46,7 @@ mod queued_messages;
 mod remote_thread_stall;
 mod renderer_and_titles;
 mod session_chat_agent_gone;
+mod sessions_list_stream;
 mod settings_sync_appearance;
 mod settings_sync_not_deleted;
 mod settings_sync_session_tags;
@@ -55,6 +58,7 @@ mod theme_save;
 mod tracker_sign_in_gate;
 mod unattended_chat;
 mod voice_remote_sessions;
+mod work_item_number_race;
 #[cfg(unix)]
 mod work_mode_pass;
 mod worktree_projects;
@@ -64,3 +68,10 @@ mod zmx_and_sidecars;
 use helpers::*;
 
 use super::*;
+
+static PRESENTATION_OVERLAY_TEST_LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> =
+    std::sync::OnceLock::new();
+
+pub(super) fn presentation_overlay_test_lock() -> &'static tokio::sync::Mutex<()> {
+    PRESENTATION_OVERLAY_TEST_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}

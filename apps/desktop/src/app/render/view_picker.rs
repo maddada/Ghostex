@@ -263,7 +263,7 @@ impl GhostexGpuiApp {
             .min_h_0()
             .items_center()
             .p(px(24.0))
-            .bg(glass_clear(project_editor_shell_background_color()))
+            .bg(pane_ground(project_editor_shell_background_color()))
             .font_family(crate::ui_fonts::UI_FONT)
             .text_color(titlebar_text_color())
             .when(island_content.is_none(), |this| {
@@ -559,7 +559,7 @@ impl GhostexGpuiApp {
 ///
 /// CDXC:Theming 2026-09-23 DECISION:
 /// User: "make this also glassy matching the main area glass bg look and same for the cards". Under window glass the picker paints no page fill of its own, so the work area's frosted glass shows through, and its cards are the same flat ink wash as the frosted view cards (sleeping and setup cards) with a faint ink border and a stronger wash on hover. The opaque window keeps its solid menu-toned cards.
-fn view_picker_card_colors() -> (gpui::Hsla, gpui::Hsla, gpui::Hsla) {
+pub(crate) fn view_picker_card_colors() -> (gpui::Hsla, gpui::Hsla, gpui::Hsla) {
     if !window_glass_active() {
         return (
             titlebar_popup_menu_background(),
@@ -569,10 +569,17 @@ fn view_picker_card_colors() -> (gpui::Hsla, gpui::Hsla, gpui::Hsla) {
     }
     let ink = gpui::Hsla::from(chrome_ink());
     let light = chrome_uses_light_appearance();
+    // Over an ASCII or Dither artwork the same washes lie on the work area's solid colour, so none
+    // of its dots show inside a card (CDXC:Theming 2026-12-28 DECISION on `pane_ground`).
+    let dotted = art_reading_wash().is_some();
+    let on_ground = |wash: gpui::Hsla| match dotted {
+        true => workspace_background_color().opacity(1.0).blend(wash),
+        false => wash,
+    };
     (
-        ink.opacity(if light { 0.04 } else { 0.06 }),
+        on_ground(ink.opacity(if light { 0.04 } else { 0.06 })),
         ink.opacity(0.08),
-        ink.opacity(if light { 0.07 } else { 0.10 }),
+        on_ground(ink.opacity(if light { 0.07 } else { 0.10 })),
     )
 }
 

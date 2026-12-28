@@ -594,16 +594,6 @@ impl Render for AgentsTab {
                 },
             )));
         }
-        if let Some(picker) = machine_picker::render_machine_picker(
-            self,
-            &p,
-            &self.store.clone(),
-            "agent CLIs",
-            window,
-            cx,
-        ) {
-            blocks.push(PageBlock::section("machinePicker", picker));
-        }
         if self.shown_machine.is_some()
             && let Some(name) =
                 super::machine_picker::picked_machine_choice(&self.store.clone(), cx)

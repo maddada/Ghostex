@@ -1,7 +1,7 @@
 //! Broadcast mode's cover for web pages: while it is on, every web view (Browser tabs and their
 //! own windows, the Code tab, Claude and the other built-in sites, Claude cloud panes, the Work
 //! view, extension views) shows a native card instead of its page until the user allows that one
-//! tab. The page's CEF view is hidden, never drawn over (AGENTS.md "Native layout and hit-testing
+//! tab. The page's CEF view is hidden, never drawn over (ai/ui-rules.md "Native layout and hit-testing
 //! discipline"): the card is laid out in the page's place, as the sleeping card is.
 //!
 //! CDXC:ScreenshotMode 2026-12-16 DECISION:

@@ -21,7 +21,15 @@ const AGENTS_MD: &str = "AGENTS.md";
 const CLAUDE_MD: &str = "CLAUDE.md";
 /// Agents that read a folder's AGENTS.md.
 const AGENTS_MD_READERS: &[&str] = &[
-    "codex", "opencode", "cursor", "pi", "copilot", "droid", "amp", "omp",
+    "codex",
+    "antigravity",
+    "opencode",
+    "cursor",
+    "pi",
+    "copilot",
+    "droid",
+    "amp",
+    "omp",
 ];
 /// How many folder files the Hub lists, and how deep it looks without git.
 const MAX_FOLDER_FILES: usize = 200;

@@ -168,6 +168,12 @@ impl GhostexGpuiApp {
         self.island_chat(shell).map(|chat| chat.view.clone())
     }
 
+    /// The chat of `key` in a column of the strip, or in a popup that has it from there.
+    pub(crate) fn island_chat_view_of(&self, key: &SessionKey) -> Option<Entity<NativeChatView>> {
+        let id = self.islands.contents.id_of(key)?;
+        self.islands.chats.get(&id).map(|chat| chat.view.clone())
+    }
+
     pub(crate) fn island_chat_views(&self) -> impl Iterator<Item = &Entity<NativeChatView>> {
         let finishing = self.islands.finishing.iter().map(|(_, chat)| chat);
         let chats = self.islands.chats.values().chain(finishing);
@@ -855,7 +861,7 @@ pub(super) fn workspace_project_id(key: &SessionKey) -> String {
 }
 
 /// The desktop's key for a session.
-pub(super) fn workspace_key(key: &SessionKey) -> GpuiWorkspaceTerminalSessionKey {
+pub(crate) fn workspace_key(key: &SessionKey) -> GpuiWorkspaceTerminalSessionKey {
     match &key.machine {
         MachineId::Local => GpuiWorkspaceTerminalSessionKey::Local(GpuiLocalWorkspaceSessionKey {
             project_id: key.project_id.clone(),

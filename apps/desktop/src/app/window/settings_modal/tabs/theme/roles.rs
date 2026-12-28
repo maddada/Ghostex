@@ -6,7 +6,7 @@
 //! as it was left for the rest of the app run (CDXC:Settings 2026-11-25 in mod.rs).
 //!
 //! CDXC:Theming 2026-11-14 DECISION:
-//! User (Q3195, agent theming stage B): "if the user should see the roles, a compact Theme colours section on the Interface page (dependent rows hidden per the AGENTS.md rule), with a Reset to default per role". A role's field for an appearance the app does not show is hidden: Dark mode only shows the dark field, Light mode only the light one, System both. A field takes an opacity (4%) or a colour (#7dd3fc, #7dd3fc80); it saves once what is typed reads as one, and an empty field puts the theme's own colour back.
+//! User (Q3195, agent theming stage B): "if the user should see the roles, a compact Theme colours section on the Interface page (dependent rows hidden per the ai/ui-rules.md rule), with a Reset to default per role". A role's field for an appearance the app does not show is hidden: Dark mode only shows the dark field, Light mode only the light one, System both. A field takes an opacity (4%) or a colour (#7dd3fc, #7dd3fc80); it saves once what is typed reads as one, and an empty field puts the theme's own colour back.
 //!
 //! CDXC:Theming 2026-11-18 DECISION:
 //! User (Q3980 "all", Q3981 "both"): every Theme colours row is a colour editor, a swatch opening the Pick Color dialog, an opacity slider and Reset, with the text box kept for exact values; More theme colours opens itself while one of its colours is set and says how many are. The slider keeps a role's kind: an opacity stays an opacity, a colour keeps its colour and changes its alpha. Picking a colour keeps the opacity the role had. A role not set shows an empty dashed swatch and no slider until a colour is picked or typed (superseded below).

@@ -97,7 +97,7 @@ pub(crate) fn spawn_opencode_turn_activity_task(
         let mut seen = HashMap::new();
         loop {
             let state = state.clone();
-            seen = tokio::task::spawn_blocking(move || {
+            seen = crate::server::blocking_background(move || {
                 refresh(&state, &mut seen);
                 seen
             })

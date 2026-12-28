@@ -1752,7 +1752,11 @@ impl NativeChatView {
         // Picked in an account card's dropdown (notice.rs `notice_action_menu_rows`): the app's own
         // Settings, never the chat core.
         if action.get("type").and_then(Value::as_str) == Some("openAccountsSettings") {
-            self.open_accounts_settings(action["reconnectAccountId"].as_str(), cx);
+            self.open_accounts_settings(
+                action["reconnectAccountId"].as_str(),
+                action["there"] == true,
+                cx,
+            );
             return;
         }
         // Catch up's ⋯ menu Pop out (inbox_catch_up.rs): the app opens the page, never the core.
@@ -1764,6 +1768,17 @@ impl NativeChatView {
         if action.get("type").and_then(Value::as_str) == Some(super::work_cards::FOR_AGENTS) {
             self.toggle_for_agents(action["key"].as_str().unwrap_or_default(), cx);
             return;
+        }
+        // Undo of a Reply that still waited: its words go back in the Reply box, then it runs.
+        if action["type"] == "inboxCatchUp"
+            && let Some(words) = action["typed"].as_str()
+        {
+            self.reopen_undone_reply(action["row"].as_str().unwrap_or_default(), words, cx);
+        }
+        // Sent from an answered card or the history window (recent_panel.rs): it closes, or the
+        // notice with Undo would show behind it.
+        if action["type"] == "recentReply" && self.board.dock_modal.is_some() {
+            self.close_dock_ask_modal(cx);
         }
         // The long paste toast's Keep inline (long_paste.rs): the chat box's own text.
         if action.get("type").and_then(Value::as_str) == Some(super::long_paste::KEEP_PASTE_INLINE)
@@ -2225,6 +2240,7 @@ impl NativeChatView {
             self.sync_dock_ask_modal(cx);
             self.sync_inbox_catch_up(cx);
             self.sync_inbox_undo_toast(&before, cx);
+            self.take_back_ask_ticks(&before);
             self.sync_chat_extension_undo_toast(cx);
             self.sync_announcement();
             drop_off_main_thread(before, cx);
@@ -2359,6 +2375,9 @@ impl NativeChatView {
                     }
                 }
                 Some("host") if self.take_page_box_request(request, cx) => {}
+                // Undo on a page sent from Catch up: what waits is dropped (catch_up_page.rs).
+                #[cfg(not(ghostex_web))]
+                Some("host") if request["method"] == "undoPage" => self.undo_catch_up_page(&request["params"], cx),
                 // The page card's picture (`page_card.rs`), which the view keeps for itself.
                 Some("host") if request["method"] == "pageThumbnail" => self.receive_page_thumbnail(&request["params"], cx),
                 // A work item Reply that did not go opens again with its words (reply_popover.rs).

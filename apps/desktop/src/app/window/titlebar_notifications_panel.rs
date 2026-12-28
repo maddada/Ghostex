@@ -17,6 +17,7 @@ use crate::app::helpers::project::colors::*;
 use crate::app::helpers::titlebar::chrome_colors::*;
 use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
 use crate::app::helpers::window_glass::*;
+use crate::app::native_chat::zoom::chat_scale;
 use crate::app::window::titlebar_panels::*;
 use crate::notification_feed::{
     GpuiNotificationFeedItem, GpuiNotificationFeedState, notification_feed_relative_time,
@@ -34,6 +35,24 @@ const NOTIFICATION_CARD_TITLE_LINE_HEIGHT: f32 = 18.0;
 const NOTIFICATION_PANEL_CLEAR_ICON: &str = "files-view/l-list-x-2.svg";
 /// The sidebar row's computer icon size (native_sidebar/computer_mark.rs).
 const NOTIFICATION_COMPUTER_ICON_SIZE: f32 = 12.0;
+
+/// A length of the dropdown at the size it is drawn at now: the chat's, as the Inbox's
+/// (native_inbox/parts.rs).
+///
+/// CDXC:Notifications 2026-12-28 DECISION:
+/// User: "flow title and buttons on the top right of flow pane and notifications dropdown aren't affected in the main window of ghostex by me doing cmd + = and cmd + - please fix". So the whole dropdown follows the zoom keys and Settings' Scale, also while it is open (`fit_open_notifications_dropdown`). It supersedes "menus keep their size" (CDXC:Settings 2026-11-05 in the settings catalog's interface_scale.rs) for this dropdown.
+fn at_zoom(length: f32) -> Pixels {
+    px(length * chat_scale())
+}
+
+/// The dropdown's width and most height, as big as the zoom makes it.
+pub(crate) fn notifications_dropdown_size() -> (f32, f32) {
+    let scale = chat_scale();
+    (
+        TITLEBAR_POPUP_NOTIFICATIONS_WIDTH * scale,
+        TITLEBAR_POPUP_NOTIFICATIONS_MAX_HEIGHT * scale,
+    )
+}
 
 impl GpuiTitlebarReadingPanel {
     fn build_notification_list_rows(
@@ -125,7 +144,21 @@ impl GpuiTitlebarReadingPanel {
                 hovered_id: None,
                 list_state,
                 rows,
+                drawn_scale: chat_scale(),
             },
+        }
+    }
+
+    /// The list keeps each row's measured height, so a new zoom measures them again.
+    pub(super) fn sync_notifications_zoom(&mut self) {
+        let GpuiTitlebarReadingPanelState::Notifications { drawn_scale, .. } = &mut self.state
+        else {
+            return;
+        };
+        let scale = chat_scale();
+        if *drawn_scale != scale {
+            *drawn_scale = scale;
+            self.sync_notification_rows(true);
         }
     }
 
@@ -376,23 +409,23 @@ impl GpuiTitlebarReadingPanel {
             NotificationListRow::OfflineNotice => match feed.offline_notice.as_deref() {
                 Some(notice) => div()
                     .w_full()
-                    .px(px(10.0))
-                    .pb(px(8.0))
+                    .px(at_zoom(10.0))
+                    .pb(at_zoom(8.0))
                     .child(Self::render_notifications_offline_notice(notice))
                     .into_any_element(),
                 None => div().into_any_element(),
             },
             NotificationListRow::Heading { title, spaced } => div()
                 .w_full()
-                .px(px(10.0))
-                .when(spaced, |this| this.pt(px(10.0)))
+                .px(at_zoom(10.0))
+                .when(spaced, |this| this.pt(at_zoom(10.0)))
                 .child(Self::render_notifications_section_heading(title))
                 .into_any_element(),
             NotificationListRow::Item { item_index, spaced } => match feed.items.get(item_index) {
                 Some(item) => div()
                     .w_full()
-                    .px(px(10.0))
-                    .when(spaced, |this| this.pt(px(7.0)))
+                    .px(at_zoom(10.0))
+                    .when(spaced, |this| this.pt(at_zoom(7.0)))
                     .child(self.render_notification_row(
                         row_index,
                         item,
@@ -443,7 +476,13 @@ impl GpuiTitlebarReadingPanel {
                         v_flex()
                             .size_full()
                             .when_some(offline_notice, |this, notice| {
-                                this.child(div().w_full().px(px(10.0)).pt(px(8.0)).child(notice))
+                                this.child(
+                                    div()
+                                        .w_full()
+                                        .px(at_zoom(10.0))
+                                        .pt(at_zoom(8.0))
+                                        .child(notice),
+                                )
                             })
                             .child(
                                 div()
@@ -463,8 +502,8 @@ impl GpuiTitlebarReadingPanel {
                         .flex_1()
                         .min_h_0()
                         .w_full()
-                        .pt(px(8.0))
-                        .pb(px(10.0))
+                        .pt(at_zoom(8.0))
+                        .pb(at_zoom(10.0))
                         .into_any_element()
                     })
                     .when(!is_empty, |this| {
@@ -486,9 +525,9 @@ impl GpuiTitlebarReadingPanel {
     fn render_notifications_offline_notice(notice: &str) -> AnyElement {
         div()
             .w_full()
-            .px(px(2.0))
-            .pb(px(2.0))
-            .text_size(px(11.5))
+            .px(at_zoom(2.0))
+            .pb(at_zoom(2.0))
+            .text_size(at_zoom(11.5))
             .text_color(chrome_ink().opacity(0.50))
             .child(notice.to_string())
             .into_any_element()
@@ -497,12 +536,12 @@ impl GpuiTitlebarReadingPanel {
     /// Same heading as the Tips dropdown's UNREAD / READ groups.
     fn render_notifications_section_heading(title: &'static str) -> AnyElement {
         h_flex()
-            .h(px(24.0))
+            .h(at_zoom(24.0))
             .items_center()
-            .px(px(2.0))
-            .pt(px(4.0))
-            .pb(px(7.0))
-            .text_size(px(11.0))
+            .px(at_zoom(2.0))
+            .pt(at_zoom(4.0))
+            .pb(at_zoom(7.0))
+            .text_size(at_zoom(11.0))
             .font_weight(FontWeight::BOLD)
             .text_color(chrome_ink().opacity(0.62))
             .child(title)
@@ -529,15 +568,16 @@ impl GpuiTitlebarReadingPanel {
         let has_rows = feed.items.iter().any(|item| !item.awaiting_approval);
         let ink = chrome_ink();
         resource_header()
+            .h(at_zoom(TITLEBAR_POPUP_READING_HEADER_HEIGHT))
             .border_color(ink.opacity(0.12))
             .child(
                 h_flex()
                     .min_w_0()
                     .flex_1()
                     .items_center()
-                    .pl(px(8.0 + 4.0))
+                    .pl(at_zoom(8.0 + 4.0))
                     .whitespace_nowrap()
-                    .text_size(px(13.0))
+                    .text_size(at_zoom(13.0))
                     .font_weight(FontWeight::BOLD)
                     .text_color(ink.opacity(0.96))
                     .child(ghostex_i18n::tr("Notifications")),
@@ -587,7 +627,7 @@ impl GpuiTitlebarReadingPanel {
             .aria_label(label)
             .flex_shrink_0()
             .h_full()
-            .w(px(TITLEBAR_POPUP_READING_HEADER_HEIGHT))
+            .w(at_zoom(TITLEBAR_POPUP_READING_HEADER_HEIGHT))
             .items_center()
             .justify_center()
             .border_l_1()
@@ -605,7 +645,7 @@ impl GpuiTitlebarReadingPanel {
             })
             .child(titlebar_svg_icon(
                 icon,
-                TITLEBAR_POPUP_READING_HEADER_BUTTON_ICON_SIZE,
+                TITLEBAR_POPUP_READING_HEADER_BUTTON_ICON_SIZE * chat_scale(),
                 ink.opacity(if enabled { 0.78 } else { 0.38 }).into(),
             ))
             .into_any_element()
@@ -732,14 +772,14 @@ impl GpuiTitlebarReadingPanel {
                 .role(gpui::Role::Button)
                 .aria_label(if unread { "Mark as read" } else { "Dismiss" })
                 .absolute()
-                .bottom(px(8.0))
-                .right(px(8.0))
+                .bottom(at_zoom(8.0))
+                .right(at_zoom(8.0))
                 .flex()
-                .size(px(NOTIFICATION_CARD_CHECK_SIZE))
+                .size(at_zoom(NOTIFICATION_CARD_CHECK_SIZE))
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .rounded(px(RESOURCE_CONTROL_RADIUS))
+                .rounded(at_zoom(RESOURCE_CONTROL_RADIUS))
                 .border_1()
                 .border_color(if unread {
                     rgb(accent).opacity(0.45)
@@ -772,7 +812,7 @@ impl GpuiTitlebarReadingPanel {
                 )
                 .child(titlebar_svg_icon(
                     NOTIFICATION_PANEL_CHECK_ICON,
-                    14.0,
+                    14.0 * chat_scale(),
                     chrome_ink().opacity(0.92).into(),
                 ))
                 .into_any_element()
@@ -780,8 +820,10 @@ impl GpuiTitlebarReadingPanel {
         let time_slot = div()
             .flex_shrink_0()
             .whitespace_nowrap()
-            .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_TIME - 1.0))
-            .line_height(px(16.0))
+            .text_size(at_zoom(
+                crate::app::window::native_modal_kit::UI_TEXT_TIME - 1.0,
+            ))
+            .line_height(at_zoom(16.0))
             .text_color(chrome_ink().opacity(0.45))
             .child(time_label);
         // The agent's own logo when the session has one, else an icon for the kind.
@@ -801,13 +843,13 @@ impl GpuiTitlebarReadingPanel {
             }
             svg()
                 .path(icon_path)
-                .size(px(16.0))
+                .size(at_zoom(16.0))
                 .text_color(icon_color)
                 .into_any_element()
         } else {
             titlebar_svg_icon(
                 item.kind.icon_path(),
-                16.0,
+                16.0 * chat_scale(),
                 chrome_ink().opacity(0.84).into(),
             )
             .into_any_element()
@@ -816,15 +858,15 @@ impl GpuiTitlebarReadingPanel {
             .min_w_0()
             .flex_1()
             .items_start()
-            .gap(px(10.0))
+            .gap(at_zoom(10.0))
             .child(
                 div()
                     .flex_shrink_0()
                     .flex()
-                    .size(px(28.0))
+                    .size(at_zoom(28.0))
                     .items_center()
                     .justify_center()
-                    .rounded(px(RESOURCE_CARD_RADIUS))
+                    .rounded(at_zoom(RESOURCE_CARD_RADIUS))
                     .bg(if unread {
                         rgb(accent).opacity(0.16)
                     } else {
@@ -836,15 +878,15 @@ impl GpuiTitlebarReadingPanel {
                 v_flex()
                     .min_w_0()
                     .flex_1()
-                    .gap(px(5.0))
+                    .gap(at_zoom(5.0))
                     .child(
                         h_flex()
                             .w_full()
                             .min_w_0()
                             .items_center()
-                            .gap(px(6.0))
-                            .text_size(px(11.0))
-                            .line_height(px(16.0))
+                            .gap(at_zoom(6.0))
+                            .text_size(at_zoom(11.0))
+                            .line_height(at_zoom(16.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(chrome_ink().opacity(0.62))
                             .child(
@@ -861,23 +903,23 @@ impl GpuiTitlebarReadingPanel {
                     )
                     .child(
                         title_field
-                            .text_size(px(13.0))
-                            .line_height(px(NOTIFICATION_CARD_TITLE_LINE_HEIGHT))
+                            .text_size(at_zoom(13.0))
+                            .line_height(at_zoom(NOTIFICATION_CARD_TITLE_LINE_HEIGHT))
                             .font_weight(FontWeight::BOLD)
                             .text_color(chrome_ink().opacity(0.94))
                             // The last line keeps clear of the check button in the corner.
                             .when(body_field.is_none() && subtitle_field.is_none(), |title| {
-                                title.mr(px(NOTIFICATION_CARD_CHECK_SIZE + 6.0))
+                                title.mr(at_zoom(NOTIFICATION_CARD_CHECK_SIZE + 6.0))
                             }),
                     )
                     .when_some(body_field, |this, body| {
                         this.child(
-                            body.text_size(px(12.0))
+                            body.text_size(at_zoom(12.0))
                                 .font_weight(FontWeight::MEDIUM)
-                                .line_height(px(17.0))
+                                .line_height(at_zoom(17.0))
                                 .text_color(chrome_ink().opacity(0.62))
                                 .when(subtitle_field.is_none(), |body| {
-                                    body.mr(px(NOTIFICATION_CARD_CHECK_SIZE + 6.0))
+                                    body.mr(at_zoom(NOTIFICATION_CARD_CHECK_SIZE + 6.0))
                                 }),
                         )
                     })
@@ -885,9 +927,9 @@ impl GpuiTitlebarReadingPanel {
                     .when_some(subtitle_field, |this, field| {
                         this.child(
                             field
-                                .mr(px(NOTIFICATION_CARD_CHECK_SIZE + 6.0))
-                                .text_size(px(11.0))
-                                .line_height(px(16.0))
+                                .mr(at_zoom(NOTIFICATION_CARD_CHECK_SIZE + 6.0))
+                                .text_size(at_zoom(11.0))
+                                .line_height(at_zoom(16.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(chrome_ink().opacity(0.5)),
                         )
@@ -909,9 +951,9 @@ impl GpuiTitlebarReadingPanel {
             // The scroll column must not shrink cards to fit the panel; the column overflows and scrolls instead.
             .flex_shrink_0()
             .w_full()
-            .min_h(px(72.0))
+            .min_h(at_zoom(72.0))
             .items_start()
-            .rounded(px(RESOURCE_CARD_RADIUS))
+            .rounded(at_zoom(RESOURCE_CARD_RADIUS))
             .border_1()
             .border_color(if unread {
                 rgb(accent).opacity(0.30)
@@ -925,8 +967,8 @@ impl GpuiTitlebarReadingPanel {
             } else {
                 chrome_ink().opacity(0.025)
             })
-            .p(px(8.0))
-            .pt(px(9.0))
+            .p(at_zoom(8.0))
+            .pt(at_zoom(9.0))
             .when(!unread, |this| this.opacity(0.72))
             .cursor_pointer()
             .when(hovered, |this| {
@@ -1029,11 +1071,11 @@ impl GpuiTitlebarReadingPanel {
             .aria_label("Remove")
             .flex_shrink_0()
             .w_auto()
-            .h(px(24.0))
-            .px(px(10.0))
+            .h(at_zoom(24.0))
+            .px(at_zoom(10.0))
             .items_center()
             .cursor_pointer()
-            .rounded(px(RESOURCE_CONTROL_RADIUS))
+            .rounded(at_zoom(RESOURCE_CONTROL_RADIUS))
             .bg(crate::app::window::native_modal_kit::palette::hsla(
                 fills.rest,
             ))
@@ -1042,7 +1084,7 @@ impl GpuiTitlebarReadingPanel {
                     fills.hover,
                 ))
             })
-            .text_size(px(12.0))
+            .text_size(at_zoom(12.0))
             .font_weight(FontWeight::MEDIUM)
             .text_color(chrome_ink().opacity(0.92))
             .on_mouse_down(MouseButton::Left, on_press)
@@ -1060,7 +1102,7 @@ impl GpuiTitlebarReadingPanel {
             .flex()
             .items_center()
             .child(icon.element(
-                NOTIFICATION_COMPUTER_ICON_SIZE,
+                NOTIFICATION_COMPUTER_ICON_SIZE * chat_scale(),
                 1.0,
                 chrome_ink().opacity(0.55).into(),
             ))
@@ -1084,10 +1126,10 @@ impl GpuiTitlebarReadingPanel {
                 });
             }),
         ))
-        .render(&resource_notice_colors());
+        .render(&resource_notice_colors().scaled(chat_scale()));
         v_flex()
             .size_full()
-            .p(px(10.0))
+            .p(at_zoom(10.0))
             .items_center()
             .justify_center()
             .child(card)

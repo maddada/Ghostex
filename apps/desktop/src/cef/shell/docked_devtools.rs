@@ -406,21 +406,21 @@ impl DockedDevTools {
             let Some(view) = self.view.borrow().clone() else {
                 return;
             };
-            self.last_bounds.set(Some((bounds, scale_factor)));
-            let (resized, rescaled) = view.set_geometry(
-                (bounds.size.width.as_f32().round() as i32).max(1),
-                (bounds.size.height.as_f32().round() as i32).max(1),
-                scale_factor,
-                (
-                    bounds.origin.x.as_f32().round() as i32,
-                    bounds.origin.y.as_f32().round() as i32,
-                ),
+            let Some(browser) = browser.as_ref() else {
+                return;
+            };
+            let dips = |value: Pixels| value.as_f32().round() as i32;
+            let taken = view.place(
+                browser,
+                PagePlace {
+                    size: (dips(bounds.size.width), dips(bounds.size.height)),
+                    scale: scale_factor,
+                    screen: (dips(bounds.origin.x), dips(bounds.origin.y)),
+                    display: None,
+                },
             );
-            if rescaled {
-                host.notify_screen_info_changed();
-            }
-            if resized || rescaled {
-                host.was_resized();
+            if taken {
+                self.last_bounds.set(Some((bounds, scale_factor)));
             }
             return;
         }

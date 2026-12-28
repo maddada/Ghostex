@@ -351,6 +351,7 @@ impl GhostexGpuiApp {
                 {
                     self.ensure_remote_browser_tunnel(&remote_machine_id, true, cx);
                 }
+                self.keep_passed_on_ports(cx);
                 /*
                 A connect may have installed or upgraded the remote package, so
                 refresh the version Settings shows next to its Install/Update
