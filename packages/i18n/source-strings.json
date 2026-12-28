@@ -8443,7 +8443,7 @@
  "The size at and above which Ghostex compacts an idle Grok Build chat. Inherit follows Compact chats above under Defaults. In Grok Build's row, shown while its Compact idle chats is on.",
  "The size at and above which Ghostex compacts an idle OpenCode chat. Inherit follows Compact chats above under Defaults.",
  "The size at and above which Ghostex compacts an idle OpenCode chat. Inherit follows Compact chats above under Defaults. In OpenCode's row, shown while its Compact idle chats is on.",
- "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one.",
+ "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one. A coordinator this big is compacted at its next quiet moment, without a long idle wait.",
  "The size of every chat, including messages and the prompt composer. Zoom In and Zoom Out in a chat change it too. The preview above draws at this size.",
  "The size of the sidebar, chats, files and terminal text, from 70% to 200%. Menus, dialogs, panels and headers follow it. Web pages keep their own zoom. Zoom In and Zoom Out change it from anywhere, and Reset Zoom sets 100%.",
  "The size of the sidebar.",
