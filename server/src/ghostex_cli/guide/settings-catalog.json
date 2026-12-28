@@ -13613,7 +13613,7 @@
     {
       "key": "mediaGenDailyCap",
       "title": "Today",
-      "subtitle": "What your agents may spend on pictures and videos in a day, $5 at first. At the limit they ask you before each paid one, until midnight. What your plans make doesn't count.",
+      "subtitle": "What your agents may spend on pictures, videos and sounds in a day, $5 at first. At the limit they ask you before each paid one, until midnight. What your plans make doesn't count.",
       "tab": "mediaGen",
       "tabTitle": "Media Gen",
       "section": "mediaGenSpending",
@@ -13623,7 +13623,7 @@
     },
     {
       "key": "mediaGenConfirmAbove",
-      "title": "Ask me before a picture or video costs more than",
+      "title": "Ask me before a picture, video or sound costs more than",
       "subtitle": "Your agents ask you in the chat before they make one that costs more than this, $0.25 at first.",
       "tab": "mediaGen",
       "tabTitle": "Media Gen",
@@ -13666,6 +13666,17 @@
       "agentWritable": false
     },
     {
+      "key": "mediaGenAudioModels",
+      "title": "Sounds",
+      "subtitle": "The model that makes voices, sound effects and music, and the one that steps in if it fails. When neither can make what you ask for, you pick another one that time.",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenDefaults",
+      "sectionTitle": "Which model makes it",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "mediaGenAntigravityWorker",
       "title": "Antigravity",
       "subtitle": "Makes pictures and edits with your Antigravity plan. Costs nothing extra, but counts toward the plan's own limits.",
@@ -13679,7 +13690,7 @@
     {
       "key": "mediaGenCodexWorker",
       "title": "Codex",
-      "subtitle": "Makes pictures and edits with your ChatGPT plan. Costs nothing extra, but counts toward the plan's own limits.",
+      "subtitle": "Makes pictures, edits and sounds with your ChatGPT plan. Costs nothing extra, but counts toward the plan's own limits.",
       "tab": "mediaGen",
       "tabTitle": "Media Gen",
       "section": "mediaGenPlans",
@@ -13690,33 +13701,33 @@
     {
       "key": "mediaGenOpenrouterKey",
       "title": "OpenRouter",
-      "subtitle": "One key for more than 50 models that make pictures, edits and videos. Paste a key, or the 1Password address (op://) it is read from.",
+      "subtitle": "One key for more than 50 models that make pictures, edits, videos and sounds, ElevenLabs too. Paste a key, or the 1Password address (op://) it is read from.",
       "tab": "mediaGen",
       "tabTitle": "Media Gen",
       "section": "mediaGenProviders",
-      "sectionTitle": "Pay per picture or video",
+      "sectionTitle": "Pay per picture, video or sound",
       "type": "ui",
       "agentWritable": false
     },
     {
       "key": "mediaGenFalKey",
       "title": "fal.ai",
-      "subtitle": "Quick FLUX pictures, edits, and videos from Kling, Wan and Veo. Paste a key, or the 1Password address (op://) it is read from.",
+      "subtitle": "Quick FLUX pictures, edits, videos from Kling, Wan and Veo, and ElevenLabs voices, sound effects and music. Paste a key, or the 1Password address (op://) it is read from.",
       "tab": "mediaGen",
       "tabTitle": "Media Gen",
       "section": "mediaGenProviders",
-      "sectionTitle": "Pay per picture or video",
+      "sectionTitle": "Pay per picture, video or sound",
       "type": "ui",
       "agentWritable": false
     },
     {
       "key": "mediaGenGeminiKey",
       "title": "Google AI Studio",
-      "subtitle": "Nano Banana pictures and edits, and Veo videos. Google AI Pro and Ultra include some credit each month. Paste a key, or the 1Password address (op://) it is read from.",
+      "subtitle": "Nano Banana pictures and edits, Veo videos, Gemini voices and Lyria music. Google AI Pro and Ultra include some credit each month. Paste a key, or the 1Password address (op://) it is read from.",
       "tab": "mediaGen",
       "tabTitle": "Media Gen",
       "section": "mediaGenProviders",
-      "sectionTitle": "Pay per picture or video",
+      "sectionTitle": "Pay per picture, video or sound",
       "type": "ui",
       "agentWritable": false
     },
@@ -13734,7 +13745,7 @@
     {
       "key": "mediaGenOutputDir",
       "title": "Folder",
-      "subtitle": "The folder on that computer for new pictures and videos.",
+      "subtitle": "The folder on that computer for new pictures, videos and sounds.",
       "tab": "mediaGen",
       "tabTitle": "Media Gen",
       "section": "mediaGenMainComputer",
