@@ -1120,6 +1120,9 @@ impl Render for InboxPage {
                 .child(top)
                 .child(div().flex_1().min_h_0().w_full().children(alone))
                 .children(undo)
+                .when(card.is_some(), |page| {
+                    page.capture_any_mouse_up(cx.listener(Self::keep_run_keys))
+                })
                 .children(card);
         };
         let body = self.render_run(&shown, run.is_none(), &split, alone, &p, window, cx);

@@ -28,6 +28,7 @@ A small edit rebuilds and relaunches in about 10 seconds on macOS and 20 on Linu
 - **`cargo xtask start` is the only way into `/Applications`.** Never install a build there by hand. When macOS App Management blocks it, tell the user to turn that on for Ghostex or their terminal, and stop there.
 - **Test copies stay out of Finder's Open With** (user, 2026-11-30: "we shouldn't add multiple ghostex there!"): none in `/Applications` or `~/Applications`, never set `GHOSTEX_GPUI_OPEN_WITH_CLAIMS` for one, and never copy a bundle a plain start staged to run it elsewhere.
 - **Before you detach a DMG or delete a copy you launched**, unregister it: `/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u <its .app path>`. Never reset the LaunchServices database.
+- **Test copies stay out of System Settings › Notifications.** Give each its own `GHOSTEX_GPUI_BUNDLE_ID`, never `com.madda.ghostex.host` or `com.madda.ghostex.gpui`; it then leaves macOS notifications alone, unless `GHOSTEX_TEST_COPY_NOTIFICATIONS=1` is set to test them. Unregister an old app kept as a way back right after moving it aside: its files stay and it still works.
 
 ## `cargo xtask rebuild`: the coordinator's unattended start
 

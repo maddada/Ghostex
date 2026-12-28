@@ -15,10 +15,7 @@ use crate::app::window::{
     FLOW_HELLO_MODAL_INITIAL_HEIGHT, FLOW_HELLO_MODAL_WIDTH, FlowHelloCommand, FlowHelloHost,
     FlowHelloKind, FlowHelloModalConfig, GpuiFlowHelloModalWindow,
 };
-use crate::shared_settings::flow_hello;
-
-/// What happens to people who update.
-const PEOPLE_WHO_UPDATE: FlowHelloKind = FlowHelloKind::Offer;
+use crate::shared_settings::flow_hello::{self, ToldTo};
 
 /// The window has to have stood there this long with nothing else asking for the user.
 const QUIET: Duration = Duration::from_secs(2);
@@ -32,8 +29,8 @@ thread_local! {
     static LOOKS_AGAIN: Cell<bool> = const { Cell::new(false) };
 }
 
-fn pending_at_start() -> bool {
-    static PENDING: OnceLock<bool> = OnceLock::new();
+fn pending_at_start() -> Option<ToldTo> {
+    static PENDING: OnceLock<Option<ToldTo>> = OnceLock::new();
     *PENDING.get_or_init(flow_hello::pending)
 }
 
@@ -43,12 +40,17 @@ impl GhostexGpuiApp {
         if SETTLED.load(Ordering::Relaxed) || !self.is_lead_window() {
             return;
         }
-        if !pending_at_start() {
+        let Some(told_to) = pending_at_start() else {
             SETTLED.store(true, Ordering::Relaxed);
             return;
-        }
-        if self.islands_offered() {
+        };
+        let (kind, settled) = match told_to {
             // Flow is on already.
+            ToldTo::WhoUpdates => (FlowHelloKind::Offer, self.islands_offered()),
+            // Flow was turned off meanwhile.
+            ToldTo::NewUser => (FlowHelloKind::NewUser, !self.islands_offered()),
+        };
+        if settled {
             SETTLED.store(true, Ordering::Relaxed);
             flow_hello::mark_seen();
             return;
@@ -58,7 +60,7 @@ impl GhostexGpuiApp {
             return;
         }
         // It takes the keyboard, so never in the middle of a sentence.
-        if typing::user_is_typing() {
+        if typing::user_is_typing() || typing::typing_in_page() {
             QUIET_SINCE.set(None);
             self.look_again_for_flow_hello(typing::USER_TYPING_WINDOW, cx);
             return;
@@ -80,7 +82,7 @@ impl GhostexGpuiApp {
                         } else if flow_hello::mark_seen() {
                             // Saved before it opens, so closing it in any way, or a crash,
                             // counts as seen.
-                            app.open_flow_hello(PEOPLE_WHO_UPDATE, false, cx);
+                            app.open_flow_hello(kind, false, cx);
                         }
                     });
                 });
@@ -107,6 +109,8 @@ impl GhostexGpuiApp {
         let mut open_chats = self.gx_store.core.focus().visible_sessions.iter();
         self.native_sidebar.snapshot.is_some()
             && !self.gx_air_on()
+            // A new user sees it over the window it is about.
+            && self.islands_offered() == self.islands_on()
             && !self.has_open_app_modal()
             && self.settings_window.is_none()
             && self.titlebar_popup_window.is_none()
@@ -119,49 +123,45 @@ impl GhostexGpuiApp {
                     .session(chat)
                     .is_some_and(|chat| chat.awaiting_approval || chat.has_question())
             })
-            // Keys a web page or an editor takes are not seen by `user_is_typing`.
+            // Keys an editor takes are not seen by `user_is_typing`.
             && matches!(
                 self.shell_focus,
                 ShellFocusTarget::AgentsPane(_) | ShellFocusTarget::CommandPane
             )
             && !self.in_first_setup()
+            // "How Ghostex works" comes first.
+            && !crate::app::onboarding_wrap_up::onboarding_wrap_up_pending()
             && crate::app::window_activation::may_take_keyboard(cx)
     }
 
-    /// `ghostex debug show-modal flow-hello`: as it looks, with buttons that only close it.
+    /// `ghostex debug show-modal flow-hello`: as it looks for this user, with buttons that only
+    /// close it.
     #[cfg_attr(ghostex_web, allow(dead_code))]
     pub(crate) fn open_flow_hello_preview(&mut self, cx: &mut Context<Self>) {
-        self.open_flow_hello(PEOPLE_WHO_UPDATE, true, cx);
+        let kind = match self.islands_on() {
+            true => FlowHelloKind::NewUser,
+            false => FlowHelloKind::Offer,
+        };
+        self.open_flow_hello(kind, true, cx);
     }
 
     fn open_flow_hello(&mut self, kind: FlowHelloKind, preview: bool, cx: &mut Context<Self>) {
-        if kind == FlowHelloKind::Switched && !preview {
-            self.turn_flow_on_for_install(cx);
-        }
         let config = FlowHelloModalConfig {
             palette: self.gpui_native_dialog_palette(),
             kind,
+            spaces: ghostex_settings_catalog::spaces::enabled(
+                crate::shared_settings::shared_sidebar_settings_snapshot().object(),
+            ),
             motion: !cx.reduce_motion()
                 && !crate::app::panel_motion::panel_motion_duration().is_zero(),
         };
         let host: FlowHelloHost = self.native_app_modal_host(cx, move |app, command, cx| {
             app.release_native_app_modal_window(GpuiAppModalKind::FlowHello, cx);
             cx.notify();
-            if preview {
-                return;
-            }
-            match (kind, command) {
-                (FlowHelloKind::Offer, FlowHelloCommand::Flow) => {
-                    app.turn_flow_on_for_install(cx);
-                    // Says once where Classic went.
-                    app.choose_window_kind(true, cx);
-                }
-                (FlowHelloKind::Switched, FlowHelloCommand::Classic) => {
-                    app.choose_window_kind(false, cx);
-                    // Every window was switched, so every window goes back.
-                    app.update_other_workspace_windows(cx, |app, cx| app.set_islands_on(false, cx));
-                }
-                _ => {}
+            if matches!(command, FlowHelloCommand::Flow) && !preview {
+                app.turn_flow_on_for_install(cx);
+                // Says once how to get back to Classic.
+                app.choose_window_kind(true, cx);
             }
         });
         self.open_native_app_modal(

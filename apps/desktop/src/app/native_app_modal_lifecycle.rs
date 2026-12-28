@@ -252,7 +252,7 @@ impl GhostexGpuiApp {
         let window = cx
             .open_window(options, move |window, cx| {
                 crate::app::window::popup_frame::frame_app_modal_window(window, window_border);
-                apply_frosted_dialog_blur(window);
+                apply_frosted_menu_blur(window);
                 if matches!(
                     kind,
                     GpuiAppModalKind::VisualPage
@@ -650,7 +650,7 @@ impl GhostexGpuiApp {
             window.set_background_appearance(background);
             #[cfg(target_os = "windows")]
             let _ = background;
-            apply_frosted_dialog_blur(window);
+            apply_frosted_menu_blur(window);
             crate::app::window::popup_frame::frame_app_modal_window(
                 window,
                 palette.window_border(),

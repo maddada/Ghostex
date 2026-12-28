@@ -30,6 +30,10 @@ pub(crate) struct Held {
     pub(super) token_sha256: String,
     #[serde(default)]
     pub(crate) ends_at: Option<String>,
+    /// The account has another login here since, and the token is still somewhere on this computer:
+    /// only dropping it looks at it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) left: bool,
 }
 
 /// As of the last read or write, for the accounts reading, which has no database.
@@ -49,12 +53,22 @@ pub(super) fn load(db: &Connection) {
     }
 }
 
+/// The token the account runs on here.
 pub(crate) fn find(account_id: &str) -> Option<Held> {
+    find_any(account_id).filter(|held| !held.left)
+}
+
+/// Also one the account no longer runs on.
+pub(super) fn find_any(account_id: &str) -> Option<Held> {
     HELD.read()
         .unwrap_or_else(|e| e.into_inner())
         .iter()
         .find(|held| held.account_id == account_id)
         .cloned()
+}
+
+pub(super) fn all() -> Vec<Held> {
+    HELD.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 fn read(db: &Connection) -> Result<Vec<Held>, DomainStateError> {

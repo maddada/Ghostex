@@ -23,10 +23,7 @@ use crate::ghostex_cli::sessions::{
     assemble_mobile_summary_map, compact_mobile_sidebar_hud, swap_chosen_icons_for_refs,
     swap_icons_for_refs,
 };
-use crate::presentation::{
-    presentation_db_write_track, presentation_revision_write_generation, DbFileStamp,
-    PresentationSnapshotOverlays,
-};
+use crate::presentation::{presentation_db_write_track, DbFileStamp, PresentationSnapshotOverlays};
 use crate::server::{
     all_snapshot_sessions_fresh, has_fresh_full_repair,
     read_cached_full_presentation_snapshot_in_sequence_with_prefetched, read_db_data_version,
@@ -276,8 +273,8 @@ fn capture_stamp_blocking(state: &AppState, db_path: &str, shape: SummaryShape) 
     // Read presentation_changes BEFORE write generations and overlays so any change landing
     // mid-capture leaves a pre-change stamp rather than stamping older data as newer.
     let presentation_changes = state.event_hub.presentation_change_count();
-    let presentation_revision_gen = presentation_revision_write_generation();
     let track = presentation_db_write_track(db_path);
+    let presentation_revision_gen = track.revision_write_gen();
     let active_before = track.active_writers();
     let cmd_active_before = track.global_sidebar_commands_active_writers();
     let presentation_db_write_gen = track.presentation_write_gen();

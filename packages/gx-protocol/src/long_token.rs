@@ -105,9 +105,12 @@ pub struct LongToken {
     /// RFC3339: a year after it was made. Missing while that day isn't known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ends_at: Option<String>,
-    /// `endsAt` is within a week.
+    /// `endsAt` is within a month.
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub ends_soon: bool,
+    /// The computer it was made on, when that is another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
     /// Cloud boxes use it too (Settings › Cloud Boxes).
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub boxes: bool,

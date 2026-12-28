@@ -102,7 +102,7 @@ impl GpuiAgentsHubModalWindow {
             .pt(px(22.0))
             .pb(px(16.0))
             .gap(px(8.0))
-            .child(self.render_back(cx))
+            .children(self.render_back(cx))
             .child(detail_head(
                 &hp,
                 Some(lead_icon(&hp, ICON_BOOK)),
@@ -124,7 +124,7 @@ impl GpuiAgentsHubModalWindow {
             panel: hsla(hp.raised),
             hairline: hsla(hp.line),
         };
-        page_frame(&hp)
+        page_frame()
             .child(head)
             .child(
                 div().flex_1().min_h_0().w_full().child(

@@ -461,10 +461,9 @@ fn apply_preview_state(slot: &Slot, state: &str, cx: &mut App) {
         "file" | "wrap" | "conflict" | "dirty" | "unsaved" | "keysave" => {
             modal.open_view(agents_md(), window, cx)
         }
-        "folders" => modal.open_view(HubView::Folders, window, cx),
+        "folders" => modal.open_view(HubView::Instructions, window, cx),
         "builtin" => modal.open_view(HubView::BuiltIn("codex".into()), window, cx),
         "builtinskill" | "builtinmissing" | "builtinback" => {
-            modal.open_view(HubView::BuiltIn("codex".into()), window, cx);
             let skill = modal.library.as_ref().and_then(|library| {
                 library.built_in_at("/home/me/.codex/skills/.system/imagegen/SKILL.md")
             });

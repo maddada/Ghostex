@@ -185,6 +185,10 @@ pub(super) fn open_browser(url: &str) -> bool {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
+        .map(|mut opener| {
+            // It ends within moments; nobody else would collect it.
+            std::thread::spawn(move || opener.wait());
+        })
         .is_ok()
 }
 
