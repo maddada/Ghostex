@@ -11,16 +11,15 @@ use std::time::Duration;
 use ghostex_gx_core::{ProjectKey, SessionKey, is_pending_session_id};
 use ghostex_islands_core::{ContentId, ContentKind, geom::smoothstep};
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Context, IntoElement as _, ParentElement as _,
-    Styled as _, div, px,
+    Animation, AnimationExt as _, AnyElement, Context, IntoElement as _, Keystroke,
+    ParentElement as _, Styled as _, div, px,
 };
 
 use super::chats::shell_id;
 use crate::GhostexGpuiApp;
-use crate::app::helpers::project::colors::*;
-use crate::app::helpers::window_glass::*;
 use crate::app::helpers::*;
 use crate::app::model::GpuiPreferredAgentInterface;
+use crate::app::native_chat::edit_shortcuts::typed_text;
 use crate::app::row_open::RowOpen;
 use crate::app::view_skeletons::{ViewSkeletonKind, render_view_skeleton};
 use crate::app::voice_agent::typing::typing_in_page;
@@ -44,6 +43,8 @@ pub(super) struct Picked {
     closed: bool,
     /// It was no empty pane before: a click on the row opened it, and it goes when nothing comes.
     of_row: bool,
+    /// What was typed for the chat until now.
+    typed: String,
 }
 
 impl GhostexGpuiApp {
@@ -67,6 +68,7 @@ impl GhostexGpuiApp {
             row: None,
             closed: false,
             of_row: false,
+            typed: String::new(),
         });
         start(self, cx);
         let Some(picked) = self.picked_in(pane) else {
@@ -170,6 +172,13 @@ impl GhostexGpuiApp {
         if ended.is_empty() {
             return;
         }
+        // One that was made has its box elsewhere.
+        for picked in &ended {
+            let made = picked.row.as_ref();
+            if let Some(made) = made.filter(|made| !is_pending_session_id(&made.session_id)) {
+                self.box_opens_with(made, &picked.typed);
+            }
+        }
         let gone = ended.iter().filter(|picked| picked.of_row);
         let gone: Vec<_> = gone.map(|picked| picked.pane).collect();
         if !gone.is_empty()
@@ -183,14 +192,48 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
-    /// The pane that waits for `session`, whose place it takes now.
+    /// The pane that waits for `session`, whose place it takes now, with what was typed there.
     pub(super) fn island_gives_place(&mut self, session: &SessionKey) -> Option<ContentId> {
         let picked = &mut self.islands.picked;
         let at = picked
             .iter()
             .position(|picked| picked.row.as_ref() == Some(session))?;
-        let pane = picked.remove(at).pane;
+        let Picked { pane, typed, .. } = picked.remove(at);
+        if self.failed_start(session).is_some() {
+            self.failed_start_has_typed(session, typed);
+        } else {
+            self.box_opens_with(session, &typed);
+        }
         self.islands.contents.view(pane).map(|_| pane)
+    }
+
+    /// Whether something was typed for the chat that `row` stands for.
+    pub(crate) fn island_typed_for(&self, row: &SessionKey) -> bool {
+        let mut picked = self.islands.picked.iter();
+        let picked = picked.find(|picked| picked.row.as_ref() == Some(row));
+        picked.is_some_and(|picked| !picked.typed.trim().is_empty())
+    }
+
+    /// Keeps what is typed in a pane that waits for a chat. Whether it is one.
+    ///
+    /// CDXC:Islands 2026-12-28 WHY:
+    /// The pane looks like the chat that comes, so people start to write at once, and there is no message box yet to take it.
+    pub(super) fn island_types_ahead(&mut self, keystroke: &Keystroke) -> bool {
+        let focused = self.islands.focused;
+        let mut picked = self.islands.picked.iter_mut();
+        let picked = picked.find(|picked| Some(picked.pane) == focused && !picked.terminal);
+        let Some(picked) = picked else {
+            return false;
+        };
+        if let Some(text) = typed_text(keystroke) {
+            picked.typed.push_str(text);
+            return true;
+        }
+        let erases = keystroke.key == "backspace" && !keystroke.modifiers.modified();
+        if erases {
+            picked.typed.pop();
+        }
+        erases
     }
 
     /// Whether the user is on the pane that waits for `session`, and their keys go there: not while
@@ -280,6 +323,7 @@ impl GhostexGpuiApp {
             row: Some(row.clone()),
             closed: false,
             of_row: true,
+            typed: String::new(),
         });
         let (place, order) = self.islands_row_for(row, Some(content.id), cx);
         let over = match asked {

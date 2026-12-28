@@ -503,6 +503,13 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// What was typed for it before it failed waits with it.
+    pub(crate) fn failed_start_has_typed(&mut self, key: &SessionKey, typed: String) {
+        if let Some(failed) = self.failed_start_mut(key) {
+            failed.typed.push_str(&typed);
+        }
+    }
+
     /// A click on its row, or whatever else opens it. `false` when `key` is none.
     pub(crate) fn open_failed_start(&mut self, key: &SessionKey, cx: &mut Context<Self>) -> bool {
         if self.failed_start(key).is_none() {
@@ -551,6 +558,9 @@ impl GhostexGpuiApp {
     ) -> bool {
         if let Some(failed) = pending.and_then(|pending| self.failed_start(pending)) {
             return failed.unsent();
+        }
+        if pending.is_some_and(|pending| self.island_typed_for(pending)) {
+            return true;
         }
         let chat = self.box_of_launch(pending, &start.project);
         chat.is_some_and(|chat| !chat.read(cx).is_untouched_draft())
