@@ -248,13 +248,13 @@ pub(crate) fn panel(
                         (find_key.as_deref()).filter(|_| row.action == Some(PageAction::Find));
                     if let Some(key) = menu_row_key(letters[index], hotkey) {
                         let cell = menu_key_cell(key, ink.foreground.into(), 1.0);
-                        item = item.child(if hotkey_waits_for_pointer(hotkey) {
+                        item = if hotkey_waits_for_pointer(hotkey) {
                             let lit = SharedString::from(format!("{id}:{index}"));
-                            item = item.group(lit.clone());
-                            cell.invisible().group_hover(lit, |cell| cell.visible())
+                            item.group(lit.clone())
+                                .child(cell.invisible().group_hover(lit, |cell| cell.visible()))
                         } else {
-                            cell
-                        });
+                            item.child(cell)
+                        };
                     }
                     if arrows && !row.submenu {
                         item = item.child(div().flex_none().w(px(14.0)));

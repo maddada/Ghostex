@@ -188,7 +188,7 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | Split Sideways | `cmd+d` |  | `cmd+d` | `cmd+shift+o` | Create a terminal beside the focused pane. | `splitMore` |
 | Split Downwards | `cmd+shift+d` |  | `cmd+shift+d` | `cmd+shift+e` | Create a terminal below the focused pane. | `splitMoreDown` |
 | Paste | `cmd+v` |  | `cmd+v` | `cmd+shift+v` | Paste the clipboard into the focused terminal. | `pasteIntoTerminal` |
-| Find | `cmd+f` |  | `cmd+f` | `cmd+shift+f` | Find text in the focused terminal, browser page, chat or file. On Windows and Linux, Ctrl+F also finds anywhere but in a terminal. | `findInFocusedView` |
+| Find | `cmd+f` |  | `cmd+f` | `cmd+shift+f` | Find text in the focused terminal, browser page, chat or file, or find in page on a Live page. On Windows and Linux, Ctrl+F also finds anywhere but in a terminal. | `findInFocusedView` |
 | Find Next | `cmd+g` |  | none |  | Go to the next match of Find in a browser page. | `findNextInBrowser` |
 | Find Previous | `cmd+shift+g` |  | none |  | Go to the previous match of Find in a browser page. | `findPreviousInBrowser` |
 | Zoom In | `cmd+=` |  | `cmd+=` |  | Make everything Scale sizes bigger (the sidebar, chats, Files and terminal text), or with Scale areas separately on, just the focused one. A browser page, Live page or picture zooms by itself. | `zoomInFocusedView` |
