@@ -1,7 +1,6 @@
 //! The pen: a picture of every screen, laid over it, to draw on.
 //!
-//! CDXC:HeyGhostex 2026-12-24 DECISION: User picked "Pen on right away" (Q2473): the name puts the tools
-//! in the user's hand; Mouse gives the mouse back, and a tool takes new pictures of the screens.
+//! CDXC:HeyGhostex 2026-12-28 DECISION: User: "I want the actual pre-selected to be the cursor so I can click around while I'm talking and then if I press A I get the arrow". So nothing lies over the screens until a tool is chosen, which takes new pictures of them; the cursor, V and Escape give the mouse back. Supersedes "Pen on right away" (Q2473, 2026-12-24).
 //!
 //! CDXC:HeyGhostex 2026-12-24 WHY: the user draws on a still picture, not on the live screen: what they
 //! point at is exactly what is sent, menus that would close stay open, and no app under it can react.
@@ -11,10 +10,10 @@ use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
-    BackgroundExecutor, BorderStyle, Bounds, Context, CursorStyle, Hsla, ImageSource, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, RenderImage,
-    Subscription, WeakEntity, Window, WindowBackgroundAppearance, canvas, div, fill, img, outline,
-    point, px, rgb, size,
+    BackgroundExecutor, BorderStyle, Bounds, Context, CursorStyle, FocusHandle, Hsla, ImageSource,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels,
+    Point, RenderImage, Subscription, WeakEntity, Window, WindowBackgroundAppearance, canvas, div,
+    fill, img, outline, point, px, rgb, size,
 };
 use image::RgbaImage;
 
@@ -23,6 +22,7 @@ use super::card;
 use super::drawing::{Shape, Stroke, Tool};
 use super::floating::{Floating, Piece, watch_only};
 use super::flow::render_image;
+use super::front_window;
 use super::picture::{ARROW_HEAD, CORNER, INK, NUMBER, NUMBER_TEXT, PEN};
 use super::screens;
 use super::state::{Stage, Talk};
@@ -130,15 +130,15 @@ impl GhostexGpuiApp {
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
-        talk.opening_pen = false;
-        if !matches!(talk.stage, Stage::Talking) {
+        // The cursor may have been chosen meanwhile.
+        let wanted = std::mem::replace(&mut talk.opening_pen, false);
+        if !wanted || !matches!(talk.stage, Stage::Talking) {
             self.unhide_hey_ghostex_card(cx);
             return self.show_hey_ghostex_card(cx);
         }
         let places: Vec<Screen> = shots.iter().map(|shot| shot.screen.clone()).collect();
         if places.is_empty() {
             talk.no_pen = true;
-            self.hey_ghostex.early = None;
             self.unhide_hey_ghostex_card(cx);
             return self.show_hey_ghostex_card(cx);
         }
@@ -156,7 +156,6 @@ impl GhostexGpuiApp {
         let round = talk.pen_round;
         let app = cx.weak_entity();
         let ink = self.hey_ghostex.ink.clone();
-        self.hey_ghostex_pen_opens();
         cx.defer(move |cx| {
             for (index, screen) in places.into_iter().enumerate() {
                 let (owner, ink) = (app.clone(), ink.clone());
@@ -165,9 +164,12 @@ impl GhostexGpuiApp {
                     screen.bounds,
                     WindowBackgroundAppearance::Opaque,
                     cx,
-                    move |_, cx| {
+                    move |window, cx| {
+                        let keys = cx.focus_handle();
+                        keys.focus(window, cx);
                         cx.new(|cx| PenView {
                             _observe: watch_only(ink, cx),
+                            keys,
                             app: owner.clone(),
                             index,
                             seen: None,
@@ -196,7 +198,6 @@ impl GhostexGpuiApp {
                 });
             }
             let _ = app.update(cx, |app, cx| {
-                app.follow_hey_ghostex_early(cx);
                 // Over the pictures, in the place it had.
                 app.unhide_hey_ghostex_card(cx);
                 app.hey_ghostex.card.raise();
@@ -206,9 +207,11 @@ impl GhostexGpuiApp {
         });
     }
 
-    /// While the user talks and the screens can be drawn on, the keys choose a tool.
+    /// While the user talks, the keys choose a tool.
     ///
-    /// CDXC:HeyGhostex 2026-12-26 DECISION: User: "i want while im talking i just hit e for elipse l for line or a for arrow or c for select area (crop) like this so i can select what to capture while im drawing". So the card takes the keyboard after the name, once it is sure and pictures of the screens lie over every app: nobody can be typing there. It goes back with the mouse, and as soon as the talk is over.
+    /// CDXC:HeyGhostex 2026-12-26 DECISION: User: "i want while im talking i just hit e for elipse l for line or a for arrow or c for select area (crop) like this so i can select what to capture while im drawing". So the card takes the keyboard after the name, once it is sure, and gives it back as soon as the talk is over.
+    ///
+    /// CDXC:HeyGhostex 2026-12-28 WHY: with the cursor chosen the user also types in the apps, and a letter meant for a text field must never be a tool. The keys are the tools' only while the card has the keyboard, and then no text field has it: a click into an app takes it there (`hey_ghostex_card_left`). Somebody who is typing when the name is heard keeps it.
     pub(super) fn hey_ghostex_tools_take_keys(&mut self, cx: &mut Context<Self>) {
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
@@ -217,11 +220,34 @@ impl GhostexGpuiApp {
             // Behind the windows that just opened.
             return self.give_hey_ghostex_keyboard(cx);
         }
-        let ready = matches!(talk.stage, Stage::Talking) && !talk.unchecked;
-        if ready && !talk.screens.is_empty() {
-            talk.draws = true;
-            self.hey_ghostex.card.keys_for_tools = !self.hey_ghostex.card.keyboard;
-            self.give_hey_ghostex_keyboard(cx);
+        if !matches!(talk.stage, Stage::Talking) || talk.unchecked {
+            return;
+        }
+        talk.draws = !talk.screens.is_empty();
+        if !talk.draws && !self.hey_ghostex.card.keyboard && front_window::typing_now() {
+            return;
+        }
+        self.hey_ghostex.card.keys_for_tools = !self.hey_ghostex.card.keyboard;
+        self.give_hey_ghostex_keyboard(cx);
+    }
+
+    /// The user talks with the cursor chosen.
+    pub(super) fn hey_ghostex_cursor(&self) -> bool {
+        self.hey_ghostex.talk.as_ref().is_some_and(|talk| {
+            matches!(talk.stage, Stage::Talking)
+                && !talk.types()
+                && !talk.opening_pen
+                && talk.screens.is_empty()
+        })
+    }
+
+    /// The user clicked into an app: what they type is that app's.
+    pub(super) fn hey_ghostex_card_left(&mut self, cx: &mut Context<Self>) {
+        let cursor = self.hey_ghostex_cursor();
+        let card = &mut self.hey_ghostex.card;
+        if cursor && card.keyboard {
+            (card.keyboard, card.keys_for_tools) = (false, false);
+            self.redraw_hey_ghostex(cx);
         }
     }
 
@@ -244,12 +270,13 @@ impl GhostexGpuiApp {
 
     /// The mouse works in the apps again.
     pub(super) fn hey_ghostex_mouse(&mut self, cx: &mut Context<Self>) {
-        self.hey_ghostex.early = None;
         if let Some(talk) = self.hey_ghostex.talk.as_mut() {
-            talk.draws = false;
+            (talk.draws, talk.opening_pen) = (false, false);
         }
         self.leave_hey_ghostex_screens(cx);
-        if self.hey_ghostex.talk.as_ref().is_some_and(Talk::types) {
+        // For the next letter, or the text.
+        if self.hey_ghostex.card.keyboard || self.hey_ghostex.talk.as_ref().is_some_and(Talk::types)
+        {
             self.give_hey_ghostex_keyboard(cx);
         }
     }
@@ -288,7 +315,6 @@ impl GhostexGpuiApp {
         if windows.is_empty() {
             return;
         }
-        self.hey_ghostex_tools_leave_keys(cx);
         self.redraw_hey_ghostex_ink(cx);
         let fades = if cx.reduce_motion() {
             Duration::ZERO
@@ -308,7 +334,6 @@ impl GhostexGpuiApp {
         at: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        self.end_hey_ghostex_early(index, at, cx);
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
@@ -371,6 +396,8 @@ struct Seen {
 
 pub(super) struct PenView {
     app: WeakEntity<GhostexGpuiApp>,
+    /// A press on it can take the keyboard from the card: the keys do the same here.
+    keys: FocusHandle,
     index: usize,
     /// What it showed last, and since when that fades away.
     seen: Option<Seen>,
@@ -482,6 +509,11 @@ impl Render for PenView {
             .relative()
             .overflow_hidden()
             .cursor(CursorStyle::Crosshair)
+            .track_focus(&self.keys)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.with_app(cx, |app, cx| app.hey_ghostex_key(&event.keystroke, cx));
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -528,9 +560,6 @@ impl Render for PenView {
             let mut shapes: Vec<Shape> = marks.iter().map(|(_, shape)| *shape).collect();
             let drawing = talk.stroke.as_ref().filter(|stroke| stroke.screen == index);
             shapes.extend(drawing.map(|stroke| stroke.shape));
-            if let Some(early) = &app.hey_ghostex.early {
-                shapes.extend(early.shapes(entry.screen.bounds));
-            }
             let area = drawing
                 .map(|stroke| stroke.shape)
                 .filter(|shape| shape.tool == Tool::Area && !shape.small());

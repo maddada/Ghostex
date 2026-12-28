@@ -110,7 +110,6 @@ impl GhostexGpuiApp {
             return self.give_hey_ghostex_keyboard(cx);
         }
         let front = front_window::describe();
-        self.hey_ghostex.early = None;
         self.hold_hey_ghostex_message(cx);
         self.close_hey_ghostex_talk(cx);
         self.start_hey_ghostex_stage(Stage::Talking, front, cx);
@@ -122,7 +121,7 @@ impl GhostexGpuiApp {
             talk.words = unsent;
         }
         self.hey_ghostex.card.keyboard = true;
-        self.hey_ghostex_pen(cx);
+        self.show_hey_ghostex_card(cx);
         self.redraw_hey_ghostex(cx);
     }
 
@@ -265,6 +264,7 @@ impl GhostexGpuiApp {
             self.pick_hey_ghostex_target(&text, cx);
         }
         self.leave_hey_ghostex_screens(cx);
+        self.hey_ghostex_tools_leave_keys(cx);
         self.compose_hey_ghostex(text, None, cx);
         self.redraw_hey_ghostex(cx);
     }

@@ -22,9 +22,9 @@ use super::said::{Before, Said};
 use super::saved::Saved;
 use super::send::Request;
 use super::state::{OVER_PAUSE, Outgoing, Picked, Stage, Talk};
-use super::{pen, screens, send, typing};
+use super::{send, typing};
 use crate::GhostexGpuiApp;
-use crate::app::ghostex_capture::platform;
+use crate::app::ghostex_capture::{grab, platform};
 use crate::app::voice_agent::{microphones, recorder};
 use crate::shared_settings;
 
@@ -193,26 +193,15 @@ impl GhostexGpuiApp {
                 .spawn(async { wake_hex() })
                 .detach(),
             Event::Try(heard) => self.hey_ghostex_setup_heard(heard, cx),
-            Event::Name {
-                heard,
-                began,
-                early,
-            } => {
-                let scale = self.hey_ghostex_scale();
-                self.hey_ghostex.early = early.map(|mut early| {
-                    early.scale = scale;
-                    early
-                });
-                self.check_hey_ghostex_name(heard, began, cx)
-            }
+            Event::Name { heard, began } => self.check_hey_ghostex_name(heard, began, cx),
         }
     }
 
     /// Hex says whether it was really the name. Meanwhile the tab lights up.
     ///
     /// CDXC:HeyGhostex 2026-12-24 WHY: while Hex loads its model after a start, this took seconds in
-    /// which nothing showed and drawings were lost. So when Hex is slow and the listener has no doubt,
-    /// the pen is there before Hex answers, and goes again if it wasn't the name. Not otherwise: the
+    /// which nothing showed. So when Hex is slow and the listener has no doubt,
+    /// the card is there before Hex answers, and goes again if it wasn't the name. Not otherwise: the
     /// listener alone is wrong about four times in an hour of talk near it, and once when it has no
     /// doubt.
     fn check_hey_ghostex_name(
@@ -227,7 +216,6 @@ impl GhostexGpuiApp {
                 || talk.recording.is_some() && !matches!(talk.stage, Stage::Going { .. })
         });
         if busy || !self.hey_ghostex.on {
-            self.hey_ghostex.early = None;
             self.hey_ghostex_listen_again();
             return;
         }
@@ -235,15 +223,8 @@ impl GhostexGpuiApp {
         self.redraw_hey_ghostex(cx);
         let like = self.hey_ghostex.saved.like.clone();
         let executor = cx.background_executor().clone();
-        let scale = self.hey_ghostex_scale();
         let slow = executor.timer(HEX_IS_SLOW);
         let sure = heard.score >= SURE && self.hey_ghostex.talk.is_none();
-        // The last message's card doesn't belong in the pictures: they are taken once it is gone.
-        let screens = if self.hey_ghostex.talk.is_some() || self.hey_ghostex.card.is_open() {
-            Vec::new()
-        } else {
-            screens::all(scale, cx)
-        };
         cx.spawn(async move |this, cx| {
             let away = crate::app::gx_store::computer_presence::read(&executor)
                 .await
@@ -255,17 +236,15 @@ impl GhostexGpuiApp {
                 return;
             }
             let checked = executor.spawn(async move { what_hex_heard(&heard, &like) });
-            // The pictures to draw on are taken meanwhile, so the pen is there with the answer.
-            let front = executor.spawn(async { front_window::describe() });
-            let (front, shots) = futures::join!(front, pen::pictures(screens, scale, &executor));
+            let front = executor.spawn(async { front_window::describe() }).await;
             let mut shown = None;
-            let mut there = Some((front, shots));
+            let mut there = Some(front);
             let checked = match select(checked, slow).await {
                 Either::Left((checked, _)) => checked,
                 Either::Right((_, checked)) => {
-                    if let Some((front, shots)) = there.take_if(|_| sure) {
+                    if let Some(front) = there.take_if(|_| sure) {
                         let began = this.update(cx, |app, cx| {
-                            app.begin_hey_ghostex_talk(front, shots, sound_began, cx)
+                            app.begin_hey_ghostex_talk(front, sound_began, cx)
                         });
                         shown = began.ok().flatten();
                     }
@@ -283,8 +262,8 @@ impl GhostexGpuiApp {
                     Ok(answer) if answer["named"] == true => {
                         app.hey_ghostex.checking = false;
                         app.hey_ghostex.problem = None;
-                        if let Some((front, shots)) = there {
-                            app.begin_hey_ghostex_talk(front, shots, sound_began, cx);
+                        if let Some(front) = there {
+                            app.begin_hey_ghostex_talk(front, sound_began, cx);
                         }
                         app.hey_ghostex_was_named(cx);
                     }
@@ -304,7 +283,6 @@ impl GhostexGpuiApp {
 
     fn hey_ghostex_was_not_named(&mut self, problem: Option<String>, cx: &mut Context<Self>) {
         self.hey_ghostex.checking = false;
-        self.hey_ghostex.early = None;
         if problem.is_some() {
             self.hey_ghostex.problem = problem;
         }
@@ -337,11 +315,10 @@ impl GhostexGpuiApp {
         self.redraw_hey_ghostex(cx);
     }
 
-    /// The card and the pen, and nothing recorded yet. Answers when it began.
+    /// The card, and nothing recorded yet. Answers when it began.
     fn begin_hey_ghostex_talk(
         &mut self,
         front: String,
-        shots: Vec<pen::Shot>,
         sound_began: Instant,
         cx: &mut Context<Self>,
     ) -> Option<Instant> {
@@ -356,11 +333,7 @@ impl GhostexGpuiApp {
         talk.unchecked = true;
         talk.sound_began = sound_began;
         let began = talk.began;
-        if shots.is_empty() {
-            self.hey_ghostex_pen(cx);
-        } else {
-            self.open_hey_ghostex_screens(shots, cx);
-        }
+        self.show_hey_ghostex_card(cx);
         self.redraw_hey_ghostex(cx);
         Some(began)
     }
@@ -382,7 +355,8 @@ impl GhostexGpuiApp {
         if let (Some(talk), Some(heard)) = (self.hey_ghostex.talk.as_mut(), heard) {
             (talk.recording, talk.sound_began, talk.loud) = heard;
         }
-        self.hey_ghostex_pen(cx);
+        self.show_hey_ghostex_card(cx);
+        self.hey_ghostex_tools_take_keys(cx);
         self.redraw_hey_ghostex(cx);
     }
 
@@ -457,7 +431,7 @@ impl GhostexGpuiApp {
             pen_round: 0,
             stroke: None,
             opening_pen: false,
-            no_pen: false,
+            no_pen: !grab::screen_access(false),
             _tick: self.hey_ghostex_ticker(cx),
         });
     }
@@ -829,7 +803,6 @@ impl GhostexGpuiApp {
 
     /// Takes everything off the screen and waits for the name again.
     pub(super) fn end_hey_ghostex_talk(&mut self, cx: &mut Context<Self>) {
-        self.hey_ghostex.early = None;
         if self.hey_ghostex.talk.is_some() {
             self.close_hey_ghostex_talk(cx);
             self.hey_ghostex_listen_again();
@@ -882,7 +855,6 @@ impl GhostexGpuiApp {
     pub(super) fn finish_hey_ghostex_talk(&mut self, done: Instant, cx: &mut Context<Self>) {
         // An arrow drawn just now.
         self.ask_for_hey_ghostex_drawings(cx);
-        self.hey_ghostex.early = None;
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
@@ -923,6 +895,7 @@ impl GhostexGpuiApp {
             self.hey_ghostex_listen_again();
         }
         self.leave_hey_ghostex_screens(cx);
+        self.hey_ghostex_tools_leave_keys(cx);
         let written = cx
             .background_executor()
             .spawn(async move { write_down(recording) });
