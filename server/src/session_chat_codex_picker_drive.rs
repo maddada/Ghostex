@@ -105,9 +105,13 @@ impl PickerDriver<'_> {
         ))
     }
 
-    pub(super) async fn run(&self, plan: &CodexPickerPlan) -> Result<(), DomainStateError> {
-        let Err(mut error) = self.drive(plan).await else {
-            return Ok(());
+    pub(super) async fn run(
+        &self,
+        plan: &CodexPickerPlan,
+    ) -> Result<CodexPickOutcome, DomainStateError> {
+        let mut error = match self.drive(plan).await {
+            Ok(outcome) => return Ok(outcome),
+            Err(error) => error,
         };
         if error.code == "agentBusy" || (self.cancelled)() {
             return Err(error);
@@ -115,7 +119,7 @@ impl PickerDriver<'_> {
         if error.code == "timeout" && plan.session_only {
             if let Some((model, effort)) = live_codex_pick(self.zmx_name).await {
                 if model == plan.model && effort == plan.effort {
-                    return Ok(());
+                    return Ok(CodexPickOutcome::Applied);
                 }
                 error.message.push_str(&format!(
                     " Codex shows {model} {effort}. You requested {} {}. Choose the model and effort to use for this session.",
@@ -127,7 +131,7 @@ impl PickerDriver<'_> {
         Err(error)
     }
 
-    async fn drive(&self, plan: &CodexPickerPlan) -> Result<(), DomainStateError> {
+    async fn drive(&self, plan: &CodexPickerPlan) -> Result<CodexPickOutcome, DomainStateError> {
         // Re-checked here, one instant before the first keystroke, because the
         // handler's check ran before this job reached the front of the queue.
         let screen = crate::session_chat_send::capture_session_terminal_text_vt(self.zmx_name)
@@ -181,7 +185,7 @@ impl PickerDriver<'_> {
                 // must still go through `/model` so Codex saves it as its default even when the
                 // session temporarily matches.
                 if plan.session_only && effort.value == plan.effort {
-                    return Ok(());
+                    return Ok(CodexPickOutcome::Applied);
                 }
                 // A session pick always goes through the list's `s`: the reasoning shortcut is not
                 // known to leave the saved default alone.
@@ -189,7 +193,8 @@ impl PickerDriver<'_> {
                     && effort.value != plan.effort
                     && !matches!(plan.effort.as_str(), "max" | "ultra")
                 {
-                    return self.change_effort(plan, &effort.value).await;
+                    self.change_effort(plan, &effort.value).await?;
+                    return Ok(CodexPickOutcome::Applied);
                 }
             }
         }
@@ -272,33 +277,38 @@ impl PickerDriver<'_> {
         }
 
         self.wait_for("confirm", |screen| {
-            let selection = detect_session_chat_selection(SessionChatOptionAgent::Codex, screen)?;
-            // Earlier visits can leave the same confirmation line in scrollback, so require a new
-            // confirmation line (plus matching effort whenever the footer names one).
-            let fresh_change =
-                changed_line_count(screen, &plan.model, &plan.effort, plan.session_only)
-                    > changed_before;
-            let effort_ok = selection
-                .effort
-                .as_ref()
-                .is_none_or(|effort| effort.value == plan.effort);
-            if !effort_ok || any_picker_open(screen) || selection.model.as_ref()?.value != plan.model {
-                return None;
-            }
-            if fresh_change {
-                return Some(Ok(()));
-            }
-            // Codex can answer a default pick (Ultra on 0.177.3) with "for this
-            // conversation". Do not retry the same keys or record a default it did not save.
-            session_changes_before.filter(|before| {
-                changed_line_count(screen, &plan.model, &plan.effort, true) > *before
-            }).map(|_| Err(unsupported_selection(format!(
-                "Codex applied {} {} to this conversation only. Pick it for this session to continue, or choose another default.",
-                plan.model, plan.effort,
-            ))))
+            confirm_codex_pick(screen, plan, changed_before, session_changes_before)
         })
-        .await?
+        .await
     }
+}
+
+/// CDXC:AgentScreenDetection 2026-12-28 WHY:
+/// Since Codex 0.178 (`picker_scope` in `tui/src/chatwidget/session_model_selection.rs`), changing effort on the same model in a chat that already had a turn (and Ultra since 0.177.3, or any non-default provider) applies to that chat only and prints `for this session only` / `for this conversation` even when the caller asked for Default. Failing the pick raised a red dot and "Model change failed" although the effort had already changed; returning `AppliedSessionOnly` instead marks the change done for this chat, updates its resume pin without overwriting the saved default, and notes that Codex kept its default.
+fn confirm_codex_pick(
+    screen: &str,
+    plan: &CodexPickerPlan,
+    changed_before: usize,
+    session_changes_before: Option<usize>,
+) -> Option<CodexPickOutcome> {
+    let selection = detect_session_chat_selection(SessionChatOptionAgent::Codex, screen)?;
+    // Earlier visits can leave the same confirmation line in scrollback, so require a new
+    // confirmation line (plus matching effort whenever the footer names one).
+    let fresh_change =
+        changed_line_count(screen, &plan.model, &plan.effort, plan.session_only) > changed_before;
+    let effort_ok = selection
+        .effort
+        .as_ref()
+        .is_none_or(|effort| effort.value == plan.effort);
+    if !effort_ok || any_picker_open(screen) || selection.model.as_ref()?.value != plan.model {
+        return None;
+    }
+    if fresh_change {
+        return Some(CodexPickOutcome::Applied);
+    }
+    session_changes_before
+        .filter(|before| changed_line_count(screen, &plan.model, &plan.effort, true) > *before)
+        .map(|_| CodexPickOutcome::AppliedSessionOnly)
 }
 
 fn empty_codex_input(screen: &str) -> bool {
@@ -396,5 +406,81 @@ pub(crate) async fn confirm_failed_pick(
             Some("codex"),
         );
         crate::session_chat_queue_runtime::kick_session_chat_queue();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plan(model: &str, effort: &str, session_only: bool) -> CodexPickerPlan {
+        CodexPickerPlan {
+            model: model.to_string(),
+            effort: effort.to_string(),
+            session_only,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn default_pick_applied_for_session_only_succeeds_as_default_kept() {
+        let screen = concat!(
+            "• Model changed to gpt-6.3-astra medium for this session only\n",
+            "\n",
+            "› Ask Codex to do anything\n",
+            "  gpt-6.3-astra medium · proj · main · Context 5% used\n",
+        );
+        let default_plan = plan("gpt-6.3-astra", "medium", false);
+        assert_eq!(
+            confirm_codex_pick(screen, &default_plan, 0, Some(0)),
+            Some(CodexPickOutcome::AppliedSessionOnly)
+        );
+        // Earlier identical change line in scrollback does not confirm a new pick.
+        assert_eq!(confirm_codex_pick(screen, &default_plan, 0, Some(1)), None);
+
+        let session_plan = plan("gpt-6.3-astra", "medium", true);
+        assert_eq!(
+            confirm_codex_pick(screen, &session_plan, 0, None),
+            Some(CodexPickOutcome::Applied)
+        );
+    }
+
+    #[test]
+    fn default_pick_for_ultra_conversation_only_and_saved_default_are_distinguished() {
+        let ultra_screen = concat!(
+            "• Model changed to gpt-6.3-astra ultra for this conversation\n",
+            "\n",
+            "» Ask Codex to do anything\n",
+            "  gpt-6.3-astra ultra\n",
+        );
+        assert_eq!(
+            confirm_codex_pick(
+                ultra_screen,
+                &plan("gpt-6.3-astra", "ultra", false),
+                0,
+                Some(0)
+            ),
+            Some(CodexPickOutcome::AppliedSessionOnly)
+        );
+
+        let saved_default_screen = concat!(
+            "• Model changed to gpt-6.3-astra medium\n",
+            "\n",
+            "› Ask Codex to do anything\n",
+            "  gpt-6.3-astra medium · proj · main · Context 5% used\n",
+        );
+        assert_eq!(
+            confirm_codex_pick(
+                saved_default_screen,
+                &plan("gpt-6.3-astra", "medium", false),
+                0,
+                Some(0)
+            ),
+            Some(CodexPickOutcome::Applied)
+        );
+        assert_eq!(
+            codex_default_kept_notice("medium"),
+            "Effort changed to Medium for this chat. Codex kept its default."
+        );
     }
 }

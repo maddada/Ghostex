@@ -73,6 +73,10 @@ pub struct SessionChatLocalCommand {
     /// `command` is empty, so an older gxserver, which would draw it as something the user typed,
     /// skips the row.
     pub moved_to_chat: bool,
+    /// A quiet status note written into the chat (for example when Codex applied a Default pick to
+    /// this chat only and kept its default). Like `moved_to_chat`, its `command` is empty so an
+    /// older gxserver skips it safely on rollback.
+    pub status_note: bool,
 }
 
 impl SessionChatLocalCommand {
@@ -81,7 +85,8 @@ impl SessionChatLocalCommand {
         let id = record.get("id").and_then(Value::as_str)?.to_string();
         let command = record.get("command").and_then(Value::as_str)?.to_string();
         let moved_to_chat = record.get("movedToChat").and_then(Value::as_bool) == Some(true);
-        if id.is_empty() || (command.is_empty() && !moved_to_chat) {
+        let status_note = record.get("statusNote").and_then(Value::as_bool) == Some(true);
+        if id.is_empty() || (command.is_empty() && !moved_to_chat && !status_note) {
             return None;
         }
         Some(Self {
@@ -103,6 +108,7 @@ impl SessionChatLocalCommand {
                 .map(str::to_string),
             model_change: record.get("modelChange").cloned(),
             moved_to_chat,
+            status_note,
         })
     }
 
@@ -123,6 +129,9 @@ impl SessionChatLocalCommand {
         }
         if self.moved_to_chat {
             map.insert("movedToChat".to_string(), json!(true));
+        }
+        if self.status_note {
+            map.insert("statusNote".to_string(), json!(true));
         }
         Value::Object(map)
     }
@@ -242,6 +251,7 @@ pub(crate) fn prepare_session_chat_local_command(text: &str) -> Option<SessionCh
         anchor_message_id: None,
         model_change: None,
         moved_to_chat: false,
+        status_note: false,
     })
 }
 
@@ -257,12 +267,34 @@ pub(crate) fn prepare_moved_to_chat(session: &Value) -> Option<SessionChatLocalC
         anchor_message_id: None,
         model_change: None,
         moved_to_chat: true,
+        status_note: false,
     };
     anchor_session_chat_local_command(&mut row, session);
     row.anchor_message_id
         .as_deref()
         .is_some_and(|anchor| !anchor.is_empty())
         .then_some(row)
+}
+
+/// A quiet status note anchored after the session's last message (or at the start if empty).
+pub(crate) fn prepare_status_note(session: &Value, text: &str) -> Option<SessionChatLocalCommand> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let mut row = SessionChatLocalCommand {
+        id: uuid::Uuid::new_v4().simple().to_string(),
+        command: String::new(),
+        args: String::new(),
+        output: Some(text.to_string()),
+        sent_at_ms: chrono::Utc::now().timestamp_millis(),
+        anchor_message_id: None,
+        model_change: None,
+        moved_to_chat: false,
+        status_note: true,
+    };
+    anchor_session_chat_local_command(&mut row, session);
+    Some(row)
 }
 
 // CDXC:SessionChat 2026-09-10 WHY:
@@ -417,15 +449,30 @@ fn local_command_messages(row: &SessionChatLocalCommand) -> Vec<SessionChatMessa
             row.sent_at_ms,
         )];
     }
+    if row.status_note {
+        let Some(output) = row.output.as_deref().filter(|output| !output.is_empty()) else {
+            return Vec::new();
+        };
+        return vec![message(
+            format!("local-command:{}", row.id),
+            escaped_marker("local-command-stdout", output),
+            row.sent_at_ms,
+        )];
+    }
     if let Some(change) = &row.model_change {
         // A chat from before the change's own line reads the text, in the words Claude uses.
         let model = change["toName"]
             .as_str()
             .or_else(|| change["to"].as_str())
             .unwrap_or_default();
+        let fallback = if change["defaultKept"] == true {
+            format!("Set model to `{model}` for this chat. Codex kept its default.")
+        } else {
+            format!("Set model to `{model}`")
+        };
         let mut line = message(
             format!("local-command:{}", row.id),
-            escaped_marker("local-command-stdout", &format!("Set model to `{model}`")),
+            escaped_marker("local-command-stdout", &fallback),
             row.sent_at_ms,
         );
         line.custom_message = Some(crate::session_chat_model_trail::custom_message(
@@ -919,6 +966,7 @@ pub fn merge_session_chat_local_commands(
         let native = merged.iter().position(|message| {
             row.model_change.is_none()
                 && !row.moved_to_chat
+                && !row.status_note
                 && message.role == SessionChatRole::User
                 && !message.id.starts_with("local-command:")
                 && message
@@ -1015,6 +1063,7 @@ mod tests {
             anchor_message_id: None,
             model_change: None,
             moved_to_chat: false,
+            status_note: false,
         }
     }
 
@@ -1446,6 +1495,38 @@ mod tests {
         assert_eq!(
             session_chat_local_command_output(Some("claude"), "/context", &before, &after),
             None
+        );
+    }
+
+    #[test]
+    fn status_note_round_trips_and_merges_as_single_stdout_row() {
+        let mut note = row(
+            "note-1",
+            "",
+            "",
+            Some("Effort changed to Medium for this chat. Codex kept its default."),
+            2_000,
+        );
+        note.status_note = true;
+        note.anchor_message_id = Some("m1".to_string());
+
+        let value = note.to_value();
+        assert_eq!(value["statusNote"], json!(true));
+        let parsed = SessionChatLocalCommand::from_value(&value).expect("status note parses");
+        assert!(parsed.status_note);
+        assert!(parsed.command.is_empty());
+
+        let merged = merge_session_chat_local_commands(
+            vec![transcript_row("m1", "First answer", 1_000)],
+            &[parsed],
+        );
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[1].id, "local-command:note-1");
+        let text = crate::session_chat_decode_claude::message_text(&merged[1]);
+        assert!(text.starts_with("<local-command-stdout"), "{text}");
+        assert!(
+            text.contains("Effort changed to Medium for this chat. Codex kept its default."),
+            "{text}"
         );
     }
 }
