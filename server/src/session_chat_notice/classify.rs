@@ -30,11 +30,12 @@ fn notice_from_rule(
     rule: &NoticeRule,
     signature: &NoticeSignature,
 ) -> SessionChatTerminalNotice {
+    let needle = signature_needle(signature);
     let evidence = rule
         .quote_evidence
-        .then(|| signature_needle(signature).and_then(|needle| screen.evidence(needle)))
+        .then(|| needle.and_then(|needle| screen.evidence(needle)))
         .flatten();
-    SessionChatTerminalNotice::new(
+    let notice = SessionChatTerminalNotice::new(
         rule.kind,
         rule.severity,
         SessionChatTerminalNoticeSource::Screen,
@@ -69,7 +70,12 @@ fn notice_from_rule(
                 send: action.send.map(str::to_string),
             })
             .collect(),
-    )
+    );
+    if rule.kind == SESSION_CHAT_NOTICE_INPUT_REJECTED {
+        refine_terminal_400_notice(screen, needle, notice)
+    } else {
+        notice
+    }
 }
 
 /// "resets 4pm" from Claude's "You've hit your limit · resets 4pm (Europe/Berlin)",

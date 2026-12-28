@@ -284,7 +284,7 @@ pub fn detect_session_chat_selection(
 
 /// Build a chat notice for an ACP (Non-CLI) session when a fatal approval-profile reload error
 /// occurred or when Non-CLI mode skipped owner-configured extra flags/env from the agent's command.
-fn acp_terminal_notice(
+pub(crate) fn acp_terminal_notice(
     acp_state: Option<&Value>,
     session: Option<&Value>,
 ) -> Option<crate::session_chat_notice::SessionChatTerminalNotice> {
@@ -411,6 +411,16 @@ fn acp_terminal_notice(
                     format!("{agent_label} could not reach the API"),
                     "Temporary network or DNS error. Ghostex will back off retries automatically."
                         .to_string(),
+                )
+            } else if let Some(rejected) = crate::session_chat_notice::classify_input_rejected_error(
+                code,
+                message,
+                agent_label,
+            ) {
+                (
+                    crate::session_chat_notice::SESSION_CHAT_NOTICE_INPUT_REJECTED,
+                    rejected.title,
+                    rejected.detail,
                 )
             } else {
                 (
@@ -2048,5 +2058,32 @@ mod neon_hub_tests {
         // Its host has not written `acpFamily` yet.
         let session = json!({ "agentId": "neon-hub" });
         assert_eq!(acp_family_for_session(None, Some(&session)), "opencode");
+    }
+
+    #[test]
+    fn native_codex_rejected_input_emits_non_retryable_input_rejected_notice() {
+        let raw = r#"{"error":{"message":"User subscription sharing supports text, image, and file input. Remove unsupported content or use an API key instead.","type":"invalid_request_error","param":"input","code":"subscription_sharing_unsupported_capability"}}"#;
+        let state = json!({
+            "family": "codex",
+            "lastError": {
+                "code": "badRequest",
+                "message": raw,
+            }
+        });
+        let notice = acp_terminal_notice(Some(&state), None).expect("notice should be emitted");
+        assert_eq!(
+            notice.kind,
+            crate::session_chat_notice::SESSION_CHAT_NOTICE_INPUT_REJECTED
+        );
+        assert_eq!(notice.title, "Codex rejected an input");
+        assert!(notice
+            .detail
+            .as_deref()
+            .unwrap_or_default()
+            .contains("User subscription sharing supports text, image, and file input."));
+        assert_eq!(notice.details.as_deref(), Some(raw));
+        assert!(!notice.blocks_input());
+        assert!(notice.blocks_queued_delivery());
+        assert!(!crate::accounts::recovery::retryable(&notice));
     }
 }

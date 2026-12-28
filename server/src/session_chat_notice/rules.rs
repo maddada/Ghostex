@@ -308,6 +308,34 @@ const CODEX_RULES: &[NoticeRule] = &[
         actions: &[RESET_USED, OPEN_TERMINAL],
         quote_evidence: true,
     },
+    // CDXC:AgentScreenDetection 2026-12-28 WHY:
+    // An HTTP 400 (such as OpenAI's `subscription_sharing_unsupported_capability` on an audio tool
+    // result or `"The audio input is too long"`) rejects the conversation payload itself, not a
+    // dropped connection. Letting it fall through to `unexpected status <DDD>` below turned it into
+    // `streamError` ("Codex lost its connection") and ran five quick retries plus hourly retries
+    // forever against the same rejected history. Placed before `streamError` (like 429 above);
+    // `classify::notice_from_rule` refines its title, detail and wrapped Details lines.
+    NoticeRule {
+        kind: SESSION_CHAT_NOTICE_INPUT_REJECTED,
+        severity: SessionChatTerminalNoticeSeverity::Error,
+        title: "Codex rejected the request",
+        detail: "The API refused this request, so retrying as-is won't help. Rewind the last message to drop it, or send /clear to start fresh.",
+        blocks_input: false,
+        signatures: &[
+            NoticeSignature {
+                scope: NoticeScope::Banner,
+                parts: &[NoticePart::Text("unexpected status 400")],
+                corroborators: &[],
+            },
+            NoticeSignature {
+                scope: NoticeScope::Banner,
+                parts: &[NoticePart::Text("last status: 400")],
+                corroborators: &[],
+            },
+        ],
+        actions: &[OPEN_TERMINAL],
+        quote_evidence: true,
+    },
     NoticeRule {
         kind: SESSION_CHAT_NOTICE_STREAM_ERROR,
         severity: SessionChatTerminalNoticeSeverity::Warning,
@@ -1257,6 +1285,9 @@ pub fn session_chat_notice_kind_blocks_input(kind: &str) -> bool {
         // The refusal proves the terminal DID deliver the message — the model
         // declined it. A follow-up prompt goes through fine.
         SESSION_CHAT_NOTICE_API_REFUSAL => false,
+        // Manual input stays open so the user can rewind or send `/clear`; queued follow-ups pause
+        // via `blocks_queued_delivery`.
+        SESSION_CHAT_NOTICE_INPUT_REJECTED => false,
         SESSION_CHAT_NOTICE_CODEX_INPUT_BLOCKED | SESSION_CHAT_NOTICE_CLAUDE_INPUT_BLOCKED => true,
         SESSION_CHAT_NOTICE_CURSOR_INPUT_BLOCKED => true,
         SESSION_CHAT_NOTICE_GROK_INPUT_BLOCKED => true,
