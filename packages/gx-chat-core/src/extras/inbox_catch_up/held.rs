@@ -24,11 +24,12 @@ use serde_json::{json, Value};
 
 use crate::action::{ActionKind, UserAction};
 use crate::effect::Effect;
+use crate::session::persistence::KeptSend;
 use crate::session::sends;
 use crate::state::{ChatContext, ChatState};
 use crate::wire::{ChatRpcMethod, RpcOutcome};
 
-use super::super::coordinator_board;
+use super::super::coordinator_board::{self, OnRecord};
 use super::steps::{self, Step};
 use super::Took;
 
@@ -69,6 +70,8 @@ pub struct Held {
     card: Option<String>,
     /// Its messages in the chat (`session::sends::hold_card`), by their ids in `pending.sends`.
     bubbles: Vec<String>,
+    /// Its calls as this device's record keeps them while it waits ([`waiting_on_record`]).
+    on_record: Vec<OnRecord>,
 }
 
 /// Where an answer was given.
@@ -122,6 +125,8 @@ pub struct Cancel {
     /// The typed words of an answer that found its item no longer open, empty for a pick: the
     /// reader hears that it wasn't sent once gxserver says that its copy did not go out either.
     unsent: Option<String>,
+    /// That answer's messages in the chat, which stay when its copy did go out.
+    bubbles: Vec<String>,
 }
 
 impl super::CatchUpState {
@@ -258,6 +263,15 @@ pub(crate) fn hold(
     if effects.is_empty() || effects.iter().any(|e| matches!(e, Effect::Toast { .. })) {
         return None;
     }
+    let asked: Vec<u64> = (effects.iter())
+        .filter_map(|effect| match effect {
+            Effect::SendRpc {
+                request_id, method, ..
+            } if is_answer_call(method) => Some(*request_id),
+            _ => None,
+        })
+        .collect();
+    let mut on_record = coordinator_board::of_requests(&probe, &asked);
     let calls: Vec<(ChatRpcMethod, Value, Option<Value>)> = effects
         .into_iter()
         .filter_map(|effect| match effect {
@@ -298,6 +312,7 @@ pub(crate) fn hold(
         let send_request_id = name(&body);
         let message_id = then.as_ref().and_then(name);
         let id = format!("catch-up-{:032x}-{now}-{index}", context.random_ids[0]);
+        on_record[index] = on_record[index].take().map(|answer| answer.held_as(&id));
         let request_id = state.core.allocate_request_id();
         state
             .extras
@@ -350,6 +365,7 @@ pub(crate) fn hold(
         leaves,
         card,
         bubbles,
+        on_record: on_record.into_iter().flatten().collect(),
     });
     if from == Place::Run {
         let mut step = Step::new(Took::Held, vec![item.to_string()], &words, title);
@@ -419,9 +435,10 @@ fn send(state: &mut ChatState, context: &ChatContext, held: Held) -> Vec<Effect>
         coordinator_board::show_open(state, card);
     }
     let Ok(action) = serde_json::from_str::<UserAction>(&held.command) else {
-        return sends::release_cards(state, &held.bubbles, |_| Vec::new());
+        drop_bubbles(state, held.bubbles);
+        return Vec::new();
     };
-    let mut effects = sends::release_cards(state, &held.bubbles, |state| {
+    let (mut effects, mut not_taken) = sends::release_cards(state, &held.bubbles, |state| {
         run_now(state, &action, context)
     });
     let mut holds = held.holds.into_iter();
@@ -450,14 +467,18 @@ fn send(state: &mut ChatState, context: &ChatContext, held: Held) -> Vec<Effect>
     }
     // Answered meanwhile somewhere else, or no longer there: nothing went out, so neither may the
     // copy.
-    let mut unsent = (effects.is_empty() && !held.bubbles.is_empty())
+    let mut unsent = (effects.is_empty() && (!held.bubbles.is_empty() || typed(&action).is_some()))
         .then(|| typed(&action).unwrap_or_default().to_string());
     for hold in holds {
         effects.push(cancel(state, hold.id, held.until_ms, false));
         if let Some(cancel) = state.extras.panels.inbox_catch_up.cancels.last_mut() {
             cancel.unsent = unsent.take();
+            if cancel.unsent.is_some() {
+                cancel.bubbles = std::mem::take(&mut not_taken);
+            }
         }
     }
+    drop_bubbles(state, not_taken);
     if let Some(words) = unsent {
         effects.extend(not_sent(&words, NO_LONGER_OPEN));
     }
@@ -597,6 +618,29 @@ pub(crate) fn hides(state: &ChatState, item: &str) -> bool {
     (state.extras.panels.inbox_catch_up.held.iter()).any(|held| held.leaves && held.item == item)
 }
 
+/// The waiting answers for this device's record, each with its bubble: without a connection
+/// gxserver has no copy of them, so an app closed inside the wait would lose them. Also when each
+/// can no longer be undone.
+pub(crate) fn waiting_on_record(state: &ChatState) -> Vec<(OnRecord, Option<KeptSend>, i64)> {
+    (state.extras.panels.inbox_catch_up.held.iter())
+        .flat_map(|held| {
+            let bubbles = held.bubbles.iter().map(Some).chain(std::iter::repeat(None));
+            let until = std::iter::repeat(held.until_ms);
+            held.on_record.iter().cloned().zip(bubbles).zip(until)
+        })
+        .map(|((answer, bubble), until_ms)| {
+            let row = bubble.and_then(|id| coordinator_board::row(state, id));
+            (answer, row, until_ms)
+        })
+        .collect()
+}
+
+fn drop_bubbles(state: &mut ChatState, bubbles: Vec<String>) {
+    for bubble in bubbles {
+        sends::drop_send(state, &bubble);
+    }
+}
+
 fn cancel(state: &mut ChatState, hold: String, until_ms: i64, undo: bool) -> Effect {
     let request_id = state.core.allocate_request_id();
     let effect = cancel_call(request_id, &hold);
@@ -606,13 +650,14 @@ fn cancel(state: &mut ChatState, hold: String, until_ms: i64, undo: bool) -> Eff
         until_ms: until_ms + COPY_GRACE_MS,
         undo,
         unsent: None,
+        bubbles: Vec::new(),
     });
     effect
 }
 
 /// An answer that never left: its bubble is gone, so the reader hears why, and typed words are in
 /// the chat box again (`reopen_failed_reply`, CDXC:Coordinators 2026-11-10).
-fn not_sent(words: &str, why: &str) -> Vec<Effect> {
+pub(crate) fn not_sent(words: &str, why: &str) -> Vec<Effect> {
     let what = if words.is_empty() {
         "Answer not sent"
     } else {
@@ -636,7 +681,7 @@ fn cancel_call(request_id: u64, hold: &str) -> Effect {
 }
 
 const NO_LONGER_OPEN: &str = "It is no longer open.";
-const MAYBE_SENT: &str = "Couldn't reach Ghostex, so it may still arrive.";
+pub(crate) const MAYBE_SENT: &str = "Couldn't reach Ghostex, so it may still arrive.";
 
 /// The clocks above: the wait ran out, and an Undo that got no answer goes again.
 pub(crate) fn tick(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
@@ -691,6 +736,13 @@ fn settle_cancel(
     }
     let cancel = state.extras.panels.inbox_catch_up.cancels.remove(at);
     let went = matches!(outcome, RpcOutcome::Ok { result } if result["sent"] == true);
+    if went {
+        for bubble in &cancel.bubbles {
+            sends::card_went(state, bubble);
+        }
+    } else {
+        drop_bubbles(state, cancel.bubbles);
+    }
     if let Some(words) = cancel.unsent.filter(|_| !went) {
         return not_sent(&words, if lost { MAYBE_SENT } else { NO_LONGER_OPEN });
     }

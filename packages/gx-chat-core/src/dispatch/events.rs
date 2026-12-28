@@ -78,7 +78,7 @@ pub(crate) fn answered_elsewhere(outcome: &RpcOutcome) -> bool {
 
 /// One settle per family, in assembly order.
 type Settle = fn(&mut ChatState, &Event, &ChatContext) -> Vec<Effect>;
-const SETTLE: [Settle; 10] = [
+const SETTLE: [Settle; 11] = [
     crate::session::settle,
     crate::transcript::settle,
     crate::questions::settle,
@@ -93,6 +93,7 @@ const SETTLE: [Settle; 10] = [
     crate::composer::settle::restore_returned_effect,
     crate::questions::model_switch::open_new_chat,
     crate::extras::settle,
+    crate::composer::unsend::settle_record,
 ];
 
 /// The event's own owner, before any family settles.

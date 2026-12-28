@@ -340,6 +340,18 @@ pub(super) fn tell(
     key: &SessionKey,
     message: &str,
 ) -> Result<Told, DomainStateError> {
+    tell_noting(db, repository, key, message, |_, _| Ok(()))
+}
+
+/// [`tell`], with `note` run in the same transaction as the queue row (its id), so both are there
+/// after a restart or neither is.
+pub(super) fn tell_noting(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    key: &SessionKey,
+    message: &str,
+    note: impl FnOnce(&Connection, &str) -> Result<(), DomainStateError>,
+) -> Result<Told, DomainStateError> {
     let now_ms = chrono::Utc::now().timestamp_millis();
     let reopen_plan = crate::coordinators::prepare_reopen(db, repository, key, now_ms, |_| true)
         .ok()
@@ -352,8 +364,13 @@ pub(super) fn tell(
         .is_some_and(|session| {
             crate::presentation::effective_lifecycle_state(&session) != "running"
         });
-    let row =
-        crate::session_chat_queue::enqueue_session_chat_prompt(db, &key.0, &key.1, message, wakes)?;
+    let row = crate::session_chat_queue::with_write_tx(db, |db| {
+        let row = crate::session_chat_queue::enqueue_session_chat_prompt(
+            db, &key.0, &key.1, message, wakes,
+        )?;
+        note(db, &row.id)?;
+        Ok(row)
+    })?;
     let reopened = reopen_plan.is_some_and(|plan| {
         crate::coordinators::apply_reopen(db, repository, &plan, Some((message, None, now_ms)))
             .unwrap_or(false)

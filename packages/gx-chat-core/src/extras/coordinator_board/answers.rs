@@ -234,7 +234,7 @@ pub fn draw_answers(state: &mut ChatState, context: &ChatContext) {
 }
 
 /// An answer of its own: a card asked anew can be answered while its first answer is on its way.
-fn attempt(key: &str, text: &str) -> String {
+pub(super) fn attempt(key: &str, text: &str) -> String {
     format!("{key}\n{text}")
 }
 
@@ -390,7 +390,7 @@ pub fn wait_out_answer(
     Some(Vec::new())
 }
 
-fn arm_retry(state: &mut ChatState, context: &ChatContext) {
+pub(super) fn arm_retry(state: &mut ChatState, context: &ChatContext) {
     state.core.timers.arm_once(
         BOARD_ANSWER_RETRY_TIMER,
         context.now_ms,

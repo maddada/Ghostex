@@ -37,6 +37,8 @@ struct TestHost {
     host_actions: Vec<(String, Value)>,
     /// How long an answer waits behind its Undo; `None` for a client without one.
     undo_ms: Option<u64>,
+    /// This device's record of what has not left yet (`UNSEND_STORE`), as last written.
+    record: Option<String>,
 }
 
 impl TestHost {
@@ -58,6 +60,38 @@ impl TestHost {
             toasts: Vec::new(),
             host_actions: Vec::new(),
             undo_ms: None,
+            record: None,
+        }
+    }
+
+    /// The app is closed and the chat opened again: what the device kept is all there is.
+    fn reopened(self, frame: Value) -> Self {
+        self.second_window(frame, 60_000.0)
+    }
+
+    /// The chat opened once more `after_ms` later, with what the device has kept by now.
+    fn second_window(&self, frame: Value, after_ms: f64) -> Self {
+        let mut host = TestHost::new("local");
+        host.undo_ms = self.undo_ms;
+        host.now_ms = self.now_ms + after_ms;
+        host.turn = self.turn;
+        host.record = self.record.clone();
+        host.send_snapshot_frame(1, Some("agent-1"), frame);
+        host.clear_rpcs();
+        host.drive(Event::StorageLoaded {
+            key: StorageKey {
+                store: "unsend".to_string(),
+                suffix: "local:proj-1:coord-1".to_string(),
+            },
+            value: self.record.clone(),
+        });
+        host
+    }
+
+    /// Every call that is out gets no answer: the connection is gone.
+    fn lose_calls(&mut self) {
+        while let Some((id, ..)) = self.pending_rpcs.first().cloned() {
+            self.settle_rpc_err(id, Some("unreachable"), "Couldn't reach Ghostex.");
         }
     }
 
@@ -107,7 +141,16 @@ impl TestHost {
             let mut next = Vec::new();
             for effect in std::mem::take(&mut effects) {
                 let follow = match effect {
-                    Effect::WriteStorage { key, .. } => Event::StorageWritten { key, error: None },
+                    Effect::ReadStorage { key } if key.store == "unsend" => Event::StorageLoaded {
+                        key,
+                        value: self.record.clone(),
+                    },
+                    Effect::WriteStorage { key, value, .. } => {
+                        if key.store == "unsend" {
+                            self.record = value;
+                        }
+                        Event::StorageWritten { key, error: None }
+                    }
                     Effect::FlushStorage { store } => Event::StorageWritten {
                         key: StorageKey {
                             store,
@@ -2298,6 +2341,92 @@ fn a_reply_to_a_ping_or_suggestion_is_one_bubble() {
     }
 }
 
+/// The connection is gone at the press, so gxserver has no copy, and the app is closed before it is
+/// back: the reply stands in the chat when it is opened again, and goes out once.
+#[test]
+fn a_reply_without_a_connection_survives_closing_the_app() {
+    let status = json!({ "inboxVersion": 1, "needsYou": { "items": [], "statuses": [{
+        "id": "S3", "title": "Finished: Clean up", "sentAt": "2026-12-20T09:50:00Z",
+        "kind": "done", "replyable": true,
+    }] } });
+    let on_status = json!({
+        "type": "inboxStatuses", "op": "answer", "id": "S3", "answer": "reply",
+        "text": "fix this", "undoable": "needs-you-status:s3",
+    });
+    let work = json!({ "inboxVersion": 1, "sessionWork": work_payload(vec![
+        work_item_with_ask(1, "Task A", "Q7", "2026-12-20T10:00:00Z", true),
+    ]) });
+    let on_ask = json!({
+        "type": "coordinatorBoardAnswer", "op": "reply", "key": "work-ask:W1:Q7", "item": "W1",
+        "ask": "Q7", "label": "fix this", "text": "W1 Q7: fix this", "undoable": "work-ask:W1:Q7",
+    });
+    for (frame, press) in [(status, on_status), (work, on_ask)] {
+        // Closed while it can still be undone, and while it waits for the connection.
+        for closed_after in [1_000, 7_000] {
+            let mut host = TestHost::new("local");
+            host.undo_ms = Some(5_000);
+            host.send_snapshot_frame(1, Some("agent-1"), frame.clone());
+            host.clear_rpcs();
+            host.action(press.clone());
+            for _ in 0..closed_after / 1_000 {
+                host.lose_calls();
+                host.wait(1_000);
+            }
+            let (said, ids) = (host.user_messages(), host.message_ids());
+            assert_eq!(said.len(), 1);
+            let state = host.core.state_mut();
+            let as_sent = ghostex_gx_chat_core::session::persistence::kept_sends(state);
+            assert!(as_sent.is_empty(), "it is no sent message yet");
+
+            let mut host = host.reopened(frame.clone());
+            assert_eq!(host.user_messages(), said);
+            assert_eq!(host.message_ids(), ids);
+            host.wait(3_000);
+            let (call, params) = host.board_call();
+            assert!(
+                params["heldAs"].is_string(),
+                "in place of a copy, if there is one"
+            );
+            assert_eq!(host.all_rpcs.len(), 1);
+            host.settle_rpc_ok(call, json!({ "message": said[0] }));
+            if let Some((call, ..)) = host.pending_rpcs.first().cloned() {
+                host.settle_rpc_ok(call, json!({}));
+            }
+            assert_eq!(host.user_messages(), said);
+            host.wait(6_000);
+            assert!(host.pending_rpcs.is_empty() && host.toasts.is_empty());
+            assert_eq!(host.record, None, "nothing is left to send");
+        }
+    }
+}
+
+/// A second window opened on the chat while a reply can still be undone in the first: it shows the
+/// reply, and sends it only if the first is gone by then without having undone it.
+#[test]
+fn a_second_window_never_sends_a_reply_undone_in_the_first() {
+    for undone in [true, false] {
+        let mut first = chat_with_recent_answer(Some(5_000), Value::Null);
+        let frame = json!({ "inboxVersion": 1, "needsYou": { "items": [] } });
+        first.action(recent_reply("fix this"));
+        first.lose_calls();
+        let mut second = first.second_window(frame, 1_000.0);
+        assert_eq!(second.user_messages(), [REPLIED]);
+        if undone {
+            second.record = None;
+        }
+        second.wait(7_000);
+        assert!(second.all_rpcs.is_empty(), "it can still be undone");
+        second.wait(6_000);
+        if undone {
+            assert!(second.all_rpcs.is_empty() && second.user_messages().is_empty());
+        } else {
+            let (_, params) = second.board_call();
+            assert_eq!(params["text"], "fix this");
+            assert_eq!(second.user_messages(), [REPLIED]);
+        }
+    }
+}
+
 /// Two windows reply to one card: the one that comes second finds it answered when its Undo is
 /// over. Its words come back with why, unless gxserver's copy of them went out.
 #[test]
@@ -2326,7 +2455,7 @@ fn a_reply_to_a_card_answered_elsewhere_gives_its_words_back() {
         host.send_state_frame(json!({ "inboxVersion": 2, "needsYou": answered }));
         host.clear_rpcs();
         host.wait(6_000);
-        assert!(host.user_messages().is_empty());
+        assert_eq!(host.user_messages().len(), 1, "its copy may have gone out");
         assert!(
             host.host_actions.is_empty() && host.toasts.is_empty(),
             "not known yet"
@@ -2337,6 +2466,7 @@ fn a_reply_to_a_card_answered_elsewhere_gives_its_words_back() {
             cancel,
             json!({ "cancelled": !copy_went, "sent": copy_went }),
         );
+        assert_eq!(host.user_messages().len(), usize::from(copy_went));
         let back: Vec<&Value> = (host.host_actions.iter())
             .filter(|(action, _)| action == "workReplyFailed")
             .map(|(_, params)| &params["text"])

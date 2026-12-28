@@ -116,6 +116,21 @@ pub(super) fn found_by(note: &StatusNote, owner: &str) -> String {
     }
 }
 
+/// What a Reply on `note` says in chat `owner`.
+fn reply_message(note: &StatusNote, id: &str, words: &str, owner: &str) -> String {
+    let title = note.plain_title();
+    if !note.is_suggestion() {
+        // Any other status's Reply: the words go to the coordinator with the card named (its work
+        // item and thread when it has them); the coordinator decides whether to reopen the work.
+        return card_words::status(title, id, &note.item, &note.thread, words);
+    }
+    format!(
+        "{}{}",
+        card_words::suggestion(title, &note.suggestion_type, &note.thread, words),
+        found_by(note, owner)
+    )
+}
+
 /// `op: "do" | "reply"` on a suggestion status (`/api/coordinatorBoard {item: "S3", text}`): marks
 /// it seen with its answer. `do` queues it; a reply's message is saved and its delivery starts.
 pub(super) fn answer(
@@ -154,7 +169,16 @@ pub(super) fn answer(
             _ => note.answer == format!("Replied: {words}"),
         };
         if same {
-            return Ok(json!({ "item": id, "seen": true, "answer": note.answer }));
+            let mut answer = json!({ "item": id, "seen": true, "answer": note.answer });
+            if op == "reply" {
+                // The words the chat records, which the bubble takes over (gx-chat-core
+                // `settle_card_reply`). They leave the note once they are delivered.
+                answer["message"] = json!(match &note.answer_delivery {
+                    Some(delivery) => delivery.message.clone(),
+                    None => reply_message(note, &id, &words, &format!("{project_id}:{session_id}")),
+                });
+            }
+            return Ok(answer);
         }
         return Err(bad("This suggestion was already answered."));
     }
@@ -168,32 +192,19 @@ pub(super) fn answer(
         changed(state, db, repository, &project_id, &session_id, &record);
         return Ok(json!({ "item": id, "seen": true, "answer": suggestion_queue::QUEUED }));
     }
-    let title = note.plain_title().to_string();
-    let owner = format!("{project_id}:{session_id}");
-    let (label, message) = if !suggestion {
-        // Any other status's Reply: the words go to the coordinator with the card named (its work
-        // item and thread when it has them); the coordinator decides whether to reopen the work.
-        (
-            format!("Replied: {words}"),
-            card_words::status(&title, &id, &note.item, &note.thread, &words),
-        )
-    } else {
-        (
-            format!("Replied: {words}"),
-            format!(
-                "{}{}",
-                card_words::suggestion(&title, &note.suggestion_type, &note.thread, &words),
-                found_by(note, &owner)
-            ),
-        )
-    };
+    let label = format!("Replied: {words}");
+    let message = reply_message(note, &id, &words, &format!("{project_id}:{session_id}"));
     note.seen_at = crate::coordinators::now_iso();
     note.answer = label.clone();
     let handled =
         suggestion.then(|| super::suggestion_cards::Handled::answered(note, &words, &note.seen_at));
     note.answer_delivery = Some(AnswerDelivery {
         message: message.clone(),
-        request_id: format!("{REQUEST_PREFIX}{project_id}-{session_id}-{id}"),
+        // With its time: marked unread, the same status takes another reply, a message of its own.
+        request_id: format!(
+            "{REQUEST_PREFIX}{project_id}-{session_id}-{id}-{}",
+            chrono::Utc::now().timestamp_millis()
+        ),
         ..AnswerDelivery::default()
     });
     if let Some(handled) = handled {

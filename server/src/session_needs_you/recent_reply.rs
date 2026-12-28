@@ -13,7 +13,9 @@ use serde_json::{json, Map, Value};
 use crate::coordinators::SessionKey;
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::server::AppState;
-use crate::session_chat_send_requests::{self as send_ledger, Begin, Outcome, SendRequestKey};
+use crate::session_chat_send_requests::{
+    self as send_ledger, Attempt, Begin, Outcome, SendRequestKey,
+};
 
 use super::api::{bad, session_of};
 
@@ -87,14 +89,22 @@ pub(super) fn handle(
     }
     let request = text(&params, "sendRequestId");
     if request.is_empty() {
-        return send(state, db, repository, &params, &chat, &words);
+        return send(state, db, repository, &params, &chat, &words, None);
     }
     let key = SendRequestKey::new(&chat.0, &chat.1, &request);
     let needles = [words.clone()];
     match send_ledger::begin(&state.paths, &key, "/api/coordinatorBoard", &needles)? {
         Begin::Sent(answer) => Ok(answer),
         Begin::Send(attempt) => {
-            let sent = send(state, db, repository, &params, &chat, &words);
+            let sent = send(
+                state,
+                db,
+                repository,
+                &params,
+                &chat,
+                &words,
+                Some(&attempt),
+            );
             attempt.settle(match &sent {
                 Ok(answer) => Outcome::Sent(answer.clone()),
                 Err(_) => Outcome::Refused,
@@ -115,6 +125,7 @@ fn send(
     params: &Value,
     chat: &SessionKey,
     words: &str,
+    attempt: Option<&Attempt>,
 ) -> Result<Value, DomainStateError> {
     let about = &params["about"];
     let title = text(about, "title");
@@ -140,7 +151,21 @@ fn send(
         }
         other => return Err(bad(format!("Recent takes no {other}."))),
     };
-    let told = super::thread::tell(db, repository, &target.key, &message)?;
+    let answer = |prompt_id: &str, reopened: bool| {
+        json!({
+            "sentTo": target.title,
+            "toThread": target.thread,
+            "reopened": reopened,
+            "message": message,
+            "queuedPromptId": prompt_id,
+        })
+    };
+    let told =
+        super::thread::tell_noting(db, repository, &target.key, &message, |db, prompt_id| {
+            attempt.map_or(Ok(()), |attempt| {
+                attempt.sent_with(db, &answer(prompt_id, false))
+            })
+        })?;
     if target.thread {
         let line: String = message.chars().take(400).collect();
         crate::coordinators::record_coordinator_digest(
@@ -167,11 +192,5 @@ fn send(
     for (project_id, session_id) in [&target.key, chat] {
         crate::server::republish_session_chat(state, project_id, session_id);
     }
-    Ok(json!({
-        "sentTo": target.title,
-        "toThread": target.thread,
-        "reopened": told.reopened,
-        "message": message,
-        "queuedPromptId": told.prompt_id,
-    }))
+    Ok(answer(&told.prompt_id, told.reopened))
 }

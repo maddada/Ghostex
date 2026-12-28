@@ -135,18 +135,27 @@ pub fn hold_card(state: &mut ChatState, context: &ChatContext, text: &str) -> Op
 }
 
 /// Runs `send`, the sending of an answer whose Undo is over, with its bubbles there for it to take
-/// over. One it does not take goes: nothing was sent for it.
+/// over. Also returns the ones it did not take: nothing was sent for those.
 pub fn release_cards<T>(
     state: &mut ChatState,
     bubbles: &[String],
     send: impl FnOnce(&mut ChatState) -> T,
-) -> T {
+) -> (T, Vec<String>) {
     state.pending.leaving_cards = bubbles.to_vec();
     let sent = send(state);
-    for bubble in std::mem::take(&mut state.pending.leaving_cards) {
-        drop_send(state, &bubble);
-    }
-    sent
+    (sent, std::mem::take(&mut state.pending.leaving_cards))
+}
+
+/// A waiting bubble whose answer went out as gxserver's copy of it: an echo like any other now.
+pub fn card_went(state: &mut ChatState, pending_id: &str) {
+    let sends = &state.pending.sends;
+    let Some(entry) = sends.iter().find(|entry| entry.id == pending_id) else {
+        return;
+    };
+    let text = entry.text.clone();
+    set_card(state, pending_id, None);
+    update_attaching_send(state, pending_id, &text, true);
+    state.core.request_publish();
 }
 
 /// The waiting bubble that says `text`, which has now left.
@@ -158,8 +167,7 @@ fn take_leaving_card(state: &mut ChatState, text: &str) -> Option<String> {
         .iter()
         .position(|id| (sends.iter()).any(|entry| entry.id == *id && entry.text == text))?;
     let id = state.pending.leaving_cards.remove(at);
-    set_card(state, &id, None);
-    update_attaching_send(state, &id, text, true);
+    card_went(state, &id);
     Some(id)
 }
 
@@ -412,7 +420,8 @@ pub fn begin_interrupt(state: &mut ChatState, context: &ChatContext) -> bool {
     state.transcript_view.quiet_card = crate::session::working::stopped_at(state);
     // Native Antigravity has already taken the follow-up even if its transcript is late.
     let mut sends = std::mem::take(&mut state.pending.sends);
-    sends.retain(|send| native_antigravity_follow_up(state, send));
+    // An answer from a card is no Enter that may never fire: it goes out, or waits behind its Undo.
+    sends.retain(|send| send.card.is_some() || native_antigravity_follow_up(state, send));
     state.pending.sends = sends;
     state.messages.new_composition_identity();
     let sent_at_ms = context.now_millis();

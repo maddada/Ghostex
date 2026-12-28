@@ -401,7 +401,10 @@ pub(super) fn sent(
     let message = text(answer, "message");
     let here = answer["toThread"] != true;
     let bubble = match bubble {
-        None if here && !message.is_empty() => {
+        None if here
+            && !message.is_empty()
+            && !crate::session::sends::chat_shows(state, message) =>
+        {
             crate::session::sends::begin_card_reply(state, context, message)
         }
         bubble => bubble,
