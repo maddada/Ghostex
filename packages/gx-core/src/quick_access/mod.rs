@@ -9,6 +9,7 @@ mod commands;
 mod controller;
 mod controller_rows;
 mod data;
+mod feedback_command;
 mod files;
 mod found;
 mod hotkeys;
