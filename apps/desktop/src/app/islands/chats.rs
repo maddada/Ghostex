@@ -402,7 +402,11 @@ impl GhostexGpuiApp {
                 .gx_store_main_chat_of(&key)
                 .or_else(|| self.islands.focused.and_then(opener));
             let key = main.unwrap_or(key);
-            if self.gx_store.session_in_front() != Some(&key) {
+            // The row of a chat on its way may still be the picked one, also when the user goes back
+            // to the chat that was in front before.
+            let picked = self.gx_store.core.pending_focus();
+            let picked = picked.is_some_and(|row| *row != key);
+            if picked || self.gx_store.session_in_front() != Some(&key) {
                 self.gx_store_select_opened_session(&key, cx);
                 self.gx_store_persist_remembered_sessions(cx);
             }
@@ -821,7 +825,13 @@ impl GhostexGpuiApp {
                     return Some((id, self.island_page_face(id, page)));
                 }
                 if let Some(view) = self.islands.contents.view(id) {
-                    return Some((id, self.island_view_face(id, view)));
+                    let face = self.island_view_face(id, view);
+                    let Some(row) = self.island_waits_for(id) else {
+                        return Some((id, face));
+                    };
+                    let mut waits = self.island_face(row, face.body);
+                    waits.terminal = self.island_waits(id) == Some(true);
+                    return Some((id, waits));
                 }
                 let key = self.islands.contents.key(id)?;
                 let failed = self.failed_start(key);

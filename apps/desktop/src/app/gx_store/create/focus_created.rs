@@ -75,8 +75,13 @@ impl GhostexGpuiApp {
         preferred_interface: Option<&str>,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        if !self.gx_store_still_where_asked(asked, session) {
+        let opens = self.gx_store_still_where_asked(asked, session);
+        #[cfg(not(ghostex_web))]
+        let opens = opens || self.islands_user_waits_for(session, cx);
+        if !opens {
             self.gx_store_leave_created_session(session, preferred_interface, cx);
+            #[cfg(not(ghostex_web))]
+            self.islands_fill_waiting_pane(session, preferred_interface, cx);
             return false;
         }
         self.gx_store_opens_where_asked(asked, session);

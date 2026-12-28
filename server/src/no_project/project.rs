@@ -12,6 +12,8 @@ use std::sync::OnceLock;
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 
+use ghostex_paths::no_project::folder_key;
+
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::paths::GxserverPaths;
 use crate::server::{schedule_presentation_project_delta, AppState};
@@ -27,35 +29,12 @@ pub const NO_PROJECT_ALIAS: &str = "no-project";
 
 /// The project's folder: empty, made by Ghostex, never a repository.
 pub(crate) fn no_project_folder(paths: &GxserverPaths) -> PathBuf {
-    paths.app_state_dir.join("no-project")
+    ghostex_paths::no_project::folder(&paths.app_state_dir)
 }
 
-fn folder_key(path: &str) -> String {
-    let trimmed = path.trim().trim_end_matches(['/', '\\']);
-    if cfg!(windows) {
-        trimmed.replace('\\', "/").to_lowercase()
-    } else {
-        trimmed.to_string()
-    }
-}
-
-/// The No project folder of the gxserver at `paths`: as written, where it was before the profile
-/// moved to the platform folders, and as the file system resolves it.
+/// The No project folder of the gxserver at `paths`, in every form a project may have it stored.
 fn folder_keys_at(paths: &GxserverPaths) -> Vec<String> {
-    let folder = no_project_folder(paths);
-    let mut keys = vec![folder_key(&folder.to_string_lossy())];
-    if let Some(previous) =
-        ghostex_paths::home_layout::previous_state_path(&paths.home_dir, &paths.app_state_dir)
-    {
-        keys.push(folder_key(&previous.join("no-project").to_string_lossy()));
-    }
-    if let Ok(real) = std::fs::canonicalize(&folder) {
-        let real = folder_key(&real.to_string_lossy());
-        if !keys.contains(&real) {
-            keys.push(real);
-        }
-    }
-    keys
+    ghostex_paths::no_project::folder_keys(&paths.home_dir, &paths.app_state_dir)
 }
 
 /// This gxserver's No project folder, in every form a project may have it stored.

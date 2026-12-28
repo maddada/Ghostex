@@ -527,7 +527,11 @@ impl IslandsStage {
     pub(super) fn adds_tabs(&self, tile: &Tile) -> bool {
         tile.tabs.iter().any(|tab| match tab.content.kind {
             ContentKind::Chat => false,
-            ContentKind::Page | ContentKind::View => true,
+            ContentKind::Page => true,
+            // One that waits for a chat or terminal has that one's face, and becomes it.
+            ContentKind::View => self.face(tab.content.id).is_none_or(|face| {
+                face.view_icon.is_some() || face.terminal && face.icon.is_none()
+            }),
             ContentKind::Terminal => self
                 .face(tab.content.id)
                 .is_some_and(|face| face.icon.is_none()),
