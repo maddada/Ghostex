@@ -1,5 +1,5 @@
-name: Mac, window after minimise and display off
-# TEST ONLY, never merge. Opens the signed Mac app of one run on this throwaway Mac, minimises it, turns the display off and types. No secret, nothing published.
+name: Mac, first start and the sidebar
+# TEST ONLY, never merge. Opens a new install of 14.3.0 and of one run's signed Mac app on throwaway Macs and adds projects. No secret, nothing published.
 on:
   push:
     branches: ['test/mac-window-wake']
@@ -10,20 +10,42 @@ concurrency:
   group: mac-window-wake
   cancel-in-progress: true
 jobs:
-  wake:
+  fresh:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { version: old, seeded: 'yes' }
+          - { version: new, seeded: 'yes' }
+    runs-on: macos-15
+    timeout-minutes: 12
+    env:
+      RUN: '52340876339'
+      SEEDED: ${{ matrix.seeded }}
+    steps:
+      - uses: actions/checkout@v6
+        with: { submodules: false, persist-credentials: false }
+      - name: Fetch the app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: mkdir -p "$RUNNER_TEMP/w6/got"; if [ ${{ matrix.version }} = old ]; then gh release download v14.3.0 -R "$GITHUB_REPOSITORY" -p 'ghostex-14.3.0-arm64.dmg' -D "$RUNNER_TEMP/w6/got"; else gh run download "$RUN" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/w6/got" -n release-macos-arm64; fi
+      - run: /bin/bash tooling/w6-wake/fresh.sh
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with: { name: 'w6-fresh-${{ matrix.version }}', path: '${{ runner.temp }}/w6/out', retention-days: 3 }
+  chat:
     runs-on: macos-15
     timeout-minutes: 15
     env:
       RUN: '52340876339'
-      SHA: 412ae3d85044e398c11fd91152dde4faf7788280a595bac1be2a1789192006bd
     steps:
       - uses: actions/checkout@v6
         with: { submodules: false, persist-credentials: false }
-      - name: Fetch the run's app
+      - name: Fetch the app
         env:
           GH_TOKEN: ${{ github.token }}
         run: mkdir -p "$RUNNER_TEMP/w6/got"; gh run download "$RUN" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/w6/got" -n release-macos-arm64
-      - run: /bin/bash tooling/w6-wake/wake.sh
+      - run: /bin/bash tooling/w6-wake/chat.sh
       - if: ${{ always() }}
         uses: actions/upload-artifact@v7
-        with: { name: w6-wake, path: '${{ runner.temp }}/w6/out', retention-days: 3 }
+        with: { name: w6-chat2, path: '${{ runner.temp }}/w6/out', retention-days: 3 }
