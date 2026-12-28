@@ -16538,24 +16538,46 @@
       "agentWritable": false
     },
     {
+      "key": "pairingCode",
+      "title": "Connect a phone",
+      "subtitle": "Opens the Connect a device window with the code a phone scans; Connect a computer opens the window where two computers swap a code.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "yourComputers",
+      "sectionTitle": "Your devices",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "pairedDevices",
+      "title": "Your phones",
+      "subtitle": "Phones that can reach this computer, and any waiting for Approve; remove one to cut it off.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "yourComputers",
+      "sectionTitle": "Your devices",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "computerMesh",
       "title": "Your main computer",
       "subtitle": "Pick one computer. Every computer you connect can then use all the others. Each one needs Tailscale.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "yourComputers",
-      "sectionTitle": "Overview",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
     {
       "key": "computerMeshAgentAccess",
       "title": "Agent access",
-      "subtitle": "While it is on for two of your computers, their agents can read, message and start chats on each other.",
+      "subtitle": "While it is on for two of your computers, their agents can read, message and start chats on each other. The switch is in each computer's window; its row says Agents off when it is off.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "yourComputers",
-      "sectionTitle": "Overview",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
@@ -16566,7 +16588,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "currentMachine",
-      "sectionTitle": "This computer",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
@@ -16577,7 +16599,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "currentMachine",
-      "sectionTitle": "This computer",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
@@ -16588,7 +16610,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "currentMachine",
-      "sectionTitle": "This computer",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
@@ -16599,7 +16621,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "currentMachine",
-      "sectionTitle": "This computer",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
@@ -16610,40 +16632,18 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "currentMachine",
-      "sectionTitle": "This computer",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
     {
       "key": "easyConnectEnabled",
       "title": "Easy Connect",
-      "subtitle": "Reach this machine from anywhere; only the devices in the list get in. Connect a Phone or Connect a Computer turns it on by itself.",
+      "subtitle": "Reach this computer from anywhere, with nothing to set up; only the devices on your list get in. Connect a phone or Connect a computer turns it on by itself.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "easyConnect",
-      "sectionTitle": "Pairing & access",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "pairingCode",
-      "title": "Connect a Phone",
-      "subtitle": "Opens the Connect a device window with the code a phone scans; Connect a Computer opens the window where two computers swap a code.",
-      "tab": "remote",
-      "tabTitle": "Devices",
-      "section": "easyConnect",
-      "sectionTitle": "Pairing & access",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "pairedDevices",
-      "title": "Paired devices",
-      "subtitle": "Phones and computers that can reach this machine, and any waiting for Approve; remove one to cut it off.",
-      "tab": "remote",
-      "tabTitle": "Devices",
-      "section": "easyConnect",
-      "sectionTitle": "Pairing & access",
+      "sectionTitle": "Ways to connect",
       "type": "ui",
       "agentWritable": false
     },
@@ -16654,7 +16654,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "tailscale",
-      "sectionTitle": "Tailscale",
+      "sectionTitle": "Ways to connect",
       "type": "ui",
       "agentWritable": false
     },
@@ -16665,7 +16665,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "tailscale",
-      "sectionTitle": "Tailscale",
+      "sectionTitle": "Ways to connect",
       "type": "ui",
       "agentWritable": false
     },
@@ -16676,7 +16676,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "tailscale",
-      "sectionTitle": "Tailscale",
+      "sectionTitle": "Ways to connect",
       "type": "ui",
       "agentWritable": false
     },
@@ -16699,7 +16699,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Saved computers",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
@@ -16710,7 +16710,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Saved computers",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
@@ -16721,7 +16721,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Saved computers",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
@@ -16732,7 +16732,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Saved computers",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
@@ -16743,7 +16743,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Saved computers",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
@@ -16754,7 +16754,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Saved computers",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
@@ -16765,7 +16765,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Saved computers",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
@@ -16776,7 +16776,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Saved computers",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
@@ -16787,7 +16787,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Saved computers",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
@@ -16798,14 +16798,14 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Saved computers",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
     {
       "key": "remoteScreenEnabled",
-      "title": "Allow remote screen",
-      "subtitle": "Let your other computers and phone view and control this screen. Turns on by itself when one of your computers connects to this one, unless you turned it off. A new phone asks first.",
+      "title": "Show this screen on my other devices",
+      "subtitle": "Allow remote screen: your other computers and phone can view and control this screen. It turns on by itself when one of your computers connects to this one, unless you turned it off. A new phone asks first.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteScreen",
@@ -17023,7 +17023,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",
-      "sectionTitle": "Advanced",
+      "sectionTitle": "Ways to connect",
       "type": "ui",
       "powerUserFlag": true,
       "agentWritable": false
@@ -17035,7 +17035,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",
-      "sectionTitle": "Advanced",
+      "sectionTitle": "Ways to connect",
       "type": "ui",
       "powerUserFlag": true,
       "agentWritable": false
@@ -17047,7 +17047,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",
-      "sectionTitle": "Advanced",
+      "sectionTitle": "Ways to connect",
       "type": "ui",
       "powerUserFlag": true,
       "agentWritable": false
@@ -17059,7 +17059,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",
-      "sectionTitle": "Advanced",
+      "sectionTitle": "Ways to connect",
       "type": "ui",
       "powerUserFlag": true,
       "agentWritable": false
@@ -17071,7 +17071,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",
-      "sectionTitle": "Advanced",
+      "sectionTitle": "Ways to connect",
       "type": "ui",
       "powerUserFlag": true,
       "agentWritable": false
@@ -17083,7 +17083,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",
-      "sectionTitle": "Advanced",
+      "sectionTitle": "Ways to connect",
       "type": "ui",
       "powerUserFlag": true,
       "agentWritable": false
@@ -17095,7 +17095,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",
-      "sectionTitle": "Advanced",
+      "sectionTitle": "Ways to connect",
       "type": "ui",
       "powerUserFlag": true,
       "agentWritable": false
