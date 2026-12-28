@@ -435,7 +435,10 @@ impl IslandsStage {
 
     fn drag_to(&mut self, at: Point, window: &mut Window, cx: &mut Context<Self>) {
         match self.held.as_ref().map(|hold| hold.what) {
-            Some(Held::Island | Held::Zoomed(_)) => self.scene.drag_move(at),
+            Some(Held::Island | Held::Zoomed(_)) => {
+                self.note_tab_spots();
+                self.scene.drag_move(at);
+            }
             Some(Held::Gap(_)) => self.scene.resize_move(at),
             None => return,
         }
@@ -465,7 +468,10 @@ impl IslandsStage {
                 self.scene.resize_end();
                 true
             }
-            (Some(Held::Island), Some(at)) => self.scene.drag_end(at),
+            (Some(Held::Island), Some(at)) => {
+                self.note_tab_spots();
+                self.scene.drag_end(at)
+            }
             (Some(Held::Zoomed(island)), Some(at)) => {
                 if !self.scene.drag_end(at) {
                     self.scene.press_island(island);
