@@ -848,9 +848,17 @@ static void GhostexGpuiDetachSystemWindowsMenu(void) {
 }
 
 // Every title GPUI sets on a window ends in `changeWindowsItem:`, which finds the menu named
-// "Window" again and refills it, so the detached menu stays detached only without these two.
-static void GhostexGpuiIgnoreWindowsItem(id self, SEL command, NSWindow *window,
-                                         NSString *title, BOOL filename) {}
+// "Window" again and refills it. AppKit still has to keep that list: the Dock's menu for the app
+// is made from it. So AppKit does its part and only the rows go again.
+static IMP g_ghostexGpuiChangeWindowsItem = NULL;
+
+static void GhostexGpuiChangeWindowsItem(id self, SEL command, NSWindow *window,
+                                         NSString *title, BOOL filename) {
+  ((void (*)(id, SEL, NSWindow *, NSString *,
+             BOOL))g_ghostexGpuiChangeWindowsItem)(self, command, window, title,
+                                                   filename);
+  GhostexGpuiDetachSystemWindowsMenu();
+}
 
 void GhostexGpuiCEFInstallApplicationHooks(void) {
   GhostexGpuiCEFInstallStandardEditMenu();
@@ -879,16 +887,12 @@ void GhostexGpuiCEFInstallApplicationHooks(void) {
    GPUIApplication for direct conformance checks while leaving the early
    swizzled sendEvent implementation in place.
    */
-  for (NSString *name in @[
-         @"changeWindowsItem:title:filename:", @"addWindowsItem:title:filename:"
-       ]) {
-    SEL selector = NSSelectorFromString(name);
-    Method method = class_getInstanceMethod(appClass, selector);
-    if (method != NULL) {
-      class_replaceMethod(appClass, selector, (IMP)GhostexGpuiIgnoreWindowsItem,
-                          method_getTypeEncoding(method));
-    }
-  }
+  SEL changeWindowsItem = @selector(changeWindowsItem:title:filename:);
+  Method changeMethod = class_getInstanceMethod(appClass, changeWindowsItem);
+  g_ghostexGpuiChangeWindowsItem = method_getImplementation(changeMethod);
+  class_replaceMethod(appClass, changeWindowsItem,
+                      (IMP)GhostexGpuiChangeWindowsItem,
+                      method_getTypeEncoding(changeMethod));
   class_addProtocol(appClass, @protocol(CrAppProtocol));
   class_addProtocol(appClass, @protocol(CrAppControlProtocol));
   class_addProtocol(appClass, @protocol(CefAppProtocol));
