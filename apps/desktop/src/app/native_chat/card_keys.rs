@@ -31,6 +31,7 @@ impl NativeChatView {
         let keys = &event.keystroke;
         if keys.key == "escape" {
             if !event.is_held {
+                self.board.notice.note_escape();
                 self.close_dock_ask_modal(cx);
             }
             return true;
@@ -85,7 +86,9 @@ impl NativeChatView {
             answer if notice => {
                 if let Some(answer) = self.notice_answer(answer) {
                     self.run_row_answer(&answer["command"], window, cx);
-                    self.close_dock_ask_modal(cx);
+                    if answer["staysOpen"] != true {
+                        self.close_dock_ask_modal(cx);
+                    }
                 }
             }
             answer => self.answer_question_by_key(&row, answer, window, cx),

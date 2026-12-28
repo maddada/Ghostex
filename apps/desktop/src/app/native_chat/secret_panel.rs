@@ -170,6 +170,7 @@ impl NativeChatView {
             } else if self.option_menu.is_some() {
                 self.close_own_menu(cx);
             } else {
+                self.board.notice.note_escape();
                 self.close_dock_ask_modal(cx);
             }
             cx.notify();

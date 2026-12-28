@@ -26,6 +26,8 @@ use std::cell::Cell;
 
 /// How long what a card asks is on screen before it takes an answer.
 const ARM_MS: u128 = 400;
+/// How soon after it a held key repeats at the latest.
+const ESCAPE_REPEAT_MS: u128 = 700;
 /// The most of an answer's words its button shows; the card's text has them whole.
 const LABEL_CHARS: usize = 44;
 /// What stands before the ask an answer button was drawn for, in its key (`approval_armed`).
@@ -46,6 +48,24 @@ pub(super) struct OpenNotice {
     seen: Option<(String, web_time::Instant)>,
     /// Whether the last press began before the card took answers.
     pressed_early: Cell<bool>,
+    /// When Escape last closed a card, or repeated since (`escape_repeats`).
+    escaped: Option<web_time::Instant>,
+}
+
+impl OpenNotice {
+    /// Escape closes the card.
+    pub(super) fn note_escape(&mut self) {
+        self.escaped = Some(web_time::Instant::now());
+    }
+
+    /// Whether an Escape in the chat is still the one that closed a card, held down: it must not go
+    /// on to stop the agent. The chat box never saw it go down, so its own watch takes the first
+    /// repeat for a new press.
+    pub(super) fn escape_repeats(&mut self) -> bool {
+        let held = (self.escaped).is_some_and(|at| at.elapsed().as_millis() < ESCAPE_REPEAT_MS);
+        self.escaped = held.then(web_time::Instant::now);
+        held
+    }
 }
 
 impl NativeChatView {

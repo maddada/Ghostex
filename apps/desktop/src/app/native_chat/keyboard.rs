@@ -222,6 +222,11 @@ impl NativeChatView {
     ) {
         // React dropped a pending pill open on any key press (`onKeyDownCapture` on its composer).
         self.cancel_composer_reference_open();
+        if event.keystroke.key == "escape" && self.board.notice.escape_repeats() {
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         // A Live page's "Ask for changes" box answers its own keys, and none of the chat's.
         if self.is_page_box() {
             self.page_box_key_down(event, window, cx);

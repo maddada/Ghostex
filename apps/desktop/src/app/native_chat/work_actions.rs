@@ -330,6 +330,7 @@ impl NativeChatView {
                 };
                 let show_draft_dot =
                     reply.is_object() && !picked && !locked && self.has_reply_draft();
+                let stays_open = answer["staysOpen"] == true;
                 self.dock_tone_button(
                     gpui::SharedString::from(format!("work-answer:{key}:{index}")),
                     &label,
@@ -400,7 +401,7 @@ impl NativeChatView {
                         } else {
                             this.run_row_answer(&command, window, cx);
                             // Its card goes with it, as a question's does.
-                            if row_key.starts_with(super::notice_card::NOTICE_KEY) {
+                            if row_key.starts_with(super::notice_card::NOTICE_KEY) && !stays_open {
                                 this.close_dock_ask_modal(cx);
                             }
                         }
