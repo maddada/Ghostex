@@ -148,6 +148,9 @@ pub(crate) async fn restart(
         Some(crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN_TERMINAL) => {
             return crate::session_chat_agent_sign_in::sign_in_in_terminal(state, params).await
         }
+        Some(crate::session_chat_slow_start::ACTION_RETRY_SLOW_START) => {
+            return crate::session_chat_slow_start::retry(state, params).await
+        }
         Some(crate::agent_cli::opencode::ACTION_INSTALL) => {
             return install_opencode2(state, params).await
         }
@@ -182,9 +185,10 @@ pub(crate) async fn restart(
     }
     let start_fresh = params.get("actionId").and_then(Value::as_str)
         == Some(crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_START_FRESH);
+    let app = state;
     let state = state.clone();
     let params = params.clone();
-    tokio::task::spawn_blocking(move || {
+    let (project_id, session_id) = tokio::task::spawn_blocking(move || {
         let target = resolve_session_chat_send_target(&state, &params, "restartAgent")?;
         let db =
             open_gxserver_database(&state.paths).map_err(|error| invalid(error.to_string()))?;
@@ -241,10 +245,12 @@ pub(crate) async fn restart(
             &repository,
             &target.project_id,
             &target.session_id,
-        )
+        )?;
+        Ok((target.project_id, target.session_id))
     })
     .await
-    .map_err(|error| invalid(error.to_string()))?
+    .map_err(|error| invalid(error.to_string()))??;
+    crate::session_chat_send_failure::resend_after_start(app, &project_id, &session_id).await
 }
 
 /// Whether a Native chat's agent stands on an error only a restart gets it past: it could not come
@@ -571,7 +577,8 @@ pub(crate) async fn heal_failed_start(
         // message fails with that error and Retry, which starts the agent again and sends it.
         if refusal == crate::session_chat_queue_runtime::RESTART_NOTHING_TO_RESUME {
             if let Some(failed) = crate::acp::startup_error::get(project_id, session_id) {
-                if !failed.is_auth {
+                // Its own card says the message waits, and Try again sends it.
+                if !failed.is_auth && !crate::acp::startup_error::keeps_message(&failed) {
                     return Some(crate::acp::startup_error::failed_start_reason(&failed));
                 }
             }

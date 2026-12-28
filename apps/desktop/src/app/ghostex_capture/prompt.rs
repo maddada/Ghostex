@@ -201,6 +201,7 @@ impl GhostexGpuiApp {
                 },
                 move |window, cx| {
                     crate::app::window::popup_frame::round_popup_window(window, px(14.0), false);
+                    crate::app::window::window_name::name_window(window, "Prompt", cx);
                     let view = cx.new(|cx| PromptView::new(owner, draft, window, cx));
                     view.update(cx, |view, cx| view.focus_input(window, cx));
                     *slot_in.borrow_mut() = Some(view.clone());

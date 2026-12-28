@@ -210,8 +210,12 @@ const BACKGROUND_MODEL: &[&str] = &[
     "commit message model",
 ];
 
-/// What people type when macOS stands in the way (Settings > macOS Permissions).
+/// What people type when macOS stands in the way (Settings > System > Permissions). "macOS
+/// permissions" was the page's name until 2026-12-28.
+const MACOS_PERMISSIONS: &[&str] = &["macos permissions", "mac permissions"];
 const MACOS_SCREEN: &[&str] = &[
+    "macos permissions",
+    "mac permissions",
     "screen recording",
     "screen & system audio recording",
     "screen capture",
@@ -219,6 +223,8 @@ const MACOS_SCREEN: &[&str] = &[
     "tcc",
 ];
 const MACOS_CONTROL: &[&str] = &[
+    "macos permissions",
+    "mac permissions",
     "screen recording",
     "screen & system audio recording",
     "accessibility",
@@ -240,14 +246,35 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "codeServerNewWindowsAsTabs"
         | "switchSourceView" => CODE_EDITOR,
         "agentSignIns" => SIGN_INS,
+        "computerUsePermissions" | "macPermissionNotifications" | "macPermissionsAskedLater" => {
+            MACOS_PERMISSIONS
+        }
         "macPermissionScreenshots" => MACOS_SCREEN,
         "macPermissionRemoteScreen"
         | "macPermissionComputerUse"
         | "macPermissionSpaceo"
         | "macPermissionFreefall" => MACOS_CONTROL,
-        "macPermissionMicrophone" => &["mic", "privacy & security", "tcc"],
-        "macPermissionFolders" => &["full disk access", "files and folders", "tcc"],
-        "macPermissionStartWithMac" => &["login items", "background items", "launch at login"],
+        "macPermissionMicrophone" => &[
+            "macos permissions",
+            "mac permissions",
+            "mic",
+            "privacy & security",
+            "tcc",
+        ],
+        "macPermissionFolders" => &[
+            "macos permissions",
+            "mac permissions",
+            "full disk access",
+            "files and folders",
+            "tcc",
+        ],
+        "macPermissionStartWithMac" => &[
+            "macos permissions",
+            "mac permissions",
+            "login items",
+            "background items",
+            "launch at login",
+        ],
         // The Broadcast Mode page (Accounts > Privacy > Broadcast privacy until 2026-12-23).
         "screenshotMode" | "broadcastAutoOn" => BROADCAST,
         "agentsHideInPictures" => &[
@@ -782,6 +809,11 @@ pub fn section_search_keywords(section_id: &str) -> &'static [&'static str] {
             "microphone icon",
             "hide",
             "close",
+            "over",
+            "send it",
+            "send automatically",
+            "countdown",
+            "stop talking",
         ],
         _ => &[],
     }

@@ -1,0 +1,1 @@
+../../../../desktop/src/app/window/remove_getting_started_modal.rs

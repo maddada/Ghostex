@@ -48,14 +48,6 @@ fn remote_skill<'a>(status: Option<&'a Value>, skill_name: &str) -> Option<&'a V
         .find(|skill| skill.get("skillName").and_then(Value::as_str) == Some(skill_name))
 }
 
-/// Which machines can have them.
-fn platform_note(platform: Option<&str>) -> &'static str {
-    match platform {
-        Some("macos") | None => "Macs only.",
-        Some(_) => "Macs only, so not on this machine.",
-    }
-}
-
 impl RemoteIntegrations {
     /// The machine's platform from its last answer (`windows`, `macos`, `linux`).
     pub(super) fn platform(&self) -> Option<String> {
@@ -216,9 +208,6 @@ impl IntegrationsTab {
                 .map(|section| ("remoteError", section.into_any_element())),
             );
         }
-        let platform = status
-            .and_then(|status| status.get("platform"))
-            .and_then(Value::as_str);
         // Ghostex CLI: installed with the machine's Ghostex, so there is nothing to repair from here.
         if let Some(status) = status {
             let cli = status.get("ghostexCli");
@@ -315,8 +304,7 @@ impl IntegrationsTab {
                 sections.push(("remoteGhostexOld", card));
             }
             let grants_note = format!(
-                "Only someone at {machine} can allow Accessibility and Screen Recording after an install. {}",
-                platform_note(platform)
+                "Only someone at {machine} can allow Accessibility and Screen Recording after an install. Macs only."
             );
             trycua_rows.extend(self.remote_skill_rows(
                 p,
@@ -577,9 +565,5 @@ mod tests {
             Some("SpaceO is only available on macOS.")
         );
         assert!(remote_skill(Some(&status), "ghostex-help").is_none());
-        assert_eq!(
-            platform_note(Some("linux")),
-            "Macs only, so not on this machine."
-        );
     }
 }

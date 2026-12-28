@@ -238,7 +238,8 @@ pub fn cards(state: &ChatState) -> Vec<Value> {
                 "id": "signIn",
                 "label": format!("Sign in to {name}"),
                 "primary": true,
-                "command": { "type": open },
+                // Signed in where this chat runs, whichever computer that is.
+                "command": { "type": open, "there": true },
             }));
         }
         out.push(json!({

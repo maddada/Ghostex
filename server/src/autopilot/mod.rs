@@ -11,6 +11,7 @@ mod notes;
 mod supervisor;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use serde_json::{json, Map, Value};
@@ -31,6 +32,18 @@ pub use supervisor::{
 };
 
 /// The choices as last read or written; the paths of this gxserver once the runtime started.
+static PRESENTATION_GEN: AtomicU64 = AtomicU64::new(1);
+
+/// Monotonic in-process generation bumped whenever Autopilot settings, supervisor record, or
+/// per-session hands-off/left-for-user marks that feed presentation snapshots change.
+pub(crate) fn presentation_generation() -> u64 {
+    PRESENTATION_GEN.load(Ordering::Acquire)
+}
+
+pub(super) fn bump_presentation_generation() {
+    PRESENTATION_GEN.fetch_add(1, Ordering::AcqRel);
+}
+
 #[cfg(not(test))]
 pub fn current() -> AutopilotConfig {
     read_config(&crate::paths::get_gxserver_paths(None))
@@ -164,16 +177,30 @@ fn hands_off() -> &'static Mutex<HashMap<(String, String), i64>> {
 /// A session the user stopped on purpose ends its turn mid-task, which is exactly what Autopilot carries on; without this it would start the agent again right after the user stopped it.
 pub fn note_user_interrupt(project_id: &str, session_id: &str) {
     let key = (project_id.to_string(), session_id.to_string());
-    hands_off()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(key, chrono::Utc::now().timestamp_millis());
+    let mut map = hands_off().lock().unwrap_or_else(PoisonError::into_inner);
+    map.insert(key, chrono::Utc::now().timestamp_millis());
+    bump_presentation_generation();
+}
+
+#[cfg(test)]
+pub(crate) fn clear_user_interrupt_for_tests(project_id: &str, session_id: &str) {
+    let mut map = hands_off().lock().unwrap_or_else(PoisonError::into_inner);
+    if map
+        .remove(&(project_id.to_string(), session_id.to_string()))
+        .is_some()
+    {
+        bump_presentation_generation();
+    }
 }
 
 /// Whether the user stopped this session by hand in the last `HANDS_OFF_MS`.
 pub fn user_has_it(project_id: &str, session_id: &str, now: i64) -> bool {
     let mut map = hands_off().lock().unwrap_or_else(PoisonError::into_inner);
+    let before = map.len();
     map.retain(|_, at| now - *at < HANDS_OFF_MS);
+    if map.len() != before {
+        bump_presentation_generation();
+    }
     map.contains_key(&(project_id.to_string(), session_id.to_string()))
 }
 
@@ -234,18 +261,22 @@ fn left_for_user_marks() -> &'static Mutex<HashSet<(String, String)>> {
 /// Autopilot's rules gave up on a session (`Act::Park`): until it moves again, its red dot is the
 /// user's and alerts (CDXC:Notifications 2026-11-08 in packages/gx-core/src/alert_rule.rs).
 pub fn note_left_for_user(project_id: &str, session_id: &str) {
-    left_for_user_marks()
+    let mut marks = left_for_user_marks()
         .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert((project_id.to_string(), session_id.to_string()));
+        .unwrap_or_else(PoisonError::into_inner);
+    if marks.insert((project_id.to_string(), session_id.to_string())) {
+        bump_presentation_generation();
+    }
 }
 
 /// The session moved again (its stuck stretch ended): Autopilot heals its next one first.
 pub fn clear_left_for_user(project_id: &str, session_id: &str) {
-    left_for_user_marks()
+    let mut marks = left_for_user_marks()
         .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .remove(&(project_id.to_string(), session_id.to_string()));
+        .unwrap_or_else(PoisonError::into_inner);
+    if marks.remove(&(project_id.to_string(), session_id.to_string())) {
+        bump_presentation_generation();
+    }
 }
 
 pub fn left_for_user(project_id: &str, session_id: &str) -> bool {

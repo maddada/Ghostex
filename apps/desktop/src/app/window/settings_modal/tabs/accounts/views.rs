@@ -82,7 +82,7 @@ impl AccountsTab {
                         Some(
                             div()
                                 .child(format!(
-                                    "Ghostex needs {name} on {place} to save and switch {} accounts. Your logins stay on this computer.",
+                                    "Ghostex needs {name} on {place} to save and switch {} accounts. Your logins stay there.",
                                     provider_label(provider)
                                 ))
                                 .into_any_element(),

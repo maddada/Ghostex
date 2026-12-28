@@ -11,7 +11,7 @@ use gpui::div;
 use crate::app::consts::*;
 use crate::app::core::*;
 use crate::app::helpers::project::colors::*;
-use crate::app::helpers::window_glass::*;
+use crate::app::helpers::terminal_glass::terminal_pane_ground;
 use crate::app::model::command_pane_docks::*;
 use crate::app::model::titlebar_mode::*;
 
@@ -43,7 +43,7 @@ impl GhostexGpuiApp {
             .min_w_0()
             .min_h_0()
             .overflow_hidden()
-            .bg(glass_clear(command_pane_chrome_color()))
+            .bg(terminal_pane_ground(command_pane_chrome_color()))
             .child(body)
             .into_any_element()
     }

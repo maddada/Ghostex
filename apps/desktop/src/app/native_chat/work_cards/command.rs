@@ -200,6 +200,7 @@ impl NativeChatView {
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
+                    this.note_dock_opening();
                     if !this.expanded.remove(&fold_key) {
                         this.expanded.insert(fold_key.clone());
                     }
@@ -511,6 +512,7 @@ impl NativeChatView {
                 quiet_btn(format!("{prefix}-out:{key}"), toggle_label, None)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
+                        this.note_dock_opening();
                         if !this.expanded.remove(&toggle_key) {
                             this.expanded.insert(toggle_key.clone());
                         }

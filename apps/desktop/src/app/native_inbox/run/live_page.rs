@@ -72,6 +72,8 @@ pub(super) struct PageView {
     pub(super) surface: Option<Entity<CefSurface>>,
     pub(super) shown: Rc<RefCell<Shown>>,
     pub(super) broadcast: bool,
+    /// The page was sent and taken back, and the browser still shows it as sent.
+    pub(super) again: bool,
     /// What the browser was given of the background behind it.
     pub(super) behind: PageBehind,
     pub(super) _bridge: Option<Task<()>>,
@@ -86,6 +88,8 @@ pub(in crate::app::native_inbox) struct LivePage {
     making: bool,
     pub(super) failed: bool,
     find: PageFind,
+    /// Escape in a text field of the page: the run takes the keyboard at the next draw.
+    keys_back: bool,
     change_box: ChangeBoxSlot,
 }
 
@@ -215,8 +219,13 @@ impl InboxPage {
         let broadcast = crate::app::screenshot_mode::screenshot_mode_on();
         let flipped = std::mem::replace(&mut live.view.broadcast, broadcast) != broadcast;
         let changed = live.view.load != load;
-        if flipped || changed {
+        let again =
+            std::mem::take(&mut live.view.again) && base_of(&live.view.load) == base_of(&load);
+        if flipped || changed || again {
             self.keep_catch_up_backdrop(cx);
+        }
+        if again {
+            CefSurface::hold_until_first_paint(&surface, cx);
         }
         let live = &mut self.run_view.live;
         if changed {
@@ -238,8 +247,14 @@ impl InboxPage {
                 surface.update(cx, |surface, _| surface.set_visible(true));
             }
         }
+        if again {
+            surface.update(cx, |surface, _| surface.reload());
+        }
         if self.look_mut().wants_picture() {
             self.picture_new_page(cx);
+        }
+        if std::mem::take(&mut self.run_view.live.keys_back) {
+            self.take_keyboard_after_draw(window, cx);
         }
         self.run_view.live.find.sync(
             |this: &mut Self| &mut this.run_view.live.find,
@@ -319,27 +334,32 @@ impl InboxPage {
     ) -> bool {
         view.broadcast = crate::app::screenshot_mode::screenshot_mode_on();
         let links = self.live_page_links(view.shown.clone(), cx);
-        let made = CefSurface::try_new(
-            "ghostex-gpui-inbox-page".to_string(),
-            parent,
-            view.load.clone(),
-            VISUAL_PAGE_CEF_PROFILE_ID.to_string(),
-            crate::app::helpers::pane_prepaint_background_color(),
-            false,
-            gpui::transparent_black(),
-            None,
-            false,
-            Some(links),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            cx,
-        );
+        // The keys stay with the run, or with the page before it that is being typed in: this one
+        // may be made ahead of its turn (CDXC:FocusRouting 2026-12-28 on
+        // `create_without_activating_window`).
+        let made = crate::cef::create_without_activating_window(|| {
+            CefSurface::try_new(
+                "ghostex-gpui-inbox-page".to_string(),
+                parent,
+                view.load.clone(),
+                VISUAL_PAGE_CEF_PROFILE_ID.to_string(),
+                crate::app::helpers::pane_prepaint_background_color(),
+                false,
+                gpui::transparent_black(),
+                None,
+                false,
+                Some(links),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                cx,
+            )
+        });
         match made {
             Ok(surface) => {
                 self.take_page_browser(view, surface, cx);
@@ -460,6 +480,7 @@ impl InboxPage {
                     machine_id: machine,
                     remote,
                     title,
+                    sent_from: pending_actions::PageSentFrom::InboxRun,
                 };
                 crate::app::page_change_box::take_page_message(self, page, said, cx);
             }
@@ -477,7 +498,14 @@ impl InboxPage {
         // Sending tells the Inbox at once, which this page may be drawing.
         cx.defer(move |cx| {
             pending_actions::enqueue_live_page_hand_off(
-                &said, &id, &url, &body, title, machine, cx,
+                &said,
+                &id,
+                &url,
+                &body,
+                title,
+                machine,
+                pending_actions::PageSentFrom::InboxRun,
+                cx,
             );
         });
     }
@@ -500,6 +528,7 @@ impl InboxPage {
             machine_id,
             remote,
             title: title.to_string(),
+            sent_from: crate::app::pending_actions::PageSentFrom::InboxRun,
         };
         let asks = json!({ "type": "askChanges" });
         crate::app::page_change_box::take_page_message(self, page, &asks, cx);
@@ -569,10 +598,23 @@ impl InboxPage {
         None
     }
 
-    /// Whether a field of the page's bar or box has the keyboard.
+    /// Whether the page, or a field of its bar or box, has the window's keyboard.
+    ///
+    /// CDXC:FocusRouting 2026-12-28 WHY:
+    /// User: "i can't type in it my input goes away from it instantly when i focus it", of a box in a Live page in Catch up. With Windowless web views on, the page is drawn in the window and a click gives it GPUI's own focus, and the run took the keyboard back on every mouse-up in the Inbox. A page in a browser view of its own keeps the mouse to itself, so there nothing was wrong.
     pub(super) fn live_page_types(&self, window: &Window, cx: &gpui::App) -> bool {
         let live = &self.run_view.live;
-        live.change_box.has_keyboard(window, cx) || live.find.input_focused(window, cx)
+        live.change_box.has_keyboard(window, cx)
+            || live.find.input_focused(window, cx)
+            || (live.view.surface.as_ref())
+                .is_some_and(|surface| surface.read(cx).focus_handle.contains_focused(window, cx))
+    }
+
+    /// Whether the reader is in the page itself, which can hold the keyboard natively.
+    pub(crate) fn live_page_has_keyboard(&self, cx: &gpui::App) -> bool {
+        let live = &self.run_view.live;
+        !live.hidden
+            && (live.view.surface.as_ref()).is_some_and(|surface| surface.read(cx).has_keyboard())
     }
 
     fn live_find(&mut self, command: PageFindCommand, window: &mut Window, cx: &mut Context<Self>) {
@@ -617,7 +659,7 @@ fn away(words: String, p: &ModalPalette) -> AnyElement {
         .into_any_element()
 }
 
-/// Ctrl+F in the page and Chromium's counts, both from inside its message pump, so they reach the
+/// Ctrl+F and Escape in the page and Chromium's counts, all from inside its message pump, so they reach the
 /// Inbox on the next turn of the loop.
 fn find_callbacks(
     shown: Rc<RefCell<Shown>>,
@@ -637,7 +679,8 @@ fn find_callbacks(
                 .detach();
         }
     };
-    let (ask, count) = (later(cx), later(cx));
+    let (ask, count, escape) = (later(cx), later(cx), later(cx));
+    let of_page = shown.clone();
     crate::cef::BrowserFindCallbacks {
         requested: Rc::new(move || {
             ask(Box::new(|page, cx| {
@@ -655,6 +698,22 @@ fn find_callbacks(
                     && live.find.take_result(matches, active, last)
                 {
                     cx.notify();
+                }
+            }))
+        }),
+        // As in the Reply box: from a text field it only gives the keys back.
+        escaped: Rc::new(move |in_field| {
+            let shown = of_page.clone();
+            escape(Box::new(move |page, cx| {
+                let live = &mut page.run_view.live;
+                if live.hidden || !Rc::ptr_eq(&shown, &live.view.shown) {
+                    return;
+                }
+                if in_field {
+                    live.keys_back = true;
+                    cx.notify();
+                } else {
+                    page.stop_run(cx);
                 }
             }))
         }),

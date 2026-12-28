@@ -344,7 +344,7 @@ impl GhostexGpuiApp {
         });
     }
 
-    /// Opens a file Files does not show (a PDF, an `.mp4` the embedded browser cannot play, a
+    /// Opens a file Files does not show (a PDF, an `.avi` the embedded browser cannot play, a
     /// binary) in the system's own app.
     pub(crate) fn native_docs_open_with_system_app(&mut self, path: &str, cx: &mut Context<Self>) {
         if self.native_docs_remote_target().is_some() {

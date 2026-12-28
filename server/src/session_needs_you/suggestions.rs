@@ -148,42 +148,60 @@ impl Placing<'_> {
     /// Its card, written now unless it was saved before. `lead` is the line that says what came
     /// before it.
     fn own_card(&mut self, lead: &str, held: Option<Held>) -> Result<StatusNote, DomainStateError> {
-        let id = match &self.card {
-            Some(id) => id.clone(),
-            None => {
-                let word = suggestion_types::parse(&self.report.kind)
-                    .map_or("Suggestion", |kind| kind.word);
-                let title = format!("{word}: {}", self.report.title);
-                self.record
-                    .add_status_with_kind(
-                        &title,
-                        &self.report.detail,
-                        self.thread,
-                        &self.now,
-                        "suggestion",
-                    )?
-                    .id
-            }
-        };
         let fresh = self.card.is_none();
-        let note = self
-            .record
-            .open_suggestion(&id)
-            .ok_or_else(|| bad("The suggestion was not kept."))?;
-        if fresh {
-            note.reported_by = vec![Report {
-                title: String::new(),
-                detail: String::new(),
-                ..self.report.clone()
-            }];
-        }
-        note.held = held;
-        if !lead.is_empty() {
-            note.detail = format!("{lead}\n\n{}", note.detail).trim().to_string();
-        }
-        let note = note.clone();
+        let (id, note) = crate::session_chat_queue::with_write_tx(self.db, |db| {
+            // Re-read inside the write transaction when creating a new card so `status_last`
+            // cannot collide across processes.
+            if fresh {
+                let tx_repo = DomainRepository::new(db, self.repository.server_id.as_str());
+                let session = session_of(&tx_repo, &self.owner.0, &self.owner.1)?;
+                self.record = NeedsYouRecord::of(&session);
+            }
+            let id = match &self.card {
+                Some(id) => id.clone(),
+                None => {
+                    let word = suggestion_types::parse(&self.report.kind)
+                        .map_or("Suggestion", |kind| kind.word);
+                    let title = format!("{word}: {}", self.report.title);
+                    self.record
+                        .add_status_with_kind(
+                            &title,
+                            &self.report.detail,
+                            self.thread,
+                            &self.now,
+                            "suggestion",
+                        )?
+                        .id
+                }
+            };
+            let note = self
+                .record
+                .open_suggestion(&id)
+                .ok_or_else(|| bad("The suggestion was not kept."))?;
+            if fresh {
+                note.reported_by = vec![Report {
+                    title: String::new(),
+                    detail: String::new(),
+                    ..self.report.clone()
+                }];
+            }
+            note.held = held;
+            if !lead.is_empty() {
+                note.detail = format!("{lead}\n\n{}", note.detail).trim().to_string();
+            }
+            let note = note.clone();
+            store::write(db, &self.owner.0, &self.owner.1, &self.record)?;
+            Ok((id, note))
+        })?;
         self.card = Some(id);
-        self.save()?;
+        changed(
+            self.state,
+            self.db,
+            self.repository,
+            &self.owner.0,
+            &self.owner.1,
+            &self.record,
+        );
         Ok(note)
     }
 

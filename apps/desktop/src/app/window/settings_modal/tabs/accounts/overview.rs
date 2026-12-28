@@ -153,6 +153,34 @@ impl AccountsTab {
         });
         let menu = (connected && !fresh && view == AccountsView::Overview)
             .then(|| self.render_page_menu(p, cx));
+        let titled = super::super::super::computer_title::draws_title(
+            self.store.read(cx),
+            super::super::super::model::SettingsTabId::Accounts,
+        );
+        if titled && view == AccountsView::Overview {
+            // The window keeps "Accounts on <computer>" above the page, so the buttons stand
+            // beside the tabs.
+            return h_flex()
+                .id("accounts-toolbar")
+                .w_full()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.0))
+                .when(!fresh, |bar| {
+                    bar.pb(px(10.0))
+                        .border_b_1()
+                        .border_color(hsla(p.hairline))
+                        .child(
+                            // Too narrow for both, the buttons go under the tabs.
+                            div().w(px(460.0)).max_w_full().child(tabs),
+                        )
+                })
+                .child(div().flex_1())
+                .children(privacy)
+                .children(add)
+                .children(menu)
+                .into_any_element();
+        }
         let title = if view == AccountsView::Overview {
             "Accounts"
         } else {
@@ -292,7 +320,22 @@ impl AccountsTab {
                 }
                 Some(account) => {
                     let accounts = data.registered(&account.provider());
-                    self.render_account_detail(p, &account, &accounts, window, cx)
+                    let year = self
+                        .connected
+                        .as_ref()
+                        .is_some_and(|(shown, _)| shown == id)
+                        .then(|| self.render_year_card_after_sign_in(p, &account, data, cx))
+                        .flatten();
+                    let detail = self.render_account_detail(p, &account, &accounts, window, cx);
+                    match year {
+                        Some(year) => v_flex()
+                            .w_full()
+                            .gap(px(14.0))
+                            .child(year)
+                            .child(detail)
+                            .into_any_element(),
+                        None => detail,
+                    }
                 }
                 None => div().into_any_element(),
             },
@@ -326,6 +369,7 @@ impl AccountsTab {
                 self.render_hub_setup_pane(p, window, cx)
             }
             Pane::HubWizard => self.render_hub_wizard_pane(p, cx),
+            Pane::YearSignIn => self.render_year_pane(p, data, window, cx),
             Pane::Hub(id) => match data.hub(id) {
                 Some(hub) => self.render_hub_pane(p, &hub, window, cx),
                 None => div().into_any_element(),
@@ -431,6 +475,9 @@ impl AccountsTab {
                 .iter()
                 .map(|account| self.render_overview_row(p, account, hide, cx))
                 .collect();
+            let year = (provider == "claude")
+                .then(|| self.render_year_card(p, data, cx))
+                .flatten();
             let rules = settings_sized_button(
                 p,
                 SharedString::from(format!("accounts-{provider}-rules-open")),
@@ -477,6 +524,7 @@ impl AccountsTab {
                         .w_full()
                         .gap(px(10.))
                         .child(heading)
+                        .children(year)
                         .child(section)
                         .into_any_element(),
                 ));
@@ -773,7 +821,7 @@ impl AccountsTab {
         };
         let on_token = account.on_token_since();
         let sign_in_ends = match &on_token {
-            Some(since) => Some(format!("On its long-lasting token since {since}")),
+            Some(since) => Some(format!("On its one-year sign-in since {since}")),
             None => account.sign_in_ends(),
         };
         let ends_soon = account.sign_in_ends_soon();
@@ -844,11 +892,17 @@ impl AccountsTab {
                 p,
                 SharedString::from(format!("account-{id}-overview-reconnect")),
                 if ends_soon || on_token.is_some() {
-                    "Sign in again"
+                    "Sign in again".to_string()
                 } else if account.synced_from().is_some() {
-                    "Sign in here"
+                    self.here_or_there(
+                        "Sign in here",
+                        |name| {
+                            ghostex_i18n::tr_args("Sign in on {computer}", &[("computer", name)])
+                        },
+                        cx,
+                    )
                 } else {
-                    "Reconnect"
+                    "Reconnect".to_string()
                 },
                 Some("modals/settings/refresh.svg"),
                 None,
@@ -968,7 +1022,19 @@ impl AccountsTab {
                 None => match account.synced_from() {
                     Some(from) => note(
                         format!("Added from {from}"),
-                        Some("No login on this computer".into()),
+                        Some(
+                            self.here_or_there(
+                                "No login on this computer",
+                                |name| {
+                                    ghostex_i18n::tr_args(
+                                        "No login on {computer}",
+                                        &[("computer", name)],
+                                    )
+                                },
+                                cx,
+                            )
+                            .into(),
+                        ),
                     ),
                     None => note("Sign-in needed".into(), Some("Usage checks stopped".into())),
                 },
@@ -1121,6 +1187,7 @@ impl AccountsTab {
             |page: &mut Self, _window, cx| page.leave_focused(cx),
             cx,
         ));
+        let year = self.render_year_card_after_sign_in(p, account, data, cx);
         focused_stage(
             p,
             "accounts-added",
@@ -1143,7 +1210,10 @@ impl AccountsTab {
                             .child(row)
                     }))
                     .into_any_element(),
-            ],
+            ]
+            .into_iter()
+            .chain(year)
+            .collect(),
             buttons,
         )
     }

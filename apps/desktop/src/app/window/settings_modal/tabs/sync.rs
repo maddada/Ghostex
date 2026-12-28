@@ -9,9 +9,9 @@
 use super::super::fields::notice::{greyed_out, is_service_unreachable, service_unreachable_state};
 use super::super::fields::primary_line::remember_followed_settings;
 use super::super::fields::{
-    ButtonVariant, FieldStates, ListItemStatus, RowSpec, SettingsPage, setting_row,
+    ButtonVariant, FieldStates, ListItemStatus, RowSpec, SettingsPage, reset_key, setting_row,
     settings_button, settings_list_item, settings_section, short_id, static_note, switch_control,
-    toggle_field,
+    toggle_field_with,
 };
 use super::super::fields::{ComputerDropdownLook, ComputerOption, computer_dropdown};
 use super::super::model::SettingsTabId;
@@ -19,7 +19,7 @@ use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::store::{SettingsStore, SettingsStoreEvent, store_gxserver_rpc};
-use ghostex_gx_core::settings_sync::SYNC_CATEGORIES;
+use ghostex_gx_core::settings_sync::{EVERYTHING_ELSE_CATEGORY, SYNC_CATEGORIES};
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
@@ -30,6 +30,7 @@ use std::time::Duration;
 
 mod follow_main;
 mod transfer;
+mod turn_on;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -48,6 +49,10 @@ pub(crate) struct SyncTab {
     was_active: bool,
     /// Export and import (transfer.rs).
     transfer: transfer::TransferState,
+    /// The confirm that shows what a switch or a main computer changes elsewhere (turn_on.rs).
+    turn_on: turn_on::TurnOnState,
+    /// The list behind What changed on the copy of this computer's own settings.
+    show_replaced: bool,
 }
 
 impl SettingsPage for SyncTab {
@@ -93,7 +98,13 @@ impl SyncTab {
             loading: false,
             was_active: true,
             transfer: transfer::TransferState::new(cx.focus_handle()),
+            turn_on: turn_on::TurnOnState::new(cx.focus_handle()),
+            show_replaced: false,
         }
+    }
+
+    fn has_main(&self) -> bool {
+        primary_name(self.status.as_ref()).is_some()
     }
 
     fn rpc_available(&self, cx: &App) -> bool {
@@ -140,18 +151,32 @@ impl SyncTab {
 
     fn what_syncs(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> Option<Div> {
         let values = self.store.read(cx).values();
+        let has_main = self.has_main();
         let rows: Vec<AnyElement> = SYNC_CATEGORIES
             .iter()
+            // The main computer's settings only (gx-core settings_sync everything_else.rs).
+            .filter(|category| has_main || category.prefix != EVERYTHING_ELSE_CATEGORY)
             .map(|category| {
                 let key = category.setting_key;
                 let spec = RowSpec::new(category.label).description(describe(category.prefix));
                 if category.available {
-                    toggle_field(
-                        self,
+                    toggle_field_with(
                         p,
                         key,
                         spec.modified(values.is_modified(key)),
                         values.bool(key),
+                        (!has_main).then(|| reset_key::<Self>(key)),
+                        move |page: &mut Self, next, _window, cx| {
+                            // Without a main computer each computer has its own switches, and
+                            // the settings of the one that synced first win, as before.
+                            if next && page.has_main() && page.rpc_available(cx) {
+                                page.ask_first(turn_on::Ask::Switches(vec![key]), cx);
+                                return;
+                            }
+                            let store = page.store.clone();
+                            store
+                                .update(cx, |store, cx| store.update_setting(key, json!(next), cx));
+                        },
                         cx,
                     )
                 } else {
@@ -229,11 +254,15 @@ impl SyncTab {
                 ..ComputerDropdownLook::fixed(240.0)
             },
             |page: &mut Self, value, _window, cx| {
-                page.call(
-                    "/api/setSettingsSyncPrimary",
-                    json!({ "serverId": value }),
-                    cx,
-                )
+                if value.is_empty() {
+                    page.call(
+                        "/api/setSettingsSyncPrimary",
+                        json!({ "serverId": value }),
+                        cx,
+                    );
+                } else {
+                    page.ask_first(turn_on::Ask::Main(value.to_string()), cx);
+                }
             },
             window,
             cx,
@@ -536,7 +565,10 @@ impl Render for SyncTab {
             !result.is_searching || result.has_visible()
         };
         if !search.tab.is_searching {
-            if let Some(card) = self.all_on_offer(&p, cx) {
+            if let Some(card) = self
+                .all_on_offer(&p, cx)
+                .or_else(|| self.everything_else_offer(&p, cx))
+            {
                 blocks.push(PageBlock::plain(card.into_any_element()));
             }
         }
@@ -544,6 +576,11 @@ impl Render for SyncTab {
             && let Some(section) = self.primary(&p, window, cx)
         {
             blocks.push(PageBlock::section("syncPrimary", section));
+        }
+        if !search.tab.is_searching
+            && let Some(section) = self.follow_backup(&p, cx)
+        {
+            blocks.push(PageBlock::plain(section.into_any_element()));
         }
         if shown("whatSyncs")
             && let Some(section) = self.what_syncs(&p, cx)
@@ -560,11 +597,6 @@ impl Render for SyncTab {
         {
             blocks.push(PageBlock::section("syncChanges", section));
         }
-        if !search.tab.is_searching
-            && let Some(section) = self.follow_backup(&p, cx)
-        {
-            blocks.push(PageBlock::plain(section.into_any_element()));
-        }
         if shown("settingsTransfer")
             && let Some(section) = self.transfer_section(&p, cx)
         {
@@ -576,7 +608,9 @@ impl Render for SyncTab {
                 block.element = greyed_out(element);
             }
         }
-        let dialog = self.render_import_dialog(&p, window, cx);
+        let dialog = self
+            .render_import_dialog(&p, window, cx)
+            .or_else(|| self.render_turn_on_dialog(&p, window, cx));
         div()
             .size_full()
             .child(settings_page(
@@ -621,6 +655,9 @@ fn describe(prefix: &str) -> &'static str {
         "coordinator" => "Coordinator settings and your playbook overrides.",
         "autopilot" => {
             "What Autopilot answers and after how long, its hard limits, GitHub commands and the supervisor model. Turning it on, which projects it covers, allowed folders and limit resets stay on each computer."
+        }
+        "everythingElse" => {
+            "How chats look and behave, the sidebar's look, sessions, the terminal, the browser, the voice agent and which extensions are on. Agent permissions, power and startup, storage clean-up, folders, programs and the microphone stay on each computer."
         }
         _ => "",
     }

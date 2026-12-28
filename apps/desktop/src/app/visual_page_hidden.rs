@@ -185,7 +185,10 @@ impl GhostexGpuiApp {
             );
             // A hidden page skips the glass check, so a theme, tint or wallpaper changed meanwhile
             // reaches it now rather than on the next check.
-            view.update(cx, |view, cx| view.refresh_page_glass(window, cx));
+            view.update(cx, |view, cx| {
+                view.refresh_page_glass(window, cx);
+                view.renew_window_fit(window, cx);
+            });
         });
         self.native_app_modal = Some(NativeAppModal {
             kind: GpuiAppModalKind::VisualPage,

@@ -168,7 +168,7 @@ pub(super) fn provider_has_eligible_room_for_model_in_pool(
     }
     let has_window_room = |account: &DiscoveredAccount| {
         account.status == "ready"
-            && account.usage_error.is_none()
+            && (account.usage_error.is_none() || account.long_token && account.usage_stale)
             && account
                 .limits()
                 .filter(|window| window_applies_to_model(window, model))

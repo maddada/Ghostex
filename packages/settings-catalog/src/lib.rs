@@ -52,6 +52,7 @@ pub mod swipe_keys;
 pub mod terminal_look;
 pub mod theme_colours;
 pub mod theme_roles;
+pub mod unsend;
 pub mod update_checks;
 pub use search_keywords::{search_keywords, section_search_keywords};
 
@@ -663,13 +664,55 @@ pub fn pin_docs_on_saved_rail_pins(
 pub fn pin_flow_on_saved_rail_pins(
     settings: &mut serde_json::Map<String, serde_json::Value>,
 ) -> bool {
+    pin_first_and_keep(settings, "flow", None)
+}
+
+/// Pins All panes on the rail's saved pins, right under Flow where Flow is among them and first
+/// otherwise, and keeps it in view, once, when Flow's overview got its button (gx-core
+/// `RAIL_ALL_PANES_ITEM`). Returns whether it changed anything. The desktop
+/// runs this behind its own marker file (`migrate_sidebar_rail_all_panes_once`), so unpinning or
+/// moving it afterwards sticks.
+pub fn pin_all_panes_on_saved_rail_pins(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    pin_first_and_keep(settings, "allPanes", Some("flow"))
+}
+
+/// For a rail that got All panes from a build of 2026-12-28, which put it above Flow: moves it under
+/// Flow where it stands right above, and never pins it again.
+pub fn move_all_panes_under_flow_on_saved_rail_pins(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let mut moved = false;
+    for key in ["sidebarRailPins", "sidebarRailKept"] {
+        let Some(serde_json::Value::Array(keys)) = settings.get_mut(key) else {
+            continue;
+        };
+        if let Some(at) = keys
+            .windows(2)
+            .position(|two| two[0] == "allPanes" && two[1] == "flow")
+        {
+            keys.swap(at, at + 1);
+            moved = true;
+        }
+    }
+    moved
+}
+
+/// Pins `item` first, or right under `below` where that is pinned.
+fn pin_first_and_keep(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+    item: &str,
+    below: Option<&str>,
+) -> bool {
     let mut changed = false;
     for key in ["sidebarRailPins", "sidebarRailKept"] {
         let Some(serde_json::Value::Array(keys)) = settings.get_mut(key) else {
             continue;
         };
-        if !keys.iter().any(|saved| saved == "flow") {
-            keys.insert(0, serde_json::Value::from("flow"));
+        if !keys.iter().any(|saved| saved == item) {
+            let above = below.and_then(|below| keys.iter().position(|saved| saved == below));
+            keys.insert(above.map_or(0, |at| at + 1), serde_json::Value::from(item));
             changed = true;
         }
     }

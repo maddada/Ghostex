@@ -810,8 +810,26 @@ pub(crate) fn parse_value(entry: &CatalogEntry, raw: &str) -> CliResult<Value> {
 }
 
 pub(crate) fn values_equal(left: &Value, right: &Value) -> bool {
-    match (left.as_f64(), right.as_f64()) {
-        (Some(left), Some(right)) => (left - right).abs() < 1e-9,
+    match (left, right) {
+        (Value::Number(left), Value::Number(right)) => match (left.as_f64(), right.as_f64()) {
+            (Some(left), Some(right)) => (left - right).abs() < 1e-9,
+            _ => left == right,
+        },
+        (Value::Array(left), Value::Array(right)) => {
+            left.len() == right.len()
+                && left
+                    .iter()
+                    .zip(right.iter())
+                    .all(|(left, right)| values_equal(left, right))
+        }
+        (Value::Object(left), Value::Object(right)) => {
+            left.len() == right.len()
+                && left.iter().all(|(key, value)| {
+                    right
+                        .get(key)
+                        .is_some_and(|other| values_equal(value, other))
+                })
+        }
         _ => left == right,
     }
 }
@@ -897,8 +915,9 @@ pub fn apply_setting(
             entry.title
         )));
     }
+    let next = what_to_press(entry, &previous, &value);
     if flags.truthy("json") {
-        print_json(&json!({
+        let mut answer = json!({
             "ok": true,
             "key": entry.key,
             "title": entry.title,
@@ -906,7 +925,11 @@ pub fn apply_setting(
             "previousSource": previous_source,
             "value": value,
             "confirmed": true,
-        }));
+        });
+        if let Some(next) = next {
+            answer["note"] = next.into();
+        }
+        print_json(&answer);
     } else {
         println!(
             "{}: {} -> {}",
@@ -914,8 +937,21 @@ pub fn apply_setting(
             format_value(&previous),
             format_value(&value)
         );
+        if let Some(next) = next {
+            println!("{next}");
+        }
     }
     Ok(())
+}
+
+/// What the user still has to press for a saved setting to show.
+///
+/// CDXC:Islands 2026-12-28 WHY: turning Ghostex Flow on only offers it on the rail (the decision of 2026-12-23 beside its switch in packages/settings-catalog/src/data/official_extensions.rs), so an open window stays in Classic and the command looked as if it had done nothing. Turning it off needs no word: every window goes back to Classic by itself.
+fn what_to_press(entry: &CatalogEntry, previous: &Value, value: &Value) -> Option<&'static str> {
+    let turned_on = previous != &Value::Bool(true) && value == &Value::Bool(true);
+    (entry.key == ghostex_settings_catalog::flow::SWITCH_KEY && turned_on).then_some(
+        "The open window stays in Classic. Press Flow near the top of the rail to switch it.",
+    )
 }
 
 /// Two of the swipe and mouse wheel rows (Settings > Hotkeys and Settings > Flow) never have the
@@ -1020,22 +1056,29 @@ fn reset_command(args: &[String]) -> CliResult<()> {
     if !entry.agent_writable {
         return Err(not_writable_error(entry));
     }
-    let default = ghostex_settings_catalog::availability::platform_default(
-        ghostex_settings_catalog::Platform::current(),
-        &entry.key,
-    )
-    .map(|value| ghostex_settings_catalog::ToJson::to_json(value).to_value())
-    .or_else(|| {
-        ghostex_settings_catalog::reset_value(&entry.key)
-            .map(|value| ghostex_settings_catalog::ToJson::to_json(&value).to_value())
-    })
-    .or_else(|| entry.default.clone())
-    .ok_or_else(|| {
-        CliError::Other(format!(
-            "\"{}\" has no catalog default to reset to.",
-            entry.key
-        ))
-    })?;
+    // As in the Settings window: whoever started without Unsend goes back to off.
+    let started_without_unsend = entry.key == ghostex_settings_catalog::unsend::SWITCH_KEY
+        && ghostex_settings_catalog::unsend::started_off(&read_settings_file()?);
+    let default = started_without_unsend
+        .then_some(Value::Bool(false))
+        .or_else(|| {
+            ghostex_settings_catalog::availability::platform_default(
+                ghostex_settings_catalog::Platform::current(),
+                &entry.key,
+            )
+            .map(|value| ghostex_settings_catalog::ToJson::to_json(value).to_value())
+        })
+        .or_else(|| {
+            ghostex_settings_catalog::reset_value(&entry.key)
+                .map(|value| ghostex_settings_catalog::ToJson::to_json(&value).to_value())
+        })
+        .or_else(|| entry.default.clone())
+        .ok_or_else(|| {
+            CliError::Other(format!(
+                "\"{}\" has no catalog default to reset to.",
+                entry.key
+            ))
+        })?;
     apply_setting(entry, default, &parsed.flags, "reset")
 }
 

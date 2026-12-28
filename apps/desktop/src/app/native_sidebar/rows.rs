@@ -1,4 +1,5 @@
 use super::drag::SidebarDropTarget;
+use super::drop_lines::LineRow;
 use super::{appearance::SidebarAppearance, model::NativeSidebarGroup};
 use crate::GhostexGpuiApp;
 use gpui::prelude::FluentBuilder;
@@ -18,7 +19,7 @@ impl GhostexGpuiApp {
     ///
     /// CDXC:AgentLauncher 2026-12-08 WHY: the row opened a plain terminal, so with "Remember the
     /// agent you pick" set it ignored the remembered agent every other start in the project used
-    /// (GitHub #1426). The phone's row matches (DrawerBlockView.tsx `PROJECT_EMPTY`).
+    /// (GitHub #1426). The phone's row matches (ProjectList.tsx, its `empty` row).
     fn start_native_sidebar_empty_group_session(
         &mut self,
         group_id: &str,
@@ -172,20 +173,9 @@ impl GhostexGpuiApp {
                             .disclosures
                             .present(&key, collapsed)
                             .then(|| {
-                                let sessions = group
-                                    .sessions
-                                    .iter()
-                                    .map(|session| (session.session_id.as_str(), session))
-                                    .collect::<std::collections::HashMap<_, _>>();
-                                let rows = self.render_native_session_rows(
+                                let rows = self.render_native_section_parts(
                                     group,
-                                    ids.iter()
-                                        .filter_map(|id| {
-                                            sessions
-                                                .get(id.as_str())
-                                                .map(|session| (*session).clone())
-                                        })
-                                        .collect(),
+                                    self.native_section_parts(group, section, ids),
                                     appearance,
                                     cx,
                                 );
@@ -243,7 +233,7 @@ impl GhostexGpuiApp {
             });
         // The line of a project drop is drawn on the project's whole block, header and sessions,
         // because a project dropped after an expanded one lands after its sessions too.
-        let drop_line = self.native_sidebar_project_drop_line("group", &group.group_id);
+        let line_row = LineRow::Block("group", group.group_id.clone());
         let block = v_flex()
             .when(self.is_dragging_native_group(group), |row| {
                 row.opacity(0.18)
@@ -274,13 +264,13 @@ impl GhostexGpuiApp {
             .w_full()
             .flex_shrink_0()
             .child(block)
-            .when_some(drop_line, |row, position| {
+            .when(cx.has_active_drag(), |row| {
                 // The project header's box reaches left over its chevron slot, so the line spans the box.
-                row.child(super::drag::drop_line_spanning(
-                    position,
+                row.child(self.native_sidebar.drop_lines.note(
+                    line_row,
                     scale,
-                    px(-super::project_header::PROJECT_HEADER_CHEVRON_INSET * scale),
-                    px(3.0 * scale),
+                    -super::project_header::PROJECT_HEADER_CHEVRON_INSET,
+                    3.0,
                 ))
             })
             .into_any_element()

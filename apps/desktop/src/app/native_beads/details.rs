@@ -333,6 +333,7 @@ impl BeadsView {
         }
         let details = self.details.as_ref()?;
         let shown = details.shown.clone();
+        let computer = self.other_computer();
         let closed = row.status == "closed";
         let deferred = row.status == "deferred";
         let defer_ok = self.has_capability(capability::DEFER);
@@ -966,6 +967,7 @@ impl BeadsView {
             } else {
                 MarkdownBox::new(format!("beads-description-{id}"), description, p)
                     .typed()
+                    .on_computer(computer.clone())
                     .scrolls_within(320.0)
                     .into_any_element()
             });
@@ -1009,6 +1011,7 @@ impl BeadsView {
                                     p,
                                 )
                                 .typed()
+                                .on_computer(computer.clone())
                                 .scrolls_within(240.0),
                             ),
                     )

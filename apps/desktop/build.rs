@@ -20,11 +20,12 @@ struct LibGhosttyVtBuild {
     themes_dir: PathBuf,
 }
 
-/// CDXC:Release 2026-10-22 WHY:
-/// The Linux CEF component ships with its debug info stripped (apps/desktop/scripts/build-linux-app.sh), which changes its archive digest. Component tags are immutable and every shipped Linux app verifies the unstripped archive's digest, so the stripped archive gets its own identity: the CEF version plus this suffix, on Linux only (macOS and Windows keep the unsuffixed tag, so their installed runtimes stay valid). The suffix can be dropped with the next CEF update, whose tag has never held an unstripped Linux archive.
-/// SEE-ALSO: apps/desktop/scripts/build-linux-app.sh (LINUX_CEF_COMPONENT_SUFFIX).
-const LINUX_CEF_COMPONENT_SUFFIX: &str = "-stripped";
-
+/// The CEF component's version, `GHOSTEX_CEF_COMPONENT_VERSION`: the CEF build plus the suffix of
+/// cef-distribution.json, which names the build the release scripts package.
+///
+/// CDXC:CefRuntime 2026-12-27 WHY:
+/// Component tags are immutable, and a Ghostex keeps a browser whose version matches its own. The build with the video decoders has the same CEF version as the official one shipped before it, so without a name of its own an updated Ghostex would keep the browser it had, and a Ghostex gone back to would find a browser it never sealed.
+/// SEE-ALSO: scripts/fetch-cef.mjs, scripts/cef-distribution.sh (`ghostex_cef_component_version`), scripts/build-windows-app.ps1.
 fn emit_cef_component_version() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let target = env::var("TARGET").expect("TARGET").replace('-', "_");
@@ -55,9 +56,20 @@ fn emit_cef_component_version() {
             }
         })
         .collect();
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
-        component_version.push_str(LINUX_CEF_COMPONENT_SUFFIX);
-    }
+    let pin_path = manifest_dir.join("cef-distribution.json");
+    let pin: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&pin_path).expect("read cef-distribution.json"))
+            .expect("cef-distribution.json is JSON");
+    assert_eq!(
+        pin["cefVersion"], raw_version,
+        "cef-distribution.json pins another CEF build than the cef-rs bindings"
+    );
+    component_version.push_str(
+        pin["componentSuffix"]
+            .as_str()
+            .expect("cef-distribution.json has a componentSuffix"),
+    );
+    println!("cargo:rerun-if-changed={}", pin_path.display());
     println!("cargo:rerun-if-changed={}", bindings.display());
     println!("cargo:rustc-env=GHOSTEX_CEF_COMPONENT_VERSION={component_version}");
     // The exact string libcef reports (cef_version_full), checked against a libcef.so found
@@ -1141,6 +1153,9 @@ fn main() {
             .join("cef-app.exe.manifest");
         println!("cargo:rerun-if-changed={}", windows_manifest.display());
         println!("cargo:rustc-link-arg-bin=ghostex-gpui-cef-helper=/MANIFEST:EMBED");
+        // Our manifest already says asInvoker. Without this, LLD 19 joins its own copy into
+        // `ms_asmv1:level`, and Windows then refuses to start the helper.
+        println!("cargo:rustc-link-arg-bin=ghostex-gpui-cef-helper=/MANIFESTUAC:NO");
         println!(
             "cargo:rustc-link-arg-bin=ghostex-gpui-cef-helper=/MANIFESTINPUT:{}",
             windows_manifest.display()
@@ -1320,6 +1335,15 @@ fn main() {
         .file(gpui_ghostex_capture)
         .compile("ghostex_gpui_ghostex_capture");
 
+    let gpui_hey_ghostex_levels = manifest_dir.join("native/macos/GpuiHeyGhostexLevels.m");
+    println!(
+        "cargo:rerun-if-changed={}",
+        gpui_hey_ghostex_levels.display()
+    );
+    gpui_macos_objc_build()
+        .file(gpui_hey_ghostex_levels)
+        .compile("ghostex_gpui_hey_ghostex_levels");
+
     // The floating permission bar beside System Settings (see the file's CDXC:OsIntegration note).
     let gpui_permission_guide = manifest_dir.join("native/macos/GpuiPermissionGuide.m");
     println!("cargo:rerun-if-changed={}", gpui_permission_guide.display());
@@ -1327,7 +1351,7 @@ fn main() {
         .file(gpui_permission_guide)
         .compile("ghostex_gpui_permission_guide");
 
-    // Settings > macOS Permissions: the microphone prompt and the login item's switch
+    // Settings > System > Permissions: the microphone prompt and the login item's switch
     // (app/mac_permissions/).
     let gpui_mac_permissions = manifest_dir.join("native/macos/GpuiMacPermissions.m");
     println!("cargo:rerun-if-changed={}", gpui_mac_permissions.display());

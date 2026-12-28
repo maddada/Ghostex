@@ -13,7 +13,6 @@
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::helpers::ThrottledAnimationExt as _;
 use crate::app::native_chat::cursor::ChatCursor as _;
-use ghostex_gx_chat_core::composer::unsend as rules;
 use ghostex_gx_chat_core::transcript::chat_look::UserStyle;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -38,7 +37,7 @@ const APART: f32 = 5.0;
 
 /// How long a message sent from this chat box waits, in ms; 0 while Unsend is off.
 pub(super) fn wait_ms() -> u64 {
-    rules::wait_from_settings(crate::shared_settings::shared_sidebar_settings_snapshot().object())
+    crate::app::gx_chat::unsend_wait_ms()
 }
 
 /// The countdown: a full circle that empties clockwise with the seconds left in it. Under the

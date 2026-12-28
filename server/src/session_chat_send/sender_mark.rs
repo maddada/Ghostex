@@ -156,6 +156,24 @@ pub(crate) fn take_user_send(
         .is_ok_and(|removed| removed > 0)
 }
 
+/// The record of one of the user's own messages goes with its queue row to another session, on the
+/// caller's transaction. Nothing for a message that has none, like an agent's.
+pub(crate) fn move_user_send(
+    db: &rusqlite::Connection,
+    from: (&str, &str),
+    to: (&str, &str),
+    text: &str,
+) -> rusqlite::Result<()> {
+    user_sends_table(db)?;
+    db.execute(
+        "UPDATE session_chat_user_sends SET projectId = ?1, sessionId = ?2 WHERE rowid = (
+           SELECT rowid FROM session_chat_user_sends
+           WHERE projectId = ?3 AND sessionId = ?4 AND text = ?5 LIMIT 1)",
+        rusqlite::params![to.0, to.1, from.0, from.1, text.trim()],
+    )?;
+    Ok(())
+}
+
 fn param<'a>(params: &'a Map<String, Value>, key: &str) -> &'a str {
     params
         .get(key)

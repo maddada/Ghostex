@@ -7,7 +7,7 @@
 //! Ghostex becomes a thumbnail with a Play link (tile.rs).
 //!
 //! CDXC:SessionChat 2026-12-12 DECISION:
-//! User (Live pages Q1368/Q1369, Q1410, Q1411): keep the standard CEF (no proprietary codecs) and convert H.264/HEVC/AAC MP4s in Live pages to WebM (VP9 and Opus) when the page is published, so readers never wait. Only videos up to 2 minutes are converted. A local video file beside the page is embedded like a local image (converted when needed). A linked https MP4 is downloaded (up to 50 MB), converted and embedded when the page stays within its 8 MiB; too big, it is converted again at 720p; still too big, the page keeps the link and shows the thumbnail. This replaces the 2026-12-03 "Guide + warning" rule (ghostex_cli/visual_page_media.rs), whose warning now covers only what this step leaves behind.
+//! User (Live pages Q1368/Q1369, Q1410, Q1411): convert H.264/HEVC/AAC MP4s in Live pages to WebM (VP9 and Opus) when the page is published, so readers never wait. The first half of that answer, "keep the standard CEF (no proprietary codecs)", is replaced by the user's "Please do the MP4" (2026-12-27, W1275); converting stays while people still use a Ghostex whose browser has no H.264. Only videos up to 2 minutes are converted. A local video file beside the page is embedded like a local image (converted when needed). A linked https MP4 is downloaded (up to 50 MB), converted and embedded when the page stays within its 8 MiB; too big, it is converted again at 720p; still too big, the page keeps the link and shows the thumbnail. This replaces the 2026-12-03 "Guide + warning" rule (ghostex_cli/visual_page_media.rs), whose warning now covers only what this step leaves behind.
 
 use std::{
     collections::HashMap,

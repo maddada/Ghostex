@@ -55,6 +55,7 @@ pub fn focus_gpui_root_view(_native_view: *mut std::ffi::c_void) {}
 pub enum BrowserPopupPlacement {
     Selected,
     Background,
+    DefaultBrowser,
 }
 
 pub type BrowserPopupOpenHandler = Rc<dyn Fn(String, BrowserPopupPlacement)>;
@@ -106,6 +107,7 @@ pub type BrowserPageMetadataHandler = Rc<dyn Fn(BrowserPageMetadataEvent)>;
 pub struct BrowserFindCallbacks {
     pub requested: Rc<dyn Fn()>,
     pub result: Rc<dyn Fn(i32, i32, bool)>,
+    pub escaped: Rc<dyn Fn(bool)>,
 }
 
 pub type PageFirstPaintHandler = Rc<dyn Fn()>;
@@ -408,6 +410,10 @@ impl CefBrowser {
     pub fn load_url(&self, _url: &str) {}
 
     pub fn select_all(&self) {}
+
+    pub fn page_load_failed(&self) -> bool {
+        false
+    }
 
     pub fn execute_java_script_in_main_frame(&self, _script: &str) -> bool {
         false

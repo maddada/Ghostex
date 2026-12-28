@@ -144,21 +144,26 @@ pub(crate) fn ensure_started(state: &Arc<AppState>) {
         });
 }
 
-/// The connection queries read through, opened once.
-fn reader(state: &AppState) -> &'static Mutex<Option<Connection>> {
+fn reader_slot() -> &'static Mutex<Option<Connection>> {
     static READER: OnceLock<Mutex<Option<Connection>>> = OnceLock::new();
-    let reader = READER.get_or_init(Default::default);
-    if let Ok(mut slot) = reader.lock() {
-        if slot.is_none() {
-            *slot = store::open_reader(&store::database_file(&state.paths)).ok();
-        }
+    READER.get_or_init(Default::default)
+}
+
+/// Locks the shared read connection and opens it lazily *while holding the lock*, eliminating the
+/// TOCTOU window where `while_no_search_reads` could clear the slot between open and query.
+fn lock_reader(state: &AppState) -> std::sync::MutexGuard<'_, Option<Connection>> {
+    let mut slot = reader_slot()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if slot.is_none() {
+        *slot = store::open_reader(&store::database_file(&state.paths)).ok();
     }
-    reader
+    slot
 }
 
 /// Runs `swap` while no search has the index open, and the next one opens it again.
-fn while_no_search_reads<T>(state: &AppState, swap: impl FnOnce() -> T) -> T {
-    let mut slot = reader(state)
+fn while_no_search_reads<T>(_state: &AppState, swap: impl FnOnce() -> T) -> T {
+    let mut slot = reader_slot()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     *slot = None;
@@ -238,13 +243,10 @@ pub(crate) fn search(
             left_out(&state.paths, domain)
         },
     };
-    let results = match reader(state).lock() {
-        Ok(slot) => slot
-            .as_ref()
-            .map(|index| query::search(index, domain, &request))
-            .unwrap_or_default(),
-        Err(_) => Vec::new(),
-    };
+    let results = lock_reader(state)
+        .as_ref()
+        .map(|index| query::search(index, domain, &request))
+        .unwrap_or_default();
     json!({
         "results": results,
         "terms": ghostex_gx_core::text_search::terms(&request.text),
@@ -267,11 +269,12 @@ pub(crate) fn preview(
         id("sessionId"),
         crate::agent_data_access::outside_chats_allowed(&state.paths),
     );
-    let found = match reader(state).lock() {
-        Ok(slot) if shown => slot
+    let found = if shown {
+        lock_reader(state)
             .as_ref()
-            .and_then(|index| preview::read(index, params).ok().flatten()),
-        _ => None,
+            .and_then(|index| preview::read(index, params).ok().flatten())
+    } else {
+        None
     };
     found.unwrap_or_else(|| json!({ "messages": [], "earlier": false, "later": false }))
 }
@@ -310,10 +313,8 @@ pub(crate) fn matches_for_sessions_list(
         outside_chats: crate::agent_data_access::outside_chats_allowed(&state.paths),
         left_out: left_out(&state.paths, domain),
     };
-    let Ok(slot) = reader(state).lock() else {
-        return Vec::new();
-    };
-    slot.as_ref()
+    lock_reader(state)
+        .as_ref()
         .map(|index| query::search(index, domain, &request))
         .unwrap_or_default()
 }

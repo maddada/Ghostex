@@ -126,6 +126,7 @@ impl NativeChatView {
                 );
                 super::work_cards::dock_header_end(buttons, turn, p)
             })
+            .child(self.board.dock_opened.row())
             .on_click(cx.listener(move |this, _, _, cx| {
                 let next_open = this.toggle_optimistic_dock_section("pings", core_open, cx);
                 this.invoke(

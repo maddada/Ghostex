@@ -97,6 +97,17 @@ pub(crate) fn dispatch_agent_endpoint_with_presence(
             let _ = crate::acp::channel::session_title(&project_id, &session_id);
         }
     }
+    // Release any fair_busy queue ticket once our transaction ends, also on rollback or panic: a
+    // second net beside the connection's commit and rollback hooks (storage/pool.rs).
+    // Declared before `transaction` so Rust drops `transaction` (releasing SQLite's lock) first.
+    struct FairBusyTurnGuard;
+    impl Drop for FairBusyTurnGuard {
+        fn drop(&mut self) {
+            crate::storage::release_fair_busy_turn();
+        }
+    }
+    let _busy_turn_guard =
+        (updates_session_metadata && db.is_autocommit()).then_some(FairBusyTurnGuard);
     let transaction = (updates_session_metadata && db.is_autocommit())
         .then(|| rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate))
         .transpose()

@@ -109,7 +109,8 @@ pub(crate) fn save_dry_run_request(text: &str) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
-fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+#[allow(dead_code)]
+pub(crate) fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }

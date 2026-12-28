@@ -1312,22 +1312,10 @@ stage_local_start_code_server() {
 	echo "code-server runs from $runtime_dir (kept outside the local-start bundle)."
 }
 
-cef_component_version() {
-	local cef_distribution_root version_header raw_version
-	cef_distribution_root="$(dirname "$CEF_FRAMEWORK")"
-	version_header="$cef_distribution_root/include/cef_version.h"
-	raw_version="$(sed -n 's/^#define CEF_VERSION "\([^"]*\)"$/\1/p' "$version_header" | head -n 1)"
-	if [[ -z "$raw_version" ]]; then
-		echo "Could not resolve the cef-rs CEF version from $version_header" >&2
-		exit 1
-	fi
-	printf '%s\n' "$raw_version" | sed 's/[^A-Za-z0-9._-]/-/g'
-}
-
 prepare_cef_component_asset() {
 	local component_version component_tag asset_dir asset_path component_manifest stage_root staged_framework
 	local published_asset_names signing_identity expected_team actual_team components_repo
-	component_version="$(cef_component_version)"
+	component_version="$(ghostex_cef_component_version)"
 	# Component tags live in the components repository (GHOSTEX_COMPONENTS_REPO, resolved by components-repo.mjs).
 	components_repo="$(node "$REPO_ROOT/tooling/release-gpui/components-repo.mjs")"
 	component_tag="cef-$component_version"
@@ -1413,12 +1401,9 @@ x86_64 | x64 | amd64)
 	;;
 esac
 
-CEF_CACHE_DIR="$GPUI_DIR/build/cef-cache"
-export CEF_PATH="$CEF_CACHE_DIR"
 # shellcheck source=cef-distribution.sh
 source "$SCRIPT_DIR/cef-distribution.sh"
-ghostex_prepare_versioned_cef_path "$CEF_CACHE_DIR" >/dev/null
-CEF_DISTRIBUTION_DIR="$(ghostex_cef_distribution_dir "$CEF_CACHE_DIR" "$RUST_TARGET_ARCH-apple-darwin")"
+ghostex_prepare_cef "$GPUI_DIR/build/cef-cache" "$RUST_TARGET_ARCH-apple-darwin"
 BUILD_CACHE_DIR="${GHOSTEX_BUILD_CACHE_DIR:-$REPO_ROOT/build/$GHOSTEX_MACOS_ARCH/build-cache}"
 # shellcheck source=build-cache.sh
 source "$SCRIPT_DIR/build-cache.sh"
@@ -1465,7 +1450,7 @@ fi
 
 CEF_FRAMEWORK="$CEF_DISTRIBUTION_DIR/Chromium Embedded Framework.framework"
 if [[ ! -d "$CEF_FRAMEWORK" ]]; then
-	echo "cef-rs did not produce a Chromium Embedded Framework under $CEF_DISTRIBUTION_DIR" >&2
+	echo "No Chromium Embedded Framework under $CEF_DISTRIBUTION_DIR" >&2
 	exit 1
 fi
 
@@ -1763,9 +1748,13 @@ else
 	rm -f "$APP_INFO_PLIST_TMP"
 fi
 
+# CDXC:Browser 2026-12-28 WHY: CEF's fifth helper, "Helper (Alerts)", is left out on purpose. Chromium only uses
+# it to show page notifications, which Ghostex relays itself, and macOS lists it as a second app under System
+# Settings > Notifications for as long as the bundle holds it, also after its last use. SEE-ALSO: the
+# NativeNotifications switch in apps/desktop/src/cef/macos.rs.
+rm -rf "$APP_PATH/Contents/Frameworks/$APP_NAME Helper (Alerts).app"
 helper_names=(
 	"$APP_NAME Helper"
-	"$APP_NAME Helper (Alerts)"
 	"$APP_NAME Helper (GPU)"
 	"$APP_NAME Helper (Plugin)"
 	"$APP_NAME Helper (Renderer)"

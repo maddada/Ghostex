@@ -155,7 +155,7 @@ pub(super) fn resolve_target(target: &str) -> Result<NewConnection, String> {
             known.name
         )),
         (catalog::Path::Slack, _) => Err(
-            "Slack connects through each agent's own Slack connector (Claude, Codex, Antigravity), or once for every agent through Composio: run `ghostex connectors connect slack` if your Slack admin approves Composio."
+            "Slack connects on the user's Claude accounts, in Settings > Connectors > Connect app > Slack, or once for every agent through Composio: run `ghostex connectors connect slack` if the Slack admin approves Composio."
                 .to_string(),
         ),
         _ => Err(format!(

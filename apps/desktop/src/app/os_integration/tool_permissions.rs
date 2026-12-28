@@ -1,4 +1,4 @@
-//! What Settings > macOS Permissions asks of SpaceO and Fast Computer Use
+//! What Settings > System > Permissions asks of SpaceO and Fast Computer Use
 //! (app/mac_permissions/): SpaceO's own request to macOS, and the restarts that let a tool use
 //! what macOS allowed after it started (helpers in helpers/os_cli/tool_permissions.rs).
 

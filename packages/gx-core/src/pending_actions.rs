@@ -74,6 +74,63 @@ pub struct PendingAction {
     /// Why it failed for good, shown in the failed row's tooltip; `None` while it is on its way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<String>,
+    /// It waits behind its Undo; `None` once it is on its way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits: Option<PendingWait>,
+}
+
+/// The wait of an action that can be taken back before it goes out.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingWait {
+    pub until_ms: i64,
+    /// The copy the page's gxserver keeps, which goes out if this app is closed meanwhile
+    /// (server/src/visual_pages/held.rs).
+    pub hold_id: String,
+}
+
+/// How much longer than the wait gxserver keeps its copy, for a slow link.
+pub const PENDING_WAIT_COPY_GRACE_MS: i64 = 4_000;
+/// How long what tells no agent (Archive) can at least be taken back, also with Unsend set to less.
+pub const PENDING_WAIT_QUIET_MS: u64 = 5_000;
+
+/// How long an action of this kind waits behind its Undo, `setting_ms` being how long an
+/// answer can be taken back (gx-chat-core `answer_wait_from_settings`).
+pub fn pending_action_wait_ms(kind: PendingActionKind, setting_ms: u64) -> u64 {
+    match kind {
+        PendingActionKind::PageSend | PendingActionKind::PageChange => setting_ms,
+        PendingActionKind::PageArchive => setting_ms.max(PENDING_WAIT_QUIET_MS),
+        PendingActionKind::ShareLink
+        | PendingActionKind::PageDismiss
+        | PendingActionKind::PageSnooze => 0,
+    }
+}
+
+/// What the toast says while `kind` waits, with the page's title under it.
+pub fn pending_action_undo_title(kind: PendingActionKind) -> &'static str {
+    match kind {
+        PendingActionKind::PageChange => "Asked for changes",
+        PendingActionKind::PageArchive => "Page archived",
+        _ => "Answers sent",
+    }
+}
+
+/// What the page's gxserver is asked to keep while `action` waits, for its `/hold` address, which
+/// is the second.
+pub fn pending_action_hold(
+    action: &PendingAction,
+    now_ms: i64,
+) -> Option<(serde_json::Value, String)> {
+    let waits = action.waits.as_ref()?;
+    let (page, route) = action.url.rsplit_once('/')?;
+    let hold = serde_json::json!({
+        "op": "hold",
+        "holdId": waits.hold_id,
+        "forMs": (waits.until_ms - now_ms).max(0) + PENDING_WAIT_COPY_GRACE_MS,
+        "route": route,
+        "body": action.body,
+    });
+    Some((hold, format!("{page}/hold")))
 }
 
 /// Tries that fail for a reason that may pass (gxserver unreachable or busy) before the row says

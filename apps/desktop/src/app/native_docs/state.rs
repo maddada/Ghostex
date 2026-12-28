@@ -112,16 +112,17 @@ pub(crate) enum DocsFileKind {
 }
 
 /// CDXC:Docs 2026-09-27 DECISION:
-/// User: video and audio play in the Files view's embedded browser "to keep it simple", and formats that browser cannot play open in the system app. Ghostex's CEF is the standard build without licensed codecs, so H.264 and AAC (most `.mp4`, `.mov`, `.m4v`, `.m4a`, `.aac`) cannot play there; PDFs wait for a later change ("pdf we'll think about later", since answered below).
+/// User: video and audio play in the Files view's embedded browser "to keep it simple", and formats that browser cannot play open in the system app. Since 2026-12-27 ("Please do the MP4. I need the MP4 to be working") Ghostex's CEF has the H.264 and AAC decoders (cef-distribution.json), so `.mp4`, `.m4v`, `.mov`, `.m4a` and `.aac` play there too; PDFs wait for a later change ("pdf we'll think about later", since answered below).
 ///
 /// CDXC:Docs 2026-10-17 DECISION:
 /// User picked, on the Files view formats page: PDF "browser viewer" (Q222), AVIF "in browser" with HEIC and JPEG XL staying in the system app (Q227), and fonts "preview page" (Q228). PDFs, AVIF pictures and font files show in the Files view's embed page (`apps/desktop/views/manage/embed.tsx`); `.heic`, `.heif`, `.jxl`, `.jp2` and `.apng` keep opening in the system app.
-const BROWSER_VIDEO_EXTENSIONS: &[&str] = &["webm", "ogv"];
-const BROWSER_AUDIO_EXTENSIONS: &[&str] = &["mp3", "ogg", "oga", "opus", "wav", "flac"];
+const BROWSER_VIDEO_EXTENSIONS: &[&str] = &["webm", "ogv", "mp4", "m4v", "mov"];
+const BROWSER_AUDIO_EXTENSIONS: &[&str] =
+    &["mp3", "ogg", "oga", "opus", "wav", "flac", "m4a", "aac"];
 /// Media the embedded browser cannot decode, and images neither GPUI nor the browser can draw.
 const SYSTEM_APP_EXTENSIONS: &[&str] = &[
-    "mp4", "m4v", "mov", "avi", "mkv", "wmv", "flv", "3gp", "3g2", "mpeg", "mpg", "m2ts", "mts",
-    "vob", "asf", "ogm", "m4a", "aac", "aif", "aiff", "wma", "heic", "heif", "apng", "jp2", "jxl",
+    "avi", "mkv", "wmv", "flv", "3gp", "3g2", "mpeg", "mpg", "m2ts", "mts", "vob", "asf", "ogm",
+    "aif", "aiff", "wma", "heic", "heif", "apng", "jp2", "jxl",
 ];
 /// Pictures the embed page shows because GPUI cannot decode them.
 pub(super) const BROWSER_IMAGE_EXTENSIONS: &[&str] = &["avif"];
@@ -499,6 +500,10 @@ impl DocsDocument {
 
 #[derive(Default)]
 pub(crate) struct NativeDocsState {
+    /// The view Files is drawn in inside the side panel (`host.rs`).
+    pub(crate) host: Option<gpui::Entity<super::host::NativeDocsHost>>,
+    /// How often a scroll to the caret was asked for (`native_docs_keep_caret_visible`).
+    pub(crate) caret_follows: u64,
     pub(crate) project: Option<DocsProjectKey>,
     /// Bumped on every project change; answers for an older project are dropped.
     pub(crate) generation: u64,

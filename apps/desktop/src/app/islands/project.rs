@@ -7,6 +7,7 @@ use gpui::{App, Context};
 
 use super::chats::shell_id;
 use crate::GhostexGpuiApp;
+use crate::app::gx_store::flow_lanes::NO_PROJECT_STRIP;
 use crate::app::helpers::{
     gpui_active_project_id_from_snapshot, gpui_project_snapshot_from_sidebar_contract_value,
 };
@@ -39,6 +40,14 @@ impl GhostexGpuiApp {
             .into_iter()
             .filter_map(|id| contents.view(id));
         views.any(|view| view.mode == Some(mode))
+    }
+
+    /// A name for where the user is while the strip has nothing open, so one empty project is not
+    /// taken for another.
+    pub(crate) fn islands_empty_stop(&self) -> Option<String> {
+        let project = gpui_active_project_id_from_snapshot(self.islands.project.as_ref())?;
+        let nothing = self.islands.focused.is_none();
+        nothing.then(|| format!("empty:{project}"))
     }
 
     /// The user went to another chat or lane, or the projects changed.
@@ -150,8 +159,24 @@ impl GhostexGpuiApp {
 
     fn islands_own_project(&self, lane: &Lane) -> Option<ProjectKey> {
         let list = self.gx_store_flow_list()?;
-        let lane = list.lane(self.islands.lanes.flow(lane.id)?)?;
-        self.gx_store_flow_lane_project(lane)
+        let strip = self.islands.lanes.flow(lane.id)?;
+        if !lane.is_empty() {
+            return self.gx_store_flow_lane_project(list.lane(strip)?);
+        }
+        // With all of it closed it is still about the copy the user was in, on that computer.
+        // Not about a worktree of it, whose work may be over: the strip only names the project.
+        let own = |project: &ProjectKey| match strip {
+            NO_PROJECT_STRIP => {
+                self.gx_store_flow_lane_of_project(project).as_deref() == Some(strip)
+            }
+            _ => self.gx_store_flow_projects_of(strip).contains(project),
+        };
+        let last = self.islands.last_chats.get(&lane.id);
+        let last = last.map(|(_, last)| last).filter(|last| own(last));
+        last.cloned().or_else(|| match strip {
+            NO_PROJECT_STRIP => self.gx_store_no_project(),
+            _ => self.gx_store_flow_lane_project(list.lane(strip)?),
+        })
     }
 
     /// The project of the chat or terminal the user is in or was in last in this strip, also once

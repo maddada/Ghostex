@@ -317,6 +317,7 @@ fn push_failed_unsent_row(
             format!("Not sent. {reason}")
         }),
         wait_reason: None,
+        slow_start: None,
     });
     // gxserver could not say what became of that attempt, so the id can never be sent again.
     if code == Some("sendOutcomeUnknown") {
@@ -384,6 +385,7 @@ pub(crate) fn restore_unsent(state: &mut ChatState, kept: KeptUnsent, typed: Str
         state: "failed".to_string(),
         error_message: Some(kept.error),
         wait_reason: None,
+        slow_start: None,
     });
     // The chat's own copy of the echo, read back beside this record, is this same message.
     state.pending.sends.retain(|send| send.id != echo.id);
@@ -531,6 +533,7 @@ pub fn echo_note(state: &ChatState) -> Option<(String, StartupDelivery)> {
             state: "waiting".to_string(),
             error_message: None,
             wait_reason: Some(words),
+            slow_start: None,
         };
         return Some((pending_id, delivery));
     }
@@ -546,6 +549,7 @@ pub fn echo_note(state: &ChatState) -> Option<(String, StartupDelivery)> {
         state: state_name.to_string(),
         error_message: None,
         wait_reason,
+        slow_start: None,
     };
     Some((pending_id, delivery))
 }
@@ -600,6 +604,7 @@ pub fn sent_row_state(row: &SentRow, now_ms: i64) -> ChatState {
             state: "sending".to_string(),
             error_message: None,
             wait_reason: None,
+            slow_start: None,
         }),
         ..Default::default()
     };
@@ -631,7 +636,6 @@ pub fn rows_reading_as(items: &[TranscriptItem], key: &str) -> usize {
         .iter()
         .filter(|item| match item {
             TranscriptItem::Message { message } => user_model_reads_as(message, key),
-            TranscriptItem::Summary { user, .. } => user_model_reads_as(user, key),
             _ => false,
         })
         .count()

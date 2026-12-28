@@ -32,9 +32,11 @@ mod page_submit;
 mod place;
 mod question_steps;
 mod send_bar;
+mod sender;
+use sender::PageSender;
 mod snooze_popover;
 mod source;
-mod window_fit;
+pub(crate) mod window_fit;
 
 pub(crate) use glass::{
     GLASS_LOOK_AGAIN, InWindowGlass, PAGE_TOP_DARK, PAGE_TOP_LIGHT, in_window_glass,
@@ -81,7 +83,7 @@ const RESIZE_EDGE: f32 = if cfg!(all(target_os = "windows", not(ghostex_web))) {
     0.0
 };
 use super::page_band_geometry::{CONTROL_INSET, CONTROL_SIZE};
-use super::page_controls::{ControlGlass, control_button};
+use super::page_controls::{ControlGlass, control_button, keep_open_button};
 use place::close_more_menu_on_press_beside;
 pub(crate) use place::{PageArea, PagePlace};
 /// The Refresh pill at its widest ("Refreshing…") with its gap.
@@ -91,8 +93,6 @@ const ICON_MORE: &str = "titlebar/dots.svg";
 const ICON_REFRESH: &str = "titlebar/refresh.svg";
 const ICON_HIDE: &str = "titlebar/window-minimize.svg";
 /// The pin pair the app's other pins use (session popup, links list, account usage).
-const ICON_PIN_OFF: &str = "titlebar/pin-outline.svg";
-const ICON_PIN_ON: &str = "titlebar/pin-filled.svg";
 /// A focus loss this soon after a press in another window is that press, already counted.
 const SAME_CLICK: Duration = Duration::from_millis(400);
 /// Its own browser profile, so a page's storage never mixes with the Browser's or an
@@ -157,14 +157,22 @@ pub(crate) enum VisualPageModalCommand {
     TryWebRuntimeDownloadAgain,
     /// Closes the window and opens the page in the reader's browser.
     OpenInBrowser { url: String },
+    /// Who sent it was pressed in the bar: the page is put aside and that chat opens where it was
+    /// sent (`at`, epoch ms), in a pane of its own with Option or Alt (`beside`).
+    OpenSender {
+        project_id: String,
+        session_id: String,
+        open: serde_json::Value,
+        beside: bool,
+    },
     /// Saves the page's exported file, built by this computer's gxserver from the page at `url`
     /// (app/visual_page_modal_lifecycle.rs `export_visual_page_to_file`), and keeps the window open.
     ExportPage { url: String },
     /// Prints the page `surface` shows to a PDF (app/visual_page_pdf.rs), and keeps the window open.
     ExportPdf { surface: Option<Entity<CefSurface>> },
     /// A link the page opened (a new window or `target=_blank`), for the app to route by the
-    /// machine the page came from.
-    OpenLink { url: String },
+    /// machine the page came from. `outside`: its menu's Open link in default browser.
+    OpenLink { url: String, outside: bool },
     /// Publishing the page's changed file again failed (`source.rs`); the app says why.
     RefreshFailed { message: String },
     /// A right-click on the page: the app opens its rows in the shared context menu over this
@@ -203,6 +211,11 @@ pub(crate) struct GpuiVisualPageModalWindow {
     owner_chat: Option<PageOwnerChat>,
     /// gxserver says a question on the page has no answer yet (`source.rs`).
     questions_left: bool,
+    /// Who sent the page: the agent, the chat's name and when (`sender` and `createdAtMs` of
+    /// `readVisualPageSource`; an older gxserver leaves them out).
+    sender: Option<PageSender>,
+    /// How wide the bar's part that holds the sender was painted.
+    sender_room: Rc<std::cell::Cell<Option<f32>>>,
     /// gxserver says the user can ask the agent for changes to this page (`source.rs`).
     can_ask_for_changes: bool,
     /// gxserver says the user can withdraw this page (`source.rs`).
@@ -229,6 +242,8 @@ pub(crate) struct GpuiVisualPageModalWindow {
     /// `title` came with the open (a page card); a page opened from a plain link to its address
     /// has none, so it takes the page's own title once the page reports it.
     title_known: bool,
+    /// The title the page itself last reported.
+    page_title: Option<String>,
     /// What the page is loaded from: `url` with the app's theme and `gx-floating=1`.
     page_url: String,
     surface: Option<Entity<CefSurface>>,
@@ -277,6 +292,8 @@ pub(crate) struct GpuiVisualPageModalWindow {
     counted_press: Option<Instant>,
     /// The page's right-click menu, while it may still be open (`open_page_context_menu`).
     page_context_menu: Option<PageContextMenu>,
+    /// The Escape pressed in the page just now closed that menu, so it closes nothing else.
+    escape_closed_menu: bool,
     /// This window, which the app's right-click menu names as the window it opened over.
     window_handle: gpui::AnyWindowHandle,
     _source_watch: Option<Task<()>>,
@@ -300,6 +317,9 @@ pub(crate) struct GpuiVisualPageModalWindow {
     find: crate::app::page_find_bar::PageFind,
     /// The page's "Ask for changes" box, under it (app/page_change_box.rs).
     change_box: crate::app::page_change_box::ChangeBoxSlot,
+    /// The reader closed that box, which had the keyboard: this window takes it at the next draw,
+    /// so that Escape is heard again.
+    keys_back: bool,
 }
 
 /// Fades the page window out and closes it: the page's own close request, and its Send or Archive
@@ -432,8 +452,11 @@ impl GpuiVisualPageModalWindow {
             key,
             owner_chat,
             questions_left: false,
+            sender: None,
+            sender_room: Rc::default(),
             can_ask_for_changes: false,
             change_box: Default::default(),
+            keys_back: false,
             can_withdraw: false,
             page_answered: None,
             page_answer: Default::default(),
@@ -445,6 +468,7 @@ impl GpuiVisualPageModalWindow {
             palette,
             url,
             title_known: title.is_some(),
+            page_title: None,
             title: title.unwrap_or_else(|| "Live page".to_string()),
             page_url,
             surface: None,
@@ -471,6 +495,7 @@ impl GpuiVisualPageModalWindow {
             refreshing: false,
             counted_press: None,
             page_context_menu: None,
+            escape_closed_menu: false,
             window_handle: gpui::Window::window_handle(window),
             _source_watch: None,
             glass: glass::PageGlass::new(palette.light),
@@ -494,7 +519,7 @@ impl GpuiVisualPageModalWindow {
         // The window opens on its glass; the page, made on a later frame, appears on it.
         modal.sync_page_glass(false, window, cx);
         if !beside {
-            modal.follow_window_fit(window, cx);
+            modal.open_with_window_fit(window, cx);
         }
         modal
     }
@@ -552,7 +577,7 @@ impl GpuiVisualPageModalWindow {
             let modal = cx.weak_entity();
             let async_cx = cx.to_async();
             let foreground = cx.foreground_executor().clone();
-            Rc::new(move |requested_url, _| {
+            Rc::new(move |requested_url, placement| {
                 let modal = modal.clone();
                 let mut async_cx = async_cx.clone();
                 // Run on the next turn: this is called from inside CEF's message pump.
@@ -560,7 +585,11 @@ impl GpuiVisualPageModalWindow {
                     .spawn(async move {
                         let _ = modal.update(&mut async_cx, |this, cx| {
                             (this.host)(
-                                VisualPageModalCommand::OpenLink { url: requested_url },
+                                VisualPageModalCommand::OpenLink {
+                                    url: requested_url,
+                                    outside: placement
+                                        == cef::BrowserPopupPlacement::DefaultBrowser,
+                                },
                                 cx,
                             );
                         });
@@ -645,7 +674,7 @@ impl GpuiVisualPageModalWindow {
                         foreground
                             .spawn(async move {
                                 let _ = modal.update(&mut async_cx, |this, cx| {
-                                    this.dismiss_page_context_menu(cx);
+                                    this.escape_closed_menu = this.dismiss_page_context_menu(cx);
                                 });
                             })
                             .detach();
@@ -664,10 +693,7 @@ impl GpuiVisualPageModalWindow {
                                     else {
                                         return;
                                     };
-                                    let position = gpui::point(
-                                        origin.x + gpui::px(menu.x),
-                                        origin.y + gpui::px(menu.y),
-                                    );
+                                    let position = origin + menu.place();
                                     let menu = this.open_page_context_menu(menu);
                                     (this.host)(
                                         VisualPageModalCommand::ContextMenu {
@@ -784,8 +810,7 @@ impl GpuiVisualPageModalWindow {
                     self.page_url.clone(),
                     VISUAL_PAGE_CEF_PROFILE_ID.to_string(),
                     // The colour the browser starts from, unseen while the page is held until its
-                    // first paint (`hold_until_first_paint` below); where it cannot be held
-                    // (Linux), the top colour of the page's dusk or dawn.
+                    // first paint (`hold_until_first_paint` below).
                     0xff00_0000 | page_top,
                     false,
                     // Nothing under the page's view: the window's own backdrop shows there.
@@ -827,8 +852,10 @@ impl GpuiVisualPageModalWindow {
                     })
                 };
                 self.install_page_bridge(&surface, shown, window, cx);
+                close_on_page_escape(&surface, window, cx);
                 surface.update(cx, |surface, _| {
                     surface.show_when_placed();
+                    surface.keep_page_in_middle();
                     if !view_waits_for_load() {
                         surface.set_visible(true);
                     }
@@ -951,9 +978,17 @@ impl GpuiVisualPageModalWindow {
         if self.hidden || self.beside() {
             return;
         }
-        // The size button's own frame is not one to remember.
+        // Windows parks a minimised window far off every screen, which is no move of the reader's.
+        if frame::minimized(window) {
+            return;
+        }
+        // The size button's own frame was kept when it was pressed (`window_fit.rs`).
+        let fit = self.window_fit_now();
         if self.follow_window_fit(window, cx) {
             return;
+        }
+        if let Some(fit) = fit {
+            self.left_window_fit(fit, window, cx);
         }
         if let Some(save) =
             frame::keep_moved_frame(&frame::PAGE_WINDOW, window, cx, |this: &Self| !this.hidden)
@@ -979,15 +1014,22 @@ impl GpuiVisualPageModalWindow {
     }
 
     /// A page opened without a title (a plain link to its address) is named by its own title,
-    /// which its pill shows while it is hidden.
+    /// which its window and its pill while hidden show. So is any page once that title changes:
+    /// the window shows another page or a newer version of it.
     fn take_page_title(&mut self, title: String, cx: &mut Context<Self>) {
         let title = title.trim();
-        if self.title_known || title.is_empty() || title.starts_with("http") {
+        if title.is_empty() || title.starts_with("http") {
+            return;
+        }
+        let before = self.page_title.replace(title.to_string());
+        let changed = before.is_some_and(|before| before != title);
+        if self.title_known && !changed {
             return;
         }
         if self.title != title {
             self.title = title.to_string();
             (self.host)(VisualPageModalCommand::TabChanged, cx);
+            cx.notify();
         }
     }
 
@@ -1082,6 +1124,26 @@ impl GpuiVisualPageModalWindow {
             if self.dismiss_page_context_menu(cx) {
                 return;
             }
+            (self.host)(VisualPageModalCommand::Close, cx);
+        }
+    }
+
+    /// Escape in the page, which left it alone. The first one closes the right-click menu or the
+    /// find bar, or leaves a text field; otherwise it closes the window, as the window's own does.
+    fn page_escaped(&mut self, in_field: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hidden || std::mem::take(&mut self.escape_closed_menu) {
+            return;
+        }
+        if self.find.is_open() {
+            let surface = self.surface.clone();
+            self.find.close_to_page(surface.as_ref(), window, cx);
+            cx.notify();
+        } else if in_field {
+            if let Ok(root) = cef_parent_native_view(window) {
+                cef::focus_gpui_root_view(root);
+            }
+            self.focus_handle.focus(window, cx);
+        } else {
             (self.host)(VisualPageModalCommand::Close, cx);
         }
     }
@@ -1199,6 +1261,7 @@ impl GpuiVisualPageModalWindow {
         let on_left = super::round_close_button::close_buttons_on_left();
         let refresh = self.source_changed || self.refreshing;
         let beside = self.beside();
+        let sender = self.sender_button(glass, window, cx);
         // The round buttons with their gaps and inset, and the Refresh pill at its widest.
         let buttons = if beside { 2.0 } else { 5.0 } + if self.place.can_move { 1.0 } else { 0.0 };
         let taken = CONTROL_INSET
@@ -1217,14 +1280,18 @@ impl GpuiVisualPageModalWindow {
             !self.loaded && self.error.is_none() && web_runtime_download_failure().is_none(),
             |this| this.child(modal_spinner(glass.icon)),
         );
-        let status = status.children(self.notice.clone().map(|notice| {
-            div()
-                .min_w_0()
-                .truncate()
-                .text_size(px(13.0))
-                .text_color(glass.text)
-                .child(notice)
-        }));
+        let status = status
+            .relative()
+            .child(self.sender_room_probe(cx))
+            .children(sender)
+            .children(self.notice.clone().map(|notice| {
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(13.0))
+                    .text_color(glass.text)
+                    .child(notice)
+            }));
         let close = control_button("visual-page-close", ICON_CLOSE, "Close", glass).on_click(
             cx.listener(|this, _, _, cx| {
                 this.close_more_menu(cx);
@@ -1243,25 +1310,17 @@ impl GpuiVisualPageModalWindow {
         let fit = self.window_fit_button(glass, cx);
         // CDXC:SessionChat 2026-11-26 DECISION:
         // User: "in live page swap pin with 3 dots button pls". The Keep open pin sits beside Hide and the ⋯ button beyond it: ⋯, pin, Hide, × in the right corner, and the mirror of that in the left corner (×, Hide, pin, ⋯); since 2026-12-27 the size button stands between Hide and the ×. Supersedes the pin beyond the ⋯ button, as it was first built for #778.
-        // The pin is filled and in the page's ink while it is on, as the mockup's pin is.
-        let (pin_icon, pin_label, pin_glass) = if self.keep_open {
-            (
-                ICON_PIN_ON,
-                "Kept open: clicks in Ghostex don't hide it",
-                ControlGlass {
-                    icon: glass.text,
-                    ..glass
-                },
-            )
-        } else {
-            (ICON_PIN_OFF, "Keep open", glass)
-        };
-        let pin = control_button("visual-page-keep-open", pin_icon, pin_label, pin_glass).on_click(
-            cx.listener(|this, _, _, cx| {
-                this.close_more_menu(cx);
-                this.toggle_keep_open(cx);
-            }),
-        );
+        let pin = keep_open_button(
+            "visual-page-keep-open",
+            self.keep_open,
+            "Kept open: clicks in Ghostex don't hide it",
+            glass,
+            1.0,
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.close_more_menu(cx);
+            this.toggle_keep_open(cx);
+        }));
         // The ⋯ menu (Export page, Import answers, Open in browser) is one button among these
         // controls (CDXC:SessionChat 2026-11-13 DECISION in more_menu.rs), beyond the pin; its
         // button's bounds place the menu.
@@ -1380,6 +1439,9 @@ impl Render for GpuiVisualPageModalWindow {
             self.broadcast_loaded = broadcast;
             self.reload_page(cx);
         }
+        if !self.beside() {
+            super::window_name::name_window(window, &self.title, cx);
+        }
         let p = self.palette;
         let band = self.top_band(window, cx);
         self.find.sync(
@@ -1389,6 +1451,9 @@ impl Render for GpuiVisualPageModalWindow {
             window,
             cx,
         );
+        if std::mem::take(&mut self.keys_back) && !self.find.input_focused(window, cx) {
+            self.focus_handle.focus(window, cx);
+        }
         let find_bar = self.find.render(
             "visual-page-find",
             None,
@@ -1677,6 +1742,37 @@ impl GpuiVisualPageModalWindow {
         );
         true
     }
+}
+
+/// Once the page has the keyboard, by a click in it, this window hears no Escape of its own
+/// (CDXC:FocusRouting 2026-12-28 in cef/shell/lifecycle.rs).
+fn close_on_page_escape(
+    surface: &Entity<CefSurface>,
+    window: &mut Window,
+    cx: &mut Context<GpuiVisualPageModalWindow>,
+) {
+    let modal = cx.weak_entity();
+    let own_window = gpui::Window::window_handle(window);
+    let async_cx = cx.to_async();
+    let foreground = cx.foreground_executor().clone();
+    surface
+        .read(cx)
+        .set_find_callbacks(Some(cef::BrowserFindCallbacks {
+            // This window's find goes through its page metadata handler.
+            requested: Rc::new(|| {}),
+            result: Rc::new(|_, _, _| {}),
+            escaped: Rc::new(move |in_field| {
+                let modal = modal.clone();
+                let mut async_cx = async_cx.clone();
+                foreground
+                    .spawn(async move {
+                        let _ = own_window.update(&mut async_cx, |_, window, cx| {
+                            modal.update(cx, |this, cx| this.page_escaped(in_field, window, cx))
+                        });
+                    })
+                    .detach();
+            }),
+        }));
 }
 
 /// A press in the page is one GPUI never sees. Linux reports it from Chromium's X11 child and

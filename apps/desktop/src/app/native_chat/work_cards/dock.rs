@@ -229,10 +229,16 @@ impl NativeChatView {
             p,
             cx,
         );
+        // CDXC:Inbox 2026-12-28 DECISION:
+        // User, of the open Inbox in a low Flow pane, whose bar had gone up under the pane's title so it could not be folded: "we should have it match the height of the Inbox, like not go higher than the height of the actual pane". The Inbox gives way to its pane down to its bar, which always stays, and only its list scrolls (low_pane.rs).
         let mut surface = div()
             .relative()
             .w_full()
             .min_w_0()
+            .flex()
+            .flex_col()
+            .flex_shrink(crate::app::native_chat::low_pane::INBOX_GIVES_WAY)
+            .min_h(px(DOCK_BAR_HEIGHT * s + if open { 3.0 } else { 2.0 }))
             .rounded(px(12.0 * s))
             .border_1()
             .border_color(p.composer_border)
@@ -272,17 +278,22 @@ impl NativeChatView {
                 Some(height) if queued > 0.0 => height.min(most - queued),
                 _ => most - queued,
             };
-            let mut list = div()
+            let list_frame = div()
                 .id("work-dock-rows")
                 .w_full()
                 .min_w_0()
-                .when_some(kept, |list, height| list.min_h(px(height.min(list_height))))
+                .min_h_0()
                 .max_h(px(list_height))
                 .overflow_y_scroll()
                 .track_scroll(&self.board.dock_scroll)
+                .on_scroll({
+                    let opened = self.board.dock_opened.clone();
+                    move |_, _, _| opened.scrolled_by_hand()
+                })
                 .flex()
                 .flex_col()
                 .p(px(DOCK_LIST_PAD * s));
+            let mut list = div().w_full().min_w_0().flex_shrink_0().flex().flex_col();
             // The Pings header over the asks (inbox_pings.rs), `null` from a core before it or
             // with no ping: then the rows sit straight under the Inbox bar, as before.
             let mut pings = if rows.is_empty() && beside_panel {
@@ -460,12 +471,20 @@ impl NativeChatView {
                 let parts = self.work_dock_recent(&recent, above, &mut open_above, p, cx);
                 list = list.child(self.dock_sticky(parts, p));
             }
+            list = list.child(self.board.dock_opened.content_end(&self.board.dock_scroll));
+            // What is kept is the height of what the list holds, so a low pane still cuts it.
+            let kept = kept.map(|height| height.min(list_height) - 2.0 * DOCK_LIST_PAD * s);
+            let list = list_frame
+                .child(list.when_some(kept, |list, height| list.min_h(px(height.max(0.0)))));
             let list_height = self.board.inbox_list_height.clone();
             let held = div()
                 .id("work-dock-list-hold")
                 .relative()
                 .w_full()
                 .min_w_0()
+                .min_h_0()
+                .flex()
+                .flex_col()
                 .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                     this.hold_inbox(*hovered, cx);
                 }))
@@ -479,7 +498,13 @@ impl NativeChatView {
                     .inset_0(),
                 )
                 .children(self.inbox_new_pill(waiting_rows + waiting_statuses, p, cx));
-            let body = div().w_full().min_w_0().flex().flex_col().child(held);
+            let body = div()
+                .w_full()
+                .min_w_0()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(held);
             surface = surface.child(self.disclosure_body_motion(
                 DOCK_MOTION_KEY,
                 motion,
@@ -607,6 +632,7 @@ impl NativeChatView {
             )
             .child(super::work_cards::dock_header_end(Vec::new(), turn, p))
             .when(line_above, |header| header.child(dock_group_line(p)))
+            .child(self.board.dock_opened.row())
             .on_click(cx.listener(|this, _, _, cx| {
                 this.free_inbox_height();
                 if !this.expanded.remove(DOCK_SNOOZED_ROWS) {

@@ -670,6 +670,22 @@ impl RemotePairingRuntime {
         }
     }
 
+    /// Drops `id` unless its pairing is being written or is done, which is `false`. Under the same
+    /// lock as `start_finalizing`, so either the pairing goes on or it was dropped, never both.
+    pub fn take_unpaired(&self, id: &str) -> bool {
+        let mut map = self.pending_map();
+        let pairs = map.get(id).is_some_and(|pending| {
+            matches!(
+                pending.state,
+                PendingState::Finalizing | PendingState::Finished { .. }
+            )
+        });
+        if !pairs {
+            map.remove(id);
+        }
+        !pairs
+    }
+
     pub fn remove_pending(&self, id: &str) -> Option<PendingPairing> {
         self.pending_map().remove(id)
     }

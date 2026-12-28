@@ -161,8 +161,8 @@ const REMOTE_ACCOUNT_OPERATIONS: &[&str] = &[
     "hubAccountSetEnabled",
     "hubAccountResetCooldown",
     "hubSetSessionAffinity",
-    // A Claude account's long-lasting token. Not `longTokenMake`: Claude's approval page would open
-    // in that computer's browser.
+    // A Claude account's one-year sign-in. Not `longTokenMake` or the wizard's operations: Claude's
+    // approval page would open in that computer's browser.
     "longTokens",
     "longTokenPaste",
     "longTokenCancel",

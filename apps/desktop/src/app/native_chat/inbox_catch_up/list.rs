@@ -2,16 +2,26 @@
 use super::super::inbox_pings::dock_header_all;
 use super::super::work_cards::{dock_group_label, dock_row_mark, status_look};
 use super::*;
+use crate::app::window::toast::{TOAST_CARD_HEIGHT, list_behind_toast};
 use ghostex_gx_chat_core::extras::inbox_hints;
 
 pub(super) const LIST_WIDTH: f32 = 252.0;
+/// What is free at the sides of its rows.
+pub(super) const ROWS_LEFT: f32 = 12.0;
+pub(super) const ROWS_RIGHT: f32 = 8.0;
+/// What is free under the notice over their bottom.
+pub(super) const NOTICE_FOOT: f32 = 8.0;
 
 impl NativeChatView {
     /// The core keeps the queue in Inbox order even after a jump. Use the very same rows as
     /// the dock for marks and times without copying every card's full contents into the list.
+    /// `notice` is the last step's, over the bottom of the rows. With `notices` the rows have room
+    /// at their end to be scrolled clear of one.
     pub(super) fn catch_up_list(
         &self,
         value: &Value,
+        notice: Option<AnyElement>,
+        notices: bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -118,6 +128,7 @@ impl NativeChatView {
                         .hover(|style| style.bg(p.foreground.opacity(0.05)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
+                            this.board.catch_up_list_opened.pressed_for_end();
                             this.invoke(command.clone(), cx);
                         }))
                         .child(div().flex_1().child(format!(
@@ -140,27 +151,44 @@ impl NativeChatView {
             .flex_col()
             .child(
                 div()
-                    .id("inbox-catch-up-list")
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.board.catch_up_list_scroll)
-                    .child(
-                        self.board.catch_up_list.content(
-                            &self.board.catch_up_list_scroll,
-                            true,
-                            div()
-                                .w_full()
-                                .flex()
-                                .flex_col()
-                                .gap(px(1.0 * s))
-                                .pl(px(12.0 * s))
-                                .pr(px(8.0 * s))
-                                .pb(px(12.0 * s))
-                                .children(children)
-                                .into_any_element(),
-                        ),
-                    ),
+                    .w_full()
+                    .child(list_behind_toast(
+                        div()
+                            .id("inbox-catch-up-list")
+                            .overflow_y_scroll()
+                            .track_scroll(&self.board.catch_up_list_scroll)
+                            .on_scroll({
+                                let opened = self.board.catch_up_list_opened.clone();
+                                move |_, _, _| opened.scrolled_by_hand()
+                            })
+                            .child(
+                                self.board.catch_up_list.content(
+                                    &self.board.catch_up_list_scroll,
+                                    true,
+                                    div()
+                                        .w_full()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(1.0 * s))
+                                        .pl(px(ROWS_LEFT * s))
+                                        .pr(px(ROWS_RIGHT * s))
+                                        .pb(px(12.0 * s
+                                            + if notices { TOAST_CARD_HEIGHT } else { 0.0 }))
+                                        .children(children)
+                                        .child(
+                                            self.board
+                                                .catch_up_list_opened
+                                                .content_end(&self.board.catch_up_list_scroll),
+                                        )
+                                        .into_any_element(),
+                                ),
+                            ),
+                        notice.is_some().then_some(NOTICE_FOOT * s),
+                    ))
+                    .children(notice),
             )
             .children(footer)
             .into_any_element()

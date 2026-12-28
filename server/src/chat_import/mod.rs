@@ -218,6 +218,7 @@ fn read_sources(db: &Connection, locations: &Locations) -> Result<Discovery, Dom
     let mut cli: HashMap<String, crate::external_sessions::Conversation> =
         crate::external_sessions::scan_claude_conversations(
             db,
+            locations.cache_dir.as_deref(),
             &locations.home,
             locations.use_environment,
             locations.claude_accounts.clone(),
@@ -234,6 +235,7 @@ fn read_sources(db: &Connection, locations: &Locations) -> Result<Discovery, Dom
     let mut codex: HashMap<String, crate::external_sessions::Conversation> =
         crate::external_sessions::scan_codex_conversations(
             db,
+            locations.cache_dir.as_deref(),
             &locations.home,
             locations.use_environment,
             locations.codex_accounts.clone(),

@@ -32,7 +32,11 @@ mod setup;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use fair_busy::set_off_worker;
+#[cfg(test)]
+pub(crate) use fair_busy::{holds_turn, took_turn};
+pub(crate) use fair_busy::{
+    is_off_worker, release_current_thread as release_fair_busy_turn, set_off_worker,
+};
 use legacy_backfill::*;
 pub use pool::GxserverDatabase;
 use pool::{borrow_gxserver_database, open_unpooled_gxserver_database};

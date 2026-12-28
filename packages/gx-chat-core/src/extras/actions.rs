@@ -170,7 +170,8 @@ pub fn handle_with_ids(
                     was_already_answered,
                 },
             );
-            panels.answered_page_ids.insert(page_id);
+            panels.answered_page_ids.insert(page_id.clone());
+            super::inbox_catch_up::pages::sent(state, context, action, &page_id);
             state.core.request_publish();
             state.core.request_render();
             Vec::new()
@@ -180,6 +181,7 @@ pub fn handle_with_ids(
             if page_id.is_empty() {
                 return Vec::new();
             }
+            super::inbox_catch_up::pages::over(state, &page_id, false);
             let panels = &mut state.extras.panels;
             if let Some(entry) = panels.pending_page_submits.get_mut(&page_id) {
                 entry.in_flight = false;
@@ -205,6 +207,7 @@ pub fn handle_with_ids(
             if page_id.is_empty() {
                 return Vec::new();
             }
+            super::inbox_catch_up::pages::over(state, &page_id, true);
             let panels = &mut state.extras.panels;
             if let Some(entry) = panels.pending_page_submits.remove(&page_id) {
                 if !entry.was_already_answered {
@@ -248,7 +251,12 @@ pub fn handle_with_ids(
                 from_page: true,
                 in_flight: true,
             };
-            state.extras.panels.pending_page_updates.insert(id, update);
+            state
+                .extras
+                .panels
+                .pending_page_updates
+                .insert(id.clone(), update);
+            super::inbox_catch_up::pages::sent(state, context, action, &id);
             state.core.request_publish();
             state.core.request_render();
             Vec::new()
@@ -256,6 +264,7 @@ pub fn handle_with_ids(
         // gxserver has it, and says itself that the page is being updated.
         ActionKind::PageChangeSettled => {
             let id = text(action, "pageId").trim().to_ascii_lowercase();
+            super::inbox_catch_up::pages::over(state, &id, false);
             let known = state
                 .session
                 .resource_index
@@ -276,6 +285,7 @@ pub fn handle_with_ids(
         // It could not be sent (or its row was dismissed): the page waits on the user again.
         ActionKind::PageChangeFailed => {
             let id = text(action, "pageId").trim().to_ascii_lowercase();
+            super::inbox_catch_up::pages::over(state, &id, true);
             let updates = &mut state.extras.panels.pending_page_updates;
             if updates.get(&id).is_some_and(|update| update.from_page) {
                 updates.remove(&id);
@@ -580,15 +590,15 @@ pub fn handle_with_ids(
         }
         // Seen on a page, Dismiss on a to-do, and Clear Inbox for all of them at once: each
         // leaves the Inbox as its own Dismiss would (the agent hears of it with its next message).
-        // Only the bulk presses (Clear Inbox, the Statuses' Mark all read: `undo: true`) are kept
-        // for an Undo toast (`MarkAllReadUndo`, work_cards/dock.rs `undoToast`); one row's Seen or
-        // Dismiss shows none and comes back from Recent's Mark as unread (`MarkInboxUnread`).
+        // The bulk presses (Clear Inbox, the Statuses' Mark all read: `undo: true`) and one row's
+        // Seen or Dismiss (`inbox_undo`) are kept for an Undo toast (`MarkAllReadUndo`,
+        // work_cards/dock.rs `undoToast`); both also come back from Recent's Mark as unread
+        // (`MarkInboxUnread`).
         //
-        // CDXC:Coordinators 2026-12-08 DECISION:
-        // User, of the "Marked 1 status seen · Undo" toast: "no need for this one. i want to be
-        // able to mark as unread from "recent" for everything there to bring them back to their
-        // original area tho". A single row's Seen or Dismiss shows no toast. Supersedes the
-        // 2026-11-25 Q4918 toast on every press; Q4931's Undo on Clear Inbox stays.
+        // CDXC:Coordinators 2026-12-28 DECISION:
+        // User: "While I'm in the inbox and I do an action ... I should see a toast for 5 seconds
+        // so I can undo what I just did ... Undo is very important to me." A single row's Seen or
+        // Dismiss has the toast too. Supersedes the 2026-12-08 "no need for this one".
         ActionKind::MarkAllInboxRead => {
             let list = |key: &str| -> Vec<String> {
                 action
@@ -679,7 +689,9 @@ pub fn handle_with_ids(
                 && cleared_tags.is_empty()
                 && seen_statuses.is_empty()
                 && read_pings.is_empty())
-                || !flag(action, "undo")
+                || !(flag(action, "undo")
+                    || action.param(crate::extras::inbox_undo::PARAM).is_some())
+                || (approve && crate::extras::inbox_review::undo_ms(context) == 0)
             {
                 return effects;
             }
@@ -707,7 +719,12 @@ pub fn handle_with_ids(
                 ping_keys: read_pings,
                 approval,
                 label,
-                expires_at_ms: context.now_millis() + UNDO_TOAST_MS,
+                expires_at_ms: context.now_millis()
+                    + if approve {
+                        crate::extras::inbox_review::undo_ms(context)
+                    } else {
+                        quiet_undo_ms(context)
+                    },
             });
             state.core.request_publish();
             effects
@@ -715,10 +732,24 @@ pub fn handle_with_ids(
         // Recent's Mark as unread (`markUnread` on its row, extras/recent_answers.rs): the row goes
         // back to the section it came from, unread, on every client.
         ActionKind::MarkInboxUnread => {
+            // With a length it is Ask again later (extras/recent_menu.rs): it comes back then.
+            let later = SnoozeFor::from_params(&action.params);
+            if let Some(Err(message)) = later.map(|length| length.ends_at(context.now_millis())) {
+                return vec![snooze_refused(message)];
+            }
             let mut effects = Vec::new();
             let page_id = text(action, "pageId").trim().to_string();
             if !page_id.is_empty() {
                 effects.extend(crate::questions::later::mark_unread(state, &page_id));
+            }
+            let row = Some(text(action, "snoozeId")).filter(|id| !id.is_empty());
+            if let Some((id, length)) = row.zip(later) {
+                effects.extend(crate::questions::later::snooze_at(
+                    state,
+                    id,
+                    length,
+                    context.now_millis(),
+                ));
             }
             let status_id = text(action, "statusId").trim().to_string();
             if !status_id.is_empty() {
@@ -734,10 +765,16 @@ pub fn handle_with_ids(
                 effects.push(crate::extras::needs_you::reopen(
                     state,
                     &tag,
+                    later,
+                    context.now_millis(),
                     next_request_id(),
                 ));
             }
             effects
+        }
+        // Reply and Change my answer on a Recent row (recent_menu.rs).
+        ActionKind::RecentReply => {
+            crate::extras::recent_menu::send(state, context, action, next_request_id())
         }
         // The toast's Undo: everything that press cleared comes back, and gxserver forgets the
         // names it was going to tell the agent, so an undone press is never told.
@@ -827,15 +864,17 @@ pub fn handle_with_ids(
             Vec::new()
         }
         // gxserver resumes a closed thread first; the host's focus follows its answer.
-        ActionKind::OpenCoordinatorThread => crate::extras::coordinator_threads::open_thread(
-            &mut state.extras.panels,
-            text(action, "serverId"),
-            text(action, "projectId"),
-            text(action, "sessionId"),
-            next_request_id(),
-        )
-        .into_iter()
-        .collect(),
+        ActionKind::OpenCoordinatorThread => {
+            let effect = crate::extras::coordinator_threads::open_thread(
+                &mut state.extras.panels,
+                text(action, "serverId"),
+                text(action, "projectId"),
+                text(action, "sessionId"),
+                next_request_id(),
+            );
+            state.extras.panels.threads_open_at = action.param("at").and_then(Value::as_i64);
+            effect.into_iter().collect()
+        }
 
         ActionKind::OpenSideChat => {
             crate::extras::side_chats::open(text(action, "projectId"), text(action, "sessionId"))
@@ -1168,6 +1207,11 @@ fn label(action: &UserAction, name: &str) -> Option<String> {
 /// for the time that is left (work_cards/dock.rs `undoToast`).
 pub(crate) const UNDO_TOAST_MS: i64 = 8_000;
 
+/// The same, or longer when Unsend is set to longer.
+pub(crate) fn quiet_undo_ms(context: &ChatContext) -> i64 {
+    UNDO_TOAST_MS.max(context.undo_ms.unwrap_or_default() as i64)
+}
+
 /// Offers the Undo of a press that took the statuses `status_ids` off the list, in place of the one
 /// before.
 pub(super) fn offer_undo(
@@ -1185,7 +1229,7 @@ pub(super) fn offer_undo(
         ping_keys: Vec::new(),
         approval: String::new(),
         label,
-        expires_at_ms: context.now_millis() + UNDO_TOAST_MS,
+        expires_at_ms: context.now_millis() + quiet_undo_ms(context),
     });
     state.core.request_publish();
 }

@@ -343,13 +343,13 @@ pub(super) async fn route_chat_http(
         ),
         // Decodes and writes the image or file: off the async workers (`blocking_section`).
         "/api/saveSessionChatImage" => {
-            crate::server::blocking_section(|| {
+            crate::server::blocking_section(move || {
                 handle_save_session_chat_image_http(&state, endpoint.path, request_id, &body_json)
             })
             .await
         }
         "/api/saveSessionChatAttachment" => {
-            crate::server::blocking_section(|| {
+            crate::server::blocking_section(move || {
                 handle_save_session_chat_attachment_http(
                     &state,
                     endpoint.path,
@@ -673,11 +673,11 @@ pub(super) async fn route_chat_http(
         // Copy Report (session_chat_report.rs).
         "/api/readSessionChatReport" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, _db, params, _| {
+                body_json,
+                move |repository, _db, params, _| {
                     crate::session_chat_report::read_session_chat_report(
                         &state,
                         repository,
@@ -692,11 +692,11 @@ pub(super) async fn route_chat_http(
         // (session_chat_resources.rs).
         "/api/readSessionChatResource" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, db, params, _| {
+                body_json,
+                move |repository, db, params, _| {
                     crate::session_chat_resources::read_resource(
                         repository,
                         db,
@@ -712,11 +712,11 @@ pub(super) async fn route_chat_http(
         // (session_chat_open_questions/asked_tags.rs `read_question_tags`).
         "/api/readSessionChatQuestionTags" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, db, params, _| {
+                body_json,
+                move |repository, db, params, _| {
                     crate::session_chat_open_questions::read_question_tags(
                         &state,
                         db,
@@ -768,7 +768,7 @@ pub(super) async fn route_chat_http(
                         value,
                     )
                 })
-                .unwrap_or("more_menu");
+                .unwrap_or("unknown");
             let telemetry_client = params
                 .get("client")
                 .and_then(Value::as_str)
@@ -778,7 +778,7 @@ pub(super) async fn route_chat_http(
                         value,
                     )
                 })
-                .unwrap_or("server");
+                .unwrap_or("unknown");
             match crate::acp::channel::switch_to_cli(
                 &state,
                 &project_id,
@@ -845,7 +845,7 @@ pub(super) async fn route_chat_http(
                         value,
                     )
                 })
-                .unwrap_or("server");
+                .unwrap_or("unknown");
             let outcome = if cancel {
                 crate::acp::channel::cancel_switch_to_acp(&state, &project_id, &session_id).await
             } else {
@@ -890,7 +890,7 @@ pub(super) async fn route_chat_http(
                         value,
                     )
                 })
-                .unwrap_or("bulk_modal");
+                .unwrap_or("unknown");
             let telemetry_client = params
                 .get("client")
                 .and_then(Value::as_str)
@@ -900,7 +900,7 @@ pub(super) async fn route_chat_http(
                         value,
                     )
                 })
-                .unwrap_or("server");
+                .unwrap_or("unknown");
             match crate::acp::channel::switch_eligible_sessions_to_acp(
                 &state,
                 caller.is_user_device(),
@@ -962,7 +962,7 @@ pub(super) async fn route_chat_http(
                 .await
         }
         crate::visual_pages::READ_VISUAL_PAGE_THUMBNAIL_ENDPOINT => {
-            crate::server::blocking_section(|| {
+            crate::server::blocking_section(move || {
                 crate::visual_pages::handle_read_visual_page_thumbnail_http(
                     &state,
                     endpoint.path,
@@ -1023,7 +1023,7 @@ pub(super) async fn route_chat_http(
             .await
         }
         crate::visual_pages::READ_VISUAL_PAGE_SOURCE_ENDPOINT => {
-            crate::server::blocking_section(|| {
+            crate::server::blocking_section(move || {
                 crate::visual_pages::handle_read_visual_page_source_http(
                     &state,
                     endpoint.path,
@@ -1058,7 +1058,7 @@ pub(super) async fn route_chat_http(
             }
         }
         crate::visual_pages::STORE_VISUAL_PAGE_THUMBNAIL_ENDPOINT => {
-            crate::server::blocking_section(|| {
+            crate::server::blocking_section(move || {
                 crate::visual_pages::handle_store_visual_page_thumbnail_http(
                     &state,
                     endpoint.path,
@@ -1070,11 +1070,11 @@ pub(super) async fn route_chat_http(
         }
         crate::agent_message_deliveries::WATCH_AGENT_MESSAGE_DELIVERY_ENDPOINT => {
             let response = handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |_, db, params, _| {
+                body_json.clone(),
+                move |_, db, params, _| {
                     crate::agent_message_deliveries::handle_watch_agent_message_delivery(db, params)
                 },
             )
@@ -1154,7 +1154,7 @@ pub(super) async fn route_chat_http(
             .await
         }
         crate::visual_pages::PUBLISH_VISUAL_PAGE_ENDPOINT => {
-            crate::server::blocking_section(|| {
+            crate::server::blocking_section(move || {
                 crate::visual_pages::handle_publish_visual_page_http(
                     &state,
                     &caller,

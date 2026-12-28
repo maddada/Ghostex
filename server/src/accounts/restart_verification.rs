@@ -117,7 +117,7 @@ async fn observe_new_acp_login(
     let home = home_dir.to_path_buf();
     let provider = agent.to_string();
     tokio::task::spawn_blocking(move || {
-        let snap = crate::acp::channel::channel_state(&project, &session)?;
+        let snap = crate::acp::channel::channel_state_fresh(&project, &session)?;
         let child_pid = snap
             .get("childPid")
             .and_then(serde_json::Value::as_i64)
