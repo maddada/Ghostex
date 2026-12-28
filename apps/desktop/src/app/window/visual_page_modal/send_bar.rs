@@ -11,7 +11,7 @@
 //! SEE-ALSO: that file's `items` (what the page hands over) and `data-gx-fold` (the same steps by
 //! which a tight row gives way).
 
-use super::super::page_band_geometry::{CONTROL_INSET, CONTROL_SIZE};
+use super::super::page_band_geometry::CONTROL_SIZE;
 use super::super::page_controls::{ControlGlass, control_fill};
 use super::GpuiVisualPageModalWindow;
 use gpui::{
