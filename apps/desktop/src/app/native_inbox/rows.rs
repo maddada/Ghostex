@@ -27,7 +27,7 @@ use super::parts::{
 };
 use crate::app::gx_store::done_words;
 use crate::app::native_chat::fonts::label_width;
-use crate::app::native_chat::{DISMISS_ICON, QUEUE_ICON, mark_pill, rest_mark};
+use crate::app::native_chat::{AGE_WIDTH, DISMISS_ICON, QUEUE_ICON, mark_pill, rest_mark};
 use crate::app::native_sidebar::status::{APPROVAL_COLOR, QUESTION_COLOR};
 use crate::app::screenshot_mode::{masked_command, masked_string};
 use crate::app::window::native_modal_kit::{ModalPalette, hsla, ui_hover_wash};
@@ -346,6 +346,8 @@ impl InboxPage {
                                 .child(
                                     div()
                                         .flex_shrink_0()
+                                        .min_w(at(AGE_WIDTH))
+                                        .text_right()
                                         .whitespace_nowrap()
                                         .text_size(at(ROW_TEXT))
                                         .text_color(hsla(p.muted))

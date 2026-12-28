@@ -537,7 +537,12 @@ impl NativeChatView {
                         let fill = p.foreground.opacity(0.1);
                         crate::app::native_chat::mark_pill(words, s, fill, p.foreground)
                     }))
-                    .child(age.clone())
+                    .child(
+                        div()
+                            .min_w(px(crate::app::native_chat::AGE_WIDTH * s))
+                            .text_right()
+                            .child(age.clone()),
+                    )
                     .into_any_element()
             }
             None => self.row_age_menu(&key, &age, &hover, row, p, cx),

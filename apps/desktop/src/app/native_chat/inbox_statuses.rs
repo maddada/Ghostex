@@ -619,7 +619,8 @@ impl NativeChatView {
             let mark_room = mark_words.as_ref().map_or(0.0, |words| {
                 dock_text_width(words, 12.0, p, cx) + 2.0 * super::row_rest::MARK_GAP + DOCK_GAP
             });
-            mark_room + dock_text_width(&sent, 14.0, p, cx) + DOCK_GAP
+            let age = dock_text_width(&sent, 14.0, p, cx).max(super::row_rest::AGE_WIDTH);
+            mark_room + age + DOCK_GAP
         } else {
             dock_text_width(&button, 14.0, p, cx)
                 + BUTTON_PAD
@@ -715,8 +716,10 @@ impl NativeChatView {
                         .flex_shrink_0()
                         // As tall as with its button, so the row keeps its height.
                         .h(px(dock_trail_button() * s))
+                        .min_w(px(super::row_rest::AGE_WIDTH * s))
                         .flex()
                         .items_center()
+                        .justify_end()
                         .text_color(p.muted)
                         .child(sent),
                 )

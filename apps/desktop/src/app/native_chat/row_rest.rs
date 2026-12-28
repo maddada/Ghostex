@@ -23,6 +23,9 @@ pub(crate) fn rest_mark(row: &Value) -> Option<String> {
 /// The space between a row's mark and its time, and at each side of the mark's words.
 pub(crate) const MARK_GAP: f32 = 8.0;
 
+/// A row's time takes at least this much ("59m"), so the marks before it stand under each other.
+pub(crate) const AGE_WIDTH: f32 = 28.0;
+
 /// [`rest_mark`]'s words as a small pill, no taller than the row's own line.
 pub(crate) fn mark_pill(
     words: String,
