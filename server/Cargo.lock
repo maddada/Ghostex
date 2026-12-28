@@ -1350,6 +1350,7 @@ dependencies = [
  "ghostex-gx-protocol",
  "ghostex-paths",
  "libc",
+ "serde",
  "serde_json",
  "uuid",
 ]

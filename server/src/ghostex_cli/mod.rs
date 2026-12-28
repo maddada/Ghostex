@@ -665,7 +665,8 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
         }
         "connectors" => {
             // Sessions start `connectors mcp` themselves; while Connectors is off it lists no tools.
-            if args.first().map(String::as_str) != Some("mcp") {
+            // One that started a connector's relay keeps it, whatever is switched off since.
+            if !matches!(args.first().map(String::as_str), Some("mcp" | "relay")) {
                 connectors::require_connectors()?;
             }
             connectors::connectors_command(args)

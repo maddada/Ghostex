@@ -87,7 +87,7 @@ const MCP_SESSION_ENV: [&str; 5] = [
 ];
 
 /// The `ghostex` CLI shipped beside this gxserver, else `ghostex` on PATH.
-fn cli_executable() -> String {
+pub(super) fn cli_executable() -> String {
     crate::ghostex_cli::launchers::sibling_cli_executable()
 }
 
@@ -104,7 +104,12 @@ fn write_mcp_config(path: &Path) -> std::io::Result<()> {
             CONNECTORS_MCP_SERVER_NAME: { "command": cli_executable(), "args": MCP_ARGS },
         }
     });
-    let text = serde_json::to_string_pretty(&config).unwrap_or_default();
+    write_if_changed(path, &config)
+}
+
+/// Writes a `--mcp-config` file, unless it says the same already.
+pub(super) fn write_if_changed(path: &Path, config: &Value) -> std::io::Result<()> {
+    let text = serde_json::to_string_pretty(config).unwrap_or_default();
     if fs::read_to_string(path).ok().as_deref() == Some(text.as_str()) {
         return Ok(());
     }

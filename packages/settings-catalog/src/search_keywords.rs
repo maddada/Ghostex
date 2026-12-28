@@ -429,6 +429,8 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "connectorsHidden"
         | "connectorsMap"
         | "connectorsConnectService"
+        | "connectorsStartWhenUsed"
+        | "connectorsStartWithEveryChat"
         | "connectorsFoundInAgents" => CONNECTORS,
         "kanban" | "kanbanViewTabHidden" | "beadsViewLayout" | "switchKanbanView" => BEADS,
         "quickActions" | "actionsHidden" | "actionShortcuts" | "terminalAction" => ACTIONS,

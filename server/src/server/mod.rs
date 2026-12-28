@@ -298,7 +298,7 @@ pub(crate) use project_paths::*;
 pub(crate) use project_picker::{
     add_entry_details, enclosing_repository_root, folder_details,
     handle_project_picker_places_http, invalidate_places_cache, is_network_filesystem,
-    note_recent_location, registered_project_paths,
+    note_recent_location, registered_project_paths, visible_project_paths,
 };
 use route_http::*;
 pub(crate) use route_http::{deduplicate_snapshot_icons, strip_snapshot_icons_to_refs};

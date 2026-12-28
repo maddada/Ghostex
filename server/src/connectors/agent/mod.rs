@@ -13,6 +13,7 @@ mod rules_by_app;
 mod server_calls;
 mod session;
 mod titles;
+mod when_used;
 mod whole_app;
 
 pub(crate) use api::*;
@@ -46,5 +47,9 @@ pub(crate) use rules::forget_with_prefix as forget_rules_with_prefix;
 pub(crate) use session::bind_caller as bind_connector_agent_caller;
 pub(crate) use session::resolve_cached as resolve_connector_session;
 pub(super) use session::AgentSession;
+pub(crate) use when_used::{
+    connectors_a_program_provides, run_relay as run_connector_relay, when_used_args,
+    with_connectors_when_used,
+};
 // What a call's tools are, from the provider that has them.
 pub(super) use whole_app::{asks_on_its_own, AppRef, ToolFacts};

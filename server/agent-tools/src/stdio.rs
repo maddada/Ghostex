@@ -46,13 +46,17 @@ impl McpStdio {
 
     fn write_to(&self, out: &mut impl Write, message: &Value) -> std::io::Result<()> {
         let body = serde_json::to_string(message).unwrap_or_else(|_| "null".to_string());
+        self.write_body(out, body.as_bytes())
+    }
+
+    fn write_body(&self, out: &mut impl Write, body: &[u8]) -> std::io::Result<()> {
         match self.current() {
             Framing::ContentLength => {
                 write!(out, "Content-Length: {}\r\n\r\n", body.len())?;
-                out.write_all(body.as_bytes())
+                out.write_all(body)
             }
             Framing::Lines => {
-                out.write_all(body.as_bytes())?;
+                out.write_all(body)?;
                 out.write_all(b"\n")
             }
         }
@@ -62,6 +66,26 @@ impl McpStdio {
     /// partial line or a partial frame stays in `buffer` until the rest arrives.
     pub fn take_messages(&self, buffer: &mut Vec<u8>) -> Vec<Value> {
         let mut messages = Vec::new();
+        for frame in self.take_frames(buffer) {
+            if let Ok(frame) = serde_json::from_slice::<Value>(&frame) {
+                push_frame(&mut messages, frame);
+            }
+        }
+        messages
+    }
+
+    /// Writes one message to stdout as it stands, in the client's framing.
+    pub fn send_text(&self, body: &[u8]) {
+        let stdout = std::io::stdout();
+        let mut stdout = stdout.lock();
+        let _ = self.write_body(&mut stdout, body);
+        let _ = stdout.flush();
+    }
+
+    /// The texts of the complete messages in `buffer`, for a server that hands them on untouched
+    /// (relay.rs); a batch stays one text.
+    pub fn take_frames(&self, buffer: &mut Vec<u8>) -> Vec<Vec<u8>> {
+        let mut frames = Vec::new();
         loop {
             let start = buffer
                 .iter()
@@ -71,22 +95,20 @@ impl McpStdio {
                 buffer.drain(..start);
             }
             if buffer.is_empty() {
-                return messages;
+                return frames;
             }
             // A line-framed message is an object or a batch (an array); anything else is a header.
             if buffer[0] == b'{' || buffer[0] == b'[' {
                 let Some(end) = buffer.iter().position(|byte| *byte == b'\n') else {
-                    return messages;
+                    return frames;
                 };
                 let line: Vec<u8> = buffer.drain(..=end).collect();
                 self.set(Framing::Lines);
-                if let Ok(frame) = serde_json::from_slice::<Value>(&line) {
-                    push_frame(&mut messages, frame);
-                }
+                frames.push(line);
                 continue;
             }
             let Some(header_end) = find(buffer, b"\r\n\r\n") else {
-                return messages;
+                return frames;
             };
             let header = String::from_utf8_lossy(&buffer[..header_end]).to_string();
             let Some(length) = content_length(&header) else {
@@ -95,14 +117,12 @@ impl McpStdio {
             };
             let body_start = header_end + 4;
             if buffer.len() < body_start + length {
-                return messages;
+                return frames;
             }
             let body: Vec<u8> = buffer[body_start..body_start + length].to_vec();
             buffer.drain(..body_start + length);
             self.set(Framing::ContentLength);
-            if let Ok(frame) = serde_json::from_slice::<Value>(&body) {
-                push_frame(&mut messages, frame);
-            }
+            frames.push(body);
         }
     }
 }

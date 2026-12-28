@@ -22,6 +22,7 @@ mod rules;
 mod servers;
 mod signin_panel;
 mod view;
+mod when_used;
 mod widgets;
 
 use super::super::fields::notice::{greyed_out, is_service_unreachable, service_unreachable_state};
@@ -286,6 +287,11 @@ impl Render for ConnectorsTab {
             for (key, section) in self.home_sections(&p, cx) {
                 blocks.push(PageBlock::section(key, section));
             }
+        }
+        if section_shown("start")
+            && let Some(section) = self.when_used_section(&p, cx)
+        {
+            blocks.push(PageBlock::section("start".to_string(), section));
         }
         let workspaces = data::workspaces(self.connectors.as_ref());
         let executor = self
