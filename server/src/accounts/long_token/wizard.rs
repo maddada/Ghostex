@@ -6,8 +6,8 @@
 //! User: "ok let's do 1 year sign in, implement the wizard :) I'll keep logins on macbook 16 so i
 //! get usages since this machine i'm always working headed on so it's easy to relogin" and "offer
 //! the wizard even if 1 account cuz it's easy u know". So one computer can go on with normal
-//! sign-ins (`keep`), the others stop asking for one, and no computer is signed out: a normal
-//! sign-in runs until it ends.
+//! sign-ins (`keep`). On the others the one-year one takes their place, and the normal one is
+//! locked away there for the way back (night_cover/change_over.rs).
 //!
 //! What was picked is kept (`Plan`), so stopping halfway, a restart of gxserver or closing Settings
 //! loses nothing. Approvals only ever start from a button: after a restart nothing opens a page by
@@ -29,7 +29,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::{about, held, night_cover, send};
+use super::{about, held, kept, night_cover, send};
 use crate::accounts::{endpoint::required, model::*, store};
 use crate::cloud_boxes::long_token::{
     self as tokens, Asks, ComputerState, Making, TokenComputer, TokenView,
@@ -39,7 +39,6 @@ use crate::domain::DomainStateError;
 use crate::server::AppState;
 
 const KEY: &str = "accounts.yearSignIn.v1";
-const KEEP_ALL: &str = "all";
 const KEEP_NONE: &str = "none";
 /// A computer that was last connected longer ago than this isn't offered.
 const KNOWN_FOR_MS: i64 = 45 * 24 * 60 * 60 * 1000;
@@ -74,7 +73,7 @@ struct Plan {
     hidden: bool,
     /// Every picked computer, this one included. `None` until the user picked once.
     computers: Option<Vec<Computer>>,
-    /// Where the user goes on signing in: [`KEEP_ALL`], [`KEEP_NONE`] or a server id.
+    /// Where the user goes on signing in: [`KEEP_NONE`] or a server id.
     keep: String,
     round: Vec<Account>,
 }
@@ -100,10 +99,10 @@ impl Plan {
     }
 
     fn uses(&self, server_id: &str) -> TokenUse {
-        if self.keep == KEEP_ALL || self.keep == server_id {
+        if self.keep == server_id {
             TokenUse::Keep
         } else {
-            TokenUse::AtTheEnd
+            TokenUse::Now
         }
     }
 }
@@ -287,9 +286,14 @@ fn start(
     go_on(state, &plan)
 }
 
+/// CDXC:Security 2026-12-28 WHY:
+/// Only a token that is known to be this account's (`sure`). One made for cloud boxes, or before
+/// the wizard, was never compared with the account, and handing it to every computer could run the
+/// account's chats there on somebody else's plan.
 fn usable(id: &str, view: Option<&TokenView>) -> bool {
     view.is_some_and(|view| {
         view.has_token
+            && view.sure
             && view.ends_at.is_none_or(|at| at > Utc::now())
             && !night_cover::refused(id, own_made_at(view))
     })
@@ -350,8 +354,12 @@ fn spread(state: &AppState, plan: &Plan, id: &str) {
         failed.extend(tokens::use_here(&state.paths, id, plan.uses(own)).err());
         night_cover::lift_pause(state, id);
     } else if tokens::here(id).is_some_and(|here| here.uses.is_some()) {
-        night_cover::end(state, id);
-        failed.extend(tokens::allow_night_cover(&state.paths, id, false).err());
+        let note = || tokens::allow_night_cover(&state.paths, id, false);
+        failed.extend(
+            night_cover::end(state, id, note)
+                .err()
+                .map(|error| error.message),
+        );
     }
     let has: Vec<String> = tokens::views(&state.paths)
         .remove(id)
@@ -571,10 +579,11 @@ fn account_row(
     running: bool,
     stopped: bool,
 ) -> YearAccount {
+    let ends_at = view.ends_at.filter(|_| view.sure);
     let mut row = YearAccount {
         account_id: id.to_string(),
-        ends_at: view.ends_at.map(|at| at.to_rfc3339()),
-        ends_soon: crate::accounts::sign_in_ends::token_soon(view.ends_at),
+        ends_at: ends_at.map(|at| at.to_rfc3339()),
+        ends_soon: crate::accounts::sign_in_ends::token_soon(ends_at),
         from: view.from.as_ref().map(|from| from.name.clone()),
         ..YearAccount::default()
     };
@@ -591,7 +600,8 @@ fn account_row(
         }
         Some(Making::Asks(Asks::Unsure)) => YearAccountState::Confirm,
         Some(Making::Failed(why)) => {
-            row.detail = Some(why);
+            let refused = why == crate::cloud_boxes::pasted_token::NOT_ACCEPTED;
+            row.detail = (!refused).then_some(why);
             YearAccountState::Failed
         }
         None if running
@@ -605,7 +615,7 @@ fn account_row(
         // Deleted at Claude.
         None if ready && stopped => YearAccountState::Ended,
         None if ready => YearAccountState::Ready,
-        None if view.has_token => YearAccountState::Ended,
+        None if view.has_token && view.sure => YearAccountState::Ended,
         // A Ghostex from before the wizard sent it, and only its fingerprint is kept.
         None => match held::find(id) {
             Some(held) => {
@@ -622,6 +632,8 @@ fn account_row(
 fn own_use(id: &str) -> YearUse {
     let state = if night_cover::on(id).is_some() || held::find(id).is_some() {
         YearUseState::OneYear
+    } else if night_cover::changes_soon(id) {
+        YearUseState::Changing
     } else if tokens::here(id).is_some_and(|here| here.uses.is_some()) {
         YearUseState::StandsBy
     } else {
@@ -629,6 +641,7 @@ fn own_use(id: &str) -> YearUse {
     };
     YearUse {
         state,
+        kept_until: kept::until(id).map(|at| at.to_rfc3339()),
         ..YearUse::default()
     }
 }
@@ -640,6 +653,7 @@ fn other_use(computer: Option<&TokenComputer>) -> YearUse {
     let state = match computer.state {
         _ if !computer.allowed => YearUseState::Removing,
         ComputerState::Ready => YearUseState::OneYear,
+        ComputerState::Changing => YearUseState::Changing,
         ComputerState::StandsBy => YearUseState::StandsBy,
         ComputerState::Older | ComputerState::SignedInThere => YearUseState::Older,
         ComputerState::Error | ComputerState::Refused | ComputerState::Gone => YearUseState::Error,
@@ -657,6 +671,7 @@ fn other_use(computer: Option<&TokenComputer>) -> YearUse {
     YearUse {
         server_id: String::new(),
         state,
+        kept_until: computer.kept_until.clone(),
         detail,
     }
 }

@@ -322,7 +322,7 @@ impl Account {
     /// (gxserver's `oneYear`): "Signed in until 28 Dec 2027".
     fn signed_in_for_a_year(&self) -> Option<String> {
         let year = &self.raw["oneYear"];
-        if year["use"] != "atTheEnd" {
+        if !self.goes_without_sign_in() {
             return None;
         }
         let Some(ends) = year["endsAt"]
@@ -335,11 +335,18 @@ impl Account {
         Some(format!("Signed in until {day}"))
     }
 
+    fn goes_without_sign_in(&self) -> bool {
+        matches!(
+            self.raw["oneYear"]["use"].as_str(),
+            Some("now" | "atTheEnd")
+        )
+    }
+
     /// The sign-in ended and the account's one-year token took over ("night cover", gxserver's
     /// `longToken.nightCover`): since when, as "27 Dec, 03:12". Its status stays ready meanwhile.
     /// `None` where that is how the account is meant to be signed in.
     pub(crate) fn on_token_since(&self) -> Option<String> {
-        if self.raw["oneYear"]["use"] == "atTheEnd" {
+        if self.goes_without_sign_in() {
             return None;
         }
         let since = self.raw["longToken"]["nightCover"]["since"].as_str()?;

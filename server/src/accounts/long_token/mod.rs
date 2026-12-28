@@ -22,13 +22,16 @@
 //! - `usage.rs`: the readings one computer hands to another.
 //! - `about.rs`: what that computer says about them later.
 //! - `held.rs`: the tokens it uses as an account's only login.
-//! - `night_cover.rs`: the token takes over when a normal sign-in ends, on every computer.
+//! - `night_cover.rs`: the token takes over when a normal sign-in ends, on every computer, or
+//!   takes its place before that where the user picked it (`night_cover/change_over.rs`).
+//! - `kept.rs`: the normal sign-ins whose place it took, locked away for the way back.
 //!
 //! SEE-ALSO: cloud_boxes/agent_logins.rs (makes and seals the token, shared with cloud boxes),
 //! cloud_boxes/long_token.rs (who may use it), packages/gx-protocol/src/long_token.rs.
 
 mod about;
 pub(crate) mod held;
+mod kept;
 pub(crate) mod night_cover;
 mod receive;
 mod send;
@@ -77,7 +80,9 @@ pub(crate) fn steps_in(account_id: &str) -> bool {
 
 /// Whether the account's sign-in ending here is nothing the user has to do anything about.
 pub(crate) fn needs_no_sign_in(account_id: &str) -> bool {
-    tokens::here(account_id).is_some_and(|here| here.uses == Some(TokenUse::AtTheEnd))
+    tokens::here(account_id)
+        .and_then(|here| here.uses)
+        .is_some_and(|uses| uses != TokenUse::Keep)
 }
 
 /// How the account is signed in on this computer now.
@@ -103,6 +108,7 @@ pub(crate) fn start(state: Arc<AppState>) {
     let db = crate::storage::open_gxserver_database(&state.paths).ok();
     if let Some(db) = &db {
         held::load(db);
+        kept::load(db);
     }
     tokens::load(&state.paths);
     night_cover::start(state.clone(), db.as_deref());
@@ -204,10 +210,11 @@ pub(super) fn dispatch(
                     DomainStateError::bad_request("Choose whether the token may take over.")
                 })?;
             let id = &account()?.id;
-            tokens::allow_night_cover(&state.paths, id, allowed)
-                .map_err(DomainStateError::bad_request)?;
-            if !allowed && night_cover::owns_slot(id) {
-                night_cover::end(state, id);
+            let note = || tokens::allow_night_cover(&state.paths, id, allowed);
+            if !allowed && night_cover::is_covered(id) {
+                night_cover::end(state, id, note)?;
+            } else {
+                note().map_err(DomainStateError::bad_request)?;
             }
             if allowed {
                 night_cover::lift_pause(state, id);
@@ -227,8 +234,7 @@ pub(super) fn dispatch(
 
 /// Takes the account's token back from this computer, its boxes and every computer it was sent to.
 fn end(state: &AppState, id: &str) -> Result<(), DomainStateError> {
-    night_cover::end(state, id);
-    tokens::end(&state.paths, id).map_err(DomainStateError::bad_request)?;
+    night_cover::end(state, id, || tokens::end(&state.paths, id))?;
     let left: Vec<String> = tokens::views(&state.paths)
         .remove(id)
         .map(|view| view.computers.into_keys().collect())
@@ -359,6 +365,10 @@ fn computer_row(
             ComputerState::Ready => (
                 LongTokenComputerState::Ready,
                 Some("Chats there run on this account without a sign-in.".to_string()),
+            ),
+            ComputerState::Changing => (
+                LongTokenComputerState::SignedInThere,
+                Some("Signed in there. This one takes over when its chats are idle.".to_string()),
             ),
             ComputerState::StandsBy => (
                 LongTokenComputerState::SignedInThere,

@@ -203,7 +203,10 @@ fn tell(state: &AppState, account_id: &str, server_id: &str) {
             (Errand::Send { .. }, Ok(answer)) => {
                 let noted =
                     tokens::note_answer(&state.paths, account_id, server_id, &errand, answer, None);
-                if matches!(answer, ComputerState::Ready | ComputerState::StandsBy) {
+                if matches!(
+                    answer,
+                    ComputerState::Ready | ComputerState::Changing | ComputerState::StandsBy
+                ) {
                     crate::audit::record(
                         crate::audit::Action::new(
                             "accounts.longTokenSend",
@@ -241,6 +244,7 @@ fn run(
             sealed,
             ends_at,
             uses,
+            picked_at,
         } => {
             let token = crate::vault::unseal(&state.paths, sealed).map_err(|_| {
                 (
@@ -261,6 +265,7 @@ fn run(
             params["madeAt"] = json!(made_at);
             params["endsAt"] = json!(ends_at.map(|at| at.to_rfc3339()));
             params["use"] = json!(uses);
+            params["pickedAt"] = json!(picked_at);
             params["token"] = json!(token);
             params
         }
@@ -287,12 +292,22 @@ fn run(
     };
     match (errand, answer["state"].as_str().unwrap_or_default()) {
         (Errand::Send { .. }, "saved") => Ok(ComputerState::Ready),
+        (Errand::Send { .. }, "changing") => Ok(ComputerState::Changing),
         (Errand::Send { .. }, "standsBy") => Ok(ComputerState::StandsBy),
         // Only from a Ghostex older than the wizard, which kept nothing.
         (Errand::Send { .. }, "signedInThere" | "signInEnded") => Err((
             ComputerState::SignedInThere,
             format!(
                 "Update Ghostex on {} first. Until then its normal sign-in goes on.",
+                computer.name
+            ),
+        )),
+        // Ghostex 14.3.0 doesn't know that a later one kept the token there, so its "not here" is
+        // no proof. That computer is asked again once it is up to date.
+        (Errand::Drop, "notHeld") if answer["keeps"] != true => Err((
+            ComputerState::Older,
+            format!(
+                "Update Ghostex on {}, then it's removed there.",
                 computer.name
             ),
         )),

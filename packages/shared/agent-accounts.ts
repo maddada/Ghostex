@@ -79,12 +79,13 @@ export interface AgentAccount {
   } | null;
   /**
    * The one-year sign-in this account has on this computer, set up under "Sign in to Claude once a year".
-   * It takes over when the normal sign-in ends. `inUse`: it has.
+   * `now`: it takes the normal sign-in's place once the chats here are idle; the other two: when that one ends.
+   * With `keep` the user goes on signing in here. `inUse`: it has taken over.
    */
   oneYear?: {
     endsAt: string | null;
     endsSoon: boolean;
-    use: 'atTheEnd' | 'keep';
+    use: 'now' | 'atTheEnd' | 'keep';
     inUse: boolean;
   } | null;
   sessionCount: number;

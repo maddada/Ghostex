@@ -7,8 +7,8 @@
 //! `accounts-year-approve`, `accounts-year-checking`, `accounts-year-wrong`,
 //! `accounts-year-wrong-unknown`, `accounts-year-confirm`, `accounts-year-refused`,
 //! `accounts-year-done`, `accounts-year-done-open` (one account's computers),
-//! `accounts-year-done-mixed` (eight accounts, some not done), `accounts-year-back` and
-//! `accounts-year-lost`.
+//! `accounts-year-done-mixed` (eight accounts, some not done), `accounts-year-back`,
+//! `accounts-year-lost` and `accounts-year-lost-checked` (one still works at Claude).
 use serde_json::{Value, json};
 
 const MORE: [&str; 4] = ["Agency", "Open source", "Research", "Spare"];
@@ -86,7 +86,7 @@ pub(super) fn add_to_accounts(state: &str, data: &mut Value) {
         }
         account["oneYear"] = json!({
             "endsAt": in_days(ends), "endsSoon": ends < 30, "inUse": at == 2,
-            "use": if state == "accounts-year-ends" || at > 2 { "atTheEnd" } else { "keep" },
+            "use": if state == "accounts-year-ends" || at > 2 { "now" } else { "keep" },
         });
         if account["status"] != "ready" {
             let at = chrono::Utc::now() + chrono::Duration::minutes(95);
@@ -161,26 +161,31 @@ pub(super) fn answer(state: &str) -> Value {
             let has = now == "ready";
             let uses = [
                 ("studio-pc", if at == 2 { "oneYear" } else { "standsBy" }),
-                ("macbook", if at == 1 { "standsBy" } else { "oneYear" }),
+                ("macbook", if at == 1 { "changing" } else { "oneYear" }),
                 ("mac-mini", "older"),
                 ("windows-pc", "waiting"),
             ]
-            .map(|(id, state)| json!({ "serverId": id, "state": if has { state } else { "off" } }));
+            .map(|(id, state)| {
+                // The account that was signed out had no sign-in to lock away.
+                let kept = has && id == "macbook" && state == "oneYear" && at != 2;
+                json!({
+                    "serverId": id,
+                    "state": if has { state } else { "off" },
+                    "keptUntil": kept.then(|| in_days(17)),
+                })
+            });
             json!({
                 "accountId": id,
                 "state": now,
                 "authUrl": (now == "approving").then_some("https://claude.ai/oauth/authorize"),
-                "detail": (now == "failed").then_some(
-                    "Claude didn't accept it. Nothing has changed, try again."),
                 "other": (now == "wrongAccount").then(|| json!({
                     "accountId": (state == "accounts-year-wrong").then(|| ids.get(1)).flatten(),
                 })),
                 "endsAt": (ends > 0).then(|| in_days(ends)),
                 "endsSoon": ends > 0 && ends <= 30,
                 "check": match (state, at) {
-                    ("accounts-year-lost", 0 | 1) => json!("stopped"),
-                    ("accounts-year-lost", 2) => json!("works"),
-                    ("accounts-year-lost", _) => json!("stopped"),
+                    ("accounts-year-lost-checked", 2) => json!("works"),
+                    ("accounts-year-lost-checked", _) => json!("stopped"),
                     _ => Value::Null,
                 },
                 "computers": uses,

@@ -285,6 +285,10 @@ pub(super) fn claude_renews(home: &Path) -> bool {
         return false;
     };
     let mut command = crate::platform::process::background_command(claude);
+    // Nothing but the default login may answer.
+    for name in crate::cloud_boxes::pasted_token::OTHER_LOGINS {
+        command.env_remove(name);
+    }
     command
         .args(["-p", "Reply with the single word OK.", "--model", "haiku"])
         .args(["--output-format", "json", "--max-turns", "1"])
@@ -292,10 +296,6 @@ pub(super) fn claude_renews(home: &Path) -> bool {
         .args(["--settings", r#"{"disableAllHooks":true}"#])
         .current_dir(folder.path())
         .env_remove("CLAUDE_CONFIG_DIR")
-        .env_remove("CLAUDE_SECURESTORAGE_CONFIG_DIR")
-        .env_remove("CLAUDE_CODE_OAUTH_TOKEN")
-        .env_remove("ANTHROPIC_API_KEY")
-        .env_remove("ANTHROPIC_AUTH_TOKEN")
         .env("CLAUDE_CODE_MAX_RETRIES", "0")
         .env("DISABLE_AUTOUPDATER", "1");
     let answer = output_within(command, Duration::from_secs(45));

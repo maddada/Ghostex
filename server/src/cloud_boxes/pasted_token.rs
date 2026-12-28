@@ -33,6 +33,8 @@ const NOT_A_TOKEN: &str =
     "That isn't a one-year Claude token. Copy the whole token, it starts with sk-ant-oat.";
 const REFUSED: &str =
     "Claude didn't accept this token. Check that you copied all of it, or make a new one.";
+/// The wizard's page says this in its own words.
+pub(crate) const NOT_ACCEPTED: &str = "Claude didn't accept it. Nothing has changed, try again.";
 const TOKEN_OVER: &str = "This token has ended. Make a new one.";
 const NOT_CHECKED: &str =
     "Ghostex couldn't check the token with Claude, so it wasn't saved. Try again in a moment.";
@@ -40,7 +42,7 @@ const NO_CLAUDE: &str =
     "Claude Code isn't installed on this computer, so Ghostex can't check the token. Install it, then try again.";
 
 /// Everything Claude reads a login or another server from, so only the pasted token is tried.
-pub(super) const OTHER_LOGINS: &[&str] = &[
+pub(crate) const OTHER_LOGINS: &[&str] = &[
     "CLAUDE_CODE_OAUTH_TOKEN",
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
@@ -83,6 +85,7 @@ pub(crate) fn save(
         made_at: crate::domain::params::now_iso(),
         made_on: Some(made_on.map(|at| at.to_rfc3339()).unwrap_or_default()),
         sealed: crate::vault::seal(&state.paths, &value)?,
+        sure: !organization.is_empty() && checked.organization.as_deref() == Some(organization),
     };
     let uses = if boxes { Uses::BOXES } else { Uses::COMPUTERS };
     // An approval still open in the browser would replace this token once it is finished.
@@ -162,7 +165,7 @@ pub(super) fn check_made(home: &Path, token: &str, cancel: &AtomicBool) -> Resul
                 std::thread::sleep(MADE_TRY_AGAIN_AFTER);
             }
             Err(why) if why == REFUSED => {
-                return Err("Claude didn't accept it. Nothing has changed, try again.".to_string());
+                return Err(NOT_ACCEPTED.to_string());
             }
             checked => return checked,
         }
@@ -273,12 +276,15 @@ fn verdict(stdout: &str) -> Result<(), String> {
     match answer["api_error_status"].as_u64() {
         // At its limit: Claude knows the token.
         Some(429) => Ok(()),
-        Some(401 | 403) => {
+        Some(status @ (401 | 403)) => {
             let said = answer["result"].as_str().unwrap_or_default();
             Err(if said.contains("expired") {
                 TOKEN_OVER
-            } else {
+            } else if status == 401 || said.contains("revoked") {
                 REFUSED
+            } else {
+                // Such as a network or country Claude doesn't answer, which says nothing about it.
+                NOT_CHECKED
             }
             .to_string())
         }

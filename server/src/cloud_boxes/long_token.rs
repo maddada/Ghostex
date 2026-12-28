@@ -31,6 +31,9 @@ pub(super) struct LongToken {
     /// Gone once the user ended the token, while a computer still has to drop it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) sealed_token: Option<String>,
+    /// As [`Token::sure`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) sure: bool,
     /// It may take over on this computer when the sign-in ends (accounts/long_token/night_cover.rs).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     night_cover: bool,
@@ -38,12 +41,29 @@ pub(super) struct LongToken {
     /// chats that no other account can take.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     here: Option<TokenUse>,
+    /// The time of the pick `here` comes from, so that hearing it twice changes nothing.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    picked_at: String,
+    /// The user picked that it takes the place of the normal sign-in here
+    /// (night_cover/change_over.rs), and that hasn't happened yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    changes: bool,
     /// The computer that made it and tells the others; none for one made or pasted here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) from: Option<TokenFrom>,
     /// By server id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     computers: BTreeMap<String, TokenComputer>,
+}
+
+impl LongToken {
+    fn pick(&mut self, uses: TokenUse, picked_at: String) {
+        if self.picked_at != picked_at {
+            self.changes = uses == TokenUse::Now;
+            self.picked_at = picked_at;
+        }
+        self.here = Some(uses);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -71,6 +91,11 @@ pub(crate) struct TokenComputer {
     /// What it does with the token; see [`TokenUse`].
     #[serde(rename = "use")]
     pub(crate) uses: TokenUse,
+    /// When the user picked that; the computer follows each pick once.
+    pub(crate) picked_at: String,
+    /// Its earlier normal sign-in is locked away there and works until then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) kept_until: Option<String>,
 }
 
 impl TokenComputer {
@@ -86,6 +111,8 @@ impl TokenComputer {
 pub(crate) enum ComputerState {
     /// Its chats run on the token.
     Ready,
+    /// It has the token, which takes the normal sign-in's place once the chats there are idle.
+    Changing,
     /// It has the token and a normal sign-in, which runs until it ends.
     StandsBy,
     /// Claude no longer takes the token there.
@@ -112,14 +139,18 @@ pub(crate) enum Errand {
         sealed: String,
         ends_at: Option<DateTime<Utc>>,
         uses: TokenUse,
+        picked_at: String,
     },
     Drop,
 }
 
 impl Errand {
-    fn about(&self) -> Option<(&str, &TokenUse)> {
+    /// Which token, and which pick of the user.
+    fn about(&self) -> Option<(&str, &str)> {
         match self {
-            Errand::Send { made_at, uses, .. } => Some((made_at, uses)),
+            Errand::Send {
+                made_at, picked_at, ..
+            } => Some((made_at, picked_at)),
             Errand::Drop => None,
         }
     }
@@ -140,6 +171,7 @@ fn errand(store: &Store, account_id: &str, server_id: &str) -> Option<Errand> {
         && matches!(
             computer.state,
             ComputerState::Ready
+                | ComputerState::Changing
                 | ComputerState::StandsBy
                 | ComputerState::Refused
                 | ComputerState::Gone
@@ -149,6 +181,7 @@ fn errand(store: &Store, account_id: &str, server_id: &str) -> Option<Errand> {
         made_at: token.made_at,
         sealed: token.sealed,
         uses: computer.uses.clone(),
+        picked_at: computer.picked_at.clone(),
     })
 }
 
@@ -236,7 +269,7 @@ pub(crate) fn note_answer(
             // The user chose something else while it was told: that is still to be told.
             if errand
                 .about()
-                .is_none_or(|(_, uses)| *uses == computer.uses)
+                .is_none_or(|(_, picked_at)| picked_at == computer.picked_at)
             {
                 computer.answered_for = errand.about().map(|(made_at, _)| made_at.to_string());
             }
@@ -251,10 +284,10 @@ pub(crate) fn note_answer(
 pub(crate) fn note_about(
     paths: &GxserverPaths,
     server_id: &str,
-    accounts: &BTreeMap<String, ComputerState>,
+    accounts: &BTreeMap<String, Said>,
 ) -> bool {
     let store = read_store(paths);
-    let news: Vec<(String, ComputerState)> = store
+    let news: Vec<(String, Said)> = store
         .long_tokens
         .iter()
         .filter_map(|(id, long)| {
@@ -263,8 +296,12 @@ pub(crate) fn note_about(
             if errand(&store, id, server_id).is_some() || long.from.is_some() {
                 return None;
             }
-            let says = accounts.get(id).copied().unwrap_or(ComputerState::Gone);
-            (computer.state != says).then(|| (id.clone(), says))
+            let says = accounts.get(id).cloned().unwrap_or(Said {
+                state: ComputerState::Gone,
+                kept_until: None,
+            });
+            (computer.state != says.state || computer.kept_until != says.kept_until)
+                .then(|| (id.clone(), says))
         })
         .collect();
     if news.is_empty() {
@@ -275,12 +312,20 @@ pub(crate) fn note_about(
             if let Some(computer) =
                 computer_mut(store, &id, server_id).filter(|computer| computer.allowed)
             {
-                computer.state = says;
+                computer.state = says.state;
+                computer.kept_until = says.kept_until;
                 computer.detail = None;
             }
         }
     })
     .is_ok()
+}
+
+/// What a computer said about one account.
+#[derive(Clone)]
+pub(crate) struct Said {
+    pub(crate) state: ComputerState,
+    pub(crate) kept_until: Option<String>,
 }
 
 /// A usage reading was refused: the computer no longer holds the token it got.
@@ -386,6 +431,7 @@ pub(crate) fn allow(
         }
         computer.allowed = true;
         computer.uses = uses;
+        computer.picked_at = Utc::now().to_rfc3339();
         // Ticking is also how the user asks for another try.
         computer.answered_for = None;
         computer.state = ComputerState::Waiting;
@@ -418,6 +464,7 @@ pub(crate) fn allow_night_cover(
             long.night_cover = allowed;
             if !allowed {
                 long.here = None;
+                long.changes = false;
             }
         }
     })?;
@@ -437,9 +484,22 @@ pub(crate) fn use_here(
     allow_night_cover(paths, account_id, true)?;
     update_store(paths, |store| {
         if let Some(long) = store.long_tokens.get_mut(account_id) {
-            long.here = Some(uses);
+            long.pick(uses, Utc::now().to_rfc3339());
         }
     })
+}
+
+/// The one-year sign-in took the normal one's place here, or the user signed in normally since, so
+/// that pick is over.
+pub(crate) fn change_is_over(paths: &GxserverPaths, account_id: &str) {
+    if !here(account_id).is_some_and(|here| here.changes) {
+        return;
+    }
+    let _ = update_store(paths, |store| {
+        if let Some(long) = store.long_tokens.get_mut(account_id) {
+            long.changes = false;
+        }
+    });
 }
 
 /// A token another computer made: kept like one made here, but that computer tells the others.
@@ -459,13 +519,15 @@ pub(crate) fn keep_sent(
         .map(|at| began(at.with_timezone(&Utc)).to_rfc3339())
         .unwrap_or_default();
     let mut new = false;
+    let picked_at = token.picked_at.to_string();
     update_store(paths, |store| {
         let token = Token {
             made_at: token.made_at.to_string(),
             made_on: Some(made_on),
             sealed,
+            sure: true,
         };
-        new = keep_in(store, account_id, from, token, uses);
+        new = keep_in(store, account_id, from, token, uses, picked_at);
     })?;
     Ok(new)
 }
@@ -476,12 +538,11 @@ fn keep_in(
     from: TokenFrom,
     token: Token,
     uses: TokenUse,
+    picked_at: String,
 ) -> bool {
-    // One approved here since is newer, and this computer tells the others about it.
+    // One approved here or on a third computer since is newer, and that one is told to the others.
     if store.long_tokens.get(account_id).is_some_and(|long| {
-        long.from.is_none()
-            && long.sealed_token.is_some()
-            && made(&long.made_at) > made(&token.made_at)
+        long.sealed_token.is_some() && made(&long.made_at) > made(&token.made_at)
     }) {
         return false;
     }
@@ -490,14 +551,18 @@ fn keep_in(
             || long.made_at != token.made_at
             || long.sealed_token.is_none()
     });
+    let long = store.long_tokens.entry(account_id.to_string()).or_default();
+    // Not `put_token`: this computer's own token for boxes stays, also when that computer takes
+    // this one back.
     if new {
-        store.put_token(account_id, &token, Uses::COMPUTERS);
+        long.made_at = token.made_at;
+        long.made_on = token.made_on;
+        long.sealed_token = Some(token.sealed);
+        long.sure = token.sure;
     }
-    if let Some(long) = store.long_tokens.get_mut(account_id) {
-        long.from = Some(from);
-        long.night_cover = true;
-        long.here = Some(uses);
-    }
+    long.from = Some(from);
+    long.night_cover = true;
+    long.pick(uses, picked_at);
     new
 }
 
@@ -507,12 +572,15 @@ pub(crate) struct SentToken<'a> {
     pub(crate) made_at: &'a str,
     /// RFC3339, when anybody knows it.
     pub(crate) ends_at: Option<&'a str>,
+    pub(crate) picked_at: &'a str,
 }
 
 /// What this computer knows of an account's token, for the readers that run for every row.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Here {
     pub(crate) uses: Option<TokenUse>,
+    /// It still has to take the normal sign-in's place.
+    pub(crate) changes: bool,
     pub(crate) from: Option<TokenFrom>,
     pub(crate) ends_at: Option<DateTime<Utc>>,
     has_token: bool,
@@ -531,6 +599,7 @@ pub(super) fn remember(store: &Store) {
                 id.clone(),
                 Here {
                     uses: long.here.clone().filter(|_| long.night_cover),
+                    changes: long.changes && long.night_cover,
                     from: long.from.clone(),
                     ends_at: token.as_ref().and_then(Token::ends_at),
                     has_token: token.is_some_and(|token| !token.ended()),
@@ -594,18 +663,29 @@ pub(crate) fn sealed_token(paths: &GxserverPaths, account_id: &str) -> Option<St
 /// Forgets the account's token here, for boxes too, and has every computer drop it.
 pub(crate) fn end(paths: &GxserverPaths, account_id: &str) -> Result<(), String> {
     cancel_run_for(account_id, Uses::COMPUTERS);
-    update_store(paths, |store| {
+    update_store(paths, |store| end_in(store, account_id))
+}
+
+fn end_in(store: &mut Store, account_id: &str) {
+    // With one from another computer, the boxes' token is this computer's own.
+    if store
+        .long_tokens
+        .get(account_id)
+        .is_none_or(|long| long.from.is_none())
+    {
         store.logins.remove(account_id);
-        if let Some(long) = store.long_tokens.get_mut(account_id) {
-            long.sealed_token = None;
-            long.night_cover = false;
-            long.here = None;
-            long.from = None;
-            long.computers.retain(|_, computer| computer.tried);
-            long.computers.values_mut().for_each(TokenComputer::untick);
-        }
-        forget_if_over(store, account_id);
-    })
+    }
+    if let Some(long) = store.long_tokens.get_mut(account_id) {
+        long.sealed_token = None;
+        long.sure = false;
+        long.night_cover = false;
+        long.here = None;
+        long.changes = false;
+        long.from = None;
+        long.computers.retain(|_, computer| computer.tried);
+        long.computers.values_mut().for_each(TokenComputer::untick);
+    }
+    forget_if_over(store, account_id);
 }
 
 /// Starts `claude setup-token` for the account.
@@ -653,6 +733,8 @@ pub(crate) struct TokenView {
     pub(crate) failed: Option<String>,
     /// There is a token, ended or not.
     pub(crate) has_token: bool,
+    /// It is known to be this account's.
+    pub(crate) sure: bool,
     /// The day it was made; `None` for a pasted token whose day the user didn't know.
     pub(crate) made_at: Option<String>,
     /// Set for a token that was pasted or came from another computer: when it was added.
@@ -676,6 +758,7 @@ pub(crate) fn views(paths: &GxserverPaths) -> BTreeMap<String, TokenView> {
             continue;
         }
         let has_token = token.is_some();
+        let sure = token.as_ref().is_some_and(|token| token.sure);
         let ends_at = token.as_ref().and_then(Token::ends_at);
         let (made_at, added_at) = match token {
             Some(Token {
@@ -690,6 +773,7 @@ pub(crate) fn views(paths: &GxserverPaths) -> BTreeMap<String, TokenView> {
             account_id.clone(),
             TokenView {
                 has_token,
+                sure,
                 ends_at,
                 made_at,
                 added_at,
@@ -768,6 +852,7 @@ mod tests {
             made_at: made_at.to_string(),
             made_on: Some(String::new()),
             sealed: format!("sealed {made_at}"),
+            sure: true,
         }
     }
 
@@ -784,23 +869,19 @@ mod tests {
     fn the_newest_sign_in_wins_and_only_its_computer_sends_it() {
         let mut store = Store::default();
         let (old, new) = ("2026-12-01T10:00:00Z", "2026-12-20T10:00:00Z");
-        assert!(keep_in(
-            &mut store,
-            ID,
-            from("pc"),
-            token(old),
-            TokenUse::Keep
-        ));
-        // Sent again after an answer got lost.
-        assert!(!keep_in(
-            &mut store,
-            ID,
-            from("pc"),
-            token(old),
-            TokenUse::AtTheEnd
-        ));
+        let sent = |store: &mut Store, picked: &str| {
+            let picked = picked.to_string();
+            keep_in(store, ID, from("pc"), token(old), TokenUse::Now, picked)
+        };
+        assert!(sent(&mut store, "first"));
+        assert!(store.long_tokens[ID].changes);
+        // The user signed in normally there since: hearing the same pick again changes nothing.
+        store.long_tokens.get_mut(ID).unwrap().changes = false;
+        assert!(!sent(&mut store, "first"));
+        assert!(!store.long_tokens[ID].changes);
+        assert!(!sent(&mut store, "second"));
         let long = store.long_tokens.get_mut(ID).unwrap();
-        assert_eq!(long.here, Some(TokenUse::AtTheEnd));
+        assert!(long.changes);
         long.computers.insert(
             "macbook".to_string(),
             TokenComputer {
@@ -812,13 +893,7 @@ mod tests {
 
         // Approved here afterwards: this computer's own now, and the older one doesn't come back.
         store.put_token(ID, &token(new), Uses::COMPUTERS);
-        assert!(!keep_in(
-            &mut store,
-            ID,
-            from("pc"),
-            token(old),
-            TokenUse::Keep
-        ));
+        assert!(!sent(&mut store, "third"));
         assert_eq!(store.token(ID).unwrap().sealed, format!("sealed {new}"));
         assert!(matches!(
             errand(&store, ID, "macbook"),
@@ -829,5 +904,42 @@ mod tests {
         let computer = store.long_tokens.get_mut(ID).unwrap();
         computer.computers.get_mut("macbook").unwrap().allowed = false;
         assert!(matches!(errand(&store, ID, "macbook"), Some(Errand::Drop)));
+    }
+
+    /// Claude shows a token once, so one that this computer's boxes use must outlive another
+    /// computer's.
+    #[test]
+    fn a_sent_sign_in_leaves_the_boxes_own_one_alone() {
+        let mut store = Store::default();
+        let (boxes, sent) = ("2026-12-01T10:00:00Z", "2026-12-20T10:00:00Z");
+        store.put_token(ID, &token(boxes), Uses::BOXES);
+        let pick = "first".to_string();
+        assert!(keep_in(
+            &mut store,
+            ID,
+            from("pc"),
+            token(sent),
+            TokenUse::Keep,
+            pick
+        ));
+        assert_eq!(store.token(ID).unwrap().sealed, format!("sealed {sent}"));
+        end_in(&mut store, ID);
+        assert_eq!(store.token(ID).unwrap().sealed, format!("sealed {boxes}"));
+    }
+
+    /// Nobody compared a token made for boxes with the account, so it must not become the login of
+    /// the user's computers.
+    #[test]
+    fn an_unchecked_token_for_boxes_never_reaches_the_computers() {
+        let mut store = Store::default();
+        let (checked, unchecked) = ("2026-12-01T10:00:00Z", "2026-12-20T10:00:00Z");
+        store.put_token(ID, &token(checked), Uses::COMPUTERS);
+        let unsure = Token {
+            sure: false,
+            ..token(unchecked)
+        };
+        store.put_token(ID, &unsure, Uses::BOXES);
+        let used = store.token(ID).unwrap();
+        assert!(used.sure && used.sealed == format!("sealed {checked}"));
     }
 }

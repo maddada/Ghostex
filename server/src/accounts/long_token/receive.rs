@@ -57,20 +57,39 @@ pub(crate) fn handle(
     if op == "about" {
         return Ok(super::about::answer(state, server_id));
     }
-    let kept = op == "drop" && drop_kept(state, server_id, text(params, "accountId"))?;
+    // CDXC:Security 2026-12-28 WHY:
+    // A link that only lets the two computers' agents talk (`ghostex computers add`) counts as a
+    // `Peer` too. A login may come only from a computer the user's own app connected, as this
+    // computer sends one only there (`send::reachable`).
+    if op == "save" && !crate::connected_computers::app_connected(server_id) {
+        return Err(DomainStateError {
+            code: "forbidden",
+            message: "Connect the two computers in Settings › Devices first.".to_string(),
+        });
+    }
+    let id = text(params, "accountId");
+    let kept = if op == "drop" {
+        drop_kept(state, server_id, id)?
+    } else {
+        None
+    };
     let _changing = changing();
     let answer = match op {
         "save" => save(state, server_id, name, params),
-        "drop" => match drop_token(state, server_id, params) {
-            Ok("notHeld") if kept => Ok("dropped"),
-            answer => answer,
-        },
+        "drop" => drop_token(state, server_id, params).map(|answer| match (answer, kept) {
+            (_, Some("inUse")) => "inUse",
+            ("notHeld", Some(kept)) => kept,
+            // Asked again while a chat still runs on it, or the slot couldn't be read.
+            ("notHeld", None) if night_cover::still_has(id) => "inUse",
+            _ => answer,
+        }),
         "usage" => usage::take(state, server_id, params),
         _ => Err(DomainStateError::bad_request(
             "This Ghostex doesn't know that request.",
         )),
     }?;
-    Ok(json!({ "state": answer }))
+    // `keeps`: this Ghostex looks for a dropped token everywhere it may have kept one.
+    Ok(json!({ "state": answer, "keeps": true }))
 }
 
 pub(super) fn text<'a>(params: &'a Map<String, Value>, key: &str) -> &'a str {
@@ -92,6 +111,17 @@ pub(super) struct SwapRow {
 
 /// The slot whose account is `identity` (a saved account's `email:organization`).
 pub(super) fn swap_row(home: &Path, identity: &str) -> Option<SwapRow> {
+    find_row(home, |row| row.identity() == identity)
+}
+
+/// The slot of a Claude account's id, also when the account is no longer saved in Ghostex.
+pub(super) fn slot_of(home: &Path, account_id: &str) -> Option<SwapRow> {
+    find_row(home, |row| {
+        endpoint::id_of(Provider::Claude, &row.identity()) == account_id
+    })
+}
+
+fn find_row(home: &Path, is_it: impl Fn(&SwapRow) -> bool) -> Option<SwapRow> {
     let raw = std::fs::read(claude_resets::swap_root(home).join("sequence.json")).ok()?;
     let data: Value = serde_json::from_slice(&raw).ok()?;
     data["accounts"]
@@ -106,10 +136,8 @@ pub(super) fn swap_row(home: &Path, identity: &str) -> Option<SwapRow> {
                 organization_name: field("organizationName"),
                 account_uuid: field("uuid"),
             };
-            (row.identity() == identity
-                && slot.bytes().all(|byte| byte.is_ascii_digit())
-                && is_plain(&row.email))
-            .then_some(row)
+            (is_it(&row) && slot.bytes().all(|byte| byte.is_ascii_digit()) && is_plain(&row.email))
+                .then_some(row)
         })
 }
 
@@ -151,9 +179,9 @@ pub(super) enum Login {
 /// Reads the slot's saved login afresh. The login never leaves this function.
 pub(super) fn login(home: &Path, row: &SwapRow) -> Result<Login, DomainStateError> {
     claude_resets::forget_keychain_reads();
-    let saved = restore::saved_login(home, &row.slot, &row.email).map_err(|()| {
+    let saved = restore::newest_login(home, &row.slot, &row.email).map_err(|()| {
         DomainStateError::bad_request(
-            "The account's saved login couldn't be read from the Keychain. Unlock the computer, then try again.",
+            "The account's saved login couldn't be read. Unlock the computer, then try again.",
         )
     })?;
     let Some(saved) = saved else {
@@ -229,6 +257,14 @@ fn save(
     // no sign-in is.
     let uses = Some(text(params, "use")).filter(|uses| !uses.is_empty());
     if let Some(uses) = uses {
+        // The newest one counts, so one from the future could never be replaced.
+        let made_at = chrono::DateTime::parse_from_rfc3339(text(params, "madeAt")).ok();
+        let latest = chrono::Utc::now() + chrono::Duration::days(1);
+        if made_at.is_none_or(|at| at > latest) {
+            return Err(DomainStateError::bad_request(
+                "The two computers' clocks don't agree. Check the date on both.",
+            ));
+        }
         let sent_by = tokens::TokenFrom {
             server_id: server_id.to_string(),
             name: from_name.to_string(),
@@ -237,6 +273,7 @@ fn save(
             value: token,
             made_at: text(params, "madeAt"),
             ends_at: Some(text(params, "endsAt")).filter(|at| !at.is_empty()),
+            picked_at: text(params, "pickedAt"),
         };
         let uses = TokenUse::from_wire(uses);
         if tokens::keep_sent(&state.paths, &id, sent_by, sent, uses)
@@ -246,18 +283,25 @@ fn save(
         }
         // The account has a login here, or had one: night_cover.rs puts the token in its place
         // once it is over, and the account stays when the token goes.
+        let on_default_login = claude_resets::default_login_matches(home, email, organization)
+            && !default_login::default_login_signed_out(home);
         let has_own = match &holds {
-            None => {
-                claude_resets::default_login_matches(home, email, organization)
-                    && !default_login::default_login_signed_out(home)
-            }
+            None => on_default_login,
             Some(Login::SignIn | Login::SignedOut | Login::Nothing) => true,
             Some(Login::Token(_)) => night_cover::owns_slot(&id),
         };
         if has_own {
             night_cover::wake();
-            let runs = night_cover::on(&id).is_some();
-            return Ok(if runs { "saved" } else { "standsBy" });
+            let changes = holds == Some(Login::SignIn)
+                && !on_default_login
+                && tokens::here(&id).is_some_and(|here| here.changes);
+            return Ok(if night_cover::on(&id).is_some() {
+                "saved"
+            } else if changes {
+                "changing"
+            } else {
+                "standsBy"
+            });
         }
     }
     match &holds {
@@ -275,8 +319,11 @@ fn save(
             // knows can never renew again).
             let force = matches!(holds, Some(Login::Token(_) | Login::Nothing));
             let filed = existing.as_ref().map_or(email, |row| row.email.as_str());
-            let oauth = json!({ "accessToken": token, "scopes": ["user:inference"] });
-            let envelope = envelope(filed, organization, oauth, params);
+            let login = match &existing {
+                Some(row) => with_the_rest(home, row, token_login(token))?,
+                None => token_login(token),
+            };
+            let envelope = envelope(filed, organization, login, params);
             let mut arguments = vec!["import", "-"];
             if force {
                 arguments.push("--force");
@@ -391,7 +438,7 @@ pub(super) fn add_account(
 pub(super) fn envelope(
     email: &str,
     organization: &str,
-    oauth: Value,
+    login: Map<String, Value>,
     params: &Map<String, Value>,
 ) -> Value {
     let (organization_name, account_uuid) = (
@@ -407,9 +454,7 @@ pub(super) fn envelope(
             "uuid": account_uuid,
             "organizationUuid": organization,
             "organizationName": organization_name,
-            "credentials": {
-                "claudeAiOauth": oauth,
-            },
+            "credentials": login,
             "config": {
                 "oauthAccount": {
                     "emailAddress": email,
@@ -420,6 +465,29 @@ pub(super) fn envelope(
             },
         }],
     })
+}
+
+/// A token as Claude Swap and Claude keep it.
+pub(super) fn token_login(token: &str) -> Map<String, Value> {
+    let oauth = json!({ "accessToken": token, "scopes": ["user:inference"] });
+    Map::from_iter([("claudeAiOauth".to_string(), oauth)])
+}
+
+/// `login` with what Claude keeps beside the login the slot has now, such as the user's sign-ins
+/// to MCP servers, which would otherwise be gone with it.
+pub(super) fn with_the_rest(
+    home: &Path,
+    row: &SwapRow,
+    login: Map<String, Value>,
+) -> Result<Map<String, Value>, DomainStateError> {
+    if row.slot.is_empty() {
+        return Ok(login);
+    }
+    let mut all = restore::beside_login(home, &row.slot).map_err(|()| {
+        DomainStateError::bad_request("The account's saved login couldn't be read.")
+    })?;
+    all.extend(login);
+    Ok(all)
 }
 
 /// The account's token from `server_id`, and the slot that should hold it.
@@ -434,21 +502,42 @@ pub(super) fn held_slot(
 }
 
 /// Forgets the account's kept token when `server_id` sent it, and takes it out of the account's
-/// login. True when it was there. Not under [`changing`], which the second part takes itself.
-fn drop_kept(state: &AppState, server_id: &str, id: &str) -> Result<bool, DomainStateError> {
+/// login: "dropped", or "inUse" while something here still has it. `None` when it didn't. Not
+/// under [`changing`], which the second part takes itself.
+fn drop_kept(
+    state: &AppState,
+    server_id: &str,
+    id: &str,
+) -> Result<Option<&'static str>, DomainStateError> {
     let sent = tokens::views(&state.paths)
         .remove(id)
         .and_then(|view| view.from)
         .is_some_and(|from| from.server_id == server_id);
-    if sent {
-        if held::find(id).is_none() {
-            night_cover::end(state, id);
-        }
-        tokens::end(&state.paths, id).map_err(DomainStateError::bad_request)?;
-        // Computers this one had sent an earlier token drop that too.
-        super::send::wake();
+    if !sent {
+        return Ok(None);
     }
-    Ok(sent)
+    let forget = || tokens::end(&state.paths, id);
+    let gone = if held::find(id).is_none() {
+        night_cover::end(state, id, forget)?
+    } else {
+        forget().map_err(DomainStateError::bad_request)?;
+        true
+    };
+    // Computers this one had sent an earlier token drop that too.
+    super::send::wake();
+    Ok(Some(if gone { "dropped" } else { "inUse" }))
+}
+
+/// Deletes Claude Swap's copy of the slot's login before this one, if it is the token `sha256`.
+pub(super) fn forget_previous(home: &Path, row: &SwapRow, sha256: &str) {
+    claude_resets::forget_keychain_reads();
+    restore::forget_previous_login(home, &row.slot, &row.email, |login| {
+        serde_json::from_str::<Value>(login).is_ok_and(|login| {
+            login["claudeAiOauth"]["accessToken"]
+                .as_str()
+                .is_some_and(|token| held::fingerprint(token) == sha256)
+        })
+    });
 }
 
 fn drop_token(
@@ -471,6 +560,7 @@ fn drop_token(
         Login::Token(fingerprint) if fingerprint == held.token_sha256 => {}
         // The user signed in here since, or put a token of their own there.
         Login::Token(_) | Login::SignIn | Login::SignedOut => {
+            forget_previous(home, &row, &held.token_sha256);
             held::keep(&db, id, None)?;
             return Ok("signedInThere");
         }

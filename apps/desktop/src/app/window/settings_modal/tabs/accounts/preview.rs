@@ -195,7 +195,7 @@ impl AccountsTab {
                     }
                     "accounts-year-choose" | "accounts-year-choose-one" => Some(Step::Choose),
                     "accounts-year-back" => Some(Step::GoBack),
-                    "accounts-year-lost" => Some(Step::Lost),
+                    "accounts-year-lost" | "accounts-year-lost-checked" => Some(Step::Lost),
                     state if state.starts_with("accounts-year-done") => Some(Step::Done),
                     _ => Some(Step::Approve),
                 };
@@ -204,6 +204,10 @@ impl AccountsTab {
                     self.pane = Some(Pane::YearSignIn);
                     if state == "accounts-year-done-open" {
                         self.year.open = Some("claude-1".into());
+                    }
+                    if state == "accounts-year-lost-checked" {
+                        self.year.lost = Some("macbook".into());
+                        self.year.taken_out.insert("macbook".into());
                     }
                 }
             }

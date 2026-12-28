@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::send::{self, Failed};
-use super::{held, night_cover};
-use crate::cloud_boxes::long_token::{self as tokens, ComputerState};
+use super::{held, kept, night_cover};
+use crate::cloud_boxes::long_token::{self as tokens, ComputerState, Said};
 use crate::connected_computers::ConnectedComputer;
 use crate::server::AppState;
 
@@ -44,10 +44,13 @@ pub(super) fn answer(state: &AppState, server_id: &str) -> Value {
             "refused"
         } else if night_cover::on(&id).is_some() {
             "saved"
+        } else if night_cover::changes_soon(&id) {
+            "changing"
         } else {
             "standsBy"
         };
-        accounts.insert(id, json!({ "state": does }));
+        let kept_until = kept::until(&id).map(|at| at.to_rfc3339());
+        accounts.insert(id, json!({ "state": does, "keptUntil": kept_until }));
     }
     json!({ "accounts": accounts })
 }
@@ -141,18 +144,20 @@ fn due(every: Duration) -> Vec<ConnectedComputer> {
 fn ask(state: &AppState, computer: &ConnectedComputer) -> bool {
     let (knows, accounts) = match send::call(computer, json!({ "op": "about" })) {
         Ok(answer) => {
-            let accounts: BTreeMap<String, ComputerState> = answer["accounts"]
+            let accounts: BTreeMap<String, Said> = answer["accounts"]
                 .as_object()
                 .into_iter()
                 .flatten()
                 .filter_map(|(id, account)| {
                     let state = match account["state"].as_str()? {
                         "saved" => ComputerState::Ready,
+                        "changing" => ComputerState::Changing,
                         "standsBy" => ComputerState::StandsBy,
                         "refused" => ComputerState::Refused,
                         _ => return None,
                     };
-                    Some((id.clone(), state))
+                    let kept_until = account["keptUntil"].as_str().map(str::to_string);
+                    Some((id.clone(), Said { state, kept_until }))
                 })
                 .collect();
             (Knows::Yes, Some(accounts))

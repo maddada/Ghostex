@@ -7,10 +7,11 @@
 use serde::{Deserialize, Serialize};
 
 open_string_enum! {
-    /// What a computer does with an account's one-year sign-in. A normal sign-in that is there
-    /// always stays until it ends.
+    /// What a computer does with an account's one-year sign-in.
     TokenUse {
-        /// It takes over by itself then.
+        /// It takes the place of the normal sign-in, once the account's chats there are idle.
+        Now => "now",
+        /// A normal sign-in there goes on until it ends, then the one-year one takes over silently.
         AtTheEnd => "atTheEnd",
         /// The same, but the user goes on signing in there: they are reminded before the normal
         /// sign-in ends, and told when the one-year one took over.
@@ -62,6 +63,8 @@ open_string_enum! {
         Waiting => "waiting",
         /// The account runs on it there.
         OneYear => "oneYear",
+        /// It has it, and changes over once the account's chats there are idle.
+        Changing => "changing",
         /// It has it, and its normal sign-in runs until it ends.
         StandsBy => "standsBy",
         /// Its Ghostex is too old.
@@ -124,6 +127,9 @@ pub struct YearUse {
     pub server_id: String,
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub state: YearUseState,
+    /// Its earlier normal sign-in is locked away there and works until this day (RFC3339).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_until: Option<String>,
     /// A sentence a user reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
@@ -192,7 +198,7 @@ pub struct YearSignInResult {
     /// The accounts of this round, in order, done ones included.
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub round: Vec<String>,
-    /// Where normal sign-ins stay: "all", "none", or a computer's server id.
+    /// Where normal sign-ins stay: "none", or a computer's server id.
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub keep: String,
     #[serde(default, deserialize_with = "crate::de::null_as_default")]

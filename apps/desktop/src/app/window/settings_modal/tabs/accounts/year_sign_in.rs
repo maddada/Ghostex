@@ -26,7 +26,7 @@ use super::widgets::{account_badge, account_text};
 use super::year_state::{KEEP_NONE, Step, is_ready, year_use};
 use super::{AccountsTab, Pane};
 use ghostex_gx_protocol::year_sign_in::{
-    YearAccount, YearAccountState, YearCheck, YearComputer, YearReach, YearUseState,
+    YearAccount, YearAccountState, YearCheck, YearComputer, YearReach, YearUse, YearUseState,
 };
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -228,7 +228,7 @@ impl AccountsTab {
                 } else {
                     format!("{} one-year sign-ins ended", ended.len())
                 },
-                "Approve again and all your computers are set for another year.".into(),
+                again_detail(ended.len()),
                 "Approve again…",
                 Self::year_approve_again(ids(&ended)),
             )
@@ -239,9 +239,9 @@ impl AccountsTab {
                 if soon.len() == 1 {
                     format!("{}'s one-year sign-in ends {day}", names(&soon))
                 } else {
-                    format!("{} one-year sign-ins end {day}", soon.len())
+                    format!("One-year sign-ins end {day}")
                 },
-                "Approve again and all your computers are set for another year.".into(),
+                again_detail(soon.len()),
                 "Approve again…",
                 Self::year_approve_again(ids(&soon)),
             )
@@ -256,10 +256,10 @@ impl AccountsTab {
             let waits: Vec<String> = self
                 .year_computer_notes(false)
                 .into_iter()
-                .map(|(name, note)| format!(" {name}: {note}."))
+                .map(|(name, note)| format!(" {name} {note}."))
                 .collect();
             (
-                "Signed in to Claude for a year".into(),
+                "Signed in for a year".into(),
                 format!("{who}{}.{}", until.unwrap_or_default(), waits.concat()),
                 "Manage",
                 Self::year_step(Step::Done),
@@ -272,9 +272,9 @@ impl AccountsTab {
                     if known.len() == 1 && answer.computers.len() < 2 {
                         "Normal sign-ins end after about 30 days. Approve once and it lasts a year."
                     } else if known.len() == 1 {
-                        "Normal sign-ins end after about 30 days. Approve once for a year on all your computers."
+                        "Normal sign-ins end after about 30 days. Approve once for a year on all computers."
                     } else {
-                        "Normal sign-ins end after about 30 days. Approve each account once for a year on all your computers."
+                        "Normal sign-ins end after about 30 days. Approve each account once for a year on all computers."
                     }
                     .into(),
                     "Set up…",
@@ -638,7 +638,7 @@ impl AccountsTab {
             } else if account.needs_sign_in() {
                 Some(("Signed out, this fixes it".into(), true))
             } else if !account.eligible() {
-                Some(("Still only used when you pick it".into(), false))
+                Some(("Stays by hand only".into(), false))
             } else {
                 None
             };
@@ -716,15 +716,19 @@ impl AccountsTab {
         );
         let keep_detail = match kept {
             Some(computer) => format!(
-                "For claude.ai's connectors and Remote Control. Ghostex goes on reminding you on {} before a normal sign-in ends.",
+                "claude.ai's connectors, Remote Control and exact usage keep working on {}. When a normal sign-in ends there, the one-year one takes over.",
                 computer.name
             ),
-            None => "You sign in nowhere any more. Pick a computer if you use claude.ai's connectors or Remote Control.".to_string(),
+            None => "claude.ai's connectors and Remote Control stop everywhere. Usage shows only the 5-hour and weekly limits.".to_string(),
         };
         let stops = settings_list_item_wrapped_with_status(
             p,
             ListItemStatus::Warning,
-            "What stops with a one-year sign-in",
+            if kept.is_some() && picked.len() > 1 {
+                "What stops on the other computers"
+            } else {
+                "What stops with a one-year sign-in"
+            },
             div()
                 .child("claude.ai's own connectors (Slack, Gmail, Drive and others) and Remote Control. Connectors you set up in Ghostex keep working, and so do your chats, models and limits.")
                 .into_any_element(),
@@ -783,14 +787,8 @@ impl AccountsTab {
         );
         if computers.len() > 1 {
             parts.extend(
-                settings_section(
-                    p,
-                    "Computers",
-                    Some("A one-year sign-in works like a password, so pick only computers that are yours.".into()),
-                    None,
-                    computer_rows,
-                )
-                .map(IntoElement::into_any_element),
+                settings_section(p, "Computers", None, None, computer_rows)
+                    .map(IntoElement::into_any_element),
             );
         }
         parts.extend(
@@ -802,19 +800,11 @@ impl AccountsTab {
                 vec![
                     settings_list_item_wrapped(
                         p,
-                        "How the change happens",
-                        div()
-                            .child("Nobody is signed out. A normal sign-in runs until it ends, within 30 days, and the one-year one then takes over by itself.")
-                            .into_any_element(),
-                        None,
-                    ),
-                    stops,
-                    settings_list_item_wrapped(
-                        p,
-                        "Keep signing in normally on",
+                        "Keep the normal sign-in on",
                         div().child(keep_detail).into_any_element(),
                         Some(picker),
                     ),
+                    stops,
                 ],
             )
             .map(IntoElement::into_any_element),
@@ -961,10 +951,15 @@ impl AccountsTab {
                 ],
             ),
             YearAccountState::Failed => (
-                format!("{name} isn't done"),
-                row.detail
-                    .clone()
-                    .unwrap_or_else(|| "It didn't work. Nothing has changed.".into()),
+                match &row.detail {
+                    Some(_) => format!("{name} isn't done"),
+                    None => "Claude didn't accept it".into(),
+                },
+                row.detail.clone().unwrap_or_else(|| {
+                    format!(
+                        "Nothing has changed for {name}. Try again, or skip it and come back later."
+                    )
+                }),
                 vec![skip(self, cx), again(self, "Try again".into(), true, cx)],
             ),
             YearAccountState::Approving => {
@@ -1275,8 +1270,9 @@ impl AccountsTab {
                 let said = match with.state {
                     YearUseState::OneYear => "One-year sign-in".to_string(),
                     YearUseState::StandsBy => {
-                        "Normal sign-in, the one-year one takes over when it ends".to_string()
+                        "Normal sign-in, the one-year one steps in when it ends".to_string()
                     }
+                    YearUseState::Changing => "Changes over when its chats are idle".to_string(),
                     YearUseState::Older => with
                         .detail
                         .clone()
@@ -1289,7 +1285,7 @@ impl AccountsTab {
                         YearReach::On => "Gets it now".to_string(),
                         YearReach::Older => "Waits for its Ghostex update".to_string(),
                         YearReach::NoAccess => computer.detail.clone().unwrap_or_default(),
-                        _ => "Gets it when it's on again".to_string(),
+                        _ => "Waits until it's on again".to_string(),
                     },
                     YearUseState::Removing => "Gives it back when it's on".to_string(),
                     _ => "Not set up".to_string(),
@@ -1545,11 +1541,6 @@ impl AccountsTab {
         hide: bool,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let this = self
-            .year
-            .this_computer()
-            .map(|computer| computer.server_id.clone())
-            .unwrap_or_default();
         let mut chosen: Vec<String> = Vec::new();
         let mut rows: Vec<AnyElement> = Vec::new();
         for account in accounts {
@@ -1559,7 +1550,7 @@ impl AccountsTab {
             }) else {
                 continue;
             };
-            let runs = year_use(row, &this).is_some_and(|with| with.state == YearUseState::OneYear);
+            let detail = self.year_way_back(row);
             let ticked = self.year.accounts.get(&id).copied().unwrap_or(true);
             if ticked {
                 chosen.push(id.clone());
@@ -1570,11 +1561,7 @@ impl AccountsTab {
                 ticked,
                 self.year_badge(p, account),
                 account_text(&account.shown_name(), hide),
-                if runs {
-                    "Its normal sign-in here has ended, so you sign in again".to_string()
-                } else {
-                    "Its normal sign-in here goes on".to_string()
-                },
+                detail,
                 None,
                 Some(Box::new(move |page, _window, _cx| {
                     page.year.accounts.insert(id.clone(), !ticked);
@@ -1610,35 +1597,53 @@ impl AccountsTab {
             p,
             "Back to normal sign-ins",
             None,
-            "Every computer gives its one-year sign-ins back. Where the normal one has ended, the account asks you to sign in again.",
+            "Each computer kept its earlier sign-in, which works until about 30 days after it was made.",
         )];
         parts.extend(settings_section(p, "", None, None, rows).map(IntoElement::into_any_element));
-        parts.extend(
-            settings_section(
-                p,
-                "",
-                None,
-                None,
-                vec![settings_list_item_wrapped(
-                    p,
-                    "Delete them at Claude too",
-                    div()
-                        .child("Until you do, they stay valid for the rest of their year.")
-                        .into_any_element(),
-                    Some(self.year_button(
-                        p,
-                        "accounts-year-back-claude",
-                        "Open Claude's page",
-                        false,
-                        Self::year_open_url(CLAUDE_TOKENS_URL.to_string()),
-                        cx,
-                    )),
-                )],
-            )
-            .map(IntoElement::into_any_element),
-        );
-        parts.push(self.year_footer(p, "Chats that are running go on.", vec![cancel, go]));
+        parts.push(self.year_footer(
+            p,
+            "Chats that are running go on and change over when they're idle.",
+            vec![cancel, go],
+        ));
         parts
+    }
+
+    /// What an account runs on after going back.
+    fn year_way_back(&self, row: &YearAccount) -> String {
+        let computers = self.year.known_computers();
+        let kept = |with: &YearUse| {
+            with.kept_until
+                .as_deref()
+                .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                .is_some_and(|at| at > chrono::Utc::now())
+        };
+        let (mut back, mut over) = (Vec::new(), Vec::new());
+        for computer in &computers {
+            let Some(with) = year_use(row, &computer.server_id) else {
+                continue;
+            };
+            match with.state {
+                YearUseState::StandsBy | YearUseState::Changing => back.push(computer.name.clone()),
+                YearUseState::OneYear if kept(with) => back.push(computer.name.clone()),
+                YearUseState::OneYear => over.push(computer.name.clone()),
+                _ => {}
+            }
+        }
+        match (back.is_empty(), over.is_empty()) {
+            (_, true) if back.len() > 1 => {
+                "Its normal sign-in comes back at once on every computer".to_string()
+            }
+            (_, true) => "Its normal sign-in comes back at once".to_string(),
+            (true, _) if over.len() > 1 => {
+                "Its normal sign-in has ended, so you sign in again on each computer".to_string()
+            }
+            (true, _) => "Its normal sign-in has ended, so you sign in again".to_string(),
+            _ => format!(
+                "Its normal sign-in comes back at once on {}. You sign in again on {}",
+                joined(&back),
+                joined(&over)
+            ),
+        }
     }
 
     fn render_year_lost(
@@ -1655,49 +1660,37 @@ impl AccountsTab {
             .into_iter()
             .filter(|computer| !computer.this)
             .collect();
-        let Some(lost) = others
+        if others.is_empty() {
+            return Vec::new();
+        }
+        // Nothing is picked beforehand: opening Claude's page takes the picked one out.
+        let lost = others
             .iter()
             .find(|computer| Some(&computer.server_id) == self.year.lost.as_ref())
-            .or(others.first())
-            .cloned()
-        else {
-            return Vec::new();
-        };
+            .cloned();
+        let mut options: Vec<ComputerOption> = others.iter().map(option).collect();
+        if lost.is_none() {
+            options.insert(0, ComputerOption::choice("", "Pick a computer"));
+        }
         let picker = computer_dropdown(
             p,
             "accounts-year-lost-computer",
-            others.iter().map(option).collect(),
-            &lost.server_id,
+            options,
+            lost.as_ref().map_or("", |lost| lost.server_id.as_str()),
             ComputerDropdownLook::fixed(180.0),
             |page: &mut Self, picked, _window, cx| {
-                page.year.lost = Some(picked);
+                page.year.lost = Some(picked).filter(|id: &String| !id.is_empty());
                 cx.notify();
             },
             window,
             cx,
         );
-        let name = lost.name.clone();
-        let out = self.year.taken_out.contains(&lost.server_id) && !lost.chosen;
-        let take_out = if out {
-            div()
-                .text_size(px(12.5))
-                .text_color(hsla(p.muted))
-                .child("Taken out")
-                .into_any_element()
-        } else {
-            let id = lost.server_id.clone();
-            self.year_button(
-                p,
-                "accounts-year-take-out",
-                "Take it out",
-                true,
-                Box::new(move |page, _window, cx| {
-                    page.year.taken_out.insert(id.clone());
-                    page.ask_year(json!({ "operation": "longTokenLost", "serverId": id }), cx)
-                }),
-                cx,
-            )
-        };
+        let name = lost
+            .as_ref()
+            .map_or("that computer", |lost| lost.name.as_str());
+        let opened = lost
+            .as_ref()
+            .is_some_and(|lost| self.year.taken_out.contains(&lost.server_id));
         let has: Vec<(&Account, YearAccount)> = accounts
             .iter()
             .filter_map(|account| Some((account, self.year.account(&account.id())?.clone())))
@@ -1738,31 +1731,60 @@ impl AccountsTab {
                 format!("{} stopped working.", joined(&stopped))
             });
         }
-        let check_detail = if !asking.is_empty() {
-            "Asking Claude…".to_string()
-        } else if said.is_empty() {
-            "Ghostex asks Claude whether the old ones really stopped working.".to_string()
-        } else {
-            said.join(" ")
-        };
         let ids: Vec<String> = has.iter().map(|(account, _)| account.id()).collect();
         let count = has.len();
-        let open = self.year_button(
-            p,
-            "accounts-year-claude",
-            "Open Claude's page",
-            false,
-            Self::year_open_url(CLAUDE_TOKENS_URL.to_string()),
-            cx,
-        );
-        let check = self.year_button(
-            p,
-            "accounts-year-check",
-            "Check",
-            false,
-            Self::year_ask(json!({ "operation": "longTokenCheck" })),
-            cx,
-        );
+        let delete_detail = if !asking.is_empty() {
+            "Asking Claude whether the old ones stopped working…".to_string()
+        } else if !said.is_empty() {
+            said.join(" ")
+        } else {
+            let had = lost
+                .as_ref()
+                .map(|lost| format!("{} had {}. ", lost.name, counted(count, "account")));
+            format!(
+                "{}Delete the Claude Code sign-ins of each {} on Claude's page. Ghostex then checks that the old ones really stopped working.",
+                had.as_deref().unwrap_or_default(),
+                if had.is_some() { "one" } else { "account" },
+            )
+        };
+        let open = {
+            let id = lost.as_ref().map(|lost| lost.server_id.clone());
+            settings_sized_button(
+                p,
+                "accounts-year-claude",
+                "Open Claude's page",
+                None,
+                None,
+                if opened {
+                    SizedButtonVariant::Outline
+                } else {
+                    SizedButtonVariant::Primary
+                },
+                SizedButtonSize::Sm,
+                id.is_none(),
+                id.is_none().then(|| "Pick the computer first.".into()),
+                move |page: &mut Self, window, cx| {
+                    let Some(id) = id.clone() else {
+                        return;
+                    };
+                    if page.year.taken_out.insert(id.clone()) {
+                        page.ask_year(json!({ "operation": "longTokenLost", "serverId": id }), cx);
+                    }
+                    Self::year_open_url(CLAUDE_TOKENS_URL.to_string())(page, window, cx);
+                },
+                cx,
+            )
+        };
+        let check = opened.then(|| {
+            self.year_button(
+                p,
+                "accounts-year-check",
+                "Check now",
+                true,
+                Self::year_ask(json!({ "operation": "longTokenCheck" })),
+                cx,
+            )
+        });
         let again = self.year_button(
             p,
             "accounts-year-renew",
@@ -1783,7 +1805,7 @@ impl AccountsTab {
             p,
             "A computer is lost or sold",
             None,
-            "Only Claude can shut a computer out for good. Do these four in order.",
+            "Only Claude can shut a computer out for good. Ghostex takes you there and then sets up the others again.",
         )];
         parts.extend(
             settings_section(
@@ -1795,27 +1817,26 @@ impl AccountsTab {
                     step(
                         "Which computer is gone?",
                         format!(
-                            "Ghostex stops sending anything to {name}, and tells it to drop what it has if it ever comes back."
+                            "Ghostex stops sending anything to {name} and tells it to drop them if it ever comes back."
                         ),
-                        h_flex()
-                            .gap(px(8.0))
-                            .items_center()
-                            .child(picker)
-                            .child(take_out)
-                            .into_any_element(),
+                        picker,
                     ),
                     step(
                         "Delete the sign-ins at Claude",
-                        format!(
-                            "Delete the Claude Code sign-ins of {} on Claude's page. If you have several, switch accounts there.",
-                            if count == 1 { "your account".to_string() } else { format!("each of your {count} accounts") }
-                        ),
-                        open,
+                        delete_detail,
+                        h_flex()
+                            .gap(px(8.0))
+                            .items_center()
+                            .child(open)
+                            .children(check)
+                            .into_any_element(),
                     ),
-                    step("Check that they stopped", check_detail, check),
                     step(
                         "Approve your accounts again",
-                        "Deleting stops your other computers too. After you approve again they get new ones by themselves.".to_string(),
+                        format!(
+                            "Deleting stops your other computers too. After {} they get new sign-ins by themselves.",
+                            counted(count, "approval")
+                        ),
                         again,
                     ),
                 ],
@@ -1834,6 +1855,15 @@ impl AccountsTab {
         }
         parts
     }
+}
+
+fn again_detail(accounts: usize) -> String {
+    let which = if accounts == 1 {
+        "it".to_string()
+    } else {
+        format!("your {accounts} accounts")
+    };
+    format!("Approve {which} again and all computers are set for another year.")
 }
 
 fn option(computer: &YearComputer) -> ComputerOption {

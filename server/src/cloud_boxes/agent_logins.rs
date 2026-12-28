@@ -98,6 +98,8 @@ pub(super) struct Token {
     /// "" when they didn't know. It then has no end day; never invent one.
     pub(super) made_on: Option<String>,
     pub(super) sealed: String,
+    /// It is known to be this account's: Claude named its organization, or the user said so.
+    pub(super) sure: bool,
 }
 
 impl Token {
@@ -130,13 +132,14 @@ impl StoredLogin {
             made_at: self.allowed_at.clone(),
             made_on: self.made_on.clone(),
             sealed: self.sealed_token.clone()?,
+            sure: false,
         })
     }
 }
 
 impl Store {
-    /// The account's one token. An older Ghostex can have made a newer one for boxes only, so the
-    /// newest counts.
+    /// The account's one token. One made for boxes only was never compared with the account, so it
+    /// counts only while the computers have none that works.
     pub(super) fn token(&self, account_id: &str) -> Option<Token> {
         let boxes = self.logins.get(account_id).and_then(StoredLogin::token);
         let computers = self.long_tokens.get(account_id).and_then(|long| {
@@ -144,10 +147,13 @@ impl Store {
                 made_at: long.made_at.clone(),
                 made_on: long.made_on.clone(),
                 sealed: long.sealed_token.clone()?,
+                sure: long.sure,
             })
         });
         match (boxes, computers) {
-            (Some(boxes), Some(computers)) if made(&boxes.made_at) > made(&computers.made_at) => {
+            (Some(boxes), Some(computers))
+                if computers.ended() && made(&boxes.made_at) > made(&computers.made_at) =>
+            {
                 Some(boxes)
             }
             (boxes, computers) => computers.or(boxes),
@@ -167,7 +173,7 @@ impl Store {
                 },
             );
         }
-        if uses.computers || self.long_tokens.contains_key(account_id) {
+        if uses.computers || (token.sure && self.long_tokens.contains_key(account_id)) {
             let long = self.long_tokens.entry(account_id.to_string()).or_default();
             // `keep_sent` names the sender again for one that another computer made.
             if long.made_at != token.made_at {
@@ -176,6 +182,7 @@ impl Store {
             long.made_at = token.made_at.clone();
             long.made_on = token.made_on.clone();
             long.sealed_token = Some(token.sealed.clone());
+            long.sure = token.sure;
         }
     }
 }
@@ -409,7 +416,12 @@ pub(super) fn accept(
     asked_for: &str,
     account_id: &str,
 ) -> Result<(), String> {
-    let Some(Run::Asks { uses, asks, token }) = run_for(asked_for, Uses::default()) else {
+    let Some(Run::Asks {
+        uses,
+        asks,
+        mut token,
+    }) = run_for(asked_for, Uses::default())
+    else {
         return Err("That approval is no longer open. Try again.".to_string());
     };
     let allowed = match asks {
@@ -420,6 +432,7 @@ pub(super) fn accept(
     if !allowed {
         return Err("That approval belongs to another account. Try again.".to_string());
     }
+    token.sure = true;
     update_store(paths, |store| store.put_token(account_id, &token, uses))?;
     cancel_run(asked_for);
     Ok(())
@@ -771,23 +784,30 @@ fn place(
     if cancel.load(Ordering::SeqCst) {
         return Err(CANCELLED.to_string().into());
     }
+    let asks = asks(person, people, checked.organization.as_deref());
     let token = Token {
         made_at: crate::domain::params::now_iso(),
         made_on: None,
         sealed: crate::vault::seal(&state.paths, value)?,
+        sure: asks.is_none(),
     };
     // The other page may have joined, or left, while the approval waited.
     let uses = run_for(&person.id, Uses::default()).map_or(Uses::default(), |run| run.uses());
-    let asks = asks(person, people, checked.organization.as_deref())
-        // Cloud Boxes has no way to ask, and never knew.
-        .filter(|asks| uses.computers || *asks != Asks::Unsure);
-    if let Some(asks) = asks {
+    // Cloud Boxes has no way to ask, and never knew.
+    if let Some(asks) = asks.filter(|asks| uses.computers || *asks != Asks::Unsure) {
         return Err(Unsaved::Asks(asks, token));
     }
+    let mut cancelled = false;
     update_store(&state.paths, |store| {
-        store.put_token(&person.id, &token, uses);
-    })
-    .map_err(Unsaved::from)
+        cancelled = cancel.load(Ordering::SeqCst);
+        if !cancelled {
+            store.put_token(&person.id, &token, uses);
+        }
+    })?;
+    if cancelled {
+        return Err(CANCELLED.to_string().into());
+    }
+    Ok(())
 }
 
 /// Where `claude setup-token` hands its approval page: `$BROWSER` is a two-line script that writes
