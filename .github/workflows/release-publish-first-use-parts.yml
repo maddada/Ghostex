@@ -8,6 +8,15 @@ name: GPUI release - publish first-use parts
 # dedicated manual entry point to build, sign, attest and publish ONLY the
 # first-use parts from `main` — never from a branch, never automatically, and
 # never from a trial run's artifacts.
+#
+# Operator rules:
+# - If publishing breaks off partway through, use "Re-run failed jobs" on that
+#   run, never a new dispatch: a new dispatch rebuilds with new timestamped
+#   signatures (different bytes), and an archive already uploaded without its
+#   .sha256 sidecar can never be replaced.
+# - Never start this workflow while a "Release Ghostex" run is in progress:
+#   both would build the same part versions with different bytes, and the
+#   second upload would be refused.
 
 on:
   workflow_dispatch:
@@ -57,6 +66,7 @@ jobs:
     uses: ./.github/workflows/release-gpui-first-use-parts.yml
     with:
       publish: true
+      all_or_nothing: true
     secrets:
       APPLE_DEVELOPER_ID_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
       APPLE_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
