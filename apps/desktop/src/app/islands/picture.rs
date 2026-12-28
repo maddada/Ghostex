@@ -46,6 +46,11 @@ use super::body::Body;
 use super::doorstep::doorstep;
 use super::stage::IslandsStage;
 
+/// What the strip may take in a frame that lays out a chat for one to do so in every frame.
+const QUICK: Duration = Duration::from_millis(3);
+/// Where it takes longer, how many times as long the chats keep their pictures until the next.
+const REST: u32 = 5;
+const REST_MOST: Duration = Duration::from_millis(150);
 /// How long a picture stands before what its chat said since is worth a live frame.
 const FRESH: Duration = Duration::from_millis(100);
 /// The same for a chat in the overview, where it is worth another picture.
@@ -134,7 +139,8 @@ pub(super) struct Pictures {
     seen: HashSet<ContentId>,
     /// The one chat this frame may lay out (`whose_turn`).
     turn: Option<ContentId>,
-    took_turn: Option<Instant>,
+    /// When the last one had its turn, and how long the strip took in that frame.
+    last_turn: Option<(Instant, Duration)>,
     focused: Option<ContentId>,
     /// In the overview, this frame has drawn the one chat it may for the sake of its picture.
     spent: bool,
@@ -155,7 +161,7 @@ impl Pictures {
         self.live = std::mem::take(&mut self.live_now);
         self.turn = self.whose_turn(focused, chats);
         if self.turn.is_some() {
-            self.took_turn = Some(Instant::now());
+            self.last_turn = Some((Instant::now(), Duration::ZERO));
         }
         self.focused = focused;
         self.seen.clear();
@@ -202,11 +208,31 @@ impl Pictures {
             Some((need, age, chat.id))
         });
         let (need, _, id) = waiting.max()?;
-        let rests = gpui::measure::trying("TRY_TURN").unwrap_or(0.0) as u64;
-        let lately = self
-            .took_turn
-            .is_some_and(|at| at.elapsed() < Duration::from_millis(rests));
-        (need == 3 || !self.sliding || !lately).then_some(id)
+        (need == 3 || self.turn_in().is_zero()).then_some(id)
+    }
+
+    /// How long the chats that have something to show keep it for now.
+    ///
+    /// CDXC:Islands 2026-12-28 WHY:
+    /// A gap in hand gives the chats another size with every step. Where laying one out takes longer
+    /// than a frame has, one in every frame would drop them all, and the gap would trail behind the
+    /// pointer. So there the text wraps anew a few times a second and the edges stay smooth.
+    fn turn_in(&self) -> Duration {
+        static TRY_OFTEN: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("TRY_OFTEN").is_some());
+        match self.last_turn {
+            Some((at, took)) if self.sliding && !*TRY_OFTEN && took > QUICK => {
+                let rest = (took * REST).min(REST_MOST);
+                rest.saturating_sub(at.elapsed())
+            }
+            _ => Duration::ZERO,
+        }
+    }
+
+    /// The strip took this long to lay out and paint in the frame just drawn.
+    pub(super) fn drawn_in(&mut self, took: Duration) {
+        if let (Some(_), Some(last)) = (self.turn, &mut self.last_turn) {
+            last.1 = took;
+        }
     }
 
     /// Whether there is a picture of it.
@@ -355,7 +381,7 @@ impl Pictures {
         if let Some(picture) = self.kept.get(&look.id) {
             let fits = same_size(picture.place.size, look.place.size);
             if self.sliding && !fits {
-                self.due_in(Duration::ZERO);
+                self.due_in(self.turn_in());
             } else if self.sliding && picture.stale {
                 self.due_in(FRESH.saturating_sub(picture.taken.elapsed()));
             }
