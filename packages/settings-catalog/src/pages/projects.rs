@@ -15,11 +15,11 @@ pub(crate) fn project_settings() -> Section {
         "projectSettings",
         "Worktrees, docs and tickets",
         vec![
-            row("worktreeCommand", "Run in new worktrees", "Pick a project to give it its own. Runs in the folder of every new worktree before an agent starts in it, for example to install what the project needs or copy its .env file."),
-            row("docsDirectory", "Extra docs folder", "Pick a project to give it its own. One more folder the Files view shows for that project, beside its own docs."),
-            row("projectLinearApiKey", "Linear key", "Pick a project to give it its own. Without one it uses its workspace's key, else the one every project shares. Linear tickets show once a key applies to the project."),
-            row("ticketKey", "Ticket key", "Pick a project to give it its own: the three letters in front of its ticket numbers on the board."),
-            row("beadsDirectory", "Beads folder", "Pick a project to give it its own: where its tickets are kept (its .beads folder)."),
+            row("worktreeCommand", "Run in new worktrees", "Runs in the folder of every new worktree of this project before an agent starts in it, for example to install what the project needs or copy its .env file."),
+            row("docsDirectory", "Extra docs folder", "One more folder the Files view shows for this project, beside the project's own docs. It can be anywhere on this computer."),
+            row("projectLinearApiKey", "Linear key", "Lets Ghostex show and update this project's Linear tickets. You make one in Linear, under Settings → Security & access → Personal API keys. A project without its own uses its workspace's key, else the one every project shares."),
+            row("ticketKey", "Ticket key", "The three letters in front of this project's ticket numbers on the board."),
+            row("beadsDirectory", "Beads folder", "Where this project's tickets are kept (its .beads folder). With none, it is the project's own folder."),
         ],
     )
 }
@@ -30,9 +30,9 @@ pub(crate) fn cloud_box() -> Section {
         "projectCloudBox",
         "Cloud box",
         vec![
-            row("projectCloudBoxDefaults", "New boxes start on", "Pick a project: the service and machine size its new cloud boxes start with."),
-            row("projectCloudBoxSnapshots", "Snapshots", "Pick a project: its saved boxes. New boxes start as a copy of the one in use. Use another one, update it from a box that is running, or delete one."),
-            row("projectCloudBoxSecrets", "Files and keys it gets", "Pick a project: the .env files and keys a cloud box gets each time one starts. They are read from this computer and never saved in a snapshot."),
+            row("projectCloudBoxDefaults", "New boxes start on", "The service and machine size a new cloud box of this project starts with. You connect services in Settings › Cloud Boxes."),
+            row("projectCloudBoxSnapshots", "Snapshots", "A saved box of this project. New boxes start as a copy of the one in use, so nothing has to be installed again."),
+            row("projectCloudBoxSecrets", "Files and keys it gets", "The .env files and keys a cloud box of this project gets each time one starts, with the values on this computer. They are never saved in a snapshot."),
         ],
     )
 }
@@ -43,14 +43,14 @@ pub(crate) fn every_project() -> Section {
         "everyProject",
         "For every project",
         vec![
-            row("globalWorktreeCommand", "Run in new worktrees", "Runs in the folder of every new worktree before an agent starts in it. A project with its own command, or its own setup file you trusted, runs that one."),
-            row("globalDocsDirectory", "Extra docs folder", "One more folder the Files view shows in every project, beside the project's own docs."),
-            row("globalWorktreesFolder", "New worktrees go in", "Each project gets its own folder in it. With none, new worktrees are made beside the project."),
-            row("defaultProjectsFolder", "New projects go in", "Add Project opens here, and new projects are made here, like ~/dev. With none, it suggests the folder your current project is in, and remembers where you make your first new project."),
+            row("globalWorktreeCommand", "Run in new worktrees", "Runs in the folder of every new worktree before an agent starts in it, for example to install what the project needs. A project with its own command, or its own setup file you trusted, runs that one."),
+            row("globalDocsDirectory", "Extra docs folder", "One more folder the Files view shows in every project, beside the project's own docs. A project with its own folder shows that one."),
+            row("globalWorktreesFolder", "New worktrees go in", "Each project gets its own folder in it, for example to keep worktrees on a second disk. With none, new worktrees are made beside the project. The ones you have stay where they are."),
+            row("defaultProjectsFolder", "New projects go in", "Add Project opens here, and new projects are made here. With none, it suggests the folder your current project is in, and remembers where you make your first new project."),
             // Where chats without a project start (server/src/no_project/project.rs
             // `place_home_cwd`, where the decision is).
-            row("noProjectChatsFolder", "Chats without a project start in", "Keeps the files these chats make together, like ~/Scratch. Made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder."),
-            row("docsFolders", "Folders Files looks for docs in", "More folders of your projects the Files view looks in, with commas between them, on top of docs, artifacts, ai and tmp."),
+            row("noProjectChatsFolder", "Chats without a project start in", "Keeps the files these chats make together. The folder is made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder."),
+            row("docsFolders", "Folders Files looks for docs in", "The Files view always looks in docs, artifacts, ai and tmp, also one folder down, and for Markdown, HTML and Excalidraw files at the top of the project. Add more folders of your projects here, with commas between them."),
         ],
     )
 }

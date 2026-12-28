@@ -76,7 +76,7 @@ impl OwnValue {
     fn help(self) -> &'static str {
         match self {
             Self::WorktreeCommand => {
-                "Runs in the folder of every new worktree before an agent starts in it, for example to install what the project needs or copy its .env file."
+                "Runs in the folder of every new worktree of this project before an agent starts in it, for example to install what the project needs or copy its .env file."
             }
             Self::DocsFolder => {
                 "One more folder the Files view shows for this project, beside the project's own docs. It can be anywhere on this computer."

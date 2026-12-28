@@ -102,7 +102,7 @@ impl SharedValue {
                 "Add Project opens here, and new projects are made here. With none, it suggests the folder your current project is in, and remembers where you make your first new project."
             }
             Self::ChatsFolder => {
-                "Keeps the files these chats make together. The folder is made when it isn't there yet. Chats you already have keep their folder."
+                "Keeps the files these chats make together. The folder is made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder."
             }
             Self::FilesFolders => {
                 "The Files view always looks in docs, artifacts, ai and tmp, also one folder down, and for Markdown, HTML and Excalidraw files at the top of the project. Add more folders of your projects here, with commas between them."

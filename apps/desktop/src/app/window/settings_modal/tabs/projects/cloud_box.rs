@@ -728,7 +728,7 @@ impl ProjectsTab {
                 label: ghostex_i18n::tr_args("Snapshot “{name}”", &[("name", &snapshot.name)])
                     .into(),
                 help: Some(
-                    "A saved box. New boxes start as a copy of the one in use, so nothing has to be installed again."
+                    "A saved box of this project. New boxes start as a copy of the one in use, so nothing has to be installed again."
                         .into(),
                 ),
                 value: snapshot_facts(&snapshot),
@@ -748,7 +748,7 @@ impl ProjectsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         const LABEL: &str = "Files and keys it gets";
-        const HELP: &str = "Copied to a cloud box each time one starts, with the values on this computer. They are never saved in a snapshot.";
+        const HELP: &str = "The .env files and keys a cloud box of this project gets each time one starts, with the values on this computer. They are never saved in a snapshot.";
         let project_id = project.project_id.clone();
         let key = format!("{project_id}:boxFiles");
         if self.typed(&key).is_none() {
