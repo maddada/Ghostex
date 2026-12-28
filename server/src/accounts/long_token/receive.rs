@@ -222,7 +222,10 @@ pub(super) fn bring_home(home: &Path, row: &SwapRow) -> Result<bool, DomainState
     }
     // `cswap switch` saves what `~/.claude` holds into the slot it leaves. A one-year token there
     // names no account, so it can land on a newer sign-in, which is then only in the slot's
-    // previous copy.
+    // previous copy. Anywhere else that copy is the ended sign-in a token took the place of.
+    if !night_cover::has_sign_in(&endpoint::id_of(Provider::Claude, &row.identity())) {
+        return Ok(false);
+    }
     let previous = restore::previous_login(home, &row.slot, &row.email)
         .filter(|login| kind(Some(login.clone())) == Login::SignIn)
         .filter(|login| restore::is_new_sign_in(login))
@@ -349,7 +352,7 @@ fn save(
         let has_own = match &holds {
             None => on_default_login,
             Some(Login::SignIn | Login::SignedOut | Login::Nothing) => true,
-            Some(Login::Token(_)) => night_cover::owns_slot(&id) || night_cover::still_has(&id),
+            Some(Login::Token(_)) => night_cover::is_covered(&id),
         };
         if has_own {
             night_cover::wake();
@@ -424,6 +427,9 @@ fn save(
         DomainStateError::bad_request("Claude Swap there didn't keep the token. Try again.")
     })?;
     let db = crate::storage::open_gxserver_database(&state.paths).map_err(store::error)?;
+    if let Some(before) = held::find_any(&id).filter(|held| held.token_sha256 != sent) {
+        night_cover::note_earlier(&db, &id, &before.token_sha256)?;
+    }
     let known = uses.is_some() || held::find(&id).is_some_and(|held| held.token_sha256 == sent);
     held::keep(
         &db,
@@ -659,10 +665,11 @@ fn drop_token(
                 sign_out(state, &db, &held, &SwapRow { slot, ..row })?;
             }
         }
-        if on_default(home, &held.token_sha256) {
+        if on_default(home, &held.token_sha256) || !night_cover::earlier_gone(home, id, None)? {
             return Ok("inUse");
         }
         held::keep(&db, id, None)?;
+        night_cover::forget_earlier(&db, id)?;
         return Ok("dropped");
     };
     bring_home(home, &row)?;
@@ -670,10 +677,17 @@ fn drop_token(
     if holds != Login::Token(held.token_sha256.clone()) {
         // The user signed in here since, or put a token of their own there. A chat may still run
         // on the sent one, or the new sign-in is only with a Claude that runs.
-        return Ok(if !night_cover::clear(home, &row, &held.token_sha256)? {
+        let gone = night_cover::clear(home, &row, &held.token_sha256)?
+            && night_cover::earlier_gone(home, id, Some(&row))?;
+        return Ok(if !gone {
+            // So that a sign-in the token lands on again is found.
+            if holds == Login::SignIn && !held.left {
+                held::keep(&db, id, Some(Held { left: true, ..held }))?;
+            }
             "inUse"
         } else {
             held::keep(&db, id, None)?;
+            night_cover::forget_earlier(&db, id)?;
             if holds == Login::Nothing {
                 "notHeld"
             } else {
@@ -693,10 +707,11 @@ fn drop_token(
         ));
     }
     sign_out(state, &db, &held, &row)?;
-    if on_default(home, &held.token_sha256) {
+    if on_default(home, &held.token_sha256) || !night_cover::earlier_gone(home, id, None)? {
         return Ok("inUse");
     }
     held::keep(&db, id, None)?;
+    night_cover::forget_earlier(&db, id)?;
     Ok("dropped")
 }
 

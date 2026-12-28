@@ -86,8 +86,14 @@ const TRY_AGAIN_AFTER_MINUTES: i64 = 60;
 const SLOT_EVERY: Duration = Duration::from_secs(5 * 60);
 /// How long "is signed out" waits for a cover that would say it better.
 const BELL_HELD_SECONDS: i64 = 90;
-/// After a Claude outside Ghostex kept the chats from moving to a sign-in.
-const MOVE_AGAIN_AFTER_MINUTES: i64 = 5;
+/// After something was in the way that chats don't show, such as a Claude outside Ghostex: each time
+/// longer, because the account's chats restart with every try.
+fn look_again_after(tries: u32) -> chrono::Duration {
+    const MINUTES: [i64; 4] = [5, 15, 60, 240];
+    chrono::Duration::minutes(MINUTES[(tries as usize).min(MINUTES.len() - 1)])
+}
+/// How many earlier tokens of an account are remembered.
+const MAX_EARLIER: usize = 8;
 /// How many replaced sign-ins are remembered, of all accounts together.
 const MAX_REPLACED: usize = 60;
 /// A chat the user opens during the check is stopped again at most this often.
@@ -187,6 +193,7 @@ struct Cover {
     moved: bool,
     /// While leaving: a Claude outside Ghostex ran on the profile, and the chats wait for it.
     again_at: Option<DateTime<Utc>>,
+    again_tries: u32,
     chats: Vec<Chat>,
 }
 
@@ -215,7 +222,11 @@ struct Saved {
     /// The day the token was made that stopped working here: it is not tried again.
     refused: BTreeMap<String, String>,
     not_before: BTreeMap<String, DateTime<Utc>>,
+    /// By SHA-256: earlier tokens of the account, which may still be in `~/.claude` or with a
+    /// Claude outside Ghostex, and work until their year is over.
+    earlier: BTreeMap<String, Vec<String>>,
     /// The changes in the wizard that had to wait (change_over.rs).
+    #[serde(rename = "changeWaits")]
     waits: BTreeMap<String, Wait>,
     bells: BTreeMap<String, HeldBell>,
     /// The sign-ins a token took the place of, newest last (`restore::lineage`).
@@ -665,7 +676,7 @@ fn forget_replaced(state: &AppState, db: &Connection, id: &str) {
         return;
     };
     // It took over again as this computer's own copy, whose cover looks after it.
-    if sent.left && is_covered(id) {
+    if sent.left && cover(id).is_some_and(|cover| cover.token_sha256 == sent.token_sha256) {
         let _ = held::keep(db, id, None);
         return;
     }
@@ -689,12 +700,61 @@ fn forget_replaced(state: &AppState, db: &Connection, id: &str) {
     }
     left_token(id);
     // Until the chat it was made in is idle, Claude Swap's own copy is the token.
-    if matches!(clear(home, &row, &sent.token_sha256), Ok(true)) {
+    let gone = clear(home, &row, &sent.token_sha256)
+        .and_then(|gone| Ok(gone && earlier_gone(home, id, Some(&row))?));
+    if matches!(gone, Ok(true)) {
+        let _ = forget_earlier(db, id);
         let _ = held::keep(db, id, None);
     } else if !sent.left {
         sent.left = true;
         let _ = held::keep(db, id, Some(sent));
     }
+}
+
+/// Whether the account has a normal sign-in again while its token may still be in `~/.claude`.
+pub(super) fn has_sign_in(id: &str) -> bool {
+    cover(id).is_some_and(|cover| cover.phase == Phase::Leaving)
+        || held::find_any(id).is_some_and(|held| held.left)
+}
+
+/// A newer token takes the place of `sha` here.
+pub(super) fn note_earlier(db: &Connection, id: &str, sha: &str) -> Result<(), DomainStateError> {
+    change(db, |saved| {
+        let earlier = saved.earlier.entry(id.to_string()).or_default();
+        if !sha.is_empty() && !earlier.iter().any(|known| known == sha) {
+            earlier.push(sha.to_string());
+            let too_many = earlier.len().saturating_sub(MAX_EARLIER);
+            earlier.drain(..too_many);
+        }
+    })
+}
+
+/// Whether none of the account's earlier tokens is anywhere here any more. As for [`clear`].
+pub(super) fn earlier_gone(
+    home: &std::path::Path,
+    id: &str,
+    row: Option<&SwapRow>,
+) -> Result<bool, DomainStateError> {
+    let earlier = saved()
+        .as_ref()
+        .and_then(|saved| saved.earlier.get(id).cloned())
+        .unwrap_or_default();
+    for sha in earlier {
+        let gone = match row {
+            Some(row) => clear(home, row, &sha)?,
+            None => !receive::on_default(home, &sha),
+        };
+        if !gone {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+pub(super) fn forget_earlier(db: &Connection, id: &str) -> Result<(), DomainStateError> {
+    change(db, |saved| {
+        saved.earlier.remove(id);
+    })
 }
 
 /// A sign-in is there again. A check that still runs ends by itself, on that sign-in.
@@ -704,6 +764,7 @@ fn leave(cover: &mut Cover) {
         cover.since = Utc::now();
         cover.moved = false;
         cover.again_at = None;
+        cover.again_tries = 0;
         for chat in &mut cover.chats {
             chat.shows = false;
         }
@@ -1518,6 +1579,9 @@ fn keep(
             }
             if let Some(fingerprint) = put_token(state, db, &account, &token)? {
                 let failed = cover.failed;
+                if fingerprint != cover.token_sha256 {
+                    note_earlier(db, id, &cover.token_sha256)?;
+                }
                 change_cover(db, id, |cover| {
                     cover.token_sha256 = fingerprint;
                     cover.token_made_at = token.made_at.clone();
@@ -1628,7 +1692,9 @@ fn move_chats(
                 Some(settled)
             }
         }
-        None => Some(Ok(!receive::on_default(home, sha))),
+        None => {
+            Some(earlier_gone(home, id, None).map(|gone| gone && !receive::on_default(home, sha)))
+        }
     };
     match settled {
         None => wait_again(state, db, id),
@@ -1650,12 +1716,17 @@ fn move_chats(
 /// The chats go on as they are, and move a little later.
 fn wait_again(state: &AppState, db: &Connection, id: &str) -> Result<(), DomainStateError> {
     start_chats(state, db, id, Start::OnSignIn)?;
-    let at = Utc::now() + chrono::Duration::minutes(MOVE_AGAIN_AFTER_MINUTES);
-    change_cover(db, id, |cover| cover.again_at = Some(at))
+    change_cover(db, id, |cover| {
+        cover.again_at = Some(Utc::now() + look_again_after(cover.again_tries));
+        cover.again_tries += 1;
+    })
 }
 
 fn left(state: &AppState, db: &Connection, id: &str) -> Result<(), DomainStateError> {
-    change(db, |saved| saved.covers.remove(id))?;
+    change(db, |saved| {
+        saved.covers.remove(id);
+        saved.earlier.remove(id);
+    })?;
     log(state, "nightCoverEnded", id, None);
     endpoint::meters_changed(state);
     Ok(())
@@ -1671,7 +1742,7 @@ fn finish_leaving(
 ) -> Result<(), DomainStateError> {
     let home = &state.paths.home_dir;
     let Some(row) = receive::slot_of(home, id) else {
-        return if receive::on_default(home, sha) {
+        return if receive::on_default(home, sha) || !earlier_gone(home, id, None)? {
             Ok(())
         } else {
             left(state, db, id)
@@ -1729,7 +1800,7 @@ fn settle(
     row: &SwapRow,
     sha: &str,
 ) -> Result<bool, DomainStateError> {
-    let gone = clear(home, row, sha)?;
+    let gone = clear(home, row, sha)? && earlier_gone(home, id, Some(row))?;
     if gone && receive::saved(home, row)? == Login::SignIn {
         kept::forget(db, id);
     }
@@ -1790,9 +1861,11 @@ pub(super) fn end(
             .filter(|sha| !sha.is_empty())
             .or(was_saved)
             .unwrap_or_default();
-        let on_default = !sha.is_empty() && receive::on_default(home, &sha);
+        let row = receive::slot_of(home, id);
+        let on_default = !sha.is_empty() && receive::on_default(home, &sha)
+            || !matches!(earlier_gone(home, id, row.as_ref()), Ok(true));
         let (mut signed_in, mut has_it) = (false, on_default);
-        if let Some(row) = receive::slot_of(home, id) {
+        if let Some(row) = row {
             let brought = receive::bring_home(home, &row);
             let holds = receive::login(home, &row);
             let saved = receive::saved(home, &row);
@@ -1830,6 +1903,7 @@ pub(super) fn end(
                 cover.since = Utc::now();
                 cover.moved = false;
                 cover.again_at = None;
+                cover.again_tries = 0;
             }
             cover.phase = phase;
             if phase != Phase::Checking {
@@ -1903,26 +1977,24 @@ fn take_out(state: &AppState, id: &str) -> Result<Out, DomainStateError> {
     let home = &state.paths.home_dir;
     let sha = cover(id).unwrap_or_default().token_sha256;
     let _changing = receive::changing();
+    let row = receive::slot_of(home, id);
     // Else it was removed from Claude Swap, and the token with it.
-    if let Some(row) = receive::slot_of(home, id) {
-        receive::bring_home(home, &row)?;
+    if let Some(row) = &row {
+        receive::bring_home(home, row)?;
         let quiet = restore::claudes_on_profile(home, &row.slot) == 0;
-        let holds = receive::login(home, &row)?;
+        let holds = receive::login(home, row)?;
         if holds == Login::SignIn {
             return Ok(Out::SignedIn);
         }
         if holds == Login::Token(sha.clone()) || (quiet && holds == Login::SignedOut) {
-            empty_slot(home, &row)?;
+            empty_slot(home, row)?;
         }
         if !quiet {
             return Ok(Out::InUse);
         }
     }
-    Ok(if receive::on_default(home, &sha) {
-        Out::InUse
-    } else {
-        Out::Gone
-    })
+    let gone = !receive::on_default(home, &sha) && earlier_gone(home, id, row.as_ref())?;
+    Ok(if gone { Out::Gone } else { Out::InUse })
 }
 
 fn finish_ending(state: &AppState, db: &Connection, id: &str) -> Result<(), DomainStateError> {
@@ -1947,6 +2019,7 @@ fn finish_ending(state: &AppState, db: &Connection, id: &str) -> Result<(), Doma
                     .get(id)
                     .is_some_and(|cover| cover.phase == Phase::Ending)
                 {
+                    saved.earlier.remove(id);
                     saved.covers.remove(id);
                 }
             })?;

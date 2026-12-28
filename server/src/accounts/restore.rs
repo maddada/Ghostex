@@ -467,7 +467,7 @@ pub(super) fn rescue(home: &Path, selector: &str, wait: Duration) -> Rescue {
             .is_ok_and(|saved| saved.is_none_or(|saved| lineage(&saved).is_some()));
         profile_is_stale(Path::new(&slot.session_dir()))
             && !renews
-            && is_only_in_profile(home, selector, slot.email()) != Ok(false)
+            && is_only_in_profile(home, selector, slot.email()) == Ok(true)
             && claudes_on_profile(home, selector) == 0
     };
     if !crate::agent_data_access::sign_ins_allowed() || !needed() {

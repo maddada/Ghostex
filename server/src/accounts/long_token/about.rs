@@ -175,7 +175,26 @@ fn ask(state: &AppState, computer: &ConnectedComputer) -> bool {
             .get_mut(&computer.server_id)
             .and_then(|asked| asked.knows.replace(knows))
     };
-    let noted = accounts
-        .is_some_and(|accounts| tokens::note_about(&state.paths, &computer.server_id, &accounts));
+    let server_id = &computer.server_id;
+    let mut views = tokens::views(&state.paths);
+    // Until its token took over there, it read the usage itself and wanted none.
+    let took_over: Vec<send::Key> = accounts
+        .iter()
+        .flatten()
+        .filter(|(_, said)| said.state == ComputerState::Ready)
+        .filter(|(id, _)| {
+            let before = views
+                .remove(*id)
+                .and_then(|view| view.computers.get(server_id).map(|there| there.state));
+            before != Some(ComputerState::Ready)
+        })
+        .map(|(id, _)| (id.clone(), server_id.clone()))
+        .collect();
+    let noted =
+        accounts.is_some_and(|accounts| tokens::note_about(&state.paths, server_id, &accounts));
+    if noted && !took_over.is_empty() {
+        took_over.iter().for_each(super::usage::offer_again);
+        super::usage::push(state);
+    }
     noted || known != Some(knows)
 }

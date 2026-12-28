@@ -20,9 +20,6 @@
 use super::super::kept;
 use super::*;
 
-/// After something was in the way that chats don't show, such as a Claude outside Ghostex: each time
-/// longer, because the account's chats restart with every try.
-const LOOK_AGAIN_AFTER_MINUTES: [i64; 4] = [5, 15, 60, 240];
 /// Claude Swap renews an access key that is about to end while it lists the accounts, which would
 /// spend the key that is being locked away. So it does that first.
 const KEY_ENDS_SOON: chrono::Duration = chrono::Duration::minutes(15);
@@ -280,9 +277,7 @@ fn stay(state: &AppState, db: &Connection, id: &str) -> Result<(), DomainStateEr
         {
             saved.covers.remove(id);
             let wait = saved.waits.entry(id.to_string()).or_default();
-            let last = LOOK_AGAIN_AFTER_MINUTES.len() - 1;
-            let minutes = LOOK_AGAIN_AFTER_MINUTES[last.min(wait.tries as usize)];
-            wait.until = Utc::now() + chrono::Duration::minutes(minutes);
+            wait.until = Utc::now() + look_again_after(wait.tries);
             wait.tries += u32::from(restarts);
         }
     })?;
