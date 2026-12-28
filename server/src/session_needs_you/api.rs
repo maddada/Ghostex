@@ -490,6 +490,7 @@ pub(crate) fn handle_needs_you_request_with_window(
                     tag,
                     &[ask_title],
                     holds,
+                    holds,
                 );
                 return Ok(added);
             }

@@ -316,10 +316,7 @@ impl GhostexGpuiApp {
 
     fn sidebar_focused_row_id(&self) -> Option<String> {
         self.gx_store
-            .core
-            .focus()
-            .focused_session
-            .as_ref()
+            .session_in_front()
             .map(ghostex_gx_core::SessionKey::to_sidebar_session_id)
     }
 

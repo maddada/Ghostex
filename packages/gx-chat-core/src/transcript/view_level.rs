@@ -40,7 +40,8 @@ pub fn parse(level: &str) -> &'static str {
 }
 
 /// Whether Live page cards start folded to a single compact row in the transcript: on in Summary
-/// view, off in Normal and Detailed views.
+/// view, off in Normal and Detailed views. The renderers leave the newest reply's row and the rows
+/// after it out (`replyFolds.until`, `reply_folds.rs`), which draw as in Normal.
 ///
 /// CDXC:SessionChat 2026-11-24 SEE-ALSO:
 /// Rendered by apps/desktop/src/app/native_chat/page_card.rs (desktop and gpui-web) and

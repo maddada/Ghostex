@@ -186,6 +186,14 @@ impl MachinePresentation {
         &self.connection
     }
 
+    /// Whether the project is muted there, by itself or by its Space: nothing of it draws a dot,
+    /// sounds or notifies (server/src/inbox_list/mutes.rs).
+    pub fn project_is_muted(&self, project_id: &str) -> bool {
+        self.loaded()
+            .and_then(|loaded| loaded.project(project_id))
+            .is_some_and(|project| project.muted || project.muted_by_space)
+    }
+
     /// The session as the UI should see it: the daemon row with the local patch applied, an
     /// optimistically staged pending row while the daemon catches up, or `None` when it does not
     /// exist or is hidden locally.

@@ -866,6 +866,8 @@ pub(crate) fn sweep(
                     &first_tag,
                     &titles,
                     false,
+                    // The thread waits at its question.
+                    true,
                 );
             }
             Err(error) => {

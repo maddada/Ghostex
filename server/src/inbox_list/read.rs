@@ -515,7 +515,8 @@ fn grouped(
     let mut count = 0;
     let mut listed = Vec::new();
     for (project_id, name) in projects {
-        let muted = choice.muted.contains(project_id);
+        let (muted_itself, by_space) = super::mute_of(project_id, None);
+        let muted = muted_itself || by_space;
         let left_out = choice.left_out.contains(project_id);
         let (mut pings, mut finished, mut snoozed) = (Vec::new(), Vec::new(), Vec::new());
         let mut suggestions = Vec::new();
@@ -565,7 +566,7 @@ fn grouped(
                     *id == text(item, "id")
                         && (project == project_id
                             || projects.iter().any(|(listed, _)| listed == project)
-                                && !choice.muted.contains(*project)
+                                && super::mute_of(project, None) == (false, false)
                                 && !choice.left_out.contains(*project))
                 })
         });
@@ -586,6 +587,7 @@ fn grouped(
             "projectId": project_id,
             "name": name,
             "muted": muted,
+            "mutedBySpace": by_space && !muted_itself,
             "leftOut": left_out,
             "unread": unread,
             "pings": pings,
@@ -596,7 +598,7 @@ fn grouped(
         }));
     }
     // This gxserver marks a seen item unread again (`restore`, server/inbox_http.rs).
-    json!({ "projects": listed, "count": count, "restores": true, "restoresClosed": true, "takesBack": true, "waitsMs": crate::server::INBOX_MAX_WAIT_MS })
+    json!({ "projects": listed, "count": count, "mutedSpaces": super::muted_spaces(), "restores": true, "restoresClosed": true, "takesBack": true, "waitsMs": crate::server::INBOX_MAX_WAIT_MS })
 }
 
 /// Secret requests first, the oldest of them first, as the chat's own Pings has them, then what

@@ -721,7 +721,7 @@
     {
       "key": "chatQuietViewExpandLast",
       "title": "Expand the last turn in Quiet View",
-      "subtitle": "Show the work after the newest reply, or the turn that is running, open instead of as one line. It folds once a newer reply comes.",
+      "subtitle": "While the agent works, show the turn that is running open instead of as one line. It folds as soon as the agent stops.",
       "tab": "chatTranscript",
       "tabTitle": "Chat Transcript",
       "section": "chatTranscript",
@@ -7220,7 +7220,7 @@
     {
       "key": "showAppIconUnreadBadge",
       "title": "Unread count on app icon",
-      "subtitle": "Show the unread notification count on the app icon in the Dock or taskbar. Needs the Notifications bell, off by default (Settings > Extensions).",
+      "subtitle": "Show the number of notifications that need you on the app icon in the Dock or taskbar. Needs the Notifications bell, off by default (Settings > Extensions).",
       "tab": "notifications",
       "tabTitle": "Notifications",
       "section": "sounds",
@@ -10216,7 +10216,7 @@
     {
       "key": "interfaceScalePercent",
       "title": "Scale (%)",
-      "subtitle": "Scale the sidebar, every chat, files open in the Files view and the terminal text together, from 70% to 200%. The top bar of Flow's panes and the notifications list follow it. Other menus, dialogs and Classic's header keep their size. Cmd+= and Cmd+- (Ctrl on Windows and Linux) change it from anywhere, and Cmd+0 sets 100%. Default: 100%.",
+      "subtitle": "Scale the sidebar, every chat, files open in the Files view and the terminal text together, from 70% to 200%. Menus, dialogs, panels and headers follow it. Web pages keep their own zoom. Cmd+= and Cmd+- (Ctrl on Windows and Linux) change it from anywhere, and Cmd+0 sets 100%. Default: 100%.",
       "tab": "sizeZoom",
       "tabTitle": "Size & Zoom",
       "group": "appearance",
@@ -14562,6 +14562,18 @@
       "agentWritable": true
     },
     {
+      "key": "issuesViewTabHidden",
+      "title": "Hide Issues view",
+      "subtitle": "Stop offering the Issues view, which shows once Linear, Jira or GitHub is connected. Tickets stay linked to your chats.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "viewOrder",
+      "sectionTitle": "Views",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
       "key": "docsViewTabHidden",
       "title": "Hide Files view",
       "subtitle": "Stop offering the Files view, so it is missing from the view panel tab strip, its + menu and the view picker.",
@@ -15036,7 +15048,7 @@
     {
       "key": "notifications",
       "title": "Notifications",
-      "subtitle": "A bell in the sidebar's top row that lists what your agents finished or need from you, with its unread count on the app icon. Off by default.",
+      "subtitle": "A bell in the sidebar's top row that lists what your agents finished or need from you. Its number, also on the app icon, counts only what needs you. Off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15191,6 +15203,17 @@
       "key": "canvas",
       "title": "Canvas",
       "subtitle": "Hide the built-in drawing board. Its drawings stay in each project's .ghostex/drawings folder.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "issues",
+      "title": "Issues",
+      "subtitle": "Stop offering the Issues view, which shows once Linear, Jira or GitHub is connected. Tickets stay linked to your chats.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -17218,6 +17241,18 @@
       "agentWritable": true
     },
     {
+      "key": "syncEverythingElse",
+      "title": "Everything else",
+      "subtitle": "Keep the settings no switch above covers the same on your computers: how chats look and behave, the sidebar's look, sessions, the terminal, the browser, the voice agent and which extensions are on. Agent permissions, power and startup, storage clean-up, folders, programs, the microphone and other things of one computer stay on each. On for new installs, and once you have a main computer Ghostex shows what would change on the others before turning it on.",
+      "tab": "sync",
+      "tabTitle": "Sync",
+      "section": "whatSyncs",
+      "sectionTitle": "What syncs",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
       "key": "syncComputerList",
       "title": "Computers that sync",
       "subtitle": "Every computer connected to this one (Remote machines, Easy Connect, Tailscale) joins. Remove one to stop syncing with it; Add back lets it sync again.",
@@ -17919,7 +17954,7 @@
     {
       "key": "heyGhostexEnabled",
       "title": "Listen for “Hey Ghostex”",
-      "subtitle": "Say the name in any app, talk, point at things on the screen with arrows and boxes, and end with “over”. It goes to the right coordinator, with your pictures. Your microphone stays on, and only this computer listens.",
+      "subtitle": "Say the name in any app, talk, point at things on the screen with arrows and boxes, and end with “over” or just stop talking. It goes to the right coordinator, with your pictures. Your microphone stays on, and only this computer listens.",
       "tab": "dictation",
       "tabTitle": "Dictation",
       "section": "heyGhostex",
@@ -17950,6 +17985,58 @@
       "sectionTitle": "Hey Ghostex",
       "type": "string",
       "default": "cmd+ctrl+d",
+      "agentWritable": true
+    },
+    {
+      "key": "heyGhostexSendAfterPause",
+      "title": "Send after a pause",
+      "subtitle": "When you stop talking for this long, your message is done, as if you had said “over”. Every word starts the time again, and so does typing, drawing or a click on the card. The Send button counts down the last three seconds. Off: only “over” or the Send button ends it.",
+      "tab": "dictation",
+      "tabTitle": "Dictation",
+      "section": "heyGhostex",
+      "sectionTitle": "Hey Ghostex",
+      "type": "enum",
+      "default": "7",
+      "options": [
+        {
+          "label": "Off",
+          "value": "off"
+        },
+        {
+          "label": "5 s",
+          "value": "5"
+        },
+        {
+          "label": "7 s",
+          "value": "7"
+        },
+        {
+          "label": "10 s",
+          "value": "10"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "heyGhostexSendToPicked",
+      "title": "Send to the picked chat",
+      "subtitle": "Ghostex picks the chat, and without a word from you the message goes there after this long. Say “send it” to send it at once, “no” or “wait” to stop it, or another chat’s name. It never goes by itself when nothing you said points to a chat. Off: it waits for “send it”, unless you said “over” and the chat is clear.",
+      "tab": "dictation",
+      "tabTitle": "Dictation",
+      "section": "heyGhostex",
+      "sectionTitle": "Hey Ghostex",
+      "type": "enum",
+      "default": "5",
+      "options": [
+        {
+          "label": "Off",
+          "value": "off"
+        },
+        {
+          "label": "5 s",
+          "value": "5"
+        }
+      ],
       "agentWritable": true
     },
     {

@@ -809,6 +809,11 @@ pub fn section_search_keywords(section_id: &str) -> &'static [&'static str] {
             "microphone icon",
             "hide",
             "close",
+            "over",
+            "send it",
+            "send automatically",
+            "countdown",
+            "stop talking",
         ],
         _ => &[],
     }

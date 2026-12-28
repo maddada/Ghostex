@@ -26,7 +26,7 @@ use crate::geom::*;
 use crate::layout::{LaneLayout, lane_layout};
 use crate::metrics::*;
 use crate::model::*;
-use crate::spring::{FADE, GEOM, Params, Spring, TRAVEL};
+use crate::spring::{FADE, GEOM, GLIDE, MAKE_ROOM, Pace, Params, Spring, TRAVEL};
 use coast::Coast;
 use std::collections::HashMap;
 
@@ -82,19 +82,23 @@ impl TileAnim {
         Rect::new(self.x.value, self.y.value, self.w.value, self.h.value)
     }
 
-    fn go(&mut self, r: Rect, how: Motion) {
+    fn go(&mut self, r: Rect, how: Motion, pace: Pace) {
+        self.x.params = pace.params;
+        self.y.params = pace.params;
+        self.w.params = pace.params;
+        self.h.params = pace.params;
         let across = |s: &mut Spring, to| {
             if how == Motion::Follow {
                 s.follow(to)
             } else {
-                s.to(to)
+                s.set_off(to, pace.push)
             }
         };
         across(&mut self.x, r.x);
         across(&mut self.w, r.w);
         if how == Motion::Glide {
-            self.y.to(r.y);
-            self.h.to(r.h);
+            self.y.set_off(r.y, pace.push);
+            self.h.set_off(r.h, pace.push);
         } else {
             self.y.follow(r.y);
             self.h.follow(r.h);
@@ -110,14 +114,20 @@ impl TileAnim {
         }
     }
 
-    fn place(&mut self, (nth, row, rows): (usize, usize, usize), glide: bool) {
+    fn place(&mut self, (nth, row, rows): (usize, usize, usize), glide: Option<Pace>) {
         let rows = rows as f32;
         for (s, to) in [
             (&mut self.nth, nth as f32),
             (&mut self.above, row as f32 / rows),
             (&mut self.cut, (rows - 1.0) / rows),
         ] {
-            if glide { s.to(to) } else { s.snap(to) }
+            match glide {
+                Some(pace) => {
+                    s.params = pace.params;
+                    s.set_off(to, pace.push);
+                }
+                None => s.snap(to),
+            }
         }
     }
 
@@ -408,7 +418,17 @@ impl Scene {
     fn lay_out(&mut self, how: Motion) {
         let glide = how == Motion::Glide && self.started;
         let current = self.lanes.at();
+        // While an island is picked up the others close ranks behind it, from rest: they come from
+        // so far that a push would make them jump.
+        let held = |d: &Drag| d.active && (d.lift.value > 0.0 || d.lifted_tile().is_none());
+        let pace = match self.drag.as_ref().is_some_and(held) {
+            true => MAKE_ROOM,
+            false => GLIDE,
+        };
         for (rank, lane) in self.lanes.list_mut().iter_mut().enumerate() {
+            // Something opened in it.
+            let empty = lane.tiles().next().is_none();
+            lane.kept &= empty;
             let skip = self.drag.as_ref().and_then(|d| d.lifted_tile());
             let drop = self.drag.as_ref().and_then(|d| match d.drop {
                 Some((id, drop)) if id == lane.id => Some(drop),
@@ -455,13 +475,13 @@ impl Scene {
                 let to_tile = lane.focused().map(|tile| tile.id);
                 let coasts = |c: &Coast| c.lane == lane.id && Some(c.to) == to_tile;
                 if !self.coast.as_ref().is_some_and(coasts) {
-                    strip.cam.params = GEOM;
+                    strip.cam.params = pace.params;
                 }
                 // A lane out of sight has no reason to be on its way.
                 if sideways == Motion::Follow || (rank != current && self.overview.value == 0.0) {
                     strip.cam.follow(to)
                 } else {
-                    strip.cam.to(to)
+                    strip.cam.set_off(to, pace.push)
                 }
                 lane.scroll = to;
             }
@@ -486,9 +506,9 @@ impl Scene {
                     anim.opacity.to(1.0);
                     anim
                 });
-                anim.go(rect, sideways);
+                anim.go(rect, sideways, pace);
                 if let Some(place) = layout.place(tile.id) {
-                    anim.place(place, glide && known);
+                    anim.place(place, (glide && known).then_some(pace));
                 }
                 anim.hold(tile.content().kind);
             }

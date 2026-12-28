@@ -88,8 +88,7 @@ impl GhostexGpuiApp {
         self.ghostex_capture
             .icon
             .as_ref()
-            .map(|icon| icon.scale)
-            .unwrap_or(1.0)
+            .map_or_else(crate::app::app_zoom::main_window_scale, |icon| icon.scale)
     }
 
     /// The screen the button lives on and its saved spot there.
@@ -217,6 +216,21 @@ impl GhostexGpuiApp {
             App::defer(cx, move |cx| {
                 let _ = handle.update(cx, |_, window, _| window.remove_window());
             });
+        }
+    }
+
+    /// The app's zoom is `by` times what it was, with the button or the prompt box open.
+    pub(crate) fn zoom_ghostex_capture(&mut self, by: f32, cx: &mut Context<Self>) {
+        if let Some(prompt) = self.ghostex_capture.prompt.window.as_mut() {
+            // It keeps its place and size, as every window with a frame of its own.
+            prompt.scale *= by;
+            prompt.frame = prompt.frame.map(|side| side / by);
+        }
+        if let Some(icon) = self.ghostex_capture.icon.as_mut() {
+            icon.scale *= by;
+            // The same numbers are another place now.
+            icon.frame = gpui::Bounds::default();
+            self.sync_ghostex_capture_icon(cx);
         }
     }
 

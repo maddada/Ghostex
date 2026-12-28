@@ -141,6 +141,8 @@ pub(crate) const BOT_AUTOMATIONS_HIDDEN_SETTINGS_KEY: &str = "botAutomationsHidd
 
 pub(crate) const DOCS_VIEW_TAB_HIDDEN_SETTINGS_KEY: &str = "docsViewTabHidden";
 pub(crate) const CHANGES_VIEW_TAB_HIDDEN_SETTINGS_KEY: &str = "changesViewTabHidden";
+/// CDXC:WorkMode 2026-12-28 DECISION: User, of the views of New pane: "have x button i need to click twice to disable a view". So Issues has a switch as every other view has. It hides only the view: Issues Workflow itself still has none (CDXC:WorkMode 2026-10-24 in packages/settings-catalog/src/data/defaults.rs), and a ticket's chip opens its page in the Browser then.
+pub(crate) const ISSUES_VIEW_TAB_HIDDEN_SETTINGS_KEY: &str = "issuesViewTabHidden";
 
 pub(crate) const TERMINAL_VIEW_TAB_HIDDEN_SETTINGS_KEY: &str = "terminalViewTabHidden";
 

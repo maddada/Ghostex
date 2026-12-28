@@ -103,13 +103,10 @@ impl NativeChatView {
         let quiet = &self.snapshot["quietView"];
         if quiet.is_object() {
             let on = quiet["on"] == true;
-            let mut row = json!({
+            let row = json!({
                 "label":"Quiet View","iconPath":"titlebar/eye-off.svg","checked":on,
                 "command":{"type":"setQuietView","on":!on},
             });
-            if level == "summary" {
-                row["description"] = json!("Summary view folds more, so it wins while it is on");
-            }
             modes.push(json!({"separator":true}));
             modes.push(row);
         }

@@ -417,10 +417,8 @@ pub struct GhostexGpuiApp {
     pub(crate) media_gen_takeover: Option<Entity<crate::app::native_media_gen::MediaGenPage>>,
     /// Where the rail's buttons were painted (app/sidebar_rail/).
     pub(crate) sidebar_rail: crate::app::sidebar_rail::SidebarRailState,
-    /// The picker's scroll position, so a long list is reachable in a short panel.
-    pub(crate) view_picker_scroll: ScrollHandle,
-    /// More views is open in `Open a view` (render/view_picker.rs).
-    pub(crate) view_picker_more_open: bool,
+    /// The cards of `Open a view` in the view panel (render/view_picker.rs).
+    pub(crate) view_picker_cards: std::rc::Rc<crate::app::render::view_picker::ViewPickerCards>,
     /// Where a tab being dragged along the view panel's strip would land, as an index into the
     /// drawn row.
     pub(crate) view_strip_drop_index: Option<usize>,
@@ -520,6 +518,11 @@ pub struct GhostexGpuiApp {
     /// Pending attaches whose early chat (the `attachSessionMetadata` preview) has started, so a
     /// Chat intent armed while one runs starts it once (workspace_events.rs).
     pub(crate) local_workspace_attach_chat_previewed: HashSet<GpuiLocalWorkspaceSessionKey>,
+    /// The terminals that could not be attached, by the card in their tab (start_failure_panes.rs).
+    pub(crate) terminals_not_attached: HashMap<
+        GpuiWorkspaceTerminalSessionKey,
+        crate::app::native_chat::start_failure_card::StartFailurePane,
+    >,
     /// Sessions whose attach gxserver refused because of their account (`accountUnavailable`),
     /// with the account id they were on then. See `local_workspace_attach_refused_still` in
     /// workspace_events.rs.
@@ -882,7 +885,7 @@ pub struct GhostexGpuiApp {
     pub(crate) pending_keyboard_handoff: Option<PendingKeyboardHandoff>,
     /// When the last keyboard handoff was asked for: the focus log reports how long a switched-to chat took to take the keyboard, and how keys typed in that window were routed.
     pub(crate) keyboard_handoff_requested_at: Option<std::time::Instant>,
-    /// True while the pending handoff is the one a closing modal asked for, which yields to a text field the user focused in the meantime.
+    /// True while the pending handoff is the one a closing modal asked for, or one that waited for a menu to close, which yields to a text field the user focused in the meantime.
     pub(crate) pending_keyboard_handoff_returns_from_modal: bool,
     /// The composited terminal the keyboard router currently treats as owner, with the native root it was claimed on, so a terminal that stops rendering can be released.
     pub(crate) composited_terminal_keyboard_owner: Option<(usize, GpuiEngineTerminalEventTarget)>,

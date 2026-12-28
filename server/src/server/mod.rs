@@ -204,7 +204,7 @@ mod session_made;
 pub(crate) mod subworker_runtime;
 pub(crate) use previous_session_restore_http::handle_restore_previous_session_http;
 pub(crate) mod held_answers;
-mod inbox_http;
+pub(crate) mod inbox_http;
 pub(crate) use inbox_http::INBOX_MAX_WAIT_MS;
 mod project_docs_http;
 pub mod project_paths;

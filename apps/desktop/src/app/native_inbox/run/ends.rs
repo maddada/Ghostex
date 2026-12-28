@@ -8,6 +8,7 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 
+use super::bar::NoticePlace;
 use super::deck::deck_colors;
 use super::item::answer_key;
 use super::parts::key_cap;
@@ -244,8 +245,9 @@ impl InboxPage {
             .child(
                 self.run_under()
                     .children(goes_on)
-                    .child(self.render_run_done(run, p, window, cx))
-                    .child(self.render_run_end_bar(done_key, p, cx)),
+                    .child(self.render_run_end_bar(done_key, p, cx))
+                    .children(self.run_notice(NoticePlace::BesideBar, run, p, window, cx))
+                    .children(self.run_notice(NoticePlace::Card, run, p, window, cx)),
             )
             .into_any_element()
     }

@@ -783,11 +783,21 @@ fn thread_target(params: &Map<String, Value>) -> Option<WorkThread> {
     })
 }
 
+/// Whether a group word is "Not being worked on" (`idle`), the one group that is no status of an
+/// item: `derive` works it out from In progress, so a card moved there is stored as In progress
+/// that the user set down ([`super::work::set_down_by_user`]).
+fn is_not_worked_on(word: &str) -> bool {
+    matches!(
+        word.to_ascii_lowercase().replace(['_', ' '], "-").as_str(),
+        "idle" | "not-being-worked-on"
+    )
+}
+
 /// The status and Later kind a board group word names (`needs-you`, `on-hold`, `parked`…).
 fn group_status(word: &str) -> Result<(&'static str, &'static str), DomainStateError> {
     parse_status(word).ok_or_else(|| {
         bad(format!(
-            "Unknown group {word}. Use todo (or later), parked, next, held, needs-you, blocked, on-hold, in-progress (or moving), done or backlog."
+            "Unknown group {word}. Use todo (or later), parked, next, held, needs-you, blocked, on-hold, in-progress (or moving), idle, done or backlog."
         ))
     })
 }
@@ -823,7 +833,7 @@ pub fn handle_board_request(
         let reason = text(work, "reason");
         json!({
             "item": text(work, "ref").replacen('W', "B", 1),
-            "group": board_group(status, &reason),
+            "group": if status == "idle" { status } else { board_group(status, &reason) },
             "reason": reason,
             "work": work,
         })
@@ -902,7 +912,12 @@ pub fn handle_board_request(
             "move" => {
                 let word = param_text(params, "group")
                     .ok_or_else(|| bad("Say which group to move it to."))?;
-                let (status, reason) = group_status(&word)?;
+                let set_down = is_not_worked_on(&word);
+                let (status, reason) = if set_down {
+                    ("moving", "")
+                } else {
+                    group_status(&word)?
+                };
                 if status == "finished" {
                     work(json!({ "op": "done", "item": name, "text": params.get("note"), "byUser": true }))?
                 } else {
@@ -911,6 +926,7 @@ pub fn handle_board_request(
                         "item": name,
                         "status": if reason.is_empty() { status } else { reason },
                         "note": params.get("note"),
+                        "setDown": set_down,
                     }))?
                 }
             }
@@ -992,7 +1008,9 @@ pub fn handle_board_request(
                 }
                 return Ok((thread_answer("", ""), true));
             }
+            let set_down = word.as_deref().is_some_and(is_not_worked_on);
             let parsed_group = match word {
+                Some(_) if set_down => Some(("moving", "")),
                 Some(word) => Some(group_status(&word)?),
                 None => None,
             };
@@ -1023,12 +1041,16 @@ pub fn handle_board_request(
                 item.dropped_at = None;
                 let heading = super::work::status_heading(&item.status).to_string();
                 item.updated_at = now.clone();
-                item.history.push(WorkEvent {
-                    at: now.clone(),
-                    kind: "status".to_string(),
-                    text: heading,
-                    status: item.status.clone(),
-                });
+                if set_down {
+                    super::work::set_down_by_user(&mut item, &now);
+                } else {
+                    item.history.push(WorkEvent {
+                        at: now.clone(),
+                        kind: "status".to_string(),
+                        text: heading,
+                        status: item.status.clone(),
+                    });
+                }
                 if is_new {
                     super::work::insert_new_work_item_in_tx(db, key, &mut item)?;
                 } else {

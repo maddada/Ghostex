@@ -74,6 +74,7 @@ impl GhostexGpuiApp {
             })
             .unwrap_or(false);
         let mut inside = hovered
+            || self.floating_reveal.pinning
             || self.floating_reveal_chat_child_active(cx)
             || self.floating_reveal.edge_hovered
             // The rail, left of the panel, keeps it out as the window's left edge does on macOS
@@ -92,7 +93,9 @@ impl GhostexGpuiApp {
                 inside = true;
             }
         }
-        if inside {
+        if self.floating_reveal.leaving {
+            self.set_floating_reveal_slide_target(0.0);
+        } else if inside {
             self.floating_reveal.outside_since = None;
             self.set_floating_reveal_slide_target(1.0);
         } else {

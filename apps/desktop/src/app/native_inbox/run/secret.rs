@@ -364,7 +364,7 @@ impl InboxPage {
                 .flex_shrink_0()
                 .w_full()
                 .px(at(24.0))
-                .pb(at(16.0))
+                .pb(at(self.run_answers_foot(cx)))
                 .child(form)
                 .into_any_element(),
         )

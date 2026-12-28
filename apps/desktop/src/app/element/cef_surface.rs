@@ -1045,6 +1045,11 @@ impl CefSurface {
         }
     }
 
+    /// See `PageFrame::keep_in_middle`; a windowed page is its own view and places itself.
+    pub(crate) fn keep_page_in_middle(&self) {
+        self.frame.borrow_mut().keep_in_middle();
+    }
+
     /// From now on the page's view goes on screen only from a paint that placed it at its frame,
     /// never straight from `set_visible`. For a surface made hidden (`visible: false`).
     ///

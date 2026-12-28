@@ -103,11 +103,7 @@ mod desktop {
 
         /// Whether extension `id` is on: what was asked of gxserver from here until its answer
         /// arrives, else `enabled`, what it last said.
-        pub(in crate::app::sidebar_rail) fn rail_extension_on(
-            &self,
-            id: &str,
-            enabled: bool,
-        ) -> bool {
+        pub(crate) fn rail_extension_on(&self, id: &str, enabled: bool) -> bool {
             self.sidebar_rail
                 .extensions_switching
                 .get(id)
@@ -132,9 +128,11 @@ mod desktop {
                         .is_some_and(|extension| extension.enabled != *on)
             });
             self.refresh_sidebar_rail_more_menu(cx);
+            self.refresh_new_pane_menu(cx);
         }
 
-        fn set_rail_extension_on(&mut self, id: &str, on: bool, cx: &mut Context<Self>) {
+        /// Turns an installed extension on or off, for every list that offers it.
+        pub(crate) fn set_rail_extension_on(&mut self, id: &str, on: bool, cx: &mut Context<Self>) {
             self.sidebar_rail
                 .extensions_switching
                 .insert(id.to_string(), on);
@@ -288,6 +286,17 @@ mod desktop {
             undo: impl Fn(&mut Self, &mut Context<Self>) + 'static,
             cx: &mut Context<Self>,
         ) {
+            self.show_undo_notice(title, None, undo, cx);
+        }
+
+        /// The same with a line under it.
+        pub(crate) fn show_undo_notice(
+            &mut self,
+            title: String,
+            description: Option<String>,
+            undo: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+            cx: &mut Context<Self>,
+        ) {
             let app = cx.weak_entity();
             let run: Rc<dyn Fn(&mut gpui::App)> = Rc::new(move |cx: &mut gpui::App| {
                 let _ = app.update(cx, |app, cx| undo(app, cx));
@@ -297,7 +306,7 @@ mod desktop {
                     id: TOAST_ID.to_string(),
                     level: GpuiAppToastLevel::Success,
                     title,
-                    description: None,
+                    description,
                     copy_text: None,
                     action: Some(GpuiAppToastAction::ChatUndo(Box::new(GpuiChatUndoToast {
                         chat: gpui::WeakEntity::new_invalid(),

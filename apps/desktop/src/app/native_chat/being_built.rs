@@ -103,6 +103,7 @@ impl NativeChatView {
             )
             .child(super::work_cards::dock_header_end(Vec::new(), turn, p))
             .when(line_above, |header| header.child(dock_group_line(p)))
+            .child(self.board.dock_opened.row())
             .on_click(cx.listener(move |this, _, _, cx| {
                 let next_open = this.toggle_optimistic_dock_section("beingBuilt", core_open, cx);
                 this.invoke(

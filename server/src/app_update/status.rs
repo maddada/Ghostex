@@ -91,6 +91,9 @@ fn settle_failed_install(state: &AppState, record: &mut AppUpdateRecord, message
         finished_at: now_iso(),
         message: Some(message),
     });
+    if let Some(result) = &record.last_result {
+        super::record::note_in_bell(result);
+    }
     write_record(&state.paths, record);
 }
 

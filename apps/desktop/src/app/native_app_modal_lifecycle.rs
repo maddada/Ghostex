@@ -252,12 +252,18 @@ impl GhostexGpuiApp {
         let window = cx
             .open_window(options, move |window, cx| {
                 crate::app::window::popup_frame::frame_app_modal_window(window, window_border);
-                apply_frosted_menu_blur(window);
-                window.set_window_title(if cfg!(any(target_os = "windows", target_os = "linux")) {
-                    kind.window_title()
+                apply_frosted_dialog_blur(window);
+                if matches!(
+                    kind,
+                    GpuiAppModalKind::VisualPage
+                        | GpuiAppModalKind::MermaidDiagram
+                        | GpuiAppModalKind::MarkdownTable
+                ) {
+                    // These open without a title for Hyprland's rules (window/window_name.rs).
+                    crate::app::window::window_name::name_window(window, kind.window_title(), cx);
                 } else {
-                    ""
-                });
+                    window.set_window_title(kind.window_title());
+                }
                 crate::app::window_activation::activate_window_if_frontmost(
                     window,
                     cx,
@@ -644,7 +650,7 @@ impl GhostexGpuiApp {
             window.set_background_appearance(background);
             #[cfg(target_os = "windows")]
             let _ = background;
-            apply_frosted_menu_blur(window);
+            apply_frosted_dialog_blur(window);
             crate::app::window::popup_frame::frame_app_modal_window(
                 window,
                 palette.window_border(),
