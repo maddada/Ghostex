@@ -1,10 +1,10 @@
 //! The small program every Native chat on Linux runs in: gxserver's own `acp-host` code, linked
 //! without the rest of gxserver (server/src/bin/ghostex-chat-host.rs).
 //!
-//! CDXC:NativeMemory 2026-12-28 DECISION:
+//! CDXC:Memory 2026-12-28 DECISION:
 //! User (Q3444 `t3-small-carrier`: "build", "do it for 15.1 please not 15.0"): each Native chat is carried by a small program instead of a copy of the whole server.
 //!
-//! CDXC:NativeMemory 2026-12-28 WHY:
+//! CDXC:Memory 2026-12-28 WHY:
 //! A program's address tables are filled in when it starts, so every chat had its own copy of all of gxserver's (9 MB of a chat's 19 MB on the user's computer), whatever the chat used of them. Only what a chat's host reaches is linked here.
 //! `ghostex acp-host` stays the command a chat is started with, and turns into this program ([`become_small`]): a chat's start command outlives updates, and a version the user goes back to has no such file.
 //! The file is named `ghostex` in a folder of its own, and is started under that name, because a chat's host is recognised by it (accounts/exit.rs, agent_hooks/ancestor_session.rs, resources/, and the same code in older versions).
