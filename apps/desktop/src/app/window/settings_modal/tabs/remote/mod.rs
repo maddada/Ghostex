@@ -1260,7 +1260,9 @@ impl Render for RemoteTab {
                 },
             )));
         }
-        let names = searching && page == SettingsTabId::Remote;
+        let results = searching && page == SettingsTabId::Remote;
+        // One page alone is named by the title.
+        let names = results && shown.len() > 1;
         for one in shown {
             if names {
                 blocks.push(PageBlock::plain(search_page_name(one.title())));
@@ -1283,7 +1285,7 @@ impl Render for RemoteTab {
                     );
                 }
                 // The app draws this one itself, so among several pages' results it is a line.
-                _ if names && self.store.read(cx).request().drawn_by_app => {
+                _ if results && self.store.read(cx).request().drawn_by_app => {
                     blocks.push(PageBlock::plain(your_computers::your_computers_line(
                         &t, cx,
                     )));

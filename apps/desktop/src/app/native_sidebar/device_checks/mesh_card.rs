@@ -21,6 +21,7 @@ use crate::app::window::native_modal_kit::{
     RowSwitchA11y, RowToggle, SwitchOff, SwitchRowExt as _, SwitchShape, bind_press, draw_switch,
     switch_row_wash,
 };
+use crate::app::window::settings_modal::palette::SettingsPalette;
 use crate::app::window::settings_modal::tabs::remote::YOUR_COMPUTERS;
 use crate::app::window::settings_modal::tabs::remote::your_devices::{
     AgentsSwitch, EasyFallback, FromApp, LetIn,
@@ -1062,6 +1063,8 @@ impl GhostexGpuiApp {
             }
         }
         let (flashed, count) = c.search_flash;
+        // The same card as the ones under it (settings_modal/tabs/remote/your_devices.rs).
+        let fill = SettingsPalette::resolve(&self.gpui_native_panel_palette()).raised;
         let card = v_flex()
             .id("your-computers")
             .relative()
@@ -1070,7 +1073,7 @@ impl GhostexGpuiApp {
             .rounded(px(if c.air { 18. } else { 12. }))
             .border_1()
             .border_color(titlebar_popup_menu_border_color())
-            .when(!c.air, |card| card.bg(card_fill()))
+            .when(!c.air, |card| card.bg(fill))
             .child(list)
             .children((flashed == Some(YOUR_COMPUTERS)).then(|| controls::search_flash(count)));
         if c.air {
