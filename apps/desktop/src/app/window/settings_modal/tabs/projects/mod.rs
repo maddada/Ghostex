@@ -16,7 +16,7 @@ mod views;
 
 use super::super::super::native_modal_kit::*;
 use super::super::fields::notice::settings_notice_colors;
-use super::super::fields::{FieldStates, HasMoreMenu, SettingsPage};
+use super::super::fields::{FieldStates, HasMoreMenu, OpenMenu, SettingsPage};
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page, settings_sub_page};
 use super::super::palette::SettingsPalette;
@@ -74,7 +74,7 @@ pub(crate) struct ProjectsTab {
     setup_files: HashMap<String, Option<SetupFile>>,
     linear: linear_key::LinearKeys,
     cloud_box: cloud_box::ProjectCloudBoxState,
-    more_menu: Option<String>,
+    more_menu: Option<OpenMenu>,
     preview_applied: bool,
 }
 
@@ -194,7 +194,7 @@ impl SettingsPage for ProjectsTab {
 }
 
 impl HasMoreMenu for ProjectsTab {
-    fn open_more_menu(&mut self) -> &mut Option<String> {
+    fn open_more_menu(&mut self) -> &mut Option<OpenMenu> {
         &mut self.more_menu
     }
 }
