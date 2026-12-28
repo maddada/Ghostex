@@ -1,12 +1,12 @@
 //! The bar under an item, the same five seats for all of them: Later, Snooze, Reply, Open or
-//! Dismiss, and Seen or Next. Over it, the last thing done with its Undo.
+//! Dismiss, and Seen or Next. And the last thing done with its Undo, at the bottom of the list.
 
 use ghostex_gx_chat_core::extras::inbox_hints;
-use ghostex_gx_core::{InboxMark, InboxRun, InboxRunStep, InboxStepId};
+use ghostex_gx_core::{InboxMark, InboxRun, InboxRunPhase, InboxRunStep, InboxStepId};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AppContext as _, Context, IntoElement as _, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, AppContext as _, Context, IntoElement as _, ParentElement as _, Pixels,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px, relative,
 };
 use gpui_component::input::{InputEvent, TextareaState};
 use gpui_component::{ElementExt as _, h_flex};
@@ -27,25 +27,47 @@ use crate::app::screenshot_mode::masked_string;
 use crate::app::window::native_modal_kit::{
     ModalFieldSkin, ModalPalette, hsla, modal_text_area_skinned,
 };
-use crate::app::window::toast::{StandingUndo, standing_toast, standing_toast_room};
+use crate::app::window::toast::{
+    StandingUndo, TOAST_CARD_HEIGHT, standing_toast, standing_toast_corner,
+};
 
 const REPLY_ROWS: usize = 7;
 /// What the bar keeps free at its sides.
 const BAR_EDGE: f32 = 24.0;
+/// The bar's buttons' distance from the item over them, and from the page's bottom.
+const BAR_GAP: f32 = 12.0;
+const BAR_FOOT: f32 = 14.0;
+const BAR_BUTTON: f32 = 34.0;
+/// What the last thing done keeps free at its sides: it is as wide as the list's rows.
+const NOTICE_SIDE: f32 = 8.0;
 /// How wide the page is at least when its top row also says what was done.
 const NOTICE_WORDS_FROM: f32 = 360.0;
 
-fn run_bar() -> gpui::Div {
+/// Where the newest thing done is said, with its Undo.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum NoticePlace {
+    /// At the bottom of the list, over its rows.
+    List,
+    /// Where the list would be, on the bar's line: a page has the list's room.
+    BesideBar,
+    /// Over the bottom left of the card, without a list and only while it can be taken back.
+    Card,
+    /// On the page's top row (`run_low_notice`).
+    Top,
+}
+
+/// `gap` is over its buttons.
+fn run_bar(gap: f32) -> gpui::Div {
     h_flex()
         .flex_shrink_0()
         .w_full()
         .max_w(at(CARD_WIDTH + 48.0))
         .mx_auto()
-        .min_h(at(52.0))
+        .min_h(at(gap + BAR_BUTTON + BAR_FOOT))
         .justify_center()
         .px(at(BAR_EDGE))
-        .pt(at(4.0))
-        .pb(at(14.0))
+        .pt(at(gap))
+        .pb(at(BAR_FOOT))
         .gap(at(SEATS_GAP))
 }
 
@@ -180,42 +202,92 @@ pub(super) fn run_item_answers(row: &Value) -> Vec<Value> {
 }
 
 impl InboxPage {
-    /// The newest thing done, in the room that is always kept for it over the bar. A low page has
-    /// it in its top row instead (`run_low_notice`).
-    pub(super) fn render_run_done(
+    /// A page's own window lies over everything this one draws and would show a still picture under
+    /// a notice, so there the notice never stands on it.
+    pub(super) fn run_notice_place(&self, run: &InboxRun) -> NoticePlace {
+        let page = run.phase == InboxRunPhase::Item
+            && (run.step()).is_some_and(|step| step.entry.row["page"].is_object());
+        match self.has_run_list() {
+            _ if self.run_is_low() => NoticePlace::Top,
+            true if self.look().list_share() > 0.0 => NoticePlace::List,
+            true => NoticePlace::BesideBar,
+            false if page => NoticePlace::Top,
+            false => NoticePlace::Card,
+        }
+    }
+
+    /// What the list keeps free under its last row, so that every row can be seen over the notice.
+    pub(super) fn run_notice_room(&self, run: &InboxRun) -> Pixels {
+        match self.run_is_low() || run.phase == InboxRunPhase::Start {
+            true => px(0.0),
+            false => px(TOAST_CARD_HEIGHT) + at(BAR_FOOT),
+        }
+    }
+
+    /// The newest thing done, when it stands at `place`: the last child of the list, or of what is
+    /// under the card.
+    pub(super) fn run_notice(
         &self,
+        place: NoticePlace,
         run: &InboxRun,
         p: &ModalPalette,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        if self.run_is_low() {
-            return div().into_any_element();
+    ) -> Option<AnyElement> {
+        // On the way out the Inbox's own notice has it (render.rs `render_done`).
+        if self.run_notice_place(run) != place || self.run(cx).is_none() {
+            return None;
         }
-        let frosted = floating_glass_active(window);
-        let toast = run.last_done().map(|done| {
-            let undo = run.undoable().is_some().then(|| {
-                let press = cx.listener(|this, _: &(), _, cx| this.undo_run(cx));
-                StandingUndo {
-                    key: Some(key_of("catchUpUndo"))
-                        .filter(|key| !key.is_empty())
-                        .map(|key| key_cap(&key, p).into_any_element()),
-                    press: Box::new(move |window, cx| press(&(), window, cx)),
-                }
-            });
-            standing_toast("inbox-run-undo", &done.what, &done.title, undo, frosted)
+        let done = run.last_done()?;
+        let undo = run.undoable().is_some().then(|| {
+            let press = cx.listener(|this, _: &(), _, cx| this.undo_run(cx));
+            StandingUndo {
+                key: Some(key_of("catchUpUndo"))
+                    .filter(|key| !key.is_empty())
+                    .map(|key| key_cap(&key, p).into_any_element()),
+                press: Box::new(move |window, cx| press(&(), window, cx)),
+            }
         });
-        standing_toast_room(24.0 * chat_scale(), toast).into_any_element()
+        if place == NoticePlace::Card && undo.is_none() {
+            return None;
+        }
+        let title = match place {
+            // As low as the bar's line.
+            NoticePlace::BesideBar => "",
+            _ => done.title.as_str(),
+        };
+        let frosted = floating_glass_active(window);
+        let toast = standing_toast("inbox-run-undo", &done.what, title, undo, frosted);
+        let side = NOTICE_SIDE * chat_scale();
+        Some(match place {
+            NoticePlace::BesideBar => h_flex()
+                .absolute()
+                .left_0()
+                .bottom(at(BAR_FOOT))
+                .w(at(self.run_list_width()))
+                .h(at(BAR_BUTTON))
+                .px(px(side))
+                .child(toast)
+                .into_any_element(),
+            NoticePlace::Card => div()
+                .absolute()
+                .left_0()
+                .bottom(relative(1.0))
+                .w_full()
+                .child(standing_toast_corner(side, side, side, toast))
+                .into_any_element(),
+            _ => standing_toast_corner(side, side, BAR_FOOT * chat_scale(), toast),
+        })
     }
 
-    /// The newest thing done and its Undo, on a low page's top row.
+    /// The newest thing done and its Undo, on the page's top row.
     pub(in crate::app::native_inbox) fn run_low_notice(
         &self,
         run: &InboxRun,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let done = run.last_done().filter(|_| self.run_is_low())?;
+        let done = (run.last_done()).filter(|_| self.run_notice_place(run) == NoticePlace::Top)?;
         let what = masked_string(ghostex_i18n::tr_sent(&done.what).to_string());
         let undo = run.undoable().is_some().then(|| {
             RunButton::new("Undo")
@@ -250,8 +322,10 @@ impl InboxPage {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let floats = self.run_floats(cx);
+        let gap = self.run_bar_gap(floats);
         if let Some(reply) = self.run_view.reply.as_ref() {
-            return run_bar()
+            return run_bar(gap)
                 .items_end()
                 .child(div().flex_1().min_w_0().child(modal_text_area_skinned(
                     p,
@@ -290,7 +364,6 @@ impl InboxPage {
         let row = step.entry.row.clone();
         let on = step.id.clone();
         let sizes = self.run_seat_sizes();
-        let floats = self.run_floats(cx);
         let looking = run.looking();
         let open = !looking && !gone && row["busy"] != true;
         let seat = |label: &'static str| RunSeat::new(label, sizes);
@@ -425,7 +498,7 @@ impl InboxPage {
                 }),
             )
         };
-        run_bar()
+        run_bar(gap)
             .when(!alone, |bar| bar.child(later))
             .when(!alone || snooze, |bar| bar.child(snooze_seat))
             .when(!alone || reply, |bar| bar.child(reply_seat))
@@ -443,7 +516,7 @@ impl InboxPage {
     ) -> AnyElement {
         let sizes = self.run_seat_sizes();
         let empty = || div().flex_shrink_0().w(at(sizes.seat)).h(at(1.0));
-        run_bar()
+        run_bar(self.run_bar_gap(false))
             .children((0..4).map(|_| empty()))
             .child(
                 RunSeat::new("Done", sizes)
@@ -462,6 +535,20 @@ impl InboxPage {
                     ),
             )
             .into_any_element()
+    }
+
+    /// The empty edge under the answers, and under a secret's field. The bar adds its own gap.
+    pub(super) fn run_answers_foot(&self, cx: &gpui::App) -> f32 {
+        if self.run_floats(cx) { 16.0 } else { 6.0 }
+    }
+
+    /// A low page has no room to spare, and a notice that floats alone keeps its gap over the bar.
+    fn run_bar_gap(&self, floats: bool) -> f32 {
+        if floats || self.run_is_low() {
+            4.0
+        } else {
+            BAR_GAP
+        }
     }
 
     fn run_seat_sizes(&self) -> SeatSizes {

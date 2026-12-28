@@ -9,7 +9,9 @@ mod card;
 mod placement;
 mod switch_request;
 
-pub(crate) use card::{StandingUndo, standing_toast, standing_toast_room};
+pub(crate) use card::{
+    StandingUndo, TOAST_CARD_HEIGHT, standing_toast, standing_toast_corner, standing_toast_room,
+};
 use card::{
     behind_divider, one_line, toast_detail_line, toast_dot, toast_row, toast_surface,
     toast_title_line, toast_word,
