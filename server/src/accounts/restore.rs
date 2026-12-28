@@ -328,7 +328,9 @@ pub(super) fn saved_login(home: &Path, selector: &str, email: &str) -> Result<Op
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(text.trim())
             .ok()?;
-        String::from_utf8(bytes).ok()
+        String::from_utf8(bytes)
+            .ok()
+            .filter(|decoded| !decoded.is_empty())
     }) {
         return Ok(Some(text));
     }
@@ -597,5 +599,31 @@ mod tests {
         );
         assert!(Generation::read(r#"{"claudeAiOauth":{"accessToken":""}}"#).is_none());
         assert!(Generation::read("not json").is_none());
+    }
+
+    #[test]
+    fn saved_login_reads_non_empty_enc_and_ignores_empty_or_corrupt_enc() {
+        use base64::Engine;
+        let tmp = tempfile::tempdir().unwrap();
+        let creds_dir = super::super::claude_resets::swap_root(tmp.path()).join("credentials");
+        std::fs::create_dir_all(&creds_dir).unwrap();
+        let enc = creds_dir.join(".creds-1-a@example.com.enc");
+
+        // Empty/whitespace .enc must fall through (not return Some("")).
+        std::fs::write(&enc, "   \n").unwrap();
+        assert_eq!(saved_login(tmp.path(), "1", "a@example.com").unwrap(), None);
+
+        // Corrupt base64 .enc must fall through.
+        std::fs::write(&enc, "not!!valid!!base64").unwrap();
+        assert_eq!(saved_login(tmp.path(), "1", "a@example.com").unwrap(), None);
+
+        // Valid base64 .enc returns decoded credentials.
+        let payload = r#"{"claudeAiOauth":{"accessToken":"tok"}}"#;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(payload);
+        std::fs::write(&enc, encoded).unwrap();
+        assert_eq!(
+            saved_login(tmp.path(), "1", "a@example.com").unwrap(),
+            Some(payload.to_string())
+        );
     }
 }
