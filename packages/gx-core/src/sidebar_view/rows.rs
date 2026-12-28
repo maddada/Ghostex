@@ -468,11 +468,10 @@ pub(crate) fn session_row(
         is_generating_first_prompt_title: session.is_generating_first_prompt_title,
         rename_failed_title: session.rename_failed_title.clone(),
         rename_failed_at: session.rename_failed_at.clone(),
-        // A row that sleeps says so itself, a moment before the call that put it to sleep answers.
         work_in_progress: context
             .store
             .row_work(&key)
-            .filter(|work| *work != crate::RowWork::GoingToSleep || lifecycle_state != "sleeping"),
+            .filter(|work| !work.is_done(lifecycle_state)),
         menu_facts: SessionMenuFacts {
             agent_name: session
                 .agent_name

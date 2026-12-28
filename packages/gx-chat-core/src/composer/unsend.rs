@@ -1144,7 +1144,7 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
                 key: record_key(state),
             });
         }
-        Event::StorageLoaded { key, value } if key.store == UNSEND_STORE => {
+        Event::StorageLoaded { key, value } if *key == record_key(state) => {
             adopt_record(state, context, value.as_deref());
         }
         Event::RpcSettled {
