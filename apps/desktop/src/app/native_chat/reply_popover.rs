@@ -1005,13 +1005,20 @@ impl NativeChatView {
     ) {
         if let Some(question) = question {
             let reply = reply.trim();
+            // Answers ticked in its Choices menu and not sent yet go with the words, which are the
+            // note beside them.
+            let picks = self.ticked_for(question);
             // Reply in chat box puts what it answers in the chat box as a pill inside the text,
             // by its title, with the words after it; the tags ride in the pill's link only. It
             // goes also with no words yet, to say them in the chat box (by voice, with pictures,
             // or beside other answers). (`questions::answer_pills`, CDXC:Coordinators 2026-11-16.)
             if action == ReplyAction::AddToPrompt {
                 if let Some(pill) = answer_pill(question) {
-                    self.append_prompt(&format!("{pill}{reply}"), cx);
+                    let words = match picks.is_empty() {
+                        true => reply.to_string(),
+                        false => ghostex_gx_protocol::answer_to_note(&picks.join(", "), reply),
+                    };
+                    self.append_prompt(&format!("{pill}{words}"), cx);
                     return;
                 }
                 // Read message's Mention: the message's reference, then the words; its panel
@@ -1077,6 +1084,18 @@ impl NativeChatView {
                     format!("{item} {}", question.tag)
                 };
                 match action {
+                    ReplyAction::Send if !picks.is_empty() => self.send_reply(
+                        question,
+                        serde_json::json!({
+                            "type": "coordinatorBoardAnswer",
+                            "key": key,
+                            "item": item,
+                            "ask": question.tag,
+                            "picks": picks,
+                            "note": reply,
+                        }),
+                        cx,
+                    ),
                     ReplyAction::Send => self.send_reply(
                         question,
                         serde_json::json!({
@@ -1202,6 +1221,15 @@ pub(super) fn answer_pill(question: &QuestionReply) -> Option<String> {
         (None, None) => (question.tag.clone(), true),
     };
     ghostex_gx_chat_core::questions::answer_pills::pill(&question.name, &tags, settles)
+}
+
+impl NativeChatView {
+    /// The answers ticked in the Choices menu of what `question` replies to, and not sent yet.
+    pub(super) fn ticked_for(&self, question: &QuestionReply) -> Vec<String> {
+        (question.work.as_ref())
+            .and_then(|(_, key)| self.board.ask_picks.get(key).cloned())
+            .unwrap_or_default()
+    }
 }
 
 /// The card's width before the chat's zoom: `WIDTH`, or what its button row takes when that is

@@ -96,19 +96,15 @@ impl HeadlessChat {
     /// it answers is gone, or it was refused ([`Self::refusal`]).
     pub fn run(&mut self, command: &Value) -> Vec<Call> {
         self.refusal = None;
-        let replied;
         let command = if command["type"] == items::REPLY {
             match items::reply_command(self.chat.state(), &self.context, command) {
-                Some(own) => {
-                    replied = own;
-                    &replied
-                }
+                Some(own) => own,
                 None => return Vec::new(),
             }
         } else {
-            command
+            items::with_note(command)
         };
-        match serde_json::from_value::<UserAction>(command.clone()) {
+        match serde_json::from_value::<UserAction>(command) {
             Ok(action) => {
                 self.refusal = crate::extras::relayed_approvals::only_in_the_chat(
                     self.chat.state(),
@@ -190,8 +186,9 @@ fn without(command: &Value, fields: &[&str]) -> Value {
     command
 }
 
-/// Whether `command` is one `item` offers: an answer, its Seen, its Approve, its Dismiss, its Mark
-/// answered, its Unsnooze, a Snooze of any length, or words or ticks sent through its Reply.
+/// Whether `command` is one `item` offers: an answer (with a note where it takes one), its Seen, its
+/// Approve, its Dismiss, its Mark answered, its Unsnooze, a Snooze of any length, or words or ticks
+/// sent through its Reply.
 pub fn offers(item: &Value, command: &Value) -> bool {
     const LENGTH: [&str; 3] = ["hours", "snoozeIndefinite", "snoozeUntil"];
     const SENT: [&str; 2] = ["text", "picks"];
@@ -206,7 +203,10 @@ pub fn offers(item: &Value, command: &Value) -> bool {
     command.is_object()
         && (rows(&item["answers"])
             .iter()
-            .any(|answer| answer["command"] == *command)
+            .any(|answer| match answer["takesNote"] == true {
+                true => answer["command"] == without(command, &["note"]),
+                false => answer["command"] == *command,
+            })
             || item["read"] == *command
             || item["review"]["approve"]["command"] == *command
             || item["dismiss"]["command"] == *command

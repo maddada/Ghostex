@@ -1028,6 +1028,13 @@ fn redacted_answer_text(answered: &str) -> String {
     )
 }
 
+fn redacted_note_text(note: &str) -> String {
+    format!(
+        "a note in the user's own words ({}; --answers shows it)",
+        ghostex_gx_protocol::plural(note.chars().count(), "character", "characters")
+    )
+}
+
 fn redacted_ask_tags(item: &Value) -> std::collections::HashMap<String, String> {
     let mut tags = std::collections::HashMap::new();
     for ask in item["asks"].as_array().into_iter().flatten() {
@@ -1075,6 +1082,10 @@ fn redact_item_answers(item: &mut Value) {
             let answered = agents::text(ask, "answered").to_string();
             if !answered.is_empty() && !is_choice_answer(ask, &answered) {
                 ask["answered"] = json!(redacted_answer_text(&answered));
+            }
+            let note = agents::text(ask, "answerNote").to_string();
+            if !note.is_empty() {
+                ask["answerNote"] = json!(redacted_note_text(&note));
             }
         }
     }
@@ -1234,10 +1245,15 @@ fn print_item(item: &Value, full: bool, show_answers: bool) {
             "withdrawn".to_string()
         } else {
             let answered = agents::text(ask, "answered");
-            if show_answers || is_choice_answer(ask, answered) {
+            let state = if show_answers || is_choice_answer(ask, answered) {
                 format!("answered: {answered}")
             } else {
                 redacted_answer_text(answered)
+            };
+            match agents::text(ask, "answerNote") {
+                "" => state,
+                note if show_answers => format!("{state}; note: {note}"),
+                note => format!("{state}, with {}", redacted_note_text(note)),
             }
         };
         println!(

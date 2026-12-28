@@ -172,6 +172,7 @@ pub(crate) fn handle_coordinator_http_with_caller(
             if forwarded {
                 if let Some(obj) = output.result.as_object_mut() {
                     obj.insert("forwardedToThread".to_string(), json!(true));
+                    obj.insert("noteKept".to_string(), json!(true));
                 }
             }
         } else if let Some(((project_id, session_id), reopened)) =
@@ -194,6 +195,7 @@ pub(crate) fn handle_coordinator_http_with_caller(
             republish_session_chat(state, &project_id, &session_id);
             if let Some(obj) = output.result.as_object_mut() {
                 obj.insert("forwardedToThread".to_string(), json!(true));
+                obj.insert("noteKept".to_string(), json!(true));
                 if reopened {
                     obj.insert("reopenedThread".to_string(), json!(true));
                 }
@@ -1053,6 +1055,10 @@ fn note_item_answer(
     let said = ask
         .and_then(|ask| ask["answered"].as_str())
         .unwrap_or_else(|| text("answer"));
+    // The one recorded with that answer: this request can be a later reply on the same item.
+    let note = ask.map_or(text("note"), |ask| {
+        ask["answerNote"].as_str().unwrap_or_default()
+    });
     let noted = super::after_approval::note_answer(
         state,
         db,
@@ -1063,7 +1069,7 @@ fn note_item_answer(
             title: &title,
             again: "",
         },
-        coordinators::approval_in(&title, said),
+        coordinators::approval_with_note(&title, said, note),
     );
     noted.note_in(result);
 }

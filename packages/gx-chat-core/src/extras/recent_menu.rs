@@ -235,9 +235,19 @@ fn fill(state: &ChatState, threads: &Threads, replies: bool, row: &mut Value) {
         } else {
             "Reply to this chat".to_string()
         });
+        // What was picked, without the note beside it.
+        let picked: Vec<&str> = (row["readOnly"]["choices"].as_array().into_iter().flatten())
+            .filter(|choice| choice["picked"] == true)
+            .filter_map(|choice| choice["label"].as_str())
+            .collect();
+        let given = if picked.is_empty() {
+            answer.clone()
+        } else {
+            picked.join(", ")
+        };
         let others: Vec<Value> = (row["changes"].as_array().into_iter().flatten())
             .filter_map(Value::as_str)
-            .filter(|choice| *choice != answer)
+            .filter(|choice| *choice != given)
             .map(|choice| {
                 let mut command = json!({
                     "type": "recentReply",

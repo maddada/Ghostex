@@ -397,8 +397,8 @@ pub(crate) fn is_card(
 }
 
 /// The user answered the card `tag`: a Start button starts its work, and what is left waits on a
-/// new card. `None` when `tag` is no such card; `Some(false)` when they wrote something else, which
-/// goes to the coordinator as any reply does.
+/// new card. `None` when `tag` is no such card; `Some(false)` when they wrote something else, also
+/// as a `note` beside Start, which goes to the coordinator as any reply does.
 pub(crate) fn answer_card(
     state: &AppState,
     db: &rusqlite::Connection,
@@ -406,6 +406,7 @@ pub(crate) fn answer_card(
     session_id: &str,
     tag: &str,
     answer: &str,
+    note: &str,
 ) -> Option<bool> {
     let chat = (project_id.to_string(), session_id.to_string());
     let _lock = cards_lock();
@@ -422,6 +423,10 @@ pub(crate) fn answer_card(
     else {
         return Some(false);
     };
+    // Words beside Start that are no yes themselves tie it to something, so nothing starts.
+    if coordinators::approval_with_note("", "Yes", note) != Approval::Yes {
+        return Some(false);
+    }
     let mut card = cards.cards.remove(at);
     card.waiting.retain(|known| known.key != one.key);
     let started = start(db, &card.coordinator, &chat, &one, Some(&card.tag), "");

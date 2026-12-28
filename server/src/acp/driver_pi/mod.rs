@@ -35,6 +35,7 @@ use super::host::{
     LIVE_STREAM_MAX_CHARS, POLL_RETRY_DELAY,
 };
 use super::spec::{build_acp_server_argv, transcript_path_for_session, AcpAgentSpec};
+use crate::session_chat_send::one_value;
 
 use events::spawn_pi_stdout_reader;
 use extension::materialize_pi_extension;
@@ -520,6 +521,14 @@ pub(super) fn run(spec: &'static AcpAgentSpec, parsed: HostArgs) -> i32 {
                             rpiv_custom_option,
                             ..
                         } => {
+                            let picked = first_idx.and_then(|idx| options.get(idx));
+                            // Words beside a pick go through the typed row with its label.
+                            let (first_idx, other_text) = match (picked, other_text) {
+                                (Some(picked), Some(words)) if rpiv_custom_option.is_some() => {
+                                    (None, Some(one_value(picked, &words)))
+                                }
+                                (_, words) => (first_idx, words),
+                            };
                             if let Some(idx) = first_idx {
                                 if let Some(chosen) = options.get(idx) {
                                     json!({ "value": chosen })

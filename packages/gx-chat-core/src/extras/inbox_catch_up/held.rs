@@ -208,6 +208,7 @@ fn typed(action: &UserAction) -> Option<&str> {
         ActionKind::InlineAnswerText | ActionKind::RequestPageChanges => field("text"),
         ActionKind::InboxStatuses if field("answer") == Some("reply") => field("text"),
         ActionKind::CoordinatorBoardAnswer if field("op") == Some("reply") => field("label"),
+        ActionKind::CoordinatorBoardAnswer => field("note"),
         ActionKind::RecentReply if field("op") == Some("reply") => field("text"),
         _ => None,
     }
@@ -680,7 +681,9 @@ pub(crate) fn settle(
         return settle_cancel(state, at, outcome, context);
     }
     let on_board = coordinator_board::is_answer_call(state, request_id);
-    let more = coordinator_board::message_after(state, request_id).is_some();
+    let more = coordinator_board::message_after(state, request_id).is_some()
+        && matches!(outcome, RpcOutcome::Ok { result }
+            if coordinator_board::message_follows(state, request_id, result));
     let run = &mut state.extras.panels.inbox_catch_up;
     if let Some(at) = run.hold_requests.iter().position(|id| *id == request_id) {
         run.hold_requests.remove(at);
@@ -705,7 +708,7 @@ pub(crate) fn settle(
     };
     match outcome {
         // Recorded; its message goes next and settles it (`CatchUpState::follow`).
-        RpcOutcome::Ok { result } if more && result["forwardedToThread"] != true => Vec::new(),
+        RpcOutcome::Ok { .. } if more => Vec::new(),
         RpcOutcome::Ok { .. } => {
             let sent = run.sent.remove(at);
             let Some(page) = sent.read_after else {

@@ -5,6 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Datelike, Local, Utc};
+use ghostex_gx_protocol::answer_note::NOTE_LEAD;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -379,9 +380,21 @@ pub fn extract_recordable_request_text(text: &str) -> Option<String> {
         );
     let without_boosts =
         ghostex_gx_chat_core::extras::boosts::without_boost_links(&around_envelopes);
+    // The note beside an answer (`answer_with_note`) is part of it.
+    // It runs on to an empty line or the next answer.
+    let mut answers = false;
+    let mut noting = false;
     let kept: Vec<&str> = without_boosts
         .lines()
-        .filter(|line| !is_pure_work_answer_line(line))
+        .filter(|line| {
+            let blank = line.trim().is_empty();
+            let answer = is_pure_work_answer_line(line);
+            noting = !blank
+                && !answer
+                && (noting || (answers && line.starts_with(NOTE_LEAD.trim_end())));
+            answers = answer && !blank;
+            !answer && !noting
+        })
         .collect();
     let collapsed = kept
         .join(" ")

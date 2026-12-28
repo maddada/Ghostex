@@ -595,11 +595,8 @@ impl InboxPage {
         cx: &mut Context<Self>,
     ) {
         let InboxStepId(key) = on;
-        let unsent = (self.app.upgrade())
-            .and_then(|app| app.update(cx, |app, _| app.take_unsent_inbox_words(on)));
-        let words = (self.run_view.drafts.get(key).cloned())
-            .or(unsent)
-            .unwrap_or_default();
+        let unsent = self.take_unsent_reply(on, cx);
+        let words = (self.run_view.drafts.get(key).cloned()).unwrap_or(unsent);
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, REPLY_ROWS)
@@ -645,18 +642,22 @@ impl InboxPage {
         }
     }
 
+    /// What is written in the open reply box, "" while there is none.
+    pub(super) fn run_reply_words(&self, cx: &gpui::App) -> String {
+        (self.run_view.reply.as_ref())
+            .map(|reply| reply.input.read(cx).value().trim().to_string())
+            .unwrap_or_default()
+    }
+
     fn send_run_reply(&mut self, cx: &mut Context<Self>) {
-        let Some(reply) = &self.run_view.reply else {
-            return;
-        };
-        let words = reply.input.read(cx).value().trim().to_string();
+        let words = self.run_reply_words(cx);
         if words.is_empty() {
             return;
         }
         if self.run_view.secret.is_some() {
             self.reply_to_run_secret(words, cx);
         } else {
-            self.run_send_reply(("text", json!(words)), cx);
+            self.run_send_reply(cx);
         }
     }
 }

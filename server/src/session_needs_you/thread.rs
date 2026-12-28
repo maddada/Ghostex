@@ -393,6 +393,7 @@ pub(crate) fn forward_answer(
     if answer.is_empty() {
         return None;
     }
+    let answer = &ghostex_gx_protocol::answer_with_note(answer, text("note"));
     let message = format!("{}: {answer}", ask.tag);
     let reopened = tell(db, repository, &ask.thread, &message).ok()?;
     crate::coordinators::record_forwarded_ask_echo(

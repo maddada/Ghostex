@@ -555,7 +555,6 @@ impl InboxPage {
         let mut lines = answer_lines(lines, per_line, at(ANSWERS_GAP));
         if several.is_some() {
             let ready = !self.run_view.ticks.is_empty();
-            let row = row.clone();
             lines.push(
                 h_flex()
                     .w_full()
@@ -568,11 +567,7 @@ impl InboxPage {
                             .draw("inbox-run-send-ticks", p)
                             .when(!ready, |send| send.opacity(0.45))
                             .when(ready, |send| {
-                                send.on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.send_run_ticks(&row, cx)
-                                    }),
-                                )
+                                send.on_click(cx.listener(|this, _, _, cx| this.run_send_reply(cx)))
                             }),
                     )
                     .into_any_element(),

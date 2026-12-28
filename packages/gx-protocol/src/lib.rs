@@ -19,6 +19,7 @@ pub mod agent_message_delivery;
 /// Built-in entries that run another agent's CLI (Neon Hub); used module-qualified.
 pub mod agent_presets;
 pub mod agentbox;
+pub mod answer_note;
 /// Signed approvals for sensitive actions (GitHub #495); used module-qualified.
 pub mod approval;
 /// The Beads view's snapshot (`/api/beadsView`); used module-qualified.
@@ -78,6 +79,7 @@ pub mod tri;
 pub mod worktree_name;
 pub mod year_sign_in;
 
+pub use answer_note::{answer_in_words, answer_to_note, answer_with_note, note_beside, split_note};
 pub use chat::*;
 pub use client_message::*;
 pub use coordinator::*;
