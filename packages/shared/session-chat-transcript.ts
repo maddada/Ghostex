@@ -26,24 +26,11 @@ export interface SessionChatImageRefBlock {
   alt?: string;
 }
 
-/** A sound an agent's tool made or returned (server/src/session_chat_sounds.rs). */
-export interface SessionChatSoundRefBlock {
-  type: 'sound-ref';
-  path?: string;
-  name?: string;
-  lengthMs?: number;
-  /** `coming` while the computer still saves it, `ended` when it no longer can. */
-  state?: string;
-  /** Why there is no sound, in the tool's own words. */
-  failure?: string;
-}
-
 export type SessionChatBlock =
   | SessionChatTextBlock
   | SessionChatToolCallBlock
   | SessionChatToolResultBlock
-  | SessionChatImageRefBlock
-  | SessionChatSoundRefBlock;
+  | SessionChatImageRefBlock;
 
 export interface SessionChatAsyncQuestion {
   title: string;
