@@ -221,13 +221,7 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
         if !extra_skipped.is_empty() {
             println!("Skipped ({}):", extra_skipped.len());
             for row in extra_skipped {
-                println!(
-                    "  - {} ({}): {} [{}]",
-                    agents::text(row, "id"),
-                    agents::text(row, "kind"),
-                    agents::text(row, "title"),
-                    agents::text(row, "reason"),
-                );
+                println!("  - {}", format_skipped_row(row));
             }
         }
     }
@@ -288,5 +282,41 @@ fn print_group(list: &Value, heading: &str, format_row: impl Fn(&Value) -> Strin
     println!("{heading} ({}):", items.len());
     for row in items {
         println!("  - {}", format_row(row));
+    }
+}
+
+fn format_skipped_row(row: &Value) -> String {
+    let id = agents::text(row, "id");
+    let kind = match agents::text(row, "kind") {
+        "scheduledReminder" => "scheduled reminder",
+        "queuedPrompt" => "queued message",
+        "delayedSend" => "delayed send",
+        "agentDelivery" => "pending delivery",
+        other => other,
+    };
+    let title = agents::text(row, "title");
+    let reason = match agents::text(row, "reason") {
+        "requiresOwnerOrUpgrade" => "stays with the old coordinator",
+        other => other,
+    };
+    format!("{id} ({kind}): {title}, {reason}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_skipped_row_uses_plain_words_for_owner_only_reminders() {
+        let row = json!({
+            "id": "rem-2",
+            "kind": "scheduledReminder",
+            "title": "Follow up on 14.4.0 release (due 2026-12-28T06:07:01Z)",
+            "reason": "requiresOwnerOrUpgrade",
+        });
+        assert_eq!(
+            format_skipped_row(&row),
+            "rem-2 (scheduled reminder): Follow up on 14.4.0 release (due 2026-12-28T06:07:01Z), stays with the old coordinator"
+        );
     }
 }
