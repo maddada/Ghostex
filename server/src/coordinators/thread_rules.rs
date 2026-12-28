@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 
-use super::brief::{thread_brief, BriefContext};
+use super::brief::{thread_brief_with_custom, BriefContext, WorkerBriefCustom};
 use super::records::{now_iso, read_coordinator, sql_error, SessionKey};
 use crate::domain::DomainStateError;
 
@@ -19,12 +19,19 @@ use crate::domain::DomainStateError;
 const THREAD_RULES_KEY: &str = "coordinatorThreadRules";
 
 /// The rules part of a thread's brief for a coordinator with this goal and these instructions.
-pub fn thread_rules_text(goal: &str, instructions: &str) -> String {
-    thread_brief(
+pub fn thread_rules_text(goal: &str, instructions: &str, owns_ticket: bool) -> String {
+    thread_brief_with_custom(
         &BriefContext {
             goal,
             instructions,
             worktree: false,
+        },
+        &WorkerBriefCustom {
+            custom_mode: false,
+            worker_rules: "",
+            work_items: true,
+            inbox_and_pages: true,
+            owns_ticket,
         },
         "",
     )
@@ -79,8 +86,9 @@ fn current_rules(
     db: &Connection,
     coordinator: &SessionKey,
 ) -> Result<Option<String>, DomainStateError> {
+    let owns_ticket = super::v2_rollout::is_coordinator_v2(db, coordinator);
     Ok(read_coordinator(db, &coordinator.0, &coordinator.1)?
-        .map(|record| thread_rules_text(&record.goal, &record.instructions)))
+        .map(|record| thread_rules_text(&record.goal, &record.instructions, owns_ticket)))
 }
 
 /// Records the rules a just-linked thread starts with.
