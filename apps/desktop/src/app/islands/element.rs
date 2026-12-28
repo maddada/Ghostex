@@ -2,7 +2,7 @@
 //! floats over them during a drag. Built in prepaint, because where things are depends on the size
 //! the stage got.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ghostex_islands_core::metrics::{HEADER_H, RADIUS};
 use ghostex_islands_core::{
@@ -58,8 +58,8 @@ impl IntoElement for StageElement {
 
 impl Element for StageElement {
     type RequestLayoutState = ();
-    /// With the cursor as it was in the last frame.
-    type PrepaintState = (AnyElement, Hitbox, CursorStyle);
+    /// With the cursor as it was in the last frame, and how long the prepaint took.
+    type PrepaintState = (AnyElement, Hitbox, CursorStyle, Duration);
 
     fn id(&self) -> Option<ElementId> {
         Some("islands-strip".into())
@@ -93,6 +93,7 @@ impl Element for StageElement {
     ) -> Self::PrepaintState {
         #[cfg(all(unix, any(debug_assertions, feature = "freeze-detector")))]
         super::control::count_frame();
+        let began = Instant::now();
         let cursor = window.last_cursor_style();
         crate::app::window::toast::begin_toast_frame(self.stage.entity_id());
         let mut strip = self.stage.update(cx, |stage, cx| {
@@ -103,7 +104,7 @@ impl Element for StageElement {
         let room = bounds.size.map(AvailableSpace::Definite);
         strip.prepaint_as_root(bounds.origin, room, window, cx);
         let lid = window.insert_hitbox(bounds, HitboxBehavior::Normal);
-        (strip, lid, cursor)
+        (strip, lid, cursor, began.elapsed())
     }
 
     fn paint(
@@ -112,10 +113,11 @@ impl Element for StageElement {
         _: Option<&InspectorElementId>,
         _: Bounds<Pixels>,
         _: &mut (),
-        (strip, lid, cursor): &mut Self::PrepaintState,
+        (strip, lid, cursor, prepaint): &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
+        let began = Instant::now();
         // Before the islands, so the strip hears everything before a chat or a terminal does.
         pointer::listen(&self.stage, lid.clone(), window);
         self.stage
@@ -124,6 +126,8 @@ impl Element for StageElement {
         // After them, so a row let go of here reaches none of them.
         from_sidebar::listen(&self.stage, lid.clone(), window);
         let stage = self.stage.read(cx);
+        let took = *prepaint + began.elapsed();
+        stage.pictures.borrow_mut().drawn_in(took);
         let closed_hand = stage.closed_hand.take();
         match stage.held.as_ref().map(|hold| hold.what) {
             Some(Held::Gap(edge)) => window.set_window_cursor_style(gap_cursor(edge)),
