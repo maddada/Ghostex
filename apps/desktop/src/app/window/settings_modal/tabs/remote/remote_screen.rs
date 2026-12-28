@@ -306,10 +306,10 @@ pub(super) fn screen_switch(
 ) -> AnyElement {
     let line = match in_use_line(tab) {
         _ if !tab.remote_screen_switch(ENABLED, cx) => {
-            "Once it’s on, its settings get a page of their own at the left.".to_owned()
+            "Once it’s on, its settings get a page of their own at the left.".into()
         }
         Some(line) => on_screen(line),
-        None => "Its settings are under Remote screen at the left.".to_owned(),
+        None => "Its settings are under Remote screen at the left.".into(),
     };
     let spec = RowSpec::new(SCREEN_SWITCH)
         .description(SCREEN_SWITCH_INFO)

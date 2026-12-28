@@ -11,8 +11,7 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     ButtonSize, ButtonVariant, full_value_tooltip, icon, is_long_value, settings_button_sized,
-    settings_dialog_surface, settings_icon, settings_icon_button, settings_section_heading,
-    short_version, tooltip_text,
+    settings_dialog_surface, settings_icon_button, short_version, tooltip_text,
 };
 use super::RemoteTab;
 use super::machine_dialog_list::dialog_header;

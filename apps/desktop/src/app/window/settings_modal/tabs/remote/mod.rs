@@ -70,7 +70,6 @@ use gpui::{
     AnyView, App, AppContext as _, Bounds, Context, Entity, FocusHandle, IntoElement,
     ParentElement as _, Pixels, Render, SharedString, Styled as _, Task, Window, div, px,
 };
-use gpui_component::v_flex;
 use model::*;
 pub(crate) use model::{connect_back_code_params, easy_connect_join_target};
 use serde_json::{Value, json};
