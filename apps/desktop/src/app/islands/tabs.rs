@@ -80,7 +80,13 @@ impl IslandsStage {
             // After the mouse closed a tab they stay where they are.
             let held = drawn.strip.held_width().is_some();
             let same = before.map(|(id, ..)| id) == shown;
-            if before != drawn.revealed && !(held && same) {
+            // Nor when only the room changed after they were scrolled by hand: a pane that is no
+            // longer the focused one shows other buttons, and its tabs would jump back.
+            let place = before.map(|(id, index, ..)| (id, index));
+            if place != shown.map(|id| (id, tile.active)) {
+                drawn.by_hand = false;
+            }
+            if before != drawn.revealed && !(held && same) && !drawn.by_hand {
                 drawn.scroll.scroll_to_item(tile.active);
             }
             (drawn.strip.clone(), drawn.scroll.clone())
@@ -122,9 +128,9 @@ impl IslandsStage {
         if phase == Phase::Momentum && !self.tabs_scrolled {
             return false;
         }
-        let scroll = self.tabs_under(position);
-        self.tabs_scrolled = scroll.is_some();
-        let Some(scroll) = scroll else {
+        let under = self.tabs_under(position);
+        self.tabs_scrolled = under.is_some();
+        let Some((tile, scroll)) = under else {
             return false;
         };
         let by = if dx.abs() > dy.abs() { dx } else { dy };
@@ -132,12 +138,15 @@ impl IslandsStage {
         let x = (at.x + px(by)).clamp(-scroll.max_offset().x, px(0.0));
         if x != at.x {
             scroll.set_offset(point(x, at.y));
+            if let Some(bar) = self.bars.borrow_mut().get_mut(&tile) {
+                bar.by_hand = true;
+            }
             cx.notify();
         }
         true
     }
 
-    fn tabs_under(&self, position: Point<Pixels>) -> Option<gpui::ScrollHandle> {
+    fn tabs_under(&self, position: Point<Pixels>) -> Option<(TileId, gpui::ScrollHandle)> {
         if self.scene.swiping() || self.scene.in_overview() {
             return None;
         }
@@ -153,7 +162,7 @@ impl IslandsStage {
         let scroll = &bars.get(&tile)?.scroll;
         let several = self.scene.lanes.tile(tile)?.tabs.len() > 1;
         (several && scroll.max_offset().x > px(0.0) && scroll.bounds().contains(&position))
-            .then(|| scroll.clone())
+            .then(|| (tile, scroll.clone()))
     }
 
     /// The tab of `tile` that is drawn there.

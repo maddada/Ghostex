@@ -692,10 +692,7 @@ impl GpuiVisualPageModalWindow {
                                     else {
                                         return;
                                     };
-                                    let position = gpui::point(
-                                        origin.x + gpui::px(menu.x),
-                                        origin.y + gpui::px(menu.y),
-                                    );
+                                    let position = origin + menu.place();
                                     let menu = this.open_page_context_menu(menu);
                                     (this.host)(
                                         VisualPageModalCommand::ContextMenu {
