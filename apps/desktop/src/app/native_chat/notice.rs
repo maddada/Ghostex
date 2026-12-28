@@ -770,7 +770,7 @@ impl NativeChatView {
                         .when(!held, |button| {
                             button.on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(account) = remote_sign_in.as_deref() {
-                                    this.open_accounts_settings(Some(account), cx);
+                                    this.open_accounts_settings(Some(account), true, cx);
                                     return;
                                 }
                                 if starts_sign_in {

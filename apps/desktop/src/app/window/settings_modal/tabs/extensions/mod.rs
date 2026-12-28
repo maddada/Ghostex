@@ -643,36 +643,12 @@ impl Render for ExtensionsTab {
             has_transport && self.browser.detail_open() && self.shown_machine.is_none();
         self.sync_detail_scroll(detail_open, cx);
         let mut blocks: Vec<PageBlock> = Vec::new();
-        // The machine picker (once a remote machine is saved); with one picked the page is that
-        // computer's own switches alone (remote_machine.rs, CDXC:Extensions 2026-11-21).
-        let picker = if detail_open {
-            None
-        } else {
-            super::machine_picker::render_machine_picker_described(
-                self,
-                &p,
-                &self.store.clone(),
-                |shown| match shown {
-                    Some(name) => format!(
-                        "Showing what Ghostex on {name} runs itself: GBots and CLIProxyAPI. Turning one on here turns it on there."
-                    ),
-                    None => "Pick a connected computer to turn on GBots or CLIProxyAPI there."
-                        .to_string(),
-                },
-                window,
-                cx,
-            )
-        };
+        // With another computer picked the page is that computer's own switches alone
+        // (remote_machine.rs, CDXC:Extensions 2026-11-21).
         if self.shown_machine.is_some() {
-            if let Some(picker) = picker {
-                blocks.push(PageBlock::section("machinePicker", picker));
-            }
             let section = self.render_remote_section(&p, cx);
             blocks.push(PageBlock::section("remoteOfficial", section));
             return settings_page(&self.store, SettingsTabId::Extensions, &p, blocks, cx);
-        }
-        if let Some(picker) = picker {
-            blocks.push(PageBlock::section("machinePicker", picker));
         }
         if detail_open {
             let detail = self.render_detail(&p, window, cx);

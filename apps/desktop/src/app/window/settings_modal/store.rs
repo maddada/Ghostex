@@ -361,6 +361,8 @@ pub(crate) struct SettingsStore {
     /// The remote machine Agents and Integrations show (tabs/machine_picker.rs); `None` is this
     /// computer. Shared by both pages and forgotten when Settings closes.
     picked_machine: Option<String>,
+    /// Settings > Connectors shows its Sign-ins, the one view with a computer to pick.
+    connectors_sign_ins: bool,
     /// The machines whose Windows Developer Mode notice (Agents and Integrations) was hidden with
     /// its X (`windowsLinkNoticeHiddenMachines` in `settingsModalNavigation`, keys from
     /// tabs/windows_link_notice.rs `machine_key`).
@@ -444,6 +446,7 @@ impl SettingsStore {
             closed: false,
             open_forms,
             picked_machine: None,
+            connectors_sign_ins: false,
             windows_link_notice_hidden: Vec::new(),
             dismissed_row_cards: Vec::new(),
             reopened_row_cards: Vec::new(),
@@ -1041,6 +1044,17 @@ impl SettingsStore {
     /// The remote machine Agents and Integrations show; `None` is this computer.
     pub(crate) fn picked_machine(&self) -> Option<&str> {
         self.picked_machine.as_deref()
+    }
+
+    pub(crate) fn connectors_sign_ins(&self) -> bool {
+        self.connectors_sign_ins
+    }
+
+    pub(crate) fn set_connectors_sign_ins(&mut self, shown: bool, cx: &mut Context<Self>) {
+        if self.connectors_sign_ins != shown {
+            self.connectors_sign_ins = shown;
+            cx.notify();
+        }
     }
 
     pub(crate) fn set_picked_machine(

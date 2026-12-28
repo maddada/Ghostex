@@ -948,10 +948,7 @@ impl Render for ChatOptionMenuPanel {
                                         .path("titlebar/star-filled.svg")
                                         .flex_shrink_0()
                                         .size(px(10.0 * scale))
-                                        .text_color(
-                                            super::super::ask_card::ask_color(&appearance)
-                                                .opacity(0.75),
-                                        ),
+                                        .text_color(foreground),
                                 )
                             })
                             // A count after the label (Stash prompt): the chat's filled count badge.

@@ -35,13 +35,9 @@ pub(super) enum AskTone {
 /// The colour a waiting question and the option the reader picked share: the questions pink.
 ///
 /// CDXC:SessionChat 2026-11-11 DECISION:
-/// User: "let's change these to the same #F472B6 color that we use to represent questions everywhere", then "All four" for the places that still drew a waiting question in amber. A question waiting for the reader (its tile's "?" badge, progress bars, the form's Waiting pill, the picked option, the star on a recommended answer, the jump highlight) takes the pink the sidebar's question dot uses (`QUESTION_COLOR`): #f472b6 on a dark chat, #be185d on a light one (the marked "Needs you" heading's pair, `NEED_DARK` and `NEED_LIGHT` in marked_look.rs), at the strengths the amber had. It supersedes the amber of 2026-10-11 and the user's #D2A024 badge (Q294 A, 2026-10-19). Answered stays green and a question that got no answer stays muted. The phone (cards/askCard.tsx) and the HTML pages (server/src/visual_pages/kit.rs) keep the same values.
+/// User: "let's change these to the same #F472B6 color that we use to represent questions everywhere", then "All four" for the places that still drew a waiting question in amber. A question waiting for the reader (its tile's "?" badge, progress bars, the form's Waiting pill, the picked option, the star on a recommended answer, the jump highlight) takes the pink the sidebar's question dot uses (`QUESTION_COLOR`): #f472b6 on a dark chat, #be185d on a light one (the marked "Needs you" heading's pair, `NEED_DARK` and `NEED_LIGHT` in marked_look.rs), at the strengths the amber had. It supersedes the amber of 2026-10-11 and the user's #D2A024 badge (Q294 A, 2026-10-19). Answered stays green and a question that got no answer stays muted. The phone (cards/askCard.tsx) and the HTML pages (server/src/visual_pages/kit.rs) keep the same values. The star on a recommended answer left it on 2026-12-28 (`recommended_corner_star`).
 pub(super) fn ask_color(p: &ChatAppearance) -> Hsla {
-    need_color(p.light)
-}
-
-fn need_color(light: bool) -> Hsla {
-    rgb(if light {
+    rgb(if p.light {
         super::marked_look::NEED_LIGHT
     } else {
         super::marked_look::NEED_DARK
@@ -309,7 +305,7 @@ pub(super) const QUICK_TOOLTIP_DELAY: std::time::Duration = std::time::Duration:
 /// The quiet mark beside the option the agent recommends, at the chat's scale `s`.
 ///
 /// CDXC:SessionChat 2026-11-02 DECISION:
-/// User: "make the 'recommended' tag more subtle, not like a pill, and not all caps", first on the HTML pages, then the chat's own question card to match them. A recommended option shows a small muted "Recommended" in sentence case after a faint amber star, with no pill, fill or border, the same mark as the pages (server/src/visual_pages/kit.rs `.gx-rec`) and the phone (apps/mobile/app/src/chat/native/cards/askCard.tsx `RecommendedMark`). Supersedes the light-grey Recommended pill the 2026-10-11 decision kept.
+/// User: "make the 'recommended' tag more subtle, not like a pill, and not all caps", first on the HTML pages, then the chat's own question card to match them. A recommended option shows a small muted "Recommended" in sentence case after a small star in the option's text colour, with no pill, fill or border, the same mark as the pages (server/src/visual_pages/kit.rs `.gx-rec`) and the phone (apps/mobile/app/src/chat/native/cards/askCard.tsx `RecommendedMark`). Supersedes the light-grey Recommended pill the 2026-10-11 decision kept.
 fn recommended_mark(s: f32, p: &ChatAppearance) -> AnyElement {
     div()
         .flex_shrink_0()
@@ -325,27 +321,28 @@ fn recommended_mark(s: f32, p: &ChatAppearance) -> AnyElement {
                 .path("titlebar/star-filled.svg")
                 .size(px(10.0 * s))
                 .flex_shrink_0()
-                .text_color(ask_color(p).opacity(0.75)),
+                .text_color(p.foreground),
         )
         .child("Recommended")
         .into_any_element()
 }
 
 /// The star in the top right corner of the answer an agent recommends, on Catch up's tall answer
-/// buttons, at the scale `s`. The button is `relative`, its words keep `RECOMMENDED_STAR_ROOM` free
+/// buttons, at the scale `s` and in the `color` of the button's text. The button is `relative`, its words keep `RECOMMENDED_STAR_ROOM` free
 /// at their end, and its accessible name and tooltip say "Recommended".
 ///
 /// CDXC:Inbox 2026-12-28 DECISION:
 /// User, of the word under an answer in Catch up on the phone: "I don't like how "recommended" looks here. Just put a star on the top right of the button, please, not write "recommended" on a second line. This looks ugly." The desktop's Catch up, in a chat and in the Inbox, does the same.
+/// Then, of the star in the questions' pink: "i dont like the color pls just make it match the color of the text itself". Every recommended star in the app takes the colour of the answer's own text exactly, never a dimmed or tinted one; for the star that supersedes the pink of 2026-11-11 (`ask_color`).
 /// SEE-ALSO: the phone's `RecommendedStar` (src/chat/native/cards/askCard.tsx).
-pub(crate) fn recommended_corner_star(s: f32, light: bool) -> gpui::Svg {
+pub(crate) fn recommended_corner_star(s: f32, color: Hsla) -> gpui::Svg {
     svg()
         .path("titlebar/star-filled.svg")
         .absolute()
         .top(px(4.0 * s))
         .right(px(4.0 * s))
         .size(px(14.0 * s))
-        .text_color(need_color(light))
+        .text_color(color)
 }
 
 /// What an answer's words leave free at their end for `recommended_corner_star`.

@@ -36,6 +36,15 @@ impl GhostexGpuiApp {
         self.dispatch_gpui_workspace_action_toast("warning", "Agent unavailable", "", cx);
     }
 
+    pub(crate) fn receive_sidebar_create_project_agent_payload_with_draft_move(
+        &mut self,
+        payload: &str,
+        _draft_move: Option<crate::app::gx_store::unified_new_session::PendingDraftMove>,
+        cx: &mut Context<Self>,
+    ) {
+        self.receive_sidebar_create_project_agent_payload(payload, cx);
+    }
+
     /// The Windows (WSL) project terminal create: `cfg!(target_os = "windows")` is false in a page.
     pub(crate) fn receive_sidebar_create_project_terminal_payload(
         &mut self,
