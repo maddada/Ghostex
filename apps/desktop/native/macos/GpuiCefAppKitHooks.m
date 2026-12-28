@@ -847,17 +847,37 @@ static void GhostexGpuiDetachSystemWindowsMenu(void) {
   }
 }
 
-// Every title GPUI sets on a window ends in `changeWindowsItem:`, which finds the menu named
-// "Window" again and refills it. AppKit still has to keep that list: the Dock's menu for the app
-// is made from it. So AppKit does its part and only the rows go again.
-static IMP g_ghostexGpuiChangeWindowsItem = NULL;
-
-static void GhostexGpuiChangeWindowsItem(id self, SEL command, NSWindow *window,
-                                         NSString *title, BOOL filename) {
-  ((void (*)(id, SEL, NSWindow *, NSString *,
-             BOOL))g_ghostexGpuiChangeWindowsItem)(self, command, window, title,
-                                                   filename);
-  GhostexGpuiDetachSystemWindowsMenu();
+// Each time a window is named, changed or closed, AppKit finds the menu named "Window" again and
+// refills it. It still has to keep that list: the Dock's menu for the app is made from it. So
+// AppKit does its part and only the rows go again.
+static void GhostexGpuiKeepWindowsMenuDetached(Class appClass) {
+  SEL change = @selector(changeWindowsItem:title:filename:);
+  Method method = class_getInstanceMethod(appClass, change);
+  IMP original = method_getImplementation(method);
+  class_replaceMethod(
+      appClass, change,
+      imp_implementationWithBlock(
+          ^(id app, NSWindow *window, NSString *title, BOOL filename) {
+            ((void (*)(id, SEL, NSWindow *, NSString *, BOOL))original)(
+                app, change, window, title, filename);
+            GhostexGpuiDetachSystemWindowsMenu();
+          }),
+      method_getTypeEncoding(method));
+  SEL windowOnly[] = {@selector(removeWindowsItem:),
+                      @selector(updateWindowsItem:)};
+  for (size_t index = 0; index < 2; index++) {
+    SEL selector = windowOnly[index];
+    Method windowMethod = class_getInstanceMethod(appClass, selector);
+    IMP windowOriginal = method_getImplementation(windowMethod);
+    class_replaceMethod(
+        appClass, selector,
+        imp_implementationWithBlock(^(id app, NSWindow *window) {
+          ((void (*)(id, SEL, NSWindow *))windowOriginal)(app, selector,
+                                                          window);
+          GhostexGpuiDetachSystemWindowsMenu();
+        }),
+        method_getTypeEncoding(windowMethod));
+  }
 }
 
 void GhostexGpuiCEFInstallApplicationHooks(void) {
@@ -887,12 +907,7 @@ void GhostexGpuiCEFInstallApplicationHooks(void) {
    GPUIApplication for direct conformance checks while leaving the early
    swizzled sendEvent implementation in place.
    */
-  SEL changeWindowsItem = @selector(changeWindowsItem:title:filename:);
-  Method changeMethod = class_getInstanceMethod(appClass, changeWindowsItem);
-  g_ghostexGpuiChangeWindowsItem = method_getImplementation(changeMethod);
-  class_replaceMethod(appClass, changeWindowsItem,
-                      (IMP)GhostexGpuiChangeWindowsItem,
-                      method_getTypeEncoding(changeMethod));
+  GhostexGpuiKeepWindowsMenuDetached(appClass);
   class_addProtocol(appClass, @protocol(CrAppProtocol));
   class_addProtocol(appClass, @protocol(CrAppControlProtocol));
   class_addProtocol(appClass, @protocol(CefAppProtocol));
