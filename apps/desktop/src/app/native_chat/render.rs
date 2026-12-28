@@ -145,14 +145,21 @@ impl NativeChatView {
 
     /// Set by the app each frame: what the panes are yet to get in width together after this frame
     /// (below 0: to give), and the width they share in it. The pane's own width is known from the
-    /// frame before, so what was said then goes with it.
+    /// frame before, so what was said then goes with it, or while a panel slides how much wider the
+    /// pane is by now: a text column wider than its pane was placed half of that off (`over` in
+    /// transcript.rs), which nudged the chat sideways as the sidebar started to close.
     pub(crate) fn set_shared_width_to_come(&mut self, next: (f32, f32)) {
         let (to_come, shared) = std::mem::replace(&mut self.shared_width_to_come, next);
         let pane = self.bounds.get().size.width.as_f32();
         let share = if shared > 0.0 { pane / shared } else { 1.0 };
         // A pane alone gets all of it.
         let share = if share > 0.9 { 1.0 } else { share };
-        self.width_to_come = Some(to_come * share);
+        if shared > 0.0 && crate::terminal_element::grid_resize_held() {
+            self.glide.pane_grows((next.1 - shared) * share);
+            self.width_to_come = Some(next.0 * share);
+        } else {
+            self.width_to_come = Some(to_come * share);
+        }
     }
 
     /*

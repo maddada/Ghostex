@@ -111,6 +111,8 @@ pub(crate) struct Glide {
     card_before: Rc<Cell<Option<FlowCard>>>,
     /// The pane as last laid out, and how much wider it is in this frame.
     grown: Rc<Cell<(Bounds<Pixels>, f32)>>,
+    /// What Classic says about that before it draws the chat.
+    grows: Rc<Cell<f32>>,
     /// The row being made stands at the column's right edge, as the reader's own messages do.
     at_right: Rc<Cell<bool>>,
 }
@@ -228,12 +230,18 @@ impl Glide {
         self.card.set(Some(FlowCard { left, width, pane }));
     }
 
+    pub(super) fn pane_grows(&self, by: f32) {
+        self.grows.set(by);
+    }
+
     /// The chat is about to be drawn, with the pane it had last.
     fn enter_frame(&self, pane: Bounds<Pixels>) {
         let grown = match (self.card.get(), self.card_before.get()) {
             (Some(card), Some(before)) if pane.size.width > px(0.0) => card.pane - before.pane,
+            (None, _) if pane.size.width > px(0.0) => self.grows.get(),
             _ => 0.0,
         };
+        self.grows.set(0.0);
         self.grown.set((pane, grown));
     }
 
