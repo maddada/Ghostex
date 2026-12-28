@@ -88,15 +88,22 @@ pub(crate) fn spent_of_limit(
                 .whitespace_nowrap()
                 .child(ghostex_i18n::tr_args("of {limit},", &[("limit", &limit)]))
         }))
-        .child(word(before_box.to_string().into()))
-        .child(settings_number_input(
-            p,
-            spent.limit,
-            limit_width,
-            window,
-            cx,
-        ))
-        .child(word(spent.per).min_w(px(PER_WIDTH)))
+        // One piece, so a narrow window never leaves "a day" alone on the next line.
+        .child(
+            h_flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap(px(8.0))
+                .child(word(before_box.to_string().into()))
+                .child(settings_number_input(
+                    p,
+                    spent.limit,
+                    limit_width,
+                    window,
+                    cx,
+                ))
+                .child(word(spent.per).min_w(px(PER_WIDTH))),
+        )
         .into_any_element()
 }
 
