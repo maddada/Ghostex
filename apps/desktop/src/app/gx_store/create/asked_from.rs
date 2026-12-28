@@ -183,14 +183,17 @@ impl GhostexGpuiApp {
         }
         // The keys may go to the side panel beside it: they still have the chat in front of them.
         // While they type there it stays: going along takes the panel and the keys away.
-        if self.focus_beside_the_chats().is_some() && self.types_beside_the_chats() {
-            return false;
+        if self.focus_beside_the_chats().is_some() {
+            if self.side_panel_chat_key_for_shell_session(shell).is_some() {
+                return true;
+            }
+            if self.types_beside_the_chats() {
+                return false;
+            }
         }
         let workspace = &self.agents_workspace;
-        let in_front = workspace.active_session_in_pane(workspace.focused_pane) == Some(shell);
-        in_front && self.agents_workspace_visible()
-            || self.focus_beside_the_chats().is_some()
-                && self.side_panel_chat_key_for_shell_session(shell).is_some()
+        workspace.active_session_in_pane(workspace.focused_pane) == Some(shell)
+            && self.agents_workspace_visible()
     }
 
     /// The browser build is for tests and shows one chat, which it asks about where it opens one
