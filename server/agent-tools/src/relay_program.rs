@@ -251,30 +251,46 @@ fn program_path(command: &str) -> PathBuf {
     PathBuf::from(command)
 }
 
-/// `npx` is `npx.cmd` on Windows, which only a shell finds without its ending.
+/// `npx` is `npx.cmd` on Windows, which only a shell finds without its ending. npm puts a shell
+/// script called just `npx` beside it, which Windows cannot start, so a file without an ending is
+/// never taken (as in server/src/platform/live_path.rs), and neither is one in the current folder.
 #[cfg(windows)]
 fn program_path(command: &str) -> PathBuf {
     let plain = PathBuf::from(command);
-    if plain.is_file() {
-        return plain;
-    }
-    let endings = std::env::var("PATHEXT").unwrap_or_else(|_| ".EXE;.CMD;.BAT".to_string());
+    let endings = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
+    let endings: Vec<&str> = endings
+        .split(';')
+        .map(str::trim)
+        .filter(|ending| ending.starts_with('.'))
+        .collect();
+    let has_one = plain
+        .extension()
+        .and_then(|own| own.to_str())
+        .is_some_and(|own| {
+            endings
+                .iter()
+                .any(|ending| ending[1..].eq_ignore_ascii_case(own))
+        });
+    let names: Vec<String> = if has_one {
+        vec![command.to_string()]
+    } else {
+        endings
+            .iter()
+            .map(|ending| format!("{command}{ending}"))
+            .collect()
+    };
     let folders: Vec<PathBuf> = if plain.components().count() > 1 {
         vec![PathBuf::new()]
     } else {
         std::env::var_os("PATH")
             .iter()
             .flat_map(std::env::split_paths)
+            .filter(|folder| folder.is_absolute())
             .collect()
     };
     folders
         .iter()
-        .flat_map(|folder| {
-            std::iter::once("")
-                .chain(endings.split(';'))
-                .map(|ending| folder.join(format!("{command}{ending}")))
-                .collect::<Vec<_>>()
-        })
+        .flat_map(|folder| names.iter().map(|name| folder.join(name)))
         .find(|path| path.is_file())
         .unwrap_or(plain)
 }

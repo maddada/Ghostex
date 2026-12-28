@@ -349,17 +349,41 @@ fn claude_args(
     if servers.is_empty() {
         return Vec::new();
     }
-    // One file per account and folder: Claude reads it when it starts.
-    let place = Sha256::digest(format!("{account}\n{}", cwd.display()));
-    let file = own_folder(paths).join(format!("claude-{}.json", short_hash(&place)));
-    match super::launch::write_if_changed(&file, &json!({ "mcpServers": servers })) {
-        Ok(()) => vec![
-            "--mcp-config".to_string(),
-            file.to_string_lossy().into_owned(),
-        ],
+    // Claude reads it when it starts. Two chats that start together in one folder can have different
+    // connectors, so the file is named by what it says and never changes.
+    let config = json!({ "mcpServers": servers });
+    let place = Sha256::digest(format!("{account}\n{}\n{config}", cwd.display()));
+    let folder = own_folder(paths);
+    let file = folder.join(format!("claude-{}.json", short_hash(&place)));
+    let new = !file.exists();
+    match super::launch::write_if_changed(&file, &config) {
+        Ok(()) => {
+            if new {
+                clear_old_configs(&folder);
+            }
+            vec![
+                "--mcp-config".to_string(),
+                file.to_string_lossy().into_owned(),
+            ]
+        }
         Err(error) => {
             eprintln!("Connectors start with a Claude chat: {error}");
             Vec::new()
+        }
+    }
+}
+
+/// Takes away the files of [`claude_args`] that no chat started with for a month.
+fn clear_old_configs(folder: &Path) {
+    const KEPT: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let old = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > KEPT));
+        if old && name.to_string_lossy().starts_with("claude-") {
+            let _ = std::fs::remove_file(entry.path());
         }
     }
 }
