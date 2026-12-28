@@ -30,8 +30,11 @@ pub(crate) async fn handle_create_pull_request_http(
         Ok(params) => params,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
-    let projects = match crate::server::blocking_section(|| {
-        crate::project_git_state::operation_projects(state, &params, &endpoint_path)
+    let pr_state = state.clone();
+    let pr_params = params.clone();
+    let pr_endpoint_path = endpoint_path.clone();
+    let projects = match crate::server::blocking_section(move || {
+        crate::project_git_state::operation_projects(&pr_state, &pr_params, &pr_endpoint_path)
     })
     .await
     {

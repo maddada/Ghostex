@@ -236,11 +236,11 @@ pub(super) async fn route_agents_http(
                 return Ok(domain_error_response(endpoint.path, request_id, error));
             }
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, _, params, _| {
+                body_json,
+                move |repository, _, params, _| {
                     let project_id = crate::domain::read_project_id(params)?;
                     let session_id = crate::domain::read_session_id(params)?;
                     let agent_name = params
