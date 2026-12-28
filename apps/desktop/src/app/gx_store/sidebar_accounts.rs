@@ -308,7 +308,12 @@ impl GhostexGpuiApp {
         match message {
             Some(message) => {
                 self.gx_store.sidebar_accounts.counters.launches += 1;
-                self.dispatch_gpui_sidebar_host_message(message, cx);
+                self.gx_store_start_clicked_agent(
+                    |this, cx| {
+                        this.dispatch_gpui_sidebar_host_message(message, cx);
+                    },
+                    cx,
+                );
             }
             _ => self.gx_store.sidebar_accounts.counters.launches_not_run += 1,
         }

@@ -1,6 +1,7 @@
 //! Which of the two windows this one shows, and the switch between them.
 
 use std::collections::{BTreeSet, HashMap};
+use std::time::Instant;
 
 use ghostex_gx_core::sidebar_rail::{RAIL_CLASSIC_ITEM, RAIL_FLOW_ITEM, rail_kept, rail_layout};
 use ghostex_gx_core::{ProjectKey, SessionKey};
@@ -41,6 +42,7 @@ use crate::app::model::{
 };
 use crate::app::native_inbox::InboxPage;
 use crate::app::native_sidebar::drag::SidebarDrag;
+use crate::app::session_popup::SessionPopupId;
 use crate::app::titlebar::open_targets_and_window_controls::built_in_extension_enabled;
 use crate::app::window::toast::{GpuiAppToast, GpuiAppToastLevel};
 use crate::cef;
@@ -109,6 +111,8 @@ pub(crate) struct Islands {
     pub(super) by_use: Vec<ContentId>,
     /// The panes that wait for what was picked in them.
     pub(super) picked: Vec<super::picked::Picked>,
+    /// The popped-out window New session was pressed in, and when (new_chat.rs).
+    pub(super) left_popup: Option<(SessionPopupId, Instant)>,
     /// The focus moves without the keyboard, which the user has somewhere else.
     pub(super) keys_stay: bool,
     /// The chat or terminal each lane had the focus on last, of those that count for its strip
@@ -176,6 +180,7 @@ impl Islands {
             finishing: Default::default(),
             by_use: Vec::new(),
             picked: Vec::new(),
+            left_popup: None,
             keys_stay: false,
             last_chats: HashMap::new(),
             last_agents: HashMap::new(),
@@ -480,6 +485,9 @@ impl GhostexGpuiApp {
     /// no hotkey works (CDXC:FocusRouting 2026-10-10 in keyboard_owner.rs). Classic hands it to
     /// what it focuses, but that can be a page or chat that sleeps.
     pub(crate) fn islands_release_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.is_window_active() {
+            self.islands.left_popup = None;
+        }
         if !std::mem::take(&mut self.islands.keyboard_left_behind) {
             return;
         }

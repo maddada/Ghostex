@@ -31,6 +31,7 @@
 - **Clicking a row in a chat's Links list no longer quits Ghostex.**
 - **Escape closes a pane's menu,** also when another pane was in front.
 - **Attach a file or folder, Save Image and Stash Prompt work in Flow, side chats and popped-out windows.** They no longer do nothing there, picked files land in the chat that asked even if you switch panes meanwhile, and Ghostex says what to do instead if the system file window can't open.
+- **What you type right after New session goes to the new chat.** Its pane is there from the click or the key on and keeps your letters until the chat has started, also when an agent is slow, another chat's worktree fails meanwhile, or you press it in a popped-out window. Before, the first letters landed in the chat you came from.
 
 ### 💬 Chat
 

@@ -79,19 +79,29 @@ impl GhostexGpuiApp {
             self.islands.picked.retain(|picked| picked.pane != pane);
             return false;
         }
+        self.end_pick_without_row(pane, cx);
+        cx.notify();
+        true
+    }
+
+    /// Nothing may ever stand for what was asked for in `pane`.
+    fn end_pick_without_row(&self, pane: ContentId, cx: &mut Context<Self>) {
         cx.spawn(async move |app, cx| {
             cx.background_executor().timer(ROW_COMES_WITHIN).await;
             let _ = app.update(cx, |app, cx| {
-                let waits = app.picked_in(pane);
-                if waits.is_some_and(|picked| picked.row.is_none()) {
-                    app.islands.picked.retain(|picked| picked.pane != pane);
-                    cx.notify();
+                let waits = app.picked_in(pane).filter(|picked| picked.row.is_none());
+                let Some(goes) = waits.map(|picked| picked.of_row) else {
+                    return;
+                };
+                app.islands.picked.retain(|picked| picked.pane != pane);
+                if let Some(stage) = app.islands.stage.clone().filter(|_| goes) {
+                    stage.update(cx, |stage, cx| stage.remove_contents(&[pane], cx));
+                    app.islands_reconcile(cx);
                 }
+                cx.notify();
             });
         })
         .detach();
-        cx.notify();
-        true
     }
 
     fn picked_in(&self, pane: ContentId) -> Option<&Picked> {
@@ -250,6 +260,17 @@ impl GhostexGpuiApp {
         erases
     }
 
+    /// The same for a key pressed where the keyboard is about to leave: while the pane in front
+    /// waits for a chat it gets no other plain key either.
+    pub(super) fn island_takes_key(&mut self, event: &KeyDownEvent) -> bool {
+        let keys = event.keystroke.modifiers;
+        let plain = !keys.control && !keys.alt && !keys.platform;
+        let mut picked = self.islands.picked.iter();
+        let waits =
+            picked.any(|picked| Some(picked.pane) == self.islands.focused && !picked.terminal);
+        self.island_types_ahead(event) || (plain && waits)
+    }
+
     /// Whether the user is on the pane that waits for `session`, and their keys go there: not while
     /// they type in the sidebar, a popup or a page beside it.
     pub(crate) fn islands_user_waits_for(
@@ -327,18 +348,38 @@ impl GhostexGpuiApp {
         if self.gx_store.core.presentation().session(row).is_none() {
             return;
         }
+        let terminal = self.island_kind(row, None) == Some(ContentKind::Terminal);
+        self.islands_wait_in_new_pane(row, terminal, asked, cx);
+    }
+
+    /// Opens a pane that waits for `row`, which has no id yet while nothing stands for the chat.
+    pub(super) fn islands_wait_in_new_pane(
+        &mut self,
+        row: &SessionKey,
+        terminal: bool,
+        asked: Option<RowOpen>,
+        cx: &mut Context<Self>,
+    ) {
+        let has_row = !row.session_id.is_empty();
+        match has_row {
+            true => self.islands_user_opened(row),
+            false => self.islands_opened_group(&row.project_key().to_sidebar_group_id()),
+        }
         self.islands_uncover();
         let stage = self.islands_stage(cx);
         let content = self.islands.contents.view_opened(None);
         self.islands.picked.push(Picked {
             pane: content.id,
-            terminal: self.island_kind(row, None) == Some(ContentKind::Terminal),
+            terminal,
             project: Some(row.project_key()),
-            row: Some(row.clone()),
+            row: has_row.then(|| row.clone()),
             closed: false,
             of_row: true,
             typed: String::new(),
         });
+        if !has_row {
+            self.end_pick_without_row(content.id, cx);
+        }
         let (place, order) = self.islands_row_for(row, Some(content.id), cx);
         let over = match asked {
             Some(RowOpen::InPlace) => self.islands_chats_by_use(cx),
@@ -348,6 +389,27 @@ impl GhostexGpuiApp {
             stage.open_content(content, &place, &order, &over, cx)
         });
         self.islands_reconcile(cx);
+    }
+
+    /// The pane that waits for a new chat of `project` in which nothing was typed yet: as good as
+    /// another one. Not the pane of a copy or of a closed chat on its way back, and none while a pick
+    /// has no row, which would take the next one.
+    pub(super) fn island_waits_unused(&self, project: &ProjectKey) -> Option<ContentId> {
+        let mut picked = self.islands.picked.iter();
+        let unused = picked.find(|picked| {
+            let its = picked.project.as_ref() == Some(project);
+            let new = (picked.row.as_ref())
+                .is_some_and(|row| self.gx_store_chat_is_unused(row) == Some(true));
+            its && new && !picked.terminal && !picked.closed && picked.typed.is_empty()
+        });
+        let unused = unused.filter(|_| !self.islands_pick_has_no_row());
+        unused.map(|picked| picked.pane)
+    }
+
+    /// Whether a chat was asked for in a pane that nothing in the sidebar stands for yet.
+    pub(super) fn islands_pick_has_no_row(&self) -> bool {
+        let mut picked = self.islands.picked.iter();
+        picked.any(|picked| picked.row.is_none() && !picked.terminal && !picked.closed)
     }
 
     /// Forgets the panes that are gone.

@@ -146,7 +146,16 @@ impl GhostexGpuiApp {
             .filter(|_| window.is_window_active());
         for view in self.island_chat_views() {
             view.update(cx, |view, cx| {
-                let focused = island == Some(view.config.shell_session_id);
+                let shell_session_id = view.config.shell_session_id;
+                let behind =
+                    view.maximized_window.is_none() && self.island_is_behind(shell_session_id);
+                if view.pane_behind != behind {
+                    view.pane_behind = behind;
+                    if view.focus_requested {
+                        cx.notify();
+                    }
+                }
+                let focused = island == Some(shell_session_id);
                 if view.pane_focused != focused {
                     view.set_pane_focused(focused);
                     view.sync_suggestion_window(cx);
