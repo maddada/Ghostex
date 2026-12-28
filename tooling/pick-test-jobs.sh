@@ -11,8 +11,9 @@
 # CDXC:Build 2026-12-28 DECISION: "why are we waiting on github?" The user wants an ordinary change
 # tested on a cloud box and merged without waiting for GitHub, which tests main afterwards. So a pull
 # request of ours runs these jobs only when it touches a path in `careful` below. Pull requests from
-# forks always run them, and so does one that goes into another branch than main, because that branch's
-# own changes may be untested. A draft of ours runs none until it is ready.
+# forks run the jobs their files need, as before. One of ours that goes into another branch than main runs
+# every job, because that branch may be untested and moving it to main later starts nothing. A draft of
+# ours runs none until it is ready.
 set -euo pipefail
 
 event="${EVENT:?EVENT is required}"
@@ -131,7 +132,11 @@ fi
 
 cat "$changed"
 
-if [[ "$event" == pull_request && "${FORK:-true}" == false && "${BASE:-}" == main ]]; then
+if [[ "$event" == pull_request && "${FORK:-true}" == false ]]; then
+  if [[ "${DRAFT:-false}" != true && "${BASE:-}" != main ]]; then
+    echo "Goes into ${BASE:-an unknown branch}, whose own changes may be untested; running all test jobs."
+    run_all
+  fi
   if [[ "${DRAFT:-false}" == true ]] || ! grep -qE "$careful" "$changed"; then
     echo "An ordinary change or a draft: tested on a cloud box, and by this workflow once it is on main."
     echo "To run every job here anyway: gh workflow run tests.yml --ref <branch>"
