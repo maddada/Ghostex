@@ -116,6 +116,8 @@ pub(crate) struct SidebarList {
     changes: ChangeSummary,
     /// A timer publishes the session list for the chats (`gx_store_publish_session_directory`).
     directory_booked: bool,
+    /// An update waits for the drag to rest (drag_rest.rs).
+    pub(super) waits_for_drag: bool,
     /// Something besides the store moved (the sidebar's own state, the app's browser tabs, a new
     /// post of the values still mirrored).
     dirty: bool,
@@ -181,6 +183,7 @@ impl Default for SidebarList {
             model: SidebarViewModel::default(),
             changes: ChangeSummary::default(),
             directory_booked: false,
+            waits_for_drag: false,
             dirty: false,
             settings: None,
             shortcuts: None,
@@ -467,7 +470,7 @@ impl GhostexGpuiApp {
         list.directory_booked = true;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(waits).await;
-            super::drag_rest::drag_rests(&this, cx).await;
+            super::drag_rest::drag_rests(&this, None, cx).await;
             let _ = this.update(cx, |this, cx| {
                 this.gx_store.sidebar_list.directory_booked = false;
                 this.gx_store_publish_session_directory(cx);
@@ -983,6 +986,7 @@ impl GhostexGpuiApp {
         let wait = Duration::from_millis(deadline.saturating_sub(now_ms())).max(MIN_DEADLINE_WAIT);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
+            super::drag_rest::drag_rests(&this, None, cx).await;
             let _ = this.update(cx, |this, cx| {
                 if this.gx_store.sidebar_list.deadline_booked != Some(deadline) {
                     return;

@@ -914,7 +914,7 @@ impl GhostexGpuiApp {
         let owner = machine_id.to_string();
         cx.spawn(async move |this, cx| {
             while wakes.next().await.is_some() {
-                super::drag_rest::drag_rests(&this, cx).await;
+                super::drag_rest::drag_rests(&this, super::drag_rest::LONGEST, cx).await;
                 // Drain duplicate wake tokens queued before this turn so we enter the main-thread
                 // entity update once per wake burst.
                 while wakes.try_recv().is_ok() {}
@@ -1028,7 +1028,7 @@ impl GhostexGpuiApp {
             cx.notify();
         }
         if pending.sidebar_needed {
-            self.gx_store_update_sidebar_list(cx);
+            self.gx_store_update_sidebar_list_after_drag(cx);
         }
         for machine_id in pending.changed_machines {
             // The rows this machine's tab draws are also the copy the NEXT run seeds from while it

@@ -9,19 +9,23 @@ use crate::GhostexGpuiApp;
 
 /// A pointer that stood still this long rests.
 const REST: Duration = Duration::from_millis(100);
-/// Nothing waits longer than this, however long the pointer keeps moving: what the server asks the
-/// app comes the same way, and the shortest it waits for an answer is 2.5 seconds
+/// What a computer sends waits no longer than this, however long the pointer keeps moving: what the
+/// server asks the app comes the same way, and the shortest it waits for an answer is 2.5 seconds
 /// (server/src/freefall/remote.rs).
-const LONGEST: Duration = Duration::from_secs(2);
+pub(super) const LONGEST: Option<Duration> = Some(Duration::from_secs(2));
 
-/// Returns once no drag is under way, or the one that is stands still.
+/// Returns once no drag is under way, the one that is stands still, or `longest` is over.
 ///
 /// CDXC:Sidebar 2026-12-28 WHY:
-/// User, dragging a session past a list full of working ones: "it hitches :\ please fix this". Every state change of any session brings the lists, the menus and the tabs up to date, on the thread that draws and for longer than a picture may take, and with many agents at work there are several a second. While the pointer moves they wait for each other and are taken in together, so nothing is lost and no row moves away under the pointer; a drag that is held still shows them.
-pub(super) async fn drag_rests(app: &WeakEntity<GhostexGpuiApp>, cx: &mut AsyncApp) {
+/// User, dragging a session past a list full of working ones: "it hitches :\ please fix this". Every state change of any session brings the lists, the menus and the tabs up to date, on the thread that draws and for longer than a picture may take, and with many agents at work there are several a second. While the pointer moves they wait for each other and are taken in together, so nothing is lost and no row moves away under the pointer; a drag that is held still shows them. Only what comes in has a limit: the lists built from it took 20 ms after two seconds of dragging, in the middle of it.
+pub(super) async fn drag_rests(
+    app: &WeakEntity<GhostexGpuiApp>,
+    longest: Option<Duration>,
+    cx: &mut AsyncApp,
+) {
     let began = Instant::now();
     let mut last = None;
-    while began.elapsed() < LONGEST {
+    while longest.is_none_or(|longest| began.elapsed() < longest) {
         let Ok(Some(place)) = app.update(cx, |app, cx| app.dragged_to(cx)) else {
             return;
         };
@@ -48,6 +52,25 @@ impl GhostexGpuiApp {
         Some((pointers, self.native_sidebar.scroll.offset()))
     }
 
+    /// The lists, menus and tabs follow what a computer sent, during a drag once it rests.
+    pub(super) fn gx_store_update_sidebar_list_after_drag(&mut self, cx: &mut Context<Self>) {
+        if !cx.has_active_drag() {
+            self.gx_store_update_sidebar_list(cx);
+            return;
+        }
+        if std::mem::replace(&mut self.gx_store.sidebar_list.waits_for_drag, true) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            drag_rests(&this, None, cx).await;
+            let _ = this.update(cx, |this, cx| {
+                this.gx_store.sidebar_list.waits_for_drag = false;
+                this.gx_store_update_sidebar_list(cx);
+            });
+        })
+        .detach();
+    }
+
     /// Takes in what waited, before a drop is written: it still says the order from before the drop
     /// and would put the row back until the server answers.
     pub(crate) fn gx_store_take_in_waiting(&mut self, cx: &mut Context<Self>) {
@@ -55,5 +78,6 @@ impl GhostexGpuiApp {
         self.gx_store_pump(cx);
         self.gx_store_pump_all_remote(cx);
         self.gx_store_flush_remote_updates(cx);
+        self.gx_store_update_sidebar_list(cx);
     }
 }

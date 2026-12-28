@@ -521,7 +521,7 @@ impl GhostexGpuiApp {
         }
         cx.spawn(async move |this, cx| {
             while wakes.next().await.is_some() {
-                super::drag_rest::drag_rests(&this, cx).await;
+                super::drag_rest::drag_rests(&this, super::drag_rest::LONGEST, cx).await;
                 while wakes.try_recv().is_ok() {}
                 let alive = this.update(cx, |this, cx| {
                     if this.gx_store_pump(cx) {
@@ -650,7 +650,7 @@ impl GhostexGpuiApp {
         self.gx_store_place_added_project(cx);
         // The list reads the store, so it is brought up to date once per burst rather than per
         // event, and does nothing at all when the burst changed nothing it draws.
-        self.gx_store_update_sidebar_list(cx);
+        self.gx_store_update_sidebar_list_after_drag(cx);
         // A draft whose first message started its agentbox box leaves Chat View for its terminal.
         self.leave_chat_view_for_unavailable_sessions(cx);
         outcome.thread_ended
