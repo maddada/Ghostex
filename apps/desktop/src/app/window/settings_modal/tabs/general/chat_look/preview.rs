@@ -684,16 +684,20 @@ fn running_turn(ink: &Ink, state: &PreviewState) -> AnyElement {
         h_flex()
             .gap(z(6.0))
             .items_center()
-            .child(icon("titlebar/chevron-right.svg", 11.0, ink.dim))
+            .child(icon("titlebar/loader2.svg", 11.0, ink.muted))
             .child(label(
                 if calm {
-                    "Working · 1m 12s".to_string()
+                    "Working · 1m 12s"
                 } else {
-                    format!("{word} · Ran cargo test")
+                    "Working · Now the tests"
                 },
                 12.0,
                 ink.muted,
             ))
+            // The calls so far, at the right end (native_chat/quiet_view.rs).
+            .when(!calm, |line| {
+                line.child(div().ml_auto().child(label("8 calls", 10.0, ink.dim)))
+            })
             .into_any_element()
     } else {
         v_flex()
