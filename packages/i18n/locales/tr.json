@@ -727,7 +727,7 @@
  "Check routes from here": "Yolları buradan kontrol et",
  "Check that it's the official one": "Resmi sürüm olduğunu kontrol et",
  "Check the PIN": "PIN'i kontrol edin",
- "Check the installation and sign-in on this computer first.": "Önce bu bilgisayardaki kurulumu ve oturum açmayı kontrol edin.",
+ "Check the installation and sign-in first.": "Önce kurulumu ve oturum açmayı kontrol edin.",
  "Check the refreshed usage.": "Yenilenen kullanımı kontrol edin.",
  "Check the selected computer. Its Executor response was incomplete.": "Seçilen bilgisayarı kontrol edin. Executor yanıtı eksikti.",
  "Check this computer in Devices.": "Bu bilgisayarı Cihazlar'da kontrol edin.",

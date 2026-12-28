@@ -728,7 +728,7 @@
  "Check routes from here": "ここからの経路を確認",
  "Check that it's the official one": "公式のものであることを確認",
  "Check the PIN": "PIN を確認",
- "Check the installation and sign-in on this computer first.": "先に、このコンピューターでのインストールとサインインを確認してください。",
+ "Check the installation and sign-in first.": "先に、インストールとサインインを確認してください。",
  "Check the refreshed usage.": "更新された使用量を確認してください。",
  "Check the selected computer. Its Executor response was incomplete.": "選択したコンピューターを確認してください。Executor の応答が不完全でした。",
  "Check this computer in Devices.": "「デバイス」でこのコンピューターを確認してください。",
