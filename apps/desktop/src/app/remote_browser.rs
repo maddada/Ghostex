@@ -16,6 +16,7 @@ use crate::app::model::browser_profiles::*;
 use crate::app::model::browser_tabs::types::*;
 use crate::app::model::sidebar_bridge_messages::*;
 use crate::app::model::titlebar_mode::*;
+use crate::app::open_outside_notice::OutsideAddress;
 use crate::cef;
 use crate::prelude::*;
 use crate::shared_settings;
@@ -110,7 +111,7 @@ impl GhostexGpuiApp {
     }
 
     /// CDXC:RemoteMachines 2026-09-23 WHY:
-    /// A loopback link names the session's computer. The OS browser would open this computer instead, so remote chat and terminal links use the machine's embedded SOCKS context even when ordinary web links prefer the external browser. Carry the originating terminal identity through the deferred open, and scope tab reuse to that same machine.
+    /// A loopback link names the session's computer. The OS browser would open this computer instead, so a remote terminal link that opens in Ghostex uses the machine's embedded SOCKS context. One that goes to the default browser takes `open_link_outside` instead. Carry the originating terminal identity through the deferred open, and scope tab reuse to that same machine.
     pub(crate) fn try_open_remote_loopback_link(
         &mut self,
         url: &str,
@@ -187,35 +188,28 @@ impl GhostexGpuiApp {
     }
 
     /// The address the system browser opens for a Browser tab's page. A remote machine's tab
-    /// (`remote_machine_id`) may show that machine's own localhost, which the system browser cannot
-    /// reach: its gxserver opens through this computer's tunnel, and anything else is refused with
-    /// the reason (`gpui_remote_machine_url`).
-    pub(crate) fn browser_tab_system_browser_url(
+    /// (`remote_machine_id`) may show that machine's own localhost, which the system browser may
+    /// not reach (CDXC:Browser 2026-12-28 in open_outside_notice.rs); its gxserver opens through
+    /// this computer's tunnel (`gpui_remote_machine_url`).
+    pub(crate) fn browser_tab_outside_address(
         &self,
         url: &str,
         remote_machine_id: Option<&str>,
-    ) -> Result<String, String> {
-        let Some(remote_machine_id) = remote_machine_id else {
-            return Ok(url.to_string());
+    ) -> OutsideAddress {
+        let Some(machine_id) = remote_machine_id.filter(|_| gpui_remote_link_is_loopback(url))
+        else {
+            return OutsideAddress::Opens(url.to_string());
         };
-        let machine = || {
-            gpui_remote_machine_name_from_settings(remote_machine_id)
-                .unwrap_or_else(|| "the remote computer".to_string())
-        };
-        let Some(target) = self.gpui_remote_gxserver_request_target(remote_machine_id) else {
-            return if gpui_remote_link_is_loopback(url) {
-                Err(format!("This page is on {}. Connect it first.", machine()))
-            } else {
-                Ok(url.to_string())
-            };
-        };
-        match gpui_remote_machine_url(url, &target) {
-            GpuiRemoteMachineUrl::Gxserver(url) => Ok(url),
-            GpuiRemoteMachineUrl::AsWritten => Ok(url.to_string()),
-            GpuiRemoteMachineUrl::MachineLoopback => Err(format!(
-                "This page runs on {}, which only Ghostex's Browser reaches.",
-                machine()
-            )),
+        let resolved = self
+            .gpui_remote_gxserver_request_target(machine_id)
+            .map(|target| gpui_remote_machine_url(url, &target));
+        match resolved {
+            Some(GpuiRemoteMachineUrl::Gxserver(url)) => OutsideAddress::Opens(url),
+            Some(GpuiRemoteMachineUrl::AsWritten) => OutsideAddress::Opens(url.to_string()),
+            Some(GpuiRemoteMachineUrl::MachineLoopback) | None => OutsideAddress::OnComputer {
+                name: gpui_remote_machine_name_from_settings(machine_id)
+                    .unwrap_or_else(|| "the remote computer".to_string()),
+            },
         }
     }
 

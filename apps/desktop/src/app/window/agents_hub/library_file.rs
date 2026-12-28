@@ -135,7 +135,7 @@ impl GpuiAgentsHubModalWindow {
         let folder_path = target.path.clone();
         let editor_path = target.path.clone();
         let can_save = ready && !file.saving && (dirty || !file.exists);
-        vec![
+        let mut buttons = vec![
             toolbar_button(
                 hp,
                 "agents-hub-copy-path",
@@ -198,7 +198,12 @@ impl GpuiAgentsHubModalWindow {
                 cx,
             )
             .into_any_element(),
-        ]
+        ];
+        // Open containing folder and the built-in editor are this computer's; the file isn't.
+        if target.place.is_some() {
+            buttons.drain(1..3);
+        }
+        buttons
     }
 
     /// The file changed on disk after it was opened: keep this text, or take the disk's.

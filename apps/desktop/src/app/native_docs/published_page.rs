@@ -22,7 +22,7 @@ use crate::app::helpers::os_cli::process_and_constants::*;
 use crate::app::helpers::remote::types::*;
 use crate::app::helpers::remote::websocket_presentation::*;
 use crate::app::helpers::titlebar::chrome_colors::*;
-use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::app::open_link_outside::LinkIn;
 use crate::app::page_change_box::{ChangeBoxSlot, ChangeBoxState, ChangePage, PageChangeHost};
 use crate::cef;
 use crate::prelude::*;
@@ -255,7 +255,7 @@ impl GhostexGpuiApp {
             let app = cx.weak_entity();
             let async_cx = cx.to_async();
             let foreground = cx.foreground_executor().clone();
-            Rc::new(move |requested_url, _| {
+            Rc::new(move |requested_url, placement| {
                 let app = app.clone();
                 let remote_project = remote_project.clone();
                 let mut async_cx = async_cx.clone();
@@ -263,6 +263,15 @@ impl GhostexGpuiApp {
                 foreground
                     .spawn(async move {
                         let _ = app.update(&mut async_cx, |this, cx| {
+                            if placement == cef::BrowserPopupPlacement::DefaultBrowser {
+                                this.open_page_link_outside(
+                                    LinkIn::App,
+                                    &requested_url,
+                                    remote_project.as_ref(),
+                                    cx,
+                                );
+                                return;
+                            }
                             this.open_visual_page_link(requested_url, remote_project, cx);
                         });
                     })

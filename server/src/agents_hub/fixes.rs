@@ -38,6 +38,11 @@ pub(crate) fn fix_agents_hub_problem(
             dismiss(paths, &claude_import_problem_id(&project)).map_err(failed)?;
             Ok(json!({ "ok": true }))
         }
+        "hideRulesFileCut" => {
+            let project = project_param(params)?.ok_or_else(|| failed("Pick a project first."))?;
+            dismiss(paths, &super::rules_file_cut::hidden_id(&project)).map_err(failed)?;
+            Ok(json!({ "ok": true }))
+        }
         "fixBrokenLinks" => {
             // Twice: a link into a removed broken `~/.agents/skills` link only dangles afterwards.
             let mut removed = 0;

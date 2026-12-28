@@ -1181,7 +1181,7 @@ impl NativeBotFeedView {
                                         }
                                     })
                                     .on_link_secondary_click({
-                                        let menu = crate::app::link_menu::text_view_link_menu();
+                                        let menu = crate::app::link_menu::text_view_link_menu(None);
                                         move |href, modifiers, window, cx| {
                                             let href = crate::app::screenshot_mode::real_href(
                                                 &shown,

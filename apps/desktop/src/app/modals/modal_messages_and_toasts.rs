@@ -255,6 +255,7 @@ impl GhostexGpuiApp {
                 session_id,
             } => {
                 self.gx_store_focus_shown_command_terminal(
+                    &self.gx_store_asked_from(),
                     machine_id.as_deref(),
                     project_id,
                     session_id,
