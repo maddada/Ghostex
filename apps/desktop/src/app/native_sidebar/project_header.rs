@@ -282,7 +282,7 @@ impl GhostexGpuiApp {
             .as_mut()
             .map(|lane| std::mem::replace(&mut lane.mark, div().into_any_element()));
         let open_lane = lane.as_ref().map(|lane| lane.open.clone());
-        let only_coordinator = group.only_coordinator.clone().filter(|_| home.is_none());
+        let only_coordinator = group.only_coordinator.clone();
         let opens_coordinator = only_coordinator.clone();
         let fold_toggle = json!({"type": "toggleGroup", "groupId": id});
         let arrow_toggle = fold_toggle.clone();
