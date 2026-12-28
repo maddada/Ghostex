@@ -821,7 +821,70 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn cancelled_front_waiter_does_not_strand_queued_live_waiter() {
+    async fn cancelled_queued_waiter_skips_work_and_releases_permit_immediately() {
+        // `hard_max_threads = 1` makes overflow structurally impossible while worker #1 holds the
+        // sole thread, eliminating any timer-tick race on loaded or Windows runners before abort.
+        let pool = LifoBlockingPool::new(
+            1,
+            1,
+            Duration::from_millis(15),
+            Duration::from_millis(200),
+            Duration::from_millis(30),
+            Duration::from_millis(150),
+            Duration::from_secs(10),
+        );
+
+        let (w1_started_tx, w1_started_rx) = oneshot::channel::<()>();
+        let (w1_release_tx, w1_release_rx) = std::sync::mpsc::channel::<()>();
+        let pool1 = Arc::clone(&pool);
+        let worker1 = tokio::spawn(async move {
+            run_on(&pool1, move || {
+                let _ = w1_started_tx.send(());
+                let _ = w1_release_rx.recv();
+            })
+            .await
+        });
+        w1_started_rx.await.unwrap();
+
+        let cancelled_ran = Arc::new(AtomicBool::new(false));
+        let sem = Arc::new(tokio::sync::Semaphore::new(1));
+        let permit = Arc::clone(&sem).acquire_owned().await.unwrap();
+        let cancelled_flag = Arc::clone(&cancelled_ran);
+        let pool2 = Arc::clone(&pool);
+        let cancelled_task = tokio::spawn(async move {
+            run_on(&pool2, move || {
+                let _permit = permit;
+                cancelled_flag.store(true, Ordering::SeqCst);
+            })
+            .await
+        });
+        wait_until(Duration::from_secs(2), || {
+            !pool
+                .state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .queue
+                .is_empty()
+        })
+        .await;
+
+        cancelled_task.abort();
+        let _ = cancelled_task.await;
+        // Pruning on cancel drops the queued job and releases its owned permit immediately while
+        // worker #1 is still blocked.
+        wait_until(Duration::from_secs(2), || sem.available_permits() == 1).await;
+
+        let _ = w1_release_tx.send(());
+        worker1.await.unwrap();
+        assert!(
+            !cancelled_ran.load(Ordering::SeqCst),
+            "cancelled queued job must not execute"
+        );
+        wait_until(Duration::from_secs(5), || pool.live_threads() == 0).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn trailing_waiter_pumps_overflow_past_front_job_without_stranding() {
         let pool = LifoBlockingPool::new(
             1,
             4,
@@ -845,41 +908,23 @@ mod tests {
         });
         w1_started_rx.await.unwrap();
 
-        // Queue a front job and cancel its waiter immediately before it can start; verify its
-        // closure never runs and its owned permit releases immediately.
+        // Push a pre-cancelled job + a watcher-less live blocking job at the front of `pool.queue`
+        // (simulating cancelled/stopped front waiters) and queue a single live trailing waiter
+        // behind them: the trailing waiter's first overflow tick skips the cancelled job and pops
+        // the live front job (which blocks on a 2-party barrier with the trailing job), so the
+        // trailing waiter MUST stay in its watch loop and trigger a second overflow spawn for
+        // itself rather than stranding.
         let cancelled_ran = Arc::new(AtomicBool::new(false));
-        let sem = Arc::new(tokio::sync::Semaphore::new(1));
-        let permit = Arc::clone(&sem).acquire_owned().await.unwrap();
         let cancelled_flag = Arc::clone(&cancelled_ran);
-        let pool2 = Arc::clone(&pool);
-        let cancelled_task = tokio::spawn(async move {
-            run_on(&pool2, move || {
-                let _permit = permit;
+        let cancelled_ctrl = JobControl::new();
+        cancelled_ctrl.state.store(JOB_CANCELLED, Ordering::Release);
+        assert!(pool.submit(PoolJob {
+            control: cancelled_ctrl,
+            work: Box::new(move || {
                 cancelled_flag.store(true, Ordering::SeqCst);
-            })
-            .await
-        });
-        // Wait until the cancelled task has actually queued onto `pool.queue`.
-        wait_until(Duration::from_secs(2), || {
-            !pool
-                .state
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .queue
-                .is_empty()
-        })
-        .await;
-        cancelled_task.abort();
-        let _ = cancelled_task.await;
-        // Pruning on cancel drops the queued job and releases its owned permit immediately while
-        // worker #1 is still blocked.
-        wait_until(Duration::from_secs(2), || sem.available_permits() == 1).await;
+            }),
+        }));
 
-        // Now push a watcher-less live blocking job at the front of `pool.queue` (simulating a
-        // front job whose waiter stopped watching) and queue a single live trailing waiter behind
-        // it: the trailing waiter's first overflow tick pops the front job (which blocks on a
-        // 2-party barrier with the trailing job), so the trailing waiter MUST stay in its watch
-        // loop and trigger a second overflow spawn for itself rather than stranding.
         let barrier = Arc::new(Barrier::new(2));
         let b_front = Arc::clone(&barrier);
         let front_done = Arc::new(AtomicBool::new(false));
