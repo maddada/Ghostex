@@ -136,9 +136,9 @@ The count mirrors `SessionChatQueueSnapshot::queued_count` in
 `session_chat_queue.rs`: EVERY row counts, `failed` included. A queue stalled
 behind a failed row is the one state that needs the user to act, and hiding it
 here made a dead queue indistinguishable from no queue on every surface outside
-the chat view. `queuedPromptFailedCount` rides alongside so the same badge can
-turn red instead of yellow, and so a consumer that means "more work is coming"
-(gpui Auto Sleep) can subtract it rather than guess. Both are published as
+the chat view. `queuedPromptFailedCount` rides alongside so a consumer that
+means "more work is coming" (gpui Auto Sleep) can subtract it rather than guess;
+the red dot of a failed send is `sendFailure`'s, not this count's. Both are published as
 ABSENT keys at zero, never `0`, so a session that drained its queue clears the
 badge through the same whole-object session upsert every other field uses.
 

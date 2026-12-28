@@ -293,6 +293,11 @@ impl GhostexGpuiApp {
             Some(line) => format!("{tooltip}\n{line}"),
             None => tooltip,
         };
+        let unsent_line = super::decorations::unsent_messages_line(session);
+        let tooltip = match &unsent_line {
+            Some(line) => format!("{tooltip}\n{line}"),
+            None => tooltip,
+        };
         // CDXC:Tooltips 2026-10-29 DECISION: User: "please let me disable the tooltip for sessions in the sidebar with a toggle (advanced setting)". `showSidebarSessionTooltips` (on unless saved off) gates only this title tooltip; this one row renderer draws every sidebar session row (project lists, a coordinator's thread rows, the peek), and the Running Agents panel has no session tooltip. Chip, badge, hover-button and project-row tooltips stay.
         let session_tooltips =
             hud["settings"]["showSidebarSessionTooltips"].as_bool() != Some(false);
@@ -435,9 +440,6 @@ impl GhostexGpuiApp {
                 .h(px(17.0 * scale))
                 .px(px(5.0 * scale))
                 .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
-                .border_1()
-                .border_color(chrome_ink().opacity(if expanded { 0.20 } else { 0.12 }))
-                .when(expanded, |chip| chip.bg(chrome_ink().opacity(0.08)))
                 .hover(|chip| chip.bg(chrome_ink().opacity(0.12)))
                 .text_size(px(11.0 * scale))
                 .text_color(if expanded {
@@ -557,6 +559,7 @@ impl GhostexGpuiApp {
             time.as_str(),
         ]
         .into_iter()
+        .chain(unsent_line.as_deref())
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(", ");
@@ -592,7 +595,6 @@ impl GhostexGpuiApp {
                 .child(self.render_native_session_identity(session, icon, hovered, appearance, cx))
                 .children(super::threads::thread_apart_mark(session, appearance))
                 .child(div().id(format!("native-session-title-{session_id}")).flex_1().min_w_0().h_full().flex().items_center().child(title_with_rename_shake(div().min_w_0().truncate().when_some(title_color, |title, color| title.text_color(color)).when(bold_title, |title| title.font_weight(gpui::FontWeight::SEMIBOLD)).child(display_label), &session_id, session.rename_failed_at.as_deref(), scale)).when(session_tooltips && self.native_sidebar.pointer_inside && self.native_sidebar.menu.is_none() && !cx.has_active_drag(), |row| row.managed_discrete_tooltip_with_placement(tooltip_span.placement(), appearance.tooltip_delay, move |window, cx| super::tooltips::sidebar_tooltip(tooltip.clone(), tooltip_span, scale, window, cx))))
-                .children(super::decorations::queue_badge(session, scale))
                 // CDXC:Sidebar 2026-10-29 DECISION: User: "please swap the order of these 2 things (the threads one for orchestrator with the link tag)". The links badge comes before a coordinator's workers badge; the phone's SessionRow.tsx follows.
                 // The computer's icon leads the badges, so the badges after it never move when it
                 // shows on hover (CDXC:RemoteMachines 2026-11-25 above). When hover buttons replace

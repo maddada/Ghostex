@@ -4,7 +4,7 @@
 # C  back to $OLD the same way   D  back to $FIRST with the app's own Go back   E  counter-check: an app changed under the running one must be noticed
 # The second computer is a second macOS user on this Mac: its own Ghostex server, reached by ssh with a password made up here. A question from macOS is never answered: it is a finding.
 HERE="$(cd "$(dirname "$0")" && pwd)"; . "$HERE/common.sh"; APP=/Applications/Ghostex.app; B="$APP/Contents/Resources/Web/gxserver/bin"; S="$HOME/Library/Application Support/Ghostex"; LG="$HOME/Library/Logs/Ghostex"; LOG="$LG/gpui-remote-gxserver-install-debug.log"
-PORT=58990; TWO=w6two; TH=/Users/$TWO; KC="$HOME/Library/Keychains/mac-sign.keychain-db"; LM=0; AM=0; NEWV=$OLD; umask 077; touch "$W/sshd.log"
+PORT=58990; TWO=w6two; TH=/Users/$TWO; KC="$HOME/Library/Keychains/mac-sign.keychain-db"; LM=0; AM=0; FORM=no; NEWV=$OLD; umask 077; touch "$W/sshd.log"
 eye() { "$W/eye" "$@"; }; cli() { "$B/ghostex" "$@"; }; ver() { plist "$APP" CFBundleShortVersionString; }; apid() { pgrep -f "^$APP/Contents/MacOS/" | head -1; }; spid() { lsof -nP -tiTCP:$PORT -sTCP:LISTEN 2>/dev/null | head -1; }
 pic() { screencapture -x "$OUT/$1.png"; echo "$(date +%T) picture $1"; }
 stuck() { pic "$1"; { eye see; echo "-- closer"; eye see 3; echo "-- windows"; eye windows; echo "-- names"; perl -e 'alarm shift; exec @ARGV' 20 "$W/eye" tree "$(apid)"; } >"$OUT/$1.txt" 2>/dev/null; }
@@ -18,7 +18,7 @@ cdh() { codesign -dvvv "$1" 2>&1 | sed -n 's/^CDHash=//p' | head -1; }
 # <step> <what> <pid> <file>: the running program against the file on the disk
 same() { local a b v; [ -n "$3" ] || { say "FAIL  $1: $2 is not running"; return; }; a=$(cdh "$3"); b=$(cdh "$4"); v=$(codesign --verify "$3" 2>&1 | tail -1 | cut -c1-160)
 	if [ -n "$a" ] && [ "$a" = "$b" ] && [ -z "$v" ]; then say "PASS  $1: $2 runs what is on the disk, CDHash $a"; else say "FAIL  $1: $2 running CDHash ${a:-none}, on the disk ${b:-none}${v:+, $v}"; fi; }
-came_up() { local i r n; for i in $(seq "$2"); do r=$(fresh | grep -E 'connect(Finished|Failed)' || true); case "$r" in *connectFinished*) break ;; esac; [ $((i % 10)) = 0 ] && { asks "$1" "$3" || break; }; sleep 1; done
+came_up() { local i r n s=$2; [ "$FORM" = ok ] || s=3; for i in $(seq "$s"); do r=$(fresh | grep -E 'connect(Finished|Failed)' || true); case "$r" in *connectFinished*) break ;; esac; [ $((i % 10)) = 0 ] && { asks "$1" "$3" || break; }; sleep 1; done
 	n=$(($(grep -c Accepted "$W/sshd.log") - AM)); r=$(echo "$r" | grep -oE '"state": *"[a-zA-Z]*"' | cut -d'"' -f4 | tr '\n' ' ')
 	case " $r" in *" connected"*) say "PASS  $1: the second computer connected by itself (states: $r)" ;; *) say "FAIL  $1: the second computer did not connect (states: ${r:-none})" ;; esac
 	[ "$n" -gt 0 ] && say "PASS  $1: the other side took the saved password $n times ($(tail -1 "$W/sshd.log" | cut -c1-90))" || say "FAIL  $1: the other side got no password"
@@ -34,7 +34,9 @@ look() { local i t=no g; ready; came_up "$1" 90 "$2"; for i in $(seq 30); do g=$
 quit() { local p i; p=$(apid); [ -n "$p" ] || return 0; front; eye key 12 cmd; for i in $(seq 40); do kill -0 "$p" 2>/dev/null || return 0; sleep .5; done; stuck "quit-$1"; say "NOTE  $1: Cmd+Q did not close the app in 20 s, ended by its number"; kill "$p"; for i in $(seq 40); do kill -0 "$p" 2>/dev/null || return 0; sleep .5; done; }
 replace() { quit "$2"; mark; [ ! -e "$APP" ] || mv "$APP" "$W/apps/was-$2.app"; ditto "$W/apps/$1.app" "$APP"; open "$APP"; }
 # <label> <file with the text> [how far from the label] [last]
-fill() { eye tap "$1" 15 exact dy=${3:-31} ${4:-} >/dev/null || { say "FAIL  no field '$1' found"; return 1; }; sleep .3; eye key 0 cmd; pbcopy <"$2"; eye key 9 cmd; sleep .4; }
+fill() { eye tap "$1" 15 exact dy=${3:-31} ${4:-} >/dev/null || { say "FAIL  no field '$1' found"; return 1; }; sleep .3; eye key 0 cmd; pbcopy <"$2"; eye key 9 cmd; sleep 1; }
+# The window changes its height while it loads, and moves: press the tab until the form is there
+ssh_tab() { local i; for i in 1 2 3 4 5; do sleep 2; eye tap "SSH details" 8 exact >/dev/null; eye wait "SSH host" 6 exact >/dev/null && return 0; done; say "FAIL  the SSH details tab did not open"; return 1; }
 line() { printf %s "$1" >"$W/line"; echo "$W/line"; }
 two() { SSH_ASKPASS="$W/ask" SSH_ASKPASS_REQUIRE=force perl -e 'alarm shift; exec @ARGV' 60 ssh -p "$SP" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$W/kh" -o PubkeyAuthentication=no $TWO@127.0.0.1 "$@" </dev/null 2>&1; }
 
@@ -59,7 +61,7 @@ cli add-project "$W/Bakery" | tail -1; P=$(cli projects | grep -oE '\bP[0-9a-z]{
 quit restart; open "$APP"; ready; sleep 5; front; pic 0-start   # the first start shows the one-time Native mode window, the second doesn't
 
 # The second computer goes in through the app's own window, so the app itself makes the keychain item
-mark; cli settings open --tab remote >/dev/null 2>&1; sleep 3; if seek "Add computer" && eye tap "Add computer" 5 exact >/dev/null && sleep 1.5 && eye tap "SSH details" 12 >/dev/null && sleep 1 && fill "SSH host" "$(line 127.0.0.1)" && fill "SSH host" "$(line 'Second computer')" -38 && fill "SSH username" "$(line $TWO)" && { [ "$(eye count "SSH password")" -ge 2 ] || { say "NOTE  the password field was not read for certain"; false; }; } && fill "SSH password" "$W/pw" 0 last; then
+mark; cli settings open --tab remote >/dev/null 2>&1; sleep 3; if seek "Add computer" && eye tap "Add computer" 5 exact >/dev/null && ssh_tab && fill "SSH host" "$(line 127.0.0.1)" && fill "SSH host" "$(line 'Second computer')" -38 && fill "SSH username" "$(line $TWO)" && if [ "$(eye count "SSH password")" -ge 2 ]; then fill "SSH password" "$W/pw" 0 last; else fill "SSH password" "$W/pw"; fi; then FORM=ok
 	[ $SP = 22 ] || { eye tap Advanced 6 exact last >/dev/null; sleep .7; fill "SSH port" "$(line $SP)"; }; printf '' | pbcopy; pic 1-form; eye tap "Add computer" 6 exact last >/dev/null || say "FAIL  no Add computer button"; else stuck 1-form-stuck; say "FAIL  the form for a second computer could not be filled"; fi; printf '' | pbcopy
 sleep 4; stuck 1-after-add; look "$FIRST, just added" 2-first "$FIRST"
 
