@@ -682,21 +682,38 @@ fn extract_bundled_setup() -> Result<TemporarySetup, String> {
         return Err("The downloaded installer contains an empty setup payload.".to_string());
     }
 
-    source
-        .seek(SeekFrom::Start(payload_start))
-        .map_err(|error| format!("The setup payload could not be opened: {error}"))?;
-    let (temporary, mut destination) = create_temporary_setup()?;
-    // The Setup.exe is one xz (LZMA) stream: CDXC:Release 2026-10-23 in src/bin/ghostex_windows_installer_pack.rs.
+    let (temporary, destination) = create_temporary_setup()?;
+    // The Setup.exe is either a GXBCJ2 multi-stream XZ payload (x64) or a single-stream XZ
+    // payload (ARM64): CDXC:Release 2026-10-23 / 2026-12-26 in src/windows_installer_payload.rs.
     #[cfg(target_os = "windows")]
-    let mut payload = liblzma::read::XzDecoder::new(io::BufReader::new(source.take(payload_len)));
-    #[cfg(not(target_os = "windows"))]
-    let mut payload = source.take(payload_len);
-    io::copy(&mut payload, &mut destination)
+    {
+        drop(source);
+        let mut buffered = io::BufWriter::with_capacity(256 * 1024, destination);
+        windows_installer_payload::decode_payload_from_file(
+            &executable,
+            payload_start,
+            payload_len,
+            &mut buffered,
+        )
         .map_err(|error| format!("The setup payload could not be extracted: {error}"))?;
-    destination
-        .flush()
-        .map_err(|error| format!("The setup payload could not be saved: {error}"))?;
-    drop(destination);
+        buffered
+            .flush()
+            .map_err(|error| format!("The setup payload could not be saved: {error}"))?;
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let mut destination = destination;
+        source
+            .seek(SeekFrom::Start(payload_start))
+            .map_err(|error| format!("The setup payload could not be opened: {error}"))?;
+        let mut payload = source.take(payload_len);
+        io::copy(&mut payload, &mut destination)
+            .map_err(|error| format!("The setup payload could not be extracted: {error}"))?;
+        destination
+            .flush()
+            .map_err(|error| format!("The setup payload could not be saved: {error}"))?;
+        drop(destination);
+    }
     Ok(temporary)
 }
 

@@ -6342,20 +6342,6 @@
       "agentWritable": true
     },
     {
-      "key": "terminalShadersEnabled",
-      "title": "Terminal shaders",
-      "subtitle": "Apply the shaders from Ghostex's terminal config in order. They draw the background too, so Terminal background is hidden while this is on. Tested on Apple Silicon, not yet on Intel Macs. Turn off to restore ordinary rendering in the same sessions. Off by default.",
-      "tab": "terminal",
-      "tabTitle": "Terminal",
-      "section": "terminalColours",
-      "sectionTitle": "Colors",
-      "type": "boolean",
-      "default": false,
-      "powerUserFlag": true,
-      "agentWritable": true,
-      "availability": "Only on macOS."
-    },
-    {
       "key": "terminalFontWeight",
       "title": "Font weight",
       "subtitle": "Set terminal text weight.",
@@ -11688,6 +11674,19 @@
       "type": "boolean",
       "default": false,
       "agentWritable": true
+    },
+    {
+      "key": "flowAskBeforeWindowClose",
+      "title": "Ask before closing the window",
+      "subtitle": "With a pane in view, the X in the window's corner asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.",
+      "tab": "flow",
+      "tabTitle": "Flow",
+      "section": "flow",
+      "sectionTitle": "Flow",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true,
+      "availability": "Only on Windows and Linux."
     },
     {
       "key": "flowBackForwardButtons",

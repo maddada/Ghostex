@@ -396,12 +396,8 @@ impl GhostexGpuiApp {
         open_message: &serde_json::Value,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        let return_focus_target = gpui_app_modal_command_return_focus_target(
-            kind,
-            open_message,
-            self.shell_focus,
-            &self.command_pane,
-        );
+        let return_focus_target =
+            gpui_app_modal_command_return_focus_target(kind, open_message, &self.command_pane);
         crate::crash_report::note_ui_open("modal", &format!("{kind:?}"));
         match kind {
             GpuiAppModalKind::ExportTranscriptResult => {

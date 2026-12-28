@@ -196,6 +196,8 @@ pub(crate) struct CoordinatorBoardView {
     /// Optimistic Inbox section fold overrides (`pings`, `statuses`, `beingBuilt`, `queued`).
     pub(in crate::app::native_chat) dock_section_overrides:
         std::collections::HashMap<&'static str, OptimisticToggle>,
+    /// The Inbox's sections that were open when all were folded (work_cards/fold_all.rs).
+    pub(in crate::app::native_chat) dock_open_before: Vec<String>,
     /// Optimistic Work Items section open/collapsed overrides (`toggleCoordinatorBoardGroup`).
     pub(in crate::app::native_chat) board_group_open_overrides:
         std::collections::HashMap<String, OptimisticToggle>,

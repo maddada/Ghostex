@@ -62,7 +62,7 @@ pub use bulk::{
     plan_batch, plan_bulk_request, BatchPlan, BulkAction, BulkRequest, BULK_MESSAGE_TYPES,
     BULK_SLEEP_INTERVAL_MS,
 };
-pub(crate) use bulk::{coordinators_with_inactive_threads, has_busy_threads};
+pub(crate) use bulk::{has_busy_threads, MachineBulkSummary};
 pub use close::{
     apply_close_answer, close_as_claude_cloud_sleep, close_optimistic_follow_ups, close_source,
     owns_close_message, plan_close_request, CloseAnswer, CloseFollowUp, CloseRequest,

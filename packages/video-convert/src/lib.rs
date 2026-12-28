@@ -4,7 +4,7 @@
 //!
 //! CDXC:SessionChat 2026-12-12 DECISION:
 //! User (Live pages Q1409 "native-converter"): with no ffmpeg on the computer, Mac and Windows convert a Live page's MP4s with a converter of Ghostex's own that decodes with the OS decoder and encodes with libvpx-vp9 and libopus, rather than shipping ffmpeg's H.264/AAC decoders. The reason after "rather than" no longer covers the Browser: the user's "Please do the MP4" (2026-12-27) ships those decoders there. The converter still uses the OS decoder. Same settings as the ffmpeg path (server/src/visual_pages/videos/ffmpeg.rs): constant quality 34, the realtime deadline at cpu-used 8 with row multithreading, Opus at 96 kb/s.
-//! SEE-ALSO: server/src/visual_pages/videos/native.rs (gxserver's door to this crate).
+//! SEE-ALSO: server/src/visual_pages/videos/native.rs (gxserver runs this crate's program, src/main.rs).
 
 mod opus;
 mod picture;

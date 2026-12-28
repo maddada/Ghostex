@@ -141,6 +141,11 @@ pub(super) async fn rewind(
     }
     let _guard = RewindInFlightGuard::claim(&target.project_id, &target.session_id)
         .ok_or_else(|| agent_busy("A rewind is already running for this session."))?;
+    let prior_input_rejected = crate::session_chat_notice_progress::current_input_rejected_identity(
+        state,
+        &target.project_id,
+        &target.session_id,
+    );
     let job_id = register_rewind_job(RewindPlan {
         claude_target: None,
         target_first_line: first_line,
@@ -199,10 +204,23 @@ pub(super) async fn rewind(
             "The terminal queue dropped the rewind before it ran.",
         ));
     }
+    if let Some(identity) = prior_input_rejected {
+        crate::session_chat_notice_progress::mark_input_rejected_rewound(
+            &target.project_id,
+            &target.session_id,
+            identity,
+        );
+    }
     crate::session_chat_follower::request_session_chat_resnapshot(
         state,
         &target.project_id,
         &target.session_id,
+    );
+    crate::session_chat_options::schedule_session_chat_option_redetect(
+        state,
+        &target.project_id,
+        &target.session_id,
+        Some("codex"),
     );
     log_session_chat_rewind(
         LogLevel::Info,

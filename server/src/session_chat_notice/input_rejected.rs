@@ -24,6 +24,17 @@ use super::*;
 /// The API rejected part of the chat's input; retrying the same history as-is will fail again.
 pub const SESSION_CHAT_NOTICE_INPUT_REJECTED: &str = "inputRejected";
 
+/// One-click Rewind button id on an `inputRejected` notice card (`restartAgent` lane).
+pub const SESSION_CHAT_NOTICE_ACTION_REWIND_LAST_MESSAGE: &str = "rewindLastMessage";
+
+/// Whether a chat's agent family supports rewinding the last message from an `inputRejected` card.
+pub(crate) fn family_supports_input_rejected_rewind(family: &str) -> bool {
+    matches!(
+        family,
+        "codex" | "claude" | "openclaude" | "opencode" | "pi"
+    )
+}
+
 /// Maximum continuation lines read below a matched Terminal 400 banner line so wrapped JSON
 /// payloads stay intact in Details and can be parsed cleanly.
 const TERMINAL_400_CONTINUATION_LINES: usize = 8;
@@ -173,7 +184,9 @@ fn classify_with_parsed(
 
 fn recovery_action_sentence(family: &str) -> &'static str {
     match family {
-        "codex" | "claude" => "Rewind the last message to drop it, or send /clear to start fresh.",
+        "codex" | "claude" | "openclaude" => {
+            "Rewind the last message to drop it, or send /clear to start fresh."
+        }
         "opencode" | "pi" => "Rewind the last message to drop it, or start a new chat.",
         _ => "Start a new chat without that input.",
     }
@@ -410,6 +423,14 @@ pub(super) fn maybe_upgrade_codex_stream_to_input_rejected(
     notice.severity = SessionChatTerminalNoticeSeverity::Error;
     notice.title = rejected.title;
     notice = notice.with_detail(rejected.detail);
+    let mut actions = vec![SessionChatTerminalNoticeAction::rewind_last_message()];
+    actions.extend(
+        notice
+            .actions
+            .into_iter()
+            .filter(|action| action.kind == SessionChatTerminalNoticeActionKind::SwitchToTerminal),
+    );
+    notice.actions = actions;
     let full_details = cap_chars_from_start(&lines.join("\n"), TERMINAL_400_DETAILS_MAX_CHARS);
     if !full_details.is_empty() {
         notice = notice.with_details(Some(full_details));
@@ -906,6 +927,21 @@ mod tests {
         assert!(!notice.blocks_input());
         assert!(notice.blocks_queued_delivery());
         assert!(!crate::accounts::recovery::retryable(&notice));
+        assert_eq!(
+            notice
+                .actions
+                .first()
+                .map(|a| (a.id.as_str(), a.label.as_str(), a.kind)),
+            Some((
+                SESSION_CHAT_NOTICE_ACTION_REWIND_LAST_MESSAGE,
+                "Rewind last message",
+                SessionChatTerminalNoticeActionKind::RestartAgent,
+            ))
+        );
+        assert!(notice
+            .actions
+            .iter()
+            .any(|a| a.kind == SessionChatTerminalNoticeActionKind::SwitchToTerminal));
     }
 
     #[test]

@@ -82,6 +82,8 @@ pub(crate) struct SessionsListCache {
     resolved_db_path: OnceLock<String>,
     #[cfg(test)]
     cursor_config_path_override: std::sync::Mutex<Option<std::path::PathBuf>>,
+    #[cfg(test)]
+    keyed_fallbacks: std::sync::atomic::AtomicU64,
 }
 
 /// One socket's list stream; dropping it stops the task.
@@ -667,6 +669,11 @@ fn build_in_process_blocking(
                 && !snapshot_has_session(&base_snapshot, session)
         });
         if missing_capped {
+            #[cfg(test)]
+            state
+                .sessions_list_cache
+                .keyed_fallbacks
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let keys: Vec<(String, String)> = sessions
                 .iter()
                 .filter_map(|session| {
@@ -811,6 +818,14 @@ pub(crate) async fn build_summary_for_test(
 }
 
 #[cfg(test)]
+pub(crate) fn keyed_fallbacks_for_test(state: &AppState) -> u64 {
+    state
+        .sessions_list_cache
+        .keyed_fallbacks
+        .load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(test)]
 pub(crate) async fn shared_summary_for_test(
     state: &Arc<AppState>,
     shape: SummaryShape,
@@ -894,6 +909,7 @@ async fn cloud_boxes(state: &Arc<AppState>) -> Option<Value> {
     .ok()
 }
 
+#[crate::one_copy]
 async fn run(
     state: Arc<AppState>,
     outbound: EventClientSender,

@@ -163,6 +163,7 @@ pub(crate) fn resolve_handoff_send_body(
 
 /// Stamps `routedFrom` / `routedTo` / `handoffId` / `roleAddress` onto a successful send JSON
 /// response when the message was transparently forwarded to a verified successor.
+#[crate::one_copy]
 pub(crate) async fn attach_send_route_info(
     mut routed: RoutedResponse,
     route: Option<SendRouteInfo>,
@@ -203,6 +204,7 @@ pub(crate) async fn attach_send_route_info(
 
 /// Every chat send, including gxserver's own (coordinator reports), passes the send ledger, so a
 /// repeated `sendRequestId` answers with the first attempt's result instead of typing again.
+#[crate::one_copy]
 pub(crate) async fn handle_send_session_chat_message_http(
     state: &AppState,
     endpoint_path: String,
@@ -226,6 +228,7 @@ pub(crate) async fn handle_send_session_chat_message_http(
     attach_send_route_info(routed, route_info).await
 }
 
+#[crate::one_copy]
 pub(super) async fn send_session_chat_message_attempt(
     state: &AppState,
     endpoint_path: String,
@@ -267,6 +270,7 @@ pub(crate) fn passed_on_response(
     }
 }
 
+#[crate::one_copy]
 async fn send_message_attempt(
     state: &AppState,
     endpoint_path: String,
@@ -1211,6 +1215,7 @@ pub(super) fn interrupt_is_a_persons_stop(params: &serde_json::Map<String, Value
     )
 }
 
+#[crate::one_copy]
 pub(crate) async fn handle_interrupt_session_chat_http(
     state: &AppState,
     endpoint_path: String,
