@@ -204,7 +204,9 @@ impl IslandsStage {
         let resized = self.resized_for();
         let sliding = self.scene.sliding() || self.scene.resizing() || resized.is_some();
         let coming = self.coming(&frame, window, cx);
-        self.pictures.borrow_mut().begin(sliding, focused, &coming);
+        self.pictures
+            .borrow_mut()
+            .begin(sliding, focused, &coming, window.scale_factor());
         for island in &frame.islands {
             strip = strip.children(self.island(island, &frame, window, cx));
         }

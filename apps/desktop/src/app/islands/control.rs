@@ -154,6 +154,8 @@ enum Command {
     ShowInbox,
     /// The window's size.
     Size(f32, f32),
+    /// The app's zoom (zed#39).
+    Zoom(f32),
     /// "files" or "changes", in the side panel.
     View(String),
     /// A file of the project, in Files.
@@ -593,6 +595,10 @@ async fn run(
         Command::Size(width, height) => {
             let size = gpui::size(px(*width), px(*height));
             window.update(cx, |_, window, _| window.resize(size))?;
+            Ok(did)
+        }
+        Command::Zoom(zoom) => {
+            app.update(cx, |_, cx| (**cx).set_zoom(*zoom))?;
             Ok(did)
         }
         Command::View(name) => {
