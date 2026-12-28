@@ -11,9 +11,7 @@ use serde_json::Value;
 /// Ghostex saves every setting, so the old default "on" stands in the file of people who never touched it, and a new default alone would reach nobody. A saved "on" cannot be told from a picked one; whoever turns it on again keeps it.
 pub fn show_one_working_line_once() {
     super::sidebar_rail_bell::edit_settings_once(
-        ghostex_storage_paths()
-            .state_dir
-            .join("one-working-line-2026-12-28"),
+        one_working_line_marker_file(),
         |settings| {
             let on = settings.get("chatQuietViewExpandLast") == Some(&Value::Bool(true));
             if on {
@@ -27,4 +25,11 @@ pub fn show_one_working_line_once() {
         ),
         "show the running turn as one line",
     );
+}
+
+/// The marker of [`show_one_working_line_once`].
+pub(crate) fn one_working_line_marker_file() -> std::path::PathBuf {
+    ghostex_storage_paths()
+        .state_dir
+        .join("one-working-line-2026-12-28")
 }
