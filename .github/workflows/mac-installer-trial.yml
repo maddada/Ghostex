@@ -26,8 +26,6 @@ concurrency:
 
 jobs:
   trial:
-    # For this commit only: a new check, on the disk image of an earlier run.
-    if: false
     runs-on: macos-15
     timeout-minutes: 90
     outputs:
@@ -46,6 +44,10 @@ jobs:
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Not a version: $VERSION"; exit 1; }
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      # Here, so that no library's build script runs while the certificate is unlocked. The build below finds it done.
+      - name: Build the installer's program
+        working-directory: apps/mac-installer
+        run: cargo build --release --locked --target aarch64-apple-darwin
       # The two steps below are release-gpui-macos.yml's own.
       - name: Import Developer ID certificate
         env:
@@ -89,7 +91,9 @@ jobs:
             exit 1
           fi
       - name: Build, sign and get Apple's approval
-        run: tooling/release-gpui/macos-installer.sh trial "$VERSION"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tooling/release-gpui/macos-installer.sh "$VERSION"
       - name: Keep the disk image for the test on a real Mac
         uses: actions/upload-artifact@v7
         with:
@@ -100,8 +104,6 @@ jobs:
 
   # On Macs that never saw the installer, one for each macOS Ghostex runs on.
   look:
-    # For this commit only.
-    if: false
     needs: trial
     strategy:
       fail-fast: false

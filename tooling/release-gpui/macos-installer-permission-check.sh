@@ -192,6 +192,10 @@ STATE="$(microphone 60)"
 [[ "$STATE" == notAllowed ]] || give_up "before: the microphone is $STATE in Ghostex $OLD_VERSION, expected notAllowed"
 pass "before: Ghostex $OLD_VERSION may not use the microphone yet"
 
+# The welcome of a first start keeps the page's answers to itself while it is open.
+SKIP="$(words 'Skip for now' 'Skip for now' || true)"
+# shellcheck disable=SC2086
+[[ -z "$SKIP" ]] || { click $SKIP; sleep 2; }
 open_permissions_page
 STARTED=$SECONDS
 BUTTON=""

@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Builds the disk image with the small Mac installer (apps/mac-installer, ai/mac-installer.md).
+# Builds the disk image with the small Mac installer (apps/mac-installer, ai/mac-installer.md) from a published release.
 #
-# Usage: macos-installer.sh build <version> <Ghostex.app> <output.dmg>
-#        macos-installer.sh trial <version>
+# Usage: macos-installer.sh <version>
 #
-# build   packs a signed Ghostex.app that Apple has already approved. Apple approves twice: first the app (approving
-#         today's disk image approves the app in it), so that the installed app carries its own approval and opens
-#         without internet, then the installer around it, because Apple can't look inside the packed app.
-# trial   the same with a published release's own app, for the test on a real Mac.
+# It packs the Ghostex.app in the release's own disk image, so the installer carries exactly what everyone else gets.
+# Apple approves twice: first the app (approving the release's disk image approved the app in it), so that the installed
+# app carries its own approval and opens without internet, then the installer around it, because Apple can't look inside
+# the packed app.
 #
 # Needs a Mac with the Developer ID certificate and notarytool credentials (GHOSTEX_CODE_SIGN_IDENTITY,
-# GHOSTEX_NOTARY_PROFILE), about 4.5 GB of free memory and 2 GB of disk.
+# GHOSTEX_NOTARY_PROFILE), gh signed in, about 4.5 GB of free memory and 2 GB of disk.
+#
+# CDXC:Release 2026-12-28 DECISION: the user wants the Mac download packed tightly behind a small installer ("Yes, build and test it"), offers it from 14.4.0 on only once its test has passed, and leaves that test to agents ("do test on mac14 please i dont want to test aything manually im tired u handle it"). So it is made after a release is out, by a workflow no release waits for (release-mac-installer.yml), and a second start of that workflow puts the tested file on the page. This replaces the opt-in release phase of 2026-12-26.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common.sh"
@@ -25,10 +26,9 @@ CRATE="$REPO_ROOT/apps/mac-installer"
 CRATE_OUT="$CRATE/target/aarch64-apple-darwin/release"
 NAME="Install Ghostex"
 
-COMMAND="${1:-}"
-VERSION="${2:-}"
+VERSION="${1:-}"
 release_gpui_require_version "$VERSION"
-for tool in cargo codesign hdiutil plutil python3 xcrun; do
+for tool in cargo codesign gh hdiutil plutil python3 xcrun; do
 	release_gpui_require_command "$tool"
 done
 
@@ -150,31 +150,22 @@ build() {
 	printf 'Built the Mac installer: %s\n' "$dmg"
 }
 
-case "$COMMAND" in
-build)
-	[[ $# -eq 4 ]] || {
-		echo "Usage: macos-installer.sh build <version> <Ghostex.app> <output.dmg>" >&2
-		exit 2
-	}
-	build "$3" "$4"
-	;;
-trial)
-	OUT="$REPO_ROOT/build/release-gpui/$VERSION/macos-installer"
-	PUBLISHED="$OUT/ghostex-$VERSION-arm64.dmg"
-	mkdir -p "$OUT"
-	if [[ ! -f "$PUBLISHED" ]]; then
-		release_gpui_retry 4 5 -- curl -fsSL -o "$PUBLISHED.part" \
-			"https://github.com/maddada/Ghostex/releases/download/v$VERSION/ghostex-$VERSION-arm64.dmg"
-		mv "$PUBLISHED.part" "$PUBLISHED"
-	fi
-	xcrun stapler validate "$PUBLISHED"
-	SOURCE_MOUNT="$WORK/published"
-	mkdir "$SOURCE_MOUNT"
-	hdiutil attach -quiet -nobrowse -noautoopen -readonly -mountpoint "$SOURCE_MOUNT" "$PUBLISHED"
-	build "$SOURCE_MOUNT/Ghostex.app" "$OUT/ghostex-$VERSION-arm64-installer.dmg"
-	;;
-*)
-	sed -n 's/^# \{0,1\}//; 4,16p' "${BASH_SOURCE[0]}" >&2
-	exit 2
-	;;
-esac
+OUT="$REPO_ROOT/build/release-gpui/$VERSION/macos-installer"
+PUBLISHED_NAME="ghostex-$VERSION-arm64.dmg"
+PUBLISHED="$OUT/$PUBLISHED_NAME"
+mkdir -p "$OUT"
+release_gpui_retry 4 5 -- gh release download "v$VERSION" --repo maddada/Ghostex --pattern "$PUBLISHED_NAME" --dir "$OUT" --clobber
+EXPECTED="$(gh api "repos/maddada/Ghostex/releases/tags/v$VERSION" --jq ".assets[] | select(.name == \"$PUBLISHED_NAME\") | .digest")"
+[[ "sha256:$(shasum -a 256 "$PUBLISHED" | cut -d' ' -f1)" == "$EXPECTED" ]] || {
+	echo "$PUBLISHED_NAME is not the file on the release page ($EXPECTED)" >&2
+	exit 1
+}
+# Kept beside the installer: add-mac-installer.mjs refuses when the page has another Mac app by then.
+printf '%s\n' "$EXPECTED" >"$OUT/made-from.txt"
+gh attestation verify "$PUBLISHED" --repo maddada/Ghostex \
+	--signer-workflow maddada/Ghostex/.github/workflows/release-gpui-macos.yml
+xcrun stapler validate "$PUBLISHED"
+SOURCE_MOUNT="$WORK/published"
+mkdir "$SOURCE_MOUNT"
+hdiutil attach -quiet -nobrowse -noautoopen -readonly -mountpoint "$SOURCE_MOUNT" "$PUBLISHED"
+build "$SOURCE_MOUNT/Ghostex.app" "$OUT/ghostex-$VERSION-arm64-installer.dmg"

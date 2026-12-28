@@ -254,6 +254,49 @@ look_at_the_kept_session() {
 	fail "$name: its session is gone from Ghostex"
 }
 
+# A Ghostex someone built from source has another identifier and no Developer ID signature. The installer has to notice
+# that it is open all the same, and close it before it puts the released one in its place.
+look_at_a_developer_build() {
+	local name=over-a-developer-build before asked inode started=$SECONDS
+	if [[ -n "$(main_pid)" ]]; then
+		note "$name: not tested, Ghostex could not be closed first"
+		return 0
+	fi
+	if ! {
+		/usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier com.madda.ghostex.gpui' "$APP/Contents/Info.plist" &&
+			codesign --force --sign - "$APP" &&
+			open "$APP"
+	} >>"$REPORT/details.txt" 2>&1; then
+		note "$name: not tested, this Mac does not allow changing the app"
+		return 0
+	fi
+	while ((SECONDS - started < 60)) && [[ -z "$(main_pid)" ]]; do sleep 1; done
+	before="$(main_pid)"
+	if [[ -z "$before" ]] || ! sleep 8 || ! homebrew_finds com.madda.ghostex.gpui; then
+		fail "$name: the developer build did not open"
+		return 0
+	fi
+	inode="$(stat -f %i "$APP")"
+	open "$INSTALLER"
+	sleep 5
+	screencapture -x "$REPORT/developer-build-question.png" 2>/dev/null || true
+	asked="$(osascript -e "tell application \"System Events\" to get name of buttons of window 1 of process \"$NAME\"" 2>>"$REPORT/details.txt" || true)"
+	if [[ "$asked" == *'Close and install'* && "$(main_pid)" == "$before" && "$(stat -f %i "$APP")" == "$inode" ]]; then
+		pass "$name: the installer asks before it closes it, and changed nothing yet"
+	else
+		fail "$name: the installer did not ask first (its buttons: ${asked:-none})"
+	fi
+	osascript -e 'tell application "System Events" to keystroke return' >>"$REPORT/details.txt" 2>&1 || true
+	if wait_for_ghostex "$before" "$name"; then
+		if ps -p "$before" >/dev/null; then
+			fail "$name: the developer build still runs"
+		else
+			pass "$name: the developer build was closed"
+		fi
+		look_at_installed_app "$name"
+	fi
+}
+
 # What an account without administrator rights meets: it can't change Applications, where Ghostex already is.
 look_at_locked_applications() {
 	local name=for-me-only shared="$APP" inode
@@ -388,6 +431,7 @@ try "installer: macOS would let it open" spctl --assess --type execute -vv "$INS
 
 # Near the end, because it closes Ghostex.
 look_at_homebrew_quit
+look_at_a_developer_build
 look_at_locked_applications
 
 cat "$REPORT/report.txt"

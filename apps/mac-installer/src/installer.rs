@@ -151,10 +151,23 @@ fn info(bundle: &NSBundle, key: &str) -> Option<String> {
     Some(value.downcast::<NSString>().ok()?.to_string())
 }
 
-fn running_ghostex() -> Vec<Retained<NSRunningApplication>> {
-    NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(GHOSTEX_ID))
+/// Every open Ghostex that has to close first: the released one wherever it is, and whatever runs from the app at `replaced`.
+///
+/// CDXC:Release 2026-12-28 WHY: a Ghostex someone built from source has another identifier (com.madda.ghostex.gpui).
+/// Looked up by the released identifier alone, it was replaced while it ran.
+fn running_ghostex(replaced: &Path) -> Vec<Retained<NSRunningApplication>> {
+    let released = NSString::from_str(GHOSTEX_ID);
+    NSWorkspace::sharedWorkspace()
+        .runningApplications()
         .iter()
         .filter(|app| !app.isTerminated())
+        .filter(|app| {
+            app.bundleIdentifier().is_some_and(|id| id == released)
+                || app
+                    .bundleURL()
+                    .and_then(|url| url.path())
+                    .is_some_and(|path| Path::new(&path.to_string()) == replaced)
+        })
         .collect()
 }
 
@@ -209,11 +222,15 @@ impl Installer {
                 return self.quit();
             }
         }
-        if !running_ghostex().is_empty() && !self.ask_to_close() {
+        *state.folder.borrow_mut() = folder;
+        if !self.running_ghostex().is_empty() && !self.ask_to_close() {
             return self.quit();
         }
-        *state.folder.borrow_mut() = folder;
         self.unpack();
+    }
+
+    fn running_ghostex(&self) -> Vec<Retained<NSRunningApplication>> {
+        running_ghostex(&self.ivars().folder.borrow().join(APP_NAME))
     }
 
     fn ask_to_close(&self) -> bool {
@@ -272,7 +289,7 @@ impl Installer {
                 Some(Ok(())) => self.close_ghostex(),
                 Some(Err(failure)) => self.failed(&failure),
             },
-            Step::Closing(_) if running_ghostex().is_empty() => self.put_in_place_and_open(),
+            Step::Closing(_) if self.running_ghostex().is_empty() => self.put_in_place_and_open(),
             Step::Closing(since) if since.elapsed() > CLOSING_TIME => {
                 if ask(&messages::ghostex_still_open(), self.mtm()) == 0 {
                     self.close_ghostex()
@@ -309,7 +326,7 @@ impl Installer {
 
     /// Ghostex is asked to close only now, with the new one ready, so it is gone for a moment and not for the whole unpacking.
     fn close_ghostex(&self) -> Step {
-        let running = running_ghostex();
+        let running = self.running_ghostex();
         if !running.is_empty() && !self.ivars().may_close_ghostex.get() && !self.ask_to_close() {
             return self.give_up();
         }
