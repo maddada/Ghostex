@@ -845,7 +845,7 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     HotkeyDefinition {
         id: "openBrowserPane",
         title: "Open Browser Pane",
-        description: "Open a browser tab beside the focused tab.",
+        description: "Open a browser tab beside the focused tab. In Ghostex Flow it adds an empty tab where the pane has a +, and opens a web page in a new pane beside a chat.",
         default_key: "cmd+t",
         windows_linux_default_key: None,
         alternate_default_keys: &[],

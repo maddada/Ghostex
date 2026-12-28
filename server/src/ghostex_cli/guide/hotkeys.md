@@ -81,7 +81,7 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | Expand Side Panel Fully | `cmd+ctrl+shift+e` |  | `cmd+ctrl+shift+e` |  | Expand the side panel over the Agents Panel and hide the sidebar, or bring both back. | `expandViewPanelFully` |
 | Pop Out Side Panel | unassigned |  | unassigned |  | Move the side panel, with all its tabs, into a window of its own, or bring it back. | `popOutSidePanel` |
 | Session: Rename | `cmd+r` | `cmd+shift+r` | `cmd+r` | `cmd+shift+r` | Rename the focused session. | `renameActiveSession` |
-| Open Browser Pane | `cmd+t` |  | `cmd+t` | `cmd+shift+l` | Open a browser tab beside the focused tab. | `openBrowserPane` |
+| Open Browser Pane | `cmd+t` |  | `cmd+t` | `cmd+shift+l` | Open a browser tab beside the focused tab. In Ghostex Flow it adds an empty tab where the pane has a +, and opens a web page in a new pane beside a chat. | `openBrowserPane` |
 | Switch to Agents | unassigned |  | unassigned |  | Switch to Agents view. | `switchAgentsView` |
 | Switch to VS Code | unassigned |  | unassigned |  | Switch to VS Code view. | `switchSourceView` |
 | Switch to Browser | unassigned |  | unassigned |  | Switch to Browser view. | `switchGitHubView` |
