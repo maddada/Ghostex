@@ -27,8 +27,14 @@ use crate::cef;
 pub(super) enum Near {
     /// Right of this, or of the focused island when it is not open.
     Island(Option<ContentId>),
-    /// In a tab behind this page.
+    /// In a tab behind this page, which opened it.
     Tab(ContentId),
+    /// In a tab behind `page`, opened by `from`: the chat whose link it is, when that is in the
+    /// strip.
+    Beside {
+        page: ContentId,
+        from: Option<ContentId>,
+    },
     /// In this lane, which may have nothing open yet, with the order of all.
     Lane(Row, Vec<LaneId>),
 }
@@ -117,7 +123,7 @@ impl GhostexGpuiApp {
         let lanes = &stage.read(cx).scene.lanes;
         let by = match &near {
             Near::Island(by) => by.or(self.islands.focused),
-            Near::Tab(_) => return near,
+            Near::Tab(_) | Near::Beside { .. } => return near,
             Near::Lane(..) => None,
         };
         // Not a link of a view.
@@ -134,7 +140,7 @@ impl GhostexGpuiApp {
         });
         let used = &self.islands.by_use;
         let last = pages.max_by_key(|id| used.iter().position(|used| used == id));
-        last.map_or(near, Near::Tab)
+        last.map_or(near, |page| Near::Beside { page, from: by })
     }
 
     /// The project a link is of that names none.
@@ -379,6 +385,16 @@ impl GhostexGpuiApp {
                 }
                 stage.update(cx, |stage, cx| stage.open_tab_behind(content, by, go, cx));
             }
+            Near::Beside { page, from } => {
+                // Only its place is that page's: it belongs to the chat, for its notes and when it
+                // closes. A chat that isn't in the strip can't be named, and the page's own is
+                // another one.
+                let from = from.filter(|from| !open && !self.is_popped_out(*from));
+                if let Some(from) = from {
+                    self.islands.contents.came_from(content.id, from);
+                }
+                stage.update(cx, |stage, cx| stage.open_tab_behind(content, page, go, cx));
+            }
             Near::Lane(row, order) => stage.update(cx, |stage, cx| {
                 stage.open_content(content, &row, &order, &[], cx)
             }),
@@ -430,7 +446,7 @@ impl GhostexGpuiApp {
                 let by = by.or(self.islands.focused).and_then(|by| lanes.place(by));
                 by.map_or_else(|| lanes.current().map(|lane| lane.id), |by| Some(by.lane))
             }
-            Near::Tab(by) => Some(lanes.place(*by)?.lane),
+            Near::Tab(by) | Near::Beside { page: by, .. } => Some(lanes.place(*by)?.lane),
             Near::Lane(row, _) => Some(row.lane),
         }
     }
