@@ -895,10 +895,12 @@ impl GhostexGpuiApp {
     /// Export used to hand the page's `/export` address to the system browser. For a page on another computer that is a tunnel port on this machine (`http://127.0.0.1:50423/…`), which the other computer's 11.5.0 gxserver answered with a 404, and a tunnel address has no business in a browser anyway.
     pub(crate) fn export_visual_page_to_file(&mut self, url: String, cx: &mut gpui::Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let exported = crate::app::gx_store::gx_rpc(
+            // The films go into the file too, and may come from another computer.
+            let exported = crate::app::gx_store::gx_rpc_with_timeout(
                 None,
                 "/api/exportVisualPage",
-                serde_json::json!({ "url": url }),
+                serde_json::json!({ "url": url, "filmBytes": 24 * 1024 * 1024 }),
+                std::time::Duration::from_secs(300),
             )
             .await;
             let exported = match exported {
@@ -921,6 +923,11 @@ impl GhostexGpuiApp {
                 .filter(|name| !name.is_empty())
                 .unwrap_or("ghostex-page.html")
                 .to_string();
+            let left_out = match exported["filmsLeftOut"].as_u64().unwrap_or(0) {
+                0 => "",
+                1 => ". One video did not go in the file. The page says why in its place.",
+                _ => ". Some videos did not go in the file. The page says why in their place.",
+            };
             let folder = crate::app::visual_page_pdf::page_export_folder();
             let picked = cx.update(|cx| cx.prompt_for_new_path(&folder, Some(name.as_str())));
             let Ok(Ok(Some(path))) = picked.await else {
@@ -931,7 +938,7 @@ impl GhostexGpuiApp {
                 Ok(()) => this.dispatch_gpui_app_modal_toast(
                     "success",
                     "Page exported",
-                    &format!("Saved to {}", path.display()),
+                    &format!("Saved to {}{left_out}", path.display()),
                     cx,
                 ),
                 Err(error) => this.dispatch_gpui_app_modal_toast(

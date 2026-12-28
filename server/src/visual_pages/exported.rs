@@ -1,7 +1,8 @@
 //! Exported pages: any Ghostex page as one HTML file that works in any browser without Ghostex,
 //! to send to someone who answers it there. The file is the page as `serve` would give it, with
 //! today's built-in block (the theme, the page API and the question kit inlined), a content policy
-//! that allows no requests (only what the page itself loads from https), and `window.__gxExported` set, which turns the page's
+//! that allows no requests (only what the page itself loads from https), its films inside
+//! (videos/inside.rs), and `window.__gxExported` set, which turns the page's
 //! Send into Export answers: the page API keeps its draft in the browser and shows the answers as
 //! JSON to copy or download (theme.rs `PAGE_API`). The answers come back through
 //! `/api/importVisualPageAnswers` (import.rs).
@@ -30,6 +31,7 @@ use super::{
     prepare::{page_too_large, prepare_page},
     serve::{in_head, with_page_state, VISUAL_PAGE_ROUTE_PREFIX},
     store::{is_page_id, new_page_id, read_page, read_record, VISUAL_PAGE_MAX_BYTES},
+    videos::inside::{films_inside, local_film, Missing, MAX_FILM_BYTES, PLAIN_CALLER_FILM_BYTES},
 };
 
 pub(crate) const VISUAL_PAGE_EXPORT_SUFFIX: &str = "/export";
@@ -47,6 +49,8 @@ pub(crate) struct ExportedPage {
     pub(crate) title: String,
     pub(crate) file_name: String,
     pub(crate) html: String,
+    /// Films too big for the file, or gone; the page says so in their place.
+    pub(crate) films_left_out: usize,
 }
 
 /// Whether `GET <path>` is a page's export route, `/visual/<id>/export`.
@@ -56,7 +60,11 @@ pub(crate) fn is_export_route(path: &str) -> bool {
 
 /// The exported file of page `id`, whether or not it was answered: the file is always blank, for
 /// someone else to answer.
-pub(crate) fn exported_page(gxserver_state_dir: &Path, id: &str) -> Option<ExportedPage> {
+pub(crate) fn exported_page(
+    gxserver_state_dir: &Path,
+    id: &str,
+    film_bytes: u64,
+) -> Option<ExportedPage> {
     let record = read_record(gxserver_state_dir, id)?;
     let page = read_page(gxserver_state_dir, id)?;
     let title = record
@@ -65,10 +73,24 @@ pub(crate) fn exported_page(gxserver_state_dir: &Path, id: &str) -> Option<Expor
         .unwrap_or("Live page")
         .to_string();
     let awaits_seen = record.get("awaitsSeen").and_then(Value::as_bool) == Some(true);
-    Some(export(page, id, title, awaits_seen))
+    Some(export(
+        page,
+        id,
+        title,
+        awaits_seen,
+        film_bytes,
+        &local_film,
+    ))
 }
 
-fn export(page: Vec<u8>, id: &str, title: String, awaits_seen: bool) -> ExportedPage {
+fn export(
+    page: Vec<u8>,
+    id: &str,
+    title: String,
+    awaits_seen: bool,
+    film_bytes: u64,
+    film: &dyn Fn(&str, u64) -> Result<Vec<u8>, Missing>,
+) -> ExportedPage {
     let state = if awaits_seen {
         json!({"awaitsSeen": true})
     } else {
@@ -89,11 +111,13 @@ fn export(page: Vec<u8>, id: &str, title: String, awaits_seen: bool) -> Exported
         html,
         &format!("<script>window.__gxExported={marker};</script>"),
     );
+    let (html, films_left_out) = films_inside(html, film_bytes, film);
     ExportedPage {
         id: id.to_string(),
         file_name: file_name(&title),
         title,
         html,
+        films_left_out,
     }
 }
 
@@ -131,10 +155,12 @@ pub(crate) async fn download(
         .filter(|id| is_page_id(id))
         .map(str::to_string);
     let exported = match id {
-        Some(id) => tokio::task::spawn_blocking(move || exported_page(&gxserver_state_dir, &id))
-            .await
-            .ok()
-            .flatten(),
+        Some(id) => tokio::task::spawn_blocking(move || {
+            exported_page(&gxserver_state_dir, &id, MAX_FILM_BYTES)
+        })
+        .await
+        .ok()
+        .flatten(),
         None => None,
     };
     let Some(exported) = exported else {
@@ -162,7 +188,7 @@ pub(crate) async fn download(
     }
 }
 
-/// `/api/exportVisualPage` `{pageId}` or `{file}`: `{pageId, title, fileName, html}`, the exported
+/// `/api/exportVisualPage` `{pageId}` or `{file}`, and `filmBytes`, the most its films may weigh: `{pageId, title, fileName, html}`, the exported
 /// page (`ghostex visual export`). A file is the page `ghostex show` published from it when there
 /// is one, so answers imported later mark that page answered; any other HTML file is prepared as
 /// `ghostex show` would and exported under a new id, so its answers reach the chat they are
@@ -178,19 +204,29 @@ pub(crate) fn handle_export_http(
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
     let state_dir = &state.paths.root_dir;
+    let film_bytes = params
+        .get("filmBytes")
+        .and_then(Value::as_u64)
+        .unwrap_or(PLAIN_CALLER_FILM_BYTES)
+        .min(MAX_FILM_BYTES);
     let exported = if let Some(url) = params.get("url").and_then(Value::as_str) {
-        export_url(state_dir, url, state.config.listeners.local.port)
-            .map_err(DomainStateError::bad_request)
+        export_url(
+            state_dir,
+            url,
+            state.config.listeners.local.port,
+            film_bytes,
+        )
+        .map_err(DomainStateError::bad_request)
     } else if let Some(id) = params.get("pageId").and_then(Value::as_str) {
         let id = id.trim().to_ascii_lowercase();
         if !is_page_id(&id) {
             Err(DomainStateError::bad_request("pageId is not a page id."))
         } else {
-            exported_page(state_dir, &id)
+            exported_page(state_dir, &id, film_bytes)
                 .ok_or_else(|| DomainStateError::not_found("No such page."))
         }
     } else if let Some(file) = params.get("file").and_then(Value::as_str) {
-        export_file(state_dir, Path::new(file)).map_err(DomainStateError::bad_request)
+        export_file(state_dir, Path::new(file), film_bytes).map_err(DomainStateError::bad_request)
     } else {
         Err(DomainStateError::bad_request(
             "This call requires pageId or file.",
@@ -207,6 +243,7 @@ pub(crate) fn handle_export_http(
                     "title": exported.title,
                     "fileName": exported.file_name,
                     "html": exported.html,
+                    "filmsLeftOut": exported.films_left_out,
                 }),
             ),
         ),
@@ -226,6 +263,7 @@ fn export_url(
     gxserver_state_dir: &Path,
     url: &str,
     local_port: u16,
+    film_bytes: u64,
 ) -> Result<ExportedPage, String> {
     let parsed =
         url::Url::parse(url.trim()).map_err(|_| "That is not a page address.".to_string())?;
@@ -240,7 +278,7 @@ fn export_url(
         .filter(|id| is_page_id(id))
         .ok_or_else(|| "That is not a page address.".to_string())?;
     if linked.is_none() {
-        if let Some(exported) = exported_page(gxserver_state_dir, &id) {
+        if let Some(exported) = exported_page(gxserver_state_dir, &id, film_bytes) {
             return Ok(exported);
         }
     }
@@ -282,7 +320,46 @@ fn export_url(
         .read_to_string()
         .map_err(|error| format!("The page could not be read: {error}"))?;
     let title = page_title(&html).unwrap_or_else(|| "Live page".to_string());
-    Ok(export(html.into_bytes(), &id, title, false))
+    let origin = match linked {
+        Some(_) => format!("http://127.0.0.1:{local_port}"),
+        None => parsed.origin().ascii_serialization(),
+    };
+    Ok(export(
+        html.into_bytes(),
+        &id,
+        title,
+        false,
+        film_bytes,
+        &|address, most| film_from(&format!("{origin}{address}"), most),
+    ))
+}
+
+/// A recording the page's own computer serves, over the same way the page was read.
+fn film_from(address: &str, most: u64) -> Result<Vec<u8>, Missing> {
+    let mut response = crate::http_agent::answering_agent()
+        .get(address)
+        .config()
+        .max_redirects(0)
+        .timeout_global(Some(std::time::Duration::from_secs(120)))
+        .build()
+        .call()
+        .map_err(|_| Missing::Gone)?;
+    if !response.status().is_success() {
+        return Err(Missing::Gone);
+    }
+    let length = response.body().content_length();
+    if length.is_some_and(|length| length > most) {
+        return Err(Missing::TooBig);
+    }
+    response
+        .body_mut()
+        .with_config()
+        .limit(most + 1)
+        .read_to_vec()
+        .map_err(|error| match error {
+            ureq::Error::BodyExceedsLimit(_) => Missing::TooBig,
+            _ => Missing::Gone,
+        })
 }
 
 /// The text of the page's `<title>`, when it has one.
@@ -301,12 +378,16 @@ fn page_title(html: &str) -> Option<String> {
     (!title.is_empty()).then_some(title)
 }
 
-fn export_file(gxserver_state_dir: &Path, file: &Path) -> Result<ExportedPage, String> {
+fn export_file(
+    gxserver_state_dir: &Path,
+    file: &Path,
+    film_bytes: u64,
+) -> Result<ExportedPage, String> {
     if !file.is_absolute() {
         return Err("The file's path must be absolute.".to_string());
     }
     if let Some(page) = page_for_file(gxserver_state_dir, file)? {
-        return exported_page(gxserver_state_dir, &page.id)
+        return exported_page(gxserver_state_dir, &page.id, film_bytes)
             .ok_or_else(|| "The page could not be read.".to_string());
     }
     let metadata =
@@ -327,5 +408,7 @@ fn export_file(gxserver_state_dir: &Path, file: &Path) -> Result<ExportedPage, S
         &new_page_id(),
         title,
         false,
+        film_bytes,
+        &local_film,
     ))
 }

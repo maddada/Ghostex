@@ -182,6 +182,7 @@ pub(crate) use user_actions::{
     UNDO_WITHDRAW_VISUAL_PAGE_ENDPOINT, WITHDRAW_VISUAL_PAGE_ENDPOINT,
 };
 pub(crate) use version::{is_modern_page, PAGE_VERSION_META_TAG};
+pub use videos::inside::MAX_FILM_BYTES;
 pub(crate) use videos::{
     carry_videos, check_page_video, is_video_check_route, is_video_route,
     serve_video as serve_page_video, MediaReport,

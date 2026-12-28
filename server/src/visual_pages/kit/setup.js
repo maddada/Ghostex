@@ -452,7 +452,7 @@ function setup(root){
   document.addEventListener("gx-answers-restored",function(){restore(ghostex.answers||{});lock();showDelivery();});
   /* An exported page has no Ghostex to send to: Send becomes Export answers, which shows the answers to copy or download, and the page stays open for more (exported.rs). */
   exported=!!ghostex.exported;
-  if(exported){askChanges.remove();changeDrawer.remove();barText(label,"Export answers","Export");button.setAttribute("data-gx-tip",sendTip("Export answers"));}
+  if(exported){askChanges.remove();changeDrawer.remove();if(notes)notes.placeholder=notes.placeholder.replace(", or paste images","");barText(label,"Export answers","Export");button.setAttribute("data-gx-tip",sendTip("Export answers"));}
   prefill();questions.forEach(function(q){q.suggested=answerOf(q);});
   var saved=ghostex.__draft&&ghostex.__draft("kit");if(saved&&typeof saved==="object")restore(saved,true);opened();syncOptions();
   syncAnswerButton();
