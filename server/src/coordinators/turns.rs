@@ -20,6 +20,10 @@ const TURNS_METADATA_KEY: &str = "coordinatorTurnStarts";
 /// How far back a coordinator's own change counts while fewer than two of its turns are known.
 pub const NO_TURNS_WINDOW_HOURS: i64 = 2;
 
+/// Maximum age a quiet coordinator's previous turn may hold an item in In progress when the
+/// coordinator has not started new turns for a day.
+const MAX_QUIET_TURN_HOURS: i64 = 24;
+
 fn record_key(key: &SessionKey) -> String {
     format!("{}:{}", key.0, key.1)
 }
@@ -96,17 +100,16 @@ pub fn idle_floor(
     key: &SessionKey,
     now: DateTime<Utc>,
 ) -> DateTime<Utc> {
+    let stepped = |hours: i64| {
+        let floor = (now - Duration::hours(hours)).timestamp();
+        DateTime::from_timestamp(floor - floor.rem_euclid(300), 0).unwrap_or(now)
+    };
     starts
         .get(&record_key(key))
         .and_then(|(previous, _)| previous.as_deref())
         .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
-        .map(|at| at.with_timezone(&Utc))
-        .unwrap_or_else(|| {
-            // In 5-minute steps, so the panel's cache (panel.rs `PanelInputs`) is not rebuilt for
-            // a floor that moved by seconds.
-            let floor = (now - Duration::hours(NO_TURNS_WINDOW_HOURS)).timestamp();
-            DateTime::from_timestamp(floor - floor.rem_euclid(300), 0).unwrap_or(now)
-        })
+        .map(|at| at.with_timezone(&Utc).max(stepped(MAX_QUIET_TURN_HOURS)))
+        .unwrap_or_else(|| stepped(NO_TURNS_WINDOW_HOURS))
 }
 
 /// [`idle_floor`] read from the database, for one coordinator.

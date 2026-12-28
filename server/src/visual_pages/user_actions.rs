@@ -104,7 +104,7 @@ pub(super) fn note_active_change_request(state_dir: &Path, page_id: &str, reques
         .or_insert(requested_at_ms);
 }
 
-fn forget_active_change_request(
+pub(super) fn forget_active_change_request(
     state_dir: &Path,
     page_id: &str,
     up_to_requested_at_ms: Option<i64>,
@@ -222,6 +222,112 @@ fn scan_visual_pages_for_index(
         change_requests,
         complete,
     }
+}
+
+/// Normalized titles of Live pages currently holding an active `changeRequest` on `coordinator`
+/// (`None` when the visual-pages scan was incomplete so callers never drop on I/O errors).
+pub(crate) fn active_change_request_titles_for_coordinator(
+    state_dir: &Path,
+    db: &rusqlite::Connection,
+    coordinator: &(String, String),
+) -> Option<std::collections::HashSet<String>> {
+    let dir_state = dir_change_request_state(state_dir);
+    let candidates: Vec<(String, i64)> = {
+        let guard = dir_state
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.hydrated {
+            guard
+                .pages
+                .iter()
+                .map(|(id, &ms)| (id.clone(), ms))
+                .collect()
+        } else {
+            drop(guard);
+            let _hydrate_guard = dir_state
+                .hydrate_lock
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let guard = dir_state
+                .inner
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if guard.hydrated {
+                guard
+                    .pages
+                    .iter()
+                    .map(|(id, &ms)| (id.clone(), ms))
+                    .collect()
+            } else {
+                drop(guard);
+                let scan = scan_visual_pages_for_index(state_dir, false);
+                let mut guard = dir_state
+                    .inner
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                for (id, req_ms) in scan.change_requests {
+                    guard
+                        .pages
+                        .entry(id)
+                        .and_modify(|prev| *prev = (*prev).max(req_ms))
+                        .or_insert(req_ms);
+                }
+                if scan.complete {
+                    guard.hydrated = true;
+                } else {
+                    return None;
+                }
+                guard
+                    .pages
+                    .iter()
+                    .map(|(id, &ms)| (id.clone(), ms))
+                    .collect()
+            }
+        }
+    };
+    let mut titles = std::collections::HashSet::new();
+    for (page_id, _) in candidates {
+        let RecordRead::Found(record) = read_record_shared_checked(state_dir, &page_id) else {
+            continue;
+        };
+        if !record["changeRequest"].is_object()
+            || record.get("answeredAt").is_some_and(|at| !at.is_null())
+            || record.get("retiredAt").is_some_and(|at| !at.is_null())
+            || record
+                .pointer("/replacedBy/id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| !id.is_empty())
+        {
+            continue;
+        }
+        if chats_for_page(db, &page_id, &record)
+            .iter()
+            .any(|chat| chat == coordinator)
+        {
+            let raw = record
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("Live page");
+            let norm = raw
+                .chars()
+                .map(|c| {
+                    if c.is_alphanumeric() {
+                        c.to_ascii_lowercase()
+                    } else {
+                        ' '
+                    }
+                })
+                .collect::<String>()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !norm.is_empty() {
+                titles.insert(norm);
+            }
+        }
+    }
+    Some(titles)
 }
 
 fn active_change_request_candidates(state_dir: &Path) -> Vec<(String, i64)> {
@@ -872,6 +978,11 @@ fn withdraw_page_sync(state: &AppState, id: &str) -> Result<WithdrawOutcome, Dom
             let _ = retire::note_retired_in_session(&db, project_id, session_id, id);
             let _ =
                 crate::session_chat_open_questions::set_removed(state, project_id, session_id, id);
+            crate::coordinators::drop_page_update(
+                &db,
+                &(project_id.clone(), session_id.clone()),
+                &title,
+            );
         }
         bump_and_emit_chats(state, &chats);
     }
@@ -1848,8 +1959,13 @@ pub(crate) fn clear_stale_change_requests_for_session(
         });
         if let Some(rec) = cleared {
             forget_active_change_request(dir, &stem, Some(req_ms));
+            let title = rec
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("Live page");
             if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
                 for chat in chats_for_page(&db, &stem, &rec) {
+                    crate::coordinators::drop_page_update(&db, &chat, title);
                     if !cleared_chats.contains(&chat) {
                         cleared_chats.push(chat);
                     }

@@ -2071,6 +2071,37 @@ pub fn derive(item: &WorkItem, context: &WorkContext<'_>) -> (&'static str, Valu
             }
             return ("idle", nobody());
         }
+        // If every attached thread has already finished/resolved or gone to sleep (not an offline
+        // remote computer) and the coordinator has not updated the item since it ended, drop to
+        // Not being worked on instead of lingering in In progress.
+        let thread_ended_quietly = |row: &Value| {
+            let state = row["state"].as_str().unwrap_or_default();
+            let remote_offline = row.get("serverId").is_some()
+                && row["detail"].as_str() == Some("Its computer isn't connected");
+            state == "done" || (state == "sleeping" && !remote_offline)
+        };
+        if !threads.is_empty() && threads.iter().all(|row| thread_ended_quietly(row)) {
+            let ended_at = threads
+                .iter()
+                .filter_map(|row| {
+                    row["resolvedAt"]
+                        .as_str()
+                        .or_else(|| row["activeAt"].as_str())
+                        .and_then(parse_time)
+                })
+                .max();
+            let changed_at = parse_time(coordinator_changed_at(item));
+            let coord_updated_after = match (changed_at, ended_at) {
+                (Some(changed), Some(ended)) => changed > ended,
+                _ => false,
+            };
+            if !coord_updated_after {
+                if item.asks.iter().any(WorkAsk::is_open) {
+                    return ("needs", you());
+                }
+                return ("idle", nobody());
+            }
+        }
         return context.coordinator_on(item);
     }
     if item.asks.iter().any(WorkAsk::is_open) {
@@ -3037,7 +3068,7 @@ pub struct WorkProblem {
 /// The end-of-turn problem kinds in the order `--check` prints them: a heading, the words
 /// `status` and the automatic `<ghostex-system>` note use, and the commands that settle one
 /// (`W<n>` stands for its item).
-pub const WORK_PROBLEM_KINDS: [(&str, &str, &str, &str); 10] = [
+pub const WORK_PROBLEM_KINDS: [(&str, &str, &str, &str); 11] = [
     (
         "request",
         "User requests with no work item yet",
@@ -3055,6 +3086,12 @@ pub const WORK_PROBLEM_KINDS: [(&str, &str, &str, &str); 10] = [
         "Published Live page not pasted in chat (added to Needs you automatically)",
         "unpasted Live page",
         "Paste its ```visual block in your reply, or run `ghostex page retire <id>` if obsolete.",
+    ),
+    (
+        "stale_page",
+        "Coming Live page held by you for over a day (removed from user's In progress)",
+        "stale coming page",
+        "Show the page with `ghostex show`, or drop it with `ghostex coordinator page drop <id>`.",
     ),
     (
         "reopened",
@@ -3227,6 +3264,24 @@ pub fn turn_problems(work: &Value) -> Vec<WorkProblem> {
         problems.push(WorkProblem {
             kind: "page",
             reference: short_id,
+            title: text(page, "title"),
+            detail,
+        });
+    }
+    for page in work["staleComingPages"].as_array().into_iter().flatten() {
+        let id = page.get("id").and_then(Value::as_str).unwrap_or_default();
+        if id.is_empty() {
+            continue;
+        }
+        let age = text(page, "age");
+        let detail = if age.is_empty() {
+            format!("held by you; show it or run `ghostex coordinator page drop {id}`")
+        } else {
+            format!("held by you for {age}; show it or run `ghostex coordinator page drop {id}`")
+        };
+        problems.push(WorkProblem {
+            kind: "stale_page",
+            reference: format!("P{id}"),
             title: text(page, "title"),
             detail,
         });
@@ -3947,6 +4002,32 @@ fn mark_items_with_open_live_pages(
 pub(super) fn attach_unpasted_pages(work: &mut Value, db: &Connection, key: &SessionKey) {
     let root = crate::paths::get_gxserver_paths(None).root_dir;
     mark_items_with_open_live_pages(work, &root, db, key);
+    let now = Utc::now();
+    let stale_pages = super::coming_pages::stale_coordinator_pages(db, key, now);
+    if !stale_pages.is_empty() {
+        let rows: Vec<Value> = stale_pages
+            .into_iter()
+            .map(|page| {
+                let age = parse_time(&page.asked_at)
+                    .map(|at| {
+                        let hours = now.signed_duration_since(at).num_hours().max(1);
+                        if hours >= 48 {
+                            format!("{}d", hours / 24)
+                        } else {
+                            format!("{hours}h")
+                        }
+                    })
+                    .unwrap_or_default();
+                json!({
+                    "id": page.id.to_string(),
+                    "title": page.title,
+                    "askedAt": page.asked_at,
+                    "age": age,
+                })
+            })
+            .collect();
+        work["staleComingPages"] = json!(rows);
+    }
     // Coordinators v2: `ghostex show` pages surface straight into the Inbox (both direct worker
     // publishes and the coordinator's own pages on turn end), so nagging the coordinator to paste
     // ```visual blocks or re-list `unlinkedPages` bloats chat replies for nothing (Q1129).
