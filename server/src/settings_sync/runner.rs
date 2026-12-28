@@ -99,7 +99,9 @@ pub(crate) fn start_settings_sync(state: Arc<AppState>) {
 }
 
 /// Local export and peer due-list preparation (no network I/O).
-fn prepare_round(state: &AppState) -> Option<(Vec<(ConnectedComputer, Option<Value>)>, Value)> {
+pub(crate) fn prepare_round(
+    state: &AppState,
+) -> Option<(Vec<(ConnectedComputer, Option<Value>)>, Value)> {
     let computers: Vec<ConnectedComputer> = crate::connected_computers::list()
         .into_iter()
         .filter(|computer| computer.agent_access && !computer.base_url.is_empty())
@@ -107,7 +109,7 @@ fn prepare_round(state: &AppState) -> Option<(Vec<(ConnectedComputer, Option<Val
     // With nobody to trade with, this computer's own edits are still taken in, so the entries
     // (and the baseline they are compared with) follow what the user does here.
     let request = with_engine(state, |engine| {
-        engine.export()?;
+        engine.export_and_greet_app()?;
         let now = now_ms();
         let due: Vec<ConnectedComputer> = computers
             .iter()

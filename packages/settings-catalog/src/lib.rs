@@ -54,6 +54,7 @@ pub mod theme_colours;
 pub mod theme_roles;
 pub mod unsend;
 pub mod update_checks;
+pub mod windows_app;
 pub use search_keywords::{search_keywords, section_search_keywords};
 
 pub use data::{
