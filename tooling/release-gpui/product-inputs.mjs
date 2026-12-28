@@ -67,6 +67,7 @@ export const SPARKLE_FEED_URL = 'https://raw.githubusercontent.com/maddada/Ghost
  * cannot silently escape the fingerprint.
  */
 export const IGNORED_FOR_RELEASE = Object.freeze([
+  { path: '.agents', why: 'Links to the ai/ rule files for Antigravity; agent instructions only.' },
   { path: '.beads', why: 'Project board database; never compiled into an artifact.' },
   { path: '.cargo', why: 'Local dev profile settings; release builds use their own profiles.' },
   { path: '.claude', why: 'Agent skills for repo maintainers (the release procedure); dev tooling only.' },

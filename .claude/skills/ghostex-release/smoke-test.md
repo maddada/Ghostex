@@ -1064,7 +1064,7 @@ left. Then, by hand: close the page window (its `Close` button is in the
 tree), restore the clipboard, put the window frame back from
 `$W/window-frame-before.txt`, close the test copy and remove only the
 test server and display you created. List what you removed in
-the report (AGENTS.md: "Clean up what you create to test").
+the report (`ai/testing.md`: "Put everything back").
 
 ## The report
 
