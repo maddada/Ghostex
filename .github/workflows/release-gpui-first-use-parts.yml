@@ -23,6 +23,11 @@ on:
         required: false
         default: true
         type: boolean
+      all_or_nothing:
+        description: Require every planned part to build and attest before publishing any (used by the manual starter)
+        required: false
+        default: false
+        type: boolean
     secrets:
       APPLE_DEVELOPER_ID_P12_BASE64:
         required: false
@@ -70,6 +75,13 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
       any: ${{ steps.plan.outputs.any }}
     steps:
+      - name: Require main when publishing
+        if: ${{ inputs.publish }}
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::First-use parts may only be published from refs/heads/main (got $GITHUB_REF)."
+            exit 1
+          fi
       - uses: actions/checkout@v6
         with:
           submodules: false
@@ -102,6 +114,17 @@ jobs:
       # The Certum certificate's SHA-1 thumbprint, as release-gpui-windows.yml sets it.
       GHOSTEX_CERTUM_CERT_SHA1: ${{ vars.CERTUM_CERT_SHA1 || 'E81BEDC91DEA38C8BB2DA3651E161ADA280B6734' }}
     steps:
+      - name: Require main and attestation permission when publishing
+        if: ${{ inputs.publish }}
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::First-use parts may only be published from refs/heads/main (got $GITHUB_REF)."
+            exit 1
+          fi
+          if [[ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
+            echo "::error::Publishing first-use parts requires id-token: write and attestations: write; dispatch \"GPUI release - publish first-use parts\" (release-publish-first-use-parts.yml) from main instead."
+            exit 1
+          fi
       - uses: actions/checkout@v6
         with:
           submodules: false
@@ -169,8 +192,8 @@ jobs:
           fi
           echo "GHOSTEX_NOTARY_PROFILE=notarytool-profile" >> "$GITHUB_ENV"
       # Certum's key stays in its cloud; SimplySign Desktop mounts it once logged in
-      # (tooling/release-gpui/certum-simplysign-login.ps1). The two architectures log in on
-      # alternate 30-second codes because Certum accepts each code once.
+      # (tooling/release-gpui/certum-simplysign-login.ps1). Each Windows matrix job gets its own
+      # k/N TOTP slot from `parts.mjs matrix` because Certum accepts each 30-second code once.
       - name: Install SimplySign Desktop for Certum signing
         if: ${{ startsWith(matrix.platform, 'windows-') && inputs.publish }}
         id: certum
@@ -191,7 +214,7 @@ jobs:
         env:
           CERTUM_SIMPLYSIGN_EMAIL: ${{ secrets.CERTUM_SIMPLYSIGN_EMAIL }}
           CERTUM_SIMPLYSIGN_TOTP: ${{ secrets.CERTUM_SIMPLYSIGN_TOTP }}
-          GHOSTEX_CERTUM_LOGIN_SLOT: ${{ matrix.platform == 'windows-arm64' && 'odd' || 'even' }}
+          GHOSTEX_CERTUM_LOGIN_SLOT: ${{ matrix.certumSlot || (matrix.platform == 'windows-arm64' && 'odd' || 'even') }}
         run: tooling/release-gpui/certum-simplysign-login.ps1 -Login
       - name: Build the part
         id: build
@@ -216,10 +239,13 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ inputs.publish && 14 || 3 }}
 
-  # What built is published even when another part failed: the packages wait for each part they need.
+  # In a normal staged release (all_or_nothing: false, the default), what built is published even
+  # when another platform's part failed so no platform waits for another (CDXC:Release 2026-09-15).
+  # The standalone manual publisher passes all_or_nothing: true so one failed part never leaves the
+  # rest half published.
   publish:
     needs: [plan, build]
-    if: ${{ always() && inputs.publish && needs.plan.outputs.any == 'true' }}
+    if: ${{ always() && inputs.publish && github.ref == 'refs/heads/main' && needs.plan.result == 'success' && needs.plan.outputs.any == 'true' && (!inputs.all_or_nothing || needs.build.result == 'success') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -232,22 +258,45 @@ jobs:
           merge-multiple: true
       - name: Publish the archives
         env:
+          ALL_OR_NOTHING: ${{ inputs.all_or_nothing }}
           GHOSTEX_COMPONENT_SIGNING_KEY: ${{ secrets.GHOSTEX_COMPONENT_SIGNING_KEY }}
           GH_TOKEN: ${{ github.token }}
           COMPONENTS_GITHUB_TOKEN: ${{ secrets.COMPONENTS_GITHUB_TOKEN }}
+          PARTS_MATRIX: ${{ needs.plan.outputs.matrix }}
         run: |
           if [[ -z "$COMPONENTS_GITHUB_TOKEN" ]]; then
             echo "::error::COMPONENTS_GITHUB_TOKEN is not configured (tooling/release-gpui/components-repo-setup.md)."
             exit 1
           fi
-          for PART in $(jq -r '[.include[].part] | unique[]' <<<'${{ needs.plan.outputs.matrix }}'); do
+          if [[ "$ALL_OR_NOTHING" == "true" ]]; then
+            while IFS=$'\t' read -r PART PLATFORM; do
+              ARCHIVE="$(node tooling/first-use-parts/parts.mjs archive "$PART" "$PLATFORM")"
+              if [[ ! -s "build/first-use-parts/assets/$ARCHIVE" || ! -s "build/first-use-parts/assets/$ARCHIVE.sha256" ]]; then
+                echo "::error::Missing built archive or checksum for $PART ($PLATFORM): expected $ARCHIVE and $ARCHIVE.sha256"
+                exit 1
+              fi
+            done < <(jq -r '.include[] | "\(.part)\t\(.platform)"' <<<"$PARTS_MATRIX")
+          fi
+          for PART in $(jq -r '[.include[].part] | unique[]' <<<"$PARTS_MATRIX"); do
             VERSION="$(node tooling/first-use-parts/parts.mjs version "$PART")"
-            if ! compgen -G "build/first-use-parts/assets/$PART-$VERSION-*.tar.xz" >/dev/null; then
+            PRESENT_PLATFORMS=()
+            while IFS= read -r PLATFORM; do
+              [[ -n "$PLATFORM" ]] || continue
+              ARCHIVE="$(node tooling/first-use-parts/parts.mjs archive "$PART" "$PLATFORM")"
+              if [[ -s "build/first-use-parts/assets/$ARCHIVE" && -s "build/first-use-parts/assets/$ARCHIVE.sha256" ]]; then
+                PRESENT_PLATFORMS+=("$PLATFORM")
+              else
+                echo "::warning::Skipping missing built archive for $PART ($PLATFORM): $ARCHIVE"
+              fi
+            done < <(jq -r --arg part "$PART" '[.include[] | select(.part == $part) | .platform] | unique[]' <<<"$PARTS_MATRIX")
+            if [[ "${#PRESENT_PLATFORMS[@]}" -eq 0 ]]; then
               echo "::warning::$PART built for no platform."
               continue
             fi
+            PLATFORMS="$(IFS=,; echo "${PRESENT_PLATFORMS[*]}")"
             tooling/release-gpui/retry.sh 4 2 -- node tooling/release-gpui/publish-component.mjs \
               --require-sha256-sidecars \
+              --require-platforms "$PLATFORMS" \
               --component "$PART" \
               --version "$VERSION" \
               --asset-dir build/first-use-parts/assets \

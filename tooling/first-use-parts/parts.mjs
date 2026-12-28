@@ -314,13 +314,21 @@ function check(platform, manifestPath, carried) {
   }
 }
 
-function matrix(all) {
-  const include = parts.flatMap((part) => {
+export function matrix(all) {
+  const raw = parts.flatMap((part) => {
     const done = all ? [] : publishedAssets(part.name);
     return Object.entries(RUNNERS)
       .filter(([platform]) => (platform === 'any') === Boolean(part.holds.any) && platformOf(part, platform))
       .filter(([platform]) => !done.includes(`${archiveName(part.name, platform)}.sha256`))
       .map(([platform, runner]) => ({ part: part.name, platform, runner }));
+  });
+  const windowsTotal = raw.filter((entry) => entry.platform.startsWith('windows-')).length;
+  let windowsIndex = 0;
+  const include = raw.map((entry) => {
+    if (!entry.platform.startsWith('windows-')) return { ...entry, certumSlot: '' };
+    const certumSlot = `${windowsIndex}/${windowsTotal}`;
+    windowsIndex += 1;
+    return { ...entry, certumSlot };
   });
   return { include };
 }
