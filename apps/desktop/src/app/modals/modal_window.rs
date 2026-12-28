@@ -665,7 +665,7 @@ impl GhostexGpuiApp {
     /// CDXC:FocusRouting 2026-09-26 DECISION:
     /// User: whenever a modal is shown on top of the app, the focus goes back to the last pane that had it when the modal goes away.
     /// A modal never changes shell focus, so shell focus still names that pane; the keyboard handoff re-focuses whatever it holds (terminal, chat composer, browser page, docs page), because the click that opened the modal (the sidebar, a header button) can have moved the physical focus elsewhere.
-    /// A command terminal captured at open time wins, and a handoff the modal's own action already requested (Quick Access opening a session, a picker launching an agent) is left to run instead of being replaced.
+    /// A command terminal captured at open time wins until shell focus moves off the command pane (`set_shell_focus_with_terminal_handoff`), which only a window that leaves the main one usable allows, and a handoff the modal's own action already requested (Quick Access opening a session, a picker launching an agent) is left to run instead of being replaced.
     pub(crate) fn restore_keyboard_focus_after_app_modal(&mut self, cx: &mut gpui::Context<Self>) {
         // Schedule the next held modal before activating the main window so a drained modal opens
         // first and sets `native_app_modal` before `activate_main_window_after_app_modal` checks

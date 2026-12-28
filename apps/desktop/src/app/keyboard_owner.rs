@@ -28,6 +28,7 @@ use crate::cef;
 use crate::prelude::*;
 use crate::support_logs;
 use crate::support_logs::*;
+use crate::terminal_element;
 
 impl GhostexGpuiApp {
     /// Move shell focus and hand the keyboard to whatever occupies the target on the next render.
@@ -646,6 +647,35 @@ impl GhostexGpuiApp {
                 }
             }
         }
+    }
+
+    /// Whether a letter that reached the root is typed into `terminal`, the shell-focused one.
+    ///
+    /// CDXC:FocusRouting 2026-12-28 WHY:
+    /// Shell focus can still name a terminal while the keyboard is in a field no pane owns: the Agents Hub's search took the focus, and every letter typed in it ran on in the command pane's terminal below (#3039). So, as for the chat (2026-09-27 in render/root.rs), a letter goes to the terminal only when nothing in the window holds GPUI focus. The one exception is a handoff that is asked for and lands with the next frame: what is typed until then is meant for the terminal, not for the field it leaves.
+    pub(crate) fn root_letter_is_for_terminal(
+        &self,
+        terminal: &gpui::Entity<terminal_element::TerminalView>,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> bool {
+        let Some(focused) = window.focused(cx) else {
+            return true;
+        };
+        // A focused terminal deliberately lets composition keys reach the platform text input
+        // handler. Forwarding them again would commit the accent early.
+        if focused == terminal.read(cx).focus_handle(cx) {
+            return self.island_terminal_hears_no_letters(cx);
+        }
+        if focused == self.root_action_focus_handle {
+            return true;
+        }
+        let dialog_open = self.native_app_modal.is_some() || self.app_modal_window.is_some();
+        self.pending_keyboard_handoff
+            .is_some_and(|pending| pending.target == self.shell_focus)
+            && !dialog_open
+            && self.native_sidebar.menu.is_none()
+            && !self.main_window_text_field_owns_focus(window, cx)
     }
 
     /// CDXC:FocusRouting 2026-10-10 WHY:

@@ -157,6 +157,12 @@ pub(crate) fn gpui_app_modal_command_return_focus_target(
         return gpui_app_modal_command_return_focus_target_for_session(command_pane, session_id);
     }
 
+    // Settings and the Docs window leave the main window usable, so shell focus alone names what had
+    // the keyboard last, also after another command tab was picked meanwhile.
+    if modal.uses_settings_slot() {
+        return None;
+    }
+
     if shell_focus != ShellFocusTarget::CommandPane || !command_pane.focused_group_dock_visible() {
         return None;
     }

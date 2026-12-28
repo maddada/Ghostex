@@ -600,11 +600,7 @@ impl Render for GhostexGpuiApp {
                 let Some(terminal) = this.focused_gpui_engine_terminal_view() else {
                     return;
                 };
-                // A focused terminal deliberately lets composition keys reach the platform
-                // text input handler. Forwarding them again here would commit the accent early.
-                if terminal.read(cx).focus_handle(cx).is_focused(window)
-                    && !this.island_terminal_hears_no_letters(cx)
-                {
+                if !this.root_letter_is_for_terminal(&terminal, window, cx) {
                     return;
                 }
                 let Some(text) = committed_terminal_text_from_key_down_event(event) else {
