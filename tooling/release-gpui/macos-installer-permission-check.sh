@@ -160,12 +160,18 @@ function run(argv) {
 JS
 }
 
-open_permissions_page() {
-	local skip
-	# The welcome of a first start keeps the page's answers to itself while it is open.
-	skip="$(words 'Skip for now' 'Skip for now' || true)"
+# The welcome of a first start keeps the Permissions page's answers to itself while it is open. It can take a while to come.
+close_welcome() {
+	local started=$SECONDS skip=""
+	while [[ -z "$skip" ]] && ((SECONDS - started < 60)); do
+		sleep 1
+		skip="$(words 'Skip for now' 'Skip for now' || true)"
+	done
 	# shellcheck disable=SC2086
 	[[ -z "$skip" ]] || { click $skip; sleep 2; }
+}
+
+open_permissions_page() {
 	"$CLI" settings open --tab macPermissions >>"$REPORT/details.txt" 2>&1
 	sleep 2
 	osascript -e 'tell application id "com.madda.ghostex.host" to activate' -e 'delay 1' \
@@ -196,6 +202,7 @@ open "$APP"
 wait_for_ghostex "" || give_up "before: the older Ghostex did not open"
 OLD_VERSION="$(version)"
 "$CLI" create-session kept --no-project --start --cwd "$WORK/project" >>"$REPORT/details.txt" 2>&1
+close_welcome
 open_permissions_page
 STATE="$(microphone 'Not allowed')"
 [[ "$STATE" == 'Not allowed' ]] || give_up "before: the page says \"$STATE\" about the microphone in Ghostex $OLD_VERSION"
