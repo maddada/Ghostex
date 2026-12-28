@@ -593,9 +593,19 @@ impl GhostexGpuiApp {
                 // The page is GPUI's own drawing, so the keys come back to the root view; the
                 // terminal surface sync releases a Ghostty first responder in the same pass,
                 // because shell focus no longer names an Agents pane.
-                self.reclaim_gpui_root_for_chrome_input_focus();
-                if let Some(inbox) = self.islands_cover_focus(cx) {
-                    window.focus(&inbox, cx);
+                //
+                // CDXC:FocusRouting 2026-12-28 WHY:
+                // What covers Flow's strip (the Inbox) stands for every handoff asked for behind it, such as a chat that closes or a page that went to sleep there. It gets the keyboard when it comes up; what the reader types in inside it by then, a Live page's box or a reply, keeps it.
+                let in_page = self
+                    .islands_inbox()
+                    .is_some_and(|inbox| inbox.read(cx).live_page_has_keyboard(cx));
+                if !in_page {
+                    self.reclaim_gpui_root_for_chrome_input_focus();
+                }
+                if let Some(cover) = self.islands_cover_focus(cx)
+                    && !cover.contains_focused(window, cx)
+                {
+                    window.focus(&cover, cx);
                 }
             }
             ShellKeyboardOwner::Nothing => {
