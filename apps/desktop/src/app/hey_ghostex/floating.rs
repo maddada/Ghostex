@@ -60,6 +60,38 @@ pub(super) fn watch_only<V: 'static>(
 pub(crate) const TITLE: &str = "Hey Ghostex";
 /// The card's own, which gets the keyboard by it.
 pub(crate) const CARD_TITLE: &str = "Hey Ghostex card";
+/// The pictures of the screens, which stay under the card.
+pub(crate) const PICTURE_TITLE: &str = "Hey Ghostex picture";
+/// Every window of these.
+pub(crate) const TITLES: [&str; 3] = [TITLE, CARD_TITLE, PICTURE_TITLE];
+
+/// What a window of Hey Ghostex is, which says how far to the front it stays.
+///
+/// CDXC:HeyGhostex 2026-12-28 DECISION: User, after a click on Ghostex put its window over Hey Ghostex: "Can we please not have this happen at all? Like we should always have it on top". The pill, the card and the pictures stay over every app and over all of Ghostex's own windows, whatever is clicked. Only the system's own questions, such as for a permission, come over them.
+/// SEE-ALSO: apps/desktop/native/macos/GpuiHeyGhostexLevels.m.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub(super) enum Piece {
+    Pill = 0,
+    /// A still picture of a whole screen, to draw on.
+    Picture = 1,
+    /// Over the pictures.
+    Card = 2,
+}
+
+impl Piece {
+    fn keep_in_front(self, native: NativeWindow) {
+        #[cfg(target_os = "macos")]
+        {
+            unsafe extern "C" {
+                fn GhostexGpuiHeyGhostexSetPiece(native_view: *mut std::ffi::c_void, piece: i32);
+            }
+            unsafe { GhostexGpuiHeyGhostexSetPiece(native as *mut std::ffi::c_void, self as i32) };
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = native;
+    }
+}
 
 pub(super) struct Floating<V> {
     pub(super) handle: WindowHandle<V>,
@@ -70,12 +102,17 @@ pub(super) struct Floating<V> {
 
 impl<V: Render + 'static> Floating<V> {
     pub(super) fn open(
-        title: &'static str,
+        piece: Piece,
         frame: Bounds<Pixels>,
         background: WindowBackgroundAppearance,
         cx: &mut App,
         build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
     ) -> Option<Self> {
+        let title = match piece {
+            Piece::Card => CARD_TITLE,
+            Piece::Pill => TITLE,
+            Piece::Picture => PICTURE_TITLE,
+        };
         let (bounds, display_id) = popup_frame::place_global(frame, cx);
         let handle = cx
             .open_window(
@@ -114,6 +151,10 @@ impl<V: Render + 'static> Floating<V> {
         };
         platform::prepare_floating_window(native, false);
         platform::set_window_frame(native, frame, scale);
+        if piece == Piece::Picture {
+            platform::cover_screen(native, frame);
+        }
+        piece.keep_in_front(native);
         Some(Self {
             handle,
             native,
@@ -128,6 +169,16 @@ impl<V: Render + 'static> Floating<V> {
                 .handle
                 .update(cx, |_, window, _| window.remove_window());
         });
+    }
+
+    /// The app's zoom is `by` times what it was: the window keeps its corner on the screen and
+    /// grows with what it shows.
+    pub(super) fn follow_zoom(&mut self, by: f32, cx: &mut App) {
+        self.scale *= by;
+        let frame = Bounds::new(self.frame.origin.map(|side| side / by), self.frame.size);
+        // The same numbers are another place now.
+        self.frame = Bounds::default();
+        self.place(frame, cx);
     }
 
     pub(super) fn place(&mut self, frame: Bounds<Pixels>, cx: &mut App) {

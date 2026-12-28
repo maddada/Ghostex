@@ -194,6 +194,17 @@ impl GhostexGpuiApp {
         })
     }
 
+    /// The tabs of the project, when it is the store's active one.
+    pub(crate) fn gx_store_tabs_of_project(
+        &self,
+        workspace_project_id: &str,
+    ) -> Option<Vec<GpuiSidebarWorkspaceTabSession>> {
+        let state = self.gx_store_workspace_focus_state()?;
+        (state.active_project_id.as_deref() == Some(workspace_project_id))
+            .then_some(state.active_project_tab_sessions)
+            .flatten()
+    }
+
     /// The chat with Flow can still have the store's focus as the window goes back to Classic.
     #[cfg(not(ghostex_web))]
     fn classic_shows(&self, session: &SessionKey) -> bool {

@@ -53,6 +53,21 @@ pub(crate) static SETTINGS_WINDOW: FrameMemory =
 /// The Docs window's place (window/docs_window/), kept like Settings'.
 pub(crate) static DOCS_WINDOW: FrameMemory = FrameMemory::new("gpui-docs-window.json", false);
 
+impl Kept {
+    /// In the zoomed app's points; a frame is kept in the display's, so it stays put when the zoom
+    /// changes.
+    fn zoomed(self) -> Self {
+        let ours = |length: f32| crate::app::app_zoom::from_system_points(length.into());
+        Self {
+            x: ours(self.x),
+            y: ours(self.y),
+            width: ours(self.width),
+            height: ours(self.height),
+            ..self
+        }
+    }
+}
+
 impl FrameMemory {
     const fn new(file: &'static str, keeps_size: bool) -> Self {
         Self {
@@ -104,11 +119,11 @@ impl FrameMemory {
         screens: &Screens,
     ) -> Bounds<Pixels> {
         let kept = self.kept().map(|kept| match self.keeps_size {
-            true => kept,
+            true => kept.zoomed(),
             false => Kept {
                 width: f32::from(default_size.width),
                 height: f32::from(default_size.height),
-                ..kept
+                ..kept.zoomed()
             },
         });
         place(main, default_size, kept, screens)
@@ -128,11 +143,13 @@ impl FrameMemory {
     }
 
     fn keep_with(&self, main: Bounds<Pixels>, frame: Bounds<Pixels>, fit: Option<KeptFit>) -> bool {
+        let on_screen =
+            |length: Pixels| crate::app::app_zoom::system_points(length.into()).round() as f32;
         let next = Kept {
-            x: f32::from(frame.origin.x - main.origin.x).round(),
-            y: f32::from(frame.origin.y - main.origin.y).round(),
-            width: f32::from(frame.size.width).round(),
-            height: f32::from(frame.size.height).round(),
+            x: on_screen(frame.origin.x - main.origin.x),
+            y: on_screen(frame.origin.y - main.origin.y),
+            width: on_screen(frame.size.width),
+            height: on_screen(frame.size.height),
             fit,
         };
         let Ok(mut slot) = self.slot.lock() else {

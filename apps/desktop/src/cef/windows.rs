@@ -510,6 +510,8 @@ pub(super) fn set_native_view_frame(
     ensure_child_composited_by_dwm(hwnd);
     let scale = unsafe { GetDpiForWindow(hwnd) } as f64 / USER_DEFAULT_SCREEN_DPI as f64;
     let scale = if scale > 0.0 { scale } else { 1.0 };
+    // GPUI's lengths are in points of the app's zoom.
+    let scale = scale * f64::from(crate::app::app_zoom::app_zoom());
     let physical_width = (width * scale).round().max(0.0) as i32;
     let physical_height = (height * scale).round().max(0.0) as i32;
     unsafe {
@@ -553,6 +555,7 @@ pub(super) fn set_native_view_corner_radii(
     // Physical pixels at the window's own DPI, as `set_native_view_frame` places it.
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / USER_DEFAULT_SCREEN_DPI as f32;
     let scale = if scale > 0.0 { scale } else { 1.0 };
+    let scale = scale * crate::app::app_zoom::app_zoom();
     let radii = radii.map(|radius| (radius.max(0.0) * scale).round() as i32);
     let shape = {
         let mut shapes = CORNER_SHAPES

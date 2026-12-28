@@ -436,6 +436,7 @@ impl PresentationStore {
                 }
                 let subgroups = self.user_groups_of_project(project);
                 push_project_tab_refs(machine, loaded, &project.project_id, subgroups, &mut refs);
+                push_kept_pending_refs(machine, &project.project_id, &mut refs);
             }
             ActiveGroup::Subgroup { project, group_id } => {
                 let subgroup = self
@@ -449,6 +450,7 @@ impl PresentationStore {
                 for session_id in &subgroup.session_ids {
                     push_tab_ref(machine, loaded, &project.project_id, session_id, &mut refs);
                 }
+                push_kept_pending_refs(machine, &project.project_id, &mut refs);
             }
         }
         Loadable::Loaded(refs)
@@ -560,6 +562,21 @@ fn push_project_tab_refs<'a>(
 /// The tab strip shows terminals and agents; any other kind a newer daemon adds is not a tab.
 fn is_tab_kind(session: &PresentationSession) -> bool {
     matches!(session.kind, SessionKind::Terminal | SessionKind::Agent)
+}
+
+/// A chat or terminal that could not be started keeps its tab, which shows why, until the user closes
+/// it or it starts after all. gxserver has no session for it.
+fn push_kept_pending_refs<'a>(
+    machine: &'a MachinePresentation,
+    project_id: &'a str,
+    refs: &mut Vec<(&'a str, &'a str)>,
+) {
+    let pending = machine.pending_project_sessions(project_id);
+    let kept = pending
+        .into_iter()
+        .flatten()
+        .filter(|(_, pending)| pending.is_kept());
+    refs.extend(kept.map(|(session_id, _)| (project_id, session_id.as_str())));
 }
 
 /// A member of a user-made group: listed when it still has a row, with no sidebar filter.
