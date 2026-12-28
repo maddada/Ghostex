@@ -13,6 +13,7 @@ use gpui::{
 use gpui_component::{ElementExt as _, h_flex, v_flex};
 use serde_json::{Value, json};
 
+use super::folds::{MUTED, SNOOZED, SUGGESTIONS, URGENT};
 use super::menus::{
     MenuItems, PROJECTS_MENU, project_menu, projects_menu, section_of, suggestions_menu,
     urgent_menu,
@@ -144,6 +145,11 @@ impl InboxPage {
                             ))
                     }),
             )
+            .children(
+                (!going)
+                    .then(|| self.fold_all_button(&rows, shown, p, cx))
+                    .flatten(),
+            )
             .when(!going && rows.to_catch_up > 0, |bar| {
                 bar.child(
                     small_button(
@@ -204,7 +210,7 @@ impl InboxPage {
     ) -> AnyElement {
         let project = listed.get();
         let key = project.key();
-        let folded = self.folded.contains(&key);
+        let folded = self.is_folded(&key);
         let wash = ui_hover_wash(p.foreground);
         let group = SharedString::from(format!("inbox-project-{key}"));
         let fold_key = key.clone();
@@ -301,10 +307,7 @@ impl InboxPage {
                         ))
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.folded.remove(&fold_key) {
-                            this.folded.insert(fold_key.clone());
-                        }
-                        cx.notify();
+                        this.toggle_fold(&fold_key, cx);
                     })),
             )
             .children(self.snooze_all_button(
@@ -326,7 +329,6 @@ impl InboxPage {
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let folded = self.folded.contains(&project.key);
         let unfolded = self.finished.contains(&project.key);
         let head = (head_name(Some(&project.key)), HEAD_NAME, ROW);
         let (head_of, look) = (project.clone(), *p);
@@ -339,21 +341,25 @@ impl InboxPage {
             .child(self.line(head, false, place, cx, move |page, cx| {
                 page.project_head(&head_of.listed, head_of.pending, &look, cx)
             }));
-        if folded {
+        if !self.shows_section(&project.key) {
             return column.into_any_element();
         }
-        column = column.children(self.render_rows(&project.open, false, place, p, cx));
+        let mut body =
+            v_flex()
+                .w_full()
+                .children(self.render_rows(&project.open, false, place, p, cx));
         if !project.finished.is_empty() {
             let name = finished_name(&project.key);
             let name = (name, (55.0, FOLD_LINE / 2.0), FOLD_LINE);
             let (listed, look) = (project.listed.clone(), *p);
-            column = column.child(self.line(name, false, place, cx, move |page, cx| {
+            body = body.child(self.line(name, false, place, cx, move |page, cx| {
                 page.finished_line(&listed, unfolded, &look, cx)
             }));
             if unfolded {
-                column = column.children(self.render_rows(&project.finished, false, place, p, cx));
+                body = body.children(self.render_rows(&project.finished, false, place, p, cx));
             }
         }
+        column = column.child(self.section_body(&project.key, body.into_any_element(), cx));
         column.into_any_element()
     }
 
@@ -444,12 +450,12 @@ impl InboxPage {
                 cx,
                 move |page, cx| page.group_head(&of, group, count, &look, cx),
             ));
-        if self.folded.contains(group.key()) {
-            return column.into_any_element();
+        if self.shows_section(group.key())
+            && let Some(body) = self.render_rows(rows, true, place, p, cx)
+        {
+            column = column.child(self.section_body(group.key(), body, cx));
         }
-        column
-            .children(self.render_rows(rows, true, place, p, cx))
-            .into_any_element()
+        column.into_any_element()
     }
 
     fn group_head(
@@ -461,7 +467,7 @@ impl InboxPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = group.key();
-        let folded = self.folded.contains(key);
+        let folded = self.is_folded(key);
         let wash = ui_hover_wash(p.foreground);
         let menu = match group {
             Group::Urgent => urgent_menu(list),
@@ -518,10 +524,7 @@ impl InboxPage {
                         head.child(count_badge(count.to_string(), hsla(color), chat_scale()))
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.folded.remove(key) {
-                            this.folded.insert(key.to_string());
-                        }
-                        cx.notify();
+                        this.toggle_fold(key, cx);
                     })),
             )
             .children(snooze)
@@ -694,17 +697,17 @@ impl InboxPage {
                     p.muted,
                     "Snoozed".to_string(),
                     Some(snoozed.len()),
-                    self.snoozed_open,
+                    !self.is_folded(SNOOZED),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.snoozed_open = !this.snoozed_open;
-                    cx.notify();
+                    this.toggle_fold(SNOOZED, cx);
                 })),
             );
-            if self.snoozed_open {
-                column = column.child(self.rows_as_lines(snoozed, p, cx, |page, row, _, p, cx| {
+            if self.shows_section(SNOOZED) {
+                let body = self.rows_as_lines(snoozed, p, cx, |page, row, _, p, cx| {
                     page.render_snoozed(row, p, cx)
-                }));
+                });
+                column = column.child(self.section_body(SNOOZED, body, cx));
             }
         }
         if !muted.is_empty() || !spaces.is_empty() {
@@ -717,20 +720,21 @@ impl InboxPage {
                     p.muted,
                     "Muted".to_string(),
                     Some(muted.len() + spaces.len()),
-                    self.muted_open,
+                    !self.is_folded(MUTED),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.muted_open = !this.muted_open;
-                    cx.notify();
+                    this.toggle_fold(MUTED, cx);
                 })),
             );
-            if self.muted_open {
+            if self.shows_section(MUTED) {
+                let mut body = v_flex().w_full();
                 for space in spaces {
-                    column = column.child(self.render_muted_space(list, space, p, cx));
+                    body = body.child(self.render_muted_space(list, space, p, cx));
                 }
                 for project in muted {
-                    column = column.child(self.render_muted(project, p, cx));
+                    body = body.child(self.render_muted(project, p, cx));
                 }
+                column = column.child(self.section_body(MUTED, body.into_any_element(), cx));
             }
         }
         Some(column.into_any_element())
@@ -782,8 +786,8 @@ impl Group {
     /// What `folded` calls it; a project's own key names its computer too.
     fn key(self) -> &'static str {
         match self {
-            Self::Urgent => "urgent",
-            Self::Suggestions => "suggestions",
+            Self::Urgent => URGENT,
+            Self::Suggestions => SUGGESTIONS,
         }
     }
 
@@ -974,6 +978,7 @@ impl InboxPage {
         if !split.moving() {
             self.note_rows(&rows);
         }
+        self.step_folds(&rows, cx);
         let place = self.split.rows(Side::Alone, split, &self.scroll);
         let mut column = v_flex()
             .w_full()

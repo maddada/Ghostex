@@ -32,7 +32,8 @@ impl GhostexGpuiApp {
         if self.islands_inbox().is_none() {
             self.come_back_to_inbox_run();
             let app = cx.weak_entity();
-            self.islands.inbox = Some(cx.new(|cx| InboxPage::new(app, cx)));
+            let folds = self.gx_store.inbox.folds.clone();
+            self.islands.inbox = Some(cx.new(|cx| InboxPage::new(app, folds, cx)));
             self.islands_reconcile(cx);
         }
         self.islands_hand_over_keyboard();

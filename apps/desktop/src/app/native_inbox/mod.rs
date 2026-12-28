@@ -14,6 +14,7 @@
 //! SEE-ALSO: apps/desktop/src/app/gx_store/inbox/ (the lists and the answers),
 //! apps/mobile/app/src/inbox/ (the phone's page).
 
+mod folds;
 mod menus;
 mod motion;
 mod page;
@@ -24,6 +25,7 @@ mod render;
 mod rows;
 mod run;
 
+pub(crate) use folds::InboxFolds;
 pub(crate) use menus::on_this_client;
 pub(crate) use page::InFlow;
 pub(crate) use page::InboxPage;
@@ -72,7 +74,8 @@ impl GhostexGpuiApp {
         }
         self.come_back_to_inbox_run();
         let weak = cx.entity().downgrade();
-        let view = cx.new(|cx| InboxPage::new(weak, cx));
+        let folds = self.gx_store.inbox.folds.clone();
+        let view = cx.new(|cx| InboxPage::new(weak, folds, cx));
         let focus = view.read(cx).focus.clone();
         window.focus(&focus, cx);
         self.inbox_takeover = Some(view.clone());

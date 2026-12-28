@@ -387,11 +387,7 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
             .drawn_project_group_ids
             .iter()
             .any(|group_id| !ui.collapse.collapsed_groups.contains(group_id));
-        let (label, icon) = if any_expanded {
-            ("Collapse All", COLLAPSE_ALL_ICON)
-        } else {
-            ("Expand Previous", EXPAND_ALL_ICON)
-        };
+        let (label, icon) = crate::fold_all::fold_all_look(any_expanded);
         more.push(intent(label, icon, "toggleProjects"));
     }
     if !is_local && !lanes {

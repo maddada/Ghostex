@@ -149,6 +149,8 @@ pub(crate) struct InboxHost {
     /// Each computer's name and its projects' order, as the last join had them.
     ordered: Vec<(String, Vec<String>)>,
     joined: Rc<InboxList>,
+    /// The sections folded away on the full page.
+    pub(crate) folds: crate::app::native_inbox::InboxFolds,
 }
 
 impl InboxHost {
