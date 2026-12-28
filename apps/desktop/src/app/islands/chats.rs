@@ -397,11 +397,10 @@ impl GhostexGpuiApp {
                 false => self.gx_store_acknowledge_attention(key.clone(), cx),
             }
             // A side chat has no row in the sidebar; its main chat's is the one selected, as in Classic.
-            let opened_from = self.islands.focused;
-            let opened_from = opened_from.and_then(|id| self.islands.contents.from(id));
+            let opener = |id| self.islands.contents.opener(id).cloned();
             let main = self
                 .gx_store_main_chat_of(&key)
-                .or_else(|| self.islands.contents.key(opened_from?).cloned());
+                .or_else(|| self.islands.focused.and_then(opener));
             let key = main.unwrap_or(key);
             if self.gx_store.session_in_front() != Some(&key) {
                 self.gx_store_select_opened_session(&key, cx);
@@ -744,6 +743,14 @@ impl GhostexGpuiApp {
                     continue;
                 }
             }
+            // A side chat that has ended is in no list, and its main chat still offers it.
+            let main = self.islands.contents.opener(id);
+            if !listed
+                && self.islands.contents.awaited(id)
+                && main.is_some_and(|main| store.session(main).is_some())
+            {
+                continue;
+            }
             if session_claude_cloud_page(&self.gx_store.core, &key).is_some()
                 && !self.is_popped_out(id)
             {
@@ -833,6 +840,11 @@ impl GhostexGpuiApp {
     /// The session's name, as the sidebar has it.
     pub(super) fn island_title(&self, key: &SessionKey) -> String {
         let row = self.gx_store.core.presentation().session(key);
+        let contents = &self.islands.contents;
+        let opened = contents.id_of(key).and_then(|id| contents.opener(id));
+        if row.is_none() && opened.is_some() {
+            return TitlebarMode::SideChat.display_label().to_string();
+        }
         let title = row.as_deref().map(|row| {
             row.display_title
                 .as_deref()
@@ -847,7 +859,7 @@ impl GhostexGpuiApp {
         let row = self.gx_store.core.presentation().session(key);
         let Some(row) = row.as_deref() else {
             return Face {
-                title: SharedString::default(),
+                title: self.island_title(key).into(),
                 icon: None,
                 view_icon: None,
                 view_rows: Vec::new(),
