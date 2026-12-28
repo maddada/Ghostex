@@ -308,3 +308,75 @@ pub(crate) fn local_page_url(state: &crate::server::AppState, id: &str) -> Strin
         super::VISUAL_PAGE_ROUTE_PREFIX
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::store::{visual_pages_dir, write_record};
+    use super::*;
+
+    fn page(root: &Path, id: &str, title: &str) {
+        std::fs::create_dir_all(visual_pages_dir(root)).unwrap();
+        write_record(root, id, &json!({ "title": title })).unwrap();
+    }
+
+    fn id(number: u128) -> String {
+        uuid::Uuid::from_u128(number).simple().to_string()
+    }
+
+    /// Every read is from the file, so what stands here also stands after a restart.
+    #[test]
+    fn a_notice_stands_until_the_answers_were_seen() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, own) = (dir.path(), id(0xa1));
+        page(root, &own, "Pick a logo");
+        assert!(note(root, &own, "Sam", 1_000));
+        assert!(note(root, &own, "Kim", 2_000));
+        assert!(
+            note(root, &own, "sam", 3_000),
+            "a changed answer tells again"
+        );
+        let stands = standing(root);
+        assert_eq!(stands.len(), 1);
+        assert_eq!(stands[0]["who"], "sam and Kim");
+        assert_eq!(stands[0]["closed"], false);
+        assert!(close(root, std::slice::from_ref(&own)));
+        assert_eq!(standing(root)[0]["closed"], true, "the Inbox keeps it");
+        assert!(note(root, &own, "Ada", 4_000));
+        assert_eq!(standing(root)[0]["closed"], false);
+        assert!(!note_seen(root, &own, 3_500), "Ada's came after that look");
+        assert!(note_seen(root, &own, 4_000));
+        assert!(standing(root).is_empty());
+        assert!(!note(root, &own, "Ada", 4_000), "seen before it was told");
+    }
+
+    /// A name is a stranger's text, and anyone with the link can send many.
+    #[test]
+    fn strangers_cannot_flood_or_disguise_the_notice() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let own = id(0xb1);
+        page(root, &own, "Pick\na\u{202e} logo");
+        for number in 0..500 {
+            note(root, &own, &format!("Visitor {number}"), 1_000 + number);
+        }
+        note(
+            root,
+            &own,
+            "Eve\n\u{202e}\u{200b}<b>x</b> and a very long name on top",
+            9_000,
+        );
+        let stands = standing(root);
+        assert_eq!(stands.len(), 1);
+        assert_eq!(stands[0]["title"], "Pick a logo");
+        assert_eq!(stands[0]["people"], MAX_NAMES);
+        let who = stands[0]["who"].as_str().unwrap();
+        assert!(who.starts_with("Eve <b>x</b> and"), "{who}");
+        assert!(who.ends_with("\u{2026} and 49 others"), "{who}");
+        for number in 0..80_u128 {
+            let other = id(0xc000 + number);
+            page(root, &other, "Another");
+            note(root, &other, "Sam", 10_000 + number as i64);
+        }
+        assert_eq!(standing(root).len(), MAX_PAGES);
+    }
+}

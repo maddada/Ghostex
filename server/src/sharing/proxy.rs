@@ -946,3 +946,101 @@ fn html_escape(input: &str) -> String {
         .replace('"', "&quot;")
         .replace('\'', "&#39;")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::visual_pages::{answer_notices, publish_page, shared_page};
+
+    /// Whoever has the link answers and reads the page as it was published: never what another
+    /// visitor wrote, nor that the owner's app tells about it.
+    #[tokio::test]
+    async fn a_visitor_gets_nothing_of_the_others_answers() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
+        let app = crate::server::tests::helpers::test_app_state(paths);
+        let db = crate::storage::open_gxserver_database(&app.paths).unwrap();
+        let server_id = app.metadata.server_id.clone();
+        let repository = crate::domain::DomainRepository::new(&db, server_id.as_str());
+        let project = json!({ "name": "Pages", "path": temp.path() });
+        let project = (repository.create_project(project.as_object().unwrap())).unwrap();
+        let project_id = project["projectId"].as_str().unwrap();
+        let session = json!({
+            "projectId": project_id, "kind": "agent", "agentId": "claude", "title": "Shop sign",
+            "lifecycleState": "running", "runtimeSettings": { "agentName": "claude" },
+        });
+        let session = (repository.create_session(session.as_object().unwrap(), false)).unwrap();
+        let session_id = session["sessionId"].as_str().unwrap();
+        let chat = crate::ids::create_global_session_ref(&server_id, project_id, session_id);
+        let html = "<!doctype html><title>Pick a logo</title><gx-questions>\
+            <gx-question name=\"logo\" title=\"Which logo?\"><gx-choice value=\"loaf\">Loaf</gx-choice></gx-question>\
+            </gx-questions>";
+        let id = publish_page(&app, "Pick a logo", html, Some(&chat), None, false)
+            .ok()
+            .expect("published");
+        let link = || {
+            let page = shared_page(&app.paths.root_dir, &id).unwrap();
+            assert!(page.answerable);
+            Arc::new(ProxyState {
+                app_state: app.clone(),
+                target: ShareProxyTarget::Page {
+                    page_id: id.clone(),
+                    title: page.title,
+                    html: Arc::new(page.html),
+                    videos: page.videos,
+                    answerable: page.answerable,
+                },
+                expires_at_ms: None,
+                stopped: Arc::new(AtomicBool::new(false)),
+                passcode: None,
+                answer_key: None,
+                answer_timestamps: Mutex::new(VecDeque::new()),
+            })
+        };
+        let ask = |state: Arc<ProxyState>, method: Method, path: String, body: Value| async move {
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let response = handle_request(state, request).await;
+            let status = response.status();
+            let body = to_bytes(response.into_body(), 32 << 20).await.unwrap();
+            (status, String::from_utf8_lossy(&body).into_owned())
+        };
+        let before = link();
+        let sent = json!({
+            "name": "Samantha", "answers": { "Which logo?": "loaf" },
+            "submissionId": uuid::Uuid::from_u128(7).to_string(),
+        });
+        let (_, reply) = ask(before.clone(), Method::POST, ANSWERS_PATH.into(), sent).await;
+        assert!(!reply.contains("Samantha"), "{reply}");
+        let told = answer_notices(&app.paths.root_dir);
+        assert_eq!(told.len(), 1, "the owner hears of it");
+        assert_eq!(told[0]["who"], "Samantha");
+        // A link made before and one made after that answer.
+        for state in [before, link()] {
+            let (status, page) = ask(state.clone(), Method::GET, "/".into(), json!({})).await;
+            assert_eq!(status, StatusCode::OK);
+            assert!(!page.contains("Samantha"));
+            for path in [
+                "/people".to_string(),
+                format!("/visual/{id}/people"),
+                format!("/visual/{id}/people?after=x"),
+                "/api/readNotificationFeed".to_string(),
+            ] {
+                for method in [Method::GET, Method::POST] {
+                    let (status, _) = ask(
+                        state.clone(),
+                        method,
+                        path.clone(),
+                        json!({ "seenAsOf": 1 }),
+                    )
+                    .await;
+                    assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+                }
+            }
+        }
+        assert_eq!(answer_notices(&app.paths.root_dir).len(), 1);
+    }
+}
