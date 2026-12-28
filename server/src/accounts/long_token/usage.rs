@@ -540,7 +540,7 @@ pub(super) fn push(state: &AppState) {
                             continue;
                         }
                         let params = json!({
-                            "op": "usage", "accountId": id, "usage": usage, "ageSeconds": age, "exact": exact, "ticked": is_ticked,
+                            "op": "usage", "accountId": id, "usage": usage, "ageSeconds": age, "exact": exact,
                         });
                         let answer = match call(computer, params) {
                             Ok(answer) => answer,
@@ -556,10 +556,6 @@ pub(super) fn push(state: &AppState) {
                             key,
                             Wants::NotUntil(Instant::now() + OFFER_AGAIN_AFTER),
                         );
-                        if is_ticked && answer["state"] == "notHeld" {
-                            let _ = tokens::note_gone(&state.paths, id, &computer.server_id);
-                            crate::cloud_boxes::logins_changed(state);
-                        }
                     }
                 });
             if let Err(error) = started {
@@ -653,11 +649,17 @@ pub(super) fn take(
         return Ok("notHeld");
     };
     let Login::Token(fingerprint) = login(home, &row)? else {
-        return Ok("notHeld");
+        // The normal sign-in reads its own usage, and the token here waits for it to end. A Ghostex
+        // from before the wizard takes "notHeld" for a token that is gone.
+        return Ok(if tokens::here(id).is_some() {
+            "standsBy"
+        } else {
+            "notHeld"
+        });
     };
     let held = super::held::find(id).filter(|held| held.token_sha256 == fingerprint);
     // The wizard keeps a sent token with this computer's own ones (night_cover.rs).
-    let here = tokens::here(id).filter(|_| super::night_cover::on(id));
+    let here = tokens::here(id).filter(|_| super::night_cover::on(id).is_some());
     let from_there = held.as_ref().is_some_and(|held| held.from == server_id)
         || here
             .as_ref()
@@ -702,10 +704,10 @@ pub(super) fn take(
         state.accounts.invalidate();
         endpoint::meters_changed(state);
     }
-    // A computer that gave this one a token learns from "notHeld" that it isn't used any more. An
-    // older Ghostex sends readings only then.
-    let gave_one = params.get("ticked").and_then(Value::as_bool) != Some(false);
-    Ok(if gave_one && !from_there {
+    // A Ghostex from before the wizard sends readings only where it gave a token, and learns from
+    // "notHeld" that it isn't used any more. A newer one asks `about` (about.rs).
+    let is_older = !params.contains_key("exact");
+    Ok(if is_older && !from_there {
         "notHeld"
     } else {
         "taken"

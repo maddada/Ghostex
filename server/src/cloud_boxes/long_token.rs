@@ -335,22 +335,6 @@ pub(crate) struct Said {
     pub(crate) kept_until: Option<String>,
 }
 
-/// A usage reading was refused: the computer no longer holds the token it got.
-pub(crate) fn note_gone(
-    paths: &GxserverPaths,
-    account_id: &str,
-    server_id: &str,
-) -> Result<(), String> {
-    update_store(paths, |store| {
-        if let Some(computer) = computer_mut(store, account_id, server_id)
-            .filter(|computer| computer.allowed && computer.state == ComputerState::Ready)
-        {
-            computer.state = ComputerState::Gone;
-            computer.detail = None;
-        }
-    })
-}
-
 /// The computer no longer holds the token.
 pub(crate) fn note_dropped(
     paths: &GxserverPaths,
