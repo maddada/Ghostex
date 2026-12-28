@@ -41,7 +41,6 @@ use super::v2_rollout::{
     write_store as write_rollout_store, CoordinatorVersion,
 };
 use super::versions::latest_release;
-use crate::agents::create_agent_session_params_for_project;
 use crate::domain::{read_domain_rpc_params, DomainRepository, DomainStateError};
 use crate::ids::create_global_session_ref;
 use crate::presentation::effective_lifecycle_state;
