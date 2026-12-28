@@ -11,6 +11,7 @@ use crate::app::consts::*;
 use crate::app::core::*;
 use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
 use crate::app::helpers::board_gxserver::project_board_images::*;
+use crate::app::helpers::file_dialog::*;
 use crate::app::helpers::project::terminal_state_types::*;
 use crate::app::helpers::remote::websocket_presentation::*;
 use crate::app::model::agents_terminal_startup::runtime_sessions::*;
@@ -81,19 +82,53 @@ impl GhostexGpuiApp {
         directories_only: Option<bool>,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(generation) = self.begin_session_chat_native_request(session_id) else {
+        let Some(request) = self.begin_session_chat_native_request(session_id) else {
             return;
+        };
+        let kind = if directories_only == Some(true) {
+            FileDialogKind::Folder
+        } else {
+            FileDialogKind::File
         };
         let receiver =
             cx.prompt_for_paths(Self::attachment_path_prompt_options(true, directories_only));
         cx.spawn(async move |this, cx| {
-            let picked = match receiver.await {
-                Ok(Ok(Some(paths))) => paths,
-                _ => Vec::new(),
-            };
-            let _ = this.update(cx, |this, cx| {
-                let payload = serde_json::json!({ "requestId": request_id, "paths": picked.iter().map(|path| path.to_string_lossy().to_string()).collect::<Vec<_>>() });
-                this.dispatch_session_chat_generation_response(generation, "onSessionChatAttachmentsPicked", &payload, true, cx);
+            let outcome = await_file_dialog(receiver).await;
+            let _ = this.update(cx, |this, cx| match outcome {
+                FileDialogOutcome::Picked(paths) => {
+                    let payload = serde_json::json!({
+                        "requestId": request_id,
+                        "paths": paths
+                            .iter()
+                            .map(|path| path.to_string_lossy().to_string())
+                            .collect::<Vec<_>>(),
+                    });
+                    this.deliver_session_chat_native_response(
+                        request,
+                        "onSessionChatAttachmentsPicked",
+                        &payload,
+                        cx,
+                    );
+                }
+                FileDialogOutcome::Cancelled => {
+                    this.finish_session_chat_native_request(&request);
+                }
+                FileDialogOutcome::Unavailable(reason) => {
+                    this.finish_session_chat_native_request(&request);
+                    log_file_dialog_unavailable("sessionChat.pickAttachments", &reason);
+                    let instead = if directories_only == Some(true) {
+                        "Drag folders onto the chat box instead."
+                    } else {
+                        "Drag files or folders onto the chat box, or paste them instead."
+                    };
+                    this.dispatch_gpui_workspace_action_toast_with_details(
+                        "warning",
+                        kind.title(),
+                        instead,
+                        &reason,
+                        cx,
+                    );
+                }
             });
         })
         .detach();
@@ -107,7 +142,7 @@ impl GhostexGpuiApp {
         base64_data: String,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(generation) = self.begin_session_chat_native_request(session_id) else {
+        let Some(request) = self.begin_session_chat_native_request(session_id) else {
             return;
         };
         let bytes = match BASE64_STANDARD.decode(base64_data.as_bytes()) {
@@ -118,11 +153,16 @@ impl GhostexGpuiApp {
                     "gpui.sessionChat.imageSaveFailed",
                     serde_json::json!({ "error": error.to_string(), "stage": "decode" }),
                 );
-                self.dispatch_session_chat_generation_response(
-                    generation,
+                self.dispatch_gpui_workspace_action_toast(
+                    "warning",
+                    "Image didn't save",
+                    "The image couldn't be read.",
+                    cx,
+                );
+                self.deliver_session_chat_native_response(
+                    request,
                     "onSessionChatImageSaved",
                     &serde_json::json!({ "requestId": request_id, "error": "The image bytes could not be read." }),
-                    true,
                     cx,
                 );
                 return;
@@ -154,7 +194,12 @@ impl GhostexGpuiApp {
                         &saved_name,
                         cx,
                     );
-                    this.dispatch_session_chat_generation_response(generation, "onSessionChatImageSaved", &serde_json::json!({"requestId": request_id}), true, cx);
+                    this.deliver_session_chat_native_response(
+                        request,
+                        "onSessionChatImageSaved",
+                        &serde_json::json!({"requestId": request_id}),
+                        cx,
+                    );
                 }
                 Err(error) => {
                     support_logs::append(
@@ -165,7 +210,19 @@ impl GhostexGpuiApp {
                             "stage": "write",
                         }),
                     );
-                    this.dispatch_session_chat_generation_response(generation, "onSessionChatImageSaved", &serde_json::json!({"requestId": request_id, "error": "The image could not be written."}), true, cx);
+                    this.dispatch_gpui_workspace_action_toast_with_details(
+                        "warning",
+                        "Image didn't save",
+                        "The image couldn't be written to Downloads.",
+                        &error,
+                        cx,
+                    );
+                    this.deliver_session_chat_native_response(
+                        request,
+                        "onSessionChatImageSaved",
+                        &serde_json::json!({"requestId": request_id, "error": "The image could not be written."}),
+                        cx,
+                    );
                 }
             });
         })
@@ -177,7 +234,7 @@ impl GhostexGpuiApp {
         session_id: TerminalSessionId,
         cx: &mut gpui::Context<Self>,
     ) {
-        if let Some(view) = self.native_chat_views.get(&session_id).cloned() {
+        if let Some(view) = self.native_chat_view_for_shell_session(session_id) {
             view.update(cx, |view, cx| {
                 view.invoke(serde_json::json!({"type":"stash","text":view.draft}), cx)
             });

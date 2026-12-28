@@ -630,16 +630,11 @@ fn integration_row_with_info(
                 .gap(px(24.0))
                 .items_center()
                 .children(status.map(|status| {
-                    let color = match status {
-                        ListItemStatus::Success => modal_rgba(0x34d399, 0.8),
-                        ListItemStatus::Warning => modal_rgba(0xfbbf24, 0.85),
-                        ListItemStatus::Neutral => modal_rgba(0xffffff, 0.2),
-                    };
                     div()
                         .flex_shrink_0()
                         .size(px(6.0))
                         .rounded_full()
-                        .bg(hsla(color))
+                        .bg(hsla(status.dot_color(p)))
                 }))
                 .children(icon.map(|icon| {
                     div()

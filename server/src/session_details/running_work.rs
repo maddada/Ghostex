@@ -13,19 +13,26 @@
 
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use serde_json::Value;
 
+use crate::lru_map::LruMap;
 use crate::server::AppState;
 use crate::session_chat::{
-    resolve_session_chat_transcript_agent, SessionChatBlock, SessionChatMessage, SessionChatRole,
-    SessionChatTranscriptAgent, SessionChatTurnLifecycleState,
+    read_transcript_file_version, resolve_session_chat_transcript_agent, SessionChatBlock,
+    SessionChatMessage, SessionChatRole, SessionChatTranscriptAgent, SessionChatTurnLifecycleState,
+    TranscriptFileVersion,
 };
 use crate::session_chat_tail::{read_session_chat_tail_page, SessionChatTailPage};
 
 /// How many of the newest messages are read for the newest turn's tool calls.
 const NEWEST_TURN_TAIL_LIMIT: usize = 120;
+/// Cached `newest_turn_has_open_tool_call` boolean answers (~100 bytes each), preventing the
+/// 60s native-release sweep from reading 120-message (~3 MB) tail pages across dozens of idle
+/// sessions and evicting active chats out of `session_chat_tail_cache` (W130, Refs #2587).
+const OPEN_TOOL_CALL_CACHE_CAPACITY: usize = 1024;
 
 /// A turn the transcript shows running, background work the agent records as still running, or a
 /// tool call of the newest turn still waiting for its result.
@@ -67,9 +74,48 @@ pub(crate) fn session_has_running_background_work(
             .is_some_and(|agent| newest_turn_has_open_tool_call(agent, &transcript))
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct OpenToolCallCacheEntry {
+    version: TranscriptFileVersion,
+    rewinds: u64,
+    omp_sidecar_len: u64,
+    has_open: bool,
+}
+
+type OpenToolCallCacheKey = (std::mem::Discriminant<SessionChatTranscriptAgent>, PathBuf);
+
+fn open_tool_call_cache() -> &'static Mutex<LruMap<OpenToolCallCacheKey, OpenToolCallCacheEntry>> {
+    static CACHE: OnceLock<Mutex<LruMap<OpenToolCallCacheKey, OpenToolCallCacheEntry>>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(LruMap::new(OPEN_TOOL_CALL_CACHE_CAPACITY)))
+}
+
 /// Whether the newest turn holds a tool call with no result yet. A turn the agent marked
 /// interrupted is over, whatever it left unanswered.
 fn newest_turn_has_open_tool_call(agent: SessionChatTranscriptAgent, transcript: &Path) -> bool {
+    if agent == SessionChatTranscriptAgent::OpenCode {
+        crate::session_chat_opencode::refresh_for_path(transcript);
+    }
+    let rewinds = crate::session_chat_rewind_state::session_chat_pending_rewind_generation();
+    let omp_sidecar_len = if agent == SessionChatTranscriptAgent::Pi {
+        crate::session_chat_omp_local::sidecar_len_for_transcript(transcript)
+    } else {
+        0
+    };
+    let key = (std::mem::discriminant(&agent), transcript.to_path_buf());
+    let version = read_transcript_file_version(transcript).ok();
+    if let Some(version) = version.as_ref() {
+        if let Ok(mut cache) = open_tool_call_cache().lock() {
+            if let Some(entry) = cache.get(&key) {
+                if entry.version == *version
+                    && entry.rewinds == rewinds
+                    && entry.omp_sidecar_len == omp_sidecar_len
+                {
+                    return entry.has_open;
+                }
+            }
+        }
+    }
     let Ok(page) = read_session_chat_tail_page(agent, transcript, NEWEST_TURN_TAIL_LIMIT, None)
     else {
         return agent == SessionChatTranscriptAgent::Codex;
@@ -82,13 +128,34 @@ fn newest_turn_has_open_tool_call(agent: SessionChatTranscriptAgent, transcript:
     else {
         return agent == SessionChatTranscriptAgent::Codex;
     };
-    if lifecycle
+    let has_open = !lifecycle
         .as_ref()
         .is_some_and(|lifecycle| lifecycle.state == SessionChatTurnLifecycleState::Interrupted)
-    {
-        return false;
+        && has_open_tool_call(newest_turn(messages));
+    if let Some(version) = version {
+        let current_sidecar_len = if agent == SessionChatTranscriptAgent::Pi {
+            crate::session_chat_omp_local::sidecar_len_for_transcript(transcript)
+        } else {
+            0
+        };
+        if read_transcript_file_version(transcript).ok().as_ref() == Some(&version)
+            && crate::session_chat_rewind_state::session_chat_pending_rewind_generation() == rewinds
+            && current_sidecar_len == omp_sidecar_len
+        {
+            if let Ok(mut cache) = open_tool_call_cache().lock() {
+                cache.insert(
+                    key,
+                    OpenToolCallCacheEntry {
+                        version,
+                        rewinds,
+                        omp_sidecar_len,
+                        has_open,
+                    },
+                );
+            }
+        }
     }
-    has_open_tool_call(newest_turn(messages))
+    has_open
 }
 
 /// The messages from the newest prompt on: the last user message with text and no tool result
@@ -174,4 +241,88 @@ fn pi_has_running_job(transcript: &Path) -> bool {
         }
     }
     !running.is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::io::Write;
+
+    fn bump_mtime(path: &Path, secs: u64) {
+        let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+            .unwrap();
+    }
+
+    #[test]
+    fn newest_turn_open_tool_call_cache_tracks_append_result_interrupt_rewrite_swap_and_rewind() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("open-tool.jsonl");
+        let u1 = json!({
+            "type": "user",
+            "uuid": "u1",
+            "parentUuid": null,
+            "timestamp": "2026-12-28T10:00:00.000Z",
+            "message": {"role": "user", "content": "run check"}
+        });
+        let a_call = json!({
+            "type": "assistant",
+            "uuid": "a1",
+            "parentUuid": "u1",
+            "timestamp": "2026-12-28T10:00:01.000Z",
+            "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "call_1", "name": "Bash", "input": {"command": "echo hi"}}]}
+        });
+        std::fs::write(&path, format!("{u1}\n{a_call}\n")).unwrap();
+        bump_mtime(&path, 1_798_410_000);
+
+        // Open tool call -> true (and steady-state repeat hits cache cleanly).
+        assert!(newest_turn_has_open_tool_call(
+            SessionChatTranscriptAgent::Claude,
+            &path
+        ));
+        assert!(newest_turn_has_open_tool_call(
+            SessionChatTranscriptAgent::Claude,
+            &path
+        ));
+
+        // Append matching tool result -> false.
+        let r_call = json!({
+            "type": "user",
+            "uuid": "r1",
+            "parentUuid": "a1",
+            "timestamp": "2026-12-28T10:00:02.000Z",
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "call_1", "content": "hi"}]}
+        });
+        {
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap();
+            writeln!(f, "{r_call}").unwrap();
+        }
+        bump_mtime(&path, 1_798_410_010);
+        assert!(!newest_turn_has_open_tool_call(
+            SessionChatTranscriptAgent::Claude,
+            &path
+        ));
+
+        // Atomic swap back to an open tool call -> true.
+        let tmp = dir.path().join("open-tool-swap.tmp");
+        std::fs::write(&tmp, format!("{u1}\n{a_call}\n")).unwrap();
+        bump_mtime(&tmp, 1_798_410_010);
+        std::fs::rename(&tmp, &path).unwrap();
+        assert!(newest_turn_has_open_tool_call(
+            SessionChatTranscriptAgent::Claude,
+            &path
+        ));
+
+        // Shrink/rewind to just the user prompt -> false.
+        std::fs::write(&path, format!("{u1}\n")).unwrap();
+        bump_mtime(&path, 1_798_410_020);
+        assert!(!newest_turn_has_open_tool_call(
+            SessionChatTranscriptAgent::Claude,
+            &path
+        ));
+    }
 }
