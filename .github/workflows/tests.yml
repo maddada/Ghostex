@@ -68,7 +68,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BRANCH: ${{ github.ref_name }}
-          GH_TOKEN: ${{ github.event_name != 'workflow_dispatch' && github.token || '' }}
+          GH_TOKEN: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && github.token || '' }}
           FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: tooling/pick-test-jobs.sh
