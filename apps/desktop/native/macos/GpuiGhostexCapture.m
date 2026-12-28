@@ -101,7 +101,7 @@ void GhostexGpuiCapturePrepareFloatingWindow(void *native_view, bool keyable) {
   }
 }
 
-static NSRect GhostexGpuiCaptureScreenRect(double x, double y, double width, double height) {
+static NSRect GhostexGpuiCaptureCocoaFrame(double x, double y, double width, double height) {
   CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
   return NSMakeRect(x, top - y - height, width, height);
 }
@@ -114,7 +114,7 @@ void GhostexGpuiCaptureSetWindowFrame(void *native_view, double x, double y,
   if (!window || !NSScreen.screens.firstObject) {
     return;
   }
-  [window setFrame:GhostexGpuiCaptureScreenRect(x, y, width, height)
+  [window setFrame:GhostexGpuiCaptureCocoaFrame(x, y, width, height)
            display:YES
            animate:NO];
 }
@@ -137,7 +137,7 @@ double GhostexGpuiCaptureGlideWindowToFrame(void *native_view, double x, double 
   }
   [(NSTimer *)objc_getAssociatedObject(window, key) invalidate];
   objc_setAssociatedObject(window, key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  NSRect to = GhostexGpuiCaptureScreenRect(x, y, width, height), from = window.frame;
+  NSRect to = GhostexGpuiCaptureCocoaFrame(x, y, width, height), from = window.frame;
   if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion || !window.isVisible) {
     [window setFrame:to display:YES animate:NO];
     return 0;
