@@ -160,6 +160,8 @@ impl GhostexGpuiApp {
             // What the page said of one that gave no answer, and that is there now.
             let mut outdated: Vec<String> = vec![];
             let mut others: Option<Others> = None;
+            // Over which connections, once one of `targets` was replaced.
+            let mut reached: Option<Vec<(String, GpuiRemoteGxserverRequestTarget)>> = None;
             let mut soon = false;
             // While Connect a computer is open its switch can still be turned back.
             let may_turn = this.update(cx, |app, _| !background || !app.main_card.easy.open);
@@ -207,7 +209,8 @@ impl GhostexGpuiApp {
                         }
                         if want.on && !want.picked {
                             if others.is_none() {
-                                others = Some(Others::ask(&executor, &targets).await);
+                                let over = reached.as_ref().unwrap_or(&targets);
+                                others = Some(Others::ask(&executor, over).await);
                             }
                             let others = others.as_ref().expect("asked above");
                             // Taken out elsewhere, or since the click.
@@ -232,7 +235,8 @@ impl GhostexGpuiApp {
                     }
                     again = false;
                     let now = this.update(cx, |app, _| app.collect_pair_remote_targets());
-                    let moved = now.unwrap_or_default().into_iter().find(|(id, target)| {
+                    let now = now.unwrap_or_default();
+                    let moved = now.iter().find(|(id, target)| {
                         *id == server
                             && target.machine_id == new.machine
                             && target.local_port != port
@@ -240,7 +244,10 @@ impl GhostexGpuiApp {
                     let Some((_, target)) = moved else {
                         break done;
                     };
-                    new.target = Some(target);
+                    new.target = Some(target.clone());
+                    // The new one may be the only one that knows it was taken out, and it had no
+                    // answer over the connection that is gone.
+                    (others, reached) = (None, Some(now));
                     // As the try that broke off left it.
                     let note = executor.spawn(async { mesh_note() }).await;
                     let mut kept = note.into_iter().flat_map(|note| note.wanted);
