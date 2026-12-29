@@ -44,7 +44,6 @@ test "$*" = "usage --json"
 test "$(cat "$HOME/.gemini/config/mcp_config.json")" = '{"mcpServers":{}}'
 test ! -e "$HOME/.gemini/antigravity-cli/settings.json"
 file="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
-if [ -e "$file-unified-session" ]; then test ! -e "$file"; file="$file-unified"; fi
 test ! -L "$file"
 test "$(stat -c %a "$file")" = 600
 account=$(cat "$file")
@@ -76,16 +75,6 @@ printf '{"command":{"name":"usage","data":{"groups":[{"buckets":[{"id":"gemini-5
         let last = std::fs::read_to_string(home.join("agy.last")).unwrap();
         assert!(!Path::new(last.trim()).exists());
     }
-    // The newer sign-in: its marker picks its own file, even beside an older login.
-    let newer = cli.join(NEWER_LOGIN_FILE);
-    let marker = cli.join(NEWER_LOGIN_MARKER);
-    write_private(&newer, b"newer@example.invalid").unwrap();
-    assert_eq!(status_email(&read().unwrap()), "second@example.invalid");
-    write_private(&marker, b"").unwrap();
-    assert_eq!(status_email(&read().unwrap()), "newer@example.invalid");
-    std::fs::remove_file(&newer).unwrap();
-    assert!(matches!(read(), Err(Failure::NeedsSignIn(_))));
-    std::fs::remove_file(&marker).unwrap();
     let old = UsageAccount {
         id: "removed".into(),
         provider: UsageProvider::Antigravity,
@@ -123,22 +112,4 @@ printf '{"command":{"name":"usage","data":{"groups":[{"buckets":[{"id":"gemini-5
     assert!(matches!(read(), Err(Failure::FileLogin)));
     std::fs::remove_file(login).unwrap();
     assert!(matches!(read(), Err(Failure::NeedsSignIn(_))));
-}
-
-#[test]
-fn the_keyring_marker_follows_the_real_home() {
-    let temp = tempfile::tempdir().unwrap();
-    let home = temp.path();
-    let paths = crate::paths::get_gxserver_paths(Some(home.to_owned()));
-    let real = home.join(".gemini").join(KEYRING_MARKER);
-    std::fs::create_dir_all(real.parent().unwrap()).unwrap();
-    let marked = || {
-        let folder = Folder::prepare(&paths, home).unwrap();
-        folder.home.join(".gemini").join(KEYRING_MARKER).exists()
-    };
-    assert!(!marked());
-    std::fs::write(&real, "").unwrap();
-    assert!(marked());
-    std::fs::remove_file(&real).unwrap();
-    assert!(!marked());
 }

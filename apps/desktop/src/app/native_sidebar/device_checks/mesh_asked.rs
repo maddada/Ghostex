@@ -19,7 +19,6 @@ use ghostex_gx_protocol::{
     approval::{ApprovalRequest, MeshChange, MeshChangeKind},
     plain_ask::plain_ask,
 };
-use std::time::Instant;
 
 const NOT_HERE: &str = "This computer can’t change your computers. Check Settings › Devices.";
 const MOVED_ON: &str = "Your computers changed after the phone asked. Ask again from the phone.";
@@ -44,8 +43,6 @@ pub(crate) struct AskedMeshChange {
     request: ApprovalRequest,
     /// The computers the phone's pairing card named, when its Approve stands for this one, too.
     named: Option<Vec<String>>,
-    /// When Approve was pressed.
-    pressed: Instant,
 }
 
 impl GhostexGpuiApp {
@@ -64,7 +61,6 @@ impl GhostexGpuiApp {
             shared: crate::app::remote_screen_state::this_screen_is_viewed(),
             request: request.clone(),
             named: None,
-            pressed: Instant::now(),
         }
     }
 }
@@ -151,7 +147,6 @@ impl AskedMeshChange {
         };
         let mut change = Change::new(shown, executor, false).await?;
         change.card_easy = asked.easy;
-        change.began = self.pressed;
         change.card = Some(Card {
             target: self.machine,
             name,
