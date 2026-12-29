@@ -32,7 +32,9 @@ impl SyncTab {
         {
             return None;
         }
-        let disabled = self.loading || !self.rpc_available(cx);
+        // Without a main computer "Turn all on" saves at once, so that has to be what is true now.
+        let settled = self.has_main() || self.newest == super::Newest::Good;
+        let disabled = self.loading || !settled || !self.rpc_available(cx);
         let accept = settings_button(
             p,
             "sync-offer-accept",
