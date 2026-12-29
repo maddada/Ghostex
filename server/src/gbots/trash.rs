@@ -32,10 +32,7 @@ pub(super) fn move_to_trash(home: &Path, folder: &Path, name: &str) -> Result<()
 /// managers can put it back).
 #[cfg(all(unix, not(target_os = "macos")))]
 pub(super) fn move_to_trash(home: &Path, folder: &Path, name: &str) -> Result<(), String> {
-    let data_home = std::env::var_os("XDG_DATA_HOME")
-        .map(std::path::PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .unwrap_or_else(|| home.join(".local").join("share"));
+    let data_home = ghostex_paths::xdg_dir_for_home(home, "XDG_DATA_HOME", ".local/share");
     let trash = data_home.join("Trash");
     let (files, info) = (trash.join("files"), trash.join("info"));
     std::fs::create_dir_all(&files).map_err(|error| error.to_string())?;

@@ -13,6 +13,7 @@ pub mod computer_ssh_key;
 pub mod durable_file;
 pub mod folder_below;
 pub mod git_safety;
+pub mod home_env;
 pub mod home_layout;
 pub mod loopback_connect;
 pub mod loopback_owner;
@@ -31,11 +32,20 @@ pub mod sleep_watch;
 pub mod socket_waker;
 pub mod tailcat;
 pub mod tailcat_forward;
+pub mod test_isolation;
 pub mod tool_path;
 pub mod vscode_user_config;
 pub mod windowless_pages;
 pub mod windows_gxserver_port;
 pub mod windows_tray_pause;
+
+pub use home_env::{
+    appdata_dir_for_home, env_dir_for_home, env_dir_for_home_expanding_tilde,
+    env_dir_for_home_expanding_tilde_or_relative, local_appdata_dir_for_home, xdg_dir_for_home,
+};
+
+#[cfg(test)]
+crate::isolate_test_process!("ghostex-paths");
 
 #[cfg(not(target_os = "windows"))]
 const PRODUCT_DIR_UNIX: &str = "ghostex";
@@ -544,11 +554,8 @@ impl GhostexPaths {
 
         #[cfg(target_os = "windows")]
         {
-            let roaming =
-                nonempty_env_path("APPDATA").unwrap_or_else(|| home_dir.join("AppData/Roaming"));
-            let local = nonempty_env_path("LOCALAPPDATA")
-                .unwrap_or_else(|| home_dir.join("AppData/Local"))
-                .join(PRODUCT_DIR_NATIVE);
+            let roaming = home_env::appdata_dir_for_home(&home_dir);
+            let local = home_env::local_appdata_dir_for_home(&home_dir).join(PRODUCT_DIR_NATIVE);
             return Self {
                 cache_dir: local.join("Cache"),
                 config_dir: roaming.join(PRODUCT_DIR_NATIVE),
@@ -563,12 +570,13 @@ impl GhostexPaths {
 
         #[cfg(not(target_os = "windows"))]
         {
-            let config_base = xdg_base("XDG_CONFIG_HOME", &home_dir, ".config");
-            let state_base = xdg_base("XDG_STATE_HOME", &home_dir, ".local/state");
-            let data_base = xdg_base("XDG_DATA_HOME", &home_dir, ".local/share");
-            let cache_base = xdg_base("XDG_CACHE_HOME", &home_dir, ".cache");
+            let config_base = home_env::xdg_dir_for_home(&home_dir, "XDG_CONFIG_HOME", ".config");
+            let state_base =
+                home_env::xdg_dir_for_home(&home_dir, "XDG_STATE_HOME", ".local/state");
+            let data_base = home_env::xdg_dir_for_home(&home_dir, "XDG_DATA_HOME", ".local/share");
+            let cache_base = home_env::xdg_dir_for_home(&home_dir, "XDG_CACHE_HOME", ".cache");
             let state_dir = state_base.join(PRODUCT_DIR_UNIX);
-            let runtime_dir = nonempty_env_path("XDG_RUNTIME_DIR")
+            let runtime_dir = home_env::env_dir_for_home(&home_dir, "XDG_RUNTIME_DIR")
                 .map(|base| base.join(PRODUCT_DIR_UNIX))
                 .unwrap_or_else(|| state_dir.join("runtime"));
             let paths = Self {
@@ -1147,21 +1155,20 @@ fn remove_empty_directory(path: &Path) {
 }
 
 pub fn user_home_dir() -> PathBuf {
-    nonempty_env_path("HOME")
+    let home = nonempty_env_path("HOME")
         .or_else(|| nonempty_env_path("USERPROFILE"))
-        .unwrap_or_else(|| PathBuf::from("."))
+        .unwrap_or_else(|| PathBuf::from("."));
+    test_isolation::assert_resolved_home_isolated(&home);
+    home
 }
 
-#[cfg(not(target_os = "windows"))]
-fn xdg_base(variable: &str, home_dir: &Path, fallback: &str) -> PathBuf {
-    nonempty_env_path(variable).unwrap_or_else(|| home_dir.join(fallback))
+pub(crate) fn nonempty_env_path(variable: &str) -> Option<PathBuf> {
+    let path = env::var_os(variable).and_then(|value| absolute_nonempty_path(&value))?;
+    test_isolation::assert_env_path_isolated(variable, &path);
+    Some(path)
 }
 
-fn nonempty_env_path(variable: &str) -> Option<PathBuf> {
-    env::var_os(variable).and_then(|value| absolute_nonempty_path(&value))
-}
-
-fn absolute_nonempty_path(value: &OsStr) -> Option<PathBuf> {
+pub(crate) fn absolute_nonempty_path(value: &OsStr) -> Option<PathBuf> {
     (!value.is_empty())
         .then(|| PathBuf::from(value))
         .filter(|path| path.is_absolute())

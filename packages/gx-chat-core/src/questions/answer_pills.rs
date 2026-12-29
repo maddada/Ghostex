@@ -358,7 +358,7 @@ pub fn in_chat_box(
     settles: bool,
     reply: &str,
 ) -> Option<String> {
-    let added = format!("{}{}", pill(name, tags, settles)?, reply.trim());
+    let added = format!("{}{}", pill(name, tags, settles)?, reply.trim_start());
     let added = crate::composer::references::renumber_image_references(draft, &added);
     Some(crate::composer::transcript_menu::append_draft_text(
         draft, &added,

@@ -1120,12 +1120,12 @@ fn user_config_dir(home: &Path, xdg_config_home: Option<std::ffi::OsString>) -> 
 /// The user's own agy config folder: `%AppData%` on Windows, else `user_config_dir`.
 fn real_config_dir(real_home: &Path) -> PathBuf {
     if cfg!(windows) {
-        return std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .filter(|dir| dir.is_absolute())
-            .unwrap_or_else(|| real_home.join("AppData").join("Roaming"));
+        return ghostex_paths::appdata_dir_for_home(real_home);
     }
-    user_config_dir(real_home, std::env::var_os("XDG_CONFIG_HOME"))
+    user_config_dir(
+        real_home,
+        ghostex_paths::env_dir_for_home(real_home, "XDG_CONFIG_HOME").map(PathBuf::into_os_string),
+    )
 }
 
 /// The hidden agy's config folder below the read's own home, as `user_config_dir` names it without

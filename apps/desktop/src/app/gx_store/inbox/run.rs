@@ -10,7 +10,7 @@ use ghostex_gx_core::{
 use serde_json::Value;
 use web_time::{Duration, Instant};
 
-use super::{InboxAnswer, InboxItemRef, PageAsk, RETRY_FIRST, undo_for};
+use super::{InboxAnswer, InboxItemRef, PageAsk, RETRY_FIRST, UnsentReply, undo_for};
 use crate::GhostexGpuiApp;
 
 /// How long a run waits for a reader who left it for a chat.
@@ -31,10 +31,12 @@ pub(crate) struct OpenRun {
     notice: Option<String>,
 }
 
-/// What a row's menu writes to the agent with.
+/// What a row's menu writes to the agent with, or an Undo gives back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum InboxWrite {
     Reply,
+    /// The answers that were ticked, with nothing written beside them.
+    Ticks,
     /// The words that go with a suggestion into the queue (Comment + queue).
     Comment,
     /// The "Ask for changes" box under its Live page.
@@ -181,20 +183,21 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
-    /// The words of a reply to `on` (or of a comment, as `write` says) that nobody got, for its box.
-    pub(crate) fn take_unsent_inbox_words(
+    /// The reply to `on` that nobody got (or the comment, as `write` says), for its box and ticks.
+    pub(crate) fn take_unsent_inbox_reply(
         &mut self,
         on: &InboxStepId,
         write: InboxWrite,
-    ) -> Option<String> {
-        let at = self.unsent_inbox_words(on)?;
-        if self.gx_store.inbox.unsent[at].1.0 != write {
+    ) -> Option<UnsentReply> {
+        let at = self.unsent_inbox_reply(on)?;
+        let comments = self.gx_store.inbox.unsent[at].1.write == InboxWrite::Comment;
+        if comments != (write == InboxWrite::Comment) {
             return None;
         }
-        Some(self.gx_store.inbox.unsent.remove(at).1.1)
+        Some(self.gx_store.inbox.unsent.remove(at).1)
     }
 
-    fn unsent_inbox_words(&self, on: &InboxStepId) -> Option<usize> {
+    fn unsent_inbox_reply(&self, on: &InboxStepId) -> Option<usize> {
         let run = self.inbox_run()?;
         let entry = run.entry(&on.0)?;
         let session = run.session(entry)?;
@@ -464,11 +467,11 @@ impl GhostexGpuiApp {
             Some(page_id) => self.inbox_run_put_back(page_id, cx),
             None => {
                 self.gx_store_undo_inbox_answers(&sent, cx);
-                // A reply is in its box again, as it was written.
+                // A reply is in its box again, as it was written, and what was ticked is ticked.
                 let on = self.inbox_run().and_then(|run| run.current().cloned());
                 let write = on.and_then(|on| {
-                    let at = self.unsent_inbox_words(&on)?;
-                    Some((on.0, self.gx_store.inbox.unsent[at].1.0))
+                    let at = self.unsent_inbox_reply(&on)?;
+                    Some((on.0, self.gx_store.inbox.unsent[at].1.write))
                 });
                 if let (Some(write), Some(open)) = (write, &mut self.gx_store.inbox.run) {
                     open.write = Some(write);
