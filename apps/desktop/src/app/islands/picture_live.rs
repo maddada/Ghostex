@@ -170,14 +170,15 @@ impl Pictures {
         if !self.back {
             return false;
         }
-        let blurs = |id| {
+        let blurs = |id: ContentId| {
             let picture = self.kept.get(&id);
             picture.is_some_and(|picture| !picture.failed.get() && !picture.is_sharp_at(1.0))
         };
         if self.first.is_some_and(blurs) {
             return self.first == Some(look.id);
         }
-        let shown = Bounds::new(look.place.origin, look.place.size * look.scale);
+        let size = look.place.size.map(|side| side * look.scale);
+        let shown = Bounds::new(look.place.origin, size);
         let view = Bounds::new(Default::default(), window.viewport_size());
         look.scale >= NEAR && view.intersects(&shown) && blurs(look.id)
     }
