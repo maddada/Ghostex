@@ -790,7 +790,8 @@ pub(crate) async fn dispatch(
     }
 }
 
-/// What this session's coordinator handed it to read (coordinators/read_grants.rs), asked by its
+/// What this session's coordinator handed it to read (coordinators/read_grants.rs) plus this
+/// session's own saved connector-answers folder (connectors/agent/long_answer.rs), asked by its
 /// own Native host when the agent flags a read outside the project. The route lets a session ask
 /// only for itself, and a Native session only with its host's channel secret.
 fn read_grants(
@@ -804,7 +805,18 @@ fn read_grants(
             message: error.to_string(),
         })?;
     let grants = crate::coordinators::read_grants(&db, &project_id, &session_id);
-    Ok(json!({ "grants": crate::coordinators::grants_json(&grants) }))
+    let mut rows = crate::coordinators::grants_json(&grants);
+    if let Some(dir) =
+        crate::connectors::connector_answers_dir_if_present(&state.paths, &project_id, &session_id)
+    {
+        if let Some(list) = rows.as_array_mut() {
+            list.push(json!({
+                "path": dir.to_string_lossy(),
+                "folder": true,
+            }));
+        }
+    }
+    Ok(json!({ "grants": rows }))
 }
 
 /// Pi's `project_trust` check, asked by the extension before Pi draws its trust dialog: a folder

@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 
 use super::outbox::{outbox, OutboxOut};
 use super::router::{Router, ASK_AGAIN, UNKNOWN_LIMIT};
+use super::EndReason;
 
 #[derive(Clone, Default)]
 struct ToCodex(Arc<Mutex<Vec<u8>>>);
@@ -336,4 +337,66 @@ fn a_subagent_stops_with_its_chat() {
     // One that shows up only after its chat is gone is nobody's, and is stopped as well.
     assert!(!turn(&router, "started", "late-child"));
     assert!(belongs_to(&router, &codex, "late-child", "thread-a"));
+}
+
+/// Ending a Codex that works loses every chat's reply, and one that is frozen holds up every chat.
+#[test]
+fn only_a_codex_that_answers_nothing_is_taken_for_frozen() {
+    let step = Duration::from_millis(500);
+    // Looks for `seconds`, and says when Codex was asked.
+    let look = |router: &Router, seconds: u64| {
+        for _ in 0..seconds * 2 {
+            if router.look_whether_alive(step) {
+                router.ask_if_there();
+            }
+        }
+    };
+    let talks = json!({ "method": "item/started", "params": { "threadId": "a" } }).to_string();
+
+    let (silent, codex) = router();
+    let _chat = chat(&silent, &codex, "a");
+    look(&silent, 65);
+    assert_eq!(silent.must_end(), None);
+    look(&silent, 10);
+    assert_eq!(silent.must_end(), Some(EndReason::Frozen));
+
+    let (answering, codex) = router();
+    for _ in 0..30 {
+        look(&answering, 50);
+        let id = codex.wait_for("thread/loaded/list")["id"].clone();
+        codex.clear();
+        answering.from_codex(&json!({ "id": id, "result": { "data": [] } }).to_string());
+    }
+    assert_eq!(answering.must_end(), None);
+
+    let (talking, codex) = router();
+    let _chat = chat(&talking, &codex, "a");
+    for _ in 0..10 {
+        look(&talking, 10);
+        talking.from_codex(&talks);
+    }
+    assert_eq!(talking.must_end(), None);
+    for _ in 0..4 {
+        look(&talking, 10);
+        talking.from_codex(&talks);
+    }
+    assert_eq!(talking.must_end(), Some(EndReason::Frozen));
+
+    // Busy, and late with everything, but a chat's request still got its answer.
+    let (late, codex) = router();
+    let waits = chat(&late, &codex, "a");
+    look(&late, 50);
+    late.from_host(
+        waits.host,
+        &json!({ "id": 2, "method": "turn/start", "params": { "threadId": "a" } }).to_string(),
+    );
+    let id = codex.wait_for("turn/start")["id"].clone();
+    late.from_codex(&json!({ "id": id, "result": {} }).to_string());
+    look(&late, 50);
+    assert_eq!(late.must_end(), None);
+
+    let (slept, _codex) = router();
+    look(&slept, 20);
+    slept.look_whether_alive(Duration::from_secs(8 * 60 * 60));
+    assert_eq!(slept.must_end(), None);
 }

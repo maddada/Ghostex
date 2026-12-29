@@ -139,8 +139,8 @@ impl MediaGenTab {
             KINDS
                 .iter()
                 .find(|(known, _)| *known == kind)
-                .map_or("", |(_, title)| title),
-            if second { SECOND } else { FIRST }
+                .map_or("", |(_, title)| ghostex_i18n::tr(title)),
+            ghostex_i18n::tr(if second { SECOND } else { FIRST })
         );
         let dropdown = state(self);
         let (open, bounds) = (dropdown.open, dropdown.trigger_bounds.clone());
@@ -211,7 +211,7 @@ impl MediaGenTab {
         let named = query.contains(':') || query.contains('/');
         if named && !picks.iter().any(|pick| pick.spec == query) {
             shown.push(Pick {
-                name: format!("Use “{query}”"),
+                name: ghostex_i18n::tr_args("Use “{model}”", &[("model", &query)]),
                 spec: query,
                 price: String::new(),
                 group: None,

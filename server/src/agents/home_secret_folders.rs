@@ -835,6 +835,9 @@ fn gxserver_private_paths() -> Vec<String> {
         paths.auth_dir.clone(),
         paths.state_db_file.clone(),
         paths.logs_dir.clone(),
+        paths
+            .app_data_dir
+            .join(crate::connectors::CONNECTOR_ANSWERS_DIR),
         gbots.join("bots"),
         gbots.join("journal"),
         gbots.join("PREFERENCES.md"),

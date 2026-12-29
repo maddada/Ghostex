@@ -182,9 +182,7 @@ fn asdf_shim_versions(text: &str) -> Option<Vec<(String, String)>> {
 }
 
 fn asdf_data_dirs(home: &Path) -> Vec<PathBuf> {
-    std::env::var_os("ASDF_DATA_DIR")
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
+    ghostex_paths::env_dir_for_home(home, "ASDF_DATA_DIR")
         .into_iter()
         .chain([home.join(".asdf")])
         .collect()
@@ -285,9 +283,7 @@ fn resolve_asdf_command(home: &Path) -> Option<String> {
     if let Some(asdf) = super::probing::resolve_cli_command("asdf", home) {
         return Some(asdf);
     }
-    let dirs = std::env::var_os("ASDF_DIR")
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
+    let dirs = ghostex_paths::env_dir_for_home(home, "ASDF_DIR")
         .into_iter()
         .chain(asdf_data_dirs(home))
         .map(|dir| dir.join("bin"))
