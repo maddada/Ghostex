@@ -1226,4 +1226,44 @@ async fn successor_approval_level_never_raises_for_terminal_and_native_commands(
         .is_ok(),
         "safe Native custom-agent wrapper without bypass flags should succeed"
     );
+
+    // 5. Terminal coordinator originally launched at full access (`claude --dangerously-skip-permissions`)
+    //    after the user lowered the computer's permission level to Ask: handing off to a Terminal
+    //    wrapper whose own saved Command includes `--dangerously-skip-permissions` must be refused.
+    crate::agents::update_agent_settings(
+        &db,
+        json!({ "agentAcceptAllEnabled": false, "agentPermissionLevel": "ask-everything" })
+            .as_object()
+            .expect("lowered settings"),
+    )
+    .expect("lower settings");
+    let lowered_source = json!({
+        "agentId": "claude",
+        "launchSettings": {
+            "agentLaunchPlan": {
+                "command": "claude --dangerously-skip-permissions",
+            }
+        }
+    });
+    let mut term_wide_req = Map::new();
+    term_wide_req.insert("projectId".into(), json!(fixture.project));
+    term_wide_req.insert("title".into(), json!("Terminal Wide Wrapper Successor"));
+    term_wide_req.insert("agentId".into(), json!("custom-wide-wrapper"));
+    term_wide_req.insert(crate::acp::SESSION_ACP_ACTIVE_KEY.into(), json!(false));
+    term_wide_req.insert(
+        "coordinator".into(),
+        json!({ "goal": "", "instructions": "", "firstRequest": "" }),
+    );
+    let term_wide_prepared =
+        crate::server::prepare_coordinator_create_params(&term_wide_req).expect("prep");
+    let term_wide_err = crate::coordinators::create_successor_session_params(
+        &db,
+        &project_with_custom,
+        &lowered_source,
+        &term_wide_prepared,
+    )
+    .expect_err(
+        "Terminal wrapper with bypass flag must be refused after settings were lowered to Ask",
+    );
+    assert_eq!(term_wide_err.code, "forbidden");
 }
