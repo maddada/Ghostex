@@ -1,14 +1,16 @@
-//! Starts a program that keeps running (gxserver, an ssh connection, the Easy Connect helper) without handing it what other parts of this app have open.
+//! Starts a program that keeps running (gxserver, an ssh connection, the Easy Connect helper, the code editor's server) without handing it what other parts of this app have open.
 //!
 //! CDXC:BrowserPane 2026-12-29 WHY:
 //! On Windows a web page stayed white or dark until Ghostex was restarted, mostly at the first start after an installation or an update. Chromium makes the pipe to its graphics process inheritable while it launches it, and `std::process::Command` hands a child every inheritable handle, so a program started in that moment keeps a copy for as long as it runs. The connections to other computers were caught with it: Windows checks the new browser helper before it lets it start, which stretches that moment over the start of the connections (9 of 10 starts, none of 11 with a helper Windows already knew). Chromium learns only from that pipe closing that its graphics process ended: with a copy open elsewhere it waits for the dead one and starts no new one, and no page draws again. It came back 0.1 s after the connections were closed.
 //! WHY not `CommandExt::inherit_handles(false)`: the child then gets no usable standard streams, and gxserver's launch log and ssh's errors are read from them.
-//! WHY only programs that keep running: a short one lets go when it ends, and its output is read to the end. Rust's own starts wait for each other so that none gets another's pipes; these starts can't join that wait, so a pipe of theirs can still reach a program started in the same moment. The readers here don't wait for the end of the output to know that a program ended.
+//! WHY only programs that keep running: a short one lets go when it ends, and its output is read to the end. Rust's own starts wait for each other so that none gets another's pipes; these starts can't join that wait, so a program started in the same moment the usual way can still get a pipe of theirs, and the end of the output then comes only when that program ends too. So nobody waits for that end without a limit (`leave_reader_after`).
 //! On macOS and Linux Rust opens everything closed to children, so there this is a usual start.
 
 use std::fs::File;
 use std::io;
 use std::process::Command;
+use std::thread::{sleep, JoinHandle};
+use std::time::{Duration, Instant};
 
 /// Where one standard stream of the program leads.
 pub enum Stream {
@@ -18,14 +20,28 @@ pub enum Stream {
     File(File),
 }
 
-/// How a program that keeps running is started. Its program must be a full path, and what
-/// `command` says about streams, creation flags or a cleared environment doesn't count.
+/// How a program that keeps running is started. What `command` says about streams, creation flags
+/// or a cleared environment doesn't count. On Windows its program must be the full path of an
+/// `.exe`, ending included: a script (`.cmd`, `.bat`) or a bare name is refused or not found.
 pub struct LastingProgram {
     pub stdin: Stream,
     pub stdout: Stream,
     pub stderr: Stream,
     /// Windows: it leads its own Ctrl+C group.
     pub own_ctrl_c_group: bool,
+}
+
+/// Waits up to `most` for the thread that reads an ended program's output, then leaves it: a program
+/// started in the same moment may still hold the other end of the pipe (see the top of this file).
+pub fn leave_reader_after<T>(reader: JoinHandle<T>, most: Duration) {
+    let deadline = Instant::now() + most;
+    while !reader.is_finished() {
+        if Instant::now() >= deadline {
+            return;
+        }
+        sleep(Duration::from_millis(10));
+    }
+    let _ = reader.join();
 }
 
 #[cfg(not(windows))]
@@ -55,17 +71,17 @@ pub use windows::LastingChild;
 mod windows {
     use std::collections::BTreeMap;
     use std::ffi::{OsStr, OsString};
+    use std::io::{PipeReader, PipeWriter};
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
     use std::os::windows::process::ExitStatusExt;
     use std::path::Path;
-    use std::process::{ChildStderr, ChildStdin, ChildStdout, ExitStatus};
+    use std::process::ExitStatus;
     use std::{io, ptr};
 
     use windows_sys::Win32::Foundation::{
         SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0, WAIT_TIMEOUT,
     };
-    use windows_sys::Win32::System::Pipes::CreatePipe;
     use windows_sys::Win32::System::Threading::{
         CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess,
         InitializeProcThreadAttributeList, TerminateProcess, UpdateProcThreadAttribute,
@@ -77,12 +93,14 @@ mod windows {
     use super::{Command, File, LastingProgram, Stream};
 
     /// The started program, used like a `std::process::Child`, which can't be made from outside.
+    /// Its streams are plain pipes: std's `ChildStdin` and its siblings only take pipes opened for
+    /// overlapped reads and writes.
     pub struct LastingChild {
         process: OwnedHandle,
         pid: u32,
-        pub stdin: Option<ChildStdin>,
-        pub stdout: Option<ChildStdout>,
-        pub stderr: Option<ChildStderr>,
+        pub stdin: Option<PipeWriter>,
+        pub stdout: Option<PipeReader>,
+        pub stderr: Option<PipeReader>,
     }
 
     impl AsRawHandle for LastingChild {
@@ -192,7 +210,7 @@ mod windows {
                     folder
                         .as_ref()
                         .map_or(ptr::null(), |folder| folder.as_ptr()),
-                    &startup.StartupInfo,
+                    (&raw const startup).cast(),
                     &mut started,
                 )
             };
@@ -207,9 +225,9 @@ mod windows {
             Ok(LastingChild {
                 process,
                 pid: started.dwProcessId,
-                stdin: our_stdin.map(ChildStdin::from),
-                stdout: our_stdout.map(ChildStdout::from),
-                stderr: our_stderr.map(ChildStderr::from),
+                stdin: our_stdin.map(PipeWriter::from),
+                stdout: our_stdout.map(PipeReader::from),
+                stderr: our_stderr.map(PipeReader::from),
             })
         }
     }
@@ -229,17 +247,8 @@ mod windows {
             }
             Stream::File(file) => (OwnedHandle::from(file), None),
             Stream::Piped => {
-                let (mut read, mut write): (HANDLE, HANDLE) = (ptr::null_mut(), ptr::null_mut());
-                // SAFETY: both results are ours when the call succeeds.
-                let (read, write) = unsafe {
-                    if CreatePipe(&mut read, &mut write, ptr::null(), 0) == 0 {
-                        return Err(io::Error::last_os_error());
-                    }
-                    (
-                        OwnedHandle::from_raw_handle(read as RawHandle),
-                        OwnedHandle::from_raw_handle(write as RawHandle),
-                    )
-                };
+                let (read, write) = io::pipe()?;
+                let (read, write) = (OwnedHandle::from(read), OwnedHandle::from(write));
                 if child_reads {
                     (read, Some(write))
                 } else {
@@ -397,7 +406,7 @@ mod windows {
 #[cfg(all(test, windows))]
 mod tests {
     use super::{LastingProgram, Stream};
-    use std::io::Read;
+    use std::io::{BufRead, BufReader, Read, Write};
     use std::os::windows::io::AsRawHandle;
     use std::process::Command;
     use std::time::{Duration, Instant};
@@ -445,5 +454,31 @@ mod tests {
         child.kill().unwrap();
         assert_eq!(child.wait().unwrap().code(), Some(1));
         child.kill().unwrap();
+    }
+
+    /// All three streams through pipes of ours, line by line, as the callers use them.
+    #[test]
+    fn its_streams_reach_this_app() {
+        let system = std::env::var("SystemRoot").unwrap();
+        let mut command = Command::new(format!(r"{system}\System32\cmd.exe"));
+        command.args([
+            "/d",
+            "/v:on",
+            "/c",
+            "set /p LINE=& echo out !LINE!& echo err !LINE!>&2",
+        ]);
+        let mut child = LastingProgram {
+            stdin: Stream::Piped,
+            stdout: Stream::Piped,
+            stderr: Stream::Piped,
+            own_ctrl_c_group: false,
+        }
+        .spawn(&mut command)
+        .unwrap();
+        child.stdin.as_mut().unwrap().write_all(b"one\r\n").unwrap();
+        let first = |stream| BufReader::new(stream).lines().next().unwrap().unwrap();
+        assert_eq!(first(child.stdout.take().unwrap()), "out one");
+        assert_eq!(first(child.stderr.take().unwrap()), "err one");
+        assert_eq!(child.wait().unwrap().code(), Some(0));
     }
 }

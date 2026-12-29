@@ -1,6 +1,7 @@
-use std::{process::Stdio, time::Instant};
+use std::time::Instant;
 
 use anyhow::Result;
+use ghostex_paths::lasting_program::{LastingProgram, Stream};
 
 use crate::app::consts::*;
 use crate::app::helpers::os_cli::command_exec::*;
@@ -23,6 +24,17 @@ process.stdin.resume();
 require(process.argv[1]);
 "#
 );
+
+/// How the editor's server is started: its open input owns its life
+/// (`SOURCE_CODE_SERVER_OWNED_ENTRY`), and it says nothing this app reads.
+fn source_code_server_program() -> LastingProgram {
+    LastingProgram {
+        stdin: Stream::Piped,
+        stdout: Stream::Nowhere,
+        stderr: Stream::Nowhere,
+        own_ctrl_c_group: false,
+    }
+}
 
 /// Why a Code editor launch ended before the editor ran.
 pub(crate) enum SourceCodeServerSpawnError {
@@ -97,9 +109,6 @@ fn source_code_server_spawn_host_runtime(
         .arg(SOURCE_CODE_SERVER_OWNED_ENTRY)
         .arg("--")
         .arg(&entrypoint)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
         .current_dir(&target.project_path)
         .envs(source_code_server_runtime_environment(&repo_root));
     if let Some(vscode_user_config_dir) = settings.linked_vscode_user_config_dir() {
@@ -143,8 +152,8 @@ fn source_code_server_spawn_host_runtime(
     // Resolving the payload runs `node --version` and checks the install (about 0.8s on a Windows PC), and a cold first launch there took 6.3s to answer, so preparation inside the 7s budget could fail an editor that was about to come up. The budget starts at spawn, as for WSL and remote launches.
     let startup_deadline = Instant::now() + readiness_timeout;
     let started_at = Instant::now();
-    let child = command
-        .spawn()
+    let child = source_code_server_program()
+        .spawn(&mut command)
         .map_err(|_| "failed to start Source runtime".to_string())?;
     let readiness = source_code_server_wait_until_responsive(
         startup_deadline.saturating_duration_since(Instant::now()),
@@ -229,17 +238,14 @@ pub(crate) fn source_code_server_spawn_runtime(
     };
     command
         .env(SOURCE_CODE_SERVER_KEY_ENV, &runtime_key)
-        .env("WSLENV", wslenv)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .env("WSLENV", wslenv);
 
     // CDXC:CodeEditor 2026-10-16 WHY:
     // Building the WSL command installs or checks the Linux runtime inside WSL (several wsl.exe round trips, and on first use a 240MB archive verified and unpacked), which took longer than the whole readiness budget, so the editor was started with no time left and every open failed with "VS Code didn't start in time" (issue #232). The budget starts when code-server is spawned, as for remote launches.
     let startup_deadline = Instant::now() + readiness_timeout;
     let started_at = Instant::now();
-    let child = command
-        .spawn()
+    let child = source_code_server_program()
+        .spawn(&mut command)
         .map_err(|_| "failed to start Source runtime in WSL".to_string())?;
     let readiness = source_code_server_wait_until_responsive(
         startup_deadline.saturating_duration_since(Instant::now()),

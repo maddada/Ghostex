@@ -21,6 +21,7 @@ use crate::component_store;
 use crate::prelude::*;
 use crate::shared_settings;
 use crate::support_logs;
+use ghostex_paths::lasting_program::LastingChild;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GpuiKeepAwakeRuntimeSource {
@@ -119,7 +120,7 @@ pub(crate) struct GpuiRemoteGxserverConnection {
     pub(crate) machine_id: String,
     /// The tunnel's ssh process, which owns the forward; `None` when the forward lives in the
     /// user's own SSH master (GitHub #496).
-    pub(crate) child: Option<ghostex_paths::lasting_program::LastingChild>,
+    pub(crate) child: Option<LastingChild>,
     /// The tunnel's forward in the user's SSH master, taken back when this connection ends
     /// (GitHub #496); `None` unless the machine reuses an existing connection.
     pub(crate) forward: Option<crate::app::helpers::GpuiRemoteSharedSshForward>,
@@ -1018,7 +1019,7 @@ impl SourceCodeServerRuntimeFailure {
 pub(crate) struct SharedSourceCodeServerChild(Rc<RefCell<OwnedSourceCodeServerChild>>);
 
 pub(crate) struct OwnedSourceCodeServerChild {
-    child: Child,
+    child: LastingChild,
     /// The tunnel's forward in the user's SSH master, taken back when the process goes (GitHub #496).
     _forward: Option<GpuiRemoteSharedSshForward>,
 }
@@ -1031,7 +1032,7 @@ impl Drop for OwnedSourceCodeServerChild {
 }
 
 impl SharedSourceCodeServerChild {
-    fn new(child: Child, forward: Option<GpuiRemoteSharedSshForward>) -> Self {
+    fn new(child: LastingChild, forward: Option<GpuiRemoteSharedSshForward>) -> Self {
         Self(Rc::new(RefCell::new(OwnedSourceCodeServerChild {
             child,
             _forward: forward,
@@ -1300,7 +1301,7 @@ impl SourceCodeServerRuntimeOwner {
         &mut self,
         target: SourceCodeServerRuntimeTarget,
         settings: SourceCodeServerRuntimeSettings,
-        child: Child,
+        child: LastingChild,
         // The tunnel's forward in the user's SSH master, taken back with the process (GitHub #496).
         forward: Option<GpuiRemoteSharedSshForward>,
         started_at: Instant,
@@ -1320,7 +1321,7 @@ impl SourceCodeServerRuntimeOwner {
         &mut self,
         target: SourceCodeServerRuntimeTarget,
         settings: SourceCodeServerRuntimeSettings,
-        child: Option<(Child, Option<GpuiRemoteSharedSshForward>)>,
+        child: Option<(LastingChild, Option<GpuiRemoteSharedSshForward>)>,
         started_at: Option<Instant>,
         failure: SourceCodeServerRuntimeFailure,
     ) {
@@ -1416,7 +1417,7 @@ impl SourceCodeServerRuntimeOwner {
     /// Dropping the previous handle stops its process unless another window still uses it.
     pub(crate) fn replace_child(
         &mut self,
-        child: Child,
+        child: LastingChild,
         forward: Option<GpuiRemoteSharedSshForward>,
     ) {
         self.child = Some(SharedSourceCodeServerChild::new(child, forward));
@@ -1529,7 +1530,7 @@ impl SourceCodeServerRuntimeOwner {
 }
 
 pub(crate) struct SourceCodeServerRuntimeStartOutput {
-    pub(crate) child: Child,
+    pub(crate) child: LastingChild,
     /// The tunnel's forward in the user's SSH master, taken back with the process (GitHub #496).
     pub(crate) forward: Option<GpuiRemoteSharedSshForward>,
     pub(crate) runtime_origin: String,

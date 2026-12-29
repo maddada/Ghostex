@@ -23,13 +23,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::lasting_program::LastingChild;
+use crate::lasting_program::{leave_reader_after, LastingChild};
 #[cfg(not(unix))]
 use crate::lasting_program::{LastingProgram, Stream};
 
 const FORWARD_HOST: &str = "127.0.0.1";
 /// Maximum wait for the loopback wake-on-stop self-connect that unblocks `accept_loop`.
 const ACCEPT_WAKE_TIMEOUT: Duration = Duration::from_millis(100);
+/// How long an ended client's output is still read. It writes nothing more, so a reader left
+/// behind after that can't report an old port.
+const READER_WAIT: Duration = Duration::from_secs(1);
 /// Bounded kernel poll wait inside `accept_loop` so shutdown always completes even if a wake
 /// self-connect cannot reach the listener, while incoming connections still wake in 0 ms.
 const ACCEPT_POLL_TIMEOUT: Duration = Duration::from_millis(250);
@@ -629,7 +632,7 @@ fn run_client_once(
     }
     shared.client.1.notify_all();
     if let Some(reader) = reader {
-        let _ = reader.join();
+        leave_reader_after(reader, READER_WAIT);
     }
     // The connections it carried end with it; a stopped link's are drained by `stop`.
     if reason != ClientEnd::Stopped {

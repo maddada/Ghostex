@@ -14,6 +14,7 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
+use ghostex_paths::lasting_program::{LastingProgram, Stream, leave_reader_after};
 
 use crate::app::consts::*;
 use crate::app::helpers::agents_hub::catalog_fs_scan::*;
@@ -132,20 +133,22 @@ pub(crate) fn source_code_server_spawn_remote_runtime(
             },
         ));
         let mut command = gpui_remote_background_command(&gpui_remote_ssh_executable());
-        command
-            .args(arguments)
-            .stdin(Stdio::piped())
-            .stdout(if native_windows {
-                Stdio::null()
-            } else {
-                Stdio::piped()
-            })
-            .stderr(Stdio::null());
+        command.args(arguments);
         if let Some(environment) = gpui_remote_ssh_askpass_environment(askpass.as_ref()) {
             command.envs(environment);
         }
         let started_at = Instant::now();
-        let mut child = match gpui_spawn_remote_process(&mut command) {
+        let editor = LastingProgram {
+            stdin: Stream::Piped,
+            stdout: if native_windows {
+                Stream::Nowhere
+            } else {
+                Stream::Piped
+            },
+            stderr: Stream::Nowhere,
+            own_ctrl_c_group: false,
+        };
+        let mut child = match gpui_spawn_lasting_ssh(&mut command, editor) {
             Ok(child) => child,
             Err(_) => continue,
         };
@@ -210,7 +213,7 @@ pub(crate) fn source_code_server_spawn_remote_runtime(
             if !acknowledged {
                 let _ = child.kill();
                 let _ = child.wait();
-                let _ = reader.join();
+                leave_reader_after(reader, Duration::from_secs(1));
                 continue;
             }
             let _ = reader.join();

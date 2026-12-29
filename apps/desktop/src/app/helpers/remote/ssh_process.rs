@@ -69,13 +69,23 @@ pub(crate) fn gpui_spawn_remote_tunnel(
     command: &mut Command,
     stderr: Stream,
 ) -> std::io::Result<LastingChild> {
-    let child = LastingProgram {
-        stdin: Stream::Nowhere,
-        stdout: Stream::Nowhere,
-        stderr,
-        own_ctrl_c_group: false,
-    }
-    .spawn(command)?;
+    gpui_spawn_lasting_ssh(
+        command,
+        LastingProgram {
+            stdin: Stream::Nowhere,
+            stdout: Stream::Nowhere,
+            stderr,
+            own_ctrl_c_group: false,
+        },
+    )
+}
+
+/// The same for an ssh whose other streams are used too: the remote code editor's.
+pub(crate) fn gpui_spawn_lasting_ssh(
+    command: &mut Command,
+    program: LastingProgram,
+) -> std::io::Result<LastingChild> {
+    let child = program.spawn(command)?;
     #[cfg(windows)]
     ghostex_paths::tailcat_forward::end_with_this_process(&child);
     Ok(child)
