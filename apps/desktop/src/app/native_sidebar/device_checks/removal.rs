@@ -1073,10 +1073,12 @@ impl GhostexGpuiApp {
         if checks.busy || checks.running.is_some() {
             checks.pending_refresh = true
         } else {
-            // The others stay on the page until the new reports arrive.
+            // The others stay on the page until the new reports arrive, and are checked again after
+            // that, as on opening the page.
             if let Some(id) = &id {
                 super::drop_saved(checks, id);
             }
+            checks.quiet_followup = true;
             self.request_device_checks(false, cx)
         }
         cx.notify()
