@@ -106,7 +106,7 @@ pub(crate) fn apply_session_state_update(
             object_from_value(json!({
                 "changed": false,
                 "projection": project_session_title_projection(&session),
-                "reason": "draft-agent-switch-in-progress",
+                "reason": DRAFT_AGENT_SWITCH_REASON,
                 "session": session.clone(),
             })),
             session,

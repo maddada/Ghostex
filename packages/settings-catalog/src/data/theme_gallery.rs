@@ -15,6 +15,9 @@ use crate::json::J;
 /// CDXC:Theming 2026-12-14 DECISION:
 /// User: "i love the ghostex theme that i have on my windows pc a lot, please make this the 2nd theme after the default one (with the exact image and everything and even the bg dimming, literally everything)". Their Windows computer runs Orchid Dusk over its artwork, so Orchid Dusk is now an art theme second in the row, right after Default, with that computer's exact settings: the orchid-dusk artwork at dimming 45 and blur 0 drawn in Dither (`windowArtStyle`), glass tints 86 and 76, the slow dim Ink animation (speed 0.3, brightness 25) for Animated, and its own colours and Rose Pine terminal. Fonts stay out (CDXC:Theming 2026-11-21 below).
 ///
+/// CDXC:Theming 2026-12-30 DECISION:
+/// User: "Please replace the settings for the second theme with the one I have right now applied on my Mac 16." Their MacBook 16 ran Orchid Dusk with more of its artwork showing, so it keeps its id, name, artwork and colours and takes that computer's glass tints, 72 and 62 (86 and 76 before), and Animated background, Aurora at speed 1 and brightness 60 (Ink before). Supersedes those values of 2026-12-14. Whoever has Orchid Dusk keeps their own values until they pick it again or press Reset. That computer's light mode is a setup of its own (CDXC:Theming 2026-12-03 in setups.rs), so this stays a dark theme.
+///
 /// CDXC:Theming 2026-12-28 DECISION:
 /// User: "pls take my theme from mac 16 and set it as 3rd default theme". Their MacBook 16 runs Night Garden's artwork and text colours changed into a look of its own, so it is its own theme, Moss Garden, right after Orchid Dusk, with that computer's exact dark-mode settings: the deep green window colour at depth 96.5 with contrast 0.5, the night-garden artwork in Dither and black and white at dimming 75, and glass tints 77 and 67. Its light mode is Default's, so this stays a dark theme, and Night Garden stays as it was.
 ///
@@ -58,11 +61,11 @@ pub const THEME_GALLERY: J = J::Arr(&[
                 ("windowArtDim", J::Str("45")),
                 ("windowArtBlur", J::Str("0")),
                 ("windowArtStyle", J::Str("dither")),
-                ("windowGlassLiveStyleDark", J::Str("ink")),
-                ("windowGlassLiveSpeed", J::Str("0.3")),
-                ("windowGlassLiveBrightness", J::Str("25")),
-                ("windowGlassSidebarOpacityDark", J::Str("86")),
-                ("windowGlassWorkAreaTintDark", J::Str("76")),
+                ("windowGlassLiveStyleDark", J::Str("aurora")),
+                ("windowGlassLiveSpeed", J::Str("1")),
+                ("windowGlassLiveBrightness", J::Str("60")),
+                ("windowGlassSidebarOpacityDark", J::Str("72")),
+                ("windowGlassWorkAreaTintDark", J::Str("62")),
                 ("showActivePaneOutline", J::Str("false")),
                 ("workspaceActivePaneBorderColor", J::Str("#d69bb5")),
                 ("workspacePaneGap", J::Str("6")),

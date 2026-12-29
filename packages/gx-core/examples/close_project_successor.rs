@@ -230,5 +230,6 @@ fn row(id: &str, lifecycle_state: &str, is_browser: bool) -> SessionView {
         nesting: Default::default(),
         machine_fold: None,
         thread_of: None,
+        crew_working: false,
     }
 }
