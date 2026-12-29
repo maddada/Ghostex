@@ -31,12 +31,9 @@ const SESSION_VARIABLES: [&str; 2] = ["DBUS_SESSION_BUS_ADDRESS", "OMARCHY_PATH"
 
 /// The desktop variables a graphical child needs when gxserver's own environment has no live
 /// display; empty when it already has one (the child inherits it) or no desktop is found.
-///
-/// CDXC:Build 2026-12-29 WHY: always empty for a test server. It is started without the user's
-/// display so nothing it starts comes up on their screen (tooling/xtask/src/test_server/screen.rs),
-/// and this gave the display back.
+/// Always empty for a test server, which is started without the user's display on purpose.
 pub(crate) fn desktop_display_overrides() -> Vec<(String, String)> {
-    if ghostex_owner_keys::opted_in_to_file_store() {
+    if crate::config::is_test_server() {
         return Vec::new();
     }
     let own: Vec<(String, String)> = std::env::vars().collect();

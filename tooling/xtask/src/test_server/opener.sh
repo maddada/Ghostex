@@ -29,7 +29,7 @@ starts_test_copy() {
       --env | --arch | --stdin | --stdout | --stderr | -i | -o) [ $# -gt 1 ] && shift ;;
       --new | --background | --hide | --fresh | --wait-apps | -a) ;;
       --*) return 1 ;;
-      -*) case "${1#-}" in *[!ngjFW]*) return 1 ;; esac ;;
+      -*) case "${1#-}" in *[!ngjFWa]*) return 1 ;; esac ;;
       *)
         [ -z "$bundle" ] || return 1
         bundle=${1%/}
@@ -70,8 +70,9 @@ export DISPLAY
 for browser in chromium chromium-browser google-chrome-stable google-chrome; do
   command -v "$browser" >/dev/null || continue
   # A profile of its own: with the user's, the page would open in their running browser.
-  # No extensions: a computer can add some to every new profile, and one opened a sign-in page.
-  "$browser" "--user-data-dir=$folder/browser" --no-first-run --no-default-browser-check --disable-extensions \
+  # Guest mode has no extensions: a computer can add some to every new profile, and theirs opened
+  # sign-in pages (--guest didn't stop them).
+  "$browser" "--user-data-dir=$folder/browser" --no-first-run --no-default-browser-check --guest \
     --password-store=basic --ozone-platform=x11 "$page" >/dev/null 2>&1 </dev/null &
   break
 done

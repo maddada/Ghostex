@@ -19,23 +19,7 @@ pub struct Desktop {
 }
 
 /// The desktop session the app should open in, or why there is none.
-///
-/// CDXC:Build 2026-12-29 WHY: from a test server's `env.sh` the app opens on that test's own display
-/// with its environment. The systemd user manager's put it on the user's screen with their HOME and
-/// browser (test_server/screen.rs).
 pub fn find() -> Result<Desktop, String> {
-    let set = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
-    if set("GHOSTEX_OWNER_KEYS_STORE").as_deref() == Some("file") && set("GHOSTEX_HOME").is_some() {
-        let env: Vec<(String, String)> = std::env::vars().collect();
-        let display = live_display(&env).ok_or(
-            "this shell has a test server's env.sh loaded, and that server has no display of its own: start a display (Xvfb :150), then the server with `--display :150`",
-        )?;
-        return Ok(Desktop {
-            env,
-            via_systemd: false,
-            summary: format!("the test server's own display ({display})"),
-        });
-    }
     let manager = stdout_if_ok(Command::new("systemctl").args(["--user", "show-environment"]))
         .map(|text| parse_show_environment(&text));
     if let Some(env) = &manager {

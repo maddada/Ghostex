@@ -2216,7 +2216,7 @@ fn kill_own_programs(server: &Server, signalled: &[i32]) -> Vec<(i32, String)> {
     let browser = server.browser_argument();
     let processes =
         stdout_if_ok(Command::new("ps").args(["-axwwo", "pid=,command="])).unwrap_or_default();
-    processes
+    let ended: Vec<(i32, String)> = processes
         .lines()
         .filter_map(|line| {
             let (pid, command) = line.trim().split_once(' ')?;
@@ -2235,7 +2235,13 @@ fn kill_own_programs(server: &Server, signalled: &[i32]) -> Vec<(i32, String)> {
             let command: String = command.trim().chars().take(80).collect();
             Some((pid, format!("{command} (pid {pid})")))
         })
-        .collect()
+        .collect();
+    // `remove` deletes the folders next, and a browser still writes into its profile as it closes.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ended.iter().any(|(pid, _)| pid_alive(*pid as u32)) && Instant::now() < deadline {
+        sleep_ms(100);
+    }
+    ended
 }
 
 #[cfg(target_os = "macos")]
