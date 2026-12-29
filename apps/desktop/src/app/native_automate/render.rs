@@ -1,6 +1,7 @@
 //! The Automate page frame: the header (eyebrow, project title, the Automations / Runs / Triage
 //! tabs, refresh and + Automation), the notice line, and the list | detail split per tab.
 
+use super::layout::{DETAIL_MIN_WIDTH, LIST_MIN_WIDTH, PAGE_PADDING};
 use super::style::{
     AutomatePalette, ICON_ALERT, ICON_BELL, ICON_CLOCK, ICON_PLUS, ICON_REFRESH, ROW_RADIUS,
     empty_state, icon_button, secondary_button, truncated,
@@ -29,69 +30,91 @@ impl NativeAutomateView {
         // CDXC:Automations 2026-09-17 DECISION:
         // User: rename Automations Overview to All Automations, drop the Experimental label, and use Overview as the all-project page eyebrow. The project Automate surface still uses Automations so the page title is not repeated. This supersedes the 2026-06-30 eyebrow copy.
         let eyebrow = if all { "Overview" } else { "Automations" };
-        let tabs = h_flex().gap(px(4.0)).children(AutomateTab::ALL.map(|tab| {
-            let active = self.tab == tab;
-            let hover = p.foreground.opacity(0.8);
-            div()
-                .id(("automate-tab", tab as usize))
-                .h(px(32.0))
-                .px(px(12.0))
-                .flex()
-                .items_center()
-                .rounded(px(ROW_RADIUS))
-                .text_size(px(14.0))
-                .cursor_pointer()
-                .when(active, |this| this.bg(p.selected).text_color(p.foreground))
-                .when(!active, |this| {
-                    this.text_color(p.muted)
-                        .hover(move |this| this.text_color(hover))
+        let tabs = h_flex()
+            .flex_wrap()
+            .gap(px(4.0))
+            .children(AutomateTab::ALL.map(|tab| {
+                let active = self.tab == tab;
+                let hover = p.foreground.opacity(0.8);
+                div()
+                    .id(("automate-tab", tab as usize))
+                    .h(px(32.0))
+                    .px(px(12.0))
+                    .flex()
+                    .items_center()
+                    .rounded(px(ROW_RADIUS))
+                    .text_size(px(14.0))
+                    .cursor_pointer()
+                    .when(active, |this| this.bg(p.selected).text_color(p.foreground))
+                    .when(!active, |this| {
+                        this.text_color(p.muted)
+                            .hover(move |this| this.text_color(hover))
+                    })
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.set_tab(tab, cx);
+                    }))
+                    .child(tab.label())
+            }));
+        let narrow = self.is_narrow();
+        let titles = v_flex()
+            .flex_1()
+            .min_w_0()
+            .child(div().text_size(px(12.0)).text_color(p.muted).child(eyebrow))
+            .child(
+                truncated(title)
+                    .text_size(px(15.0))
+                    .text_color(p.foreground),
+            );
+        let buttons = h_flex()
+            .when(narrow, |this| this.flex_shrink_0())
+            .when(!narrow, |this| this.flex_1().min_w_0())
+            .justify_end()
+            .gap(px(6.0))
+            .when(show_controls, |this| {
+                this.child(icon_button(
+                    p,
+                    "automate-refresh",
+                    ICON_REFRESH,
+                    "Refresh automations",
+                    self.loading,
+                    |this: &mut Self, _window, cx| this.load(cx),
+                    cx,
+                ))
+                .when(self.state.is_some(), |this| {
+                    this.child(secondary_button(
+                        p,
+                        "automate-new",
+                        Some(ICON_PLUS),
+                        "Automation",
+                        |this: &mut Self, _window, cx| this.open_create_dialog(cx),
+                        cx,
+                    ))
                 })
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    this.set_tab(tab, cx);
-                }))
-                .child(tab.label())
-        }));
+            });
+        if narrow {
+            return v_flex()
+                .w_full()
+                .flex_shrink_0()
+                .gap(px(10.0))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .gap(px(16.0))
+                        .child(titles)
+                        .child(buttons),
+                )
+                .when(show_controls, |this| this.child(tabs))
+                .into_any_element();
+        }
         h_flex()
             .w_full()
             .flex_shrink_0()
             .items_center()
             .gap(px(16.0))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().text_size(px(12.0)).text_color(p.muted).child(eyebrow))
-                    .child(
-                        truncated(title)
-                            .text_size(px(15.0))
-                            .text_color(p.foreground),
-                    ),
-            )
+            .child(titles)
             .when(show_controls, |this| this.child(tabs))
-            .child(h_flex().flex_1().min_w_0().justify_end().gap(px(6.0)).when(
-                show_controls,
-                |this| {
-                    this.child(icon_button(
-                        p,
-                        "automate-refresh",
-                        ICON_REFRESH,
-                        "Refresh automations",
-                        self.loading,
-                        |this: &mut Self, _window, cx| this.load(cx),
-                        cx,
-                    ))
-                    .when(self.state.is_some(), |this| {
-                        this.child(secondary_button(
-                            p,
-                            "automate-new",
-                            Some(ICON_PLUS),
-                            "Automation",
-                            |this: &mut Self, _window, cx| this.open_create_dialog(cx),
-                            cx,
-                        ))
-                    })
-                },
-            ))
+            .child(buttons)
             .into_any_element()
     }
 
@@ -122,8 +145,27 @@ impl NativeAutomateView {
     }
 
     /// The list on the left and the detail on the right (`minmax(280px, 0.9fr)` |
-    /// `minmax(320px, 1.1fr)`), split by a hairline.
-    fn split(p: &AutomatePalette, list: AnyElement, detail: AnyElement) -> AnyElement {
+    /// `minmax(320px, 1.1fr)`), split by a hairline. Where both don't fit, the list, or the detail
+    /// behind a back bar once a row was opened that is still there (`opened`).
+    fn split(
+        &self,
+        p: &AutomatePalette,
+        list: AnyElement,
+        detail: AnyElement,
+        opened: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if self.shows_one_side() {
+            if !(self.detail_open && opened) {
+                return list;
+            }
+            return v_flex()
+                .size_full()
+                .min_h_0()
+                .child(self.render_back_bar(p, cx))
+                .child(div().flex_1().min_h_0().w_full().child(detail))
+                .into_any_element();
+        }
         h_flex()
             .size_full()
             .min_h_0()
@@ -131,7 +173,7 @@ impl NativeAutomateView {
             .child(
                 div()
                     .w(relative(0.45))
-                    .min_w(px(280.0))
+                    .min_w(px(LIST_MIN_WIDTH))
                     .h_full()
                     .min_h_0()
                     .border_r_1()
@@ -141,7 +183,7 @@ impl NativeAutomateView {
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(320.0))
+                    .min_w(px(DETAIL_MIN_WIDTH))
                     .h_full()
                     .min_h_0()
                     .child(detail),
@@ -174,7 +216,11 @@ impl NativeAutomateView {
         }
         let list = self.render_automation_list(p, state, cx);
         let detail = self.render_automation_detail(p, state, cx);
-        Self::split(p, list, detail)
+        let opened = state
+            .automations
+            .iter()
+            .any(|automation| Some(&automation.id) == self.selected_automation_id.as_ref());
+        self.split(p, list, detail, opened, cx)
     }
 
     fn render_runs_tab(
@@ -336,7 +382,8 @@ impl NativeAutomateView {
             run_list
         };
         let detail = self.render_run_detail(p, state, selected, cx);
-        Self::split(p, list, detail)
+        let opened = selected.is_some_and(|run| Some(&run.id) == self.selected_run_id.as_ref());
+        self.split(p, list, detail, opened, cx)
     }
 
     fn render_body(&self, p: &AutomatePalette, cx: &mut Context<Self>) -> AnyElement {
@@ -439,7 +486,8 @@ impl Render for NativeAutomateView {
             .bg(p.page)
             .font_family(p.font.clone())
             .text_color(p.foreground)
-            .p(px(20.0))
+            .p(px(PAGE_PADDING))
+            .child(self.width_probe(cx))
             .gap(px(14.0))
             .child(header)
             .children(notice)

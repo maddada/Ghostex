@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Automate fits a narrow pane.** The tabs get a line of their own, so Refresh and + Automation no longer cover Reminders. Where the list and the details don't fit side by side, click a row to open its details and go back with the arrow.
+
 ## 15.0.0 - 2026-12-29
 
 **Ghostex 15.0.0 is out.** It is a much smaller download, Ghostex Flow is easier to find your way around in, every answer you send from the Inbox has Undo, MP4 videos play in the Browser, Claude needs one sign-in a year on all your computers, and Hey Ghostex sends when you stop talking.
