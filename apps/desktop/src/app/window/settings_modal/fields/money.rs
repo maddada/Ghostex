@@ -37,7 +37,7 @@ pub(crate) fn plain_amount(usd: f64) -> String {
 /// "$1.20", "$5", or "under $0.01".
 pub(crate) fn dollars(usd: f64) -> String {
     if usd > 0.0 && (usd * 100.0).round() < 1.0 {
-        "under $0.01".to_string()
+        ghostex_i18n::tr("under $0.01").to_string()
     } else {
         format!("${}", plain_amount(usd))
     }

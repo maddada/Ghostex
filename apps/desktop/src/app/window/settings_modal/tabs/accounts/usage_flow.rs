@@ -9,8 +9,8 @@
 //! SEE-ALSO: server/src/accounts/usage_only/signin.rs.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    FieldStates, ROW_PADDING_X, RowSpec, SizedButtonSize, SizedButtonVariant, setting_row,
-    settings_note_row, settings_section, settings_sized_button, settings_text_input,
+    CONTROL_LANE_WIDTH, FieldStates, ROW_PADDING_X, RowSpec, SizedButtonSize, SizedButtonVariant,
+    setting_row, settings_note_row, settings_section, settings_sized_button, settings_text_input,
     switch_control,
 };
 use super::super::super::palette::SettingsPalette;
@@ -19,7 +19,6 @@ use super::client::ACCOUNT_SETUP_OWNER;
 use super::connect::spinner;
 use super::data::{Account, provider_label};
 use super::details_usage::usage_rows;
-use super::editor::DETAIL_CONTROL_WIDTH;
 use super::menus::MenuRow;
 use super::widgets::{TagTone, account_logo, account_text, status_tag};
 use super::{AccountsTab, Pane};
@@ -960,14 +959,7 @@ impl AccountsTab {
             SharedString::from(format!("account-editor-{id}-name-row")),
             RowSpec::new("Name").description("Saves when you press Enter or click away."),
             None,
-            settings_text_input(
-                p,
-                &name_input,
-                Some(DETAIL_CONTROL_WIDTH),
-                false,
-                window,
-                cx,
-            ),
+            settings_text_input(p, &name_input, Some(CONTROL_LANE_WIDTH), false, window, cx),
             cx,
         )];
         if !account.user_disabled() {

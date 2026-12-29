@@ -14,7 +14,7 @@ use super::published_page::DocsPageSource;
 use crate::app::core::*;
 use crate::app::element::cef_surface::*;
 use crate::app::window::visual_page_modal::kept_draft::{
-    PageCopy, READ_EVERY, kept_key, read_page, send_kept,
+    PageCopy, READ_EVERY, index_has, kept_key, read_page, send_kept,
 };
 use crate::app::window::visual_page_modal::page_id;
 
@@ -39,6 +39,10 @@ impl GhostexGpuiApp {
         let Some(key) = page_key(source) else {
             return;
         };
+        // No copy kept for this page: it loads at once (`KeptIndex`).
+        if index_has(&key) == Some(false) {
+            return;
+        }
         // Looked for off the app's thread; a page with no copy waits only for that read.
         if self.native_docs.page_drafts_sending.contains(&key) {
             return;

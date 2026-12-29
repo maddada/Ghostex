@@ -11,7 +11,7 @@ use crate::session_chat_notice::{
     SessionChatTerminalNoticeSeverity, SessionChatTerminalNoticeSource,
     SESSION_CHAT_NOTICE_PERMISSION_PROMPT,
 };
-use crate::session_chat_send::AskAnswerKeyGroup;
+use crate::session_chat_send::{answer_labels, AskAnswerKeyGroup};
 
 const EMPRYO_ASK_TOOL: &str = "ask_user";
 const ENTER: &str = "\r";
@@ -228,7 +228,7 @@ pub fn empryo_approval_answer_key(screen_text: &str, index: usize) -> Option<Str
 }
 
 /// Keys that answer the question card from the panel on screen, or `None` when that panel no
-/// longer asks it. A picked row wins; free text goes through the `Other…` row.
+/// longer asks it. Free text goes through the `Other…` row.
 pub fn build_empryo_ask_answer_keys(
     screen_text: &str,
     questions: &[SessionChatQuestion],
@@ -240,16 +240,17 @@ pub fn build_empryo_ask_answer_keys(
         return None;
     }
     let selection = selections.first();
-    if let Some(index) = selection
-        .and_then(|selection| selection.indices.first().copied())
-        .filter(|index| *index < panel.options.len())
-    {
+    let typed = selection
+        .and_then(|selection| selection.other.as_deref())
+        .is_some_and(|text| !text.trim().is_empty() && panel.other);
+    if !typed {
+        let index = selection
+            .and_then(|selection| selection.indices.first().copied())
+            .filter(|index| *index < panel.options.len())?;
         return Some(pick_keys(&panel, index));
     }
-    let other = selection
-        .and_then(|selection| selection.other.as_deref())
-        .map(str::trim)
-        .filter(|text| !text.is_empty() && panel.other)?;
+    // One value: a picked label joins the words (`answer_labels`).
+    let other = answer_labels(question, selection).join(", ");
     let mut keys = pick_keys(&panel, panel.options.len());
     // Typed, never pasted: Empryo attaches the clipboard's image to any text paste (see
     // `build_empryo_input_bytes`). The answer box is one line, so line breaks become spaces.
