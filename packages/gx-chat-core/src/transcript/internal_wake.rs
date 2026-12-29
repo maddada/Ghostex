@@ -152,6 +152,11 @@ const NOTICES: &[&[&str]] = &[
         "Standing instructions, memory rules and playbook overrides were not copied. No action needed.",
     ],
     &[
+        "Ghostex coordinator handover: your open work (",
+        ") moved to \"",
+        "Finished work stays here as history. No action needed.",
+    ],
+    &[
         "Ghostex verified handoff ",
         " committed: your work and role routing now belong to ",
         "any late message or report will route to the successor. No action needed.",
