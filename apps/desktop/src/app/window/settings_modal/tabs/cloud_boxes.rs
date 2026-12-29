@@ -520,7 +520,11 @@ impl CloudBoxesTab {
             )
         } else if checking {
             awaited = Some(if was_on {
-                "Docker running · No cloud set up".to_string()
+                [
+                    ghostex_i18n::tr("Docker running"),
+                    ghostex_i18n::tr("No cloud set up"),
+                ]
+                .join(" · ")
             } else {
                 offer()
             });
