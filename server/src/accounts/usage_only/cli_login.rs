@@ -143,10 +143,20 @@ fn operate(
         .and_then(UsageProvider::parse)
         .ok_or_else(|| bad("Unknown provider."))?;
     let home = paths.home_dir.clone();
+    // CDXC:AgentProviders 2026-12-29 WHY: Settings › Accounts on another of the user's computers signs Antigravity in here (GitHub #2960). It reaches this gxserver as the owner's app, so it says so itself (`fromAnotherDevice`), and a Switch Google account running here stays this computer's (Q230, Q326): as for a paired phone, its page and code id are left out and Cancel is refused.
+    let elsewhere = params.get("fromAnotherDevice").and_then(Value::as_bool) == Some(true)
+        || params.get(super::ON_PHONE).and_then(Value::as_bool) != Some(false);
+    let answer = |now: bool| {
+        let mut view = answer(paths, provider, now);
+        if elsewhere {
+            crate::agent_sign_in::hide_switch_from_phone(&mut view);
+        }
+        view
+    };
     match operation {
         "cliLoginStatus" => {
             let now = params.get("now").and_then(Value::as_bool) == Some(true);
-            Ok(answer(paths, provider, now))
+            Ok(answer(now))
         }
         "cliLoginStart" => {
             let (agent, _) = cli(provider)
@@ -156,18 +166,18 @@ fn operate(
                     "Antigravity works only on Linux, macOS and Windows computers.",
                 ));
             }
-            crate::agent_sign_in::start_from_accounts(&home, agent).map_err(bad)?;
-            Ok(answer(paths, provider, false))
+            crate::agent_sign_in::start_from_accounts(&home, agent, elsewhere).map_err(bad)?;
+            Ok(answer(false))
         }
         "cliLoginCancel" => {
             if let Some((agent, _)) = cli(provider) {
                 if agent == "antigravity" {
-                    crate::agent_sign_in::cancel_antigravity(false).map_err(bad)?;
+                    crate::agent_sign_in::cancel_antigravity(elsewhere).map_err(bad)?;
                 } else {
                     crate::agent_sign_in::chat_stop(agent).map_err(bad)?;
                 }
             }
-            Ok(answer(paths, provider, false))
+            Ok(answer(false))
         }
         _ => Err(bad("Unknown sign-in operation.")),
     }

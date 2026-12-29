@@ -127,6 +127,14 @@ fn read_and_keep(
     Ok(stored)
 }
 
+/// Whether no message waits in the chat's queue, read whole and now.
+pub(crate) fn is_surely_empty(db: &Connection, project_id: &str, session_id: &str) -> bool {
+    matches!(
+        read_from_database(db, project_id, session_id),
+        Ok((queue, true)) if queue.prompts.is_empty()
+    )
+}
+
 /// The chat's queue, and whether every part of it could be read. A part that could not is empty for
 /// this once, and nothing is kept.
 fn read_from_database(

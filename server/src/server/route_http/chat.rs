@@ -52,6 +52,26 @@ pub(super) async fn route_chat_http(
                     .to_string()
             };
             let (project_id, session_id) = (ids("projectId"), ids("sessionId"));
+            // A linked computer and a guest hold nothing awake, so their reading tells.
+            let opener = match &caller {
+                Principal::Device { device_id } => Some(device_id),
+                Principal::Peer { server_id, .. } => Some(server_id),
+                Principal::Guest { share_id } => Some(share_id),
+                _ => None,
+            };
+            if let Some(opener) = opener.cloned() {
+                let (state, chat) = (state.clone(), (project_id.clone(), session_id.clone()));
+                crate::server::blocking_section(move || {
+                    crate::new_chat_openers::note_in(
+                        &state.paths,
+                        &state.metadata.server_id,
+                        &chat.0,
+                        &chat.1,
+                        &opener,
+                    );
+                })
+                .await;
+            }
             let owner_view = caller.has(crate::security::Capability::OwnerSecrets);
             let routed = handle_read_session_chat_http(
                 &state,

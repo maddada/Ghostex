@@ -895,7 +895,7 @@ pub(crate) fn handle_agent_hook_http(
     */
     let result = match endpoint_path.as_str() {
         "/api/installAgentHooks" => install_agent_hooks(&state.paths, &params),
-        "/api/uninstallAgentHooks" => uninstall_agent_hooks(&state.paths, &params),
+        "/api/uninstallAgentHooks" => uninstall_agent_hooks_for_server(state, &params),
         _ => read_agent_hook_status(&state.paths, &params),
     };
     match result {

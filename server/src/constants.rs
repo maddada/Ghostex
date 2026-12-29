@@ -267,5 +267,6 @@ pub const GXSERVER_MIGRATION_IDS: &[&str] = &[
     "0117_session_chat_model_selection_failing_since",
     "0118_achievements",
     "0119_achievement_notices",
+    "0120_new_chat_openers",
     "0122_session_chat_queue_comes_back",
 ];

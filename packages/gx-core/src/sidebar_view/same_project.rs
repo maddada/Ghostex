@@ -15,7 +15,7 @@ use crate::{MachineId, ProjectKey};
 /// What a project is told apart by, as in the merge (`identity_of` in merged.rs): its origin and
 /// its folder in the repository. `None` for one that is only itself: a worktree, a bot, or a
 /// folder with no origin.
-fn identity(project: &PresentationProject) -> Option<RepoIdentity> {
+pub(crate) fn identity(project: &PresentationProject) -> Option<RepoIdentity> {
     if project.is_home
         || project.is_no_project
         || project.worktree.is_some()
