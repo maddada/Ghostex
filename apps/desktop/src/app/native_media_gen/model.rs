@@ -85,6 +85,8 @@ pub(super) struct ModelOption {
     pub(super) quality_tier: String,
     pub(super) included_in_plan: bool,
     pub(super) est_cost_usd: Option<f64>,
+    /// The computer doesn't know the price, and the ones here are only a guess.
+    pub(super) price_is_a_guess: bool,
     pub(super) est_cost_per_sec_usd: Option<f64>,
     pub(super) kinds: Vec<String>,
     pub(super) sound: Option<SoundFacts>,
@@ -169,7 +171,7 @@ impl GalleryItem {
 
     pub(super) fn cost_text(&self) -> String {
         if self.included_in_plan {
-            "Included".to_string()
+            tr("Included").to_string()
         } else {
             let c = self.actual_cost_usd.unwrap_or(self.est_cost_usd);
             format!("${c:.3}")
@@ -406,6 +408,7 @@ impl MediaGenPage {
                     quality_tier: m["qualityTier"].as_str().unwrap_or("").to_string(),
                     included_in_plan: m["includedInPlan"].as_bool().unwrap_or(false),
                     est_cost_usd: m["estCostUsd"].as_f64(),
+                    price_is_a_guess: m["priceIsAGuess"].as_bool().unwrap_or(false),
                     est_cost_per_sec_usd: m["estCostPerSecUsd"].as_f64(),
                     kinds: m["kinds"]
                         .as_array()
@@ -451,7 +454,7 @@ impl MediaGenPage {
         }
         let prompt = self.prompt_text(cx);
         let source = self.ref_image_input.read(cx).value().trim().to_string();
-        let model = self.first_spec(cx);
+        let model = self.first_spec();
         let missing = if prompt.is_empty() {
             Some(tr("Write what you want first."))
         } else if self.kind == GenKind::Edit && source.is_empty() {
@@ -528,6 +531,10 @@ impl MediaGenPage {
                             if let Some((_, why)) = &mut page.banner {
                                 *why = format!("{so_far} {why}");
                             }
+                            // The next press makes only what is left.
+                            if page.bar.count == count {
+                                page.bar.count = count - made;
+                            }
                         }
                         // The ones already made stay, also when a later one fails.
                         if !last || (failed && made > 0) {
@@ -562,11 +569,12 @@ impl MediaGenPage {
                     match fb {
                         Some(why) => match val.get("costNote").and_then(Value::as_str) {
                             Some(note) => note.to_string(),
-                            None => format!(
-                                "The first model couldn't make it, so the second one did: {why}"
+                            None => tr_args(
+                                "The first model couldn't make it, so the second one did: {why}",
+                                &[("why", why)],
                             ),
                         },
-                        None => "Saved in your pictures, videos and sounds.".to_string(),
+                        None => tr("Saved in your pictures, videos and sounds.").to_string(),
                     },
                 ));
                 // In a narrow pane the details would cover the gallery.

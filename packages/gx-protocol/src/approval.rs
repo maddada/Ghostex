@@ -230,51 +230,18 @@ pub enum AsksWhen {
 
 /*
 CDXC:Security 2026-11-10 DECISION:
-User (Q2140 = B, then Q2173 for Settings > Agent Permissions' "What always asks you"): only what lets someone new in asks for an Approve. This list is the rule: gxserver's `SecurityState::skips_approval` (server/src/security/policy.rs) asks for exactly these actions and nothing else, and Settings > Permissions shows each line as written here, so the page can't drift from the code. Add or remove an action here and both follow.
+User (Q2140 = B, then Q2173 for Settings > Agent Permissions' "What always asks you"): only what lets someone new in asks for an Approve. This list is the rule: gxserver's `SecurityState::skips_approval` (server/src/security/policy.rs) asks for exactly these actions and nothing else. The docs list each one in plain words (ghostex.dev/docs/customize/agent-permissions, "What always asks you"; Settings links there since 2026-12-29), so add or remove its line there when you change this list.
 */
-/// Every action that still asks for an Approve under option B, with when it asks and the line
-/// Settings > Agent Permissions shows for it.
-pub const STILL_ASKS: &[(SensitiveAction, AsksWhen, &str)] = &[
-    (
-        SensitiveAction::UseLocalExecutor,
-        AsksWhen::Always,
-        "A request to use this computer’s local Executor for all workspaces",
-    ),
-    (
-        SensitiveAction::InstallExecutor,
-        AsksWhen::Always,
-        "A request to install Executor for your account on this computer",
-    ),
-    (
-        SensitiveAction::PairingApproveDevice,
-        AsksWhen::Always,
-        "A phone or computer asking to pair with this computer",
-    ),
-    (
-        SensitiveAction::CollabApproveGuestMessage,
-        AsksWhen::Always,
-        "A Collab guest's message, when the share is set to Ask me",
-    ),
-    (
-        SensitiveAction::EasyConnectEnable,
-        AsksWhen::AgentAsks,
-        "An agent turning on Easy Connect (the first time only)",
-    ),
-    (
-        SensitiveAction::EasyConnectAllowList,
-        AsksWhen::AgentAsks,
-        "An agent letting another device connect through Easy Connect",
-    ),
-    (
-        SensitiveAction::CollabShareChat,
-        AsksWhen::AgentAsks,
-        "An agent sharing a chat through Collab, or showing a share's link again",
-    ),
-    (
-        SensitiveAction::CollabEnableSendMode,
-        AsksWhen::AgentAsks,
-        "An agent letting a share's guests send messages without your approval",
-    ),
+/// Every action that still asks for an Approve under option B, with when it asks.
+pub const STILL_ASKS: &[(SensitiveAction, AsksWhen)] = &[
+    (SensitiveAction::UseLocalExecutor, AsksWhen::Always),
+    (SensitiveAction::InstallExecutor, AsksWhen::Always),
+    (SensitiveAction::PairingApproveDevice, AsksWhen::Always),
+    (SensitiveAction::CollabApproveGuestMessage, AsksWhen::Always),
+    (SensitiveAction::EasyConnectEnable, AsksWhen::AgentAsks),
+    (SensitiveAction::EasyConnectAllowList, AsksWhen::AgentAsks),
+    (SensitiveAction::CollabShareChat, AsksWhen::AgentAsks),
+    (SensitiveAction::CollabEnableSendMode, AsksWhen::AgentAsks),
     /*
     CDXC:Storage 2026-12-16 DECISION:
     User, on Storage removing folders on another computer ("Yes, to that computer's Trash", then Q1694 "Delete for real, safe items only"): a removal or a scanner install that reaches this computer through another computer's relay needs the owner's signed approval; your own devices' Storage page confirms its own deletes and never asks. This adds one line to the 2026-11-10 list of what still asks.
@@ -282,74 +249,42 @@ pub const STILL_ASKS: &[(SensitiveAction, AsksWhen, &str)] = &[
     (
         SensitiveAction::StorageFromAnotherComputer,
         AsksWhen::AgentAsks,
-        "Another computer or an agent deleting files here through Storage, or installing its disk scanner",
     ),
     /*
     CDXC:AgentControls 2026-12-24 DECISION:
     User (Q2477): picked "Which model new threads use" ("asks first"), "Turn features and extensions on or off" ("turning on asks first") and "Reconnect or wake a computer" ("waking asks first") from the Live page of what agents may control. These three lines add to the 2026-11-10 list of what still asks.
     */
-    (
-        SensitiveAction::ChangeThreadModels,
-        AsksWhen::AgentAsks,
-        "An agent changing which model new threads use",
-    ),
-    (
-        SensitiveAction::TurnOnFeature,
-        AsksWhen::AgentAsks,
-        "An agent turning on a feature or an extension",
-    ),
-    (
-        SensitiveAction::WakeComputer,
-        AsksWhen::AgentAsks,
-        "An agent waking one of your computers",
-    ),
+    (SensitiveAction::ChangeThreadModels, AsksWhen::AgentAsks),
+    (SensitiveAction::TurnOnFeature, AsksWhen::AgentAsks),
+    (SensitiveAction::WakeComputer, AsksWhen::AgentAsks),
     /*
     CDXC:RemotePairing 2026-12-25 DECISION:
     User, on what a phone may do with the mesh: "The phone asks, a computer approves". The phone's request waits until Approve is pressed in Ghostex on one of the user's computers, whose app signs the change; the phone never gets the power itself. This line adds to the 2026-11-10 list of what still asks.
     */
-    (
-        SensitiveAction::MeshChange,
-        AsksWhen::Always,
-        "A phone asking to change your computers or a computer’s Agent access",
-    ),
+    (SensitiveAction::MeshChange, AsksWhen::Always),
     /*
     CDXC:CloudBoxes 2026-12-25 DECISION:
     User, on which projects an agent may run on the cloud boxes: "ask per project". This line adds to the 2026-11-10 list of what still asks.
     */
-    (
-        SensitiveAction::UseCloudBoxes,
-        AsksWhen::AgentAsks,
-        "An agent running a project's commands on your cloud boxes (once for each project)",
-    ),
+    (SensitiveAction::UseCloudBoxes, AsksWhen::AgentAsks),
     /*
     CDXC:CloudBoxes 2026-12-25 DECISION:
     User, on the daily limit of those boxes: "Make it 20 by default and allow agent to show me a ping to change it if needed if i accept it raises". A terminal gets the card too: an agent types there as well.
     */
-    (
-        SensitiveAction::RaiseCloudLimit,
-        AsksWhen::AgentAsks,
-        "An agent or a terminal asking to raise the daily limit of your cloud boxes, or to start one past it or without a known price",
-    ),
+    (SensitiveAction::RaiseCloudLimit, AsksWhen::AgentAsks),
     /*
     CDXC:OutsideApps 2026-12-30 DECISION:
     User, on the Live page about letting other apps in: "address": tunnel and own, "who": everyone, with the page's rule that a message to a chat that skips permissions waits for their yes. This line adds to the 2026-11-10 list of what still asks.
     */
-    (
-        SensitiveAction::OutsideAppMessage,
-        AsksWhen::Always,
-        "An app you connected writing in a chat that acts without asking you",
-    ),
+    (SensitiveAction::OutsideAppMessage, AsksWhen::Always),
 ];
-
-/// The line under the list: what doesn't ask.
-pub const STILL_ASKS_CLOSING: &str = "Your own clicks never ask.";
 
 /// When `action` asks for an Approve ([`STILL_ASKS`]); `None` when it never asks.
 pub fn asks_when(action: &SensitiveAction) -> Option<AsksWhen> {
     STILL_ASKS
         .iter()
-        .find(|(listed, ..)| listed == action)
-        .map(|(_, when, _)| *when)
+        .find(|(listed, _)| listed == action)
+        .map(|(_, when)| *when)
 }
 
 open_string_enum! {

@@ -87,7 +87,7 @@ pub fn session_status_group(row: &SessionRow) -> StatusGroup {
 }
 
 fn status_group_with(row: &SessionRow, policy: GroupingPolicy) -> StatusGroup {
-    let waits_for_input = row.activity == "attention"
+    let waits_for_input = (row.activity == "attention" || row.finished_turn_held)
         && match &row.attention_kind {
             Some(AttentionKind::Finished) => {
                 policy.finished_handover_is_input_wait && row.attention_handover_needs_you
@@ -95,6 +95,11 @@ fn status_group_with(row: &SessionRow, policy: GroupingPolicy) -> StatusGroup {
             Some(AttentionKind::NeedsInput) => true,
             Some(AttentionKind::Other(_)) | None => policy.unknown_attention_is_input_wait,
         };
+    // A coordinator whose dot is held back while its workers work keeps its place in Needs you.
+    let held_wait = waits_for_input
+        && row.finished_turn_held
+        && !row.muted
+        && row.quota_wait_state.as_deref() != Some("waiting");
     match unified_status(row) {
         Some(UnifiedStatus::Approval) => StatusGroup::NeedsYou,
         Some(UnifiedStatus::Question) => StatusGroup::Question,
@@ -102,6 +107,7 @@ fn status_group_with(row: &SessionRow, policy: GroupingPolicy) -> StatusGroup {
             StatusGroup::NeedsYou
         }
         Some(UnifiedStatus::Failed) => StatusGroup::Error,
+        Some(UnifiedStatus::Waiting) | None if held_wait => StatusGroup::NeedsYou,
         Some(UnifiedStatus::Working | UnifiedStatus::Waiting) => StatusGroup::Working,
         Some(UnifiedStatus::Done) if waits_for_input => StatusGroup::NeedsYou,
         Some(UnifiedStatus::Done) => StatusGroup::Finished,

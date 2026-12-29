@@ -91,6 +91,9 @@ fn issue_read_sized(
     {
         params.insert("cutToolOutputs".to_string(), Value::Bool(true));
     }
+    if crate::composer::page_box::is_page_box(state) {
+        params.insert("omitPictures".to_string(), Value::Bool(true));
+    }
     if let Some(offset) = before_offset {
         params.insert("beforeOffset".to_string(), Value::from(offset));
     }
