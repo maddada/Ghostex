@@ -294,6 +294,17 @@ pub struct GroupView {
     /// The project's coordinator while it is the only chat the unfolded project would list, which a
     /// click on the header then opens (`assemble.rs` `mark_only_coordinators`).
     pub only_coordinator: Option<String>,
+    /// Unfolding the project would show nothing but its `only_coordinator`, so it stays folded and
+    /// its chevron is dimmed.
+    pub nothing_to_unfold: bool,
+}
+
+impl GroupView {
+    /// Whether the list draws the group folded. `core.collapsed` stays what the user left it at, so
+    /// the project is as they had it once it holds a second chat.
+    pub fn is_folded(&self) -> bool {
+        self.core.collapsed || self.nothing_to_unfold
+    }
 }
 
 /// The facts a Space decides a group's visibility from (`space_claims_project`).
