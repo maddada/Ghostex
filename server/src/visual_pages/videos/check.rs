@@ -73,15 +73,45 @@ fn made(video: &str, reader: Reader) -> Option<Copy> {
 const VISITOR_MAX_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// Who waits for a copy. Each has a line of its own, so the user never waits behind a visitor of
-/// a shared page.
+/// a shared page, except for the copy of the very same film ([`Maker`]).
 #[derive(Clone, Copy)]
 enum Reader {
     Own,
     Visitor,
 }
 
+/// The recordings whose copies are being made now, for any reader or ahead of one.
+static MAKING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+
+/// The only one making the copy of this recording, until dropped (also by a panic).
+struct Maker<'a>(&'a str);
+
+impl<'a> Maker<'a> {
+    /// Waits while somebody else makes the same copy. BLOCKING.
+    fn of(video: &'a str) -> Self {
+        while !MAKING
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(video.to_string())
+        {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Self(video)
+    }
+}
+
+impl Drop for Maker<'_> {
+    fn drop(&mut self) {
+        MAKING
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(self.0);
+    }
+}
+
 /// Makes the copy of the recording at `video`, unless it is known already. BLOCKING.
 fn make(video: &str, reader: Reader) -> Copy {
+    let _maker = Maker::of(video);
     if let Some(copy) = made(video, reader) {
         return copy;
     }
@@ -136,8 +166,11 @@ fn ahead(video: &str) -> Copy {
     if let Some(copy) = made(video, Reader::Own) {
         return copy;
     }
-    if under_way(&AHEAD.lock().unwrap_or_else(PoisonError::into_inner)) {
-        return Copy::Making;
+    {
+        let line = AHEAD.lock().unwrap_or_else(PoisonError::into_inner);
+        if line.working && under_way(&line) {
+            return Copy::Making;
+        }
     }
     let (Some(file), Some(converter)) = (files::resolve(video), Converter::here()) else {
         return Copy::None;
@@ -160,8 +193,8 @@ fn ahead(video: &str) -> Copy {
         line.waiting.push_back(video.to_string());
     }
     if !line.working {
-        line.working = true;
-        std::thread::spawn(work_ahead);
+        // Without a thread the film keeps its place, and the next look tries again.
+        line.working = std::thread::Builder::new().spawn(work_ahead).is_ok();
     }
     Copy::Making
 }
@@ -175,16 +208,17 @@ fn work_ahead() {
             line.now.clone()
         };
         let Some(video) = next else { return };
-        // A panic must not leave `now` set: readers of that film wait for it.
+        // A panic must not end this line for the films after it.
         let _ = std::panic::catch_unwind(|| make(&video, Reader::Own));
     }
 }
 
 /// Has the copies made that the recordings of a page just published need.
 pub(crate) fn prepare_copies(html: &str) {
-    let videos: HashSet<String> = page_video_links(html).into_iter().collect();
+    let videos = page_video_links(html);
     if !videos.is_empty() {
-        std::thread::spawn(move || {
+        // The page is saved already: without a thread its films are looked at when it is opened.
+        let _ = std::thread::Builder::new().spawn(move || {
             for video in videos {
                 ahead(&video);
             }
@@ -206,16 +240,6 @@ async fn playable_copy(video: String, reader: Reader) -> Copy {
         tokio::task::spawn_blocking(move || {
             // Held to the end of the conversion, also when the wait below gives up on it.
             let _turn = turn;
-            // The same film may be under way ahead of any reader: wait for that one.
-            while AHEAD
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .now
-                .as_ref()
-                == Some(&video)
-            {
-                std::thread::sleep(Duration::from_millis(100));
-            }
             make(&video, reader)
         })
         .await
