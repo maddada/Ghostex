@@ -144,6 +144,15 @@ struct RestartableHost {
 
 impl RestartableHost {
     fn open(state: Arc<AppState>, project: &str, session: &str) -> Self {
+        Self::open_with_events(state, project, session, None)
+    }
+
+    fn open_with_events(
+        state: Arc<AppState>,
+        project: &str,
+        session: &str,
+        events: Option<(String, Arc<StdMutex<Vec<String>>>)>,
+    ) -> Self {
         let old_taken = Arc::new(StdMutex::new(Vec::new()));
         let new_taken = Arc::new(StdMutex::new(Vec::new()));
         let sleeps = Arc::new(AtomicUsize::new(0));
@@ -160,12 +169,18 @@ impl RestartableHost {
         let sid = session.to_string();
         login_expired::test_lifecycle::set(project, session, move |path| {
             if path == "/api/sleepSession" {
+                if let Some((label, log)) = &events {
+                    log.lock().unwrap().push(format!("sleep:{label}"));
+                }
                 hook_sleeps.fetch_add(1, Ordering::SeqCst);
                 if let Some(task) = hook_holder.lock().unwrap().take() {
                     task.abort();
                 }
                 true
             } else if path == "/api/wakeSession" {
+                if let Some((label, log)) = &events {
+                    log.lock().unwrap().push(format!("wake:{label}"));
+                }
                 let n = hook_wakes.fetch_add(1, Ordering::SeqCst) + 1;
                 let fresh = Self::spawn_host(
                     hook_state.clone(),
@@ -314,7 +329,7 @@ async fn hold_and_reconnect_sends_waiting_messages_once_in_order_across_restart(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn recovery_pass_restarts_running_chat_so_old_process_gets_nothing_and_frees_sleeping_chat() {
+async fn recovery_pass_restarts_running_chats_together_and_frees_sleeping_chat() {
     let hold_at = Utc::now() - ChronoDuration::minutes(10);
     let chat = Chat::new(
         "claude",
@@ -324,32 +339,61 @@ async fn recovery_pass_restarts_running_chat_so_old_process_gets_nothing_and_fre
             "accountRecovery": login_expired_hold(hold_at),
         }),
     );
-    // Add a sleeping chat on the same account with an old stuck hold too.
-    let sleeping_id = {
+    // Add a second running held chat and a sleeping held chat on the same account.
+    let (sid_b, sleeping_id) = {
         let db = open_gxserver_database(&chat.state.paths).unwrap();
         let repo = DomainRepository::new(&db, chat.state.metadata.server_id.as_str());
-        repo.create_session(
-            json!({
-                "projectId": chat.project,
-                "kind": "agent",
-                "agentId": "claude",
-                "title": "Sleeping stuck chat",
-                "lifecycleState": "sleeping",
-                "runtimeSettings": {
-                    "agentName": "claude",
-                    "accountId": "claude:1",
-                    "accountSlot": "1",
-                    "accountRecovery": login_expired_hold(hold_at),
-                },
-            })
-            .as_object()
-            .unwrap(),
-            false,
-        )
-        .unwrap()["sessionId"]
+        let running_b = repo
+            .create_session(
+                json!({
+                    "projectId": chat.project,
+                    "kind": "agent",
+                    "agentId": "claude",
+                    "title": "Second running stuck chat",
+                    "lifecycleState": "running",
+                    "runtimeSettings": {
+                        "agentName": "claude",
+                        "agentActivity": { "activity": "idle" },
+                        "nonCliMode": true,
+                        "acpMode": true,
+                        "acpFamily": "claude",
+                        "accountId": "claude:1",
+                        "accountSlot": "1",
+                        "accountRecovery": login_expired_hold(hold_at),
+                    },
+                })
+                .as_object()
+                .unwrap(),
+                false,
+            )
+            .unwrap()["sessionId"]
             .as_str()
             .unwrap()
-            .to_string()
+            .to_string();
+        let sleeping = repo
+            .create_session(
+                json!({
+                    "projectId": chat.project,
+                    "kind": "agent",
+                    "agentId": "claude",
+                    "title": "Sleeping stuck chat",
+                    "lifecycleState": "sleeping",
+                    "runtimeSettings": {
+                        "agentName": "claude",
+                        "accountId": "claude:1",
+                        "accountSlot": "1",
+                        "accountRecovery": login_expired_hold(hold_at),
+                    },
+                })
+                .as_object()
+                .unwrap(),
+                false,
+            )
+            .unwrap()["sessionId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        (running_b, sleeping)
     };
     write_registry(
         &chat.state,
@@ -361,9 +405,22 @@ async fn recovery_pass_restarts_running_chat_so_old_process_gets_nothing_and_fre
         )],
         true,
     );
-    let host = RestartableHost::open(chat.state.clone(), &chat.project, &chat.session);
-    chat.until("old host live", |chat| {
+    let events = Arc::new(StdMutex::new(Vec::<String>::new()));
+    let host_a = RestartableHost::open_with_events(
+        chat.state.clone(),
+        &chat.project,
+        &chat.session,
+        Some(("A".to_string(), events.clone())),
+    );
+    let host_b = RestartableHost::open_with_events(
+        chat.state.clone(),
+        &chat.project,
+        &sid_b,
+        Some(("B".to_string(), events.clone())),
+    );
+    chat.until("old hosts live", |chat| {
         crate::acp::channel::live(&chat.project, &chat.session, "send").is_some()
+            && crate::acp::channel::live(&chat.project, &sid_b, "send").is_some()
     })
     .await;
     let _queue = chat.runs_queue();
@@ -371,16 +428,23 @@ async fn recovery_pass_restarts_running_chat_so_old_process_gets_nothing_and_fre
         let answer = chat.write(text).await;
         assert_eq!(answer["queuedReason"], "accountRecovery", "{answer}");
     }
+    assert_eq!(
+        write_for(&chat.state, &chat.project, &sid_b, "b-one").await["queuedReason"],
+        "accountRecovery"
+    );
     first_waits_for_sign_in(&chat).await;
+    first_waits_for_sign_in_on(&chat.state, &chat.project, &sid_b).await;
 
-    // While the account is still marked expired, the pass keeps the hold.
+    // While the account is still marked expired, the pass keeps every hold.
     recovery::collect(&chat.state, false, None).unwrap();
     assert_eq!(chat.runtime("/accountRecovery/status"), "needsAttention");
-    assert_eq!(host.sleeps.load(Ordering::SeqCst), 0);
-    assert!(host.old_taken.lock().unwrap().is_empty());
+    assert_eq!(host_a.sleeps.load(Ordering::SeqCst), 0);
+    assert_eq!(host_b.sleeps.load(Ordering::SeqCst), 0);
+    assert!(host_a.old_taken.lock().unwrap().is_empty());
+    assert!(host_b.old_taken.lock().unwrap().is_empty());
 
-    // Sign in succeeds while a card/Settings restart is in flight: the recovery pass leaves the
-    // running chat alone until that sign-in finishes, while still freeing the sleeping chat.
+    // Sign in succeeds while a card/Settings restart is in flight: the recovery pass leaves BOTH
+    // running AND sleeping chats on the account alone until that sign-in finishes.
     {
         let db = open_gxserver_database(&chat.state.paths).unwrap();
         login_expired::signed_in(&chat.state, &db, Provider::Claude, "1").unwrap();
@@ -390,44 +454,79 @@ async fn recovery_pass_restarts_running_chat_so_old_process_gets_nothing_and_fre
         recovery::collect(&chat.state, false, None).unwrap();
         tokio::time::sleep(Duration::from_millis(400)).await;
         assert_eq!(chat.runtime("/accountRecovery/status"), "needsAttention");
-        assert_eq!(host.sleeps.load(Ordering::SeqCst), 0);
-        assert!(host.old_taken.lock().unwrap().is_empty());
+        assert_eq!(
+            runtime_for(
+                &chat.state,
+                &chat.project,
+                &sid_b,
+                "/accountRecovery/status"
+            ),
+            "needsAttention"
+        );
+        assert_eq!(
+            runtime_for(
+                &chat.state,
+                &chat.project,
+                &sleeping_id,
+                "/accountRecovery/status",
+            ),
+            "needsAttention"
+        );
+        assert_eq!(host_a.sleeps.load(Ordering::SeqCst), 0);
+        assert_eq!(host_b.sleeps.load(Ordering::SeqCst), 0);
     }
 
-    // Once no sign-in is in flight, the recovery pass restarts the running chat before lifting its
-    // hold so the old process gets NOTHING, and delivers waiting messages once in order.
+    // Once no sign-in is in flight, recovery restarts BOTH running chats together (every chat
+    // sleeps before any wakes so claude-swap sees a quiescent profile), clears the sleeping chat's
+    // hold, sends nothing to old processes, and delivers all waiting rows once each in order.
     recovery::collect(&chat.state, false, None).unwrap();
 
-    chat.until("running chat restarted and hold cleared", |chat| {
+    chat.until("both running chats restarted and holds cleared", |chat| {
         chat.runtime("/accountRecovery").is_null()
-            && host.sleeps.load(Ordering::SeqCst) == 1
-            && host.wakes.load(Ordering::SeqCst) == 1
+            && runtime_for(&chat.state, &chat.project, &sid_b, "/accountRecovery").is_null()
+            && host_a.sleeps.load(Ordering::SeqCst) == 1
+            && host_b.sleeps.load(Ordering::SeqCst) == 1
+            && host_a.wakes.load(Ordering::SeqCst) == 1
+            && host_b.wakes.load(Ordering::SeqCst) == 1
     })
     .await;
     chat.until(
-        "new host received both waiting messages once in order",
-        |_| host.new_taken.lock().unwrap().len() == 2,
+        "new hosts received all waiting messages once in order",
+        |_| {
+            host_a.new_taken.lock().unwrap().len() == 2
+                && host_b.new_taken.lock().unwrap().len() == 1
+        },
     )
     .await;
     tokio::time::sleep(Duration::from_millis(600)).await;
+
+    let log = events.lock().unwrap().clone();
+    assert_eq!(log.len(), 4, "expected 2 sleeps then 2 wakes: {log:?}");
+    let last_sleep = log.iter().rposition(|e| e.starts_with("sleep:")).unwrap();
+    let first_wake = log.iter().position(|e| e.starts_with("wake:")).unwrap();
     assert!(
-        host.old_taken.lock().unwrap().is_empty(),
-        "old process must receive nothing: {:?}",
-        host.old_taken.lock().unwrap()
+        last_sleep < first_wake,
+        "every held chat on the account must sleep before any wakes: {log:?}"
+    );
+    assert!(
+        host_a.old_taken.lock().unwrap().is_empty(),
+        "old process A must receive nothing: {:?}",
+        host_a.old_taken.lock().unwrap()
+    );
+    assert!(
+        host_b.old_taken.lock().unwrap().is_empty(),
+        "old process B must receive nothing: {:?}",
+        host_b.old_taken.lock().unwrap()
     );
     assert_eq!(
-        *host.new_taken.lock().unwrap(),
+        *host_a.new_taken.lock().unwrap(),
         vec!["one".to_string(), "two".to_string()]
     );
+    assert_eq!(*host_b.new_taken.lock().unwrap(), vec!["b-one".to_string()]);
     assert!(chat.waiting().is_empty());
+    assert!(waiting_for(&chat.state, &chat.project, &sid_b).is_empty());
 
-    let db = open_gxserver_database(&chat.state.paths).unwrap();
-    let repo = DomainRepository::new(&db, chat.state.metadata.server_id.as_str());
-    let sleeping = repo
-        .get_session(&chat.project, &sleeping_id)
-        .unwrap()
-        .unwrap();
-    assert!(sleeping["runtimeSettings"]["accountRecovery"].is_null());
+    assert!(runtime_for(&chat.state, &chat.project, &sleeping_id, "/accountRecovery").is_null());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1169,8 +1268,26 @@ async fn unbound_default_claude_chat_moves_to_another_ready_account_without_mark
     )
     .unwrap());
 
-    // With account 2 also ready, replacement picks account 2 (skipping account 1), recover owns
-    // the chat to move it, and saved account 1 stays unmarked.
+    // Before the first own-login status read finishes (e.g. right after restart), recovery waits
+    // instead of moving a chat whose own login may already work again.
+    crate::session_chat_own_login::set_claude_unknown_for_test();
+    assert!(
+        !login_expired::recover(
+            &chat.state,
+            &db,
+            &repo,
+            &snapshot_with_two,
+            &project,
+            &stored,
+            Provider::Claude,
+        )
+        .unwrap(),
+        "must wait for the first own-login status reading before moving the chat"
+    );
+
+    // Once own-login reads signed out and account 2 is ready, replacement picks account 2
+    // (skipping account 1), recover owns the chat to move it, and saved account 1 stays unmarked.
+    crate::session_chat_own_login::set_claude_signed_in_for_test(None);
     assert_eq!(
         login_expired::own_login_replacement(
             &db,

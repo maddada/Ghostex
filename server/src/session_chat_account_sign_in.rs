@@ -646,7 +646,7 @@ fn sessions_to_restart(
             .first()
             .is_some_and(|(project, id)| (pid, sid) == (project.as_str(), id.as_str()))
             || session["lifecycleState"].as_str() != Some("running")
-            || crate::accounts::login_expired::session_busy(&session)
+            || crate::accounts::login_expired::session_busy(state, &session)
             || crate::accounts::session_identity::running_account_id(
                 &registry,
                 account.provider,
