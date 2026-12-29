@@ -18,6 +18,7 @@ use super::text::{
 };
 use super::wire::{QuickAccessGroup, QuickAccessIcon, QuickAccessRow};
 use crate::app_lifecycle::{AppLifecycleAction, APP_LIFECYCLE_ACTIONS, APP_LIFECYCLE_MESSAGE_TYPE};
+use crate::sidebar_menu::CHECK_OUT_FLOW_LABEL;
 use crate::sidebar_rail::{rail_item, rail_item_ready, EXTENSION_PLACES};
 use crate::sidebar_view::text::js_trim;
 use ghostex_settings_catalog::{
@@ -25,6 +26,8 @@ use ghostex_settings_catalog::{
 };
 
 const GHOSTEX_CHANGELOG_URL: &str = "https://github.com/maddada/Ghostex/releases";
+const CHECK_OUT_FLOW_SEARCH_TEXT: &str =
+    "Check out Flow mode Ghostex Flow switch from Classic try side by side panes swipe new window layout";
 const DEFAULT_SIDEBAR_COMMAND_ICON: &str = "playerPlay";
 
 const PANE_ACTION_COMMAND_IDS: &[&str] = &[
@@ -175,6 +178,8 @@ pub(crate) enum PaletteCommand {
     },
     /// Send Bug / Feedback with AI, by the name closest to what is typed.
     Feedback,
+    /// From Classic to Ghostex Flow, by way of the window that shows it.
+    CheckOutFlow,
     /// New Window, Check for Updates, Restart and the two Quits, where the host is the desktop app.
     AppLifecycle(&'static AppLifecycleAction),
     Project {
@@ -196,6 +201,7 @@ impl PaletteCommand {
             | Self::SidebarMessage { search_text, .. }
             | Self::Page { search_text, .. } => search_text,
             Self::Feedback => feedback_command::SEARCH_TEXT,
+            Self::CheckOutFlow => CHECK_OUT_FLOW_SEARCH_TEXT,
             Self::AppLifecycle(action) => action.search_text,
         }
     }
@@ -211,6 +217,7 @@ impl PaletteCommand {
             Self::RemoteScreen { machine_id, .. } => format!("remoteScreen:{machine_id}"),
             Self::Page { key, .. } => format!("page:{key}"),
             Self::Feedback => feedback_command::KEY.to_string(),
+            Self::CheckOutFlow => "checkOutFlow".to_string(),
             Self::AppLifecycle(action) => format!("appLifecycle:{}", action.id),
             Self::Project { command, .. } => {
                 format!("project:{}", text(&command["commandId"]))
@@ -578,6 +585,9 @@ pub(crate) fn populations(data: &QuickAccessData) -> Populations {
             ),
     );
     built_in.push(PaletteCommand::Feedback);
+    if data.flow_offered {
+        built_in.push(PaletteCommand::CheckOutFlow);
+    }
     if open_in_on {
         built_in.extend(open_target_commands(data));
     }
@@ -728,6 +738,11 @@ fn command_row(
         PaletteCommand::Feedback => (
             feedback_command::title(query).to_string(),
             "messageCircle".to_string(),
+            String::new(),
+        ),
+        PaletteCommand::CheckOutFlow => (
+            CHECK_OUT_FLOW_LABEL.to_string(),
+            "islands".to_string(),
             String::new(),
         ),
         PaletteCommand::AppLifecycle(action) => (
@@ -1015,6 +1030,10 @@ pub(crate) fn run_command_row(key: &str, data: &QuickAccessData) -> Vec<CommandR
         PaletteCommand::Feedback => vec![
             CommandRun::Close,
             CommandRun::OpenModal(json!({ "modal": "feedback", "type": "open" })),
+        ],
+        PaletteCommand::CheckOutFlow => vec![
+            CommandRun::Close,
+            CommandRun::OpenModal(json!({ "modal": "flowHello", "type": "open" })),
         ],
         PaletteCommand::AppLifecycle(action) => vec![
             CommandRun::Close,
