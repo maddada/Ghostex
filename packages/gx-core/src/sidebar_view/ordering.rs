@@ -595,6 +595,48 @@ mod tests {
     }
 
     #[test]
+    fn plain_terminals_follow_sessions_under_their_own_heading() {
+        let terminal = |id: &str| {
+            let mut row = (*row(id, id, 0, 900, "working")).clone();
+            row.is_plain_terminal = true;
+            row
+        };
+        // A working terminal stays put while Group working sessions is on.
+        assert_eq!(
+            section_of(&terminal("t"), true, true, NOW),
+            SectionId::Terminals
+        );
+        let mut pinned = terminal("pinned");
+        pinned.is_pinned = true;
+        assert_eq!(section_of(&pinned, true, true, NOW), SectionId::Pinned);
+        let mut parked = terminal("parked");
+        parked.is_parked = true;
+        assert_eq!(section_of(&parked, true, true, NOW), SectionId::Parked);
+
+        let rows = vec![
+            Arc::new(parked),
+            Arc::new(terminal("t")),
+            row("chat", "chat", 0, 100, "idle"),
+            Arc::new(pinned),
+        ];
+        let order: Vec<&str> = order_rows_for_display(
+            &rows,
+            SessionSortMode::LastActivity,
+            ProjectSessionOrder::Recent,
+            PinnedSessionOrder::Manual,
+            true,
+            true,
+            &HashSet::new(),
+            true,
+            NOW,
+        )
+        .into_iter()
+        .map(|index| rows[index].sidebar_session_id.as_str())
+        .collect();
+        assert_eq!(order, ["pinned", "chat", "t", "parked"]);
+    }
+
+    #[test]
     fn manual_orders_by_saved_order_with_unsaved_first_then_newest() {
         let specs = [
             ("a", 100, Some(2000)),
