@@ -918,13 +918,14 @@ impl AccountsTab {
     fn render_accounts_section(&mut self, top: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.store.read(cx).palette();
         let hide = self.hide_emails(cx);
-        let (connected, data, error, busy) = {
+        let (connected, data, error, reading) = {
             let client = self.client.read(cx);
+            let waits_for_year = self.waits_for_year(cx);
             (
                 client.connected(cx),
-                client.data.is_some() && !self.waits_for_year(cx),
+                client.data.is_some() && !waits_for_year,
                 client.error.clone(),
-                client.busy,
+                client.busy || client.refreshing || waits_for_year,
             )
         };
         let mut rows: Vec<AnyElement> = Vec::new();
@@ -993,21 +994,32 @@ impl AccountsTab {
             ));
         }
         if connected && !data && error.is_empty() && top {
+            if reading {
+                return Some(reading_line(&p));
+            }
             rows.push(settings_list_item(
                 &p,
                 None,
                 None,
-                if busy {
-                    "Reading saved accounts and usage…"
-                } else {
-                    "Account information is unavailable."
-                },
+                ghostex_i18n::tr("Account information is unavailable."),
                 None,
                 None,
             ));
         }
         settings_section(&p, "Setup", None, None, rows).map(IntoElement::into_any_element)
     }
+}
+
+/// Where the first heading comes, as high as one. No heading of its own: which section stands first
+/// is known only with the answers, and one drawn before would have to give its place away.
+fn reading_line(p: &super::super::palette::SettingsPalette) -> AnyElement {
+    div()
+        .px(gpui::px(2.0))
+        .text_size(gpui::px(13.0))
+        .line_height(gpui::px(20.8))
+        .text_color(p.muted)
+        .child(ghostex_i18n::tr("Reading saved accounts and usage…"))
+        .into_any_element()
 }
 
 impl Render for AccountsTab {
