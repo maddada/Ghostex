@@ -16,12 +16,13 @@ use super::super::super::fields::{
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{store_copy_to_clipboard, store_host_message};
 use super::client::AccountsClient;
-use super::data::{Account, AccountsState, provider_label};
+use super::data::{Account, AccountsState, Reset, provider_label};
 use super::editor::{DETAIL_CONTROL_WIDTH, DETAIL_INSET};
 use super::list::{list_item, list_item_with_title};
 use super::menus::MenuRow;
 use super::widgets::{TagTone, account_logo, account_text, status_tag, usage_bar, usage_lines};
 use super::{AccountsTab, Pane};
+use ghostex_i18n::{tr, tr_args};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
@@ -169,22 +170,14 @@ fn hub_account_can_manage(account: &Account) -> bool {
     account.raw["canManage"].as_bool() == Some(true)
 }
 
-fn hub_account_retry_text(account: &Account) -> Option<String> {
-    let raw = account.raw["nextRetryAfter"].as_str()?;
-    let at = chrono::DateTime::parse_from_rfc3339(raw).ok()?;
-    let seconds = at.timestamp() - chrono::Utc::now().timestamp();
-    if seconds <= 0 {
-        return Some("ready soon".to_string());
+/// "Cooling down" and when the hub uses the account again.
+fn cooling_words(account: &Account) -> String {
+    match account.raw["nextRetryAfter"].as_str().and_then(Reset::at) {
+        None => tr("Cooling down").to_string(),
+        Some(Reset::Now) => tr("Cooling down · ready soon").to_string(),
+        Some(Reset::In(time)) => tr_args("Cooling down · resets in {time}", &[("time", &time)]),
+        Some(Reset::At(day)) => tr_args("Cooling down · resets {day}", &[("day", &day)]),
     }
-    let minutes = seconds / 60;
-    Some(if minutes < 60 {
-        format!("resets in {}m", minutes.max(1))
-    } else if minutes < 24 * 60 {
-        format!("resets in {}h {}m", minutes / 60, minutes % 60)
-    } else {
-        let local = at.with_timezone(&chrono::Local);
-        format!("resets {}", local.format("%a %-H:%M"))
-    })
 }
 
 impl AccountsState {
@@ -212,22 +205,16 @@ impl AccountsState {
 /// What a hub account's state says, for its list row and pane.
 fn account_state(account: &Account) -> Option<(String, TagTone)> {
     match account.status().as_str() {
-        "disabled" => Some(("Disabled".into(), TagTone::Off)),
+        "disabled" => Some((tr("Disabled").into(), TagTone::Off)),
         "error" => Some((
             if account.raw["requiresSignIn"].as_bool() == Some(true) {
-                "Sign in needed".into()
+                tr("Sign in needed").into()
             } else {
-                "Not working".into()
+                tr("Not working").into()
             },
             TagTone::Warning,
         )),
-        "coolingDown" => Some((
-            match hub_account_retry_text(account) {
-                Some(reset) => format!("Cooling down · {reset}"),
-                None => "Cooling down".into(),
-            },
-            TagTone::Warning,
-        )),
+        "coolingDown" => Some((cooling_words(account), TagTone::Warning)),
         _ => None,
     }
 }
@@ -377,9 +364,9 @@ impl AccountsTab {
             (None, None) => muted(
                 p,
                 if account.usage_error().is_some() {
-                    "Usage can't be read"
+                    tr("Usage can't be read").to_string()
                 } else {
-                    "No usage yet"
+                    tr("No usage yet").to_string()
                 },
             ),
         };
@@ -1856,7 +1843,9 @@ impl AccountsTab {
                 .bg(hsla(p.foreground_alpha(0.025)))
                 .children(usage_lines(p, &bars, window))
                 .children(account.usage_error().map(|error| muted(p, error)))
-                .children(note.map(|note| muted(p, format!("The hub says: {note}"))));
+                .children(note.map(|note| {
+                    muted(p, tr_args("The hub says: {message}", &[("message", &note)]))
+                }));
             if cooling && can_manage {
                 card = card.child(h_flex().child(settings_sized_button(
                     p,

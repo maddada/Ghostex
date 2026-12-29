@@ -29,6 +29,7 @@ use ghostex_gx_protocol::year_sign_in::{
     YearAccount, YearAccountState, YearCheck, YearComputer, YearReach, YearSignInResult, YearUse,
     YearUseState,
 };
+use ghostex_i18n::{tr, tr_args};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
@@ -58,6 +59,9 @@ fn joined(names: &[String]) -> String {
         [first @ .., last] => format!("{} and {last}", first.join(", ")),
     }
 }
+
+/// What a computer waits for that needs a newer Ghostex, in the notes of `year_computer_notes`.
+const AFTER_UPDATE: &str = "gets them after its Ghostex update";
 
 /// The day most of the accounts end on, so only the others have to say theirs.
 fn shared_day(accounts: &[&YearAccount]) -> Option<String> {
@@ -210,9 +214,12 @@ impl AccountsTab {
                 .count();
             (
                 "Sign in to Claude once a year".into(),
-                format!(
-                    "{} of {round} approved. The rest waits for you.",
-                    round - left
+                tr_args(
+                    "{done} of {count} approved. The rest waits for you.",
+                    &[
+                        ("done", &(round - left).to_string()),
+                        ("count", &round.to_string()),
+                    ],
                 ),
                 if answer.running { "Open" } else { "Go on…" },
                 if answer.running {
@@ -225,9 +232,15 @@ impl AccountsTab {
             urgent = true;
             (
                 if ended.len() == 1 {
-                    format!("{}'s one-year sign-in ended", names(&ended))
+                    tr_args(
+                        "{name}'s one-year sign-in ended",
+                        &[("name", &names(&ended))],
+                    )
                 } else {
-                    format!("{} one-year sign-ins ended", ended.len())
+                    tr_args(
+                        "{count} one-year sign-ins ended",
+                        &[("count", &ended.len().to_string())],
+                    )
                 },
                 again_detail(ended.len()),
                 "Approve again…",
@@ -238,9 +251,12 @@ impl AccountsTab {
             let day = shared_day(&soon).unwrap_or_default();
             (
                 if soon.len() == 1 {
-                    format!("{}'s one-year sign-in ends {day}", names(&soon))
+                    tr_args(
+                        "{name}'s one-year sign-in ends {day}",
+                        &[("name", &names(&soon)), ("day", &day)],
+                    )
                 } else {
-                    format!("One-year sign-ins end {day}")
+                    tr_args("One-year sign-ins end {day}", &[("day", &day)])
                 },
                 again_detail(soon.len()),
                 "Approve again…",
@@ -248,20 +264,22 @@ impl AccountsTab {
             )
         } else if !ready.is_empty() {
             chevron = true;
-            let who = if ready.len() == known.len() {
-                counted(ready.len(), "account")
-            } else {
-                format!("{} of {}", ready.len(), counted(known.len(), "account"))
-            };
-            let until = shared_day(&ready).map(|day| format!(", until {day}"));
-            let waits: Vec<String> = self
-                .year_computer_notes(false)
-                .into_iter()
-                .map(|(name, note)| format!(" {name} {note}."))
-                .collect();
+            let mut detail = vec![ready_words(ready.len(), known.len(), shared_day(&ready))];
+            detail.extend(
+                self.year_computer_notes(false)
+                    .into_iter()
+                    .map(|(name, note)| {
+                        let computer = [("computer", name.as_str())];
+                        if note == AFTER_UPDATE {
+                            tr_args("{computer} gets them after its Ghostex update.", &computer)
+                        } else {
+                            tr_args("{computer} gets them when it's on again.", &computer)
+                        }
+                    }),
+            );
             (
                 "Signed in for a year".into(),
-                format!("{who}{}.{}", until.unwrap_or_default(), waits.concat()),
+                detail.join(" "),
                 "Manage",
                 Self::year_step(Step::Done),
             )
@@ -412,10 +430,10 @@ impl AccountsTab {
             let note = if any(YearUseState::Error) {
                 all.then(|| "Something didn't work there. Open an account above to see it".into())
             } else if any(YearUseState::Older) {
-                Some("gets them after its Ghostex update".to_string())
+                Some(AFTER_UPDATE.to_string())
             } else if any(YearUseState::Waiting) {
                 match computer.reach {
-                    YearReach::Older => Some("gets them after its Ghostex update".to_string()),
+                    YearReach::Older => Some(AFTER_UPDATE.to_string()),
                     YearReach::NoAccess => all.then(|| computer.detail.clone()).flatten(),
                     YearReach::On => all.then(|| "gets them now".to_string()),
                     _ => Some("gets them when it's on again".to_string()),
@@ -1888,12 +1906,37 @@ fn still_has_one(answer: &YearSignInResult, server_id: &str) -> bool {
 }
 
 fn again_detail(accounts: usize) -> String {
-    let which = if accounts == 1 {
-        "it".to_string()
-    } else {
-        format!("your {accounts} accounts")
-    };
-    format!("Approve {which} again and all computers are set for another year.")
+    if accounts == 1 {
+        return tr("Approve it again and all computers are set for another year.").to_string();
+    }
+    tr_args(
+        "Approve your {count} accounts again and all computers are set for another year.",
+        &[("count", &accounts.to_string())],
+    )
+}
+
+/// "2 of 3 accounts, until 28 Dec 2027.": how many of the `known` accounts are signed in for a year,
+/// and the day most of them end on.
+fn ready_words(ready: usize, known: usize, until: Option<String>) -> String {
+    let (done, count) = (ready.to_string(), known.to_string());
+    let day = until.as_deref().unwrap_or_default();
+    match (until.is_some(), ready == known, known) {
+        (true, true, 1) => tr_args("1 account, until {day}.", &[("day", day)]),
+        (true, true, _) => tr_args(
+            "{count} accounts, until {day}.",
+            &[("count", &count), ("day", day)],
+        ),
+        (true, false, _) => tr_args(
+            "{done} of {count} accounts, until {day}.",
+            &[("done", &done), ("count", &count), ("day", day)],
+        ),
+        (false, true, 1) => tr("1 account.").to_string(),
+        (false, true, _) => tr_args("{count} accounts.", &[("count", &count)]),
+        (false, false, _) => tr_args(
+            "{done} of {count} accounts.",
+            &[("done", &done), ("count", &count)],
+        ),
+    }
 }
 
 fn option(computer: &YearComputer) -> ComputerOption {

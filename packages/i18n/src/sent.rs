@@ -319,6 +319,55 @@ const SENT: &[&str] = &[
     "The saved login can't be read. Reconnect this account.",
     "This account's login identity changed. Reconnect it.",
     "Codex reported no usage limits for this account.",
+    // The same with an old reading, `{age}` being words like 3 hours (the app shortens them:
+    // `age_words` in the Accounts page's data.rs); also server/src/accounts/long_token/usage.rs.
+    "Usage is from {age} ago. Refreshing has failed since then; Ghostex keeps trying.",
+    "Usage is from {age} ago. This login renews its access the next time it is used; Ghostex keeps trying.",
+    "Usage is from {age} ago. {computer} sends it, and hasn't sent a newer one.",
+    "Usage is from {age} ago. A long-lasting token can't read its own usage.",
+    "Usage is from {age} ago, read on {computer}. It updates when a chat uses this account or {computer} is on.",
+    "Usage is from {age} ago. It updates when a chat uses this account.",
+    // What stands on a saved limit reset (server/src/accounts/claude_resets.rs).
+    "Paused by Anthropic for now.",
+    "Only works once you reach a usage limit.",
+    // Why a hub account shows no usage (server/src/accounts/hub/client.rs and usage_reads.rs).
+    "Ghostex doesn't read this account's usage while it's hidden from the sidebar.",
+    "The hub can't be reached ({error}). Check that it is running and its address is right.",
+    "The hub refused the management key.",
+    "The hub's management API refused Ghostex. It answers this computer only when remote management is allowed in the hub's config, or when the hub runs here.",
+    "The hub's management API refused Ghostex ({error}). It answers this computer only when remote management is allowed in the hub's config, or when the hub runs here.",
+    "The hub returned not found (HTTP 404): {error}.",
+    "The hub's management API is turned off or this hub is older than v8. Set a secret-key under management in its config.",
+    "The hub's management API answered with an error (HTTP {status}).",
+    "The hub's management API answered with an error (HTTP {status}): {error}.",
+    "{provider} refused this account's login. Sign it in again on the hub.",
+    "{provider} is limiting usage reads. Ghostex tries again in 30 minutes.",
+    "The hub couldn't read this account's usage.",
+    "{provider} usage is unavailable right now (HTTP {status}). Ghostex tries again later.",
+    // The same for Cursor, Copilot, Grok Build and Antigravity (server/src/accounts/usage_only/, and
+    // antigravity_older_than in server/src/acp/startup_error.rs).
+    "{provider} usage is unavailable right now (HTTP {status}). Ghostex tries again shortly.",
+    "{provider} could not be reached ({error}).",
+    "This Cursor account has no active plan.",
+    "Cursor didn't report this plan's usage.",
+    "This GitHub account has no Copilot plan.",
+    "Copilot didn't report a limit for this plan.",
+    "Ghostex couldn't read Grok Build's sign-in on this computer.",
+    "Grok Build's sign-in file on this computer can't be read.",
+    "This Grok Build sign-in is a team's, which has no personal usage limit.",
+    "Grok Build didn't report this plan's usage.",
+    "Ghostex couldn't update the Grok Build account.",
+    "The Antigravity CLI isn't installed on this computer. Install it, then try again.",
+    "The Antigravity CLI stopped as soon as it started. Ghostex tries again later; Details shows what it said.",
+    "The Antigravity CLI stopped as soon as it started. Check that it works in a terminal, then try again.",
+    "The Antigravity CLI couldn't start. Check that it works in a terminal, then try again.",
+    "The Antigravity CLI didn't answer in time. Try again in a moment.",
+    "Ghostex couldn't prepare the folder it reads Antigravity usage in.",
+    "Antigravity usage works only on Linux, macOS and Windows computers.",
+    "Ghostex couldn't save the Antigravity account details. Refresh usage to try again.",
+    "Ghostex couldn’t read usage with the saved Antigravity login. Try signing in with a system keyring (Secret Service).",
+    "This computer has Antigravity CLI {version}, and Ghostex needs {wanted} or newer. Update Antigravity to {wanted} or newer (Settings > Updates), then try again.",
+    "Ghostex couldn't read which Antigravity CLI version this computer has, and it needs {wanted} or newer. Update Antigravity to {wanted} or newer (Settings > Updates), then try again.",
     // The badges: their groups, names and what earns them (server/src/achievements/catalog.rs).
     "First steps",
     "Bigger work",
@@ -406,6 +455,12 @@ const SENT: &[&str] = &[
 
 /// `message` in the current language when it is one of [`SENT`], else as it came.
 pub fn tr_sent(message: &str) -> String {
+    tr_sent_with(message, |_, words| words.to_owned())
+}
+
+/// [`tr_sent`], with `place` saying what stands at each `{name}` of the translation: it gets the
+/// name and the English words the server filled in there.
+pub fn tr_sent_with(message: &str, place: impl Fn(&str, &str) -> String) -> String {
     if language() == Language::English {
         return message.to_owned();
     }
@@ -416,7 +471,17 @@ pub fn tr_sent(message: &str) -> String {
     SENT.iter()
         .filter_map(|sentence| Some((sentence, filled_in(sentence, message)?)))
         .max_by_key(|(sentence, _)| sentence.len())
-        .map(|(sentence, filled)| tr_args(sentence, &filled))
+        .map(|(sentence, filled)| {
+            let filled: Vec<(&str, String)> = filled
+                .into_iter()
+                .map(|(name, words)| (name, place(name, words)))
+                .collect();
+            let args: Vec<(&str, &str)> = filled
+                .iter()
+                .map(|(name, words)| (*name, words.as_str()))
+                .collect();
+            tr_args(sentence, &args)
+        })
         .unwrap_or_else(|| message.to_owned())
 }
 

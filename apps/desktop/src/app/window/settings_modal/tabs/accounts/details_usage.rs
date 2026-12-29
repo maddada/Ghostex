@@ -8,9 +8,10 @@ use super::super::super::fields::{
 use super::super::super::palette::SettingsPalette;
 use super::AccountsTab;
 use super::client::AccountsClient;
-use super::data::{Account, UsageWindow};
+use super::data::{Account, UsageWindow, date};
 use super::rows::{overview_windows, reset_mark};
 use super::widgets::{account_text, card_label, usage_bar, usage_label_column};
+use ghostex_i18n::{tr, tr_args, tr_sent};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -81,16 +82,13 @@ impl AccountsTab {
             let expires = credit
                 .and_then(|v| v["expiresAt"].as_str())
                 .and_then(|date| chrono::DateTime::parse_from_rfc3339(date).ok())
-                .map(|date| {
-                    format!(
-                        "Expires {}",
-                        date.with_timezone(&chrono::Local)
-                            .format("%a %-d %b, %-H:%M")
-                    )
+                .map(|at| {
+                    let time = date(at.with_timezone(&chrono::Local), "%a %-d %b, %-H:%M");
+                    tr_args("Expires {time}", &[("time", &time)])
                 });
             let detail = credit
                 .and_then(|v| v["note"].as_str())
-                .map(str::to_owned)
+                .map(tr_sent)
                 .or(expires);
             let detail = match (scope, detail) {
                 (Some(scope), Some(detail)) => Some(format!("{detail} · {scope}")),
@@ -100,9 +98,9 @@ impl AccountsTab {
             let note = draft.reset_notice.clone().or(detail);
             let mut buttons = h_flex().gap(px(8.));
             let mut title = match count {
-                0 => "No resets available".to_string(),
-                1 => "1 reset available".to_string(),
-                n => format!("{n} resets available"),
+                0 => tr("No resets available").to_string(),
+                1 => tr("1 reset available").to_string(),
+                n => tr_args("{count} resets available", &[("count", &n.to_string())]),
             };
             if let Some(key) = credit
                 .and_then(|c| c["id"].as_str())
@@ -111,11 +109,14 @@ impl AccountsTab {
             {
                 let confirm = draft.confirm_reset.as_ref() == Some(&key);
                 if confirm {
-                    title = format!(
-                        "Use one {}reset for {}?",
-                        scope.map(|scope| format!("{scope} ")).unwrap_or_default(),
-                        account_text(&account.shown_name(), self.hide_emails(cx))
-                    );
+                    let name = account_text(&account.shown_name(), self.hide_emails(cx));
+                    title = match scope {
+                        Some(scope) => tr_args(
+                            "Use one {scope} reset for {name}?",
+                            &[("scope", scope), ("name", &name)],
+                        ),
+                        None => tr_args("Use one reset for {name}?", &[("name", &name)]),
+                    };
                     let cancel = id.clone();
                     buttons = buttons.child(settings_sized_button(
                         p,
@@ -226,7 +227,7 @@ fn usage_row(
         )
         .child(
             div()
-                .w(px(92.0))
+                .w(px(96.0))
                 .flex_shrink_0()
                 .children(reset_mark(p, window, used >= 100.0)),
         )
