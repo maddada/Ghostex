@@ -289,6 +289,20 @@ impl Link {
         }
     }
 
+    /// Like [`Link::from_env`], using `inspector` to detect daemon hosting.
+    pub fn from_env_with_inspector(inspector: &dyn claude_daemon::ProcessInspector) -> Link {
+        let fallback = StaticLink::from_env();
+        let hosted = claude_daemon::detect_hosted_context_with_inspector(inspector);
+        if hosted != HostedContext::NotDaemonHosted {
+            return Link {
+                mode: LinkMode::ClaudeDaemon { hosted, fallback },
+            };
+        }
+        Link {
+            mode: LinkMode::Static(fallback),
+        }
+    }
+
     pub fn is_claude_daemon(&self) -> bool {
         matches!(self.mode, LinkMode::ClaudeDaemon { .. })
     }
@@ -342,6 +356,26 @@ impl Link {
             LinkMode::Static(static_link) => static_link.resolve(),
             LinkMode::ClaudeDaemon { hosted, fallback } => {
                 if let DaemonResolution::Attached(attached) = claude_daemon::resolve_context(hosted)
+                {
+                    if let Some(target) = resolve_attached_target(&attached) {
+                        return Ok(target);
+                    }
+                }
+                fallback.resolve()
+            }
+        }
+    }
+
+    /// Like [`Link::resolve_target`], using `inspector` to query live processes.
+    pub fn resolve_target_in(
+        &self,
+        inspector: &dyn claude_daemon::ProcessInspector,
+    ) -> Result<ResolvedTarget, CallError> {
+        match &self.mode {
+            LinkMode::Static(static_link) => static_link.resolve(),
+            LinkMode::ClaudeDaemon { hosted, fallback } => {
+                if let DaemonResolution::Attached(attached) =
+                    claude_daemon::resolve_context_in(inspector, hosted)
                 {
                     if let Some(target) = resolve_attached_target(&attached) {
                         return Ok(target);

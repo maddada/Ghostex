@@ -55,7 +55,7 @@ pub(crate) fn route_claude_daemon_hook(agent_key: &str) -> ClaudeDaemonHook {
 /// CDXC:SessionIdentity 2026-10-16 WHY:
 /// A terminal's own `claude` stays alive while it shows a daemon conversation and still fires hooks under its own, older conversation id: opening the agents view over a conversation that needs input sends a `Notification` (`agent_needs_input`) from it. Taken as identity, that moved the session back to the conversation it had left (3acb8360 instead of b8c05580, throwaway G5abf on 2026-10-16), so a failed turn's retry read the wrong transcript. While its session record says it is parked on a job, its events still count but never name the conversation.
 pub(crate) fn terminal_is_parked(agent_key: &str) -> bool {
-    if !matches!(agent_key, "claude" | "openclaude") || env_string("CLAUDE_JOB_DIR").is_some() {
+    if !matches!(agent_key, "claude" | "openclaude") {
         return false;
     }
     let Some(pid) = env_string("CLAUDE_PID") else {
@@ -93,14 +93,18 @@ fn parked_on(record: &Value, job: &str) -> Option<(u32, i64)> {
 }
 
 #[cfg(test)]
+pub(super) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
 mod tests {
-    use super::{parked_on, terminal_is_parked};
+    use super::{parked_on, terminal_is_parked, ENV_LOCK};
     use serde_json::json;
 
     /// The records Claude 2.1.296 wrote during the 2026-10-16 reproduction, trimmed.
     /// The terminal pid 16335 parked on job f58a7ec8 sent `Notification` under its own id 4e5ce152.
     #[test]
     fn a_parked_terminal_does_not_name_the_conversation() {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("gx-parked-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("sessions")).unwrap();
         std::fs::write(
@@ -123,6 +127,49 @@ mod tests {
         std::env::remove_var("CLAUDE_PID");
         std::env::remove_var("CLAUDE_CONFIG_DIR");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_parked_terminal_with_inherited_claude_job_dir_is_still_parked() {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        std::fs::create_dir_all(dir.join("sessions")).unwrap();
+        std::fs::write(
+            dir.join("sessions/16335.json"),
+            r#"{"pid":16335,"sessionId":"4e5ce152-873b-47bf-9f24-5e56e0a59db9","kind":"interactive","parkedJobId":"f58a7ec8"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("sessions/16400.json"),
+            r#"{"pid":16400,"sessionId":"9791f6b0-1ccf-4e08-a7c1-b9a1badfd84b","kind":"interactive"}"#,
+        )
+        .unwrap();
+        let prev_config = std::env::var_os("CLAUDE_CONFIG_DIR");
+        let prev_job = std::env::var_os("CLAUDE_JOB_DIR");
+        let prev_pid = std::env::var_os("CLAUDE_PID");
+        std::env::set_var("CLAUDE_CONFIG_DIR", dir);
+        std::env::set_var("CLAUDE_JOB_DIR", dir.join("jobs/inherited-job"));
+        std::env::set_var("CLAUDE_PID", "16335");
+        let parked = terminal_is_parked("claude");
+        std::env::set_var("CLAUDE_PID", "16400");
+        let unparked = terminal_is_parked("claude");
+        let other = terminal_is_parked("codex");
+        match prev_config {
+            Some(v) => std::env::set_var("CLAUDE_CONFIG_DIR", v),
+            None => std::env::remove_var("CLAUDE_CONFIG_DIR"),
+        }
+        match prev_job {
+            Some(v) => std::env::set_var("CLAUDE_JOB_DIR", v),
+            None => std::env::remove_var("CLAUDE_JOB_DIR"),
+        }
+        match prev_pid {
+            Some(v) => std::env::set_var("CLAUDE_PID", v),
+            None => std::env::remove_var("CLAUDE_PID"),
+        }
+        assert!(parked);
+        assert!(!unparked);
+        assert!(!other);
     }
 
     #[test]
