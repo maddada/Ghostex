@@ -1061,7 +1061,7 @@ pub(crate) fn move_draft_session(
     }
     let from_key = (lifecycle.project_id.clone(), lifecycle.session_id.clone());
     let to_key = (target_project_id.clone(), lifecycle.session_id.clone());
-    crate::coordinators::carry_coordinator_in_transaction(&transaction, &from_key, &to_key)?;
+    crate::coordinators::carry_coordinator_in_transaction(&transaction, &from_key, &to_key, true)?;
     if let Some((model, effort)) = runtime_pick {
         // Preserve independent queued options and the selection's scope. An applying pick on
         // the old host is still pending on the new one.

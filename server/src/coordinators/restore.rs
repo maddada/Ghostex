@@ -5,25 +5,34 @@ use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use super::records::{now_iso, sql_error, SessionKey};
 use crate::domain::DomainStateError;
 
-/// Moves a coordinator's metadata-stored records (guide reads/notes, v2 rollout version and
-/// release, control settings, work-item outcome metadata, and standing rules) from `from` to `to`
-/// inside an already-open write transaction.
+/// Moves a coordinator's metadata-stored records (guide reads/notes, control settings and direct
+/// change history, v2 rollout version and release, work-item outcome metadata, standing rules,
+/// held Finished cards, and drift state) from `from` to `to` inside an already-open write
+/// transaction. Set `keep_confirm_tags` for in-place chat moves where open confirmation cards stay
+/// attached to the chat; pass `false` for session restores where the restored session starts fresh.
 ///
 /// CDXC:Coordinators 2026-12-29 WHY:
-/// Moving a `coordinators` row to another project or session without carrying `coordinatorV2Rollout` and the other metadata-keyed coordinator records silently downgraded a v2 coordinator to v1 (missing rollout entries default to v1, GitHub #1604). Every path that moves a `coordinators` row (`restore.rs`, `agents/drafts.rs`, `no_project/upgrade.rs`) shares this helper so rollout state stays atomic with the row move.
+/// Moving a `coordinators` row to another project or session without carrying `coordinatorV2Rollout` and the other metadata-keyed coordinator records silently downgraded a v2 coordinator to v1 (missing rollout entries default to v1, GitHub #1604), and copy-only carries resurrected stale settings when moving back to an earlier key. Every path that moves a `coordinators` row (`restore.rs`, `agents/drafts.rs`, `no_project/upgrade.rs`) shares this helper so rollout and metadata state replace any stale target rows atomically with the row move.
 pub fn carry_coordinator_metadata(
     db: &Connection,
     from: &SessionKey,
     to: &SessionKey,
+    keep_confirm_tags: bool,
 ) -> Result<(), DomainStateError> {
     if from == to {
         return Ok(());
     }
+    // `carry_guide_records` also carries `control` + `control_direct` and propagates errors.
     super::playbook::carry_guide_records(db, from, to)?;
     super::v2_rollout::carry_rollout_records(db, from, to)?;
-    let _ = super::control::carry(db, from, to);
     super::active_pipeline::carry_item_outcomes(db, from, to)?;
-    super::standing_rules::carry_standing_rules(db, from, to)?;
+    if keep_confirm_tags {
+        super::standing_rules::move_standing_rules(db, from, to)?;
+    } else {
+        super::standing_rules::carry_standing_rules(db, from, to)?;
+    }
+    super::held_done_cards::carry_held_done_cards(db, from, to)?;
+    super::drift::carry_coordinator_drift(db, from, to)?;
     Ok(())
 }
 
@@ -35,6 +44,7 @@ pub fn carry_coordinator_in_transaction(
     transaction: &Connection,
     from: &SessionKey,
     to: &SessionKey,
+    keep_confirm_tags: bool,
 ) -> Result<usize, DomainStateError> {
     if from == to {
         return Ok(0);
@@ -81,7 +91,7 @@ pub fn carry_coordinator_in_transaction(
         )
         .map_err(sql_error)?;
     if coordinator_moved > 0 {
-        carry_coordinator_metadata(transaction, from, to)?;
+        carry_coordinator_metadata(transaction, from, to, keep_confirm_tags)?;
     }
     // CDXC:LeadLinks 2026-11-20 FIX: Opus review of #678, finding 7: a restored lead lost every
     // link and a restored linked session left its link on the deleted id for good (agents/lead_links,
@@ -147,7 +157,7 @@ pub fn carry_coordinator_to_restored_session(
     let _remote_threads_guard = super::remote_threads::RemoteThreadsWriteGuard::new();
     let transaction =
         Transaction::new_unchecked(db, TransactionBehavior::Immediate).map_err(sql_error)?;
-    carry_coordinator_in_transaction(&transaction, from, to)?;
+    carry_coordinator_in_transaction(&transaction, from, to, false)?;
     transaction.commit().map_err(sql_error)?;
     drop(_threads_guard);
     drop(_remote_threads_guard);

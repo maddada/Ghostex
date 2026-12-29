@@ -247,6 +247,7 @@ pub(super) fn rekey_rows(
             db,
             &(from.to_string(), old_id),
             &(to.to_string(), new_id),
+            true,
         )?;
     }
     Ok(())

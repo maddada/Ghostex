@@ -343,15 +343,17 @@ fn the_chat_never_gets_more_than_the_users_level() {
 #[tokio::test(flavor = "multi_thread")]
 async fn moving_a_v2_coordinator_from_no_project_keeps_v2_and_metadata() {
     use crate::coordinators::{
-        add_standing_rule, coordinator_release, guide_read_state, is_coordinator_v2,
-        latest_release, promote_session_to_coordinator, read_item_outcomes, read_standing_rules,
-        upsert_item_outcome, CoordinatorVersion, RuleTrigger,
+        add_standing_rule, attach_confirm_tag, coordinator_release, guide_read_state,
+        hold_done_card, is_coordinator_v2, latest_release, mark_compaction_needs_summary,
+        promote_session_to_coordinator, read_item_outcomes, read_metadata, read_standing_rules,
+        remove_standing_rule, upsert_item_outcome, write_metadata, CoordinatorVersion,
+        HeldDoneCard, RuleTrigger,
     };
 
     let computer = computer("S4v");
     computer.first_project_is_no_project();
     let from_key = (computer.projects[0].clone(), computer.chats[0].clone());
-    {
+    let (confirmed_rule_id, pending_rule_id) = {
         let db = open_gxserver_database(&computer.state.paths).expect("db");
         db.execute(
             "UPDATE sessions SET lifecycleState = 'sleeping' WHERE projectId = ?1 AND sessionId = ?2",
@@ -365,6 +367,16 @@ async fn moving_a_v2_coordinator_from_no_project_keeps_v2_and_metadata() {
         });
         promote_session_to_coordinator(&db, "S4v", promote.as_object().expect("promote"))
             .expect("promote to v2");
+        write_metadata(
+            &db,
+            &format!("coordinatorControl/v1/{}/{}", from_key.0, from_key.1),
+            &json!({
+                "config": { "workItems": false, "autoHeal": true },
+                "firstRequest": "",
+                "nonce": "initial",
+            }),
+        )
+        .expect("write initial control");
         upsert_item_outcome(
             &db,
             &from_key,
@@ -373,16 +385,37 @@ async fn moving_a_v2_coordinator_from_no_project_keeps_v2_and_metadata() {
             Some("move"),
             Some("stays v2"),
         );
-        add_standing_rule(
+        let (confirmed, _) = add_standing_rule(
             &db,
             &from_key,
             RuleTrigger::Always,
             "Never drop v2 metadata on move",
             true,
         )
-        .expect("rule");
+        .expect("confirmed rule");
+        let (pending, _) = add_standing_rule(
+            &db,
+            &from_key,
+            RuleTrigger::AfterMerge,
+            "Post summary after merge",
+            false,
+        )
+        .expect("pending rule");
+        attach_confirm_tag(&db, &from_key, &pending.id, "Q88");
+        hold_done_card(
+            &db,
+            &from_key,
+            HeldDoneCard {
+                item: 4,
+                headline: "Held piece".to_string(),
+                note: String::new(),
+                thread: "worker".to_string(),
+            },
+        );
+        mark_compaction_needs_summary(&db, &from_key);
         assert!(is_coordinator_v2(&db, &from_key));
-    }
+        (confirmed.id, pending.id)
+    };
 
     let owner = computer.state.security.session_tokens.mint_owner("desktop");
     let (status, body) = computer
@@ -423,15 +456,66 @@ async fn moving_a_v2_coordinator_from_no_project_keeps_v2_and_metadata() {
             json!("unread")
         );
         assert_eq!(
+            crate::coordinators::control::config(&db, &to_key)
+                .expect("config on target")
+                .work_items,
+            Some(false)
+        );
+        assert_eq!(
             read_item_outcomes(&db, &to_key)
                 .get(&3)
                 .map(|m| m.done_when.as_str()),
             Some("stays v2")
         );
-        assert_eq!(read_standing_rules(&db, &to_key).len(), 1);
+        let rules = read_standing_rules(&db, &to_key);
+        assert_eq!(rules.len(), 2);
+        assert_eq!(
+            rules
+                .iter()
+                .find(|r| r.id == pending_rule_id)
+                .map(|r| r.confirm_tag.as_str()),
+            Some("Q88"),
+            "move must keep confirm_tag for the open confirmation card"
+        );
+        assert_eq!(
+            read_metadata(&db, &format!("heldDoneCards:{}:{}", to_key.0, to_key.1))
+                .expect("held cards")["cards"][0]["item"],
+            json!(4)
+        );
+        assert_eq!(
+            read_metadata(&db, &format!("coordinatorDrift:{}:{}", to_key.0, to_key.1))
+                .expect("drift")["pendingPostCompactSummary"],
+            json!(true)
+        );
+
+        // Before Undo: change control, delete both rules, add a new outcome, and plant a stale
+        // older release at the old key (as 15.0.0 left behind).
+        write_metadata(
+            &db,
+            &format!("coordinatorControl/v1/{}/{}", to_key.0, to_key.1),
+            &json!({
+                "config": { "workItems": true, "autoHeal": false },
+                "firstRequest": "",
+                "nonce": "changed-in-project",
+            }),
+        )
+        .expect("update control in project");
+        remove_standing_rule(&db, &to_key, &confirmed_rule_id, true).expect("delete confirmed");
+        remove_standing_rule(&db, &to_key, &pending_rule_id, true).expect("delete pending");
+        upsert_item_outcome(
+            &db,
+            &to_key,
+            8,
+            Some("2026-12-29T11:00:00Z"),
+            Some("undo"),
+            Some("outcome added in project"),
+        );
+        let mut stale_rollout = read_metadata(&db, "coordinatorV2Rollout").expect("rollout");
+        stale_rollout["releases"][format!("{}:{}", from_key.0, from_key.1)] = json!("2.1");
+        write_metadata(&db, "coordinatorV2Rollout", &stale_rollout).expect("plant stale release");
     }
 
-    // Undo back to No project must also keep v2.
+    // Undo back to No project must keep v2 and carry the edited project state back cleanly.
     let (status, undo_body) = computer
         .call(
             MOVE,
@@ -456,7 +540,31 @@ async fn moving_a_v2_coordinator_from_no_project_keeps_v2_and_metadata() {
         is_coordinator_v2(&db, &back_key),
         "undone move back to No project must stay v2"
     );
+    assert_eq!(
+        coordinator_release(&db, &back_key),
+        latest_release(CoordinatorVersion::V2),
+        "source release must replace a stale release at the old key"
+    );
     assert!(!is_coordinator_v2(&db, &to_key));
+    let back_config = crate::coordinators::control::config(&db, &back_key).expect("back config");
+    assert_eq!(back_config.work_items, Some(true));
+    assert_eq!(back_config.auto_heal, Some(false));
+    assert!(
+        read_standing_rules(&db, &back_key).is_empty(),
+        "rules deleted in the project must not come back on Undo"
+    );
+    assert_eq!(
+        read_item_outcomes(&db, &back_key)
+            .get(&8)
+            .map(|m| m.done_when.as_str()),
+        Some("outcome added in project"),
+        "outcome added in the project must survive Undo"
+    );
+    assert_eq!(
+        read_metadata(&db, &format!("heldDoneCards:{}:{}", back_key.0, back_key.1))
+            .expect("held cards back")["cards"][0]["item"],
+        json!(4)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
