@@ -422,13 +422,15 @@ pub(super) fn refresh_with_session(
                 retry_needed = true;
             }
         }
+        // One put off again while this ran has a new end, which `session` does not know: it stays.
+        let put_off_again = snoozes_running(Some(&read_until(db, project_id, session_id)));
         let dropped: HashSet<String> = session
             .pointer(&format!("/runtimeSettings/{LATER_KEY}"))
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
-            .filter(|id| !still.iter().any(|kept| kept == id))
+            .filter(|id| !still.iter().any(|kept| kept == id) && !put_off_again.contains(*id))
             .map(str::to_string)
             .collect();
         if !dropped.is_empty() {
