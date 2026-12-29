@@ -233,6 +233,17 @@ fn is_door_call(path: &str, params: &Value) -> bool {
             params.get("action").and_then(Value::as_str) == Some("runLimit")
                 && params.get("raise") == Some(&Value::Bool(true))
         }
+        // Share link's "Keep a copy online" and a page's Send to Claude, which gxserver takes from
+        // the user's own click only (`makes_owner_clicks` in server/src/sharing/http.rs and
+        // server/src/visual_pages/claude_copy.rs).
+        //
+        // CDXC:Sharing 2026-12-29 FIX:
+        // 15.0.0 left both out of this list, so with a phone paired the user's own click was refused with "Only you, from Ghostex on your computer or phone, can put a page online.". A computer without an owner device takes the token file, so a try on a fresh one doesn't show it.
+        "/api/sharing" => {
+            params.get("op").and_then(Value::as_str) == Some("createPage")
+                && params.get("online") == Some(&Value::Bool(true))
+        }
+        "/api/sendPageToClaude" => true,
         "/api/approveApprovalRequest"
         | "/api/removePairedDevice"
         | "/api/signComputerConnectBack"
@@ -2586,4 +2597,23 @@ pub(crate) fn with_approval_id(params: &Value, approval_id: &str) -> Option<Valu
         .as_object_mut()?
         .insert("approvalId".to_string(), json!(approval_id));
     Some(params)
+}
+
+#[cfg(test)]
+mod door_call_tests {
+    use super::{is_door_call, json};
+
+    /// What gxserver takes from the user's own click only goes with the owner session; a plain
+    /// share link and reading the shares go as every other call.
+    #[test]
+    fn putting_a_page_online_or_sending_it_to_claude_goes_as_the_owner() {
+        let page = |online| json!({ "op": "createPage", "pageId": "p", "online": online });
+        assert!(is_door_call("/api/sharing", &page(true)));
+        assert!(is_door_call(
+            "/api/sendPageToClaude",
+            &json!({ "pageId": "p" })
+        ));
+        assert!(!is_door_call("/api/sharing", &page(false)));
+        assert!(!is_door_call("/api/sharing", &json!({ "op": "read" })));
+    }
 }
