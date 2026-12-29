@@ -1029,7 +1029,8 @@ impl SessionRow {
 
     /// Leaves out the blue of the row's finished turn, on the row and in every count, while a worker
     /// under it works (CDXC:Coordinators 2026-12-28 at `SessionView::counted_tile_status`). A turn
-    /// that stopped to ask the user something keeps its mark.
+    /// that stopped to ask the user something keeps its mark, unless a question or an approval
+    /// draws its own dot, which the blue would only stand behind.
     pub(crate) fn hold_finished_turn(&mut self) {
         if self.has_unseen_finished_turn() {
             self.activity = "idle".to_string();
@@ -1038,7 +1039,8 @@ impl SessionRow {
     }
 
     pub(crate) fn has_unseen_finished_turn(&self) -> bool {
-        self.activity == "attention" && !self.attention_needs_input
+        self.activity == "attention"
+            && (!self.attention_needs_input || self.has_question() || self.awaiting_approval)
     }
 
     /// Whether the row draws its own status dot: every row but a worker's (`is_worker`), which
