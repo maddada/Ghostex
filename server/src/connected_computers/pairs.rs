@@ -10,9 +10,14 @@
 //! paired phone has, a sign-in over SSH included (packages/pair-route/src/phones.rs). The rule
 //! above stays as it is for the computers: they still get no sign-in and no owner token on each
 //! other.
-use super::{registry, relay};
+pub(super) use super::saved_computers::{Known, Peer};
+use super::{
+    registry, relay,
+    saved_computers::{is_telling, Marks, SshConfig},
+};
 use crate::{
     paths::GxserverPaths,
+    remote_access::server_links::LinksFile,
     security::{Principal, SecurityState},
 };
 use anyhow::{bail, ensure, Context, Result};
@@ -168,38 +173,45 @@ pub(super) fn settings_recovery(paths: &GxserverPaths) -> Option<String> {
 /// exist but cannot be read or parsed.
 fn access_permitted(
     paths: &GxserverPaths,
-    server_id: &str,
+    peer: &Peer,
     saved_other: Option<&str>,
     recovery: Option<&str>,
     known_machines: &BTreeMap<String, String>,
 ) -> bool {
-    access_check(paths, server_id, saved_other, recovery, known_machines).is_ok()
+    access_check(paths, peer, saved_other, recovery, known_machines).is_ok()
 }
 
 // Keep error details in the owner's switch-on response. Peer calls get
 // only the boolean decision, never a list of saved computer names.
 fn access_check(
     paths: &GxserverPaths,
-    server_id: &str,
+    peer: &Peer,
     saved_other: Option<&str>,
     recovery: Option<&str>,
     known_machines: &BTreeMap<String, String>,
 ) -> Result<(), Option<String>> {
-    saved_access_check(paths, server_id, saved_other, recovery, known_machines)?;
     let links = crate::remote_access::server_links::read_checked(paths).map_err(|_| None)?;
+    saved_access_check(paths, peer, &links, saved_other, recovery, known_machines)?;
+    let server_id = peer.server_id.as_str();
     if !registry::switch_permits(server_id) || links.access_off.contains(server_id) {
         return Err(None);
     }
     Ok(())
 }
 
+/// What this computer's Saved computers say about `peer`. The error names the entry that says no.
+///
+/// CDXC:RemotePairing 2026-12-29 DECISION:
+/// User, of agents blocked on all their computers by one saved VM that was switched off: "man it's switched off, why is this bug there? pls fix it ok?" An entry that is switched off speaks for its own computer only. With no server id recorded for it, that is the one that shares its address, name or key (saved_computers.rs), and one that matches nobody blocks nobody, also when its Agent access is off as well. As soon as it is known to be a connected computer, it blocks that one. An entry that is on with Agent access off and no known id still blocks everyone, and so do damaged entries, ids and files.
 fn saved_access_check(
     paths: &GxserverPaths,
-    server_id: &str,
+    peer: &Peer,
+    links: &LinksFile,
     saved_other: Option<&str>,
     recovery: Option<&str>,
     known_machines: &BTreeMap<String, String>,
 ) -> Result<(), Option<String>> {
+    let server_id = peer.server_id.as_str();
     let path = crate::shared_settings_file::shared_settings_path(paths);
     let bytes = match std::fs::read(path) {
         Ok(bytes) => Some(bytes),
@@ -261,31 +273,60 @@ fn saved_access_check(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(_) => return Err(None),
     }
-    for row in rows {
-        let mid = row["id"].as_str().filter(|mid| !mid.is_empty());
-        let mut candidates = row["serverId"]
-            .as_str()
-            .into_iter()
-            .chain(identities.iter().filter_map(|(machine, sid)| {
+    // The ids recorded for an entry, by whoever has connected there.
+    let recorded =
+        |row: &Value| -> Vec<String> {
+            let mid = row["id"].as_str().filter(|mid| !mid.is_empty());
+            let own = row["serverId"].as_str().into_iter();
+            own.chain(identities.iter().filter_map(|(machine, sid)| {
                 (Some(machine.as_str()) == mid).then_some(sid.as_str())
             }))
-            .peekable();
-        let unmapped = candidates.peek().is_none();
+            .map(str::to_owned)
+            .collect()
+        };
+    let mut config = None;
+    let mut marks = None;
+    for row in rows {
+        let mid = row["id"].as_str().filter(|mid| !mid.is_empty());
+        let candidates = recorded(row);
+        let unmapped = candidates.is_empty();
         let mut includes_peer = false;
         let mut other = false;
         let mut invalid = false;
-        for sid in candidates {
+        for sid in &candidates {
             includes_peer |= sid == server_id;
             other |= sid != server_id;
             invalid |= !registry::is_server_id(sid);
         }
-        // Disagreement between two unrelated ids is irrelevant. An explicit
-        // off switch with no usable id still might belong to this peer.
+        let restricted = row.get("agentAccess").is_some_and(|v| v != true)
+            || row.get("disabled").is_some_and(|v| v != false);
+        includes_peer |= restricted && row["computerServerId"] == server_id;
+        // Disagreement between two unrelated ids is irrelevant.
         if !includes_peer && !invalid && !unmapped {
             continue;
         }
-        let restricted = row.get("agentAccess").is_some_and(|v| v != true)
-            || row.get("disabled").is_some_and(|v| v != false);
+        let switched_off = row["disabled"] == true
+            && row.get("serverId").is_none()
+            && row.get("agentAccess").is_none_or(Value::is_boolean)
+            && mid.is_some()
+            && is_telling(row);
+        if switched_off && unmapped && !includes_peer {
+            if config.is_none() {
+                config = Some(SshConfig::read().map_err(|_| None)?);
+            }
+            let config = config.get_or_insert_default();
+            let peer_marks = marks.get_or_insert_with(|| {
+                let entries = rows.iter().filter(|row| {
+                    row["computerServerId"] == server_id
+                        || recorded(row).iter().any(|id| id == server_id)
+                });
+                Marks::of_peer(peer, links, entries, config)
+            });
+            // Also with another id in `computerServerId`: a computer set up again gets a new one.
+            if !peer_marks.share(&Marks::of_entry(row, config)) {
+                continue;
+            }
+        }
         let never_connected = unmapped
             && mid.is_some()
             && row.get("serverId").is_none()
@@ -303,30 +344,37 @@ fn saved_access_check(
     Ok(())
 }
 
-/// This computer's own vetoes for a mesh link to `server_id`: its saved computers, server links and
-/// the app's switches. The same ones an approved pair answers to.
+/// This computer's own vetoes for a mesh link to `peer`: its saved computers, server links and
+/// the app's switches. The same ones an approved pair answers to. The error names the entry in
+/// Saved computers that says no, when one does.
 pub(super) fn saved_access_permits(
     paths: &GxserverPaths,
-    server_id: &str,
+    mut peer: Peer,
     recovery: Option<&str>,
-) -> bool {
+) -> Result<(), Option<String>> {
     let (known, off) = {
         let guard = node();
         match guard.as_ref() {
-            Some(state) => (
-                state.data.known_machines.clone(),
-                state.data.entries.iter().any(|e| {
-                    !e.enabled
-                        && e.other(&state.data.me)
-                            .is_some_and(|p| p.server_id == server_id)
-                }),
-            ),
+            Some(state) => {
+                let mut off = false;
+                for entry in &state.data.entries {
+                    let other = entry.other(&state.data.me);
+                    if let Some(other) = other.filter(|o| o.server_id == peer.server_id) {
+                        off |= !entry.enabled;
+                        peer.also(other);
+                    }
+                }
+                (state.data.known_machines.clone(), off)
+            }
             // A pair file that didn't load may hold a switch that is off.
-            None if RESTORE_FAILED.load(std::sync::atomic::Ordering::SeqCst) => return false,
+            None if RESTORE_FAILED.load(std::sync::atomic::Ordering::SeqCst) => return Err(None),
             None => Default::default(),
         }
     };
-    !off && access_permitted(paths, server_id, None, recovery, &known)
+    if off {
+        return Err(None);
+    }
+    access_check(paths, &peer, None, recovery, &known)
 }
 
 /// This computer as the pair listener names it, with the listener up. One without Tailscale gets a
@@ -473,10 +521,13 @@ fn tailnet_ip_now() -> std::result::Result<Option<IpAddr>, ()> {
     Ok(this_tailnet_ip())
 }
 /// The tests open real connections between pairs, and a computer without Tailscale (a contributor's,
-/// GitHub's) has no tailnet address to open them on.
+/// GitHub's) has no tailnet address to open them on. tests/private_mesh.py runs on one that has.
 #[cfg(test)]
 fn this_tailnet_ip() -> Option<IpAddr> {
-    Some(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))
+    match std::env::var("GX_MESH_TEST_ADDRESS") {
+        Ok(address) => address.parse().ok(),
+        Err(_) => Some(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)),
+    }
 }
 
 fn validate_distinct_hosts(pair: &Pair, allow_same_ip: bool) -> Result<()> {
@@ -1129,6 +1180,8 @@ pub(crate) fn manage_with_security(
     } else {
         None
     };
+    // Asked before the pairs' lock (the order is in mesh/mod.rs).
+    let known = super::mesh::known();
     let mut guard = node();
     let state = guard.as_mut().context("Pair state unavailable.")?;
     ensure!(
@@ -1148,7 +1201,7 @@ pub(crate) fn manage_with_security(
         let other = row.other(&next.me).context("Pair removed.")?;
         if let Err(blocker) = access_check(
             paths,
-            &other.server_id,
+            &Peer::of(other, &known),
             row.saved_other.as_deref(),
             row.settings_recovery.as_deref(),
             &next.known_machines,
@@ -1252,6 +1305,8 @@ pub(crate) fn manage_with_security(
 }
 
 pub(crate) fn summary() -> Vec<Value> {
+    // Asked before the pairs' lock (the order is in mesh/mod.rs).
+    let known = super::mesh::known();
     let mut guard = node();
     let Some(state) = guard.as_mut() else {
         return vec![];
@@ -1272,7 +1327,7 @@ pub(crate) fn summary() -> Vec<Value> {
                 e.enabled
                     && access_permitted(
                         &state.paths,
-                        &o.server_id,
+                        &Peer::of(o, &known),
                         e.saved_other.as_deref(),
                         e.settings_recovery.as_deref(),
                         &state.data.known_machines,
@@ -1299,23 +1354,23 @@ pub(super) fn off(server: &str) -> bool {
     if RESTORE_FAILED.load(std::sync::atomic::Ordering::SeqCst) && node().is_none() {
         return true;
     }
+    // Asked before the pairs' lock (the order is in mesh/mod.rs).
+    let known = super::mesh::known();
     let guard = node();
     let Some(state) = guard.as_ref() else {
         return false;
     };
     let me = &state.data.me;
-    let Some(entry) = state
-        .data
-        .entries
-        .iter()
-        .find(|e| e.other(me).is_some_and(|p| p.server_id == server))
+    let Some((entry, other)) = (state.data.entries.iter())
+        .filter_map(|e| Some((e, e.other(me)?)))
+        .find(|(_, other)| other.server_id == server)
     else {
         return false;
     };
     !entry.enabled
         || !access_permitted(
             &state.paths,
-            server,
+            &Peer::of(other, &known),
             entry.saved_other.as_deref(),
             entry.settings_recovery.as_deref(),
             &state.data.known_machines,
@@ -1529,6 +1584,8 @@ pub(crate) fn on_paired_computer_removed(
 }
 
 pub(super) fn list() -> Vec<registry::ConnectedComputer> {
+    // Asked before the pairs' lock (the order is in mesh/mod.rs).
+    let known = super::mesh::known();
     let guard = node();
     let Some(state) = guard.as_ref() else {
         return vec![];
@@ -1542,7 +1599,7 @@ pub(super) fn list() -> Vec<registry::ConnectedComputer> {
             let enabled = e.enabled
                 && access_permitted(
                     &state.paths,
-                    &other.server_id,
+                    &Peer::of(other, &known),
                     e.saved_other.as_deref(),
                     e.settings_recovery.as_deref(),
                     &state.data.known_machines,
@@ -1604,15 +1661,15 @@ pub(super) fn send(server: &str, path: &str, body: &[u8]) -> Result<Reply> {
     );
     // The mesh may have closed since the caller looked, and its no covers this link too.
     let meshed_off = super::mesh::off(server);
+    // Asked before the pairs' lock (the order is in mesh/mod.rs).
+    let known = super::mesh::known();
     let (row, me, backup, permitted) = {
         let guard = node();
         let state = guard.as_ref().context("Pair state unavailable.")?;
         let me = &state.data.me;
-        let row = state
-            .data
-            .entries
-            .iter()
-            .find(|e| e.other(me).is_some_and(|p| p.server_id == server))
+        let (row, other) = (state.data.entries.iter())
+            .filter_map(|e| Some((e, e.other(me)?)))
+            .find(|(_, other)| other.server_id == server)
             .context("This computer pair was removed.")?;
         let local = row
             .local
@@ -1621,7 +1678,7 @@ pub(super) fn send(server: &str, path: &str, body: &[u8]) -> Result<Reply> {
         let backup = row.backup_allowed(&state.paths);
         let permitted = access_permitted(
             &state.paths,
-            server,
+            &Peer::of(other, &known),
             row.saved_other.as_deref(),
             row.settings_recovery.as_deref(),
             &state.data.known_machines,
@@ -1783,6 +1840,8 @@ pub(super) fn authorize(token: &str) -> Option<registry::PeerAuthorization> {
     if super::mesh::shut_out(&ticket.server) {
         return None;
     }
+    // Asked before the pairs' lock (the order is in mesh/mod.rs).
+    let known = super::mesh::known();
     let guard = node();
     let state = guard.as_ref()?;
     let row = state.data.entries.iter().find(|e| {
@@ -1795,7 +1854,7 @@ pub(super) fn authorize(token: &str) -> Option<registry::PeerAuthorization> {
         || !row.enabled
         || !access_permitted(
             &state.paths,
-            &ticket.server,
+            &Peer::of(other, &known),
             row.saved_other.as_deref(),
             row.settings_recovery.as_deref(),
             &state.data.known_machines,
@@ -1810,6 +1869,8 @@ pub(super) fn authorize(token: &str) -> Option<registry::PeerAuthorization> {
 }
 
 fn lookup_pair(id: &Id) -> Option<(Pair, Permit)> {
+    // Asked before the pairs' lock (the order is in mesh/mod.rs).
+    let known = super::mesh::known();
     let mut guard = node();
     let state = guard.as_mut()?;
     prune_removed_hub_entries(state);
@@ -1817,7 +1878,7 @@ fn lookup_pair(id: &Id) -> Option<(Pair, Permit)> {
     let permit = if let Some(other) = row.other(&state.data.me) {
         let permitted = access_permitted(
             &state.paths,
-            &other.server_id,
+            &Peer::of(other, &known),
             row.saved_other.as_deref(),
             row.settings_recovery.as_deref(),
             &state.data.known_machines,
@@ -1920,6 +1981,8 @@ impl Handler for Incoming {
         // Mutual TLS already authenticated `sender`: receiving a call proves the peer is reachable.
         super::reachability::record_success(sender, super::reachability::Route::Pair);
         let call: Call = serde_json::from_slice(&request)?;
+        // Asked before the pairs' lock (the order is in mesh/mod.rs).
+        let known = super::mesh::known();
         let permitted = if super::mesh::is_mesh_link(id) {
             super::mesh::authorizes(id, sender).is_some()
         } else if super::mesh::shut_out(sender) {
@@ -1927,20 +1990,15 @@ impl Handler for Incoming {
         } else {
             let guard = node();
             let state = guard.as_ref().context("Pair state unavailable.")?;
-            let row = state
-                .data
-                .entries
-                .iter()
-                .find(|e| {
-                    &e.pair.id == id
-                        && e.other(&state.data.me)
-                            .is_some_and(|o| o.server_id == sender)
-                })
+            let (row, other) = (state.data.entries.iter())
+                .filter(|e| &e.pair.id == id)
+                .filter_map(|e| Some((e, e.other(&state.data.me)?)))
+                .find(|(_, other)| other.server_id == sender)
                 .context("Pair removed.")?;
             row.enabled
                 && access_permitted(
                     &state.paths,
-                    sender,
+                    &Peer::of(other, &known),
                     row.saved_other.as_deref(),
                     row.settings_recovery.as_deref(),
                     &state.data.known_machines,
@@ -2059,7 +2117,16 @@ mod tests {
         let pins = paths.app_state_dir.join("owner-session-pins.json");
         let check = |row| {
             std::fs::write(&file, json!({"remoteMachines":[row]}).to_string()).unwrap();
-            saved_access_check(&paths, "S2", None, None, &BTreeMap::new())
+            let end = end("S2", "Two", "100.70.0.2:55001");
+            let links = LinksFile::default();
+            saved_access_check(
+                &paths,
+                &Peer::new(&end),
+                &links,
+                None,
+                None,
+                &BTreeMap::new(),
+            )
         };
         assert!(check(json!({"id":"new","name":"Other"})).is_ok());
         std::fs::write(&pins, r#"{"m":"S3"}"#).unwrap();
@@ -2079,6 +2146,116 @@ mod tests {
         );
     }
 
+    fn end(server_id: &str, name: &str, address: &str) -> End {
+        End {
+            server_id: server_id.into(),
+            name: name.into(),
+            address: address.parse().unwrap(),
+            certificate: vec![],
+        }
+    }
+
+    /// An Easy Connect address the way tailcat writes one: the key at bytes 5 to 37.
+    fn easy_address(key: u8, relay: u8) -> String {
+        use base64::Engine;
+        let bytes = [&[1u8, 2, 3, 4, 5][..], &[key; 32], &[relay; 40]].concat();
+        let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        format!("tc{}", engine.encode(bytes))
+    }
+
+    #[test]
+    fn a_switched_off_saved_computer_blocks_only_the_computer_it_is() {
+        let _serial = crate::connected_computers::tests::serial();
+        crate::connected_computers::tests::reset();
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::paths::get_gxserver_paths(Some(dir.path().to_owned()));
+        let file = crate::shared_settings_file::shared_settings_path(&paths);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let ends = [
+            end("S2", "Desk Two", "100.70.0.2:55001"),
+            end("S3", "Laptop", "100.70.0.3:55001"),
+        ];
+        let mut links = LinksFile::default();
+        // Which of the two computers `rows` keep agents off.
+        let mut blocked = |rows: Value, linked: Option<Value>| -> Vec<&str> {
+            std::fs::write(&file, json!({ "remoteMachines": rows }).to_string()).unwrap();
+            links.outgoing = linked
+                .map(|link| serde_json::from_value(link).unwrap())
+                .into_iter()
+                .collect();
+            let no = |end: &&End| {
+                let mut newer = Peer::default();
+                if end.server_id == "S2" {
+                    // Among the user's computers it goes by a newer address.
+                    newer.also_at("100.70.0.22".parse().unwrap());
+                }
+                let peer = Peer::of(end, &Known::from([(end.server_id.clone(), newer)]));
+                saved_access_check(&paths, &peer, &links, None, None, &BTreeMap::new()).is_err()
+            };
+            let ids = ends.iter().filter(no).map(|end| end.server_id.as_str());
+            ids.collect()
+        };
+        let off = |more: Value| {
+            let mut row = json!({"id":"m","name":"Old VM","sshHost":"192.168.9.9","disabled":true});
+            let more = more.as_object().unwrap().clone();
+            row.as_object_mut().unwrap().extend(more);
+            row
+        };
+        // Nothing says it is one of them, so it blocks neither.
+        assert!(blocked(json!([off(json!({}))]), None).is_empty());
+        assert!(blocked(json!([off(json!({"agentAccess":false}))]), None).is_empty());
+        assert!(blocked(json!([off(json!({"computerServerId":"S9"}))]), None).is_empty());
+        // The same id, address, name or key: that one stays blocked, and only that one.
+        for same in [
+            json!({"computerServerId":"S2"}),
+            json!({"sshHost":"100.70.0.2"}),
+            json!({"sshHost":"me@100.70.0.22"}),
+            json!({"name":"desk-two"}),
+            json!({"sshHost":"Desk-Two.tail1234.ts.net."}),
+            json!({"sshHost":"desk-two.local"}),
+            // Set up again since: another id, still at the same address.
+            json!({"computerServerId":"S9","sshHost":"100.70.0.2"}),
+        ] {
+            assert_eq!(blocked(json!([off(same.clone())]), None), ["S2"], "{same}");
+        }
+        // Another way to it is saved in an entry or a server link that is known to be it.
+        let known = json!({"id":"k","name":"Work","sshHost":"192.168.9.9","computerServerId":"S2"});
+        assert_eq!(blocked(json!([known, off(json!({}))]), None), ["S2"]);
+        let link = json!({"address":easy_address(8, 1),"gxserverPort":1,"name":"Shed","keyFile":"k",
+            "serverId":"S2","state":"linked","createdAtMs":1});
+        let row = off(json!({"sshHost":"","easyConnectAddress":easy_address(8, 2)}));
+        assert_eq!(blocked(json!([row]), Some(link)), ["S2"]);
+        // A WSL distribution is a computer of its own, and so is a port of this one.
+        let known = json!({"id":"k","name":"Work","sshHost":"localhost","sshPort":2201,
+            "computerServerId":"S2"});
+        let row = off(json!({"sshHost":"127.0.0.1","sshPort":2202}));
+        assert!(blocked(json!([known, row]), None).is_empty());
+        let row = off(json!({"sshHost":"100.70.0.2","wslDistribution":"Debian"}));
+        assert!(blocked(json!([row]), None).is_empty());
+        // Damage, too little to go by, and an entry that is on with its agents off: everyone.
+        for all in [
+            json!({"id":null}),
+            json!({"id":7}),
+            json!({"computerServerId":7}),
+            json!({"computerServerId":"not an id"}),
+            json!({"name":7}),
+            json!({"sshHost":7}),
+            json!({"sshHost":""}),
+            json!({"easyConnectAddress":7}),
+            json!({"wslDistribution":7}),
+            json!({"disabled":"yes"}),
+            json!({"serverId":7}),
+            json!({"agentAccess":"no"}),
+            json!({"disabled":false,"agentAccess":false}),
+        ] {
+            assert_eq!(
+                blocked(json!([off(all.clone())]), None),
+                ["S2", "S3"],
+                "{all}"
+            );
+        }
+    }
+
     #[test]
     fn n3_damage_repair_and_unmapped_saved_computers_veto_access() {
         let _serial = crate::connected_computers::tests::serial();
@@ -2088,7 +2265,8 @@ mod tests {
         let file = crate::shared_settings_file::shared_settings_path(&paths);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         let permits = |recovery: Option<&str>| {
-            access_permitted(&paths, "S2", None, recovery, &BTreeMap::new())
+            let end = end("S2", "Two", "100.70.0.2:55001");
+            access_permitted(&paths, &Peer::new(&end), None, recovery, &BTreeMap::new())
         };
         let good = br#"{"remoteMachines":[{"id":"m","serverId":"S2","agentAccess":true}]}"#;
         std::fs::write(&file, good).unwrap();

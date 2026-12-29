@@ -2283,6 +2283,7 @@
  "One-year sign-in": "Login de um ano",
  "Online": "Online",
  "Online computers cut it off right away. One that’s offline still trusts it until it’s back. Its SSH login and saved connection stay.": "Os computadores online cortam o acesso dele na hora. Um que esteja offline ainda confia nele até voltar. O login SSH e a conexão salva dele permanecem.",
+ "agents off because of “{entry}”": "agentes desativados por causa de “{entry}”",
  "Online · off in its connection settings": "Online · desativado nas configurações de conexão dele",
  "Only a signed-in owner": "Só um dono com login feito",
  "Only agents that work in this project have these. Add skill can put one here.": "Só os agentes que trabalham neste projeto têm estas. Com Adicionar skill você pode pôr uma aqui.",

@@ -13,6 +13,9 @@ import signal
 import subprocess
 import time
 
+ADDRESS = subprocess.check_output(["tailscale", "ip", "-4"], text=True).split()[0]
+
+
 class Participant:
     def __init__(self, server, executable):
         self.server = server
@@ -20,7 +23,7 @@ class Participant:
             [executable, "private_mesh_participant", "--ignored", "--nocapture",
              "--test-threads=1"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            text=True, env=dict(os.environ, GX_MESH_TEST_ID=server))
+            text=True, env=dict(os.environ, GX_MESH_TEST_ID=server, GX_MESH_TEST_ADDRESS=ADDRESS))
 
     def ready(self):
         for line in self.child.stdout:
@@ -170,6 +173,28 @@ def exercise(a, b, c, d):
                    lambda: a.change("access", server="SMc", on=True))
     c.change("access", server="SMc", on=True)
     until("On again", lambda: reaches(b, c) and reaches(c, a))
+
+    old = dict(id="remote-old", name="Old VM", sshHost="192.0.2.7", disabled=True)
+    b.ask("save", rows=[old])
+    until("A switched-off saved computer that is none of them blocks none of them",
+          lambda: reaches(b, c) and reaches(c, b) and reaches(b, a) and reaches(a, b), 5)
+    b.ask("save", rows=[dict(old, computerServerId="SMc")])
+    until("One that is C blocks C, both ways", lambda: refused(b, c) and refused(c, b))
+    assert reaches(b, a) and reaches(a, b)
+    about = b.members()
+    assert about["SMc"]["blockedBy"] == "Old VM" and about["SMa"]["blockedBy"] is None
+    passed("and only C, and B says which entry does it")
+    # All four have this computer's one address, so an entry with nothing but that is each of them.
+    records = [json.loads(r["body"]) for r in b.status()["mesh"]["records"]["records"]]
+    first = next(r for r in records if "member" in r)
+    address = first["member"]["end"]["address"].rsplit(":", 1)[0]
+    b.ask("save", rows=[dict(old, sshHost=address)])
+    until("One that matches only by address blocks who is there",
+          lambda: refused(b, c) and refused(c, b) and refused(b, a))
+    b.ask("save", rows=[dict(old, id=7)])
+    until("One with a broken id blocks everyone", lambda: refused(b, c) and refused(a, b))
+    b.ask("save", rows=[])
+    until("Entry removed: C is back", lambda: reaches(b, c) and reaches(c, b))
 
     a.sleep()
     assert reaches(b, c, "Direct") and reaches(c, b, "Direct")

@@ -10233,6 +10233,7 @@
  "a month",
  "added by {names}",
  "agents off",
+ "agents off because of “{entry}”",
  "agents off in its connection settings",
  "agents off on {name}",
  "agents turned off on {name}",

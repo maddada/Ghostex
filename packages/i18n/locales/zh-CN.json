@@ -2238,6 +2238,7 @@
  "One-year sign-in": "一年期登录",
  "Online": "在线",
  "Online computers cut it off right away. One that’s offline still trusts it until it’s back. Its SSH login and saved connection stay.": "在线的电脑会立即切断它。离线的电脑在恢复在线之前仍会信任它。它的 SSH 登录和已保存的连接会保留。",
+ "agents off because of “{entry}”": "因“{entry}”，智能体已关闭",
  "Online · off in its connection settings": "在线 · 已在其连接设置中关闭",
  "Only a signed-in owner": "仅限已登录的所有者",
  "Only agents that work in this project have these. Add skill can put one here.": "只有在此项目中工作的智能体才有这些技能。使用“添加技能”可在此处添加。",

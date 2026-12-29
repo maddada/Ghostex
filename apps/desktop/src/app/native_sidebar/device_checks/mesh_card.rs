@@ -71,7 +71,15 @@ impl Status {
     }
 }
 
-fn status_of(member: &Listed, about: &Value, my_name: &str, added_by: &[String]) -> Status {
+/// `own_off`: its own saved entry is switched off or keeps agents off it, so its window has the
+/// switch. Otherwise the line names the entry that does.
+fn status_of(
+    member: &Listed,
+    about: &Value,
+    my_name: &str,
+    added_by: &[String],
+    own_off: bool,
+) -> Status {
     let online = about["online"] == true;
     let word = if online { "Online" } else { "Offline" };
     let says = |word, more: String| Status { online, word, more };
@@ -123,10 +131,15 @@ fn status_of(member: &Listed, about: &Value, my_name: &str, added_by: &[String])
         return says(word, agents.into());
     }
     match about["agents"].as_str() {
-        Some("vetoed") => says(
-            word,
-            ghostex_i18n::tr("agents off in its connection settings").into(),
-        ),
+        Some("vetoed") => {
+            let more = match about["blockedBy"].as_str().filter(|_| !own_off) {
+                Some(entry) => {
+                    ghostex_i18n::tr_args("agents off because of “{entry}”", &[("entry", entry)])
+                }
+                None => ghostex_i18n::tr("agents off in its connection settings").into(),
+            };
+            says(word, more)
+        }
         Some("checking") => says("Checking…", String::new()),
         Some("unset" | "offHere") => says(
             word,
@@ -614,7 +627,8 @@ impl GhostexGpuiApp {
                 .filter(|m| member.added_by.contains(&m.id))
                 .map(|m| m.member.end.name.clone())
                 .collect();
-            let status = status_of(member, shown.about(&id), my_name, &by);
+            let own_off = hidden || machine.is_some_and(super::removal::agents_off);
+            let status = status_of(member, shown.about(&id), my_name, &by, own_off);
             there = status.online;
             status.line(wrong)
         };
