@@ -58,6 +58,7 @@ pub(super) fn network(
                     .into(),
                     color: quiet,
                     highlighted: false,
+                    elsewhere: false,
                 });
                 if let Some(id) = id {
                     servers.insert(id.to_owned(), index);
@@ -106,6 +107,7 @@ pub(super) fn network(
                 },
                 color: if *i == 0 { color } else { quiet },
                 highlighted: false,
+                elsewhere: *i != 0,
             });
             nodes.len() - 1
         });
@@ -154,33 +156,38 @@ pub(super) fn network(
         return div().into_any_element();
     }
     // Every tile keeps the place it was first drawn in, whatever order the answers come in.
+    let stands = checks.map_stands.replace(true);
     let mut order: Vec<(usize, usize)> = nodes
         .iter()
         .enumerate()
-        .map(|(index, node)| {
+        .filter_map(|(index, node)| {
             let key = node.machine.as_ref().or_else(|| identities.get(&index));
-            (
-                place_in(&checks.tile_order, key.unwrap_or(&node.name)),
-                index,
-            )
+            let key = key.unwrap_or(&node.name);
+            (!(stands && node.elsewhere && held_back(checks, key)))
+                .then(|| (place_in(&checks.tile_order, key), index))
         })
         .collect();
     order.sort_unstable();
-    let mut moved = vec![0; nodes.len()];
+    let more = nodes.len() - order.len();
+    let mut moved = vec![None; nodes.len()];
     let mut was: Vec<Option<MeshNode>> = nodes.into_iter().map(Some).collect();
     let mut nodes = Vec::with_capacity(was.len());
     for (index, (_, old)) in order.into_iter().enumerate() {
-        moved[old] = index;
+        moved[old] = Some(index);
         nodes.extend(was[old].take());
     }
-    for line in &mut lines {
-        (line.a, line.b) = (moved[line.a], moved[line.b]);
-    }
+    let lines: Vec<MeshLine> = lines
+        .into_iter()
+        .filter_map(|line| {
+            let (a, b) = moved[line.a].zip(moved[line.b])?;
+            Some(MeshLine { a, b, ..line })
+        })
+        .collect();
     let lanes: BTreeMap<(usize, usize), usize> = lanes
         .into_iter()
-        .map(|((a, b), count)| {
-            let (a, b) = (moved[a], moved[b]);
-            ((a.min(b), a.max(b)), count)
+        .filter_map(|((a, b), count)| {
+            let (a, b) = moved[a].zip(moved[b])?;
+            Some(((a.min(b), a.max(b)), count))
         })
         .collect();
     let n = nodes.len();
@@ -353,8 +360,56 @@ pub(super) fn network(
         .gap(px(12.))
         .child(graph)
         // While a check runs the line stays, so the list under it does too.
-        .when(several, |map| map.child(drag_line()))
+        .when(several, |map| {
+            let more = (more > 0).then(|| show_more(more, cx));
+            map.child(
+                h_flex()
+                    .relative()
+                    .w_full()
+                    .child(drag_line())
+                    .children(more),
+            )
+        })
         .into_any_element()
+}
+
+/// Whether a computer that only another one knows waits, because the map stands without it. It
+/// comes with that one's answer, and one more tile would give every other a new place and push the
+/// list. It is there after [`show_more`], and when the page opens the next time.
+fn held_back(checks: &Checks, key: &str) -> bool {
+    !checks.tile_order.borrow().iter().any(|one| one == key)
+}
+
+/// Draws the map with the `count` computers that wait, at the right end of the line under it.
+fn show_more(count: usize, cx: &mut Context<GhostexGpuiApp>) -> gpui::Stateful<gpui::Div> {
+    let ink = titlebar_active_text_color();
+    let count = count.to_string();
+    let words = ghostex_i18n::tr_args("Show {count} more", &[("count", &count)]);
+    h_flex()
+        .id("mesh-show-more")
+        .role(gpui::Role::Button)
+        .aria_label(words.clone())
+        .focusable()
+        .tab_stop(true)
+        .absolute()
+        .right_0()
+        .top_0()
+        .px(px(4.))
+        .gap(px(4.))
+        .rounded(px(4.))
+        .cursor_pointer()
+        .hover(move |s| s.bg(ink.opacity(0.08)))
+        .focus_visible(move |s| s.bg(ink.opacity(0.12)))
+        .child(muted(words))
+        .child(titlebar_svg_icon(
+            "titlebar/chevron-down.svg",
+            13.,
+            ink.opacity(0.72),
+        ))
+        .on_click(cx.listener(|app, _, _, cx| {
+            app.native_sidebar.checks.map_stands.set(false);
+            cx.notify();
+        }))
 }
 
 fn select_mesh_result(
@@ -403,6 +458,8 @@ struct MeshNode {
     status: String,
     color: gpui::Hsla,
     highlighted: bool,
+    /// Known only from what another computer said.
+    elsewhere: bool,
 }
 
 #[derive(Clone)]
@@ -450,7 +507,8 @@ fn drag_line() -> gpui::Div {
 }
 
 /// The map of `n` computers while it is still to come: empty tiles in their places.
-pub(super) fn waiting_map(n: usize) -> AnyElement {
+pub(super) fn waiting_map(checks: &Checks, n: usize) -> AnyElement {
+    checks.map_stands.set(true);
     let tiles = (0..n).map(|index| {
         let (left, top) = mesh_position(index, n);
         div()

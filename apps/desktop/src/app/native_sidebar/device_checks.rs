@@ -109,6 +109,8 @@ pub(crate) struct Checks {
     /// changes places while the page is open: what goes wrong moves up when it opens again.
     row_order: std::cell::RefCell<Vec<String>>,
     tile_order: std::cell::RefCell<Vec<String>>,
+    /// The map, or its empty tiles, was drawn since the page opened (network.rs `held_back`).
+    map_stands: std::cell::Cell<bool>,
     /// Whether the list had warnings when it was first drawn. Later ones come at its end.
     warned: std::cell::Cell<Option<bool>>,
     /// Devices opened then and knew nothing yet; none once the page is drawn.
@@ -609,7 +611,7 @@ impl GhostexGpuiApp {
             );
         }
         if waits {
-            top.push(network::waiting_map(removal::saved().len() + 1));
+            top.push(network::waiting_map(checks, removal::saved().len() + 1));
         } else if !locals.is_empty() {
             top.push(network(&edges, checks, self, cx).into_any_element());
         }
