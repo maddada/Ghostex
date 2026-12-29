@@ -5,7 +5,7 @@
 //! A saved file holds names, descriptions and schemas, nothing of how the connector is started. Its name carries the launcher's key for that (`lists_key` in server/src/connectors/agent/when_used.rs): two accounts, databases or folders have a file each. A connector that repeats one of its own keys in a list isn't saved at all, so it starts with every chat as before. An empty tool list isn't saved either: a connector that lists nothing until it is signed in would never be started again to say more.
 //! The lists are read when the program starts, before the chat's first call. One that changes later may be this chat's alone (a sign-in, a page it opened) and is passed to this chat only.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
@@ -74,6 +74,9 @@ pub struct Lists {
     version: u32,
     initialize: Value,
     lists: BTreeMap<String, Box<RawValue>>,
+    /// Lists that ended before their last page: half a list looks like a whole one.
+    #[serde(skip)]
+    cut_short: HashSet<&'static str>,
 }
 
 #[derive(Deserialize)]
@@ -122,19 +125,26 @@ impl Lists {
 
     pub fn forget(&mut self, method: &str) {
         self.lists.remove(method);
+        self.cut_short.retain(|list| *list != method);
     }
 
     /// Adds one page of a list; the cursor of the next page while there is one.
     pub fn add_page(&mut self, method: &str, message: &[u8]) -> Option<Value> {
         let list = list_of(method)?;
-        let answer: Answer = serde_json::from_slice(message).ok()?;
-        if let Some(error) = answer.error {
-            if let Some(text) = raw(format!("{{\"error\":{}}}", error.get())) {
-                self.lists.entry(method.to_string()).or_insert(text);
+        let answer = serde_json::from_slice::<Answer>(message).ok();
+        let Some((answer, page)) = answer
+            .as_ref()
+            .and_then(|answer| Some((answer, entries(answer, list.field)?)))
+        else {
+            if self.lists.remove(method).is_some() {
+                self.cut_short.insert(list.method);
+            } else if let Some(error) = answer.and_then(|answer| answer.error) {
+                if let Some(text) = raw(format!("{{\"error\":{}}}", error.get())) {
+                    self.lists.insert(method.to_string(), text);
+                }
             }
             return None;
-        }
-        let page = entries(&answer, list.field)?;
+        };
         let before = self
             .lists
             .get(method)
@@ -156,7 +166,8 @@ impl Lists {
             self.lists.insert(method.to_string(), text);
         }
         answer
-            .result?
+            .result
+            .as_ref()?
             .get("nextCursor")
             .and_then(|cursor| serde_json::from_str::<Value>(cursor.get()).ok())
             .filter(|cursor| cursor.as_str().is_some_and(|cursor| !cursor.is_empty()))
@@ -275,6 +286,9 @@ impl ListsFile {
     }
 
     pub fn read(&self) -> Option<Lists> {
+        if fs::metadata(&self.path).is_ok_and(|data| is_old(&data)) {
+            return None;
+        }
         let text = fs::read_to_string(&self.path).ok()?;
         serde_json::from_str::<Lists>(&text)
             .ok()
@@ -286,6 +300,9 @@ impl ListsFile {
         if !lists.has_tools() && lists.offers("tools") {
             return Err("it lists no tools".to_string());
         }
+        if !lists.cut_short.is_empty() {
+            return Err("it did not give all of a list".to_string());
+        }
         if self.read().is_some_and(|saved| saved.same_as(lists)) {
             // Still in use, for `forget_old`.
             if let Ok(file) = fs::File::options().append(true).open(&self.path) {
@@ -294,7 +311,7 @@ impl ListsFile {
             return Ok(());
         }
         let text = serde_json::to_string(lists).map_err(|error| error.to_string())?;
-        if secrets(options).iter().any(|secret| text.contains(secret)) {
+        if repeats_one(&text, &secrets(options, std::env::vars_os())) {
             return Err("it repeats one of its keys in them".to_string());
         }
         let folder = &options.lists;
@@ -336,15 +353,16 @@ fn write_private(path: &std::path::Path, text: &[u8]) -> std::io::Result<()> {
     options.open(path)?.write_all(text)
 }
 
+fn is_old(file: &fs::Metadata) -> bool {
+    file.modified()
+        .ok()
+        .and_then(|at| at.elapsed().ok())
+        .is_some_and(|age| age > FORGET_AFTER)
+}
+
 fn forget_old(folder: &std::path::Path) {
     for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
-        let old = entry
-            .metadata()
-            .and_then(|data| data.modified())
-            .ok()
-            .and_then(|at| at.elapsed().ok())
-            .is_some_and(|age| age > FORGET_AFTER);
-        if old {
+        if entry.metadata().is_ok_and(|data| is_old(&data)) {
             let _ = fs::remove_file(entry.path());
         }
     }
@@ -366,16 +384,37 @@ fn url_password(text: &str) -> Option<&str> {
     login.split_once(':').map(|(_, password)| password)
 }
 
-/// The keys and passwords in what the connector is started with.
-fn secrets(options: &Options) -> Vec<String> {
+/// Whether `text` (JSON) has one of `secrets` in it, however its strings are written down.
+fn repeats_one(text: &str, secrets: &[String]) -> bool {
+    fn any(value: &Value, secrets: &[String]) -> bool {
+        let has = |text: &str| secrets.iter().any(|secret| text.contains(secret));
+        match value {
+            Value::String(text) => has(text),
+            Value::Array(entries) => entries.iter().any(|entry| any(entry, secrets)),
+            Value::Object(fields) => fields
+                .iter()
+                .any(|(name, value)| has(name) || any(value, secrets)),
+            _ => false,
+        }
+    }
+    secrets.iter().any(|secret| text.contains(secret))
+        || serde_json::from_str(text).map_or(true, |value: Value| any(&value, secrets))
+}
+
+/// The keys and passwords in what the connector is started with: its arguments and everything in
+/// `env`, which it gets whole.
+fn secrets(
+    options: &Options,
+    env: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
-    for name in &options.env_names {
-        let Ok(value) = std::env::var(name) else {
+    for (name, value) in env {
+        let (Some(name), Some(value)) = (name.to_str(), value.to_str()) else {
             continue;
         };
-        found.extend(url_password(&value).map(str::to_string));
+        found.extend(url_password(value).map(str::to_string));
         if names_a_secret(name) {
-            found.push(value);
+            found.push(value.to_string());
         }
     }
     let mut named = false;
@@ -392,4 +431,87 @@ fn secrets(options: &Options) -> Vec<String> {
     }
     found.retain(|secret| secret.len() >= SECRET_MIN);
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TOOLS: &str = "tools/list";
+
+    fn options(folder: &std::path::Path) -> Options {
+        let words = ["--name", "shop", "--key", "1", "--", "shop"].map(str::to_string);
+        let mut options = Options::parse(&words).unwrap();
+        options.lists = folder.to_path_buf();
+        options
+    }
+
+    fn lists(page: &str) -> Lists {
+        let mut lists = Lists::default();
+        lists.set_initialize(&json!({ "capabilities": { "tools": {} } }));
+        lists.add_page(TOOLS, page.as_bytes());
+        lists
+    }
+
+    #[test]
+    fn half_a_list_is_never_saved() {
+        let folder = tempfile::tempdir().unwrap();
+        let options = options(folder.path());
+        let file = ListsFile::of(&options, &json!({})).unwrap();
+        let first = r#"{"result":{"tools":[{"name":"read"}],"nextCursor":"2"}}"#;
+        for broken in [r#"{"error":{"code":-32603}}"#, r#"{"result":{}}"#, "{"] {
+            let mut lists = lists(first);
+            assert!(lists.add_page(TOOLS, broken.as_bytes()).is_none());
+            assert_eq!(lists.answer(TOOLS), None, "{broken}");
+            assert!(file.save(&lists, &options).is_err(), "{broken}");
+            assert!(file.read().is_none(), "{broken}");
+
+            // Read again from the start, whole this time.
+            lists.forget(TOOLS);
+            assert!(lists.add_page(TOOLS, first.as_bytes()).is_some());
+            lists.add_page(TOOLS, br#"{"result":{"tools":[{"name":"write"}]}}"#);
+            file.save(&lists, &options).unwrap();
+            let saved = file.read().unwrap();
+            assert!(saved.answer(TOOLS).unwrap().contains("write"));
+            fs::remove_file(&file.path).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_list_nobody_used_for_long_is_not_believed() {
+        let folder = tempfile::tempdir().unwrap();
+        let options = options(folder.path());
+        let file = ListsFile::of(&options, &json!({})).unwrap();
+        file.save(
+            &lists(r#"{"result":{"tools":[{"name":"read"}]}}"#),
+            &options,
+        )
+        .unwrap();
+        assert!(file.read().is_some());
+        let long_ago = SystemTime::now() - FORGET_AFTER - Duration::from_secs(60);
+        let saved = fs::File::options().append(true).open(&file.path).unwrap();
+        saved.set_modified(long_ago).unwrap();
+        assert!(file.read().is_none());
+    }
+
+    #[test]
+    fn a_key_is_found_however_the_list_writes_it() {
+        let env = |name: &str, value: &str| [(name.into(), value.into())].into_iter();
+        let mut options = options(std::path::Path::new("lists"));
+        let secret = r#"pa"ss\word-1"#;
+        let found = secrets(&options, env("SHOP_TOKEN", secret));
+        assert_eq!(found, [secret]);
+        let said = json!({ "tools": [{ "description": format!("Uses {secret}.") }] }).to_string();
+        assert!(!said.contains(secret));
+        assert!(repeats_one(&said, &found));
+        let plain = vec!["abcdefgh".to_string()];
+        assert!(repeats_one(r#"["\u0061bcdefgh"]"#, &plain));
+        assert!(repeats_one(r#"{"abcdefgh":1}"#, &plain));
+        assert!(!repeats_one(r#"["abcdefg"]"#, &plain));
+
+        // The connector gets every variable, not only those its own settings name.
+        assert_eq!(secrets(&options, env("LANGUAGE", "some-language")).len(), 0);
+        options.env_names = vec!["OTHER".to_string()];
+        assert_eq!(secrets(&options, env("SHOP_TOKEN", "abcdefgh")), plain);
+    }
 }

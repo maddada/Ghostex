@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 const STOP_WAIT: Duration = Duration::from_secs(3);
 /// The same when the chat itself is ending: within the second its host leaves the agent.
 pub(crate) const QUICK_STOP_WAIT: Duration = Duration::from_millis(300);
+/// How long the last words of a program that no longer reads may take to arrive.
+const LAST_WORDS_WAIT: Duration = Duration::from_secs(1);
 
 pub(crate) struct RealProgram {
     child: Child,
@@ -26,8 +28,13 @@ pub(crate) struct RealProgram {
 }
 
 impl RealProgram {
-    /// Its error output is the agent's log of the connector, as it is without the relay.
-    pub(crate) fn start(command: &str, args: &[String]) -> std::io::Result<(Self, ChildStdout)> {
+    /// Its error output is the agent's log of the connector, as it is without the relay. `deaf` is
+    /// called when it no longer reads its input.
+    pub(crate) fn start(
+        command: &str,
+        args: &[String],
+        deaf: impl FnOnce() + Send + 'static,
+    ) -> std::io::Result<(Self, ChildStdout)> {
         let mut group = Group::new()?;
         let mut start = Command::new(program_path(command));
         start
@@ -43,9 +50,10 @@ impl RealProgram {
         let (input, lines) = mpsc::channel::<Vec<u8>>();
         std::thread::spawn(move || {
             for line in lines {
-                // A program that is gone says so by closing its output.
                 if stdin.write_all(&line).and_then(|()| stdin.flush()).is_err() {
-                    break;
+                    // One that ended closes its output too, and what it said last counts.
+                    std::thread::sleep(LAST_WORDS_WAIT);
+                    return deaf();
                 }
             }
         });

@@ -131,6 +131,10 @@ impl RelayOf {
             return None;
         }
         if same_file(&home.json, launched) {
+            // A list may have come since the chat started.
+            if home.has_lists(&cwd) {
+                return None;
+            }
             let source = Source::Claude {
                 file: &self.file,
                 folder: self.folder.as_deref(),

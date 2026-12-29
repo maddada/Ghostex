@@ -27,26 +27,71 @@ pub(super) enum Next {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Ending {
     by_kernel: bool,
+    #[cfg(target_os = "linux")]
+    was_working: bool,
+}
+
+/// How long after a kill was counted an agent may still be the one it was for. The kernel counts
+/// first and takes the agent's memory back, and only then its output ends.
+#[cfg(target_os = "linux")]
+const KILL_SETTLES: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The kernel's count, as the driver's loop saw it (one agent per host process).
+#[cfg(target_os = "linux")]
+struct Kills {
+    /// What an agent that ended is compared with.
+    before: u64,
+    latest: Option<(u64, std::time::Instant)>,
+}
+
+#[cfg(target_os = "linux")]
+impl Kills {
+    const fn new() -> Self {
+        Self {
+            before: u64::MAX,
+            latest: None,
+        }
+    }
+
+    fn look(&mut self, count: u64, now: std::time::Instant) {
+        match self.latest {
+            None => self.before = count,
+            Some((latest, since)) if now.duration_since(since) >= KILL_SETTLES => {
+                self.before = latest;
+            }
+            Some(_) => {}
+        }
+        if self.latest.is_none_or(|(latest, _)| latest != count) {
+            self.latest = Some((count, now));
+        }
+    }
+
+    fn rose(&self, count: u64) -> bool {
+        count > self.before
+    }
 }
 
 #[cfg(target_os = "linux")]
 mod seen {
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Mutex, MutexGuard};
 
-    /// The kernel's count when the driver's loop last looked (one agent per host process).
-    static COUNT: AtomicU64 = AtomicU64::new(u64::MAX);
+    static KILLS: Mutex<super::Kills> = Mutex::new(super::Kills::new());
     /// The agent's turn was running when its output ended.
     static WORKING: AtomicBool = AtomicBool::new(false);
 
+    fn kills() -> MutexGuard<'static, super::Kills> {
+        KILLS.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
     pub(super) fn look() {
         if let Some(count) = crate::memory_guard::kernel_kills() {
-            COUNT.store(count, Ordering::Release);
+            kills().look(count, std::time::Instant::now());
         }
     }
 
     pub(super) fn rose() -> bool {
-        crate::memory_guard::kernel_kills()
-            .is_some_and(|count| count > COUNT.load(Ordering::Acquire))
+        crate::memory_guard::kernel_kills().is_some_and(|count| kills().rose(count))
     }
 
     pub(super) fn note_working(working: bool) {
@@ -82,9 +127,7 @@ pub(super) fn ending(child: &mut Child) -> Ending {
         for _ in 0..20 {
             match child.try_wait() {
                 Ok(Some(status)) => {
-                    return Ending {
-                        by_kernel: killed(status),
-                    }
+                    return Ending::told(killed(status));
                 }
                 Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
                 Err(_) => break,
@@ -109,7 +152,12 @@ fn killed(status: std::process::ExitStatus) -> bool {
 impl Ending {
     /// For an agent another program owns and watches (acp/codex_share/), as that one told it.
     pub(super) fn told(by_kernel: bool) -> Self {
-        Self { by_kernel }
+        // Now, because the agent started next has a turn of its own.
+        Self {
+            by_kernel,
+            #[cfg(target_os = "linux")]
+            was_working: seen::was_working(),
+        }
     }
 
     pub(super) fn was_by_kernel(self) -> bool {
@@ -121,9 +169,37 @@ impl Ending {
     pub(super) fn report(self, endpoint: Option<&GxserverEndpoint>, family: &str, next: Next) {
         #[cfg(target_os = "linux")]
         if let Some(endpoint) = endpoint.filter(|_| self.by_kernel) {
-            endpoint.report_out_of_memory(family, seen::was_working(), next == Next::StartedAgain);
+            endpoint.report_out_of_memory(family, self.was_working, next == Next::StartedAgain);
         }
         #[cfg(not(target_os = "linux"))]
         let _ = (self, endpoint, family, next, GxserverEndpoint::post_json);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_kill_seen_just_before_the_agent_ends_is_still_its_own() {
+        let start = Instant::now();
+        let after = |seconds: u64| start + Duration::from_secs(seconds);
+        let mut kills = Kills::new();
+        assert!(!kills.rose(7), "nobody looked yet");
+        kills.look(7, start);
+        assert!(!kills.rose(7));
+        assert!(kills.rose(8));
+        // The loop looks between the kill and the end of the agent's output.
+        kills.look(8, after(60));
+        assert!(kills.rose(8));
+        // It was another program's: this agent lives on.
+        kills.look(8, after(70));
+        assert!(!kills.rose(8));
+        kills.look(9, after(80));
+        kills.look(10, after(81));
+        assert!(kills.rose(10));
+        kills.look(10, after(90));
+        assert!(!kills.rose(10));
     }
 }

@@ -426,6 +426,13 @@ pub(super) fn run(spec: &'static AcpAgentSpec, parsed: HostArgs) -> i32 {
         }
         if lock(&state).child_exited || matches!(child.try_wait(), Ok(Some(_))) {
             println!("\r\n[Native] Muse Code exited.");
+            {
+                let s = lock(&state);
+                // Seen here before its output ended (events.rs).
+                if !s.child_exited {
+                    crate::acp::out_of_memory::agent_output_ended(s.working);
+                }
+            }
             crate::acp::out_of_memory::ending(&mut child).report(
                 endpoint.as_ref(),
                 spec.family,
