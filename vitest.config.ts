@@ -19,6 +19,7 @@ export default defineConfig({
     },
   },
   test: {
+    setupFiles: [path.join(repoRoot, 'tooling/test-env-guard.mjs')],
     /*
      * Root test discovery is limited to Ghostex-owned suites. Imported apps,
      * vendored sources, generated output, dependencies, and build/cache trees

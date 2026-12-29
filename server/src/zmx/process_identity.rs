@@ -782,18 +782,12 @@ pub(crate) fn read_omp_terminal_session_identity_from_agent_dir(
 }
 
 fn omp_agent_directory(home_dir: &Path) -> PathBuf {
-    if let Some(agent_dir) = std::env::var("PI_CODING_AGENT_DIR")
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
+    if let Some(agent_dir) =
+        ghostex_paths::env_dir_for_home_expanding_tilde(home_dir, "PI_CODING_AGENT_DIR")
     {
-        return expand_home_path(&agent_dir, home_dir);
+        return agent_dir;
     }
-    let config_dir = std::env::var("PI_CONFIG_DIR")
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .map(|value| expand_home_path(&value, home_dir))
+    let config_dir = ghostex_paths::env_dir_for_home_expanding_tilde(home_dir, "PI_CONFIG_DIR")
         .unwrap_or_else(|| home_dir.join(".omp"));
     config_dir.join("agent")
 }

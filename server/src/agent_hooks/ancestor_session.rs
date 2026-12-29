@@ -705,10 +705,12 @@ mod tests {
 
     struct EnvGuard {
         saved: Vec<(&'static str, Option<OsString>)>,
+        ghostex_home: Option<OsString>,
     }
 
     impl EnvGuard {
         fn clear_all() -> Self {
+            let ghostex_home = env::var_os("GHOSTEX_HOME");
             let saved = TRACKED_ENV_KEYS
                 .iter()
                 .map(|&key| {
@@ -717,7 +719,10 @@ mod tests {
                     (key, prev)
                 })
                 .collect();
-            Self { saved }
+            Self {
+                saved,
+                ghostex_home,
+            }
         }
     }
 
@@ -728,6 +733,10 @@ mod tests {
                     Some(v) => env::set_var(key, v),
                     None => env::remove_var(key),
                 }
+            }
+            match &self.ghostex_home {
+                Some(v) => env::set_var("GHOSTEX_HOME", v),
+                None => env::remove_var("GHOSTEX_HOME"),
             }
         }
     }

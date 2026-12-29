@@ -14,16 +14,36 @@ import subprocess
 import time
 
 
+ISOLATED_ENV_VARS = (
+    "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
+    "APPDATA", "LOCALAPPDATA", "GHOSTEX_HOME", "ghostex_SETTINGS_PATH",
+    "CODEX_HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CLAUDE_JOB_DIR",
+    "XSWAP_HOME", "T3CODE_HOME", "HERMES_HOME", "GROK_HOME", "COPILOT_HOME", "CURSOR_CONFIG_DIR",
+    "OPENCODE_CONFIG_DIR", "KIRO_HOME", "CODEBUDDY_CONFIG_DIR", "QODER_CONFIG_DIR",
+    "PI_CONFIG_DIR", "PI_CODING_AGENT_DIR", "VIBE_HOME", "AUTOHAND_HOME", "SARVAM_HOME",
+    "FREEBUFF_CONFIG_DIR", "DSH_HOME", "HEX_APPLICATION_SUPPORT_DIR",
+    "ZMX_DIR", "ZMX_ROOT", "ZDOTDIR", "MISE_DATA_DIR", "ASDF_DATA_DIR", "ASDF_DIR",
+    "UV_TOOL_DIR", "GHOSTEX_TAILCAT_BIN",
+)
+
+
+def _clean_env(server):
+    env = {k: v for k, v in os.environ.items() if k not in ISOLATED_ENV_VARS}
+    env["GX_PAIR_TEST_ID"] = server
+    return env
+
+
 class Participant:
     def __init__(self, server, executable, remote=None):
         args = [executable, "private_pair_participant", "--ignored", "--nocapture",
                 "--test-threads=1"]
         if remote:
+            unset_prefix = "env " + " ".join(f"-u {k}" for k in ISOLATED_ENV_VARS) + " "
             args = [*shlex.split(os.environ.get("SSH", "ssh")), "-o", "BatchMode=yes",
-                    "--", remote, "GX_PAIR_TEST_ID=" + server + " " + shlex.join(args)]
+                    "--", remote, unset_prefix + "GX_PAIR_TEST_ID=" + server + " " + shlex.join(args)]
         self.child = subprocess.Popen(
             args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-            env=dict(os.environ, GX_PAIR_TEST_ID=server))
+            env=_clean_env(server))
         self.server = server
 
     def ready(self):

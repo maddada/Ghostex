@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+ghostex_paths::isolate_test_process!("gxserver-int-agent-hook-migration");
+
 use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
 
 use gxserver::{

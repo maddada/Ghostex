@@ -28,6 +28,7 @@ export default defineConfig({
     },
   },
   test: {
+    setupFiles: [path.join(repoRoot, 'tooling/test-env-guard.mjs')],
     /*
      * CDXC:Release 2026-10-01 WHY: release:test runs only the release tooling's own suites; the product
      * suites stay in `cargo xtask test`.
