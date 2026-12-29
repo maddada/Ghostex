@@ -11,9 +11,9 @@ use crate::session::apply::{
     apply_selected_options,
 };
 use crate::session::constants::{
-    INITIAL_LIMIT, INITIAL_STALL_THRESHOLD_MS, MAX_AUTOMATIC_RECONNECTS, MAX_LIMIT,
-    STALL_CHECK_INTERVAL_MS, STALL_THRESHOLD_MS, TIMER_READ_DEADLINE, TIMER_RESYNC_FOLLOW_UP,
-    TIMER_RESYNC_RETRY, TIMER_SEED_RETRY, TIMER_STALL, TIMER_TERMINAL_TOOL_HOLD,
+    initial_stall_threshold_ms, INITIAL_LIMIT, MAX_LIMIT, STALL_CHECK_INTERVAL_MS,
+    STALL_THRESHOLD_MS, TIMER_READ_DEADLINE, TIMER_RESYNC_FOLLOW_UP, TIMER_RESYNC_RETRY,
+    TIMER_SEED_RETRY, TIMER_STALL, TIMER_TERMINAL_TOOL_HOLD,
 };
 use crate::session::fold::{fold_state, FoldedSnapshot, StateCarrier};
 use crate::session::frame_publish::{side_state_moves, FrameIdentity};
@@ -1202,17 +1202,17 @@ fn stall_watchdog(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     // than firing again immediately.
     // A service that is not answering at all is already being read on its retry ladder, and the
     // socket reconnects on its own ladder: a recycle then only puts a second read in flight and
-    // spends one of the two recycles the stream may need once the service is back. A read still
+    // makes the next one, which the stream may need once the service is back, wait longer. A read still
     // on its way fills the view when it lands; over a slow link (GitHub #361) a recycle and a
     // second read only add load to the link it is waiting on.
     if !state.messages.position.frame_arrived
         && state.messages.unreachable_since_ms.is_none()
         && state.messages.reads.is_empty()
         && loading_hold(state)
-        && state.messages.auto_reconnects < MAX_AUTOMATIC_RECONNECTS
-        && now - state.messages.last_frame_at_ms > INITIAL_STALL_THRESHOLD_MS
+        && now - state.messages.last_frame_at_ms
+            > initial_stall_threshold_ms(state.messages.auto_reconnects)
     {
-        state.messages.auto_reconnects += 1;
+        state.messages.auto_reconnects = state.messages.auto_reconnects.saturating_add(1);
         let mut effects = vec![Effect::Reconnect];
         effects.extend(resubscribe(state, context));
         return effects;

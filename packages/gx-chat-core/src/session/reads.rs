@@ -13,8 +13,8 @@ use crate::effect::Effect;
 use crate::session::constants::{
     not_found_retry_delay_ms, resync_retry_delay_ms, unreachable_retry_delay_ms,
     LIGHT_SEED_GRACE_MS, MAX_RESYNC_FOLLOW_UPS, NOT_FOUND_RETRY_WINDOW_MS, PAGE, READ_TIMEOUT_MS,
-    RESYNC_FOLLOW_UP_DELAY_MS, TIMER_LIGHT_SEED_FALLBACK, TIMER_READ_DEADLINE,
-    TIMER_RESYNC_FOLLOW_UP, TIMER_RESYNC_RETRY, TIMER_SEED_RETRY,
+    RESYNC_FOLLOW_UP_DELAY_MS, RESYNC_RETRY_MAX_DELAY_MS, TIMER_LIGHT_SEED_FALLBACK,
+    TIMER_READ_DEADLINE, TIMER_RESYNC_FOLLOW_UP, TIMER_RESYNC_RETRY, TIMER_SEED_RETRY,
 };
 use crate::state::{ChatContext, ChatState, OutstandingRead, ReadKind};
 use crate::wire::ChatRpcMethod;
@@ -366,6 +366,13 @@ pub fn fail_read(
             }
             state.session.error = Some(READ_FAILED_MESSAGE.to_string());
             state.session.server_status = ChatStatus::Error;
+            // The error stays on screen until a read is answered, which the chat asks for by
+            // itself (CDXC:SessionChat 2026-12-29 at `INITIAL_STALL_THRESHOLDS_MS`).
+            state.core.timers.arm(
+                TIMER_SEED_RETRY,
+                context.now_ms,
+                RESYNC_RETRY_MAX_DELAY_MS as f64,
+            );
         }
         ReadKind::Page => {
             // A failed page must not become the view's error state: the live tail is still valid.
@@ -464,6 +471,15 @@ mod tests {
         note_reachable(&mut state, &context(now), true);
         assert_eq!(state.messages.unreachable_since_ms, None);
         assert_eq!(fail_unanswered(&mut state, ReadKind::Seed, now), 2_000);
+    }
+
+    #[test]
+    fn a_seed_refused_for_over_a_minute_shows_the_error_and_asks_again() {
+        let mut state = ChatState::default();
+        let late = NOT_FOUND_RETRY_WINDOW_MS + 1.0;
+        fail_read(&mut state, &context(late), &read(ReadKind::Seed, 1), false);
+        assert_eq!(state.session.error.as_deref(), Some(READ_FAILED_MESSAGE));
+        assert_eq!(state.core.timers.next_wake_ms(late), Some(15_000));
     }
 
     #[test]

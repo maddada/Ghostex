@@ -581,6 +581,7 @@ pub fn read_session_chat_transcript_tail_file(
         .as_ref()
         .map(|version| Some(version.identity.clone()));
     while cursor > 0 && scanning {
+        crate::session_chat_one_read::keep_reading()?;
         let start = cursor.saturating_sub(piece as u64);
         piece = (piece * 2).min(TAIL_CHUNK_BYTES);
         let length = (cursor - start) as usize;
@@ -874,6 +875,7 @@ pub(crate) fn read_pi_session_chat_transcript_tail_file(
     let mut malformed_record_count = 0usize;
     let mut oversized_record_count = 0usize;
     loop {
+        crate::session_chat_one_read::keep_reading()?;
         let line_offset = offset;
         let mut bytes = Vec::new();
         let read = reader.read_until(b'\n', &mut bytes)?;

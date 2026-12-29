@@ -772,7 +772,7 @@ fn fork_boundary_message(
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct SessionChatStitchedPage {
     pub page: SessionChatTailPage,
     /// Present only when the current rollout declares a `forked_from_id`.

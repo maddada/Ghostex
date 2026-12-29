@@ -68,12 +68,15 @@ pub const RESYNC_RETRY_MAX_DELAY_MS: u64 = 15_000;
 pub const STALL_THRESHOLD_MS: f64 = 20_000.0;
 pub const STALL_CHECK_INTERVAL_MS: u64 = 5_000;
 
-/// Initial-window liveness floor. Shorter, because nothing is on screen yet and a resync read
-/// cannot recover a socket whose subscribe snapshot was lost; only a fresh socket can.
-pub const INITIAL_STALL_THRESHOLD_MS: f64 = 15_000.0;
-/// Automatic socket recycles per session mount. Past this the manual Retry button is the only
-/// recovery.
-pub const MAX_AUTOMATIC_RECONNECTS: u32 = 2;
+/// How long a chat with nothing on screen yet waits for its first frame before it is subscribed
+/// again; the last step repeats. The first is shorter than [`STALL_THRESHOLD_MS`], because a resync
+/// read cannot recover a subscription whose snapshot was lost; only a fresh one can.
+///
+/// CDXC:SessionChat 2026-12-29 WHY:
+/// This stopped after two tries, and a refused seed read after a minute, so a chat on a computer
+/// that was busy for longer stayed empty until the person pressed Try now ("why stuck FIX"). A chat
+/// that is open now goes on asking, further apart each time.
+pub const INITIAL_STALL_THRESHOLDS_MS: [f64; 4] = [15_000.0, 15_000.0, 30_000.0, 60_000.0];
 
 /// Clock skew slack when a lifecycle boundary settles a turn, REAL epochs only.
 /// `packages/core-ui/chat/session-chat-working-status.ts`.
@@ -165,6 +168,12 @@ pub fn unreachable_retry_delay_ms(attempt: u32) -> u64 {
         .get(attempt as usize)
         .copied()
         .unwrap_or(UNREACHABLE_RETRY_DELAYS_MS[UNREACHABLE_RETRY_DELAYS_MS.len() - 1])
+}
+
+/// How long the chat waits for its first frame after `reconnects` automatic tries.
+pub fn initial_stall_threshold_ms(reconnects: u32) -> f64 {
+    let last = INITIAL_STALL_THRESHOLDS_MS.len() - 1;
+    INITIAL_STALL_THRESHOLDS_MS[(reconnects as usize).min(last)]
 }
 
 /// The resync retry delay for `attempt`, zero-based.

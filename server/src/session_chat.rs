@@ -1482,6 +1482,7 @@ pub fn read_incremental_transcript_messages(
     let mut absolute_offset = state.offset;
     let mut buffer = vec![0u8; TAIL_CHUNK_BYTES];
     while absolute_offset < end {
+        crate::session_chat_one_read::keep_reading()?;
         let take = ((end - absolute_offset).min(TAIL_CHUNK_BYTES as u64)) as usize;
         read_exact_at(&file, &mut buffer[..take], absolute_offset)?;
         let mut segment_start = 0usize;

@@ -403,7 +403,7 @@ export const storageCatalog = Object.freeze({
     objectCodec,
     {
       ...cache,
-      maxEntries: 24,
+      maxEntries: 200,
       maxBytes: 32 * MiB,
       maxAgeMs: 7 * day,
       retainedAt: (raw) => Number(JSON.parse(raw).savedAt),
