@@ -255,3 +255,56 @@ fn streaming_copy_inspection_and_holds_only_the_copy_match_legacy_on_untouched_a
     assert!(!holds_only_the_copy_file(&copy_path, "r1"));
     assert!(!holds_only_the_copy(&resumed, "r1"));
 }
+
+#[test]
+fn compact_boundary_with_preserved_segment_or_messages_keeps_full_copy() {
+    let root = tempfile::tempdir().unwrap();
+    let make = |name: &str, compact_metadata: Value| {
+        let path = root.path().join(name);
+        let rows = vec![
+            json!({ "type": "user", "uuid": "u0", "parentUuid": null, "sessionId": "src-p", "message": { "content": "kept before boundary" } }),
+            assistant_end("a0", "u0", "m0", "reply before boundary", "src-p"),
+            json!({
+                "type": "system",
+                "subtype": "compact_boundary",
+                "uuid": "b1",
+                "parentUuid": null,
+                "logicalParentUuid": "a0",
+                "sessionId": "src-p",
+                "compactMetadata": compact_metadata,
+            }),
+            json!({ "type": "user", "uuid": "b1-sum", "parentUuid": "b1", "sessionId": "src-p", "isCompactSummary": true, "message": { "content": "This session is being continued from a previous conversation." } }),
+            json!({ "type": "user", "uuid": "u1", "parentUuid": "b1-sum", "sessionId": "src-p", "message": { "content": "next" } }),
+            assistant_end("a1", "u1", "m1", "done", "src-p"),
+        ];
+        write_rows(&path, &rows);
+        path
+    };
+
+    let with_segment = make(
+        "segment.jsonl",
+        json!({ "trigger": "auto", "preservedSegment": { "anchorUuid": "u0", "tailUuid": "a0" } }),
+    );
+    let seg_plan = plan_copy_file(&with_segment, CopyScope::FromLastCompaction).unwrap();
+    assert!(!seg_plan.shortened, "preservedSegment must keep full copy");
+    assert_eq!(seg_plan.start_entry_index, 0);
+
+    let with_messages = make(
+        "messages.jsonl",
+        json!({ "trigger": "auto", "preservedMessages": ["u0", "a0"] }),
+    );
+    let msg_plan = plan_copy_file(&with_messages, CopyScope::FromLastCompaction).unwrap();
+    assert!(!msg_plan.shortened, "preservedMessages must keep full copy");
+    assert_eq!(msg_plan.start_entry_index, 0);
+
+    let with_empty = make(
+        "empty.jsonl",
+        json!({ "trigger": "auto", "preservedSegment": null, "preservedMessages": [] }),
+    );
+    let empty_plan = plan_copy_file(&with_empty, CopyScope::FromLastCompaction).unwrap();
+    assert!(
+        empty_plan.shortened,
+        "null preservedSegment and empty preservedMessages still allow shortening"
+    );
+    assert_eq!(empty_plan.start_entry_index, 2);
+}

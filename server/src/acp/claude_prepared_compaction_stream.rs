@@ -183,6 +183,15 @@ field_enum!(RowField {
     "operation" => Operation,
     "content" => Content,
     "message" => Message,
+    "compactMetadata" => CompactMetadata,
+    "compact_metadata" => CompactMetadataSnake,
+});
+
+field_enum!(CompactMetadataField {
+    "preservedSegment" => PreservedSegment,
+    "preserved_segment" => PreservedSegmentSnake,
+    "preservedMessages" => PreservedMessages,
+    "preserved_messages" => PreservedMessagesSnake,
 });
 
 field_enum!(MessageField {
@@ -458,6 +467,95 @@ impl<'de> Deserialize<'de> for MessageMeta {
     }
 }
 
+#[derive(Default)]
+struct NonEmptyJsonValue(bool);
+
+impl<'de> Deserialize<'de> for NonEmptyJsonValue {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct NonEmptyVisitor;
+        impl<'de> Visitor<'de> for NonEmptyVisitor {
+            type Value = NonEmptyJsonValue;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(NonEmptyJsonValue(false))
+            }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(NonEmptyJsonValue(false))
+            }
+            fn visit_bool<E: de::Error>(self, v: bool) -> Result<Self::Value, E> {
+                Ok(NonEmptyJsonValue(v))
+            }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(NonEmptyJsonValue(true))
+            }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(NonEmptyJsonValue(true))
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(NonEmptyJsonValue(true))
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(NonEmptyJsonValue(!v.is_empty()))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut any = false;
+                while seq.next_element::<IgnoredAny>()?.is_some() {
+                    any = true;
+                }
+                Ok(NonEmptyJsonValue(any))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut any = false;
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {
+                    any = true;
+                }
+                Ok(NonEmptyJsonValue(any))
+            }
+        }
+        deserializer.deserialize_any(NonEmptyVisitor)
+    }
+}
+
+#[derive(Default)]
+struct CompactMetadataMeta {
+    has_preserved: bool,
+}
+
+impl<'de> Deserialize<'de> for CompactMetadataMeta {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct MetaVisitor;
+        impl<'de> Visitor<'de> for MetaVisitor {
+            type Value = CompactMetadataMeta;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a compactMetadata object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut has_preserved = false;
+                while let Some(field) = map.next_key::<CompactMetadataField>()? {
+                    match field {
+                        CompactMetadataField::PreservedSegment
+                        | CompactMetadataField::PreservedSegmentSnake
+                        | CompactMetadataField::PreservedMessages
+                        | CompactMetadataField::PreservedMessagesSnake => {
+                            if map.next_value::<NonEmptyJsonValue>()?.0 {
+                                has_preserved = true;
+                            }
+                        }
+                        CompactMetadataField::Ignore => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(CompactMetadataMeta { has_preserved })
+            }
+            fallback_json_visitors!(CompactMetadataMeta::default(); map);
+        }
+        deserializer.deserialize_any(MetaVisitor)
+    }
+}
+
 /// Lightweight metadata extracted from one transcript JSONL row while skipping large payloads
 /// (base64 screenshots, tool outputs, message text) in place via `IgnoredAny`.
 struct RowMeta {
@@ -474,6 +572,9 @@ struct RowMeta {
     custom_title: Option<String>,
     operation: Option<String>,
     queue_content_allowed: bool,
+    /// True when a `compact_boundary` names kept messages before itself (`preservedSegment` or
+    /// `preservedMessages`), which Claude links in from earlier lines on resume.
+    has_preserved_pre_boundary: bool,
     message: MessageMeta,
     byte_offset: u64,
     byte_len: u64,
@@ -495,6 +596,7 @@ impl Default for RowMeta {
             custom_title: None,
             operation: None,
             queue_content_allowed: true,
+            has_preserved_pre_boundary: false,
             message: MessageMeta::default(),
             byte_offset: 0,
             byte_len: 0,
@@ -532,6 +634,10 @@ impl<'de> Deserialize<'de> for RowMeta {
                             row.queue_content_allowed = map.next_value::<QueueContentAllowed>()?.0;
                         }
                         RowField::Message => row.message = map.next_value::<MessageMeta>()?,
+                        RowField::CompactMetadata | RowField::CompactMetadataSnake => {
+                            row.has_preserved_pre_boundary |=
+                                map.next_value::<CompactMetadataMeta>()?.has_preserved;
+                        }
                         RowField::Ignore => {
                             let _ = map.next_value::<IgnoredAny>()?;
                         }
@@ -831,6 +937,7 @@ pub(crate) fn plan_copy_file(source_path: &Path, scope: CopyScope) -> Option<Cop
                 && root_index < cut_entry_index
                 && entries[root_index].is_compact_boundary()
                 && entries[root_index].parent_uuid == ParentUuid::NoneOrNull
+                && !entries[root_index].has_preserved_pre_boundary
             {
                 let mut remap: HashMap<String, String> = HashMap::new();
                 for entry in &entries[root_index..=cut_entry_index] {

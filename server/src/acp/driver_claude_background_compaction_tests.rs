@@ -362,7 +362,16 @@ fn shortened_copy_is_never_kept_for_restart_adoption_if_plugin_is_unavailable() 
     done.in_place_only = true;
     let path = done.path.clone();
 
-    assert!(finish(&mut s, &start, Ok(Some(done)), Duration::ZERO).is_none());
+    let line = finish(&mut s, &start, Ok(Some(done)), Duration::ZERO);
+    assert_eq!(
+        line.as_deref(),
+        Some("Quick Compact skipped: could not hand the shortened summary over in place")
+    );
+    assert_eq!(
+        s.background.retry_at,
+        Some(70_000 + (POINT as f64 * RETRY_GROWTH) as u64),
+        "failed in-place hand-over backs off via retry_at instead of retrying every step"
+    );
     assert!(
         s.background.ready.is_none(),
         "a shortened copy must never be kept for restart adoption"

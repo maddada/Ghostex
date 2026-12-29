@@ -250,6 +250,10 @@ fn compacted_after(entries: &[Value], uuid: &str) -> bool {
 /// The newest completed row on the session's active branch, where a copy can be cut: every tool
 /// call up to it has its result, so the rows after it never carry a result whose call the summary
 /// replaced. `None` when there is none, or the chat compacted after it.
+///
+/// Reference in-memory version kept for unit-test parity checks alongside [`copy_rows`],
+/// [`is_unused_compacted_copy_entries`], and [`holds_only_the_copy`]; production Quick Compact
+/// uses the streaming equivalents in `claude_prepared_compaction_stream.rs`.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn cut_point(transcript: &str) -> Option<String> {
     let entries = parse_transcript(transcript, true)?;

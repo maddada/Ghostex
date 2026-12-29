@@ -632,6 +632,17 @@ fn finish_summary_locked(
     if !ready.in_place && (ready.in_place_only || s.background.running_tasks > 0) {
         let to_delete =
             to_delete.unwrap_or_else(|| s.background.schedule_delete(ready.path, ready.cut));
+        if ready.in_place_only {
+            let growth = s.background.threshold.unwrap_or(0) as f64 * RETRY_GROWTH;
+            s.background.retry_at = start.used.map(|used| used + growth as u64);
+            return (
+                Some(
+                    "Quick Compact skipped: could not hand the shortened summary over in place"
+                        .to_string(),
+                ),
+                Some(to_delete),
+            );
+        }
         return (None, Some(to_delete));
     }
     let line = format!(
