@@ -8,7 +8,7 @@
 
 ### 🩹 Fixes
 
-- **On Hyprland with more than one screen, a Live page or the Settings window you left on another screen no longer opens out of sight.** It opens on the screen you left it on. If that screen is gone, it opens over the main window ([#3243](https://github.com/maddada/Ghostex/issues/3243)).
+- **On Hyprland with more than one screen, a Live page or the Settings window you left on another screen no longer opens out of sight.** It opens on the screen you left it on. If that isn't possible, for example because the screen is gone, it opens over the main window ([#3243](https://github.com/maddada/Ghostex/issues/3243)).
 
 On Windows, the update ends running terminals and what runs in them. Your projects, chats and settings stay, so update when nothing important is running.
 
