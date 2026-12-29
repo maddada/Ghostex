@@ -6,7 +6,7 @@
 use serde_json::Value;
 use tokio::sync::Notify;
 
-use super::relay::{local_key, relay_card, show_card, RelayKey};
+use super::relay::{local_key, show_card, RelayKey};
 use crate::server::AppState;
 
 static CARD_CHANGED: Notify = Notify::const_new();
@@ -21,15 +21,17 @@ pub(crate) fn thread_card_changed() {
 /// [`thread_card_changed`] for a thread here, by its session's row as just stored: every list
 /// follows now, before the pass has run (`with_current_cards` in panel.rs).
 pub(crate) fn session_card_changed(state: &AppState, session: &Value) {
-    let text = |key: &str| session[key].as_str().unwrap_or_default().to_string();
-    let thread = (text("projectId"), text("sessionId"));
-    // Not when another card takes its place: a second subagent's request is stored while the first
-    // one's prompt is still on the screen.
-    if crate::agents::session_chat_prompt_setting(session).is_none() {
-        super::state::note_card_over(&thread);
+    if super::screen_questions::reads_screen_first(state, session) {
+        return;
     }
-    show(state, &local_key(&thread), relay_card(session).as_ref());
+    show_session(state, session);
     thread_card_changed();
+}
+
+/// The lists follow what the thread asks now.
+pub(super) fn show_session(state: &AppState, session: &Value) {
+    let thread = local_key(&super::state::session_key(session));
+    show(state, &thread, super::peer_thread_card(session).as_ref());
 }
 
 /// The same for a thread on another computer, by what that computer just answered about it, or by

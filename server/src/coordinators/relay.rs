@@ -17,7 +17,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use serde_json::{json, Map, Value};
 
 use super::records::SessionKey;
-use crate::agents::session_chat_prompt_setting;
+use super::state::asked_card_text;
 use crate::connectors::{
     connector_card_label_of, connector_card_labels, connector_card_outcome, ConnectorCardAnswer,
 };
@@ -112,7 +112,10 @@ pub(super) fn short_hash(text: &str) -> String {
 /// and going does not make it a new card; the notice's `detectedAt` otherwise, which is new for
 /// every new prompt on the screen.
 pub fn relay_card(session: &Value) -> Option<Value> {
-    let stored_text = session_chat_prompt_setting(session);
+    // A terminal asks one thing at a time, and an answer goes to that: a request its agent made at
+    // the same time waits its turn.
+    let stored_text =
+        asked_card_text(session).filter(|_| !super::state::screen_asks_another(session));
     let stored = stored_text
         .as_deref()
         .and_then(parse_stored_session_chat_prompt);
@@ -444,6 +447,8 @@ impl ThreadRelay {
 
     /// `card`, which says whose it is, as the thread's open one: asked now, unless it was open.
     fn open(&mut self, key: String, mut card: Value, now: i64) -> (i64, Value) {
+        // One that only waited its turn behind another did not end.
+        (self.settled).retain(|(_, card)| card["key"] != key.as_str() || card["status"] != "movedOn");
         let live = self.live.get_or_insert_with(|| LiveCard {
             key,
             card: Value::Null,

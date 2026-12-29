@@ -204,7 +204,7 @@ pub(super) fn empryo_thread_state(
 /// every surface that classifies threads (see `ThreadScreenWait`).
 ///
 /// CDXC:Coordinators 2026-10-06 WHY:
-/// The screen reading is refreshed only while something follows the session (a viewer, a send, a chat read), so an Empryo thread nobody watched showed its approval panel for over a minute while its coordinator still saw it working (live check, card agent-bo-95422941). For a working thread whose agent asks only on its screen (Empryo, Cursor, Freebuff), the tick refreshes that reading through the detector's own cache lifetime, at most one capture per thread every few seconds; every other thread is read from the cache alone, as before, but for one capture after its stored card was over (`needs_new_reading`).
+/// The screen reading is refreshed only while something follows the session (a viewer, a send, a chat read), so an Empryo thread nobody watched showed its approval panel for over a minute while its coordinator still saw it working (live check, card agent-bo-95422941). For a working thread whose agent asks only on its screen (Empryo, Cursor, Freebuff), the tick refreshes that reading through the detector's own cache lifetime, at most one capture per thread every few seconds; every other thread is read from the cache alone, as before.
 pub(super) fn refresh_thread_screen_waits(
     state: &AppState,
     sessions: &mut coordinators::TickSessionCache<'_>,
@@ -217,7 +217,7 @@ pub(super) fn refresh_thread_screen_waits(
     // reading its card is built from, so this pass reads its screen itself (the detector's own
     // cache keeps that to one read every few seconds, and only while that computer asks).
     let watched = coordinators::watched_peer_threads();
-    let waits = threads
+    let running: Vec<_> = threads
         .iter()
         .filter(|(project_id, session_id)| {
             let key = (project_id.clone(), session_id.clone());
@@ -228,13 +228,6 @@ pub(super) fn refresh_thread_screen_waits(
                 return false;
             };
             let agent = crate::session_chat_composer::session_chat_composer_agent_id(&session);
-            // Answered since it was last read (`note_card_over`): nothing else may look for a while.
-            let outdated = !crate::acp::session_is_acp(&session)
-                && crate::session_chat_options::cached_session_chat_screen_state(
-                    state, project_id, session_id,
-                )
-                .read_at
-                .is_some_and(|at| coordinators::needs_new_reading(&key, at));
             // Probe Antigravity threads (which surface permission pickers and quota banners only on
             // screen) as well as screen-only agents, bounded by the detector's own 5s cache TTL.
             if (crate::session_chat_options::session_chat_questions_only_on_screen(
@@ -243,11 +236,10 @@ pub(super) fn refresh_thread_screen_waits(
                 == "working")
                 || agent.as_deref() == Some("antigravity")
                 || watched.contains(&key)
-                || outdated
             {
                 let rev_before = crate::presentation::presentation_revision_write_generation();
                 let write_before = crate::domain::sessions_write_generation();
-                detector.detect_blocking(project_id, session_id, agent.as_deref(), outdated);
+                detector.detect_blocking(project_id, session_id, agent.as_deref(), false);
                 if crate::presentation::presentation_revision_write_generation() != rev_before
                     || crate::domain::sessions_write_generation() != write_before
                 {
@@ -256,32 +248,12 @@ pub(super) fn refresh_thread_screen_waits(
             }
             true
         })
-        .filter_map(|(project_id, session_id)| {
-            let screen = crate::session_chat_options::cached_session_chat_screen_state(
-                state, project_id, session_id,
-            );
-            coordinators::ThreadScreenWait::from_screen(
-                screen.notice.as_ref(),
-                screen.prompt.as_ref(),
-                &crate::ids::create_global_session_ref(
-                    state.metadata.server_id.as_str(),
-                    project_id,
-                    session_id,
-                ),
-            )
-            .map(|wait| {
-                let key = (project_id.clone(), session_id.clone());
-                (key, wait, screen.read_at)
-            })
-        })
-        .collect::<Vec<_>>();
-    // Asked last, so an answer given while the screens were read counts.
-    let waits = waits
-        .into_iter()
-        .filter(|(key, wait, read_at)| {
-            !read_at.is_some_and(|at| coordinators::is_from_before_answer(key, wait, at))
-        })
-        .map(|(key, wait, _)| (key, wait))
+        .cloned()
         .collect();
-    coordinators::replace_thread_screen_waits(waits);
+    coordinators::follow_thread_screens(running.iter().cloned().collect());
+    // Each reading is recorded as it is made; this is for a thread that is followed since, and for
+    // what became of a reading without a new one (a hidden notice, an account that was switched).
+    for (project_id, session_id) in &running {
+        coordinators::screen_was_read(state, project_id, session_id);
+    }
 }

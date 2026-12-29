@@ -27,8 +27,6 @@ pub(crate) struct CachedSessionChatScreenState {
     pub(crate) probed: bool,
     /// The agent is gone with no notice saying so (`agentGone`).
     pub(crate) agent_gone: bool,
-    /// When the screen was read.
-    pub(crate) read_at: Option<std::time::Instant>,
 }
 
 impl CachedSessionChatScreenState {
@@ -74,31 +72,28 @@ pub(crate) fn cached_session_chat_screen_state(
     project_id: &str,
     session_id: &str,
 ) -> CachedSessionChatScreenState {
-    let (prompt, screen_notice, activity, fleet, tasks, workflows, probed, agent_gone, read_at) =
-        state
-            .session_chat_option_cache
-            .lock()
-            .ok()
-            .and_then(|cache| {
-                cache
-                    .get(&session_observer_key(project_id, session_id))
-                    .map(|entry| {
-                        (
-                            entry.value.prompt.clone(),
-                            entry.value.notice.clone(),
-                            entry.value.activity.clone(),
-                            entry.value.fleet.clone(),
-                            entry.value.tasks.clone(),
-                            entry.value.workflows.clone(),
-                            entry.value.attempted,
-                            entry.value.agent_gone,
-                            Some(entry.fetched_at),
-                        )
-                    })
-            })
-            .unwrap_or_default();
+    let (prompt, screen_notice, activity, fleet, tasks, workflows, probed, agent_gone) = state
+        .session_chat_option_cache
+        .lock()
+        .ok()
+        .and_then(|cache| {
+            cache
+                .get(&session_observer_key(project_id, session_id))
+                .map(|entry| {
+                    (
+                        entry.value.prompt.clone(),
+                        entry.value.notice.clone(),
+                        entry.value.activity.clone(),
+                        entry.value.fleet.clone(),
+                        entry.value.tasks.clone(),
+                        entry.value.workflows.clone(),
+                        entry.value.attempted,
+                        entry.value.agent_gone,
+                    )
+                })
+        })
+        .unwrap_or_default();
     CachedSessionChatScreenState {
-        read_at,
         prompt,
         notice: crate::session_chat_notice::resolve_session_chat_terminal_notice(
             project_id,
@@ -112,6 +107,17 @@ pub(crate) fn cached_session_chat_screen_state(
         probed,
         agent_gone,
     }
+}
+
+/// When the session's screen was last read, and whether that reading saw all of it.
+pub(crate) fn last_screen_reading(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+) -> Option<(std::time::Instant, bool)> {
+    let cache = state.session_chat_option_cache.lock().ok()?;
+    let entry = cache.get(&session_observer_key(project_id, session_id))?;
+    Some((entry.fetched_at, entry.value.captured))
 }
 
 /*

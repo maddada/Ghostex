@@ -1,10 +1,9 @@
 //! What a thread is doing, decided once in gxserver for the supervisor, the sidebar, the chat's
 //! Threads panel and `ghostex coordinator status`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
 
 use serde_json::Value;
 
@@ -14,6 +13,7 @@ use crate::agents::session_chat_prompt_setting;
 use crate::presentation::{
     effective_lifecycle_state, presentation_activity, working_only_in_background,
 };
+use crate::server::autopilot_terminal_card::{asks_another, readable_request, ShownRequest};
 use crate::session_chat_interactive::{
     parse_stored_session_chat_prompt, SessionChatInteractivePrompt,
 };
@@ -23,6 +23,7 @@ use crate::session_chat_notice::{
     SESSION_CHAT_NOTICE_PERMISSIONS_WARNING, SESSION_CHAT_NOTICE_PERMISSION_PROMPT,
     SESSION_CHAT_NOTICE_TRUST_PROMPT, SESSION_CHAT_NOTICE_USAGE_LIMIT,
 };
+use crate::session_chat_send::over_approvals;
 use crate::session_status::TURN_COMPLETE_ATTENTION_SOURCE;
 
 /// CDXC:Coordinators 2026-09-30 WHY:
@@ -228,6 +229,10 @@ pub fn classify_thread_session(
     if thread_prompt(session).is_some() {
         return ThreadState::Waiting;
     }
+    // Its hooks left it in attention for the approval, and tell of it again when the command ends.
+    if stored_card_answer(session) == Some(Some(true)) {
+        return ThreadState::Working;
+    }
     // A Stop hook's attention is a finished turn; any other attention (a permission, a bell, an
     // "Action Required" title) is the agent waiting for someone.
     // CDXC:Coordinators 2026-11-22 DECISION (Q4463):
@@ -327,7 +332,7 @@ pub fn thread_needs_user_approval(session: &Value) -> bool {
             return true;
         }
     }
-    if let Some(prompt) = session_chat_prompt_setting(session)
+    if let Some(prompt) = asked_card_text(session)
         .and_then(|stored| parse_stored_session_chat_prompt(&stored))
         .filter(|_| !crate::model_switch_question::writes_summary(session))
     {
@@ -400,7 +405,7 @@ pub fn thread_wait_info(session: &Value, state: ThreadState) -> Option<ThreadWai
             needs_user: true,
         });
     }
-    let stored_prompt = session_chat_prompt_setting(session)
+    let stored_prompt = asked_card_text(session)
         .and_then(|stored| parse_stored_session_chat_prompt(&stored))
         .filter(|_| !crate::model_switch_question::writes_summary(session));
     // Live stored approvals and Connectors cards take precedence over advisory screen waits
@@ -656,7 +661,7 @@ fn short_prompt_summary(prompt: &SessionChatInteractivePrompt) -> String {
 /// The prompt a thread is showing: the stored question or approval card, or the async questions
 /// Claude asks without blocking.
 pub fn thread_prompt(session: &Value) -> Option<ThreadPrompt> {
-    if let Some(stored) = session_chat_prompt_setting(session) {
+    if let Some(stored) = asked_card_text(session) {
         if let Some(prompt) = parse_stored_session_chat_prompt(&stored) {
             let summary = prompt_summary(&prompt);
             return Some(ThreadPrompt {
@@ -762,11 +767,23 @@ pub struct ThreadScreenWait {
     /// The notice itself, as a chat frame carries it: the card its coordinator's chat relays
     /// (relay.rs `relay_card`), for every screen a thread waits on.
     notice: Option<Value>,
+    /// What a permission prompt asks, when all of it can be read off the screen.
+    request: Option<ShownRequest>,
 }
 
 impl ThreadScreenWait {
+    /// Whether the screen certainly asks something else than the stored approval `card`.
+    pub(super) fn asks_another(&self, card: &SessionChatInteractivePrompt) -> bool {
+        (self.request.as_ref()).is_some_and(|shown| asks_another(shown, card))
+    }
+
+    /// A permission prompt that names itself (`detectedAt`), so its answer can be told apart.
+    pub(super) fn is_permission_prompt(&self) -> bool {
+        self.approval && self.notice.is_some()
+    }
+
     /// Something asked that an answer ends; a usage limit goes on.
-    fn is_question(&self) -> bool {
+    pub(super) fn is_question(&self) -> bool {
         self.asks && !self.at_limit
     }
 }
@@ -985,6 +1002,7 @@ impl ThreadScreenWait {
                 notice_resets_at: notice_resets_at(notice),
                 notice_auto_recover: notice_auto_recover(notice),
                 notice: Some(notice.to_value()),
+                request: readable_request(notice),
             });
         }
         let prompt = prompt?;
@@ -1012,6 +1030,7 @@ impl ThreadScreenWait {
             notice_resets_at: None,
             notice_auto_recover: false,
             notice: None,
+            request: None,
         })
     }
 }
@@ -1117,95 +1136,100 @@ fn screen_fix(notice: &SessionChatTerminalNotice, thread_ref: &str) -> Option<St
 }
 
 /// CDXC:Coordinators 2026-10-06 WHY:
-/// Empryo has no hook for a question or an approval: the PreToolUse of the tool that asks leaves its hooks at working while its choice panel waits, so its thread never showed as waiting. The supervisor records what the chat's cached screen reading shows for every running thread each tick, and every surface (its reports, the Threads panel, `ghostex coordinator status`, the sidebar's crew count) classifies from that record. While hooks say working only a question or a permission prompt counts (Claude's own permission prompt moves its hooks to attention, so Claude and Codex threads read as before); any other blocking screen counts once hooks stop saying working. The record is rebuilt from the cache every tick, and the cache is re-read when the screen changes and after an answer, so an answered question leaves with the next tick.
+/// Empryo has no hook for a question or an approval: the PreToolUse of the tool that asks leaves its hooks at working while its choice panel waits, so its thread never showed as waiting. The coordinator lists record what the chat's screen reading shows for every running thread, and every surface (its reports, the Threads panel, `ghostex coordinator status`, the sidebar's crew count) classifies from that record. While hooks say working only a question or a permission prompt counts (Claude's own permission prompt moves its hooks to attention, so Claude and Codex threads read as before); any other blocking screen counts once hooks stop saying working. The record follows every reading of the screen as it is made (screen_questions.rs), and the screen is read when it changes and after an answer, so an answered question leaves at once.
 /// SEE-ALSO: server/src/server/coordinator_runtime/empryo.rs (`refresh_thread_screen_waits`), server/src/session_chat_empryo_question.rs (the panel reading).
-fn thread_screen_waits() -> &'static Mutex<HashMap<SessionKey, ThreadScreenWait>> {
-    static WAITS: OnceLock<Mutex<HashMap<SessionKey, ThreadScreenWait>>> = OnceLock::new();
-    WAITS.get_or_init(|| Mutex::new(HashMap::new()))
+fn thread_screen_waits() -> &'static Mutex<ScreenWaits> {
+    static WAITS: OnceLock<Mutex<ScreenWaits>> = OnceLock::new();
+    WAITS.get_or_init(Default::default)
+}
+
+#[derive(Default)]
+struct ScreenWaits {
+    /// The threads the lists follow, each in the supervisor's last pass.
+    followed: HashSet<SessionKey>,
+    waits: HashMap<SessionKey, ThreadScreenWait>,
 }
 
 static THREAD_SCREEN_WAITS_GEN: AtomicU64 = AtomicU64::new(1);
 
-/// Monotonic generation bumped only when the supervisor's thread screen-wait table actually changes.
+/// Monotonic generation bumped only when what a thread's screen waits on changes.
 pub fn thread_screen_waits_generation() -> u64 {
     THREAD_SCREEN_WAITS_GEN.load(Ordering::Acquire)
 }
 
-/// Replaces every thread's screen wait with the supervisor's latest reading.
-pub fn replace_thread_screen_waits(waits: HashMap<SessionKey, ThreadScreenWait>) {
-    if let Ok(mut current) = thread_screen_waits().lock() {
-        if *current != waits {
-            *current = waits;
-            THREAD_SCREEN_WAITS_GEN.fetch_add(1, Ordering::Release);
+pub(super) fn screen_waits_changed() {
+    THREAD_SCREEN_WAITS_GEN.fetch_add(1, Ordering::Release);
+}
+
+/// The running threads the supervisor's pass goes through: only their screens are recorded.
+pub fn follow_thread_screens(threads: HashSet<SessionKey>) {
+    if let Ok(mut table) = thread_screen_waits().lock() {
+        let before = table.waits.len();
+        table.waits.retain(|thread, _| threads.contains(thread));
+        if table.waits.len() != before {
+            screen_waits_changed();
         }
+        table.followed = threads;
     }
 }
 
-/// How long an agent may take to redraw its screen after an answer.
-const REDRAWN_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
-
-/// When each thread's stored card was last over.
-fn cards_over() -> &'static Mutex<HashMap<SessionKey, (Instant, i64)>> {
-    static OVER: OnceLock<Mutex<HashMap<SessionKey, (Instant, i64)>>> = OnceLock::new();
-    OVER.get_or_init(Mutex::default)
+pub(super) fn follows_screen_of(thread: &SessionKey) -> bool {
+    let table = thread_screen_waits().lock();
+    table.is_ok_and(|table| table.followed.contains(thread))
 }
 
-/// The thread's stored card is over, and with it what its screen asked at the last reading.
-///
-/// CDXC:Coordinators 2026-12-29 WHY:
-/// A terminal agent's approval is both a stored card and a prompt on its screen. The screen is read now and then, so after an answer the last reading still showed the prompt, and with the stored card gone it became a new card that asked the same thing again. A reading from before the answer never counts for what it already showed then; the next one does, so a prompt that is still up comes back.
-pub(super) fn note_card_over(thread: &SessionKey) {
-    let now = (Instant::now(), chrono::Utc::now().timestamp_millis());
-    if let Ok(mut over) = cards_over().lock() {
-        over.retain(|_, (at, _)| at.elapsed() < std::time::Duration::from_secs(60 * 60));
-        over.insert(thread.clone(), now);
-    }
-    if let Ok(mut waits) = thread_screen_waits().lock() {
-        if waits.get(thread).is_some_and(ThreadScreenWait::is_question) {
-            waits.remove(thread);
-            THREAD_SCREEN_WAITS_GEN.fetch_add(1, Ordering::Release);
-        }
-    }
-}
-
-/// Whether the thread's last reading, at `read_at`, cannot say what it asks since its card was over,
-/// and its screen has had the time to be redrawn: a prompt that is still up must be listed again soon.
-pub fn needs_new_reading(thread: &SessionKey, read_at: Instant) -> bool {
-    let over = (cards_over().lock().ok()).and_then(|over| over.get(thread).copied());
-    over.is_some_and(|(over, _)| over.elapsed() >= REDRAWN_AFTER && read_at < over + REDRAWN_AFTER)
-}
-
-/// Whether `wait`, on a screen read at `read_at`, is what the thread asked before its card was over.
-pub fn is_from_before_answer(
+/// What `thread`'s screen waits on, as just read. Returns what it waited on before when that is
+/// news, `None` otherwise.
+pub(super) fn note_screen_wait(
     thread: &SessionKey,
-    wait: &ThreadScreenWait,
-    read_at: Instant,
-) -> bool {
-    let over = (cards_over().lock().ok()).and_then(|over| over.get(thread).copied());
-    let Some((over, over_ms)) = over else {
-        return false;
-    };
-    let first_seen = (wait.notice.as_ref())
-        .and_then(|notice| notice["detectedAt"].as_str())
-        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok());
-    wait.is_question()
-        && read_at < over + REDRAWN_AFTER
-        && first_seen.is_none_or(|at| at.timestamp_millis() <= over_ms)
+    wait: Option<ThreadScreenWait>,
+) -> Option<Option<ThreadScreenWait>> {
+    let mut table = thread_screen_waits().lock().ok()?;
+    if !table.followed.contains(thread) || table.waits.get(thread) == wait.as_ref() {
+        return None;
+    }
+    screen_waits_changed();
+    Some(match wait {
+        Some(wait) => table.waits.insert(thread.clone(), wait),
+        None => table.waits.remove(thread),
+    })
 }
 
+pub(super) fn session_key(session: &Value) -> SessionKey {
+    let text = |key: &str| session[key].as_str().unwrap_or_default().to_string();
+    (text("projectId"), text("sessionId"))
+}
+
+/// What the thread's screen asks, unless that very prompt was answered since it was read.
 fn recorded_screen_wait(session: &Value) -> Option<ThreadScreenWait> {
-    let text = |key: &str| {
-        session
-            .get(key)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string()
-    };
-    thread_screen_waits()
-        .lock()
-        .ok()?
-        .get(&(text("projectId"), text("sessionId")))
-        .cloned()
+    let thread = session_key(session);
+    let wait = (thread_screen_waits().lock().ok()?.waits.get(&thread)).cloned()?;
+    let answered = (wait.notice.as_ref())
+        .and_then(|notice| notice["detectedAt"].as_str())
+        .is_some_and(|notice| over_approvals::prompt_is_answered(&thread.0, &thread.1, notice));
+    (!answered).then_some(wait)
+}
+
+/// Whether the thread's screen asks something, at its last reading.
+pub(super) fn screen_asks(session: &Value) -> bool {
+    recorded_screen_wait(session).is_some_and(|wait| wait.is_question())
+}
+
+/// How the thread's stored approval was answered, once it was (`over_approvals`; the inner `None`:
+/// in the terminal). A terminal agent's hooks take the card away only when the command ends, or
+/// never. A Native chat's card is its host's to take away.
+fn stored_card_answer(session: &Value) -> Option<Option<bool>> {
+    if crate::acp::session_is_acp(session) {
+        return None;
+    }
+    let stored = parse_stored_session_chat_prompt(&session_chat_prompt_setting(session)?)?;
+    let (project_id, session_id) = session_key(session);
+    over_approvals::stored_card_answer(&project_id, &session_id, &stored)
+}
+
+/// The thread's stored card, while it is still asked.
+pub(super) fn asked_card_text(session: &Value) -> Option<String> {
+    session_chat_prompt_setting(session).filter(|_| stored_card_answer(session).is_none())
 }
 
 /// CDXC:Coordinators 2026-11-04 WHY:
@@ -1221,6 +1245,14 @@ pub fn screen_waits_on_approval(session: &Value) -> bool {
     recorded_screen_wait(session).is_some_and(|wait| wait.approval)
 }
 
+/// Whether the thread's screen asks something else than its stored approval, which comes after it.
+pub(super) fn screen_asks_another(session: &Value) -> bool {
+    let stored = asked_card_text(session).and_then(|it| parse_stored_session_chat_prompt(&it));
+    stored.is_some_and(|stored| {
+        recorded_screen_wait(session).is_some_and(|wait| wait.asks_another(&stored))
+    })
+}
+
 /// The permission prompt or folder-trust question a thread's screen last showed, as a chat frame
 /// carries it. With no screen wait recorded, OMP's terminal card for a bash hook card answered in
 /// the terminal that no screen reading has shown yet (CDXC:SessionChat 2026-11-26 in
@@ -1230,7 +1262,7 @@ pub fn screen_wait_notice(session: &Value) -> Option<Value> {
         Some(wait) => wait.notice,
         None => crate::session_chat_notice::with_omp_hook_terminal_notice(
             crate::session_chat_composer::session_chat_composer_agent_id(session).as_deref(),
-            session_chat_prompt_setting(session).as_deref(),
+            asked_card_text(session).as_deref(),
             None,
         )
         .map(|notice| notice.to_value()),

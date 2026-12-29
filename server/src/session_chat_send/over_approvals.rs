@@ -1,9 +1,14 @@
 //! How a session's last approvals were answered, so an Allow or Deny that arrives after its
 //! approval is over says who answered it ("Already allowed by Autopilot.") instead of a refusal
 //! that explains nothing. Kept in memory only: after a restart such a press reads "already over".
+//!
+//! CDXC:Coordinators 2026-12-29 WHY:
+//! It also says which question a coordinator's lists must not ask again. An answered question never shows again, and an unanswered one is never hidden, whatever was answered beside it; in doubt it shows once too often. So a question is over by its own name (the `detectedAt` of its prompt, the stored card's words until they are asked again), never because something was answered a moment ago: Claude asks two things at once, and stores a card only for the last.
+//! SEE-ALSO: server/src/coordinators/screen_questions.rs (how the lists follow the screen).
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use ghostex_gx_protocol::over_approval::{already_answered, ALREADY_OVER};
 use serde_json::{Map, Value};
@@ -13,14 +18,23 @@ use crate::session_chat::SessionChatInteractivePrompt;
 
 const KEPT_PER_SESSION: usize = 16;
 
+/// A prompt that is still up this long after its answer is asked again, in the same words, or never
+/// got the answer. The readings after an answer (`SESSION_CHAT_OPTION_REDETECT_DELAYS_MS`) come
+/// before and after it.
+const ANSWER_TAKEN_WITHIN: Duration = Duration::from_millis(1_500);
+
 struct Answered {
     tool: Option<String>,
     summary: Option<String>,
     tool_use_id: Option<String>,
     /// The `detectedAt` of the terminal prompt it was answered on.
     notice: Option<String>,
-    allowed: bool,
+    /// `None`: answered in the terminal, nobody knows how.
+    allowed: Option<bool>,
     by_autopilot: bool,
+    at: Instant,
+    /// The session's hooks asked for an approval since, maybe in the same words.
+    asked_since: bool,
 }
 
 type Sessions = HashMap<(String, String), VecDeque<Answered>>;
@@ -38,6 +52,25 @@ pub(crate) fn note_answered_approval(
     prompt: Option<&SessionChatInteractivePrompt>,
     notice: Option<String>,
     allowed: bool,
+) {
+    note(project_id, session_id, prompt, notice, Some(allowed));
+}
+
+/// The same for one that was answered in the terminal: its prompt left the screen.
+pub(crate) fn note_answered_in_terminal(
+    project_id: &str,
+    session_id: &str,
+    prompt: &SessionChatInteractivePrompt,
+) {
+    note(project_id, session_id, Some(prompt), None, None);
+}
+
+fn note(
+    project_id: &str,
+    session_id: &str,
+    prompt: Option<&SessionChatInteractivePrompt>,
+    notice: Option<String>,
+    allowed: Option<bool>,
 ) {
     let (tool, summary, tool_use_id) = match prompt {
         Some(SessionChatInteractivePrompt::Approval {
@@ -60,10 +93,70 @@ pub(crate) fn note_answered_approval(
         notice,
         allowed,
         by_autopilot: false,
+        at: Instant::now(),
+        asked_since: false,
     });
     while answered.len() > KEPT_PER_SESSION {
         answered.pop_front();
     }
+}
+
+/// The session's hooks ask for an approval now: a stored card with the words of an answered one is
+/// a new question.
+pub(crate) fn note_asked(project_id: &str, session_id: &str) {
+    let mut sessions = sessions().lock().unwrap_or_else(PoisonError::into_inner);
+    let key = (project_id.to_string(), session_id.to_string());
+    for answered in sessions.get_mut(&key).into_iter().flatten() {
+        answered.asked_since = true;
+    }
+}
+
+fn last<T>(
+    project_id: &str,
+    session_id: &str,
+    find: impl FnMut(&Answered) -> Option<T>,
+) -> Option<T> {
+    let sessions = sessions().lock().unwrap_or_else(PoisonError::into_inner);
+    let key = (project_id.to_string(), session_id.to_string());
+    sessions.get(&key)?.iter().rev().find_map(find)
+}
+
+/// Whether the terminal prompt seen at `notice` was answered.
+pub(crate) fn prompt_is_answered(project_id: &str, session_id: &str, notice: &str) -> bool {
+    last(project_id, session_id, |one| {
+        (one.notice.as_deref() == Some(notice)).then_some(())
+    })
+    .is_some()
+}
+
+/// Whether a screen read at `read_at` that still shows the prompt seen at `notice` shows another
+/// one in the same words: that one had been answered long enough before.
+pub(crate) fn is_asked_anew(
+    project_id: &str,
+    session_id: &str,
+    notice: &str,
+    read_at: Instant,
+) -> bool {
+    last(project_id, session_id, |one| {
+        (one.notice.as_deref() == Some(notice)).then_some(one.at)
+    })
+    .is_some_and(|at| read_at.saturating_duration_since(at) >= ANSWER_TAKEN_WITHIN)
+}
+
+/// How the stored approval `prompt` was answered, when it was and nothing was asked since; the
+/// inner `None`: in the terminal.
+pub(crate) fn stored_card_answer(
+    project_id: &str,
+    session_id: &str,
+    prompt: &SessionChatInteractivePrompt,
+) -> Option<Option<bool>> {
+    let SessionChatInteractivePrompt::Approval { tool, summary, .. } = prompt else {
+        return None;
+    };
+    last(project_id, session_id, |one| {
+        (!one.asked_since && one.tool.as_ref() == Some(tool) && one.summary == *summary)
+            .then_some(one.allowed)
+    })
 }
 
 fn shown_text<'a>(shown: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
@@ -127,7 +220,7 @@ pub(crate) fn how_it_ended(
         .iter()
         .rev()
         .find(|one| one.is_shown(shown))
-        .map(|one| already_answered(one.allowed, one.by_autopilot))
+        .and_then(|one| Some(already_answered(one.allowed?, one.by_autopilot)))
 }
 
 /// The refusal of an answer whose approval is over, in the words of how that approval ended.

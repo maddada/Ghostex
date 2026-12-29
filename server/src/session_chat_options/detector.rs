@@ -188,6 +188,7 @@ impl SessionChatOptionDetector {
                 }
             }
         }
+        let reading_from = std::time::Instant::now();
         let mut auto_trust_plan = None;
         let mut bypass_consent_plan = None;
         let mut feedback_card_plan = None;
@@ -366,7 +367,20 @@ impl SessionChatOptionDetector {
                 .filter(|(_, retired_at)| {
                     retired_at.elapsed() < SESSION_CHAT_NOTICE_REAPPEAR_GRACE
                 });
-            let cached_notice = cache.get(&key).and_then(|entry| entry.value.notice.clone());
+            // An answered prompt that is still up is the next one in the same words: a new request, as
+            // below, though no capture saw the screen without it.
+            let cached_notice = cache
+                .get(&key)
+                .and_then(|entry| entry.value.notice.clone())
+                .filter(|notice| {
+                    !(notice.is_permission_request()
+                        && crate::session_chat_send::over_approvals::is_asked_anew(
+                            project_id,
+                            session_id,
+                            &notice.detected_at,
+                            reading_from,
+                        ))
+                });
             let retired_notice = match detected.notice.as_mut() {
                 Some(notice) => {
                     notice.carry_forward_detected_at(
@@ -704,6 +718,7 @@ impl SessionChatOptionDetector {
             agent,
             &detected,
         );
+        crate::coordinators::screen_was_read(&self.app_state, project_id, session_id);
         detected
     }
 

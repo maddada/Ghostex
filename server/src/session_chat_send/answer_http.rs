@@ -1,4 +1,5 @@
 use super::*;
+use crate::server::autopilot_terminal_card::{asks_another, readable_request};
 use ghostex_gx_protocol::snooze::SnoozeFor;
 
 /*
@@ -160,19 +161,18 @@ async fn refuse_native_approval(
     domain_error_response(endpoint_path, request_id, error)
 }
 
-fn permission_prompt_seen_at(
-    notice: Option<&crate::session_chat_notice::SessionChatTerminalNotice>,
-) -> Option<String> {
-    notice
-        .filter(|notice| notice.kind == "permissionPrompt")
-        .map(|notice| notice.detected_at.clone())
+fn permission_prompt_in(
+    notice: Option<crate::session_chat_notice::SessionChatTerminalNotice>,
+) -> Option<crate::session_chat_notice::SessionChatTerminalNotice> {
+    notice.filter(|notice| notice.kind == "permissionPrompt")
 }
 
 /// Remembers how a terminal approval was answered: on its prompt's rows, or on the hook's card.
 fn note_terminal_approval(
+    state: &AppState,
     target: &SessionChatSendTarget,
     params: &serde_json::Map<String, Value>,
-    permission_notice: Option<String>,
+    permission_notice: Option<crate::session_chat_notice::SessionChatTerminalNotice>,
     allowed: bool,
 ) {
     if permission_notice.is_none() && params.get("kind").and_then(Value::as_str) != Some("approval")
@@ -182,11 +182,27 @@ fn note_terminal_approval(
     let prompt = crate::agents::session_chat_prompt_setting(&target.session)
         .as_deref()
         .and_then(crate::session_chat::parse_stored_session_chat_prompt);
+    // The answer is a key, which goes to the prompt that is up, whatever the hook's card asks: an
+    // agent that makes two requests at once shows the first and stores the last.
+    let up = permission_notice.or_else(|| {
+        permission_prompt_in(
+            crate::session_chat_options::cached_session_chat_terminal_notice(
+                state,
+                &target.project_id,
+                &target.session_id,
+            ),
+        )
+    });
+    let prompt = prompt.filter(|card| {
+        !up.as_ref()
+            .and_then(readable_request)
+            .is_some_and(|shown| asks_another(&shown, card))
+    });
     over_approvals::note_answered_approval(
         &target.project_id,
         &target.session_id,
         prompt.as_ref(),
-        permission_notice,
+        up.map(|up| up.detected_at),
         allowed,
     );
 }
@@ -494,6 +510,11 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
             crate::coordinators::settle_answer(&worker_state, &relayed, applied)
         })
         .await;
+    }
+    if response.response.status().is_success() {
+        if let Ok(params) = read_domain_rpc_params(rerouted.as_ref().unwrap_or(body)) {
+            crate::coordinators::question_answered(state, &params).await;
+        }
     }
     response
 }
@@ -1808,7 +1829,7 @@ async fn answer_session_chat_prompt(
                 Ok(verified) => verified,
                 Err(error) => return domain_error_response(endpoint_path, request_id, error),
             };
-            permission_notice = permission_prompt_seen_at(verified.as_ref());
+            permission_notice = permission_prompt_in(verified.clone());
             let omp = session_chat_agent_for_session(&target.session)
                 .map(|agent| {
                     crate::session_chat_follower::omp_agent_for_pi_transcript(
@@ -2526,7 +2547,7 @@ async fn answer_session_chat_prompt(
                 Ok(verified) => verified,
                 Err(error) => return domain_error_response(endpoint_path, request_id, error),
             };
-            permission_notice = permission_prompt_seen_at(verified.as_ref());
+            permission_notice = permission_prompt_in(verified.clone());
             let agent = session_chat_agent_for_session(&target.session).map(|agent| {
                 crate::session_chat_follower::omp_agent_for_pi_transcript(&target.session, agent)
             });
@@ -2723,7 +2744,7 @@ async fn answer_session_chat_prompt(
                 .unwrap_or_default()
                 .is_empty();
     if kind == "approval" || kind == "terminalChoice" {
-        note_terminal_approval(&target, &params, permission_notice, !denied_approval);
+        note_terminal_approval(state, &target, &params, permission_notice, !denied_approval);
     }
     if denied_approval {
         if let Some(answered) = crate::agents::session_chat_prompt_setting(&target.session)
