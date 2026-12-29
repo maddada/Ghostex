@@ -31,15 +31,16 @@ pub(super) fn in_turn(cx: &mut App, answer: impl FnOnce(&mut App) + 'static) {
     LAST.set(Some(turn));
     cx.spawn(async move |cx| {
         cx.background_executor().timer(turn - now).await;
-        let _ = cx.update(answer);
+        cx.update(answer);
     })
     .detach();
 }
 
+/// What a page does with an answer.
+type Reply<T> = Box<dyn FnOnce(T, &mut App)>;
+
 /// `reply`, called when its turn comes.
-pub(super) fn late<T: 'static>(
-    reply: Box<dyn FnOnce(T, &mut App)>,
-) -> Box<dyn FnOnce(T, &mut App)> {
+pub(super) fn late<T: 'static>(reply: Reply<T>) -> Reply<T> {
     Box::new(move |answer, cx| in_turn(cx, move |cx| reply(answer, cx)))
 }
 
@@ -64,7 +65,7 @@ pub(super) fn reopen(view: Entity<GpuiSettingsModalWindow>, cx: &mut App) {
         cx.background_executor()
             .timer(Duration::from_millis(wait))
             .await;
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             view.update(cx, |modal, cx| {
                 let open: Vec<_> = modal.open_tabs().collect();
                 modal.close_tabs(&open, cx);

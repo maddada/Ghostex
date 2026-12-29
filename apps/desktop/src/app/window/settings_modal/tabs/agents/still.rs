@@ -79,7 +79,7 @@ pub(super) struct HeldPage {
 }
 
 /// `items` in the order this visit drew them first; the ones that came since follow.
-fn in_held_order<T>(held: &mut Vec<String>, items: &mut Vec<T>, id: impl Fn(&T) -> &str) {
+fn in_held_order<T>(held: &mut Vec<String>, items: &mut [T], id: impl Fn(&T) -> &str) {
     items.sort_by_key(|item| {
         held.iter()
             .position(|known| known == id(item))
@@ -162,7 +162,7 @@ impl AgentsTab {
     }
 
     /// The tiles of Add an agent, or the picked computer's agents, in this visit's order.
-    pub(super) fn hold_order<T>(&mut self, items: &mut Vec<T>, id: impl Fn(&T) -> &str) {
+    pub(super) fn hold_order<T>(&mut self, items: &mut [T], id: impl Fn(&T) -> &str) {
         in_held_order(&mut self.held.order, items, id);
     }
 

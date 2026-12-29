@@ -30,7 +30,9 @@ use gpui::{AvailableSpace, EntityId, WindowId};
 
 use super::*;
 use crate::app::native_chat::state::NativeChatView;
-use crate::app::window::settings_modal::{GpuiSettingsModalWindow, shell::SettingsNotices};
+use crate::app::window::settings_modal::{
+    GpuiSettingsModalWindow, model::NoticeUndo, shell::SettingsNotices,
+};
 
 /// How far a notice sits from the sidebar's outer edge. On macOS its × hangs over the card's left
 /// corner by `GPUI_APP_TOAST_CLOSE_OUTSET`, which this has to hold.
@@ -828,7 +830,7 @@ impl GhostexGpuiApp {
         level: &str,
         title: String,
         description: String,
-        undo: Option<Rc<dyn Fn(&mut App)>>,
+        undo: Option<NoticeUndo>,
         cx: &mut gpui::Context<Self>,
     ) {
         if undo.is_none() {
