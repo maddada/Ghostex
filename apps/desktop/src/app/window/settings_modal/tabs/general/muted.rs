@@ -2,7 +2,8 @@
 //! with Unmute (server/src/inbox_list/mutes.rs).
 
 use super::super::super::fields::{
-    ButtonVariant, RowSpec, setting_row, settings_button, settings_section,
+    ButtonVariant, RowSpec, keep_answer, last_answer, setting_row, settings_button,
+    settings_section, unseen,
 };
 use super::super::super::page::PageBlock;
 use super::super::super::store::store_gxserver_rpc;
@@ -47,6 +48,7 @@ fn read(page: &mut GeneralTab, cx: &mut Context<GeneralTab>) {
                             "projects": list["projects"],
                         });
                         let changed = page.muted.list.as_ref() != Some(&list);
+                        keep_answer("notifications", None, "muted", list.clone());
                         page.muted.list = Some(list);
                         changed
                     }
@@ -120,6 +122,9 @@ pub(super) fn muted_section(
     if old && !page.muted.asking {
         read(page, cx);
     }
+    if page.muted.list.is_none() {
+        page.muted.list = last_answer("notifications", None, "muted");
+    }
     let known = page.muted.list.is_some();
     let list = page.muted.list.clone().unwrap_or_default();
     let mut rows = Vec::new();
@@ -185,8 +190,8 @@ pub(super) fn muted_section(
             cx,
         ));
     }
-    if rows.is_empty() && known {
-        rows.push(setting_row::<GeneralTab>(
+    if rows.is_empty() {
+        let none = setting_row::<GeneralTab>(
             &g.p,
             "muted-none",
             RowSpec::new("Nothing is muted")
@@ -194,7 +199,9 @@ pub(super) fn muted_section(
             None,
             gpui::div().into_any_element(),
             cx,
-        ));
+        );
+        // Its room only until the first answer.
+        rows.push(if known { none } else { unseen(none) });
     }
     settings_section(&g.p, g.section_title("muted", "Muted"), None, None, rows)
         .map(|section| PageBlock::section("muted", section))
