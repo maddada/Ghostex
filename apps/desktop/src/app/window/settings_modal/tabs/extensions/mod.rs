@@ -177,7 +177,7 @@ impl ExtensionsTab {
         let mut page = Self {
             store,
             fields: FieldStates::default(),
-            browser: BrowserState::default(),
+            browser: BrowserState::last_known(),
             filter: ExtensionFilter::default(),
             view_editor: None,
             delete_view: None,

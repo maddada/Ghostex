@@ -2,6 +2,7 @@
 //! the catalog read from gxserver, the extension being shown on the detail page, the one waiting
 //! for install consent, the operations in flight, the README and changelog of a Store entry, and
 //! the extension icons (`extensionStaticAssetUrl`).
+use super::super::super::fields::{keep_answer, last_answer};
 use super::super::super::store::{store_gxserver_rpc, store_http_get};
 use super::ExtensionsTab;
 use super::data::{
@@ -22,6 +23,7 @@ const INSTALL_TIMEOUT: Duration = Duration::from_secs(600);
 const STORE_CONTENT_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// `CatalogSnapshot`: the catalog and the URL its relative paths resolve against.
+#[derive(Clone)]
 pub(crate) struct CatalogSnapshot {
     pub(crate) entries: Vec<CatalogEntry>,
     pub(crate) url: String,
@@ -73,7 +75,31 @@ pub(crate) struct BrowserState {
     pub(crate) screenshots_wheel: super::super::super::super::native_modal_kit::StripWheelLock,
 }
 
+/// The lists an earlier visit read, for the first frame of the next one (fields/steady.rs).
+type KnownLists = (Vec<InstalledExtension>, Option<CatalogSnapshot>);
+
 impl BrowserState {
+    /// What an earlier visit read, until this one's read answers.
+    pub(crate) fn last_known() -> Self {
+        let (installed, catalog): KnownLists =
+            last_answer("extensions", None, "lists").unwrap_or_default();
+        Self {
+            installed,
+            catalog,
+            ..Default::default()
+        }
+    }
+
+    fn keep_lists(&self) {
+        let lists: KnownLists = (self.installed.clone(), self.catalog.clone());
+        keep_answer("extensions", None, "lists", lists);
+    }
+
+    /// Neither list was ever read, and nothing says yet that they can't be.
+    pub(crate) fn unread(&self) -> bool {
+        self.loading && self.catalog.is_none()
+    }
+
     pub(crate) fn catalog_entries(&self) -> &[CatalogEntry] {
         self.catalog
             .as_ref()
@@ -188,6 +214,7 @@ impl ExtensionsTab {
                                     .unwrap_or_default(),
                                 url: catalog["url"].as_str().unwrap_or_default().to_string(),
                             });
+                            page.browser.keep_lists();
                         }
                         (Err(error), _) | (_, Err(error)) => {
                             page.browser.error = Some(if error.trim().is_empty() {
@@ -259,7 +286,10 @@ impl ExtensionsTab {
                 let _ = this.update(cx, |page, cx| {
                     page.browser.pending.remove(&id);
                     match result {
-                        Ok(value) => apply(page, value),
+                        Ok(value) => {
+                            apply(page, value);
+                            page.browser.keep_lists();
+                        }
                         Err(error) => {
                             match super::download_failure::DownloadFailure::read(
                                 &id,
