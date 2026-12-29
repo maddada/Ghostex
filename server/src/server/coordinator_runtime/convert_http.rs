@@ -72,8 +72,8 @@ pub(crate) async fn handle_import_coordinator_work_http(
             "Pass either includeSleeping or skipSleeping, not both.",
         ));
     }
-    let is_owner_or_peer = caller.is_users_own_caller()
-        || matches!(caller, crate::security::Principal::Peer { .. });
+    let is_owner_or_peer =
+        caller.is_users_own_caller() || matches!(caller, crate::security::Principal::Peer { .. });
     let is_head = matches!(
         caller,
         crate::security::Principal::Session {

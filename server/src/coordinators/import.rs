@@ -104,6 +104,14 @@ pub struct ImportOptions {
     /// Internal: skip converting suggestion cards and reminder memory notes into Later work items
     /// (used when reversing a transfer on `handoff cancel` so copied notes are never duplicated).
     pub skip_later_conversions: bool,
+    /// Internal: running as the reverse-restore pass of `handoff cancel` (skips work-item transfer
+    /// so `restore_transferred_items_on_cancel` restores exact item numbers/parents/waits/asks,
+    /// and ignores dropped-item withdrawn asks when preserving original `Q<n>` tags).
+    pub cancel_restore: bool,
+    /// When true (handoff into a pre-existing `--to` coordinator), fill only empty goal,
+    /// instructions, and Control panel settings on the target so the existing target never loses
+    /// its own words or switches.
+    pub fill_only_empty_v2_state: bool,
     /// When true (set server-side only when the project's main v2 coordinator imports another v2
     /// coordinator of the same project), keep the main coordinator's own goal and Control panel
     /// settings while merging the other coordinator's goal, instructions, memory notes, standing
@@ -756,7 +764,7 @@ pub(crate) fn run_coordinator_import_in_transaction(
     // Build shared Q-tag state from every tag already used on the destination so moved tags are
     // preserved verbatim when free and remapped consistently across asks, waits, to-dos, forms,
     // and Live pages when colliding.
-    let mut tag_state = build_dest_tag_state(root_dir, db, dest_key)?;
+    let mut tag_state = build_dest_tag_state(root_dir, db, dest_key, options.cancel_restore)?;
     // Every question that waits keeps its number or gets its new one here, before the work items
     // that wait on it move, and before a question without a number takes one.
     let source_resources =
@@ -838,19 +846,25 @@ pub(crate) fn run_coordinator_import_in_transaction(
 
     // 2. Transfer open work items (including finished items that still hold open asks, plus any
     //    `for_thread` pins holding open asks) via the shared `transfer_items_with_exclusions_and_numbers`.
-    let transfer_outcome = transfer_items_with_exclusions_and_numbers(
-        db,
-        source_key,
-        dest_key,
-        &[],
-        true,
-        options.dry_run,
-        &skip_shipped_later_nums,
-        &mut tag_state,
-        &now,
-        preserve_numbers,
-        carry_v2 || merge_main,
-    )?;
+    //    During `cancel_restore`, `restore_transferred_items_on_cancel` restores items directly
+    //    after this pass using the saved `itemNumberMap` and `tag_state.remap`.
+    let transfer_outcome = if options.cancel_restore {
+        super::work_requests::TransferOutcome::default()
+    } else {
+        transfer_items_with_exclusions_and_numbers(
+            db,
+            source_key,
+            dest_key,
+            &[],
+            true,
+            options.dry_run,
+            &skip_shipped_later_nums,
+            &mut tag_state,
+            &now,
+            preserve_numbers,
+            carry_v2 || merge_main,
+        )?
+    };
     let finished_active_left = source_all_items
         .iter()
         .filter(|it| {
@@ -1021,6 +1035,9 @@ pub(crate) fn run_coordinator_import_in_transaction(
                     recoverable: false,
                     target_ref: Some(dest_ref.clone()),
                 });
+            } else if options.fill_only_empty_v2_state && !dest_coord.goal.trim().is_empty() {
+                // Keep existing `--to` target's own goal; `skippedPolicy` lists source's goal
+                // under Left behind automatically because `v2_goal_moved` stays false.
             } else {
                 v2_goal_moved = true;
                 v2_state_moved_entries += 1;
@@ -1063,6 +1080,10 @@ pub(crate) fn run_coordinator_import_in_transaction(
                     recoverable: false,
                     target_ref: Some(dest_ref.clone()),
                 });
+            } else if options.fill_only_empty_v2_state && !dest_coord.instructions.trim().is_empty()
+            {
+                // Keep existing `--to` target's own standing instructions; `skippedPolicy` lists
+                // source's instructions under Left behind automatically.
             } else {
                 v2_instructions_moved = true;
                 v2_state_moved_entries += 1;
@@ -1209,14 +1230,14 @@ pub(crate) fn run_coordinator_import_in_transaction(
             }
         }
 
-        // Control panel settings (config + direct switch history)
-        let (had_control, control_fp) =
-            super::control::copy_for_handoff(db, source_key, dest_key, options.dry_run)?;
-        if had_control {
-            v2_control_settings_moved = true;
+        // Control panel settings (config + direct switch history): check fingerprint BEFORE
+        // copying so a second transfer/resume never overwrites edits made in the successor, and on
+        // an existing `--to` target keep its own settings when already customized.
+        if let Some(control_fp) = super::control::handoff_fingerprint(db, source_key)? {
             if find_imported_item(db, source_key, dest_key, "v2_control_settings", &control_fp)
                 .is_some()
             {
+                v2_control_settings_moved = true;
                 receipt.already_owned.push(ReceiptEntry {
                     kind: "controlSettings".to_string(),
                     id: "controlSettings".to_string(),
@@ -1227,29 +1248,39 @@ pub(crate) fn run_coordinator_import_in_transaction(
                     recoverable: false,
                     target_ref: Some(dest_ref.clone()),
                 });
+            } else if options.fill_only_empty_v2_state
+                && super::control::has_custom_config(db, dest_key)
+            {
+                // Existing `--to` target keeps its own Control panel settings; `skippedPolicy`
+                // reports source's settings under Left behind.
             } else {
-                v2_state_moved_entries += 1;
-                if !options.dry_run {
-                    record_imported_item(
-                        db,
-                        source_key,
-                        dest_key,
-                        "v2_control_settings",
-                        &control_fp,
-                        &dest_ref,
-                        hid,
-                    )?;
+                let (had_control, _) =
+                    super::control::copy_for_handoff(db, source_key, dest_key, options.dry_run)?;
+                if had_control {
+                    v2_control_settings_moved = true;
+                    v2_state_moved_entries += 1;
+                    if !options.dry_run {
+                        record_imported_item(
+                            db,
+                            source_key,
+                            dest_key,
+                            "v2_control_settings",
+                            &control_fp,
+                            &dest_ref,
+                            hid,
+                        )?;
+                    }
+                    receipt.moved.push(ReceiptEntry {
+                        kind: "controlSettings".to_string(),
+                        id: "controlSettings".to_string(),
+                        title: "Control panel settings".to_string(),
+                        state: Some("copied".to_string()),
+                        reason: "v2HandoffState".to_string(),
+                        owner: dest_ref.clone(),
+                        recoverable: true,
+                        target_ref: Some(dest_ref.clone()),
+                    });
                 }
-                receipt.moved.push(ReceiptEntry {
-                    kind: "controlSettings".to_string(),
-                    id: "controlSettings".to_string(),
-                    title: "Control panel settings".to_string(),
-                    state: Some("copied".to_string()),
-                    reason: "v2HandoffState".to_string(),
-                    owner: dest_ref.clone(),
-                    recoverable: true,
-                    target_ref: Some(dest_ref.clone()),
-                });
             }
         }
 
@@ -1267,7 +1298,10 @@ pub(crate) fn run_coordinator_import_in_transaction(
             let goal_line = format!("[{attribution} — Goal] {trimmed_goal}");
             if find_imported_item(db, source_key, dest_key, "main_merge_goal", &fp).is_some()
                 || dest_coord.instructions.contains(&goal_line)
-                || dest_coord.memory.iter().any(|m| m.text.contains(&goal_line))
+                || dest_coord
+                    .memory
+                    .iter()
+                    .any(|m| m.text.contains(&goal_line))
             {
                 merged_goal_added = true;
                 receipt.already_owned.push(ReceiptEntry {
@@ -1372,11 +1406,8 @@ pub(crate) fn run_coordinator_import_in_transaction(
         // Source's standing instructions are appended with attribution.
         if !source_coord.instructions.trim().is_empty() {
             let trimmed_instr = source_coord.instructions.trim();
-            let fp = handoff_item_fingerprint(&[
-                "main_merge_instructions",
-                &source_ref,
-                trimmed_instr,
-            ]);
+            let fp =
+                handoff_item_fingerprint(&["main_merge_instructions", &source_ref, trimmed_instr]);
             let header = format!("[{attribution} — Instructions]\n");
             let full_block = format!("{header}{trimmed_instr}");
             if find_imported_item(db, source_key, dest_key, "main_merge_instructions", &fp)
@@ -2205,6 +2236,17 @@ pub(crate) fn run_coordinator_import_in_transaction(
         receipt
             .already_owned
             .extend(scheduled.receipt_entries.already_owned);
+        // When `carry_v2` or `merge_main` already copied/merged all memory notes, clear
+        // `carry_notes` / `carry_notes_ref` here so `transfer_supplementary_handoff_state` does
+        // not append duplicate unattributed copies.
+        let extra_opts = if carry_v2 || merge_main {
+            let mut stripped = options.clone();
+            stripped.carry_notes.clear();
+            stripped.carry_notes_ref = false;
+            std::borrow::Cow::Owned(stripped)
+        } else {
+            std::borrow::Cow::Borrowed(options)
+        };
         let extra = transfer_supplementary_handoff_state(
             db,
             &source_coord,
@@ -2212,7 +2254,7 @@ pub(crate) fn run_coordinator_import_in_transaction(
             dest_key,
             &source_ref,
             &dest_ref,
-            options,
+            &extra_opts,
         )?;
         (scheduled.moved_rows, Vec::new(), extra)
     } else {
@@ -2754,6 +2796,11 @@ pub(crate) fn run_coordinator_import_in_transaction(
         None
     };
 
+    let item_number_map: Map<String, Value> = transfer_outcome
+        .num_map
+        .iter()
+        .map(|(old_n, new_n)| (old_n.to_string(), json!(new_n)))
+        .collect();
     let result = json!({
         "dryRun": options.dry_run,
         "from": {
@@ -2788,6 +2835,7 @@ pub(crate) fn run_coordinator_import_in_transaction(
         "skippedPolicy": skipped_policy,
         "v2StateMoved": v2_state_moved,
         "mergedFromV2": merged_from_v2,
+        "itemNumberMap": Value::Object(item_number_map),
         "tagRemaps": tag_state.remap,
         "summaryPage": summary_page,
         "warnings": warnings,
