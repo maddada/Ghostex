@@ -42,6 +42,7 @@ struct CachedList {
     len: u64,
     modified: Option<SystemTime>,
     pictures: crate::session_chat::DecodePictures,
+    picture_gen: u64,
     items: Vec<FilesLinksItem>,
     /// The pictures the agent's tools opened (a Read of a picture, Codex's view image), which the
     /// chat draws as tiles but the list leaves out.
@@ -124,7 +125,10 @@ pub(crate) async fn session_shows_path(
     // If an extracted picture (`tool-…` / `ghostex-paste-…`) was written to disk after this
     // session's `CachedList` was populated while the transcript file stayed unchanged, re-read
     // once with `ExistingOnly` so Collab guests can still read newly materialized chat pictures.
-    if crate::session_chat_files::is_extracted_picture_path(path) && Path::new(path).is_file() {
+    if !crate::project_docs::is_network_or_device_path(path)
+        && crate::session_chat_files::is_extracted_picture_path(path)
+        && Path::new(path).is_file()
+    {
         if let Ok(fresh) = read_files_links_scoped(state, &body, false, true).await {
             return matches_result(&fresh);
         }
@@ -368,18 +372,13 @@ async fn read_files_links_scoped(
                         break;
                     };
                     if let Some((agent, path)) = target.transcript.as_ref() {
-                        let pictures = if target.own {
-                            crate::session_chat::DecodePictures::ExistingOnly
-                        } else {
-                            crate::session_chat::DecodePictures::Skip
-                        };
                         let items = session_items(
                             *agent,
                             path,
                             target.cwd.as_deref(),
                             &target.project_id,
                             &target.session_id,
-                            pictures,
+                            crate::session_chat::DecodePictures::ExistingOnly,
                             bypass_cache,
                         );
                         if let Ok(mut list) = lists[index].lock() {
@@ -462,6 +461,7 @@ fn session_lists(
         return (Vec::new(), Vec::new());
     };
     let (len, modified) = (metadata.len(), metadata.modified().ok());
+    let picture_gen = crate::session_chat_files::saved_picture_generation();
     let key = (path.to_path_buf(), cwd.map(str::to_string));
     if !bypass_cache {
         if let Some(cached) = cache().lock().ok().and_then(|mut cache| {
@@ -471,7 +471,7 @@ fn session_lists(
                     cached.len == len
                         && cached.modified == modified
                         && (pictures == crate::session_chat::DecodePictures::Skip
-                            || cached.pictures == pictures)
+                            || (cached.pictures == pictures && cached.picture_gen == picture_gen))
                 })
                 .map(|cached| (cached.items.clone(), cached.read_images.clone()))
         }) {
@@ -496,6 +496,7 @@ fn session_lists(
                 len,
                 modified,
                 pictures,
+                picture_gen,
                 items: items.clone(),
                 read_images: read_images.clone(),
             },

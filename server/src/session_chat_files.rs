@@ -2,6 +2,7 @@ use std::{
     collections::HashSet,
     fs,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 use serde_json::{json, Value};
@@ -370,16 +371,28 @@ pub(crate) fn existing_pasted_picture_path(base64_data: &str) -> Option<std::pat
     kept_picture_path(base64_data, "ghostex-paste", false)
 }
 
+static SAVED_PICTURE_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Monotonic counter incremented whenever [`kept_picture_path`] writes a new picture file into
+/// `<data>/i/`. Caches holding `ExistingOnly` results compare against this so opening a chat
+/// invalidates stale `ExistingOnly` views without re-stat'ing the directory on every hit.
+pub(crate) fn saved_picture_generation() -> u64 {
+    SAVED_PICTURE_GENERATION.load(Ordering::Acquire)
+}
+
 /// Whether `path` names a transcript-extracted picture file (`tool-…` or `ghostex-paste-…`) kept
-/// in `<data>/i/`.
+/// inside this Ghostex instance's `<data>/i/` directory.
 pub(crate) fn is_extracted_picture_path(path: &str) -> bool {
-    let Some(name) = std::path::Path::new(path)
-        .file_name()
-        .and_then(std::ffi::OsStr::to_str)
-    else {
+    let path = std::path::Path::new(path);
+    let Some(name) = path.file_name().and_then(std::ffi::OsStr::to_str) else {
         return false;
     };
-    name.starts_with("tool-") || name.starts_with("ghostex-paste-")
+    if !name.starts_with("tool-") && !name.starts_with("ghostex-paste-") {
+        return false;
+    }
+    let directory = ghostex_paths::GhostexPaths::resolve().data_dir.join("i");
+    path.parent()
+        .is_some_and(|parent| parent == directory.as_path())
 }
 
 fn kept_picture_path(base64_data: &str, prefix: &str, create: bool) -> Option<std::path::PathBuf> {
@@ -416,6 +429,7 @@ fn kept_picture_path(base64_data: &str, prefix: &str, create: bool) -> Option<st
         let _ = std::fs::remove_file(&partial);
         return None;
     }
+    SAVED_PICTURE_GENERATION.fetch_add(1, Ordering::Release);
     Some(path)
 }
 

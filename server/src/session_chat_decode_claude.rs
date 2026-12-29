@@ -260,13 +260,12 @@ fn keep_claude_pasted_pictures(
         if !is_chip(block) {
             return true;
         }
-        match kept.pop_front().flatten() {
-            Some(path) => {
-                paths.push_back(path);
-                false
-            }
-            None => true,
-        }
+        let resolved = kept.pop_front().flatten();
+        let keep_chip = resolved.is_none();
+        // Keep `None` slots aligned with the original chip order so an unsaved earlier image
+        // never causes a later saved image's path to attach to the earlier `[Image #N]` marker.
+        paths.push_back(resolved);
+        keep_chip
     });
     let mut highest = 0;
     for block in blocks.iter_mut() {
@@ -278,21 +277,24 @@ fn keep_claude_pasted_pictures(
         while let Some((_, end)) =
             crate::session_chat_send::claude_queue_pull::next_bare_image_marker(rest)
         {
-            let Some(path) = paths.pop_front() else {
+            let Some(slot) = paths.pop_front() else {
                 break;
             };
             filled.push_str(&rest[..end]);
-            filled.push_str(&format!("({path})"));
+            if let Some(path) = slot {
+                filled.push_str(&format!("({path})"));
+            }
             rest = &rest[end..];
         }
         filled.push_str(rest);
         highest = highest.max(highest_image_number(&filled));
         *text = filled;
     }
-    if paths.is_empty() {
+    let remaining: Vec<String> = paths.into_iter().flatten().collect();
+    if remaining.is_empty() {
         return;
     }
-    let extra = paths
+    let extra = remaining
         .into_iter()
         .enumerate()
         .map(|(index, path)| format!("[Image #{}]({path})", highest + 1 + index))

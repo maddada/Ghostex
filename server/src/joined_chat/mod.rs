@@ -129,14 +129,6 @@ pub(crate) fn agent_has_message(session: &Value, message_id: &str) -> bool {
 
 /// Every row of the chat `path` is the transcript of, oldest first; `whole` includes the saved
 /// history of a joined chat.
-pub(crate) fn rows(
-    agent: SessionChatTranscriptAgent,
-    path: &Path,
-    whole: bool,
-) -> std::io::Result<Vec<SessionChatMessage>> {
-    rows_with_pictures(agent, path, whole, DecodePictures::Skip)
-}
-
 pub(crate) fn rows_with_pictures(
     agent: SessionChatTranscriptAgent,
     path: &Path,

@@ -95,6 +95,18 @@ pub fn decode_commandcode_transcript_entry(
     decode_commandcode_transcript_entry_record(&record, fallback_id)
 }
 
+/// [`decode_commandcode_transcript_entry`] with explicit picture handling.
+pub fn decode_commandcode_transcript_entry_with_pictures(
+    line: &str,
+    fallback_id: &str,
+    pictures: DecodePictures,
+) -> Vec<SessionChatMessage> {
+    let Some(record) = parse_json_object(line) else {
+        return Vec::new();
+    };
+    decode_commandcode_transcript_entry_record_with_pictures(&record, fallback_id, pictures)
+}
+
 /// Same as [`decode_commandcode_transcript_entry`] for a record the caller already parsed.
 pub(crate) fn decode_commandcode_transcript_entry_record(
     record: &Map<String, Value>,

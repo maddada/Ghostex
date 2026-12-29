@@ -494,11 +494,14 @@ pub(crate) fn decode_pictures_for_read(
     params: &Map<String, Value>,
     limit: usize,
 ) -> crate::session_chat::DecodePictures {
-    if !caller_may_save
-        || limit == 0
-        || params.get("omitPictures").and_then(Value::as_bool) == Some(true)
-    {
+    if limit == 0 {
         crate::session_chat::DecodePictures::Skip
+    } else if !caller_may_save || params.get("omitPictures").and_then(Value::as_bool) == Some(true)
+    {
+        // Non-viewer reads (CLI `read-session-chat`, coordinators, Voice, peer relays, agent panes)
+        // never create new `<data>/i/` files, but still resolve paths of already-saved pictures so
+        // agents can open screenshots from opened or earlier chats.
+        crate::session_chat::DecodePictures::ExistingOnly
     } else {
         crate::session_chat::DecodePictures::Save
     }
