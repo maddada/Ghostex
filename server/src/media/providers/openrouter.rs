@@ -160,11 +160,14 @@ fn generate_video(
     }
     if let Some(first_img) = call.input_images.first() {
         payload.insert(
-            "image_url".into(),
-            json!(format!(
-                "data:{};base64,{}",
-                first_img.mime_type, first_img.data_base64
-            )),
+            "frame_images".into(),
+            json!([{
+                "type": "image_url",
+                "image_url": {
+                    "url": format!("data:{};base64,{}", first_img.mime_type, first_img.data_base64)
+                },
+                "frame_type": "first_frame"
+            }]),
         );
     }
 
@@ -292,24 +295,32 @@ fn generate_video(
 
 #[cfg(test)]
 mod tests {
+    use axum::body::Bytes;
     use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
     use axum::Router;
     use tokio::net::TcpListener;
+    use tokio::sync::mpsc::unbounded_channel;
 
     use super::*;
+    use crate::media::types::InlineImage;
 
-    /// What comes of a video. OpenRouter costs money, so a stand-in does what its video guide says:
-    /// every answer needs the key, the finished file too, unless that is `elsewhere`.
-    async fn make(elsewhere: Option<String>) -> Result<ProviderOutput, Failure> {
+    /// What comes of a video from a picture, and what was ordered. OpenRouter costs money, so a
+    /// stand-in does what its video guide says: every answer needs the key, the finished file too,
+    /// unless that is `elsewhere`.
+    async fn make(elsewhere: Option<String>) -> (Result<ProviderOutput, Failure>, Value) {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("free port");
         let origin = format!("http://{}", listener.local_addr().expect("address"));
         let job = format!("{origin}/api/v1/videos/job1");
-        let openrouter = |uri: Uri, headers: HeaderMap| async move {
+        let (sent, mut orders) = unbounded_channel();
+        let openrouter = |uri: Uri, headers: HeaderMap, body: Bytes| async move {
             if headers.get("authorization") != Some(&HeaderValue::from_static("Bearer sk-test")) {
                 return Err(StatusCode::UNAUTHORIZED);
             }
             Ok(match uri.path() {
-                "/api/v1/videos" => json!({ "id": "job1", "polling_url": job }).to_string(),
+                "/api/v1/videos" => {
+                    let _ = sent.send(body);
+                    json!({ "id": "job1", "polling_url": job }).to_string()
+                }
                 "/api/v1/videos/job1" => {
                     let file = elsewhere.unwrap_or(format!("{job}/content?index=0"));
                     json!({ "status": "completed", "unsigned_urls": [file] }).to_string()
@@ -320,6 +331,11 @@ mod tests {
         let app = Router::new().fallback(openrouter);
         tokio::spawn(async move { axum::serve(listener, app).await });
         let made = tokio::task::spawn_blocking(move || {
+            let picture = InlineImage {
+                mime_type: "image/png".to_string(),
+                data_base64: "cGljdHVyZQ==".to_string(),
+                file_name: None,
+            };
             let call = ProviderCallParams {
                 kind: MediaKind::Video,
                 model: "google/veo-3.1",
@@ -328,16 +344,18 @@ mod tests {
                 aspect: None,
                 duration_secs: Some(8),
                 resolution: None,
-                input_images: &[],
+                input_images: &[picture],
             };
             generate_video(&origin, "sk-test", &call)
         });
-        made.await.expect("no panic")
+        let made = made.await.expect("no panic");
+        let order = orders.recv().await.expect("an order");
+        (made, serde_json::from_slice(&order).expect("JSON"))
     }
 
     #[tokio::test]
     async fn a_finished_video_is_downloaded_with_the_key() {
-        let made = make(None).await;
+        let (made, _) = make(None).await;
         assert_eq!(made.expect("the video").bytes, b"the video");
     }
 
@@ -349,7 +367,20 @@ mod tests {
             format!("key: {:?}", headers.get("authorization"))
         });
         tokio::spawn(async move { axum::serve(listener, app).await });
-        let made = make(Some(elsewhere)).await;
+        let (made, _) = make(Some(elsewhere)).await;
         assert_eq!(made.expect("the video").bytes, b"key: None");
+    }
+
+    #[tokio::test]
+    async fn a_video_from_a_picture_starts_on_it() {
+        let (_, order) = make(None).await;
+        assert_eq!(
+            order["frame_images"],
+            json!([{
+                "type": "image_url",
+                "image_url": { "url": "data:image/png;base64,cGljdHVyZQ==" },
+                "frame_type": "first_frame"
+            }])
+        );
     }
 }
