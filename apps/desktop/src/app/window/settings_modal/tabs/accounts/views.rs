@@ -31,9 +31,9 @@ impl AccountsTab {
         sections.push((
             "accounts-privacy-note".to_string(),
             v_flex().w_full().rounded(px(MODAL_RADIUS_CONTROL)).border_1().border_color(hsla(p.hairline)).bg(hsla(p.raised)).px(px(ROW_PADDING_X)).py(px(14.0)).gap(px(7.))
-                .child(div().text_size(px(14.)).text_color(hsla(p.foreground)).child("Each computer keeps its logins"))
+                .child(div().text_size(px(14.)).text_color(hsla(p.foreground)).child(ghostex_i18n::tr("Each computer keeps its logins")))
                 .child(div().text_size(px(12.5)).line_height(px(17.)).text_color(hsla(p.muted))
-                    .child("Settings sync can carry names, numbers and preferences. A new computer still needs a sign-in.")).into_any_element(),
+                    .child(ghostex_i18n::tr("Settings sync can carry names, numbers and preferences. A new computer still needs a sign-in."))).into_any_element(),
         ));
         sections.push((
             "accounts-broadcast-mode".to_string(),
@@ -61,11 +61,11 @@ impl AccountsTab {
                     p,
                     None,
                     None,
-                    if self.helpers.checking {
+                    ghostex_i18n::tr(if self.helpers.checking {
                         "Checking…"
                     } else {
                         "Not read yet"
-                    },
+                    }),
                     None,
                     None,
                 )),
@@ -75,12 +75,16 @@ impl AccountsTab {
                         p,
                         None,
                         None,
-                        "Setup needed",
+                        ghostex_i18n::tr("Setup needed"),
                         Some(
                             div()
-                                .child(format!(
-                                    "Ghostex needs {name} on {place} to save and switch {} accounts. Your logins stay there.",
-                                    provider_label(provider)
+                                .child(ghostex_i18n::tr_args(
+                                    "Ghostex needs {helper} on {computer} to save and switch {agent} accounts. Your logins stay there.",
+                                    &[
+                                        ("helper", name),
+                                        ("computer", &place),
+                                        ("agent", provider_label(provider)),
+                                    ],
                                 ))
                                 .into_any_element(),
                         ),
@@ -91,20 +95,21 @@ impl AccountsTab {
                     let running = tool.running_action();
                     let idle = running.is_none() && !self.helpers.checking && !reading;
                     let state = match (&running, tool.update_available()) {
-                        _ if reading => "Checking…".to_string(),
-                        (Some(action), _) => {
-                            format!("{} {name}…", super::data::action_words(action).0)
-                        }
+                        _ if reading => ghostex_i18n::tr("Checking…").to_string(),
+                        (Some(action), _) => super::data::running_words(action, name),
                         (None, Some(true)) => {
-                            format!("{} is available", tool.latest_version().unwrap_or_default())
+                            let latest = tool.latest_version().unwrap_or_default();
+                            ghostex_i18n::tr_args("{version} is available", &[("version", &latest)])
                         }
-                        (None, Some(false)) => "Up to date".to_string(),
-                        (None, None) => "Installed".to_string(),
+                        (None, Some(false)) => ghostex_i18n::tr("Up to date").to_string(),
+                        (None, None) => ghostex_i18n::tr("Installed").to_string(),
                     };
                     let version = tool
                         .version()
-                        .map(|version| format!("Version {version}"))
-                        .unwrap_or_else(|| "Installed".to_string());
+                        .map(|version| {
+                            ghostex_i18n::tr_args("Version {version}", &[("version", &version)])
+                        })
+                        .unwrap_or_else(|| ghostex_i18n::tr("Installed").to_string());
                     let update = if tool.update_available() == Some(true) {
                         settings_sized_button(
                             p,
@@ -181,10 +186,12 @@ impl AccountsTab {
                         p,
                         None,
                         None,
-                        "Maintenance",
+                        ghostex_i18n::tr("Maintenance"),
                         Some(
                             div()
-                                .child("Uninstalling keeps saved logins and shared chat history.")
+                                .child(ghostex_i18n::tr(
+                                    "Uninstalling keeps saved logins and shared chat history.",
+                                ))
                                 .into_any_element(),
                         ),
                         Some(

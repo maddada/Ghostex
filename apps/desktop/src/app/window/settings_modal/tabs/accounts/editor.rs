@@ -335,7 +335,7 @@ impl AccountsTab {
                     .text_size(px(12.5))
                     .line_height(px(17.0))
                     .text_color(hsla(p.muted))
-                    .child("Hidden from the sidebar. New chats, switches and usage checks skip this account. Your login stays saved and open chats keep running.")
+                    .child(ghostex_i18n::tr("Hidden from the sidebar. New chats, switches and usage checks skip this account. Your login stays saved and open chats keep running."))
                     .into_any_element(),
             );
         } else if flow_started {
@@ -912,12 +912,12 @@ impl AccountsTab {
                 p,
                 None,
                 None,
-                "Remove from Ghostex",
+                ghostex_i18n::tr("Remove from Ghostex"),
                 Some(
                     div()
-                        .child(format!(
-                            "The saved login stays in {}.",
-                            helper_label(&account.provider())
+                        .child(ghostex_i18n::tr_args(
+                            "The saved login stays in {helper}.",
+                            &[("helper", helper_label(&account.provider()))],
                         ))
                         .into_any_element(),
                 ),

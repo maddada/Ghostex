@@ -885,12 +885,23 @@ impl HelperTool {
     }
 }
 
-/// `ACTION_WORDS`.
-pub(crate) fn action_words(action: &str) -> (&'static str, &'static str, &'static str) {
+/// "Installing Claude Swap…" and the like, while the helper `name` works.
+pub(super) fn running_words(action: &str, name: &str) -> String {
+    let named = [("name", name)];
     match action {
-        "install" => ("Installing", "installed", "install failed"),
-        "update" => ("Updating", "updated", "update failed"),
-        "reinstall" => ("Reinstalling", "reinstalled", "reinstall failed"),
-        _ => ("Uninstalling", "uninstalled", "uninstall failed"),
+        "install" => tr_args("Installing {name}…", &named),
+        "update" => tr_args("Updating {name}…", &named),
+        "reinstall" => tr_args("Reinstalling {name}…", &named),
+        _ => tr_args("Uninstalling {name}…", &named),
+    }
+}
+
+/// `ACTION_WORDS`, done and failed.
+pub(crate) fn action_words(action: &str) -> (&'static str, &'static str) {
+    match action {
+        "install" => ("installed", "install failed"),
+        "update" => ("updated", "update failed"),
+        "reinstall" => ("reinstalled", "reinstall failed"),
+        _ => ("uninstalled", "uninstall failed"),
     }
 }

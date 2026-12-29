@@ -510,11 +510,12 @@ impl AccountsTab {
                 &p,
                 Some(super::super::fields::ListItemStatus::Warning),
                 None,
-                format!("Can't reach {name} right now"),
+                ghostex_i18n::tr_args("Can't reach {computer} right now", &[("computer", name)]),
                 Some(
                     div()
-                        .child(format!(
-                            "Its accounts sign in there. Reconnect them in Ghostex on {name}, or come back once it's connected."
+                        .child(ghostex_i18n::tr_args(
+                            "Its accounts sign in there. Reconnect them in Ghostex on {computer}, or come back once it's connected.",
+                            &[("computer", name)],
                         ))
                         .into_any_element(),
                 ),
@@ -959,7 +960,7 @@ impl AccountsTab {
                 &p,
                 None,
                 None,
-                "No computer connected",
+                ghostex_i18n::tr("No computer connected"),
                 Some(
                     div()
                         .child(ghostex_i18n::tr(
@@ -991,19 +992,19 @@ impl AccountsTab {
                 &p,
                 Some(super::super::fields::ListItemStatus::Warning),
                 None,
-                "Accounts could not be read",
+                ghostex_i18n::tr("Accounts could not be read"),
                 // The reason in plain words; the CLI's own text ("cswap list failed: …") only
                 // under Details (User, Q2021 on the remote tile audit page).
                 Some(
                     gpui_component::v_flex()
                         .gap(gpui::px(4.0))
-                        .child(div().child(
+                        .child(div().child(ghostex_i18n::tr(
                             if error.to_ascii_lowercase().contains("permission denied") {
                                 "Ghostex wasn't allowed to read your saved accounts."
                             } else {
                                 "Ghostex couldn't read your saved accounts."
                             },
-                        ))
+                        )))
                         .child(super::super::fields::notice::raw_details(
                             &p,
                             "accounts-read-error",
