@@ -430,17 +430,12 @@ impl IslandsStage {
         self.announce(cx);
     }
 
-    /// Moves an open pane right of `by`, or focuses it when it is already there.
-    pub(super) fn move_beside(
-        &mut self,
-        content: ContentId,
-        by: ContentId,
-        go: bool,
-        cx: &mut Context<Self>,
-    ) {
+    /// Opens it right of `by` and goes there, with both whole in view when there is room.
+    pub(super) fn open_with(&mut self, content: Content, by: ContentId, cx: &mut Context<Self>) {
         self.held = None;
         self.catch_up();
-        self.scene.move_beside(content, by, go);
+        self.scene.open_beside(content, Some(by), true);
+        self.scene.show_with(content.id, by);
         self.note_change();
         self.nudge(cx);
         self.announce(cx);

@@ -10916,5 +10916,8 @@
   "{made} of {count} were made.": "{count} taneden {made} tanesi oluşturuldu.",
   "{now} of {most}": "{now} / {most}",
   "{spent} of {limit}": "{spent} / {limit}",
-  "{spent} of {limit} today": "bugün {spent} / {limit}"
+  "{spent} of {limit} today": "bugün {spent} / {limit}",
+  "{chat} opened {view}": "{chat}, {view} görünümünü açtı",
+  "An agent opened {view}": "Bir ajan {view} görünümünü açtı",
+  "{view} opened its view": "{view} kendi görünümünü açtı"
 }

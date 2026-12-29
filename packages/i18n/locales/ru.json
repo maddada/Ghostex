@@ -10918,5 +10918,8 @@
   "{made} of {count} were made.": "Создано {made} из {count}.",
   "{now} of {most}": "{now} из {most}",
   "{spent} of {limit}": "{spent} из {limit}",
-  "{spent} of {limit} today": "{spent} из {limit} сегодня"
+  "{spent} of {limit} today": "{spent} из {limit} сегодня",
+  "{chat} opened {view}": "Чат «{chat}» открыл {view}",
+  "An agent opened {view}": "Агент открыл {view}",
+  "{view} opened its view": "{view}: расширение открыло свой вид"
 }

@@ -10916,5 +10916,8 @@
   "{made} of {count} were made.": "Utworzono {made} z {count}.",
   "{now} of {most}": "{now} z {most}",
   "{spent} of {limit}": "{spent} z {limit}",
-  "{spent} of {limit} today": "{spent} z {limit} dzisiaj"
+  "{spent} of {limit} today": "{spent} z {limit} dzisiaj",
+  "{chat} opened {view}": "{chat} otwiera {view}",
+  "An agent opened {view}": "Agent otwiera {view}",
+  "{view} opened its view": "{view} otwiera swój widok"
 }

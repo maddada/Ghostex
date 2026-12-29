@@ -10919,5 +10919,8 @@
   "{made} of {count} were made.": "{count}枚中 {made}枚を作成しました。",
   "{now} of {most}": "{now} / {most}",
   "{spent} of {limit}": "{spent} / {limit}",
-  "{spent} of {limit} today": "今日 {spent} / {limit}"
+  "{spent} of {limit} today": "今日 {spent} / {limit}",
+  "{chat} opened {view}": "{chat} が {view} を開きました",
+  "An agent opened {view}": "エージェントが {view} を開きました",
+  "{view} opened its view": "{view} が自分のビューを開きました"
 }

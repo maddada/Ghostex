@@ -10915,5 +10915,8 @@
   "{made} of {count} were made.": "{made} sur {count} créées.",
   "{now} of {most}": "{now} sur {most}",
   "{spent} of {limit}": "{spent} sur {limit}",
-  "{spent} of {limit} today": "{spent} sur {limit} aujourd'hui"
+  "{spent} of {limit} today": "{spent} sur {limit} aujourd'hui",
+  "{chat} opened {view}": "{chat} a ouvert {view}",
+  "An agent opened {view}": "Un agent a ouvert {view}",
+  "{view} opened its view": "{view} a ouvert sa vue"
 }

@@ -591,7 +591,7 @@ fn broadcast_switch_request(state: &AppState, request: &SwitchRequest) {
     }));
 }
 
-fn lookup_requester(
+pub(crate) fn lookup_requester(
     state: &AppState,
     project_id: &str,
     session_id: &str,

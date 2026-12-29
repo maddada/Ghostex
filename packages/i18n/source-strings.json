@@ -699,6 +699,7 @@
  "An agent installs the project on a box and saves it, so new boxes start ready.",
  "An agent is using it",
  "An agent needs you.",
+ "An agent opened {view}",
  "An agent reads this computer's Ghostex logs and settings, looks into the problem without changing anything, and shows you the issue before it posts it.",
  "An agent was waiting for you. Pair your phone to answer from anywhere.",
  "An agent's own answer, set with What it may do on Settings > Agents, wins over the level for that agent.",
@@ -10330,6 +10331,7 @@
  "{a} and {b}",
  "{a}, {b} and {count} more",
  "{categories}: what your computers have is put together. Where two differ, {computer}'s is used.",
+ "{chat} opened {view}",
  "{computer} has an older Ghostex or hasn't been on lately, so what changes isn't known yet. Update Ghostex there first to see it.",
  "{computer} isn't answering",
  "{computer} isn't connected",
@@ -10417,5 +10419,6 @@
  "{spent} of {limit}",
  "{spent} of {limit} today",
  "{version} is out",
+ "{view} opened its view",
  "{who} didn't answer. Try again in a moment."
 ]

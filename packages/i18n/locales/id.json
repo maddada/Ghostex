@@ -10914,5 +10914,8 @@
   "{made} of {count} were made.": "{made} dari {count} berhasil dibuat.",
   "{now} of {most}": "{now} dari {most}",
   "{spent} of {limit}": "{spent} dari {limit}",
-  "{spent} of {limit} today": "{spent} dari {limit} hari ini"
+  "{spent} of {limit} today": "{spent} dari {limit} hari ini",
+  "{chat} opened {view}": "{chat} membuka {view}",
+  "An agent opened {view}": "Sebuah agen membuka {view}",
+  "{view} opened its view": "{view} membuka tampilannya"
 }

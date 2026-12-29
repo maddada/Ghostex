@@ -528,18 +528,18 @@ impl GhostexGpuiApp {
                 session_id,
                 mode,
                 switch_project,
+                asked_by,
             } => {
                 // The switch toast's Open is the user's yes: it may bring the project on screen.
-                let switch_project = switch_project || allow_rename_focus_hop;
+                let open = crate::app::extensions::open_view::ExtensionViewOpen {
+                    project_id: Some(project_id),
+                    session_id,
+                    mode,
+                    switch_project: switch_project || allow_rename_focus_hop,
+                    asked_by: asked_by.filter(|_| !allow_rename_focus_hop),
+                };
                 Ok(
-                    match self.open_extension_view_in_side_panel(
-                        &extension_id,
-                        Some(&project_id),
-                        session_id.as_deref(),
-                        mode,
-                        switch_project,
-                        cx,
-                    ) {
+                    match self.open_extension_view_in_side_panel(&extension_id, open, cx) {
                         Ok(answer) => answer,
                         Err(error) => json!({
                             "accepted": false,

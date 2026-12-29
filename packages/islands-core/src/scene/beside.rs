@@ -28,6 +28,7 @@ impl Scene {
             self.open(content, &row);
             return;
         };
+        let stays = (!go).then(|| self.focus_from_edge(lane)).flatten();
         if let Some(lane) = self.lanes.get_mut(lane) {
             let by = by.and_then(|place| lane.find(place.tile));
             let at = (by.unwrap_or(lane.focus).col + 1).min(lane.columns.len());
@@ -46,6 +47,80 @@ impl Scene {
             self.go_lane(at as i32);
         }
         self.relayout(true);
+        // One that opened left of the focus pushed it along, so the strip goes along too.
+        if let Some(from) = stays
+            && let Some(now) = self.focus_from_edge(lane)
+            && let (Some(strip), Some(col)) = (
+                self.strips.get(&lane),
+                self.lanes.get(lane).map(|lane| lane.focus.col),
+            )
+        {
+            let cam = strip.layout.cam_for(col, strip.cam.target + now - from);
+            self.scroll_to(lane, cam);
+        }
+    }
+
+    /// How far right of the view's left edge the column with the focus of `lane` starts.
+    fn focus_from_edge(&self, lane: LaneId) -> Option<f32> {
+        let strip = self.strips.get(&lane)?;
+        let x = strip.layout.column_x(self.lanes.get(lane)?.focus.col)?;
+        Some(x - strip.cam.target)
+    }
+
+    /// Scrolls so that `content`, which has just opened from `by`, and `by` are both whole in view,
+    /// when there is room for the two. Otherwise the strip stays where it went for `content`.
+    pub fn show_with(&mut self, content: ContentId, by: ContentId) {
+        let (Some(at), Some(by)) = (self.lanes.place(content), self.lanes.place(by)) else {
+            return;
+        };
+        let Some(lane) = self.lanes.current().filter(|lane| lane.id == at.lane) else {
+            return;
+        };
+        let (Some(at), Some(by)) = (lane.find(at.tile), lane.find(by.tile)) else {
+            return;
+        };
+        let id = lane.id;
+        let both = |strip: &LaneAnim| {
+            let cam = strip.cam.target;
+            strip.layout.cam_for_both(by.col, at.col, cam)
+        };
+        if let Some(cam) = self.strips.get(&id).and_then(both) {
+            self.scroll_to(id, cam);
+        }
+    }
+
+    /// Whether `content` can be seen where the strip comes to rest: its tab is in front, and more of
+    /// it shows than the slice that every neighbour out of view leaves.
+    pub fn in_view(&self, content: ContentId) -> bool {
+        let Some(lane) = self.lanes.current() else {
+            return false;
+        };
+        let front = |tile: &&Tile| tile.content().id == content;
+        let Some(tile) = lane.tiles().find(front) else {
+            return false;
+        };
+        let Some(strip) = self.strips.get(&lane.id) else {
+            return false;
+        };
+        strip.layout.rect(tile.id).is_some_and(|rect| {
+            let from = rect.x.max(strip.cam.target);
+            let to = (rect.x + rect.w).min(strip.cam.target + self.view.w);
+            to - from > PEEK + 1.0
+        })
+    }
+
+    fn scroll_to(&mut self, lane: LaneId, cam: f32) {
+        let current = self.lanes.current().map(|lane| lane.id) == Some(lane);
+        if let Some(strip) = self.strips.get_mut(&lane) {
+            // A lane out of sight has no reason to be on its way.
+            match current {
+                true => strip.cam.to(cam),
+                false => strip.cam.follow(cam),
+            }
+        }
+        if let Some(lane) = self.lanes.get_mut(lane) {
+            lane.scroll = cam;
+        }
     }
 
     /// Puts `content` in a tab right behind the one of `by`, or beside it when that is in no island.
@@ -91,111 +166,6 @@ impl Scene {
         self.relayout(true);
     }
 
-    /// Whether `content` sits in the column immediately right of `by` in the same lane.
-    pub fn is_right_of(&self, content: ContentId, by: ContentId) -> bool {
-        let (Some(at), Some(by)) = (self.lanes.place(content), self.lanes.place(by)) else {
-            return false;
-        };
-        if at.lane != by.lane {
-            return false;
-        }
-        let Some(lane) = self.lanes.get(by.lane) else {
-            return false;
-        };
-        matches!(
-            (lane.find(at.tile), lane.find(by.tile)),
-            (Some(at), Some(by)) if at.col == by.col + 1
-        )
-    }
-
-    /// Moves an open `content` immediately right of `by`, or focuses it when it is already there.
-    /// Does nothing when either is not open. With `go` it gets the focus; without, the view and
-    /// focus stay on what they are on.
-    pub fn move_beside(&mut self, content: ContentId, by: ContentId, go: bool) {
-        self.resize_end();
-        self.recall(|l| l.place(content).is_some() || l.place(by).is_some());
-        let (Some(from), Some(anchor)) = (self.lanes.place(content), self.lanes.place(by)) else {
-            return;
-        };
-        if content == by || self.is_right_of(content, by) {
-            if go {
-                self.drag_cancel();
-                self.leave_overview();
-                self.act(Action::SelectTab(from.tile, from.tab));
-            }
-            return;
-        }
-        self.drag_cancel();
-        self.finish_swipe();
-        let prev_focus = self
-            .lanes
-            .get(anchor.lane)
-            .and_then(|lane| lane.focused())
-            .map(|tile| tile.id);
-        let source_focus = self
-            .lanes
-            .get(from.lane)
-            .and_then(|lane| lane.focused())
-            .map(|tile| tile.id);
-        let (width, unfilled) = self
-            .lanes
-            .get(from.lane)
-            .and_then(|lane| {
-                let pos = lane.find(from.tile)?;
-                let col = lane.columns.get(pos.col)?;
-                let tile = col.tiles.get(pos.tile)?;
-                (col.tiles.len() == 1 && tile.tabs.len() == 1).then_some((col.width, col.unfilled))
-            })
-            .unwrap_or((Width::Auto, Width::Auto));
-        let Some((mut tile, _)) = self.take(DragSource::Tab(from.tile, from.tab)) else {
-            return;
-        };
-        tile.share = 1.0;
-        let tile_id = tile.id;
-        let before = self.lanes.at();
-        if !go
-            && from.lane != anchor.lane
-            && self.lanes.current().map(|lane| lane.id) == Some(from.lane)
-            && let Some(lane) = self.lanes.get_mut(from.lane)
-            && lane.tiles().next().is_none()
-        {
-            lane.kept = true;
-        }
-        self.tidy();
-        self.stay(before);
-        let Some(lane) = self.lanes.get_mut(anchor.lane) else {
-            return;
-        };
-        let Some(anchor_pos) = lane.find(anchor.tile) else {
-            return;
-        };
-        let at = (anchor_pos.col + 1).min(lane.columns.len());
-        let mut column = Column::new(vec![tile], width);
-        column.unfilled = unfilled;
-        lane.columns.insert(at, column);
-        if go {
-            lane.focus = Focus { col: at, tile: 0 };
-        } else if let Some(focus) = prev_focus.and_then(|id| lane.find(id)) {
-            lane.focus = focus;
-        }
-        if from.lane != anchor.lane {
-            if let Some(focus) =
-                source_focus.and_then(|id| self.lanes.get(from.lane).and_then(|lane| lane.find(id)))
-                && let Some(lane) = self.lanes.get_mut(from.lane)
-            {
-                lane.focus = focus;
-            }
-            self.tiles.remove(&tile_id);
-        }
-        if go {
-            self.unblur();
-            self.leave_overview();
-            let index = self.lanes.index(anchor.lane).unwrap_or_default();
-            self.go_lane(index as i32);
-        }
-        self.relayout(true);
-    }
-
     /// Puts `all` next to each other in their order, around the one of them that is `by` and is open
     /// already: as tabs of its island, or as islands left and right of it. Those open elsewhere move
     /// there. The focus stays on `by`.
@@ -224,215 +194,5 @@ impl Scene {
             lane.focus = lane.find(place.tile).unwrap_or(at);
         }
         self.relayout(true);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn chat(id: u64) -> Content {
-        Content {
-            id: ContentId(id),
-            kind: ContentKind::Chat,
-        }
-    }
-
-    fn view(id: u64) -> Content {
-        Content {
-            id: ContentId(id),
-            kind: ContentKind::View,
-        }
-    }
-
-    fn lane_col_ids(scene: &Scene, lane: LaneId) -> Vec<Vec<ContentId>> {
-        scene
-            .lanes
-            .get(lane)
-            .unwrap()
-            .columns
-            .iter()
-            .map(|c| {
-                c.tiles
-                    .iter()
-                    .flat_map(|t| t.tabs.iter().map(|tab| tab.content.id))
-                    .collect()
-            })
-            .collect()
-    }
-
-    #[test]
-    fn move_beside_moves_view_from_left_to_right_and_keeps_width() {
-        let mut lane = Lane::new(LaneId(1));
-        lane.columns = vec![
-            Column::new(vec![Tile::new(&[view(10)], 0, 1.0)], Width::Dragged(0.32)),
-            Column::new(vec![Tile::new(&[chat(1)], 0, 1.0)], Width::Auto),
-            Column::new(vec![Tile::new(&[chat(2)], 0, 1.0)], Width::Auto),
-        ];
-        lane.focus = Focus { col: 1, tile: 0 };
-        let mut scene = Scene::new(Lanes::new(vec![lane], Some(LaneId(1)), 1));
-
-        assert!(!scene.is_right_of(ContentId(10), ContentId(2)));
-        scene.move_beside(ContentId(10), ContentId(2), true);
-
-        assert!(scene.is_right_of(ContentId(10), ContentId(2)));
-        assert_eq!(
-            lane_col_ids(&scene, LaneId(1)),
-            vec![vec![ContentId(1)], vec![ContentId(2)], vec![ContentId(10)]]
-        );
-        assert_eq!(
-            scene.lanes.get(LaneId(1)).unwrap().columns[2].width,
-            Width::Dragged(0.32)
-        );
-        assert_eq!(
-            scene.focused().map(|tile| tile.content().id),
-            Some(ContentId(10))
-        );
-    }
-
-    #[test]
-    fn move_beside_without_go_preserves_focus_and_moves_across_lanes() {
-        let mut lane1 = Lane::new(LaneId(1));
-        lane1.columns = vec![
-            Column::new(vec![Tile::new(&[chat(1)], 0, 1.0)], Width::Auto),
-            Column::new(vec![Tile::new(&[chat(2)], 0, 1.0)], Width::Auto),
-        ];
-        lane1.focus = Focus { col: 0, tile: 0 };
-
-        let mut lane2 = Lane::new(LaneId(2));
-        lane2.columns = vec![
-            Column::new(vec![Tile::new(&[chat(3)], 0, 1.0)], Width::Auto),
-            Column::new(vec![Tile::new(&[view(10)], 0, 1.0)], Width::Auto),
-        ];
-        lane2.focus = Focus { col: 0, tile: 0 };
-
-        let mut scene = Scene::new(Lanes::new(vec![lane1, lane2], Some(LaneId(2)), 2));
-
-        scene.move_beside(ContentId(10), ContentId(2), false);
-
-        assert!(scene.is_right_of(ContentId(10), ContentId(2)));
-        assert_eq!(
-            lane_col_ids(&scene, LaneId(1)),
-            vec![vec![ContentId(1)], vec![ContentId(2)], vec![ContentId(10)]]
-        );
-        assert_eq!(lane_col_ids(&scene, LaneId(2)), vec![vec![ContentId(3)]]);
-        assert_eq!(scene.lanes.current().map(|l| l.id), Some(LaneId(2)));
-        assert_eq!(
-            scene
-                .lanes
-                .get(LaneId(1))
-                .unwrap()
-                .focused()
-                .map(|t| t.content().id),
-            Some(ContentId(1))
-        );
-    }
-
-    #[test]
-    fn move_beside_splits_tab_out_of_anchor_tile_and_keeps_tab_already_right() {
-        let mut lane = Lane::new(LaneId(1));
-        lane.columns = vec![Column::new(
-            vec![Tile::new(&[chat(1), view(10)], 0, 1.0)],
-            Width::Auto,
-        )];
-        let mut scene = Scene::new(Lanes::new(vec![lane], Some(LaneId(1)), 1));
-
-        scene.move_beside(ContentId(10), ContentId(1), true);
-        assert!(scene.is_right_of(ContentId(10), ContentId(1)));
-        assert_eq!(
-            lane_col_ids(&scene, LaneId(1)),
-            vec![vec![ContentId(1)], vec![ContentId(10)]]
-        );
-
-        let tile_before = scene.lanes.place(ContentId(10)).unwrap().tile;
-        scene.move_beside(ContentId(10), ContentId(1), true);
-        assert_eq!(scene.lanes.place(ContentId(10)).unwrap().tile, tile_before);
-    }
-
-    #[test]
-    fn move_beside_without_go_keeps_source_stack_focus() {
-        let mut lane1 = Lane::new(LaneId(1));
-        lane1.columns = vec![Column::new(
-            vec![Tile::new(&[chat(3)], 0, 1.0)],
-            Width::Auto,
-        )];
-
-        let mut lane2 = Lane::new(LaneId(2));
-        lane2.columns = vec![Column::new(
-            vec![
-                Tile::new(&[view(10)], 0, 1.0),
-                Tile::new(&[chat(1)], 0, 1.0),
-                Tile::new(&[chat(2)], 0, 1.0),
-            ],
-            Width::Auto,
-        )];
-        lane2.focus = Focus { col: 0, tile: 1 };
-
-        let mut scene = Scene::new(Lanes::new(vec![lane1, lane2], Some(LaneId(2)), 2));
-
-        scene.move_beside(ContentId(10), ContentId(3), false);
-
-        assert!(scene.is_right_of(ContentId(10), ContentId(3)));
-        assert_eq!(
-            scene
-                .lanes
-                .get(LaneId(2))
-                .unwrap()
-                .focused()
-                .map(|t| t.content().id),
-            Some(ContentId(1))
-        );
-        assert_eq!(scene.lanes.current().map(|l| l.id), Some(LaneId(2)));
-    }
-
-    #[test]
-    fn move_beside_without_go_keeps_the_current_lane_it_empties() {
-        let mut lane1 = Lane::new(LaneId(1));
-        lane1.columns = vec![Column::new(
-            vec![Tile::new(&[chat(1)], 0, 1.0)],
-            Width::Auto,
-        )];
-
-        let mut lane2 = Lane::new(LaneId(2));
-        lane2.columns = vec![Column::new(
-            vec![Tile::new(&[view(10)], 0, 1.0)],
-            Width::Auto,
-        )];
-
-        let mut scene = Scene::new(Lanes::new(vec![lane1, lane2], Some(LaneId(2)), 2));
-
-        scene.move_beside(ContentId(10), ContentId(1), false);
-
-        assert!(scene.is_right_of(ContentId(10), ContentId(1)));
-        assert_eq!(scene.lanes.current().map(|l| l.id), Some(LaneId(2)));
-        assert!(scene.lanes.get(LaneId(2)).unwrap().columns.is_empty());
-    }
-
-    #[test]
-    fn move_beside_ends_a_column_resize() {
-        let mut lane = Lane::new(LaneId(1));
-        lane.columns = vec![
-            Column::new(vec![Tile::new(&[view(10)], 0, 1.0)], Width::Auto),
-            Column::new(vec![Tile::new(&[chat(1)], 0, 1.0)], Width::Auto),
-            Column::new(vec![Tile::new(&[chat(2)], 0, 1.0)], Width::Auto),
-        ];
-        let mut scene = Scene::new(Lanes::new(vec![lane], Some(LaneId(1)), 1));
-        scene.resize = Some(Resize::Columns {
-            left: 0,
-            right: 1,
-            x: 0.0,
-            a: 100.0,
-            b: 100.0,
-            room: 200.0,
-            fits: true,
-            home: 0.0,
-            cam: 0.0,
-        });
-        scene.resized = true;
-
-        scene.move_beside(ContentId(10), ContentId(2), false);
-
-        assert!(!scene.resizing());
-        assert!(scene.is_right_of(ContentId(10), ContentId(2)));
     }
 }

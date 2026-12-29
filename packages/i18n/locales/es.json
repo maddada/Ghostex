@@ -10916,5 +10916,8 @@
   "{made} of {count} were made.": "Se crearon {made} de {count}.",
   "{now} of {most}": "{now} de {most}",
   "{spent} of {limit}": "{spent} de {limit}",
-  "{spent} of {limit} today": "{spent} de {limit} hoy"
+  "{spent} of {limit} today": "{spent} de {limit} hoy",
+  "{chat} opened {view}": "{chat} abrió {view}",
+  "An agent opened {view}": "Un agente abrió {view}",
+  "{view} opened its view": "{view} abrió su vista"
 }

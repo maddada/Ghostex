@@ -10921,5 +10921,8 @@
   "{made} of {count} were made.": "已生成 {made} 张，共 {count} 张。",
   "{now} of {most}": "{now} / {most}",
   "{spent} of {limit}": "{spent} / {limit}",
-  "{spent} of {limit} today": "今天 {spent} / {limit}"
+  "{spent} of {limit} today": "今天 {spent} / {limit}",
+  "{chat} opened {view}": "{chat} 打开了 {view}",
+  "An agent opened {view}": "智能体打开了 {view}",
+  "{view} opened its view": "{view} 打开了自己的视图"
 }
