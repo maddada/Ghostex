@@ -199,22 +199,53 @@ fn transcript_may_exist(path: &str) -> bool {
         )
 }
 
-/// The sidebar row, with every overlay a client would show (draft dot, queue, delayed send, note,
-/// stash, coordinator, Close After Done).
 fn presentation_is_empty(session: &Value) -> bool {
-    let flag = |key: &str| session.get(key).and_then(Value::as_bool) == Some(true);
-    let count = |key: &str| session.get(key).and_then(Value::as_u64).unwrap_or(0);
     session.get("lifecycleState").and_then(Value::as_str) == Some("running")
         && session.get("activity").and_then(Value::as_str) == Some("idle")
-        && ![
-            "isPinned",
-            "isParked",
-            "isFavorite",
-            "hasComposerDraft",
-            "closeAfterDone",
-        ]
-        .into_iter()
-        .any(flag)
+        && presentation_holds_nothing(session)
+}
+
+/// Whether nothing of the user's is in this draft as far as gxserver knows, asked right before a
+/// client closes a new chat it holds for unused. What can't be read counts as used.
+///
+/// CDXC:Drafts 2026-12-29 WHY:
+/// The client judges by its own copy of the row, and what was typed on the phone a moment ago may not have reached it. Closing a draft takes its text along.
+pub(crate) fn draft_is_unused(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+) -> bool {
+    let row = crate::presentation::build_presentation_session_delta(
+        db, repository, project_id, session_id,
+    );
+    !holds_chat_text(db, project_id, session_id)
+        && row.is_ok_and(|row| {
+            row.get("session").is_some_and(|session| {
+                presentation_holds_nothing(session)
+                    && session.get("sessionTag").is_none_or(Value::is_null)
+                    && !matches!(
+                        session.get("titleSource").and_then(Value::as_str),
+                        Some("user" | "generated")
+                    )
+            })
+        })
+}
+
+/// The sidebar row, with every overlay a client would show (draft dot, queue, delayed send, note,
+/// stash, coordinator, Close After Done).
+fn presentation_holds_nothing(session: &Value) -> bool {
+    let flag = |key: &str| session.get(key).and_then(Value::as_bool) == Some(true);
+    let count = |key: &str| session.get(key).and_then(Value::as_u64).unwrap_or(0);
+    ![
+        "isPinned",
+        "isParked",
+        "isFavorite",
+        "hasComposerDraft",
+        "closeAfterDone",
+    ]
+    .into_iter()
+    .any(flag)
         && [
             "queuedPromptCount",
             "queuedPromptFailedCount",

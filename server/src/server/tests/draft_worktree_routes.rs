@@ -256,3 +256,57 @@ async fn an_existing_worktree_is_opened_as_its_project_with_no_new_branch() {
     rollback_draft_move(&state, &context, reopened).await;
     assert_eq!(project_count(state.clone(), &token).await, 2);
 }
+
+#[tokio::test]
+async fn a_new_chat_left_as_unused_stays_when_text_came_from_another_device() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = test_app_state(get_gxserver_paths(Some(temp.path().to_path_buf())));
+    let token = state.auth_token.clone();
+    let run = |sql: &str| {
+        let db = open_gxserver_database(&state.paths).expect("open db");
+        db.execute(sql, []).expect("write");
+    };
+    run("INSERT INTO projects (projectId, name, path, createdAt, updatedAt) \
+         VALUES ('P-new', 'Alpha', '/nowhere', '2026-12-29T00:00:00.000Z', '2026-12-29T00:00:00.000Z')");
+    run("INSERT INTO sessions (projectId, sessionId, kind, title, lifecycleState, \
+         providerStateJson, zmxName, cwd, agentId, launchSettingsJson, runtimeSettingsJson, \
+         createdAt, updatedAt, lastActiveAt) \
+         VALUES ('P-new', 'G-new', 'agent', 'Claude Session', 'running', \
+         '{\"lifecycleState\":\"exists\",\"provider\":\"zmx\"}', 'S7k-P-new-G-new', '/nowhere', 'claude', \
+         '{}', '{\"draftStatus\":\"draft\"}', '2026-12-29T00:00:00.000Z', \
+         '2026-12-29T00:00:00.000Z', '2026-12-29T00:00:00.000Z')");
+    let unused = || {
+        let db = open_gxserver_database(&state.paths).expect("open db");
+        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        crate::empty_session_cleanup::draft_is_unused(&db, &repository, "P-new", "G-new")
+    };
+    assert!(unused());
+
+    run("INSERT INTO session_chat_drafts (projectId, sessionId, content, originClientId, updatedAt) \
+         VALUES ('P-new', 'G-new', 'typed on the phone', 'phone', '2026-12-29T00:01:00.000Z')");
+    assert!(!unused());
+    let answer = route_http(
+        state.clone(),
+        rpc_request(
+            "/api/draftWorktree",
+            &token,
+            json!({ "params": {
+                "projectId": "P-new",
+                "sessionId": "G-new",
+                "finish": true,
+                "moved": true,
+                "unused": true,
+            } }),
+        ),
+        "request-left-as-unused".to_string(),
+    )
+    .await;
+    assert_eq!(
+        response_json(answer.response).await["result"]["closed"],
+        json!(false)
+    );
+    let db = open_gxserver_database(&state.paths).expect("open db");
+    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let chat = repository.get_session("P-new", "G-new").expect("read");
+    assert_eq!(chat.expect("the chat")["lifecycleState"], json!("running"));
+}

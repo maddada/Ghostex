@@ -497,6 +497,18 @@ async fn source_branch(context: &ProjectWorktreeOperationContext) -> Option<Stri
         .and_then(normalize_branch_name)
 }
 
+fn draft_is_unused(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+) -> std::result::Result<bool, DomainStateError> {
+    let db = open_repository(state)?;
+    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let unused =
+        crate::empty_session_cleanup::draft_is_unused(&db, &repository, project_id, session_id);
+    Ok(unused)
+}
+
 /// `/api/draftWorktree {projectId, sessionId, targetProjectId?, light?, remember?, start?, finish?, folderBranch?}`.
 ///
 /// The answer is `{available, currentBranch, branches, worktrees, remembered, move}`; a `light`
@@ -525,6 +537,12 @@ pub(crate) async fn draft_worktree(
         // `moved`: the host started this draft's replacement in another project or machine, which
         // no move on this gxserver knows about.
         let moved = params.get("moved").and_then(Value::as_bool) == Some(true);
+        // `unused`: a client closes an empty new chat that was left, and nothing replaces it.
+        if params.get("unused").and_then(Value::as_bool) == Some(true)
+            && !draft_is_unused(state, &project_id, &session_id)?
+        {
+            return Ok(json!({ "closed": false, "ownChat": false }));
+        }
         // What the chat box still holds, so the last letters need no save of their own first.
         let typed = params.get("typed").and_then(Value::as_object);
         let end = finish_draft_move(state, &project_id, &session_id, moved, typed);
