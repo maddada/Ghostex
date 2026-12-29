@@ -6,6 +6,7 @@
 //! - the workers it started, which report to the other one from then on,
 //! - what still waits in its queue and its box, as it is, but not what came with the move: the
 //!   other one had that itself.
+//!
 //! Then its chat closes, as after any move.
 //!
 //! CDXC:Coordinators 2026-12-29 WHY:
@@ -18,7 +19,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use rusqlite::{params, Connection};
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
