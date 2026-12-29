@@ -191,7 +191,7 @@ pub(crate) fn handle_read_http(
             answered,
         )
     });
-    // Who sent the page, for the page window's bar (added 2026-12-28).
+    // Who sent the page, for the page window's menu (added 2026-12-28).
     let sender = project_id
         .as_deref()
         .zip(session_id.as_deref())
