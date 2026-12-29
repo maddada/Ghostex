@@ -495,9 +495,10 @@ impl UpdatesTab {
         }
         for item in missing.iter().filter(|item| item["error"].is_string()) {
             let id = item["id"].as_str().unwrap_or_default().to_string();
-            let detail = format!(
-                "Install failed: {}",
-                item["error"].as_str().unwrap_or_default()
+            let error = item["error"].as_str().unwrap_or_default();
+            let detail = ghostex_i18n::tr_args(
+                "Install failed: {error}",
+                &[("error", ghostex_i18n::tr(error))],
             );
             let retry = settings_button_sized(
                 p,
@@ -631,7 +632,9 @@ fn run_line(computer: Option<&Value>, sent: &[String], items: &[Value]) -> (Stri
         }
         Some("failed") => computer
             .and_then(|computer| computer["line"].as_str())
-            .map(|line| format!("Skipped. {line}")),
+            .map(|line| {
+                ghostex_i18n::tr_args("Skipped. {line}", &[("line", ghostex_i18n::tr(line))])
+            }),
         _ => None,
     };
     if let Some(skipped) = skipped {
@@ -670,45 +673,48 @@ fn run_line(computer: Option<&Value>, sent: &[String], items: &[Value]) -> (Stri
     let done = sent.len() - running - failed.len();
     if running > 0 {
         return (
-            format!("Updating {} of {}…", done + failed.len() + 1, sent.len()),
+            ghostex_i18n::tr_args(
+                "Updating {number} of {count}…",
+                &[
+                    ("number", &(done + failed.len() + 1).to_string()),
+                    ("count", &sent.len().to_string()),
+                ],
+            ),
             None,
         );
     }
-    match failed.as_slice() {
-        [] => (
-            if done == 1 {
-                ghostex_i18n::tr("Updated 1").to_string()
-            } else {
-                format!("Updated {done}")
-            },
-            Some(true),
+    let updated = match done {
+        1 => ghostex_i18n::tr("Updated 1").to_string(),
+        done => ghostex_i18n::tr_args("Updated {count}", &[("count", &done.to_string())]),
+    };
+    let went_wrong = match failed.as_slice() {
+        [] => return (updated, Some(true)),
+        [only] => ghostex_i18n::tr_args(
+            "{name} failed: {error}",
+            &[
+                (
+                    "name",
+                    only["name"]
+                        .as_str()
+                        .unwrap_or(ghostex_i18n::tr("An update")),
+                ),
+                (
+                    "error",
+                    ghostex_i18n::tr(only["error"].as_str().unwrap_or("it stopped")),
+                ),
+            ],
         ),
-        [only] => (
-            format!(
-                "{}{} failed: {}",
-                if done > 0 {
-                    format!("Updated {done}, ")
-                } else {
-                    String::new()
-                },
-                only["name"].as_str().unwrap_or("An update"),
-                only["error"].as_str().unwrap_or("it stopped")
-            ),
-            Some(false),
+        many => ghostex_i18n::tr_args(
+            "{count} failed; their cards say why",
+            &[("count", &many.len().to_string())],
         ),
-        many => (
-            format!(
-                "{}{} failed; their cards say why",
-                if done > 0 {
-                    format!("Updated {done}, ")
-                } else {
-                    String::new()
-                },
-                many.len()
-            ),
-            Some(false),
-        ),
-    }
+    };
+    let line = if done > 0 {
+        format!("{updated}, {went_wrong}")
+    } else {
+        went_wrong
+    };
+    (line, Some(false))
 }
 
 /// One machine's line under the picker: its name, then how its updates went.

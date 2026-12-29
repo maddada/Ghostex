@@ -112,7 +112,7 @@ impl UpdatesTab {
             p,
             FoldRow {
                 id: "settings-updates-checks-fold".into(),
-                label: "Checking for updates".into(),
+                label: ghostex_i18n::tr("Checking for updates").into(),
                 open,
                 frame: FoldFrame::PanelHeader,
                 trailing: (!open).then(|| {
@@ -123,7 +123,8 @@ impl UpdatesTab {
                         .child(summary)
                         .into_any_element()
                 }),
-                held_open: searching.then_some("Open while the search matches settings in it."),
+                held_open: searching
+                    .then(|| ghostex_i18n::tr("Open while the search matches settings in it.")),
             },
             |tab: &mut Self, _window, cx| {
                 tab.checks_open = !tab.checks_open;

@@ -189,10 +189,10 @@ pub(super) fn install_pill(
         .into_any_element();
     }
     let hover = p.foreground_alpha(0.08);
-    let tooltip = match text(item, "note") {
-        Some(note) => format!("Install {name}\n{note}"),
-        None => format!("Install {name}"),
-    };
+    let mut tooltip = ghostex_i18n::tr_args("Install {name}", &[("name", &name)]);
+    if let Some(note) = text(item, "note") {
+        tooltip = format!("{tooltip}\n{}", ghostex_i18n::tr(note));
+    }
     full_value_tooltip(
         pill.cursor_pointer()
             .hover(move |this| this.bg(hsla(hover))),
@@ -596,7 +596,7 @@ impl UpdatesTab {
             let auto_switch = small_switch_control(
                 p,
                 SharedString::from(format!("updates-auto-{id}")),
-                format!("Update {name} automatically"),
+                ghostex_i18n::tr_args("Update {name} automatically", &[("name", &name)]),
                 checked,
                 false,
                 None,
