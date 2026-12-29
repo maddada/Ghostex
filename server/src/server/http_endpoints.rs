@@ -141,8 +141,8 @@ pub(crate) fn hold_sessions_awake(
             unknown.push(json!({ "projectId": project_id, "sessionId": session_id }));
             continue;
         }
-        // One that lets go had it open too. What fails is tried again with the next renewal.
-        let _ = crate::new_chat_openers::note(db, repository, &project_id, &session_id, &holder_id);
+        // One that lets go had it open too.
+        crate::new_chat_openers::note(db, repository, &project_id, &session_id, &holder_id);
         if release {
             session_keep_awake::release(&project_id, &session_id, &holder_id);
             held.push(json!({

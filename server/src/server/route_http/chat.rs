@@ -59,14 +59,18 @@ pub(super) async fn route_chat_http(
                 Principal::Guest { share_id } => Some(share_id),
                 _ => None,
             };
-            if let Some(opener) = opener {
-                crate::new_chat_openers::note_in(
-                    &state.paths,
-                    &state.metadata.server_id,
-                    &project_id,
-                    &session_id,
-                    opener,
-                );
+            if let Some(opener) = opener.cloned() {
+                let (state, chat) = (state.clone(), (project_id.clone(), session_id.clone()));
+                crate::server::blocking_section(move || {
+                    crate::new_chat_openers::note_in(
+                        &state.paths,
+                        &state.metadata.server_id,
+                        &chat.0,
+                        &chat.1,
+                        &opener,
+                    );
+                })
+                .await;
             }
             let owner_view = caller.has(crate::security::Capability::OwnerSecrets);
             let routed = handle_read_session_chat_http(

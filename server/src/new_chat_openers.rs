@@ -7,6 +7,11 @@
 //!
 //! SEE-ALSO: `draft_is_unused` in empty_session_cleanup.rs, apps/desktop/src/app/gx_store/draft_arrivals.rs
 
+use std::{
+    collections::HashSet,
+    sync::{LazyLock, Mutex, MutexGuard},
+};
+
 use rusqlite::{params, Connection};
 
 use crate::domain::{sql_error, DomainRepository, DomainStateError};
@@ -15,6 +20,17 @@ use crate::domain::{sql_error, DomainRepository, DomainStateError};
 const SINCE_IT_WAS_MADE: &str = "";
 /// Someone looked at the agent's terminal.
 pub(crate) const TERMINAL: &str = "terminal";
+
+/// Project, chat and opener.
+type Opened = (String, String, String);
+
+/// What could not be written yet. Until it is, who opened that chat is not known.
+fn unwritten() -> MutexGuard<'static, HashSet<Opened>> {
+    static OPENED: LazyLock<Mutex<HashSet<Opened>>> = LazyLock::new(Mutex::default);
+    OPENED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 /// The chat was made in this transaction.
 pub(crate) fn begin(
@@ -37,21 +53,39 @@ pub(crate) fn note(
     project_id: &str,
     session_id: &str,
     opener: &str,
-) -> Result<(), DomainStateError> {
-    let session = repository.get_session(project_id, session_id)?;
-    if !session.is_some_and(|session| crate::agents::session_is_draft(&session)) {
-        return Ok(());
+) {
+    let before: Vec<Opened> = unwritten().iter().cloned().collect();
+    for opened in before {
+        if matches!(write(db, repository, &opened), Ok(true)) {
+            unwritten().remove(&opened);
+        }
     }
-    let openers = read(db, project_id, session_id)?;
-    if openers.iter().any(|known| known == opener) {
-        return Ok(());
+    let opened = [project_id, session_id, opener].map(str::to_string).into();
+    if write(db, repository, &opened).is_err() {
+        unwritten().insert(opened);
+    }
+}
+
+/// Whether the chat is in this database: one that is and has started needs no record.
+fn write(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    (project_id, session_id, opener): &Opened,
+) -> Result<bool, DomainStateError> {
+    let Some(session) = repository.get_session(project_id, session_id)? else {
+        return Ok(false);
+    };
+    if !crate::agents::session_is_draft(&session)
+        || read(db, project_id, session_id)?.contains(opener)
+    {
+        return Ok(true);
     }
     db.execute(
         "INSERT OR IGNORE INTO new_chat_openers (projectId, sessionId, openedBy) VALUES (?1, ?2, ?3)",
         params![project_id, session_id, opener],
     )
     .map_err(sql_error)?;
-    Ok(())
+    Ok(true)
 }
 
 /// [`note`] for a caller without a database at hand.
@@ -62,10 +96,13 @@ pub(crate) fn note_in(
     session_id: &str,
     opener: &str,
 ) {
-    if let Ok(db) = crate::storage::open_gxserver_database(paths) {
-        let repository = DomainRepository::new(&db, server_id);
-        let _ = note(&db, &repository, project_id, session_id, opener);
-    }
+    let Ok(db) = crate::storage::open_gxserver_database(paths) else {
+        let opened = [project_id, session_id, opener].map(str::to_string).into();
+        unwritten().insert(opened);
+        return;
+    };
+    let repository = DomainRepository::new(&db, server_id);
+    note(&db, &repository, project_id, session_id, opener);
 }
 
 /// Whether nobody but the client with the ids `own` ever opened the chat. `seen`: that client must
@@ -77,6 +114,10 @@ pub(crate) fn only_opened_by(
     own: &[&str],
     seen: bool,
 ) -> bool {
+    let missing = |opened: &Opened| opened.0 == project_id && opened.1 == session_id;
+    if unwritten().iter().any(missing) {
+        return false;
+    }
     let Ok(openers) = read(db, project_id, session_id) else {
         return false;
     };

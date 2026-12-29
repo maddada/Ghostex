@@ -142,10 +142,9 @@ pub(crate) fn empty_session_candidates(
         let presentation = crate::presentation::build_presentation_session_delta(
             db, repository, project_id, session_id,
         )?;
-        if !presentation
-            .get("session")
-            .is_some_and(presentation_is_empty)
-            || holds_chat_text(db, project_id, session_id)
+        if !presentation.get("session").is_some_and(|row| {
+            presentation_is_empty(row) && row_is_whole(db, project_id, session_id, row)
+        }) || holds_chat_text(db, project_id, session_id)
             || crate::session_chat_queue::session_has_pending_session_chat_queue(
                 db, project_id, session_id,
             )
@@ -237,6 +236,7 @@ pub(crate) fn draft_is_unused(
         && row.is_ok_and(|row| {
             row.get("session").is_some_and(|session| {
                 presentation_holds_nothing(session)
+                    && row_is_whole(db, project_id, session_id, session)
                     && session.get("sessionTag").is_none_or(Value::is_null)
                     && !matches!(
                         session.get("titleSource").and_then(Value::as_str),
@@ -244,6 +244,22 @@ pub(crate) fn draft_is_unused(
                     )
             })
         })
+}
+
+/// Whether the row misses nothing: a queue, stash, note, coordinator or Close After Done that can't
+/// be read is left out of it as if there was none.
+fn row_is_whole(db: &Connection, project_id: &str, session_id: &str, row: &Value) -> bool {
+    let agent_session_id = row.get("agentSessionId").and_then(Value::as_str);
+    crate::session_chat_queue_stored::is_readable(db, project_id, session_id)
+        && crate::presentation::stashed_prompts_are_readable(db)
+        && crate::domain::repository::session_notes::read_session_agent_note_text(
+            db,
+            agent_session_id.unwrap_or_default(),
+        )
+        .is_ok()
+        && crate::close_after_done::read_armed(db).is_ok()
+        && crate::coordinators::read_coordinator(db, project_id, session_id).is_ok()
+        && crate::coordinators::read_thread(db, project_id, session_id).is_ok()
 }
 
 /// The sidebar row, with every overlay a client would show (draft dot, queue, delayed send, note,

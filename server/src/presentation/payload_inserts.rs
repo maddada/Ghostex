@@ -383,6 +383,21 @@ fn read_stashed_prompt_session_owners(db: &Connection) -> Vec<StashedPromptSessi
     rows.filter_map(Result::ok).collect()
 }
 
+/// Whether the counts above miss no stashed prompt.
+pub(crate) fn stashed_prompts_are_readable(db: &Connection) -> bool {
+    let read = |db: &Connection| {
+        let mut owners =
+            db.prepare("SELECT projectId, sessionId, agentSessionId FROM stashed_prompts")?;
+        let mut rows = owners.query([])?;
+        while let Some(row) = rows.next()? {
+            let _: (Option<String>, Option<String>, Option<String>) =
+                (row.get(0)?, row.get(1)?, row.get(2)?);
+        }
+        rusqlite::Result::Ok(())
+    };
+    read(db).is_ok()
+}
+
 fn stashed_prompt_count_for_session(
     prompts: &[StashedPromptSessionOwner],
     session: &Value,

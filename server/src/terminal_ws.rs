@@ -194,7 +194,7 @@ fn resolve_attach_metadata(
         )
     })?;
     let repository = DomainRepository::new(&db, &state.server_id);
-    let _ = crate::new_chat_openers::note(
+    crate::new_chat_openers::note(
         &db,
         &repository,
         &project_id,

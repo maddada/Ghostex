@@ -61,19 +61,26 @@ async fn read_candidates(
 }
 
 /// Whether no words wait in the input box of this session's agent. One that sleeps has none, but
-/// its row may say that of a terminal that is up.
+/// its row may say that of a terminal that is up, so only one that is surely gone counts.
 pub(super) async fn agent_input_is_empty(session: &Value) -> bool {
     let Some(agent) = EmptySessionCandidate::of(session) else {
         return false;
     };
     let state = session.get("lifecycleState").and_then(Value::as_str);
-    if matches!(state, Some("sleeping" | "stopped")) {
-        let screen = crate::session_chat_send::capture_session_terminal_text_vt(&agent.zmx_name);
-        if screen.await.is_none() {
-            return true;
-        }
+    let asleep = matches!(state, Some("sleeping" | "stopped"));
+    (asleep && terminal_is_gone(&agent.zmx_name).await) || input_box_is_empty(&agent).await
+}
+
+/// No process and no socket of it are left. A screen that can't be read is no proof of that.
+async fn terminal_is_gone(zmx_name: &str) -> bool {
+    #[cfg(test)]
+    if let Some(gone) = crate::session_chat_send::test_terminal::is_gone(zmx_name) {
+        return gone;
     }
-    input_box_is_empty(&agent).await
+    let name = zmx_name.to_string();
+    let alive =
+        tokio::task::spawn_blocking(move || crate::zmx::session_daemon_alive_fallback(&name));
+    matches!(alive.await, Ok(Ok(None)))
 }
 
 /// Only an input box the agent's screen grammar recognises as empty counts; a screen that cannot
