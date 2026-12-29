@@ -14,14 +14,21 @@ pub(super) struct CodexShare {
     pub(super) config: Map<String, Value>,
     /// Set once this chat must not share again ([`CodexSpawnConfig::stop_sharing`]).
     given_up: AtomicBool,
+    /// The user's switch, asked again at every start of a Codex.
+    turned_on: fn() -> bool,
 }
 
 impl CodexShare {
-    pub(super) fn new(argv: Vec<String>, config: Map<String, Value>) -> Self {
+    pub(super) fn new(
+        argv: Vec<String>,
+        config: Map<String, Value>,
+        turned_on: fn() -> bool,
+    ) -> Self {
         Self {
             argv,
             config,
             given_up: AtomicBool::new(false),
+            turned_on,
         }
     }
 }
@@ -42,7 +49,13 @@ pub(super) fn share_of_chat(
         // Which one it joins is looked up when it starts.
         codex_share::Sharing::Shared(_) => {
             match codex_share::per_chat_config(flags, connector_envs, chat.envs) {
-                Some(config) => return Some(CodexShare::new(chat.argv.to_vec(), config)),
+                Some(config) => {
+                    return Some(CodexShare::new(
+                        chat.argv.to_vec(),
+                        config,
+                        codex_share::turned_on,
+                    ))
+                }
                 None => "one of its settings only works on Codex's command line".to_string(),
             }
         }
@@ -150,7 +163,7 @@ const LOOKS: usize = 3;
 #[cfg(unix)]
 fn join_shared(cfg: &CodexSpawnConfig, share: &CodexShare) -> Result<StartedCodex, String> {
     let chat = codex_share::ChatFacts {
-        turned_on: codex_share::turned_on(),
+        turned_on: (share.turned_on)(),
         prog: &cfg.prog,
         argv: &share.argv,
         envs: &cfg.acp_envs,
@@ -352,7 +365,7 @@ done
             spool_session_id: spool_session_id.clone(),
             record_target: None,
             deny: None,
-            share: Some(CodexShare::new(argv.clone(), Map::new())),
+            share: Some(CodexShare::new(argv.clone(), Map::new(), || true)),
         };
         let group = codex_share::share_or_own(&codex_share::ChatFacts {
             turned_on: true,
