@@ -6,7 +6,11 @@
 //! CDXC:SessionChat 2026-12-24 WHY:
 //! A browser gives a load that failed because the link between two computers dropped, or because one request was refused, the same media error (code 4) as a format it cannot play, so the player showed "Can't play here" for good on a video that had just played. Only an answer from here tells the two apart. The page may not read the video route itself (serve.rs `served_policy` names only `/visual/<id>/` for its requests), so the question has a route there.
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, LazyLock, Mutex, PoisonError},
+    time::{Duration, Instant},
+};
 
 use axum::{body::Body, http::StatusCode};
 use serde_json::{json, Value};
@@ -41,25 +45,70 @@ enum Copy {
     None,
 }
 
-/// The link of the recording's normal-range copy. One is made at a time, so a page asking again
-/// waits for the one under way instead of starting another.
-async fn playable_copy(file: PathBuf) -> Copy {
+/// A copy that could not be made is not tried again for this long: every reader who waits asks
+/// again, and would start the same failing conversion over and over.
+const FAILED_FOR: Duration = Duration::from_secs(10 * 60);
+
+/// What became of the copy of each recording asked for since the server started, by its link.
+static MADE: LazyLock<Mutex<HashMap<String, (Instant, Option<String>)>>> =
+    LazyLock::new(Mutex::default);
+
+fn made(video: &str) -> Option<Copy> {
+    let made = MADE.lock().unwrap_or_else(PoisonError::into_inner);
+    match made.get(video)? {
+        (_, Some(link)) => files::resolve(link).map(|_| Copy::Ready(link.clone())),
+        (at, None) => (at.elapsed() < FAILED_FOR).then_some(Copy::None),
+    }
+}
+
+/// The link of the normal-range copy of the recording at `video`. One is made at a time, so a page
+/// asking again waits for the one under way instead of starting another.
+async fn playable_copy(video: String) -> Copy {
     static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let making = async {
         let turn = ONE_AT_A_TIME.lock().await;
         tokio::task::spawn_blocking(move || {
             // Held to the end of the conversion, also when the wait below gives up on it.
             let _turn = turn;
-            files::stream_link(&normal_range_copy(&Converter::here()?, &file)?)
+            if let Some(copy) = made(&video) {
+                return copy;
+            }
+            let link = files::resolve(&video)
+                .and_then(|file| normal_range_copy(&Converter::here()?, &file))
+                .and_then(|copy| files::stream_link(&copy));
+            MADE.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(video, (Instant::now(), link.clone()));
+            link.map_or(Copy::None, Copy::Ready)
         })
         .await
-        .ok()
-        .flatten()
+        .unwrap_or(Copy::None)
     };
-    match tokio::time::timeout(COPY_WAIT, making).await {
-        Ok(Some(link)) => Copy::Ready(link),
-        Ok(None) => Copy::None,
-        Err(_) => Copy::Making,
+    tokio::time::timeout(COPY_WAIT, making)
+        .await
+        .unwrap_or(Copy::Making)
+}
+
+/// The same question from a visitor of a shared page (sharing/proxy.rs), about the recording at
+/// `video`, one of the page's own: `None` when the file is gone. `address` is the share's name for it, and
+/// [`shared_copy`] what plays at `<address>/copy`; the visitor never sees the copy's own link.
+/// A visitor makes this computer convert each recording of the page once at most.
+pub(crate) async fn check_shared_video(video: &str, address: &str) -> Option<Value> {
+    files::resolve(video)?;
+    let mut answer = json!({"ok": true});
+    match playable_copy(video.to_string()).await {
+        Copy::Ready(_) => answer["video"] = json!(format!("{address}/copy")),
+        Copy::Making => answer["preparing"] = json!(true),
+        Copy::None => {}
+    }
+    Some(answer)
+}
+
+/// The link of the copy made for the recording at `video`, never making one.
+pub(crate) fn shared_copy(video: &str) -> Option<String> {
+    match made(video)? {
+        Copy::Ready(link) => Some(link),
+        _ => None,
     }
 }
 
@@ -81,19 +130,20 @@ pub(crate) async fn check_page_video(
     let video = asked["video"].as_str().unwrap_or_default().to_string();
     let root = state.paths.root_dir.clone();
     let page = id.clone();
+    let asked_for = video.clone();
     let looked = tokio::task::spawn_blocking(move || {
-        page_exists(&root, &page).then(|| files::resolve(&video))
+        page_exists(&root, &page).then(|| files::resolve(&asked_for).is_some())
     })
     .await
     .ok()
     .flatten();
-    let Some(file) = looked else {
+    let Some(found) = looked else {
         return reply(StatusCode::NOT_FOUND, json!({"ok": false}));
     };
-    let found = file.is_some();
-    let copy = match file {
-        Some(file) if asked["code"].as_u64() == Some(DECODE_ERROR) => playable_copy(file).await,
-        _ => Copy::None,
+    let copy = if found && asked["code"].as_u64() == Some(DECODE_ERROR) {
+        playable_copy(video).await
+    } else {
+        Copy::None
     };
     let message: String = asked["message"]
         .as_str()
