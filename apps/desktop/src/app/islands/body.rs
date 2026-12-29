@@ -166,6 +166,14 @@ impl Body {
         }
     }
 
+    /// A chat hushed for the overview says nothing of what changes in it, and its picture would
+    /// stand still while an agent answers.
+    pub(super) fn set_pictured(&self, pictured: bool, cx: &mut Context<IslandsStage>) {
+        if let Self::Chat(chat) = self {
+            chat.update(cx, |chat, _| chat.pictured = pictured);
+        }
+    }
+
     /// A chat puts its menus and dialogs up in windows of their own, placed over the chat, so they
     /// go while it slides, and the ones it still owns come back where it stops.
     pub(super) fn hush(&self, sliding: bool, cx: &mut Context<IslandsStage>) {

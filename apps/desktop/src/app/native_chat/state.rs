@@ -354,6 +354,8 @@ pub(crate) struct NativeChatView {
     pub(super) maximized_opening: bool,
     /// True while this session's pane is off screen: its modal windows stay closed, and the state behind them waits for the pane to come back.
     pub(super) pane_hidden: bool,
+    /// It shows as a small picture in Flow's overview: its windows stay closed as in a hidden pane, but what it says is still drawn.
+    pub(crate) pictured: bool,
     /// Its document stands still (`set_document_paused`).
     pub(crate) document_paused: bool,
     pub(crate) main_window: Option<gpui::AnyWindowHandle>,
@@ -1093,6 +1095,7 @@ impl NativeChatView {
             maximized_wanted: false,
             maximized_opening: false,
             pane_hidden: false,
+            pictured: false,
             document_paused: false,
             main_window: None,
             drawn_native_view: None,
@@ -2224,6 +2227,9 @@ impl NativeChatView {
     }
 
     fn notify_if_shown_immediate(&mut self, cx: &mut Context<Self>) {
+        if self.pictured {
+            return self.notify_if_shown(cx);
+        }
         if self.option_menu.is_none() && (self.pane_hidden || self.last_render.is_none()) {
             return;
         }
@@ -2243,16 +2249,24 @@ impl NativeChatView {
     /// Elapsed time since a draw cannot tell whether a pane is hidden: an idle visible chat stopped painting model results after one second until a hover redrew it. Use the pane's existing visibility state. Claude's first-run cards on a new Windows install stayed blank the same way.
     fn notify_if_shown(&mut self, cx: &mut Context<Self>) {
         const NOTIFY_MIN_INTERVAL: Duration = Duration::from_millis(50);
-        if self.option_menu.is_none() && (self.pane_hidden || self.last_render.is_none()) {
+        /// Each one lays the whole chat out again for its picture.
+        const PICTURED_MIN_INTERVAL: Duration = Duration::from_millis(250);
+        let hidden = self.pane_hidden && !self.pictured;
+        if self.option_menu.is_none() && (hidden || self.last_render.is_none()) {
             return;
         }
+        let min_interval = if self.pictured {
+            PICTURED_MIN_INTERVAL
+        } else {
+            NOTIFY_MIN_INTERVAL
+        };
         let now = web_time::Instant::now();
         if let Some(at) = self.last_notified
-            && now.duration_since(at) < NOTIFY_MIN_INTERVAL
+            && now.duration_since(at) < min_interval
         {
             if !self.notify_scheduled {
                 self.notify_scheduled = true;
-                let wait = NOTIFY_MIN_INTERVAL - now.duration_since(at);
+                let wait = min_interval - now.duration_since(at);
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(wait).await;
                     let _ = this.update(cx, |this, cx| {

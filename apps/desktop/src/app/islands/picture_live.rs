@@ -397,6 +397,10 @@ impl Pictures {
             }
             None => {}
         }
+        // One of another lane, which was not in view when the zoom began.
+        if !self.back {
+            body.set_pictured(true, cx);
+        }
         let watch = body.watch(cx, move |stage, cx| {
             let mut pictures = stage.pictures.borrow_mut();
             let mut wait = Duration::ZERO;

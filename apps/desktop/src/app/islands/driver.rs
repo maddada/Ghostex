@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use gpui::{Context, Window};
 
 use super::body::Body;
+use super::picture::PICTURED;
 use super::stage::{CameToRest, IslandsStage, SlideEnded};
 
 pub(super) struct Driver {
@@ -89,6 +90,7 @@ impl IslandsStage {
             });
         }
         self.hush_while_sliding(cx);
+        self.tell_the_pictured(cx);
         self.hold_sizes_while_busy(cx);
         self.tell_when_still(cx);
         self.announce(cx);
@@ -127,6 +129,18 @@ impl IslandsStage {
             self.hushed = sliding;
             for body in self.bodies() {
                 body.hush(sliding, cx);
+            }
+        }
+    }
+
+    /// The chats go on saying what changes while the overview shows pictures of them
+    /// (`Body::set_pictured`).
+    fn tell_the_pictured(&mut self, cx: &mut Context<Self>) {
+        let pictured = !PICTURED && self.scene.in_overview();
+        if pictured != self.pictured {
+            self.pictured = pictured;
+            for body in self.bodies() {
+                body.set_pictured(pictured, cx);
             }
         }
     }

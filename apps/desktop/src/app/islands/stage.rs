@@ -162,6 +162,8 @@ pub(crate) struct IslandsStage {
     on_screen: BTreeSet<ContentId>,
     /// The chats are kept from putting anything up while they slide.
     pub(super) hushed: bool,
+    /// The chats know that the overview shows pictures of them.
+    pub(super) pictured: bool,
     /// The islands move or something of them is held, so the app puts off what it can.
     pub(super) under_way: bool,
     /// The islands slide or change their size, so a terminal keeps the size it has.
@@ -229,6 +231,7 @@ impl IslandsStage {
             due: None,
             on_screen: BTreeSet::new(),
             hushed: false,
+            pictured: false,
             under_way: false,
             busy: Rc::default(),
             pictures: RefCell::default(),
