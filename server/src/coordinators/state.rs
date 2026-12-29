@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
 
 use serde_json::Value;
 
@@ -763,6 +764,13 @@ pub struct ThreadScreenWait {
     notice: Option<Value>,
 }
 
+impl ThreadScreenWait {
+    /// Something asked that an answer ends; a usage limit goes on.
+    fn is_question(&self) -> bool {
+        self.asks && !self.at_limit
+    }
+}
+
 fn notice_wait_kind(notice: &SessionChatTerminalNotice) -> ThreadWaitKind {
     match notice.kind.as_str() {
         SESSION_CHAT_NOTICE_PERMISSION_PROMPT
@@ -1133,16 +1141,49 @@ pub fn replace_thread_screen_waits(waits: HashMap<SessionKey, ThreadScreenWait>)
     }
 }
 
-/// Forgets the approval the thread's screen showed at the last reading, once its stored card is over:
-/// the reading is from before the answer, and would ask the same thing again as a new card. The next
-/// tick reads the screen anew.
-pub(super) fn forget_screen_approval(thread: &SessionKey) {
+/// How long an agent may take to redraw its screen after an answer.
+const REDRAWN_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// When each thread's stored card was last over.
+fn cards_over() -> &'static Mutex<HashMap<SessionKey, (Instant, i64)>> {
+    static OVER: OnceLock<Mutex<HashMap<SessionKey, (Instant, i64)>>> = OnceLock::new();
+    OVER.get_or_init(Mutex::default)
+}
+
+/// The thread's stored card is over, and with it what its screen asked at the last reading.
+///
+/// CDXC:Coordinators 2026-12-29 WHY:
+/// A terminal agent's approval is both a stored card and a prompt on its screen. The screen is read now and then, so after an answer the last reading still showed the prompt, and with the stored card gone it became a new card that asked the same thing again. A reading from before the answer never counts for what it already showed then; the next one does, so a prompt that is still up comes back.
+pub(super) fn note_card_over(thread: &SessionKey) {
+    let now = (Instant::now(), chrono::Utc::now().timestamp_millis());
+    if let Ok(mut over) = cards_over().lock() {
+        over.retain(|_, (at, _)| at.elapsed() < std::time::Duration::from_secs(60 * 60));
+        over.insert(thread.clone(), now);
+    }
     if let Ok(mut waits) = thread_screen_waits().lock() {
-        if waits.get(thread).is_some_and(|wait| wait.approval) {
+        if waits.get(thread).is_some_and(ThreadScreenWait::is_question) {
             waits.remove(thread);
             THREAD_SCREEN_WAITS_GEN.fetch_add(1, Ordering::Release);
         }
     }
+}
+
+/// Whether `wait`, on a screen read at `read_at`, is what the thread asked before its card was over.
+pub fn is_from_before_answer(
+    thread: &SessionKey,
+    wait: &ThreadScreenWait,
+    read_at: Instant,
+) -> bool {
+    let over = (cards_over().lock().ok()).and_then(|over| over.get(thread).copied());
+    let Some((over, over_ms)) = over else {
+        return false;
+    };
+    let first_seen = (wait.notice.as_ref())
+        .and_then(|notice| notice["detectedAt"].as_str())
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok());
+    wait.is_question()
+        && read_at < over + REDRAWN_AFTER
+        && first_seen.is_none_or(|at| at.timestamp_millis() <= over_ms)
 }
 
 fn recorded_screen_wait(session: &Value) -> Option<ThreadScreenWait> {

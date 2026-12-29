@@ -262,6 +262,10 @@ pub(super) fn refresh_thread_screen_waits(
                 ),
             )
             .map(|wait| ((project_id.clone(), session_id.clone()), wait))
+            .filter(|(key, wait)| {
+                !(screen.read_at)
+                    .is_some_and(|at| coordinators::is_from_before_answer(key, wait, at))
+            })
         })
         .collect();
     coordinators::replace_thread_screen_waits(waits);

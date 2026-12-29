@@ -6,7 +6,7 @@
 use serde_json::Value;
 use tokio::sync::Notify;
 
-use super::relay::{local_key, relay_card, show_card, RelayKey};
+use super::relay::{local_key, relay_card, replaces_card, show_card, RelayKey};
 use crate::server::AppState;
 
 static CARD_CHANGED: Notify = Notify::const_new();
@@ -23,10 +23,12 @@ pub(crate) fn thread_card_changed() {
 pub(crate) fn session_card_changed(state: &AppState, session: &Value) {
     let text = |key: &str| session[key].as_str().unwrap_or_default().to_string();
     let thread = (text("projectId"), text("sessionId"));
-    if crate::agents::session_chat_prompt_setting(session).is_none() {
-        super::state::forget_screen_approval(&thread);
+    let relayed = local_key(&thread);
+    let stored = crate::agents::session_chat_prompt_setting(session).is_some();
+    if !stored || replaces_card(&relayed, relay_card(session).as_ref()) {
+        super::state::note_card_over(&thread);
     }
-    show(state, &local_key(&thread), relay_card(session).as_ref());
+    show(state, &relayed, relay_card(session).as_ref());
     thread_card_changed();
 }
 
@@ -45,9 +47,14 @@ fn show(state: &AppState, thread: &RelayKey, card: Option<&Value>) {
         return;
     }
     crate::inbox_list::hurry();
+    publish_lists(state, thread);
+}
+
+/// Sends the chats that list a card of `thread` as they are now. A pass can hold the lists for a
+/// while, and the caller may be a hook the agent waits for or a press on its way back.
+pub(super) fn publish_lists(state: &AppState, thread: &RelayKey) {
     let (state, project, session) = (state.clone(), thread.1.clone(), thread.2.clone());
     let publish = move || super::republish_relaying_coordinators(&state, &project, &session);
-    // A pass can hold the lists for a while, and the caller may be a hook the agent waits for.
     match tokio::runtime::Handle::try_current() {
         Ok(runtime) => drop(runtime.spawn_blocking(publish)),
         Err(_) => publish(),
