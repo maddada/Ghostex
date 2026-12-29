@@ -502,7 +502,7 @@ async fn source_branch(context: &ProjectWorktreeOperationContext) -> Option<Stri
 /// start, so the agent has long been up, and words may wait in its terminal that no hook and no
 /// draft tells of. A chat made just now is not read: its agent often still starts, and it would
 /// never close.
-async fn left_draft_is_unused(
+pub(in crate::server) async fn left_draft_is_unused(
     state: &AppState,
     params: &Map<String, Value>,
     project_id: &str,

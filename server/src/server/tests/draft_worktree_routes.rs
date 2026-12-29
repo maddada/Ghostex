@@ -293,13 +293,6 @@ fn change(state: &AppState, chat: &Value, sql: &str) {
     assert_eq!(db.execute(sql, [id_of(chat)]).expect(sql), 1, "{sql}");
 }
 
-fn is_unused(state: &AppState, chat: &Value, came_back: bool) -> bool {
-    let db = open_gxserver_database(&state.paths).expect("open db");
-    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    let chat = id_of(chat);
-    crate::empty_session_cleanup::draft_is_unused(&db, &repository, NEW, chat, &OWN, came_back)
-}
-
 async fn call(state: &Arc<AppState>, path: &str, params: Value) -> Value {
     let request = rpc_request(path, &state.auth_token, json!({ "params": params }));
     let answer = route_http(state.clone(), request, "request-new-chat".to_string()).await;
@@ -314,86 +307,87 @@ async fn holds(state: &Arc<AppState>, chat: &Value, holder: &str, release: bool)
     assert_eq!(held["unknownSessions"], json!([]));
 }
 
-/// Leaves the chat as a client does, and says whether it was closed.
-async fn leave(state: &Arc<AppState>, chat: &Value, came_back: bool) -> Value {
-    let params = json!({
-        "projectId": NEW, "sessionId": id_of(chat), "finish": true, "moved": true,
-        "unused": true, "cameBack": came_back, "shownBy": OWN,
-    });
-    call(state, "/api/draftWorktree", params).await["closed"].clone()
+/// Whether `/api/draftWorktree` would close the chat for a client with the ids `shown_by` that
+/// leaves it as unused. Not asked through the route: closing needs zmx, which a test runner doesn't
+/// have, so its answer is "not closed" there for every chat.
+async fn closes(state: &AppState, chat: &Value, came_back: bool, shown_by: &[&str]) -> bool {
+    let params = json!({ "unused": true, "cameBack": came_back, "shownBy": shown_by });
+    let params = params.as_object().expect("params");
+    left_draft_is_unused(state, params, NEW, id_of(chat))
+        .await
+        .expect("a decision")
 }
+
+// Each chat that has to stay would close just before what keeps it.
 
 #[tokio::test]
 async fn a_new_chat_left_as_unused_stays_when_something_is_in_it() {
     let temp = tempfile::tempdir().expect("tempdir");
     let state = test_app_state(get_gxserver_paths(Some(temp.path().to_path_buf())));
-    let (text, prompted) = (new_chat(&state), new_chat(&state));
-    assert!(is_unused(&state, &text, false) && is_unused(&state, &prompted, false));
-    change(
-        &state,
-        &text,
+    for what in [
         "INSERT INTO session_chat_drafts (projectId, sessionId, content, originClientId, updatedAt) \
          VALUES ('P1new', ?1, 'typed on the phone', 'phone', '2026-12-29T00:01:00.000Z')",
-    );
-    change(
-        &state,
-        &prompted,
         "UPDATE sessions SET runtimeSettingsJson = \
          json_set(runtimeSettingsJson, '$.firstUserMessage', 'typed in the terminal') \
          WHERE sessionId = ?1",
-    );
-    for chat in [&text, &prompted] {
-        assert!(!is_unused(&state, chat, false), "{chat}");
-        assert_eq!(leave(&state, chat, false).await, json!(false), "{chat}");
+        "UPDATE sessions SET runtimeSettingsJson = \
+         json_set(runtimeSettingsJson, '$.titleSource', 'user') WHERE sessionId = ?1",
+    ] {
+        let chat = new_chat(&state);
+        assert!(closes(&state, &chat, false, &OWN).await, "before {what}");
+        change(&state, &chat, what);
+        assert!(!closes(&state, &chat, false, &OWN).await, "after {what}");
     }
 }
 
 #[tokio::test]
 async fn a_new_chat_that_anyone_else_ever_opened_stays() {
+    use crate::new_chat_openers::{note_in, TERMINAL};
+
     let temp = tempfile::tempdir().expect("tempdir");
     let state = test_app_state(get_gxserver_paths(Some(temp.path().to_path_buf())));
+    let server = &state.metadata.server_id;
 
     // The window's own reports are no reason, also those from before its restart. One that came
     // back must have them: without any, nobody's reports may have arrived.
     let chat = new_chat(&state);
-    assert!(is_unused(&state, &chat, false));
-    assert!(!is_unused(&state, &chat, true));
+    assert!(closes(&state, &chat, false, &OWN).await);
+    assert!(!closes(&state, &chat, true, &OWN).await);
     holds(&state, &chat, "desktop-before", false).await;
     holds(&state, &chat, "desktop-now", false).await;
-    assert!(is_unused(&state, &chat, false) && is_unused(&state, &chat, true));
+    for came_back in [false, true] {
+        assert!(closes(&state, &chat, came_back, &OWN).await, "{came_back}");
+    }
     // A phone that opened it and was put away.
     holds(&state, &chat, "gxphone-1", false).await;
     holds(&state, &chat, "gxphone-1", true).await;
-    assert!(!is_unused(&state, &chat, false) && !is_unused(&state, &chat, true));
-    assert_eq!(leave(&state, &chat, false).await, json!(false));
+    for came_back in [false, true] {
+        assert!(!closes(&state, &chat, came_back, &OWN).await, "{came_back}");
+    }
 
     // The window read it over this computer's link, where it goes by its own computer's id.
-    use crate::new_chat_openers::{note_in, TERMINAL};
-    let server = &state.metadata.server_id;
     let chat = new_chat(&state);
     note_in(&state.paths, server, NEW, id_of(&chat), "S9here");
-    assert!(!is_unused(&state, &chat, false));
-    let params = json!({
-        "projectId": NEW, "sessionId": id_of(&chat), "finish": true, "moved": true,
-        "unused": true, "shownBy": [OWN[0], "S9here"],
-    });
-    let left = call(&state, "/api/draftWorktree", params).await;
-    assert_eq!(left["closed"], json!(true));
+    assert!(closes(&state, &chat, false, &[OWN[0], "S9here"]).await);
+    assert!(!closes(&state, &chat, false, &OWN).await);
 
     // Someone looked at its terminal.
     let chat = new_chat(&state);
+    assert!(closes(&state, &chat, false, &OWN).await);
     note_in(&state.paths, server, NEW, id_of(&chat), TERMINAL);
-    assert!(!is_unused(&state, &chat, false));
+    assert!(!closes(&state, &chat, false, &OWN).await);
 
     // An older gxserver made it: who opened it is not known.
     let chat = new_chat(&state);
     holds(&state, &chat, "desktop-now", false).await;
-    change(
-        &state,
-        &chat,
-        "DELETE FROM new_chat_openers WHERE openedBy = '' AND sessionId = ?1",
-    );
-    assert!(!is_unused(&state, &chat, false) && !is_unused(&state, &chat, true));
+    for came_back in [false, true] {
+        assert!(closes(&state, &chat, came_back, &OWN).await, "{came_back}");
+    }
+    let made_here = "DELETE FROM new_chat_openers WHERE openedBy = '' AND sessionId = ?1";
+    change(&state, &chat, made_here);
+    for came_back in [false, true] {
+        assert!(!closes(&state, &chat, came_back, &OWN).await, "{came_back}");
+    }
 
     // The record goes with the chat.
     change(&state, &chat, "DELETE FROM sessions WHERE sessionId = ?1");
@@ -426,21 +420,20 @@ async fn words_in_the_terminal_keep_a_new_chat_that_came_back() {
     };
     // The last one: whether it counts as empty once its row says it sleeps. It has no screen then,
     // but the row may be wrong about that.
-    for (what, terminal, empty, asleep) in [
+    for (what, screen, empty, asleep) in [
         ("empty", terminal(""), true, true),
         ("words", terminal("half a thought"), false, false),
         ("unreadable", unreadable, false, true),
     ] {
         let mut chat = new_chat(&state);
+        let zmx_name = chat["zmxName"].as_str().expect("zmxName").to_string();
         holds(&state, &chat, "desktop-before", false).await;
-        test_terminal::open(chat["zmxName"].as_str().expect("zmxName"), terminal);
+        test_terminal::open(&zmx_name, terminal(""));
+        assert!(closes(&state, &chat, true, &OWN).await, "before {what}");
+        test_terminal::open(&zmx_name, screen);
         assert_eq!(agent_input_is_empty(&chat).await, empty, "{what}");
+        assert_eq!(closes(&state, &chat, true, &OWN).await, empty, "{what}");
         chat["lifecycleState"] = json!("sleeping");
         assert_eq!(agent_input_is_empty(&chat).await, asleep, "{what}");
-        assert_eq!(
-            leave(&state, &chat, true).await,
-            json!(empty),
-            "{what}: left"
-        );
     }
 }
