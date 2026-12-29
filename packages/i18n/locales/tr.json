@@ -10927,5 +10927,6 @@
   "{made} of {count} were made.": "{count} taneden {made} tanesi oluşturuldu.",
   "{now} of {most}": "{now} / {most}",
   "{spent} of {limit}": "{spent} / {limit}",
-  "{spent} of {limit} today": "bugün {spent} / {limit}"
+  "{spent} of {limit} today": "bugün {spent} / {limit}",
+ "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Bilgisayara ulaşılamıyor. Açık olduğunu kontrol edin. Açıksa Sistem Ayarları > Gizlilik ve Güvenlik > Yerel Ağ içinde Ghostex'i açın."
 }

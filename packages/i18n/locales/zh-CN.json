@@ -10932,5 +10932,6 @@
   "{made} of {count} were made.": "已生成 {made} 张，共 {count} 张。",
   "{now} of {most}": "{now} / {most}",
   "{spent} of {limit}": "{spent} / {limit}",
-  "{spent} of {limit} today": "今天 {spent} / {limit}"
+  "{spent} of {limit} today": "今天 {spent} / {limit}",
+ "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "无法连接到这台电脑。请检查它是否已开机。如果已开机，请在系统设置 > 隐私与安全性 > 本地网络中打开 Ghostex。"
 }

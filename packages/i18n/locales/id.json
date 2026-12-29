@@ -10925,5 +10925,6 @@
   "{made} of {count} were made.": "{made} dari {count} berhasil dibuat.",
   "{now} of {most}": "{now} dari {most}",
   "{spent} of {limit}": "{spent} dari {limit}",
-  "{spent} of {limit} today": "{spent} dari {limit} hari ini"
+  "{spent} of {limit} today": "{spent} dari {limit} hari ini",
+ "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Komputer tidak terjangkau. Pastikan komputer itu menyala. Jika sudah, aktifkan Ghostex di Pengaturan Sistem > Privasi & Keamanan > Jaringan Lokal."
 }

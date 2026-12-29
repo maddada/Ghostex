@@ -10927,5 +10927,6 @@
   "{made} of {count} were made.": "Se crearon {made} de {count}.",
   "{now} of {most}": "{now} de {most}",
   "{spent} of {limit}": "{spent} de {limit}",
-  "{spent} of {limit} today": "{spent} de {limit} hoy"
+  "{spent} of {limit} today": "{spent} de {limit} hoy",
+ "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "No se puede acceder al ordenador. Comprueba que esté encendido. Si lo está, activa Ghostex en Ajustes del Sistema > Privacidad y seguridad > Red local."
 }

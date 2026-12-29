@@ -10924,5 +10924,6 @@
   "{made} of {count} were made.": "{made} von {count} wurden erstellt.",
   "{now} of {most}": "{now} von {most}",
   "{spent} of {limit}": "{spent} von {limit}",
-  "{spent} of {limit} today": "{spent} von {limit} heute"
+  "{spent} of {limit} today": "{spent} von {limit} heute",
+ "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Der Computer ist nicht erreichbar. Prüfen Sie, ob er eingeschaltet ist. Wenn ja, schalten Sie Ghostex unter Systemeinstellungen > Datenschutz & Sicherheit > Lokales Netzwerk ein."
 }

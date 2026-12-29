@@ -16,6 +16,7 @@
 ### 🩹 Fixes
 
 - **The Mac's local network question says what Ghostex needs it for:** to connect your phone and your other computers, and to open pages on your network.
+- **A Mac that may not use the local network says so.** When Ghostex can't reach another computer at home, it now names the setting to check, System Settings > Privacy & Security > Local Network, instead of Tailscale or a VPN.
 - **Dropping files into Ghostex works on KDE Plasma.** Files dragged from Dolphin or other file managers now drop onto the chat box and sidebar rows instead of doing nothing ([#3073](https://github.com/maddada/Ghostex/issues/3073)).
 
 ## 15.0.2 - 2026-12-29

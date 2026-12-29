@@ -10930,5 +10930,6 @@
   "{made} of {count} were made.": "{count}枚中 {made}枚を作成しました。",
   "{now} of {most}": "{now} / {most}",
   "{spent} of {limit}": "{spent} / {limit}",
-  "{spent} of {limit} today": "今日 {spent} / {limit}"
+  "{spent} of {limit} today": "今日 {spent} / {limit}",
+ "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "コンピューターに接続できません。電源が入っているか確認してください。入っている場合は、「システム設定 > プライバシーとセキュリティ > ローカルネットワーク」で Ghostex をオンにしてください。"
 }
