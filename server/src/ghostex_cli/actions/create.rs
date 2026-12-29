@@ -15,6 +15,8 @@ pub(super) fn create_gxserver_quick_terminal(payload: &Value, flags: &Flags) -> 
         Some(value.as_json())
     } else if let Some(value) = payload.get("projectId").filter(|value| !value.is_null()) {
         Some(value.clone())
+    } else if let Some(project_id) = calling_chat_project_for_folder(&cwd, payload, flags)? {
+        Some(json!(project_id))
     } else {
         let project = ensure_gxserver_project_for_path(&cwd, flags)?;
         if project.is_null() {
@@ -26,9 +28,6 @@ pub(super) fn create_gxserver_quick_terminal(payload: &Value, flags: &Flags) -> 
         project.get("projectId").cloned()
     };
     let mut inner = Map::new();
-    if let Some(value) = payload.get("command") {
-        inner.insert("command".to_string(), value.clone());
-    }
     inner.insert("cwd".to_string(), json!(cwd));
     set_or_remove(&mut inner, "projectId", project_id);
     let title = match payload.get("title") {
@@ -48,10 +47,91 @@ pub(super) fn create_gxserver_quick_terminal(payload: &Value, flags: &Flags) -> 
     /*
     CDXC:Cli 2026-12-11 WHY: `ghostex terminal` used to create only the session row: gxserver starts a terminal's zmx provider lazily, and nothing started it, so the CLI printed `ok: true` while no terminal opened, the command never ran, `read-text` said the session did not exist and the sidebar showed nothing (GitHub #1557). It starts the provider like `create-session --start`, with the command as its one-shot startup text, and fails when the provider does not come up running.
     */
-    inner.insert("start".to_string(), Value::Bool(true));
-    let created = create_gxserver_session(&Value::Object(inner), flags)?;
+    let command = payload
+        .get("command")
+        .and_then(Value::as_str)
+        .filter(|command| !command.trim().is_empty());
+    let mut created = create_gxserver_session(&Value::Object(inner), flags)?;
+    if let Err(error) = start_created_session_provider(&mut created, command, flags) {
+        remove_refused_quick_terminal(&created, &error, flags);
+        return Err(error);
+    }
     require_started_quick_terminal(&created)?;
     Ok(created)
+}
+
+/// Takes back the row of a terminal gxserver refused to start, so nothing ran in it.
+///
+/// CDXC:Cli 2026-12-29 WHY (GitHub #3009): gxserver refuses an agent's start command ("Only your own devices can pass a custom startup command."), and every refused try left an empty "New Session" in the sidebar. Any other failure keeps the row, because its terminal may be running.
+fn remove_refused_quick_terminal(created: &Value, error: &CliError, flags: &Flags) {
+    let CliError::Rpc { response, .. } = error else {
+        return;
+    };
+    if response.get("error").and_then(Value::as_str) != Some("forbidden") {
+        return;
+    }
+    let session = json!({
+        "projectId": created.pointer("/session/projectId"),
+        "sessionId": created.pointer("/session/sessionId"),
+    });
+    // The refusal is what the caller needs to read, not a failed clean-up.
+    let _ = rpc::call_gxserver_rpc("/api/removeSession", &session, flags);
+}
+
+/// The project of the agent chat that runs `ghostex terminal`, for a folder that is neither a
+/// project in the sidebar nor a worktree of one; `None` leaves the folder to [`ensure_gxserver_project_for_path`].
+///
+/// CDXC:Cli 2026-12-29 DECISION (GitHub #3009, picked by the user for the version after 15.0.0):
+/// A terminal an agent opens goes under its chat's project in the sidebar and still works in its own folder, instead of making a new project from a temporary folder. A git worktree of a project in the sidebar is already listed under that project and stays as it was. A terminal the user opens from their own shell still adds the folder, and so does `--path` on `agents create` and `coordinator create` (issue #519, server/src/gbots/project.rs).
+fn calling_chat_project_for_folder(
+    cwd: &str,
+    payload: &Value,
+    flags: &Flags,
+) -> CliResult<Option<String>> {
+    // `--workspace` says where a new project goes, so it asks for one.
+    if flags.string_value("workspace").is_some() {
+        return Ok(None);
+    }
+    // Another computer has neither this chat's project nor this folder.
+    let target = rpc::resolve_gxserver_server_target(flags, payload)?;
+    if !rpc::targets_this_computer(&target) {
+        return Ok(None);
+    }
+    let Some(caller) = crate::ghostex_cli::agents::identity::agent_caller()? else {
+        return Ok(None);
+    };
+    let response = rpc::call_gxserver_rpc("/api/listProjects", &json!({ "slim": true }), flags)?;
+    // A closed or hidden project, or a bot's own, would keep the terminal out of the user's sight.
+    let shown: Vec<Value> = response
+        .get("projects")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|project| {
+            crate::presentation::should_include_presentation_project(project)
+                && !crate::bot_projects::is_bot_project(project)
+        })
+        .cloned()
+        .collect();
+    // A worktree of a project is listed under it and keeps a project row of its own for Files and
+    // Changes (CDXC:Worktrees 2026-11-06, packages/gx-core/src/sidebar_view/worktree_fold.rs).
+    if crate::domain::find_project_by_path_in(&shown, cwd).is_some()
+        || crate::domain::detect_registered_git_worktree_metadata(&shown, cwd, "").is_some()
+    {
+        return Ok(None);
+    }
+    let chat_project = caller.get("projectId").and_then(Value::as_str);
+    if !shown
+        .iter()
+        .any(|project| project.get("projectId").and_then(Value::as_str) == chat_project)
+    {
+        return Ok(None);
+    }
+    // Adding a missing folder as a project is refused too.
+    if !std::path::Path::new(cwd).is_dir() {
+        return Err(CliError::Other(format!("There is no folder at {cwd}.")));
+    }
+    Ok(chat_project.map(str::to_string))
 }
 
 fn require_started_quick_terminal(created: &Value) -> CliResult<()> {
