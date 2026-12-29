@@ -83,7 +83,9 @@ impl IslandsStage {
 
     /// A page the strip takes the swipe from is told that it is over.
     pub(super) fn swipe_went(&mut self, route: Route, phase: Phase) {
-        let Some(asked) = &mut self.asked else {
+        // A notch of a mouse wheel is no part of the swipe before it.
+        let asked = self.asked.as_mut().filter(|_| phase != Phase::Wheel);
+        let Some(asked) = asked else {
             return;
         };
         if route == Route::Content {
@@ -93,9 +95,6 @@ impl IslandsStage {
         match asked.seen.take() {
             // It knows already that the fingers left.
             None | Some(Phase::Ended) => {}
-            // Where the system doesn't say the phases the page keeps them itself, and ends its own
-            // coasting (`PageScroll`).
-            Some(Phase::Momentum) if !cfg!(target_os = "macos") => {}
             seen => asked.page.end_swipe(seen == Some(Phase::Momentum)),
         }
     }
