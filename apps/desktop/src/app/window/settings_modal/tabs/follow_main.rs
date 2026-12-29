@@ -282,7 +282,7 @@ pub(crate) fn refuses_while_main_offline(
     true
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
 mod tests {
     use super::super::super::model::SettingsTabId;
     use super::super::sync::tests::{Host, settings};

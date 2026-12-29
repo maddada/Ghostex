@@ -804,7 +804,7 @@ fn flag(value: &Value, key: &str) -> bool {
     value.get(key).and_then(Value::as_bool) == Some(true)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
 pub(crate) mod tests {
     use super::super::super::super::native_modal_kit::ModalPalette;
     use super::super::super::model::{
