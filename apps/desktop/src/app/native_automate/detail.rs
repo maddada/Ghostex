@@ -258,6 +258,8 @@ impl NativeAutomateView {
             .count();
         let hover = p.hover;
         let unread_pill_bg = p.accent.opacity(0.14);
+        // In a very narrow pane the dot alone says unread, so the run's status keeps its room.
+        let unread_word = !self.shows_one_side();
         let recent: Vec<AnyElement> = state
             .visible_runs()
             .filter(|run| run.automation_id == automation.id)
@@ -323,7 +325,7 @@ impl NativeAutomateView {
                                     .text_color(p.run_status_color(&run.status))
                                     .child(run_status_label(&run.status)),
                             )
-                            .when(run.is_unread, |this| {
+                            .when(run.is_unread && unread_word, |this| {
                                 this.child(
                                     div()
                                         .flex_shrink_0()

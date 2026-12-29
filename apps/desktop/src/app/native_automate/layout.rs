@@ -8,7 +8,7 @@ use gpui_component::h_flex;
 
 /// The pane width under which the tabs get a line of their own: with the title, the four tabs and
 /// the buttons on one line, the buttons would lie on the last tab.
-const NARROW_WIDTH: f32 = 760.0;
+const NARROW_WIDTH: f32 = 700.0;
 pub(crate) const PAGE_PADDING: f32 = 20.0;
 pub(crate) const LIST_MIN_WIDTH: f32 = 280.0;
 pub(crate) const DETAIL_MIN_WIDTH: f32 = 320.0;

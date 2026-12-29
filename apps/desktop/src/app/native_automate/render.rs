@@ -66,8 +66,9 @@ impl NativeAutomateView {
                     .text_color(p.foreground),
             );
         let buttons = h_flex()
-            .when(narrow, |this| this.flex_shrink_0())
-            .when(!narrow, |this| this.flex_1().min_w_0())
+            // On one line they grow like the titles, so the tabs sit in the middle.
+            .when(!narrow, |this| this.flex_grow(1.0).flex_basis(px(0.0)))
+            .flex_shrink_0()
             .justify_end()
             .gap(px(6.0))
             .when(show_controls, |this| {
