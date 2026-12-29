@@ -380,18 +380,34 @@ impl AccountsTab {
         page
     }
 
-    /// Once the accounts are read, starts the sign-in a Reconnect outside the page asked for. An
-    /// account that needs none (signed in again meanwhile) or is gone just shows.
+    /// Once this visit has read the accounts, starts the sign-in a Reconnect outside the page asked
+    /// for. An account that needs none (signed in again meanwhile) or is gone just shows, and the
+    /// request ends when the user leaves the account's page.
     fn start_pending_reconnect(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.pending_reconnect.as_ref() else {
             return;
         };
-        let Some(data) = self.client.read(cx).data.as_ref() else {
+        if !matches!(&self.pane, Some(Pane::Account(shown)) if shown == id) {
+            self.pending_reconnect = None;
+            return;
+        }
+        let client = self.client.read(cx);
+        let Some(data) = client.data.as_ref().filter(|_| client.answered) else {
             return;
         };
-        let account = data.accounts().into_iter().find(|account| {
-            account.id() == *id && (account.needs_sign_in() || account.on_token_since().is_some())
-        });
+        let account = data
+            .accounts()
+            .into_iter()
+            .find(|account| account.id() == *id);
+        // A Cursor or Copilot account's first answer can be that it is still being read.
+        if account
+            .as_ref()
+            .is_some_and(|account| account.status() == "loading")
+        {
+            return;
+        }
+        let account =
+            account.filter(|account| account.needs_sign_in() || account.on_token_since().is_some());
         self.pending_reconnect = None;
         match account {
             // A Cursor, Antigravity or Copilot account signs in through its own flow (its Sign in again).
