@@ -100,7 +100,7 @@ pub(crate) fn cloud_lifetime() -> Section {
         vec![
             row("cloudBoxesIdleStopMinutes", "Stop idle boxes after", "A box with no agent working and no terminal open pauses (Instabox or Agent 37) or stops (Boat) after this long. Sending a message wakes it.").num_options(CLOUD_BOXES_IDLE_STOP_MINUTE_OPTIONS),
             row("cloudBoxesDeleteStoppedAfterDays", "Delete archived boxes after", "When every session on a box is archived, the box stops and is deleted after this many days. A box with unpushed work is kept until you push or delete it.").num_options(CLOUD_BOXES_DELETE_AFTER_DAY_OPTIONS),
-            row("cloudBoxesPhoneStartEnabled", "Start boxes from your phone", "Keep your provider key, agent logins, Default snapshots and picked secrets on your paired phones, so they can start a box while this computer is off."),
+            row("cloudBoxesPhoneStartEnabled", "Start boxes from your phone", "Keep your provider key, the accounts your boxes may use, Default snapshots and picked secrets on your paired phones, so they can start a box while this computer is off."),
         ],
     )
 }

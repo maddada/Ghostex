@@ -84,12 +84,12 @@ pub(super) fn key_service(id: &str) -> Option<&'static KeyService> {
     KEY_SERVICES.iter().find(|service| service.id == id)
 }
 
-/// A plan whose own CLI makes pictures: gxserver's id, its line in use, and its line for someone
-/// who hasn't set anything up.
+/// A plan whose own CLI makes pictures: gxserver's id, its line in use (after "Ready · " and the
+/// like), and its line for someone who hasn't set anything up.
 struct Plan {
     id: &'static str,
     name: &'static str,
-    with: &'static str,
+    with: fn() -> &'static str,
     start_with: &'static str,
 }
 
@@ -97,13 +97,13 @@ const PLANS: [Plan; 2] = [
     Plan {
         id: "antigravity",
         name: "Antigravity",
-        with: "pictures and edits with your Antigravity plan",
+        with: || ghostex_i18n::tr("pictures and edits with your Antigravity plan"),
         start_with: "Pictures and edits with your Antigravity plan",
     },
     Plan {
         id: "codex",
         name: "Codex",
-        with: "pictures, edits and sounds with your ChatGPT plan",
+        with: || ghostex_i18n::tr("pictures, edits and sounds with your ChatGPT plan"),
         start_with: "Pictures, edits and sounds with ChatGPT Plus or Pro",
     },
 ];
@@ -142,6 +142,7 @@ impl MediaGenTab {
             .sign_in
             .as_ref()
             .is_some_and(|step| step.agent == plan.id);
+        let line = |state: &str| format!("{} · {}", ghostex_i18n::tr(state), (plan.with)());
         let (status, state, action) = if signing_in {
             (
                 Some(ListItemStatus::Neutral),
@@ -151,13 +152,13 @@ impl MediaGenTab {
         } else if !service.configured {
             (
                 None,
-                format!("Not installed · {}", plan.with),
+                line("Not installed"),
                 self.set_up_button(p, media, plan, service, cx),
             )
         } else if service.enabled && service.signed_in == Some(false) {
             (
                 Some(ListItemStatus::Warning),
-                format!("Signed out · {}", plan.with),
+                line("Signed out"),
                 self.set_up_button(p, media, plan, service, cx),
             )
         } else {
@@ -185,7 +186,7 @@ impl MediaGenTab {
                 } else {
                     ListItemStatus::Neutral
                 }),
-                format!("{} · {}", if on { "Ready" } else { "Off" }, plan.with),
+                line(if on { "Ready" } else { "Off" }),
                 control.into_row_parts().0,
             )
         };
@@ -289,7 +290,14 @@ impl MediaGenTab {
             settings_section(
                 p,
                 "Or pay per picture, video or sound",
-                Some(format!("Makes everything, also video. {PAY}").into()),
+                Some(
+                    format!(
+                        "{} {}",
+                        ghostex_i18n::tr("Makes everything, also video."),
+                        ghostex_i18n::tr(PAY)
+                    )
+                    .into(),
+                ),
                 None,
                 keys,
             ),
@@ -340,7 +348,7 @@ impl MediaGenTab {
         let info = info_button(
             p,
             SharedString::from(format!("media-gen-about-{}", service.id)),
-            format!("About {}", service.name),
+            ghostex_i18n::tr_args("About {name}", &[("name", service.name)]),
             service.about.iter().map(|line| (*line).into()).collect(),
             window,
             cx,
@@ -365,7 +373,10 @@ impl MediaGenTab {
             (
                 Some(ListItemStatus::Success),
                 match month {
-                    Some(usd) => format!("{from} · {} this month", spent_dollars(usd)),
+                    Some(usd) => ghostex_i18n::tr_args(
+                        "{key} · {amount} this month",
+                        &[("key", from), ("amount", &spent_dollars(usd))],
+                    ),
                     None => from.to_string(),
                 },
             )
@@ -381,7 +392,8 @@ impl MediaGenTab {
                 MoreMenu {
                     page: "media-gen",
                     key: service.id,
-                    tooltip: format!("More for {}", service.name).into(),
+                    tooltip: ghostex_i18n::tr_args("More for {name}", &[("name", service.name)])
+                        .into(),
                     size: 32.0,
                 },
                 vec![
@@ -426,8 +438,8 @@ impl MediaGenTab {
         .action(action);
         if let Some((picture, video)) = media.prices(service.id) {
             row = row.price(
-                format!("About {} a picture", dollars(picture)),
-                format!("5 s of video from {}", dollars(video)),
+                ghostex_i18n::tr_args("About {price} a picture", &[("price", &dollars(picture))]),
+                ghostex_i18n::tr_args("5 s of video from {price}", &[("price", &dollars(video))]),
             );
         }
         row.render(p)
@@ -508,10 +520,9 @@ impl MediaGenTab {
                 .gap(px(10.0))
                 .child(quiet(
                     p,
-                    format!(
-                        "Make a key on {}'s website and paste it here. Ghostex tests it for free and keeps it encrypted on {}. Agents never see it.",
-                        service.name,
-                        media.keeper()
+                    ghostex_i18n::tr_args(
+                        "Make a key on {service}'s website and paste it here. Ghostex tests it for free and keeps it encrypted on {computer}. Agents never see it.",
+                        &[("service", service.name), ("computer", &media.keeper())],
                     ),
                 ))
                 .child(settings_text_input(p, &input, None, false, window, cx))
@@ -591,9 +602,9 @@ impl MediaGenTab {
                 .gap(px(10.0))
                 .child(quiet(
                     p,
-                    format!(
-                        "Remove the key? Nothing can use {0} until you add one again. The key itself stays valid on {0}'s website.",
-                        service.name
+                    ghostex_i18n::tr_args(
+                        "Remove the key? Nothing can use {service} until you add one again. The key itself stays valid on {service}'s website.",
+                        &[("service", service.name)],
                     ),
                 ))
                 .child(form_buttons(None, vec![cancel, remove])),
@@ -668,14 +679,18 @@ pub(super) fn problem(p: &SettingsPalette, text: String) -> Div {
         .text_size(px(13.0))
         .line_height(px(18.2))
         .text_color(hsla(p.destructive))
-        .child(crate::app::screenshot_mode::masked_string(text))
+        .child(crate::app::screenshot_mode::masked_string(
+            ghostex_i18n::tr(&text).to_string(),
+        ))
 }
 
 fn no_surprises(p: &SettingsPalette, media: &Snapshot) -> AnyElement {
-    let text = format!(
-        "No surprises: your agents ask you before one costs more than {}, and before each one after {} in a day. You can change both.",
-        dollars(media.config.confirm_above_usd),
-        dollars(media.config.daily_cap_usd)
+    let text = ghostex_i18n::tr_args(
+        "No surprises: your agents ask you before one costs more than {price}, and before each one after {limit} in a day. You can change both.",
+        &[
+            ("price", &dollars(media.config.confirm_above_usd)),
+            ("limit", &dollars(media.config.daily_cap_usd)),
+        ],
     );
     card_inset(
         h_flex()

@@ -251,6 +251,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::InboxReview
         | ActionKind::InboxPings
         | ActionKind::InboxCatchUp
+        | ActionKind::InboxAnswer
         | ActionKind::WithdrawPage
         | ActionKind::UndoWithdrawPage
         | ActionKind::TakeBackAnswer
@@ -390,6 +391,11 @@ fn dispatch_action(
                 crate::extras::search::close(&mut state.extras.search);
                 Vec::new()
             }
+            // The app tells a chat of an answer still on its way as it opens it, and only then.
+            ActionKind::InboxAnswer => {
+                crate::extras::inbox_catch_up::elsewhere::note(state, context, action);
+                Vec::new()
+            }
             _ => Vec::new(),
         };
     }
@@ -502,6 +508,7 @@ fn clears_error(kind: &ActionKind) -> bool {
         | ActionKind::InboxReview
         | ActionKind::InboxPings
         | ActionKind::InboxCatchUp
+        | ActionKind::InboxAnswer
         | ActionKind::WithdrawPage
         | ActionKind::UndoWithdrawPage
         | ActionKind::TakeBackAnswer
@@ -601,6 +608,7 @@ fn publishes_at_once(kind: &ActionKind) -> bool {
             | ActionKind::InboxReview
             | ActionKind::InboxPings
             | ActionKind::InboxCatchUp
+            | ActionKind::InboxAnswer
             | ActionKind::RunNeedsYouCommand
             | ActionKind::StopNeedsYouCommand
             | ActionKind::ShowInChat

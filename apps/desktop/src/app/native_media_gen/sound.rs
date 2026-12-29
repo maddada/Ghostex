@@ -21,14 +21,12 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 
 use super::model::{GalleryItem, GenKind, MediaGenPage, ModelOption};
-use crate::app::gx_store::{gx_rpc, gx_rpc_with_timeout};
+use crate::app::gx_store::gx_rpc_with_timeout;
+use crate::app::helpers::download_button::DownloadPress;
 use crate::app::sound_player::{
     SoundData, SoundFailure, SoundLoad, SoundLook, SoundSource, sound_player,
 };
-use crate::app::window::native_modal_kit::{
-    ModalPalette, ModalSelect, ModalSelectKey, capture_child_bounds, hsla, modal_select_menu,
-    modal_select_trigger,
-};
+use crate::app::window::native_modal_kit::{ModalPalette, hsla};
 
 /// A long song from another computer takes a while.
 const FILE_TIMEOUT: Duration = Duration::from_secs(3 * 60);
@@ -40,9 +38,7 @@ pub(super) struct SoundForm {
     pub(super) text: Entity<TextareaState>,
     voice: Option<String>,
     language: Option<String>,
-    seconds: Option<u32>,
-    voice_select: ModalSelect,
-    language_select: ModalSelect,
+    pub(super) seconds: Option<u32>,
     /// What gxserver wants a yes to: the request, and the sentence with its price.
     price_question: Option<(Value, String)>,
 }
@@ -51,7 +47,7 @@ impl SoundForm {
     pub(super) fn new(window: &mut Window, cx: &mut Context<MediaGenPage>) -> Self {
         let text = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .auto_grow(2, 8)
+                .auto_grow(1, 6)
                 .placeholder(placeholder(SoundType::Voice))
         });
         // The price and the count of characters follow the text.
@@ -62,8 +58,6 @@ impl SoundForm {
             voice: None,
             language: None,
             seconds: None,
-            voice_select: ModalSelect::new(),
-            language_select: ModalSelect::new(),
             price_question: None,
         }
     }
@@ -77,7 +71,7 @@ fn placeholder(sound: SoundType) -> &'static str {
     }
 }
 
-fn sound_label(sound: SoundType) -> &'static str {
+pub(super) fn sound_label(sound: SoundType) -> &'static str {
     match sound {
         SoundType::Voice => tr("Voice"),
         SoundType::Effect => tr("Sound effect"),
@@ -92,7 +86,106 @@ fn with_thousands(number: u32) -> String {
     format!("{},{:03}", number / 1000, number % 1000)
 }
 
+/// "30 seconds", "2 minutes".
+pub(super) fn seconds_words(seconds: u32) -> String {
+    match (seconds / 60, seconds % 60) {
+        (0, _) => tr_args("{count} seconds", &[("count", &seconds.to_string())]),
+        (1, 0) => tr("1 minute").to_string(),
+        (minutes, 0) => tr_args("{count} minutes", &[("count", &minutes.to_string())]),
+        (minutes, rest) => format!("{minutes}:{rest:02}"),
+    }
+}
+
 impl MediaGenPage {
+    fn facts_now(&self, cx: &App) -> Option<SoundFacts> {
+        self.active_sound_model(cx)?.sound.clone()
+    }
+
+    /// The model's voices with a word about each, and which one is on.
+    pub(super) fn voice_choices(&self, cx: &App) -> (Vec<(String, Option<String>)>, Option<usize>) {
+        let voices = self.facts_now(cx).unwrap_or_default().voices;
+        let names = voices
+            .iter()
+            .map(|voice| (voice.label.clone(), voice.note.clone().map(Into::into)))
+            .collect();
+        (names, self.picked_voice_index(cx))
+    }
+
+    pub(super) fn language_choices(&self, cx: &App) -> (Vec<String>, Option<usize>) {
+        let languages = self.facts_now(cx).unwrap_or_default().languages;
+        let names = [tr("From the text").to_string()]
+            .into_iter()
+            .chain(languages.iter().map(|language| language.label.clone()))
+            .collect();
+        (names, self.picked_language_index(cx))
+    }
+
+    pub(super) fn length_choices(&self, cx: &App) -> (Vec<u32>, Option<u32>) {
+        let Some(facts) = self.facts_now(cx) else {
+            return (Vec::new(), None);
+        };
+        let now = self.sound_seconds(&facts);
+        let Some(range) = facts.seconds else {
+            return (Vec::new(), now);
+        };
+        let mut lengths: Vec<u32> = LENGTHS
+            .into_iter()
+            .filter(|length| (range.min..=range.max).contains(length))
+            .chain([range.max])
+            .chain(now)
+            .collect();
+        lengths.sort_unstable();
+        lengths.dedup();
+        (lengths, now)
+    }
+
+    /// The model takes the length as a wish and may miss it a little.
+    pub(super) fn length_is_a_wish(&self, cx: &App) -> bool {
+        self.facts_now(cx)
+            .and_then(|facts| facts.seconds)
+            .is_some_and(|range| range.wish)
+    }
+
+    /// The picked voice to listen to.
+    pub(super) fn voice_sample(&self, p: &ModalPalette, cx: &App) -> Option<AnyElement> {
+        let facts = self.facts_now(cx)?;
+        let voice = facts.voice(&self.sound_voice(&facts)?)?.clone();
+        let sample = voice.sample?;
+        Some(
+            div()
+                .w_full()
+                .child(sound_player(
+                    sample_source(&voice.label, sample),
+                    SoundLook::of_palette(p),
+                ))
+                .into_any_element(),
+        )
+    }
+
+    /// How much of the longest text is written, once there is a text.
+    pub(super) fn characters(&self, p: &ModalPalette, cx: &App) -> Option<AnyElement> {
+        if self.kind != GenKind::Audio {
+            return None;
+        }
+        let most = self.facts_now(cx)?.max_characters?;
+        let now = self.sound.text.read(cx).value().trim().chars().count() as u32;
+        (now > 0).then(|| {
+            div()
+                .flex_none()
+                .py(px(6.0))
+                .text_size(px(12.0))
+                .text_color(hsla(if now > most { p.destructive } else { p.muted }))
+                .child(tr_args(
+                    "{now} of {most}",
+                    &[
+                        ("now", &with_thousands(now)),
+                        ("most", &with_thousands(most)),
+                    ],
+                ))
+                .into_any_element()
+        })
+    }
+
     /// The model the Audio tab uses now: what was typed or picked, else the saved one or its
     /// fallback, whichever makes this kind of sound.
     pub(super) fn active_sound_model(&self, cx: &App) -> Option<&ModelOption> {
@@ -106,9 +199,8 @@ impl MediaGenPage {
                         .is_some_and(|facts| facts.can_make(sound))
             })
         };
-        let typed = self.custom_model_input.read(cx).value().trim().to_string();
-        if !typed.is_empty() {
-            return known(&typed);
+        if let Some(typed) = &self.typed_model {
+            return known(typed);
         }
         if let Some(picked) = &self.selected_model {
             return known(picked);
@@ -159,9 +251,8 @@ impl MediaGenPage {
         self.sound.sound = sound;
         self.sound.seconds = None;
         self.selected_model = None;
+        self.typed_model = None;
         self.banner = None;
-        self.sound.voice_select.close();
-        self.sound.language_select.close();
         self.sound.text.update(cx, |input, cx| {
             input.set_placeholder(placeholder(sound), window, cx)
         });
@@ -217,12 +308,7 @@ impl MediaGenPage {
 
     /// Makes the sound. A price above the user's limits comes back as a question first, and
     /// `price_approved` is the answer to it.
-    pub(super) fn generate_sound(
-        &mut self,
-        save_as_default: bool,
-        price_approved: bool,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn generate_sound(&mut self, price_approved: bool, cx: &mut Context<Self>) {
         if self.generating {
             return;
         }
@@ -233,13 +319,13 @@ impl MediaGenPage {
             };
             return self.sound_banner(words.to_string(), cx);
         }
-        let typed = self.custom_model_input.read(cx).value().trim().to_string();
         let model = self.active_sound_model(cx).cloned();
-        let Some(spec) = (!typed.is_empty())
-            .then_some(typed)
+        let Some(spec) = self
+            .typed_model
+            .clone()
             .or_else(|| model.as_ref().map(|model| model.spec.clone()))
         else {
-            return self.sound_banner(tr("Pick a model below first.").to_string(), cx);
+            return self.sound_banner(tr("Choose a model first.").to_string(), cx);
         };
         let facts = model.and_then(|model| model.sound);
         let asked = self.sound_params(&spec, facts.as_ref(), cx);
@@ -248,16 +334,9 @@ impl MediaGenPage {
 
         self.generating = true;
         self.sound.price_question = None;
-        self.banner = Some((
-            true,
-            tr_args("Making the sound with {model}...", &[("model", &spec)]),
-        ));
+        self.banner = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            if save_as_default {
-                let config = json!({ "kind": GenKind::Audio.id(), "primary": spec });
-                let _ = gx_rpc(None, "/api/setMediaGenConfig", config).await;
-            }
             let made = gx_rpc_with_timeout(
                 None,
                 "/api/generateMedia",
@@ -279,160 +358,6 @@ impl MediaGenPage {
             });
         })
         .detach();
-    }
-
-    /// Which kind of sound, at the right of the tabs.
-    pub(super) fn render_sound_types(
-        &self,
-        p: &ModalPalette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let mut row = h_flex().gap(px(6.0)).items_center();
-        for sound in SoundType::ALL {
-            row = row.child(self.pill_button(
-                p,
-                format!("mg-sound-{}", sound.id()),
-                sound_label(sound),
-                self.sound.sound == sound,
-                move |this, window, cx| this.set_sound_type(sound, window, cx),
-                cx,
-            ));
-        }
-        row.into_any_element()
-    }
-
-    /// Voice with its sample and language, or the length; and how much text fits.
-    pub(super) fn render_sound_options(
-        &mut self,
-        p: &ModalPalette,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let facts = self.active_sound_model(cx)?.sound.clone()?;
-        let small = |words: String| {
-            div()
-                .flex_none()
-                .text_size(px(12.0))
-                .text_color(hsla(p.muted))
-                .child(words)
-        };
-        let mut row = h_flex().w_full().gap(px(10.0)).flex_wrap().items_center();
-        if self.sound.sound == SoundType::Voice {
-            let picked = self
-                .sound_voice(&facts)
-                .and_then(|id| facts.voice(&id).cloned());
-            if let Some(voice) = picked {
-                row = row.child(small(tr("Voice").to_string())).child(
-                    h_flex()
-                        .w(px(230.0))
-                        .on_children_prepainted(capture_child_bounds(
-                            self.sound.voice_select.trigger_bounds.clone(),
-                            0,
-                        ))
-                        .child(modal_select_trigger(
-                            p,
-                            &self.sound.voice_select,
-                            "mg-voice-select",
-                            Some(voice_words(&voice.label, voice.note.as_deref())),
-                            "",
-                            facts.voices.len() < 2,
-                            |this: &mut Self, _, cx| {
-                                let at = this.picked_voice_index(cx);
-                                this.sound.language_select.close();
-                                this.sound.voice_select.toggle(at);
-                                cx.notify();
-                            },
-                            cx,
-                        )),
-                );
-                if let Some(sample) = voice.sample {
-                    row = row.child(
-                        div()
-                            .w(px(250.0))
-                            .child(sound_player(sample_source(&voice.label, sample), {
-                                SoundLook::of_palette(p)
-                            })),
-                    );
-                }
-            }
-            if !facts.languages.is_empty() {
-                row = row.child(small(tr("Language").to_string())).child(
-                    h_flex()
-                        .w(px(190.0))
-                        .on_children_prepainted(capture_child_bounds(
-                            self.sound.language_select.trigger_bounds.clone(),
-                            0,
-                        ))
-                        .child(modal_select_trigger(
-                            p,
-                            &self.sound.language_select,
-                            "mg-language-select",
-                            Some(self.language_words(&facts)),
-                            "",
-                            false,
-                            |this: &mut Self, _, cx| {
-                                let at = this.picked_language_index(cx);
-                                this.sound.voice_select.close();
-                                this.sound.language_select.toggle(at);
-                                cx.notify();
-                            },
-                            cx,
-                        )),
-                );
-            }
-        } else if let Some(range) = facts.seconds {
-            row = row.child(small(tr("Length").to_string()));
-            if range.min == range.max {
-                row = row.child(small(tr_args(
-                    "always {seconds} seconds",
-                    &[("seconds", &range.max.to_string())],
-                )));
-            } else {
-                let now = self.sound_seconds(&facts);
-                let mut lengths: Vec<u32> = LENGTHS
-                    .into_iter()
-                    .filter(|length| (range.min..=range.max).contains(length))
-                    .chain([range.max])
-                    .chain(now)
-                    .collect();
-                lengths.sort_unstable();
-                lengths.dedup();
-                for length in lengths {
-                    row = row.child(self.pill_button(
-                        p,
-                        format!("mg-length-{length}"),
-                        format!("{length}s"),
-                        now == Some(length),
-                        move |this, _, cx| {
-                            this.sound.seconds = Some(length);
-                            cx.notify();
-                        },
-                        cx,
-                    ));
-                }
-                if range.wish {
-                    row = row.child(small(
-                        tr("The model may make it a little longer or shorter.").to_string(),
-                    ));
-                }
-            }
-        }
-        if let Some(most) = facts.max_characters {
-            let now = self.sound.text.read(cx).value().trim().chars().count() as u32;
-            row = row.child(
-                div()
-                    .flex_none()
-                    .text_size(px(12.0))
-                    .text_color(hsla(if now > most { p.destructive } else { p.muted }))
-                    .child(tr_args(
-                        "{now} of {most} characters",
-                        &[
-                            ("now", &with_thousands(now)),
-                            ("most", &with_thousands(most)),
-                        ],
-                    )),
-            );
-        }
-        Some(row.into_any_element())
     }
 
     /// The question about a price above the user's limits, while it still fits what is asked for.
@@ -476,7 +401,7 @@ impl MediaGenPage {
                     tr_args("Make it for about {price}", &[("price", price)]),
                     crate::app::window::native_modal_kit::ModalButtonTone::Primary,
                     false,
-                    |this: &mut Self, _, cx| this.generate_sound(false, true, cx),
+                    |this: &mut Self, _, cx| this.generate_sound(true, cx),
                     cx,
                 ))
                 .into_any_element(),
@@ -501,19 +426,7 @@ impl MediaGenPage {
         )
     }
 
-    fn language_words(&self, facts: &SoundFacts) -> String {
-        let picked = self.sound.language.as_deref();
-        facts
-            .languages
-            .iter()
-            .find(|language| Some(language.code.as_str()) == picked)
-            .map_or_else(
-                || tr("From the text").to_string(),
-                |language| language.label.clone(),
-            )
-    }
-
-    fn choose_voice(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(super) fn choose_voice(&mut self, index: usize, cx: &mut Context<Self>) {
         let voices = self
             .active_sound_model(cx)
             .and_then(|model| model.sound.as_ref())
@@ -521,11 +434,10 @@ impl MediaGenPage {
         self.sound.voice = voices
             .and_then(|voices| voices.get(index))
             .map(|voice| voice.id.clone());
-        self.sound.voice_select.close();
         cx.notify();
     }
 
-    fn choose_language(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(super) fn choose_language(&mut self, index: usize, cx: &mut Context<Self>) {
         let languages = self
             .active_sound_model(cx)
             .and_then(|model| model.sound.as_ref())
@@ -534,85 +446,7 @@ impl MediaGenPage {
             .checked_sub(1)
             .and_then(|index| languages.and_then(|all| all.get(index)))
             .map(|language| language.code.clone());
-        self.sound.language_select.close();
         cx.notify();
-    }
-
-    /// The open list of voices or languages, drawn over the page.
-    pub(super) fn render_sound_menus(
-        &self,
-        p: &ModalPalette,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let facts = (self.kind == GenKind::Audio)
-            .then(|| self.active_sound_model(cx)?.sound.clone())
-            .flatten()
-            .unwrap_or_default();
-        let voices: Vec<String> = facts
-            .voices
-            .iter()
-            .map(|voice| voice_words(&voice.label, voice.note.as_deref()))
-            .collect();
-        let languages: Vec<String> = [tr("From the text").to_string()]
-            .into_iter()
-            .chain(
-                facts
-                    .languages
-                    .iter()
-                    .map(|language| language.label.clone()),
-            )
-            .collect();
-        let voice_menu = modal_select_menu(
-            p,
-            &self.sound.voice_select,
-            "mg-voice-menu",
-            &voices,
-            self.picked_voice_index(cx),
-            |this: &mut Self, index, _, cx| this.choose_voice(index, cx),
-            |this: &mut Self, _, cx| {
-                this.sound.voice_select.close();
-                cx.notify();
-            },
-            window,
-            cx,
-        );
-        let language_menu = modal_select_menu(
-            p,
-            &self.sound.language_select,
-            "mg-language-menu",
-            &languages,
-            self.picked_language_index(cx),
-            |this: &mut Self, index, _, cx| this.choose_language(index, cx),
-            |this: &mut Self, _, cx| {
-                this.sound.language_select.close();
-                cx.notify();
-            },
-            window,
-            cx,
-        );
-        voice_menu.into_iter().chain(language_menu).collect()
-    }
-
-    /// A key for an open list; `true` when the list took it.
-    pub(super) fn sound_menu_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
-        let facts = self
-            .active_sound_model(cx)
-            .and_then(|model| model.sound.as_ref());
-        let (voices, languages) =
-            facts.map_or((0, 0), |facts| (facts.voices.len(), facts.languages.len()));
-        match self.sound.voice_select.handle_key(key, voices) {
-            ModalSelectKey::Choose(index) => self.choose_voice(index, cx),
-            ModalSelectKey::Consumed => cx.notify(),
-            ModalSelectKey::Ignored => {
-                match self.sound.language_select.handle_key(key, languages + 1) {
-                    ModalSelectKey::Choose(index) => self.choose_language(index, cx),
-                    ModalSelectKey::Consumed => cx.notify(),
-                    ModalSelectKey::Ignored => return false,
-                }
-            }
-        }
-        true
     }
 
     /// The player of a finished sound, on its card and in its details.
@@ -621,6 +455,7 @@ impl MediaGenPage {
         p: &ModalPalette,
         item: &GalleryItem,
         shows_name: bool,
+        download: Option<DownloadPress>,
     ) -> AnyElement {
         let mut look = SoundLook::of_palette(p);
         look.shows_name = shows_name;
@@ -628,11 +463,19 @@ impl MediaGenPage {
         div()
             .w_full()
             .block_mouse_except_scroll()
-            .child(sound_player(self.sound_source(item), look))
+            .child(sound_player(
+                self.sound_source(item).download(download),
+                look,
+            ))
             .into_any_element()
     }
 
-    pub(super) fn render_sound_card(&self, p: &ModalPalette, item: &GalleryItem) -> AnyElement {
+    pub(super) fn render_sound_card(
+        &self,
+        p: &ModalPalette,
+        item: &GalleryItem,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         v_flex()
             .w_full()
             .px(px(8.0))
@@ -644,7 +487,7 @@ impl MediaGenPage {
                     .text_color(hsla(p.muted))
                     .child(sound_kind_words(item)),
             )
-            .child(self.render_sound_item(p, item, false))
+            .child(self.render_sound_item(p, item, false, self.item_download_press(item, cx)))
             .into_any_element()
     }
 

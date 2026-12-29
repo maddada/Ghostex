@@ -156,6 +156,9 @@ pub(crate) struct SettledItem {
     pub(crate) outcome: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) answer: String,
+    /// What the user wrote beside the answer they picked. Additive: an older gxserver drops it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) answer_note: String,
     pub(crate) at: String,
     /// Preserved from the open item so Mark all read Undo can restore a dismissed to-do intact.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -623,6 +626,7 @@ impl NeedsYouRecord {
             title: item.title.clone(),
             outcome: outcome.to_string(),
             answer: answer.chars().take(MAX_ANSWER_CHARS).collect(),
+            answer_note: String::new(),
             at: at.to_string(),
             detail: item.detail.clone(),
             command: item.command.clone(),
@@ -750,6 +754,13 @@ impl NeedsYouRecord {
             }
         }
         changed
+    }
+
+    /// Keeps what the user wrote beside the answer that just settled a to-do.
+    pub(crate) fn note_last_answer(&mut self, note: &str) {
+        if let Some(settled) = self.settled.last_mut() {
+            settled.answer_note = note.chars().take(MAX_ANSWER_CHARS).collect();
+        }
     }
 
     pub(crate) fn settled_of(&self, tag: &str) -> Option<&SettledItem> {
@@ -1133,7 +1144,11 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
                 "answer": item.answer,
                 "at": item.at,
             });
-            for (key, words) in [("detail", &item.detail), ("command", &item.command)] {
+            for (key, words) in [
+                ("detail", &item.detail),
+                ("command", &item.command),
+                ("answerNote", &item.answer_note),
+            ] {
                 if !words.is_empty() {
                     value[key] = json!(words);
                 }
