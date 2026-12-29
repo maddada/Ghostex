@@ -89,6 +89,12 @@ pub(crate) fn gpui_remote_gxserver_post_typed_operation(
         });
         return Ok((403, body.to_string()));
     }
+    let transport = crate::app::owner_security::Transport::Remote(target.clone());
+    if let Some(refused) =
+        crate::app::owner_security::page_click_needs_owner(&transport, path, params)
+    {
+        return Ok(refused);
+    }
     // A remote gxserver still starting is waited out like the local one (typed_operations.rs), and
     // a read whose answer the link cut off is asked again on a fresh connection.
     let mut answer = gpui_remote_post_riding_out_cuts(target, path, params, timeout);
@@ -106,7 +112,6 @@ pub(crate) fn gpui_remote_gxserver_post_typed_operation(
     // The app's own sensitive click on that computer: the system prompt now, then the same call
     // with its approval (CDXC:Security 2026-11-08 in app/owner_security/mod.rs).
     if let Ok((status, body)) = &answer {
-        let transport = crate::app::owner_security::Transport::Remote(target.clone());
         if let Some(params) = crate::app::owner_security::approve_own_call(
             &transport, *status, body,
         )

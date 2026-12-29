@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+## 15.0.2 - 2026-12-29
+
+**Ghostex 15.0.2 is out.** It stops a Claude sign-in check that could repeat over and over, and Live pages can be kept online or sent to Claude with a phone paired.
+
+Coming from 14.3.0 or older? Everything new in 15.0.0 is included: [see what 15.0.0 brought](https://github.com/maddada/Ghostex/releases/tag/v15.0.0).
+
+### 🩹 Fixes
+
+- **The one-year Claude sign-in no longer checks itself over and over.** On a computer that was already signed in to the same Claude account, Ghostex could ask Claude every few seconds whether that sign-in still works. Each check used a little of your Claude usage, and an open chat on that account went to sleep and woke up again each time.
+- **Keep a copy online and Send to Claude also work when a phone is paired.** The desktop app refused both.
+- **Safety fixes.**
+
+On Windows, the update ends running terminals and what runs in them. Your projects, chats and settings stay, so update when nothing important is running.
+
+## 15.0.1 - 2026-12-29
+
+**Ghostex 15.0.1 is out.** On Hyprland with more than one screen, Live pages and Settings open where you can see them again.
+
+### 🩹 Fixes
+
+- **On Hyprland with more than one screen, a Live page or the Settings window you left on another screen no longer opens out of sight.** It opens on the screen you left it on. If that isn't possible, for example because the screen is gone, it opens over the main window ([#3243](https://github.com/maddada/Ghostex/issues/3243)). A page larger than the screen is made to fit it.
+
+On Windows, the update ends running terminals and what runs in them. Your projects, chats and settings stay, so update when nothing important is running.
+
 ## 15.0.0 - 2026-12-29
 
 **Ghostex 15.0.0 is out.** It is a much smaller download, Ghostex Flow is easier to find your way around in, every answer you send from the Inbox has Undo, MP4 videos play in the Browser, Claude needs one sign-in a year on all your computers, and Hey Ghostex sends when you stop talking.

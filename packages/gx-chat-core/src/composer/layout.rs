@@ -26,6 +26,16 @@ pub fn composer_max_lines(pane_height_px: f64, line_height_px: f64) -> usize {
     ((room / line_height_px.max(1.0)).floor().max(0.0) as usize).max(COMPOSER_MIN_GROWN_LINES)
 }
 
+/// How many lines of text the box shows while it is empty or holds less, from Settings > Chat Box >
+/// Lines in the chat box (`chatComposerMinLines`). Never more than the box may grow to in this pane.
+///
+/// CDXC:SessionChat 2026-12-29 DECISION:
+/// User, picked on the triage page for GitHub #2261 ("Build both for 14.4.0, on the computer and the phone"): a setting for how tall the chat box is while empty, one line of text by default, and one that lets Tab indent, off by default. The row of the model and the buttons stays under the text and the box still grows to a third of the chat; it can't be resized by dragging. Only the text counts for `INBOX_FOLDS_PAST_LINES` and `EXPAND_SHOWS_FROM_LINES`: a tall empty box neither folds the Inbox nor shows the button.
+/// CDXC:SessionChat 2026-12-29 SEE-ALSO: `tab_indents` in apps/desktop/src/app/native_chat/keyboard.rs; the phone's own setting in apps/mobile/app/src/chat/native/composer/composerRows.ts.
+pub fn composer_min_lines(setting: f64, max_lines: usize) -> usize {
+    (setting.round().max(1.0) as usize).min(max_lines.max(1))
+}
+
 /// What the renderer measured about its own toolbar.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
