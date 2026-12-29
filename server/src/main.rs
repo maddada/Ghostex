@@ -1,4 +1,4 @@
-/// Rust global allocator: mimalloc on Linux (glibc), system allocator elsewhere.
+/// Rust global allocator: mimalloc on Linux, system allocator elsewhere.
 ///
 /// CDXC:Memory 2026-12-16 WHY: Even with `M_ARENA_MAX = 4` (2026-12-08), glibc's ptmalloc2 lets
 /// each non-main arena grow multiple 64 MiB sub-heaps under burst load and never returns freed
@@ -13,13 +13,17 @@
 /// from 320 MB to 805-817 MB (+485 MB / +152%) and RSS from 739 MB to 1,145-1,158 MB (+406 MB /
 /// +55%), because mimalloc's coarse 64 KiB / 512 KiB per-thread `mi_theap_t` pages pin 685-701 MB
 /// dirty across 47 active `block_in_place` Tokio threads without Apple Silicon 16 KiB sub-page
-/// reclamation (vs. 220 MB dirty / 325 MB reclaimable on system `libmalloc`). macOS, Linux musl
-/// (static remote builds), and Windows all stay on `System`.
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
+/// reclamation (vs. 220 MB dirty / 325 MB reclaimable on system `libmalloc`). macOS and Windows
+/// stay on `System`.
+///
+/// CDXC:Memory 2026-12-30 WHY: the published Linux server is a static musl build, and threads wait
+/// for each other in musl's allocator. On 2026-12-29 published 15.0.2 stopped answering with about
+/// 75 running agents: 100 callers got 4 calls/s, against 92 from the same source with mimalloc.
+#[cfg(target_os = "linux")]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[cfg(target_os = "linux")]
 mod allocator_tuning {
     use std::cell::Cell;
     use std::ffi::{c_int, c_long};
@@ -31,6 +35,7 @@ mod allocator_tuning {
     const MI_OPTION_PURGE_DELAY: c_int = 15;
     const MI_OPTION_PAGE_RECLAIM_ON_FREE: c_int = 35;
     const MI_OPTION_PAGE_FULL_RETAIN: c_int = 36;
+    #[cfg(target_env = "gnu")]
     const MI_OPTION_ALLOW_THP: c_int = 43;
 
     extern "C" {
@@ -77,14 +82,24 @@ mod allocator_tuning {
                 mi_option_set_default(MI_OPTION_PURGE_DELAY, 1000);
                 mi_option_set_default(MI_OPTION_PAGE_RECLAIM_ON_FREE, 0);
                 mi_option_set_default(MI_OPTION_PAGE_FULL_RETAIN, 0);
+                #[cfg(target_env = "gnu")]
                 mi_option_set_default(MI_OPTION_ALLOW_THP, 0);
             }
+            // CDXC:Memory 2026-12-30 WHY: not in the published musl build. The switch is inherited
+            // by every program in a terminal, also by those that ask for huge pages (QEMU, Java).
+            // mimalloc makes the same call when its option is 0, so that stays unset there too.
+            #[cfg(target_env = "gnu")]
             if std::env::var_os("MIMALLOC_ALLOW_THP").is_none() {
                 let _ = libc::prctl(libc::PR_SET_THP_DISABLE, 1, 0, 0, 0);
             }
         }
     }
 
+    /// musl has no `malloc_trim`.
+    #[cfg(not(target_env = "gnu"))]
+    fn maybe_trim_glibc_heap(_now: Instant) {}
+
+    #[cfg(target_env = "gnu")]
     fn maybe_trim_glibc_heap(now: Instant) {
         use std::sync::atomic::{AtomicU64, Ordering};
         use std::sync::OnceLock;
@@ -164,7 +179,7 @@ mod allocator_tuning {
     }
 }
 
-#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+#[cfg(not(target_os = "linux"))]
 mod allocator_tuning {
     pub(super) fn configure_mimalloc() {}
     pub(super) fn on_thread_start() {}

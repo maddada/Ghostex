@@ -4,7 +4,8 @@ use super::{
     model::NativeSidebarSession,
 };
 use crate::app::{consts::*, helpers::*};
-use gpui::{AnyElement, IntoElement, ParentElement, Styled, div, img, px, rgb};
+use crate::data_url_image::sharp_picture;
+use gpui::{AnyElement, IntoElement, ParentElement, Styled, div, px, rgb};
 use serde_json::Value;
 
 pub(crate) fn session_icon(
@@ -222,7 +223,9 @@ fn render_agent_logo(
         .justify_center()
         .opacity(opacity)
         .child(match image {
-            Some(image) => img(image).size(px(13.0 * scale)).into_any_element(),
+            Some(image) => sharp_picture(image, 0.0, |_| 0.0)
+                .size(px(13.0 * scale))
+                .into_any_element(),
             None => titlebar_svg_icon(
                 if session.is_browser() {
                     BROWSER_ICON_WORLD

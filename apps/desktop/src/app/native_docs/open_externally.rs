@@ -454,13 +454,7 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut menu = self.native_docs_open_with_menu(path);
-        if self.native_docs_can_download(path) {
-            menu = menu.separator().menu(
-                self.native_docs_download_label(path),
-                super::actions::action(json!({ "type": "download", "path": path })),
-            );
-        }
+        let menu = self.native_docs_open_with_menu(path);
         let trigger = OPEN_WITH_MENU_ANCHOR.with(|cell| cell.get());
         self.native_docs_show_menu(menu, trigger, true, window, cx);
     }

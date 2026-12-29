@@ -423,9 +423,9 @@ impl Render for ImageViewerWindow {
         })
         .child(self.action_button(
             "chat-image-save",
-            "Save image",
+            ghostex_i18n::tr("Download"),
             "titlebar/download.svg",
-            completed == Some("Saving image"),
+            completed == Some("Downloading"),
             &p,
             cx,
             |this, _, cx| this.chat.update(cx, |chat, cx| chat.save_viewer_image(cx)),

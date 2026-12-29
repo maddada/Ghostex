@@ -257,14 +257,15 @@ pub use crate::sidebar_drag::{
     plan_merged_project_move, plan_merged_project_order_write, plan_new_project_placement,
     plan_new_project_space_membership, plan_order_write, plan_pinned_reorder, plan_project_move,
     plan_project_order_write, plan_section_move, plan_selection_drop, plan_session_drop,
-    plan_session_home, plan_session_move, project_body_drop_command, project_drop_command,
-    project_drop_landing, project_list_end_drop_command, session_place_back_to,
-    sidebar_group_membership, sidebar_project_group_order, sidebar_project_order,
-    AddedProjectPlacement, NewProjectPlaceChoice, NewProjectPlacement, OrderWrite, OrderWritePlan,
-    PinnedReorder, ProjectMovePlan, ProjectWrite, SelectionDrop, SelectionStay, SessionDrop,
-    SessionMovePlan, SessionPlace, SessionPlaceCheck, SessionPlaceLands, ORDER_WRITE_MESSAGE_TYPES,
-    PROJECT_MOVE_COMMAND_TYPES, PROJECT_ORDER_MESSAGE_TYPE, SESSION_DROP_ZONE_ABOVE,
-    SESSION_DROP_ZONE_BELOW, SESSION_DROP_ZONE_LIST_END,
+    plan_session_home, plan_session_move, plan_session_under, project_body_drop_command,
+    project_drop_command, project_drop_landing, project_list_end_drop_command,
+    session_place_back_to, sidebar_group_membership, sidebar_project_group_order,
+    sidebar_project_order, AddedProjectPlacement, NewProjectPlaceChoice, NewProjectPlacement,
+    OrderWrite, OrderWritePlan, PinnedReorder, ProjectMovePlan, ProjectWrite, SelectionDrop,
+    SelectionStay, SessionDrop, SessionMovePlan, SessionPlace, SessionPlaceCheck,
+    SessionPlaceLands, ORDER_WRITE_MESSAGE_TYPES, PROJECT_MOVE_COMMAND_TYPES,
+    PROJECT_ORDER_MESSAGE_TYPE, SESSION_DROP_ZONE_ABOVE, SESSION_DROP_ZONE_BELOW,
+    SESSION_DROP_ZONE_LIST_END,
 };
 pub use crate::sidebar_menu::{
     agent_launcher_items, agent_launcher_items_with_accounts, agent_logo_color, agent_logo_icons,
@@ -313,6 +314,7 @@ pub use crate::sidebar_ui::{
 };
 pub use crate::sidebar_view::copies_on_other_computers;
 pub use crate::sidebar_view::extension_panel;
+pub use crate::sidebar_view::ghostex_ai_status;
 pub use crate::sidebar_view::MergedProjectRow;
 pub use crate::sidebar_view::{
     armed_actions_by_session, close_project_group_is_active, close_project_successor_candidates,
@@ -340,7 +342,7 @@ pub use crate::sidebar_view::{
     SidebarRevealPlan, SidebarSettings, SidebarUiState, SidebarUpdateWork, SidebarView,
     SidebarViewModel, Space, SpaceFirstProject, SpaceSavedIcon, SpaceSleepPlan, SpaceSleepPlans,
     SpaceSleepScope, SpaceSwitchFocus, SpaceView, SpacesState, SuggestedSessionLink, TagListItem,
-    TagListItemKind, TagPresentation, ThreadTally, TreeDropTarget, UnavailableState,
+    TagListItemKind, TagPresentation, ThreadTally, TileStatus, TreeDropTarget, UnavailableState,
     WorkGithubIssue, WorkLinearIssue, WorkLinearProject, WorkPullRequest, WorktreeView,
     ACTIVE_RECENT_MS, ACTIVE_SPACE_ID, ACTIVE_SPACE_LABEL, ARMED_ACTION_CLOSE_AFTER_DONE,
     ARMED_ACTION_DELAYED_SEND, DAEMON_RETRY_INTERVAL_MS, HOME_SPACE_ID, HOME_SPACE_LABEL,

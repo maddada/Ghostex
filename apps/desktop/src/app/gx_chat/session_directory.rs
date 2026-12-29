@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use crate::app::window::native_modal_kit::ComputerGlyph;
 use ghostex_gx_chat_core::KnownSession;
-use ghostex_gx_core::{MachineId, MachineTabInput, PresentationStore, SessionKey};
+use ghostex_gx_core::{MachineId, MachineTabInput, PresentationStore, SessionKey, TileStatus};
 use web_time::Instant;
 
 /// The published list, its revision, and what it was built from.
@@ -28,8 +28,11 @@ struct Published {
     /// Each machine's gxserver id, by that id: which machine a session pill's computer icon is
     /// read for (`computer_icon`).
     machines_by_server: std::collections::HashMap<String, String>,
-    /// The connected computers that have a Ghostex AI, by machine id ([`ghostex_ai_computers`]).
-    ghostex_ai: Vec<String>,
+    /// The connected computers that have a Ghostex AI, by machine id, and what each one's wants
+    /// ([`ghostex_ai_computers`]).
+    ghostex_ai: Vec<(String, Option<TileStatus>)>,
+    /// `ghostex_ai` moved since [`take_ghostex_ai_moved`] was last asked.
+    ghostex_ai_moved: bool,
     /// Each machine's daemon revision, row count, name, whether it is connected and its gxserver id
     /// when the list was built, so a pump that moved none of them builds nothing. The id is part of
     /// it: a stream names the gxserver after a read of the cache did, at the same revision, and the
@@ -146,18 +149,44 @@ pub(crate) fn worker_computer(
     }
 }
 
-/// The computers whose Ghostex AI can be opened, with each one's name: what the where pill of a
-/// Ghostex AI chat switches between (native_chat/where_pill.rs). Empty with a single one.
-pub(crate) fn ghostex_ai_computers() -> Vec<(String, String)> {
+/// A computer whose Ghostex AI can be opened.
+#[derive(Clone, Debug)]
+pub(crate) struct GhostexAiComputer {
+    pub(crate) machine_id: String,
+    pub(crate) name: String,
+    /// What it wants the user for (gx-core `ghostex_ai_status`).
+    pub(crate) status: Option<TileStatus>,
+}
+
+/// Whether what [`ghostex_ai_computers`] reads moved since this was last asked: the pills that draw
+/// it are drawn again (`gx_store_publish_session_directory`).
+#[cfg_attr(ghostex_web, allow(dead_code))]
+pub(crate) fn take_ghostex_ai_moved() -> bool {
+    PUBLISHED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_mut()
+        .is_some_and(|published| std::mem::take(&mut published.ghostex_ai_moved))
+}
+
+/// The computers whose Ghostex AI can be opened: what the where pill of a Ghostex AI chat switches
+/// between (native_chat/where_pill.rs). Empty with a single one.
+pub(crate) fn ghostex_ai_computers() -> Vec<GhostexAiComputer> {
     let machines = PUBLISHED
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .as_ref()
         .map(|published| published.ghostex_ai.clone())
         .unwrap_or_default();
-    let named: Vec<(String, String)> = machines
+    let named: Vec<GhostexAiComputer> = machines
         .into_iter()
-        .filter_map(|machine| listed_computer(&machine).map(|(_, name)| (machine, name)))
+        .filter_map(|(machine_id, status)| {
+            listed_computer(&machine_id).map(|(_, name)| GhostexAiComputer {
+                machine_id,
+                name,
+                status,
+            })
+        })
         .collect();
     if named.len() > 1 { named } else { Vec::new() }
 }
@@ -324,7 +353,10 @@ pub(crate) fn publish(
                 .any(|tab| tab.machine_id == id && tab.this_computer)
         });
         if !offline && !listed_twice && loaded.projects().iter().any(|project| project.is_home) {
-            ghostex_ai.push(machine_key(machine).to_string());
+            ghostex_ai.push((
+                machine_key(machine).to_string(),
+                ghostex_gx_core::ghostex_ai_status(store, machine),
+            ));
         }
         sessions.extend(loaded.server_sessions().map(|session| {
             let main = entry.is_main_coordinator(session);
@@ -336,7 +368,10 @@ pub(crate) fn publish(
     current.built_from = built_from;
     current.built_at = Some(Instant::now());
     current.machines_by_server = machines_by_server;
-    current.ghostex_ai = ghostex_ai;
+    if current.ghostex_ai != ghostex_ai {
+        current.ghostex_ai = ghostex_ai;
+        current.ghostex_ai_moved = true;
+    }
     current.home_server = store
         .loaded(&MachineId::Local)
         .map(|loaded| loaded.server_id.clone())
