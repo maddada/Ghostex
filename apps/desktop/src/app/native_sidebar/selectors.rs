@@ -251,18 +251,23 @@ impl GhostexGpuiApp {
             .max(2.0) as usize;
         let overflow = user_spaces.len() + 1 > capacity;
         let row_cut = if overflow {
-            capacity - 2
+            // The Space you are in keeps its tile in the tightest row too.
+            (capacity - 2).max(usize::from(user_spaces.iter().any(|space| space.selected)))
         } else {
             user_spaces.len()
         };
-        let mut visible: Vec<_> = user_spaces.iter().copied().take(row_cut).collect();
-        if let Some(selected) = user_spaces.iter().find(|space| space.selected)
-            && !visible.iter().any(|space| space.id == selected.id)
-            && overflow
-        {
-            visible.pop();
-            visible.push(selected);
-        }
+        // Past the cut it holds the ones used last, in the user's order (space_row_fit.rs).
+        let mut visible = if overflow {
+            let ui = self.gx_store.sidebar_ui.state();
+            let recent = ui.collapse.recent_spaces_by_section.get(&ui.section_key());
+            super::space_row_fit::last_used_spaces(
+                &user_spaces,
+                recent.map_or(&[], Vec::as_slice),
+                row_cut,
+            )
+        } else {
+            user_spaces.clone()
+        };
         let other = snapshot.spaces.iter().find(|space| space.id == "other");
         // The picked Space's tile comes on top of a cut that already holds none, and Home, the
         // star and Other on top of any, so a tight row checks what it really holds.
@@ -298,22 +303,14 @@ impl GhostexGpuiApp {
         // Every shown Space drags among all the others, a joined workspace's too (CDXC:Workspaces
         // 2026-11-26 in gx-protocol side_state.rs).
         let visible_ids: Vec<String> = visible.iter().map(|space| space.id.clone()).collect();
+        let order: Vec<String> = user_spaces.iter().map(|space| space.id.clone()).collect();
         let light = appearance.light;
-        // CDXC:Spaces 2026-12-09 DECISION: User: "when I open the dropdown with other spaces, instead of my current page disappearing, I want it to be still there in the dropdown but highlighted", then "show the current space in the menu with a tick plus a tinted row, not tick only." The More menu keeps every Space past the row's cut in its own order, the selected one too, even though its tile is also pulled into the row. That row is `checked` (the tick, like the Computers menu's current computer) and `current` (resting on the menu's own hover fill, menus.rs). Picking it only closes the menu (`select_native_space`, space_gesture.rs).
-        // The star and Other lead and end them when they folded too, as in the row.
-        let hidden: Vec<_> = folded_star
-            .into_iter()
-            .chain(
-                user_spaces
-                    .iter()
-                    .enumerate()
-                    .filter(|(index, space)| {
-                        *index >= row_cut || !visible.iter().any(|item| item.id == space.id)
-                    })
-                    .map(|(_, space)| (*space).clone()),
-            )
-            .chain(folded_other)
-            .collect();
+        let hidden = super::space_row_fit::spaces_menu(
+            folded_star.as_ref(),
+            &user_spaces,
+            folded_other.as_ref(),
+            light,
+        );
         let more_owner = super::menus::MenuOwner::default();
         // Where the tabs stand, which a dropped Space reads to find its place. The computers give
         // way only as far as the tabs need it.
@@ -340,37 +337,209 @@ impl GhostexGpuiApp {
         // CDXC:Spaces 2026-11-11 DECISION: User (sidebar top page, Q2424 C): the Spaces spread over their whole row, so both ends line up with the rows above. Since 2026-12-28 the icons line up, not the tiles' edges (space_tabs.rs). This supersedes the centred row of 2026-09-21 and 2026-10-11.
         let radius = super::navigation::SIDEBAR_TOP_ROW_BUTTON_RADIUS;
         Some(
-            h_flex().id("native-sidebar-space-track").sidebar_drop_target("space-row", String::new(), None, cx).relative().w_full().h(px(TAB_HEIGHT * scale)).pl(px(row_left)).pr(px(row_right)).gap(px(TAB_GAP * scale))
+            h_flex()
+                .id("native-sidebar-space-track")
+                .sidebar_drop_target("space-row", String::new(), None, cx)
+                .relative()
+                .w_full()
+                .h(px(TAB_HEIGHT * scale))
+                .pl(px(row_left))
+                .pr(px(row_right))
+                .gap(px(TAB_GAP * scale))
                 .child(row_line(insets.left, insets.right, appearance))
                 .children(computers)
-                .when(machines > 0, |row| row.child(div().flex_shrink_0().w(px(1.0)).h(px(16.0 * scale)).bg(appearance.foreground.opacity(0.12))))
+                .when(machines > 0, |row| {
+                    row.child(
+                        div()
+                            .flex_shrink_0()
+                            .w(px(1.0))
+                            .h(px(16.0 * scale))
+                            .bg(appearance.foreground.opacity(0.12)),
+                    )
+                })
                 .children(workspace_tile)
-                .when(has_workspace_tile, |row| row.child(div().flex_shrink_0().w(px(1.0)).h(px(16.0 * scale)).bg(appearance.foreground.opacity(0.12))))
-                .child(h_flex().flex_1().min_w(px(tabs_min * scale)).gap(px(TAB_GAP * scale)).justify_between()
-                .children(first.into_iter().map(|space| self.render_native_sidebar_space(space, &visible_ids, places, tile_min, appearance, cx)))
-                // Words give way first: on a narrow row Create space keeps its plus and loses its label.
-                .when(tiles.create, |row| row.child(h_flex().id("native-sidebar-create-space").role(gpui::Role::Button).aria_label("Create space").flex_shrink(1.0).min_w(px(tile_min.min(28.0) * scale)).overflow_hidden().h(px(28.0 * scale)).px(px(10.0 * scale)).gap(px(6.0 * scale)).rounded(px(radius * scale)).border_1().border_color(appearance.muted.opacity(0.25)).text_size(px(12.0 * scale))
-                    .text_color(appearance.chrome_label).child(div().flex_shrink_0().child(titlebar_svg_icon("titlebar/plus.svg", 14.0 * scale, appearance.chrome_icon))).child(div().min_w_0().whitespace_nowrap().overflow_hidden().child(ghostex_i18n::tr("Create space")))
-                    .on_click(cx.listener(|app, _, _, cx| { cx.stop_propagation(); app.dispatch_native_sidebar_ui(json!({"type": "editSpace"}), cx); }))
-                    .map(|button| self.sidebar_focus_stop(button, "space:create", super::focus_order::SidebarStopPlace::Fixed, appearance, cx))))
-                // Create space as its plus alone, while every Space in the row is another workspace's.
-                .when(tiles.plus, |row| row.child(div().id("native-sidebar-create-space").role(gpui::Role::Button).aria_label("Create space").flex_shrink_0().w(px(28.0 * scale)).h(px(28.0 * scale)).flex().items_center().justify_center().rounded(px(radius * scale)).border_1().border_color(appearance.muted.opacity(0.25)).cursor_pointer().hover(|row| row.bg(appearance.hover))
-                    .child(titlebar_svg_icon("titlebar/plus.svg", 14.0 * scale, appearance.chrome_icon))
-                    .on_click(cx.listener(|app, _, _, cx| { cx.stop_propagation(); app.dispatch_native_sidebar_ui(json!({"type": "editSpace"}), cx); }))
-                    .map(|button| self.sidebar_focus_stop(button, "space:create", super::focus_order::SidebarStopPlace::Fixed, appearance, cx))))
-                // A dragged Space finds its place after the first tiles too.
-                .children(visible.into_iter().chain(other.filter(|_| tiles.other)).map(|space| self.render_native_sidebar_space(space, &visible_ids, places, tile_min, appearance, cx)))
-                .when(tiles.more, |row| row.child(div().id("native-sidebar-more-spaces").on_prepaint(super::menus::record_menu_owner(&more_owner)).role(gpui::Role::Button).aria_label("More spaces").w(px(TAB_WIDTH * scale)).h(px(TAB_HEIGHT * scale)).min_w(px(tile_min * scale)).flex().items_center().justify_center().rounded(px(radius * scale)).hover(|row| row.bg(appearance.hover))
-                    .child(titlebar_svg_icon("titlebar/dots.svg", 16.0 * scale, appearance.chrome_icon))
-                    .on_click(cx.listener(move |_, event: &gpui::ClickEvent, window, cx| {
-                        // CDXC:Spaces 2026-09-20 DECISION: User: the More menu lists the overflowing Spaces first and puts New Space last, under a separator.
-                        let mut items: Vec<_> = hidden.iter().map(|space| super::space_row_fit::more_menu_row(space, light)).collect();
-                        if !items.is_empty() { items.push(json!({"separator": true})); }
-                        items.push(json!({"label": "New Space", "icon": "plus", "command": {"type": "editSpace"}}));
-                        Self::show_native_sidebar_menu_hung(&json!(items), more_owner.get(), more_owner.get(), Some(("more-spaces".to_owned(), super::menus::press_position(event))), event.position(), scale, window, cx);
-                    }))
-                    .map(|button| self.sidebar_focus_stop(button, "space:more", super::focus_order::SidebarStopPlace::Fixed, appearance, cx)))))
-            .into_any_element(),
+                .when(has_workspace_tile, |row| {
+                    row.child(
+                        div()
+                            .flex_shrink_0()
+                            .w(px(1.0))
+                            .h(px(16.0 * scale))
+                            .bg(appearance.foreground.opacity(0.12)),
+                    )
+                })
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w(px(tabs_min * scale))
+                        .gap(px(TAB_GAP * scale))
+                        .justify_between()
+                        .children(first.into_iter().map(|space| {
+                            self.render_native_sidebar_space(
+                                space,
+                                &visible_ids,
+                                &order,
+                                places,
+                                tile_min,
+                                appearance,
+                                cx,
+                            )
+                        }))
+                        // Words give way first: on a narrow row Create space keeps its plus and loses its label.
+                        .when(tiles.create, |row| {
+                            row.child(
+                                h_flex()
+                                    .id("native-sidebar-create-space")
+                                    .role(gpui::Role::Button)
+                                    .aria_label("Create space")
+                                    .flex_shrink(1.0)
+                                    .min_w(px(tile_min.min(28.0) * scale))
+                                    .overflow_hidden()
+                                    .h(px(28.0 * scale))
+                                    .px(px(10.0 * scale))
+                                    .gap(px(6.0 * scale))
+                                    .rounded(px(radius * scale))
+                                    .border_1()
+                                    .border_color(appearance.muted.opacity(0.25))
+                                    .text_size(px(12.0 * scale))
+                                    .text_color(appearance.chrome_label)
+                                    .child(div().flex_shrink_0().child(titlebar_svg_icon(
+                                        "titlebar/plus.svg",
+                                        14.0 * scale,
+                                        appearance.chrome_icon,
+                                    )))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .whitespace_nowrap()
+                                            .overflow_hidden()
+                                            .child(ghostex_i18n::tr("Create space")),
+                                    )
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        cx.stop_propagation();
+                                        app.dispatch_native_sidebar_ui(
+                                            json!({"type": "editSpace"}),
+                                            cx,
+                                        );
+                                    }))
+                                    .map(|button| {
+                                        self.sidebar_focus_stop(
+                                            button,
+                                            "space:create",
+                                            super::focus_order::SidebarStopPlace::Fixed,
+                                            appearance,
+                                            cx,
+                                        )
+                                    }),
+                            )
+                        })
+                        // Create space as its plus alone, while every Space in the row is another workspace's.
+                        .when(tiles.plus, |row| {
+                            row.child(
+                                div()
+                                    .id("native-sidebar-create-space")
+                                    .role(gpui::Role::Button)
+                                    .aria_label("Create space")
+                                    .flex_shrink_0()
+                                    .w(px(28.0 * scale))
+                                    .h(px(28.0 * scale))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(radius * scale))
+                                    .border_1()
+                                    .border_color(appearance.muted.opacity(0.25))
+                                    .cursor_pointer()
+                                    .hover(|row| row.bg(appearance.hover))
+                                    .child(titlebar_svg_icon(
+                                        "titlebar/plus.svg",
+                                        14.0 * scale,
+                                        appearance.chrome_icon,
+                                    ))
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        cx.stop_propagation();
+                                        app.dispatch_native_sidebar_ui(
+                                            json!({"type": "editSpace"}),
+                                            cx,
+                                        );
+                                    }))
+                                    .map(|button| {
+                                        self.sidebar_focus_stop(
+                                            button,
+                                            "space:create",
+                                            super::focus_order::SidebarStopPlace::Fixed,
+                                            appearance,
+                                            cx,
+                                        )
+                                    }),
+                            )
+                        })
+                        // A dragged Space finds its place after the first tiles too.
+                        .children(
+                            visible
+                                .into_iter()
+                                .chain(other.filter(|_| tiles.other))
+                                .map(|space| {
+                                    self.render_native_sidebar_space(
+                                        space,
+                                        &visible_ids,
+                                        &order,
+                                        places,
+                                        tile_min,
+                                        appearance,
+                                        cx,
+                                    )
+                                }),
+                        )
+                        .when(tiles.more, |row| {
+                            row.child(
+                                div()
+                                    .id("native-sidebar-more-spaces")
+                                    .on_prepaint(super::menus::record_menu_owner(&more_owner))
+                                    .role(gpui::Role::Button)
+                                    .aria_label("All Spaces")
+                                    .w(px(TAB_WIDTH * scale))
+                                    .h(px(TAB_HEIGHT * scale))
+                                    .min_w(px(tile_min * scale))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(radius * scale))
+                                    .hover(|row| row.bg(appearance.hover))
+                                    .child(titlebar_svg_icon(
+                                        "titlebar/dots.svg",
+                                        16.0 * scale,
+                                        appearance.chrome_icon,
+                                    ))
+                                    .on_click(cx.listener(
+                                        move |_, event: &gpui::ClickEvent, window, cx| {
+                                            let trigger = Some((
+                                                "more-spaces".to_owned(),
+                                                super::menus::press_position(event),
+                                            ));
+                                            Self::show_native_spaces_menu(
+                                                &json!(hidden),
+                                                more_owner.get(),
+                                                trigger,
+                                                event.position(),
+                                                scale,
+                                                window,
+                                                cx,
+                                            );
+                                        },
+                                    ))
+                                    .map(|button| {
+                                        self.sidebar_focus_stop(
+                                            button,
+                                            "space:more",
+                                            super::focus_order::SidebarStopPlace::Fixed,
+                                            appearance,
+                                            cx,
+                                        )
+                                    }),
+                            )
+                        }),
+                )
+                .into_any_element(),
         )
     }
 
@@ -386,6 +555,7 @@ impl GhostexGpuiApp {
         &self,
         space: &NativeSidebarSpace,
         visible_ids: &[String],
+        order: &[String],
         places: SpaceTabPlaces,
         tile_min: f32,
         appearance: &SidebarAppearance,
@@ -460,6 +630,7 @@ impl GhostexGpuiApp {
             selection: Default::default(),
             preview: super::drag::SidebarDragPreview::Space(super::space_drag::SpaceDragPreview {
                 visible_ids: visible_ids.to_vec(),
+                order: order.to_vec(),
                 places,
                 icon: space.icon.clone(),
                 logo: space.logo.clone(),

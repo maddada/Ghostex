@@ -124,11 +124,22 @@ impl GhostexGpuiApp {
                 .as_ref()
                 .map_or(0.0, |_| SIDEBAR_MENU_SEARCH_HEIGHT);
             let searchable = panel.search.is_some();
+            // Rows marked `foot` (New Space) stand below the scrolling ones.
+            let mut foot = v_flex()
+                .flex_shrink_0()
+                .px(px(6.0 * scale))
+                .pb(px(6.0 * scale))
+                .text_color(foreground)
+                .text_size(px(13.0 * scale));
+            let foot_height: f32 = (panel.items.iter())
+                .filter(|item| item["foot"] == true)
+                .map(|item| panel.item_height(item))
+                .sum();
             let mut content = v_flex()
                 .on_children_prepainted(measure_menu_panel(
                     view.clone(),
                     panel_index,
-                    px((12.0 + search_height) * scale + 2.0),
+                    px((12.0 + search_height + foot_height) * scale + 2.0),
                 ))
                 .id(format!("native-sidebar-menu-panel-{panel_index}"))
                 .map(|content| {
@@ -172,19 +183,22 @@ impl GhostexGpuiApp {
             let end_column = rows.iter().any(row_keeps_end_column);
             for (item_index, item) in rows.iter().enumerate() {
                 if item["separator"] == true {
-                    content = content.child(
-                        div()
-                            .h(px(13.0 * scale))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .child(
-                                div()
-                                    .h(px(1.0))
-                                    .w_full()
-                                    .bg(titlebar_popup_menu_border_color()),
-                            ),
-                    );
+                    let line = div()
+                        .h(px(13.0 * scale))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .child(
+                            div()
+                                .h(px(1.0))
+                                .w_full()
+                                .bg(titlebar_popup_menu_border_color()),
+                        );
+                    if item["foot"] == true {
+                        foot = foot.child(line);
+                    } else {
+                        content = content.child(line);
+                    }
                     offset += SIDEBAR_MENU_SEPARATOR_HEIGHT;
                     continue;
                 }
@@ -323,7 +337,7 @@ impl GhostexGpuiApp {
                 let icon_color = if primary { primary_ink } else { icon_color };
                 let icon_color = icon_color.opacity(dim);
                 let selected = panel.selected == Some(item_index);
-                // CDXC:Spaces 2026-12-09 WHY: a `current` row (the Space you are in, selectors.rs)
+                // CDXC:Spaces 2026-12-09 WHY: a `current` row (the Space you are in, space_row_fit.rs)
                 // rests on the hover fill. The pointer and the keyboard cursor lay a second coat of
                 // the same wash on it, so they still show on the tinted row.
                 let current = item["current"] == true;
@@ -397,8 +411,7 @@ impl GhostexGpuiApp {
                         None => label.clone(),
                     }
                 });
-                content = content.child(
-                    h_flex()
+                let row = h_flex()
                         .id(format!("native-menu-item-{panel_index}-{item_index}"))
                         .when_some(accessible_label, |row, name| {
                             row.role(gpui::Role::MenuItem)
@@ -966,9 +979,23 @@ impl GhostexGpuiApp {
                                 window,
                                 cx,
                             );
-                        })),
-                );
+                        }));
+                if item["foot"] == true {
+                    foot = foot.child(row);
+                } else {
+                    content = content.child(self.native_space_menu_row(
+                        row,
+                        panel_index,
+                        panel,
+                        item,
+                        scale,
+                        cx,
+                    ));
+                }
                 offset += row_height;
+            }
+            if searchable {
+                content = self.native_space_menu_list(content, panel_index, scale, cx);
             }
             // The bar shows only while the rows scroll, like the agent picker's (new_thread_picker.rs).
             let scrollbar = Scrollbar::vertical(&panel.scroll)
@@ -1035,7 +1062,8 @@ impl GhostexGpuiApp {
                                         .min_h_0()
                                         .child(content)
                                         .child(scrollbar),
-                                ),
+                                )
+                                .when(foot_height > 0.0, |column| column.child(foot)),
                         ),
                         None => layer.children(backdrop).child(content).child(scrollbar),
                     }),
