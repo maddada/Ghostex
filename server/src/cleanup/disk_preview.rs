@@ -576,11 +576,9 @@ pub(crate) fn preview_disk_cleanup(
             } else if age < policy.backup_retention_days as u64 {
                 reasons.push("currentBackupWithinRetention".to_string());
                 "protected"
-            } else if !kept_verified_copy {
-                // Never mark backups eligible if no verified restore copy exists yet.
-                reasons.push("noVerifiedRestoreCopyFound".to_string());
-                "protected"
             } else {
+                // Only reached for verified copies past retention once a newer verified restore
+                // copy has already been protected above.
                 reasons.push("expiredBackupPastRetention".to_string());
                 "eligible"
             };
@@ -865,5 +863,120 @@ fn scan_tool_databases_in_dir(
             "requiresExplicitApproval": true,
             "autoCleanupOptIn": false,
         }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write_valid_sqlite_backup(path: &Path, age_days: u64) {
+        {
+            let conn = Connection::open(path).expect("create sqlite backup");
+            conn.execute_batch(
+                "PRAGMA journal_mode = DELETE;\
+                 CREATE TABLE projects (id TEXT);\
+                 CREATE TABLE sessions (id TEXT);\
+                 CREATE TABLE schema_migrations (id TEXT);\
+                 CREATE TABLE metadata (key TEXT);",
+            )
+            .expect("seed backup schema");
+        }
+        set_age_days(path, age_days);
+    }
+
+    fn write_unverified_backup(path: &Path, age_days: u64) {
+        std::fs::write(path, vec![b'x'; 1024]).expect("write unverified backup");
+        set_age_days(path, age_days);
+    }
+
+    fn set_age_days(path: &Path, age_days: u64) {
+        let target = SystemTime::now() - Duration::from_secs(age_days * 86_400 + 3_600);
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .expect("open for mtime");
+        file.set_modified(target).expect("set mtime");
+    }
+
+    fn backup_item<'a>(preview: &'a Value, path: &Path) -> &'a Value {
+        let target = path.display().to_string();
+        preview["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .find(|item| item["category"] == "backup" && item["path"] == target)
+            .unwrap_or_else(|| panic!("missing backup item for {target}: {preview}"))
+    }
+
+    #[test]
+    fn backup_preview_protects_unverified_and_newest_verified_copy() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        // Nested root so both `root_dir/backups` and `root_dir.parent()/backups` stay inside temp.
+        let root = temp.path().join("gx");
+        let paths = crate::paths::get_gxserver_paths(Some(root));
+        std::fs::create_dir_all(paths.config_file.parent().expect("config dir")).expect("mkdir");
+        let backups_dir = paths.root_dir.join("backups");
+        std::fs::create_dir_all(&backups_dir).expect("backups dir");
+
+        let state = crate::server::tests::test_app_state(paths);
+        let db = crate::storage::open_gxserver_database(&state.paths).expect("db");
+        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+
+        // Only one old verified backup and one old unverified file: both must stay protected.
+        let unverified_old = backups_dir.join("unverified-old.db");
+        let valid_old = backups_dir.join("valid-old.db");
+        write_unverified_backup(&unverified_old, 60);
+        write_valid_sqlite_backup(&valid_old, 45);
+
+        let first = preview_disk_cleanup(&state, &db, &repository, &Map::new()).expect("preview 1");
+        assert_eq!(first["counts"]["eligible"], 0);
+        assert_eq!(first["estimatedRecoverableBytes"], 0);
+        let u_old = backup_item(&first, &unverified_old);
+        assert_eq!(u_old["status"], "protected");
+        assert_eq!(u_old["reasons"], json!(["unverifiedBackup"]));
+        let v_old = backup_item(&first, &valid_old);
+        assert_eq!(v_old["status"], "protected");
+        assert_eq!(v_old["reasons"], json!(["verifiedRestoreCopy"]));
+
+        // Adding a newer unverified file, a newer verified copy, and an in-retention verified copy:
+        // only the older verified copy past retention becomes eligible.
+        let unverified_new = backups_dir.join("unverified-new.db");
+        let valid_newest = backups_dir.join("valid-newest.db");
+        let valid_recent = backups_dir.join("valid-recent.db");
+        write_unverified_backup(&unverified_new, 1);
+        write_valid_sqlite_backup(&valid_newest, 2);
+        write_valid_sqlite_backup(&valid_recent, 5);
+
+        let second =
+            preview_disk_cleanup(&state, &db, &repository, &Map::new()).expect("preview 2");
+        assert_eq!(second["counts"]["eligible"], 1);
+        let expected_bytes = std::fs::metadata(&valid_old).expect("meta").len();
+        assert_eq!(second["estimatedRecoverableBytes"], expected_bytes);
+        assert_eq!(
+            backup_item(&second, &unverified_new)["reasons"],
+            json!(["unverifiedBackup"])
+        );
+        assert_eq!(backup_item(&second, &unverified_new)["status"], "protected");
+        assert_eq!(
+            backup_item(&second, &valid_newest)["reasons"],
+            json!(["verifiedRestoreCopy"])
+        );
+        assert_eq!(backup_item(&second, &valid_newest)["status"], "protected");
+        assert_eq!(
+            backup_item(&second, &valid_recent)["reasons"],
+            json!(["currentBackupWithinRetention"])
+        );
+        assert_eq!(backup_item(&second, &valid_recent)["status"], "protected");
+        assert_eq!(
+            backup_item(&second, &valid_old)["reasons"],
+            json!(["expiredBackupPastRetention"])
+        );
+        assert_eq!(backup_item(&second, &valid_old)["status"], "eligible");
+        assert_eq!(
+            backup_item(&second, &unverified_old)["reasons"],
+            json!(["unverifiedBackup"])
+        );
+        assert_eq!(backup_item(&second, &unverified_old)["status"], "protected");
     }
 }
