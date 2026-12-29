@@ -1122,11 +1122,8 @@ async fn send_session_chat_message_locked(
         leading_note,
     ))
     .await;
-    match sent {
-        Ok(_) => crate::joined_chat::computer::note_sent(project_id, session_id),
-        Err(_) => {
-            crate::joined_chat::lead_in::not_delivered(state, project_id, session_id, started);
-        }
+    if sent.is_err() {
+        crate::joined_chat::lead_in::not_delivered(state, project_id, session_id, started);
     }
     sent
 }
@@ -1271,6 +1268,8 @@ async fn send_session_chat_message_to_agent(
             });
         }
     };
+    // Let go before the lock above, which a move waits for (joined_chat/computer.rs `settled`).
+    let _sending = crate::joined_chat::computer::Sending::begin(project_id, session_id);
     let target = resolve_session_chat_send_target(state, &params, "sendSessionChatMessage")?;
     let incoming_report = draft_version.is_none()
         && !own_words

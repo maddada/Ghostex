@@ -278,14 +278,25 @@ fn last_sends() -> &'static Mutex<HashMap<Key, tokio::time::Instant>> {
     LAST.get_or_init(Default::default)
 }
 
-/// The agent of this chat was handed a message now.
-pub(crate) fn note_sent(project_id: &str, session_id: &str) {
-    let mut last = last_sends()
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    last.retain(|_, at| at.elapsed() < TAKES_IN);
-    let key = (project_id.to_string(), session_id.to_string());
-    last.insert(key, tokio::time::Instant::now());
+/// A message on its way to the agent of a chat. Its end is noted however it went: an agent may
+/// have the words of a send that failed late. Begun after the chat's switch lock is taken, so it
+/// ends before a [`quiet`] that waits for that lock goes on.
+pub(crate) struct Sending(Key);
+
+impl Sending {
+    pub(crate) fn begin(project_id: &str, session_id: &str) -> Self {
+        Self((project_id.to_string(), session_id.to_string()))
+    }
+}
+
+impl Drop for Sending {
+    fn drop(&mut self) {
+        let mut last = last_sends()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        last.retain(|_, at| at.elapsed() < TAKES_IN);
+        last.insert(self.0.clone(), tokio::time::Instant::now());
+    }
 }
 
 /// Waits until the agent of the chat `key` had a moment for its last message. `_quiet`: nothing
@@ -1144,9 +1155,18 @@ mod tests {
     async fn an_agent_gets_a_moment_for_its_last_message() {
         let key = |id: &str| ("Pmoment".to_string(), id.to_string());
         let soon = Duration::from_millis(200);
-        note_sent("Pmoment", "G1");
-        let one = quiet(&key("G1")).await.expect("quiet");
-        let waits = tokio::time::timeout(soon, settled(&key("G1"), &one)).await;
+        // The move starts while the message is still under way.
+        let lock = crate::acp::channel::session_switch_lock("Pmoment", "G1");
+        let sends = lock.lock_owned().await;
+        let sending = Sending::begin("Pmoment", "G1");
+        let moves = tokio::spawn(async move {
+            let quiet = quiet(&key("G1")).await.expect("quiet");
+            settled(&key("G1"), &quiet).await;
+        });
+        tokio::time::sleep(soon).await;
+        drop(sending);
+        drop(sends);
+        let waits = tokio::time::timeout(soon, moves).await;
         assert!(waits.is_err(), "it was sent just now");
         let other = quiet(&key("G2")).await.expect("quiet");
         let goes_on = tokio::time::timeout(soon, settled(&key("G2"), &other)).await;
