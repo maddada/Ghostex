@@ -74,6 +74,15 @@ impl AgentsTab {
                 .any(|agent| agent.agent_id == agent_id && agent.terminal_only)
     }
 
+    /// The saved agent was deleted. The choice stays saved, so Undo brings it back too.
+    pub(super) fn agent_deleted(&self, agent_id: &str) -> bool {
+        !agent_id.is_empty()
+            && self
+                .roster
+                .as_ref()
+                .is_some_and(|roster| !roster.iter().any(|agent| agent.agent_id == agent_id))
+    }
+
     /// How a saved agent reads that the launcher's list left out: that list has no agent that is
     /// off and, while those are hidden, none that only runs in a terminal
     /// (server/src/agents/terminal_only.rs). The page's own list still knows both by name.
@@ -131,9 +140,10 @@ impl AgentsTab {
         let everywhere = values.string("newSessionAgentScope") == "everywhere";
         // An agent that only runs in a terminal can't start a chat while those are hidden, so new
         // chats start with the last one picked. The choice stays saved for Daily (CDXC:Settings
-        // 2026-12-28 in packages/settings-catalog/src/agents_in_terminal.rs).
+        // 2026-12-28 in packages/settings-catalog/src/agents_in_terminal.rs). One that was deleted
+        // has no name to show any more, and new chats do without it as well.
         let terminal_shown = self.terminal_agents_shown(cx);
-        let saved = if self.terminal_agent_hidden(&saved, cx) {
+        let saved = if self.terminal_agent_hidden(&saved, cx) || self.agent_deleted(&saved) {
             String::new()
         } else {
             saved

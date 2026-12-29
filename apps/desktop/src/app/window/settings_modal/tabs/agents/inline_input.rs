@@ -108,7 +108,7 @@ impl AgentsTab {
             &input,
             Some(width),
             monospace,
-            false,
+            self.list_waits().is_some(),
             mark,
             window,
             cx,

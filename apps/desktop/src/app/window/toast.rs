@@ -793,7 +793,7 @@ impl GpuiAppToastWindow {
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let app = self.app.clone();
-        let label = undo.label.clone().unwrap_or_else(|| "Undo".to_owned());
+        let label = (undo.label.clone()).unwrap_or_else(|| ghostex_i18n::tr("Undo").to_owned());
         let id = format!("ghostex-gpui-app-toast-undo-{toast_id}");
         let word = toast_word(gpui::SharedString::from(id), label, colors, light)
             .on_mouse_down(

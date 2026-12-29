@@ -11,14 +11,14 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     RowCard, RowCardTone, RowSpec, keep_answer, last_answer, row_card, row_card_reopen,
-    toggle_field_with, with_row_card,
+    setting_row, switch_control, with_row_card,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::search::TabSearch;
 use super::super::super::store::store_machine_gxserver_rpc;
 use super::AgentsTab;
 use super::still;
-use gpui::{AnyElement, Context};
+use gpui::{AnyElement, Context, SharedString};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -33,6 +33,8 @@ pub(super) struct MemoryState {
     fresh: bool,
     /// A call is on its way.
     asking: bool,
+    /// It takes long, so what waits for it is dimmed.
+    late: bool,
     /// The switch value just flipped, per agent, until gxserver answers.
     pending: Option<(&'static str, bool)>,
     /// Why the last call did not work.
@@ -112,7 +114,20 @@ impl AgentsTab {
 
     fn ask_memory(&mut self, params: Value, cx: &mut Context<Self>) {
         self.memory.asking = true;
+        self.memory.late = false;
         cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(super::kept_list::LATE_AFTER)
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                if page.memory.asking && !page.memory.late {
+                    page.memory.late = true;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
         let machine = self.shown_machine.clone();
         let target = machine.clone();
         let this = cx.weak_entity();
@@ -236,12 +251,24 @@ impl AgentsTab {
         } else if folded {
             spec = spec.issue_opens("Memory is on", row_card_reopen(&self.store, key.clone()));
         }
-        let row = toggle_field_with(
+        // What was known from the last visit is only shown; the switch waits for this visit's answer.
+        // An answer that comes at once doesn't dim it first.
+        let waits: Option<SharedString> = if self.memory.asking {
+            (self.memory.late || status.is_none())
+                .then(|| ghostex_i18n::tr("Checking\u{2026}").to_string().into())
+        } else if !self.memory.fresh {
+            let words = ghostex_i18n::tr("Couldn't read memory settings");
+            Some(words.to_string().into())
+        } else {
+            None
+        };
+        let switch = switch_control(
             p,
-            id,
-            spec,
+            SharedString::from(format!("{id}-switch")),
+            ghostex_i18n::tr(label),
             on.unwrap_or(false),
-            None,
+            waits.is_some(),
+            waits,
             move |page: &mut Self, next, _window, cx| {
                 if page.memory.asking {
                     return;
@@ -251,6 +278,7 @@ impl AgentsTab {
             },
             cx,
         );
+        let row = setting_row(p, id, spec, None, switch, cx);
         let card = if error_folded {
             None
         } else if let Some(error) = self.memory.error.clone() {
@@ -416,17 +444,20 @@ impl AgentsTab {
                         }
                     }),
                 )
-                .busy(self.memory.asking),
+                .busy(self.memory.asking && self.memory.late),
             );
         }
-        card.action(NoticeAction::secondary(
-            "Dismiss",
-            bind_press(cx, move |page: &mut Self, _window, cx| {
-                if !page.memory.asking {
-                    store.update(cx, |store, cx| store.dismiss_row_card(&dismiss_key, cx));
-                    page.ask_memory(json!({ "action": "dismiss", "agent": agent }), cx);
-                }
-            }),
-        ))
+        card.action(
+            NoticeAction::secondary(
+                "Dismiss",
+                bind_press(cx, move |page: &mut Self, _window, cx| {
+                    if !page.memory.asking {
+                        store.update(cx, |store, cx| store.dismiss_row_card(&dismiss_key, cx));
+                        page.ask_memory(json!({ "action": "dismiss", "agent": agent }), cx);
+                    }
+                }),
+            )
+            .busy(self.memory.asking && self.memory.late),
+        )
     }
 }

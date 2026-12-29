@@ -7,15 +7,22 @@
 //! agent found broken only after the page was drawn says so in its row, with its button, and leads
 //! the page from the next visit on.
 use super::super::super::super::native_modal_kit::tr_text;
-use super::super::super::fields::{last_answer, settings_text_width};
+use super::super::super::fields::{last_answer, settings_text_width, waiting_bar};
+use super::super::super::palette::SettingsPalette;
 use super::AgentsTab;
 use super::cli::cli_definition;
 use super::model::{AgentButton, HookStatus};
-use super::roster::RowNote;
+use super::roster::{RowNote, WAITING_NOTE};
 use super::row_controls::ROW_PERMISSION_WIDTH;
-use gpui::{Context, FontWeight, Pixels, Window};
+use gpui::{
+    AnyElement, Context, FontWeight, IntoElement as _, ParentElement as _, Pixels, Styled as _,
+    Window, div, px,
+};
 use serde_json::Value;
 use std::collections::HashMap;
+
+/// The height of a list item's second line (fields/row.rs).
+const PROGRAM_LINE: f32 = 18.2;
 
 /// This page's name among the last answers.
 pub(super) const PAGE: &str = "agents";
@@ -74,6 +81,8 @@ struct HeldList {
 /// What an agent's own page was drawn with first.
 pub(super) struct HeldPage {
     pub(super) program_first: Option<bool>,
+    /// Its program has a second line.
+    program_line: Option<bool>,
     /// Known when it opened; a card or row that depends on it doesn't join later.
     pub(super) skills: bool,
     pub(super) memory: bool,
@@ -116,6 +125,8 @@ impl AgentsTab {
             self.default_agent_facts = facts;
         }
         self.roster_answered = false;
+        self.roster_fresh = false;
+        self.roster_late = false;
         self.roster = None;
         if let Some(known) = last_answer::<KnownRoster>(PAGE, None, ROSTER)
             .filter(|known| known.hud == self.hud_agents_signature(cx))
@@ -281,6 +292,37 @@ impl AgentsTab {
         *self.held.install_room.get_or_insert(unknown)
     }
 
+    /// The second line of Its program: `note`, a bar while that is being read, or nothing in its
+    /// place. `None` where the page was drawn without it.
+    pub(super) fn hold_program_line(
+        &mut self,
+        p: &SettingsPalette,
+        note: Option<String>,
+        known: bool,
+        cx: &gpui::App,
+    ) -> Option<AnyElement> {
+        let failed = self.cli.list_error.is_some();
+        let waiting = !known && !failed && self.cli_connected(cx);
+        let note = note.or_else(|| (!known && failed).then(|| "Couldn't check".to_string()));
+        let line = note.is_some() || waiting;
+        let line = match &mut self.held.own_page {
+            Some(page) => *page.program_line.get_or_insert(line),
+            None => line,
+        };
+        line.then(|| match note {
+            Some(note) => div().child(tr_text(note)).into_any_element(),
+            None if waiting => waiting_bar(p, WAITING_NOTE, PROGRAM_LINE).into_any_element(),
+            None => div().h(px(PROGRAM_LINE)).into_any_element(),
+        })
+    }
+
+    /// The user asked for the versions again: what comes may give Its program its second line.
+    pub(super) fn free_program_line(&mut self) {
+        if let Some(page) = &mut self.held.own_page {
+            page.program_line = None;
+        }
+    }
+
     /// Notes what is known when an agent's own page is drawn first.
     pub(super) fn hold_own_page(&mut self, hook_known: bool) {
         if self.held.own_page.is_some() {
@@ -289,6 +331,7 @@ impl AgentsTab {
         let (memory, memory_error) = self.memory_known();
         self.held.own_page = Some(HeldPage {
             program_first: None,
+            program_line: None,
             skills: self.skill_agents_known(),
             memory,
             memory_error,

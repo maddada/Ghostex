@@ -17,6 +17,20 @@ const ROSTER_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long after a switch write the roster is re-read to settle it.
 const SETTLE_AFTER: Duration = Duration::from_millis(2500);
 
+/// `all` with the places of `shown` taken by `order`, which holds the same ids.
+fn refill(all: Vec<String>, shown: &[String], order: Vec<String>) -> Vec<String> {
+    let mut order = order.into_iter();
+    all.into_iter()
+        .map(|id| {
+            if shown.contains(&id) {
+                order.next().unwrap_or(id)
+            } else {
+                id
+            }
+        })
+        .collect()
+}
+
 impl AgentsTab {
     /// Reads `readSidebarHud { includeAgentRoster }`. An older gxserver answers without the
     /// roster, and the page keeps showing `hud.agents` (every row on, nothing under Add an agent).
@@ -32,6 +46,7 @@ impl AgentsTab {
         }
         self.roster_seq += 1;
         let seq = self.roster_seq;
+        self.roster_reading = true;
         let hud = self.hud_agents_signature(cx);
         self.roster_hud_signature = Some(hud.clone());
         let weak = cx.entity().downgrade();
@@ -46,6 +61,8 @@ impl AgentsTab {
                     if page.roster_seq != seq {
                         return;
                     }
+                    page.roster_reading = false;
+                    let read = result.is_ok();
                     if !page.roster_answered {
                         page.roster_answered = true;
                         cx.notify();
@@ -70,6 +87,7 @@ impl AgentsTab {
                                 .is_some_and(|agent| agent.enabled != *enabled)
                         });
                         page.roster = Some(roster);
+                        page.roster_fresh = true;
                         if let Some(pins) = answer
                             .get("agentModelPins")
                             .and_then(Value::as_object)
@@ -91,6 +109,10 @@ impl AgentsTab {
                             pins: page.agent_model_pins.clone(),
                         };
                         keep_answer(still::PAGE, None, still::ROSTER, known);
+                        cx.notify();
+                    } else if read {
+                        // An older gxserver has no roster: the page falls back to `hud.agents`.
+                        page.roster = None;
                         cx.notify();
                     }
                 });
@@ -205,29 +227,36 @@ impl AgentsTab {
     /// A drop in the list. `from` and `to` count the rows the list shows; an agent under Needs you
     /// is not one of them and keeps its place in the order.
     pub(super) fn move_agent(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        if !self.list_is_current() {
+            return;
+        }
         let ids = |agents: Vec<AgentButton>| -> Vec<String> {
             agents.into_iter().map(|agent| agent.agent_id).collect()
         };
         let all = ids(self.ordered_agents(cx));
         let shown = ids(self.listed_agents(cx));
         let moved = super::super::super::fields::move_index(&shown, from, to);
-        let mut moved = moved.into_iter();
-        let next: Vec<String> = all
-            .into_iter()
-            .map(|id| {
-                if shown.contains(&id) {
-                    moved.next().unwrap_or(id)
-                } else {
-                    id
-                }
-            })
-            .collect();
+        let next = refill(all, &shown, moved);
         self.draft_agent_ids = Some(next.clone());
         self.post(
             json!({ "agentIds": next, "requestId": super::model::reorder_request_id(), "type": "syncSidebarAgentOrder" }),
             cx,
         );
         cx.notify();
+    }
+
+    /// Every agent's id in the order the user sees now: a drop counts before the list is read
+    /// again, and the agents the list leaves out keep their places.
+    pub(super) fn order_now(&mut self, cx: &Context<Self>) -> Vec<String> {
+        let ids = |agents: &[AgentButton]| -> Vec<String> {
+            agents.iter().map(|agent| agent.agent_id.clone()).collect()
+        };
+        let all = ids(self.roster.as_deref().unwrap_or_default());
+        let order: Vec<String> = ids(&self.ordered_agents(cx))
+            .into_iter()
+            .filter(|id| all.contains(id))
+            .collect();
+        refill(all, &order.clone(), order)
     }
 
     /// Turns agents on or off through gxserver (`setSidebarAgentsEnabled`): the row keeps its
