@@ -79,6 +79,8 @@ pub(super) struct GroupKey {
     thread_projects: Vec<(usize, String)>,
     /// The rows of chats the user put here whose computer is reached differently, by position.
     rows_out_of_reach: Vec<(usize, bool)>,
+    /// `SessionRow::ghostex_ai_elsewhere`, which moves without the row's own session.
+    ghostex_ai_elsewhere: Vec<super::view::TileStatus>,
     section_collapse: SectionCollapse,
     enable_parking: bool,
     sort_mode: super::inputs::SessionSortMode,
@@ -1044,6 +1046,9 @@ impl SidebarViewModel {
                 .flat_map(|plan| plan.rows.iter().map(|row| &row.row)),
             now_ms,
         );
+        // Before anything reads the rows' states. `group_key` holds the tallies, so a group whose
+        // last worker stopped is built again.
+        super::threads::hold_finished_turns(&mut plans, &thread_tallies);
         // The coordinators a thread drawn apart from its tree names (`thread_drawn_apart`).
         let coordinator_titles = coordinator_titles(
             plans
@@ -1852,6 +1857,11 @@ pub(super) fn group_key(
             .iter()
             .enumerate()
             .filter_map(|(index, row)| Some((index, row.row.is_out_of_reach?)))
+            .collect(),
+        ghostex_ai_elsewhere: plan
+            .rows
+            .iter()
+            .flat_map(|row| row.row.ghostex_ai_elsewhere.iter().copied())
             .collect(),
         section_collapse: inputs
             .ui

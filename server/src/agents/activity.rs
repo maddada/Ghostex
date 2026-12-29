@@ -288,6 +288,9 @@ pub(crate) fn ingest_agent_hook_event_with_presence(
         params,
         SessionIdentityUpdateSource::Passive,
     )?;
+    let conversation_id_held = metadata_result.get("reason").and_then(Value::as_str)
+        == Some(DRAFT_AGENT_SWITCH_REASON)
+        && read_text(params, "agentSessionId").is_some();
     let mut changed = metadata_result
         .get("changed")
         .and_then(Value::as_bool)
@@ -608,6 +611,9 @@ pub(crate) fn ingest_agent_hook_event_with_presence(
     }
     if quiet_turn_end {
         result.insert("quietTurnEnd".to_string(), Value::Bool(true));
+    }
+    if conversation_id_held {
+        result.insert(CONVERSATION_ID_HELD_KEY.to_string(), Value::Bool(true));
     }
     result.insert("changed".to_string(), Value::Bool(changed));
     result.insert(

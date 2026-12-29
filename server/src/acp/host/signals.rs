@@ -40,6 +40,15 @@ pub(in crate::acp) fn notify_termination_waiters() {
     cv.notify_all();
 }
 
+/// Whether this host was told to end. Native Windows sends no such signal: there the host is ended
+/// at once.
+pub(super) fn told_to_end() -> bool {
+    #[cfg(unix)]
+    return SIGNAL_TERMINATE.load(Ordering::Acquire);
+    #[cfg(not(unix))]
+    false
+}
+
 /// Blocks until either a termination signal arrives (`true`) or `shutting_down` becomes true
 /// (`false`). Uses zero-polling condvar waits while the self-pipe watchdog is live, and fails
 /// closed to a 40ms timed wait if the self-pipe is unavailable.

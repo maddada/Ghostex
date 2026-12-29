@@ -145,3 +145,74 @@ pub(super) fn text_with_action(
         .children(action.map(|action| div().flex_shrink_0().child(action)))
         .into_any_element()
 }
+
+/// The top of a computer's window: its icon, its name, and one quiet line with a green dot while it is
+/// connected.
+pub(super) fn dialog_header(
+    t: &RemoteTokens,
+    icon: ComputerGlyph,
+    title: String,
+    subtitle: String,
+    connected: bool,
+) -> AnyElement {
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .gap(px(12.0))
+        .items_center()
+        .child(
+            div()
+                .flex_shrink_0()
+                .size(px(36.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(hsla(t.edge(0.92)))
+                .bg(hsla(t.card(0.58)))
+                .child(icon.element(20.0, 1.0, hsla(t.foreground))),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_size(px(16.0))
+                        .line_height(px(20.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(hsla(t.foreground))
+                        .child(title),
+                )
+                .child(
+                    h_flex()
+                        .min_w_0()
+                        .gap(px(6.0))
+                        .items_center()
+                        .when(connected, |line| {
+                            line.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .size(px(7.0))
+                                    .rounded_full()
+                                    .bg(hsla(t.success)),
+                            )
+                        })
+                        .child(
+                            div()
+                                .min_w_0()
+                                .text_size(px(13.0))
+                                .line_height(px(18.0))
+                                .text_color(hsla(t.muted))
+                                .child(subtitle),
+                        ),
+                ),
+        )
+        .into_any_element()
+}

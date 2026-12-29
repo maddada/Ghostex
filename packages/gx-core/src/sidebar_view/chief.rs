@@ -14,7 +14,7 @@ use crate::LOCAL_MACHINE_ID;
 use super::groups::FocusKey;
 use super::inputs::{SectionId, SidebarInputs};
 use super::rows::{session_row, RowContext};
-use super::view::{GroupView, SessionRow, SessionView};
+use super::view::{GroupView, SessionRow, SessionView, TileStatus};
 
 /// One computer's Chief.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,6 +73,9 @@ pub struct HomeHeaderView {
     pub is_local: bool,
     /// That computer's Chief; `None` before its first open.
     pub chief: Option<ChiefRowView>,
+    /// While `chief` is `None`: the most urgent of what the other computers' Ghostex AI want, for
+    /// the "Ask anything" row (a row of its own carries it in `SessionRow::ghostex_ai_elsewhere`).
+    pub elsewhere_dot: Option<TileStatus>,
 }
 
 /// The headers of the home groups the list draws, in list order.
@@ -104,12 +107,28 @@ pub(crate) fn home_headers(
             let machine = ghostex_ai_machine(store, inputs, focus, &machine);
             let machine_id = machine.remote_id().unwrap_or(LOCAL_MACHINE_ID).to_string();
             let machine_label = machine_label(inputs, &machine_id);
+            let chief = chief_row_for(store, inputs, &machine, focus, context);
+            let combined = inputs.host.merge_machines && !inputs.settings.separate_by_machine;
+            let elsewhere_dot = (combined && chief.is_none())
+                .then(|| {
+                    let tabs = inputs.host.machines.iter();
+                    tabs.filter(|tab| tab.is_local() || (tab.fed && !tab.this_computer))
+                        .map(|tab| match tab.is_local() {
+                            true => MachineId::Local,
+                            false => MachineId::Remote(tab.machine_id.clone()),
+                        })
+                        .filter(|other| *other != machine)
+                        .filter_map(|other| super::machines::ghostex_ai_status(store, &other))
+                        .min()
+                })
+                .flatten();
             HomeHeaderView {
                 group_id: group.core.group_id.clone(),
                 machine_short_label: machine_short_label(inputs, &machine_id, &machine_label),
                 machine_label,
                 is_local: machine.is_local(),
-                chief: chief_row_for(store, inputs, &machine, focus, context),
+                chief,
+                elsewhere_dot,
                 machine_id,
             }
         })
@@ -640,10 +659,14 @@ pub(crate) fn one_ghostex_ai_row(
                 rows.extend(std::mem::take(&mut plans[index].rows));
             }
         }
+        // What the rows left out here want shows on the one that stays.
+        let mut elsewhere = Vec::new();
         for row in rows {
             if row.row.is_chief {
                 if row_machine_id(&row.row) == shown_id {
                     kept.push(row);
+                } else if let Some(key) = &row.row.key {
+                    elsewhere.extend(super::machines::ghostex_ai_status(store, &key.machine));
                 }
             } else if row.row.is_earlier_chief
                 && row.row.lifecycle_state == "sleeping"
@@ -655,6 +678,12 @@ pub(crate) fn one_ghostex_ai_row(
                 moved.push(row);
             } else {
                 kept.push(row);
+            }
+        }
+        if let Some(row) = kept.iter_mut().find(|row| row.row.is_chief) {
+            elsewhere.sort();
+            if row.row.ghostex_ai_elsewhere != elsewhere {
+                std::sync::Arc::make_mut(&mut row.row).ghostex_ai_elsewhere = elsewhere;
             }
         }
         plans[home].rows = kept;

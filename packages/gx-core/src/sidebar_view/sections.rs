@@ -61,7 +61,7 @@ pub(crate) fn project_session_sections(
                     && members.iter().any(|index| sessions[*index].is_focused),
                 working_count: members
                     .iter()
-                    .filter(|index| row(index).counted_working())
+                    .filter(|index| sessions[**index].counted_working())
                     .count(),
                 attention_count: members
                     .iter()
@@ -69,7 +69,7 @@ pub(crate) fn project_session_sections(
                     .count(),
                 background_work_count: members
                     .iter()
-                    .filter(|index| row(index).counted_background_work())
+                    .filter(|index| sessions[**index].counted_background_work())
                     .count(),
                 question_count: members
                     .iter()
