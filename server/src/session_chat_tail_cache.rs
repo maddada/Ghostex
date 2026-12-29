@@ -966,246 +966,178 @@ mod tests {
         assert!(!map.contains_key(&hist_wrong_inode));
     }
 
+    fn shared_cache_counters() -> (u64, u64) {
+        (
+            crate::session_chat_files::saved_picture_generation(),
+            crate::session_chat_rewind_state::session_chat_pending_rewind_generation(),
+        )
+    }
+
+    fn empty_page(has_more: bool, before_offset: u64) -> SessionChatTailPage {
+        SessionChatTailPage::Page {
+            codex_stats: None,
+            messages: Vec::new(),
+            lifecycle: None,
+            has_more,
+            before_offset,
+        }
+    }
+
     #[test]
     fn idle_skip_reads_after_save_growth_and_wider_limit_hit_cache_without_rereading() {
         use std::io::Write;
         use std::sync::atomic::{AtomicUsize, Ordering};
 
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("idle-after-save.jsonl");
-        let u1 = json!({
-            "type": "user",
-            "uuid": "u1",
-            "parentUuid": null,
-            "timestamp": "2026-12-29T10:00:00.000Z",
-            "message": {"role": "user", "content": "one"}
-        });
-        let a1 = json!({
-            "type": "assistant",
-            "uuid": "a1",
-            "parentUuid": "u1",
-            "timestamp": "2026-12-29T10:00:01.000Z",
-            "message": {"role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": "two"}]}
-        });
-        let u2 = json!({
-            "type": "user",
-            "uuid": "u2",
-            "parentUuid": "a1",
-            "timestamp": "2026-12-29T10:00:02.000Z",
-            "message": {"role": "user", "content": "three"}
-        });
-        let a2 = json!({
-            "type": "assistant",
-            "uuid": "a2",
-            "parentUuid": "u2",
-            "timestamp": "2026-12-29T10:00:03.000Z",
-            "message": {"role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": "four"}]}
-        });
-        std::fs::write(&path, format!("{u1}\n{a1}\n{u2}\n{a2}\n")).unwrap();
+        for attempt in 0..8 {
+            let start_counters = shared_cache_counters();
+            let dir = tempfile::tempdir().expect("tempdir");
+            let path = dir.path().join("idle-after-save.jsonl");
+            let u1 = json!({
+                "type": "user",
+                "uuid": "u1",
+                "parentUuid": null,
+                "timestamp": "2026-12-29T10:00:00.000Z",
+                "message": {"role": "user", "content": "one"}
+            });
+            let a1 = json!({
+                "type": "assistant",
+                "uuid": "a1",
+                "parentUuid": "u1",
+                "timestamp": "2026-12-29T10:00:01.000Z",
+                "message": {"role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": "two"}]}
+            });
+            let u2 = json!({
+                "type": "user",
+                "uuid": "u2",
+                "parentUuid": "a1",
+                "timestamp": "2026-12-29T10:00:02.000Z",
+                "message": {"role": "user", "content": "three"}
+            });
+            let a2 = json!({
+                "type": "assistant",
+                "uuid": "a2",
+                "parentUuid": "u2",
+                "timestamp": "2026-12-29T10:00:03.000Z",
+                "message": {"role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": "four"}]}
+            });
+            std::fs::write(&path, format!("{u1}\n{a1}\n{u2}\n{a2}\n")).unwrap();
 
-        // Part 1: Save read with a narrow limit (2), then two Skip reads with a wider limit (10)
-        // on the unchanged file. First wide Skip reads once and caches; second hits cache directly.
-        let _narrow_save = crate::session_chat_tail::read_session_chat_tail_page_with_pictures(
-            SessionChatTranscriptAgent::Claude,
-            &path,
-            2,
-            None,
-            DecodePictures::Save,
-        )
-        .unwrap();
-        let wide_reads = AtomicUsize::new(0);
-        let wide_first = tail_page(
-            SessionChatTranscriptAgent::Claude,
-            &path,
-            10,
-            None,
-            DecodePictures::Skip,
-            Location::caller(),
-            || {
-                wide_reads.fetch_add(1, Ordering::SeqCst);
-                Ok((
-                    SessionChatTailPage::Page {
-                        codex_stats: None,
-                        messages: Vec::new(),
-                        lifecycle: None,
-                        has_more: false,
-                        before_offset: 0,
-                    },
-                    None,
-                ))
-            },
-        )
-        .unwrap();
-        assert_eq!(wide_reads.load(Ordering::SeqCst), 1);
-        let wide_second = tail_page(
-            SessionChatTranscriptAgent::Claude,
-            &path,
-            10,
-            None,
-            DecodePictures::Skip,
-            Location::caller(),
-            || {
-                wide_reads.fetch_add(1, Ordering::SeqCst);
-                panic!("second wider Skip read on unchanged file must hit cache")
-            },
-        )
-        .unwrap();
-        assert_eq!(wide_reads.load(Ordering::SeqCst), 1);
-        assert!(std::sync::Arc::ptr_eq(&wide_first, &wide_second));
-
-        // Part 2: Save read (limit 10), append a new row, then two Skip reads on the grown file.
-        // First Skip grows from the cached Save entry (0 full reads) and stores the grown entry;
-        // second Skip hits cache directly (0 reads, 0 grows — identical Arc pointer).
-        let _saved_before_append =
-            crate::session_chat_tail::read_session_chat_tail_page_with_pictures(
+            // Part 1: Save read with a narrow limit (2), then two Skip reads with a wider limit (10)
+            // on the unchanged file. First wide Skip reads once and caches; second hits cache directly.
+            let _narrow_save = crate::session_chat_tail::read_session_chat_tail_page_with_pictures(
                 SessionChatTranscriptAgent::Claude,
                 &path,
-                10,
+                2,
                 None,
                 DecodePictures::Save,
             )
             .unwrap();
-        let u3 = json!({
-            "type": "user",
-            "uuid": "u3",
-            "parentUuid": "a2",
-            "timestamp": "2026-12-29T10:00:04.000Z",
-            "message": {"role": "user", "content": "five"}
-        });
-        {
-            let mut file = std::fs::OpenOptions::new()
-                .append(true)
-                .open(&path)
+            let wide_reads = AtomicUsize::new(0);
+            let wide_first = tail_page(
+                SessionChatTranscriptAgent::Claude,
+                &path,
+                10,
+                None,
+                DecodePictures::Skip,
+                Location::caller(),
+                || {
+                    wide_reads.fetch_add(1, Ordering::SeqCst);
+                    Ok((empty_page(false, 0), None))
+                },
+            )
+            .unwrap();
+            let wide_second = tail_page(
+                SessionChatTranscriptAgent::Claude,
+                &path,
+                10,
+                None,
+                DecodePictures::Skip,
+                Location::caller(),
+                || {
+                    wide_reads.fetch_add(1, Ordering::SeqCst);
+                    Ok((empty_page(false, 0), None))
+                },
+            )
+            .unwrap();
+
+            // Part 2: Save read (limit 10), append a new row, then two Skip reads on the grown file.
+            // First Skip grows from the cached Save entry (0 full reads) and stores the grown entry;
+            // second Skip hits cache directly (0 reads, 0 grows — identical Arc pointer).
+            let _saved_before_append =
+                crate::session_chat_tail::read_session_chat_tail_page_with_pictures(
+                    SessionChatTranscriptAgent::Claude,
+                    &path,
+                    10,
+                    None,
+                    DecodePictures::Save,
+                )
                 .unwrap();
-            writeln!(file, "{u3}").unwrap();
+            let u3 = json!({
+                "type": "user",
+                "uuid": "u3",
+                "parentUuid": "a2",
+                "timestamp": "2026-12-29T10:00:04.000Z",
+                "message": {"role": "user", "content": "five"}
+            });
+            {
+                let mut file = std::fs::OpenOptions::new()
+                    .append(true)
+                    .open(&path)
+                    .unwrap();
+                writeln!(file, "{u3}").unwrap();
+            }
+            let grow_reads = AtomicUsize::new(0);
+            let skip_after_append_1 = tail_page(
+                SessionChatTranscriptAgent::Claude,
+                &path,
+                10,
+                None,
+                DecodePictures::Skip,
+                Location::caller(),
+                || {
+                    grow_reads.fetch_add(1, Ordering::SeqCst);
+                    Ok((empty_page(false, 0), None))
+                },
+            )
+            .unwrap();
+            let skip_after_append_2 = tail_page(
+                SessionChatTranscriptAgent::Claude,
+                &path,
+                10,
+                None,
+                DecodePictures::Skip,
+                Location::caller(),
+                || {
+                    grow_reads.fetch_add(1, Ordering::SeqCst);
+                    Ok((empty_page(false, 0), None))
+                },
+            )
+            .unwrap();
+
+            // Retry with a fresh file if a parallel test moved the process-wide rewind or picture
+            // generation counter mid-run.
+            if shared_cache_counters() != start_counters && attempt < 7 {
+                continue;
+            }
+            assert_eq!(wide_reads.load(Ordering::SeqCst), 1);
+            assert!(std::sync::Arc::ptr_eq(&wide_first, &wide_second));
+            assert_eq!(grow_reads.load(Ordering::SeqCst), 0);
+            assert!(
+                std::sync::Arc::ptr_eq(&skip_after_append_1, &skip_after_append_2),
+                "second Skip read must return cached Arc directly without re-growing"
+            );
+            return;
         }
-        let grow_reads = AtomicUsize::new(0);
-        let skip_after_append_1 = tail_page(
-            SessionChatTranscriptAgent::Claude,
-            &path,
-            10,
-            None,
-            DecodePictures::Skip,
-            Location::caller(),
-            || {
-                grow_reads.fetch_add(1, Ordering::SeqCst);
-                panic!("first Skip read after linear append should grow instead of full read")
-            },
-        )
-        .unwrap();
-        assert_eq!(grow_reads.load(Ordering::SeqCst), 0);
-        let skip_after_append_2 = tail_page(
-            SessionChatTranscriptAgent::Claude,
-            &path,
-            10,
-            None,
-            DecodePictures::Skip,
-            Location::caller(),
-            || {
-                grow_reads.fetch_add(1, Ordering::SeqCst);
-                panic!("second Skip read on unchanged grown file must hit cache")
-            },
-        )
-        .unwrap();
-        assert_eq!(grow_reads.load(Ordering::SeqCst), 0);
-        assert!(
-            std::sync::Arc::ptr_eq(&skip_after_append_1, &skip_after_append_2),
-            "second Skip read must return cached Arc directly without re-growing"
-        );
     }
 
     #[test]
     fn alternating_small_existing_only_and_wider_skip_stay_cached_without_rereading() {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("alternating-45.jsonl");
-        let mut lines = Vec::new();
-        for idx in 1..=45 {
-            let parent = if idx == 1 {
-                Value::Null
-            } else {
-                json!(format!("u-{}", idx - 1))
-            };
-            lines.push(
-                json!({
-                    "type": "user",
-                    "uuid": format!("u-{idx}"),
-                    "parentUuid": parent,
-                    "timestamp": format!("2026-12-29T10:00:{:02}.000Z", idx % 60),
-                    "message": {"role": "user", "content": format!("msg {idx}")}
-                })
-                .to_string(),
-            );
-        }
-        std::fs::write(&path, format!("{}\n", lines.join("\n"))).unwrap();
-
-        let reads = AtomicUsize::new(0);
-        for _ in 0..20 {
-            let _ = tail_page(
-                SessionChatTranscriptAgent::Claude,
-                &path,
-                20,
-                None,
-                DecodePictures::ExistingOnly,
-                Location::caller(),
-                || {
-                    reads.fetch_add(1, Ordering::SeqCst);
-                    Ok((
-                        SessionChatTailPage::Page {
-                            codex_stats: None,
-                            messages: Vec::new(),
-                            lifecycle: None,
-                            has_more: true,
-                            before_offset: 100,
-                        },
-                        None,
-                    ))
-                },
-            )
-            .unwrap();
-            let _ = tail_page(
-                SessionChatTranscriptAgent::Claude,
-                &path,
-                400,
-                None,
-                DecodePictures::Skip,
-                Location::caller(),
-                || {
-                    reads.fetch_add(1, Ordering::SeqCst);
-                    Ok((
-                        SessionChatTailPage::Page {
-                            codex_stats: None,
-                            messages: Vec::new(),
-                            lifecycle: None,
-                            has_more: false,
-                            before_offset: 0,
-                        },
-                        None,
-                    ))
-                },
-            )
-            .unwrap();
-        }
-        assert_eq!(
-            reads.load(Ordering::SeqCst),
-            2,
-            "20 rounds of alternating small ExistingOnly (limit=20) and wider Skip (limit=400) must read disk only twice"
-        );
-    }
-
-    #[test]
-    fn growing_chat_alternating_existing_only_and_skip_grows_without_full_rereads_in_both_orders() {
-        use std::io::Write;
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        for skip_first in [true, false] {
+        for attempt in 0..8 {
+            let start_counters = shared_cache_counters();
             let dir = tempfile::tempdir().expect("tempdir");
-            let path = dir.path().join(if skip_first {
-                "growing-skip-first.jsonl"
-            } else {
-                "growing-existing-first.jsonl"
-            });
+            let path = dir.path().join("alternating-45.jsonl");
             let mut lines = Vec::new();
             for idx in 1..=45 {
                 let parent = if idx == 1 {
@@ -1226,105 +1158,193 @@ mod tests {
             }
             std::fs::write(&path, format!("{}\n", lines.join("\n"))).unwrap();
 
-            // Prime both picture slots (with real TailGrowth) plus one historical page.
-            let _ = crate::session_chat_tail::read_session_chat_tail_page_with_pictures(
-                SessionChatTranscriptAgent::Claude,
-                &path,
-                20,
-                None,
-                DecodePictures::ExistingOnly,
-            )
-            .unwrap();
-            let _ = crate::session_chat_tail::read_session_chat_tail_page_with_pictures(
-                SessionChatTranscriptAgent::Claude,
-                &path,
-                400,
-                None,
-                DecodePictures::Skip,
-            )
-            .unwrap();
-            let hist_offset = std::fs::metadata(&path).unwrap().len() / 2;
-            let _ = crate::session_chat_tail::read_session_chat_tail_page_with_pictures(
-                SessionChatTranscriptAgent::Claude,
-                &path,
-                10,
-                Some(hist_offset),
-                DecodePictures::Skip,
-            )
-            .unwrap();
+            let reads = AtomicUsize::new(0);
+            for _ in 0..20 {
+                let _ = tail_page(
+                    SessionChatTranscriptAgent::Claude,
+                    &path,
+                    20,
+                    None,
+                    DecodePictures::ExistingOnly,
+                    Location::caller(),
+                    || {
+                        reads.fetch_add(1, Ordering::SeqCst);
+                        Ok((empty_page(true, 100), None))
+                    },
+                )
+                .unwrap();
+                let _ = tail_page(
+                    SessionChatTranscriptAgent::Claude,
+                    &path,
+                    400,
+                    None,
+                    DecodePictures::Skip,
+                    Location::caller(),
+                    || {
+                        reads.fetch_add(1, Ordering::SeqCst);
+                        Ok((empty_page(false, 0), None))
+                    },
+                )
+                .unwrap();
+            }
+            if shared_cache_counters() != start_counters && attempt < 7 {
+                continue;
+            }
+            assert_eq!(
+                reads.load(Ordering::SeqCst),
+                2,
+                "20 rounds of alternating small ExistingOnly (limit=20) and wider Skip (limit=400) must read disk only twice"
+            );
+            return;
+        }
+    }
 
-            let full_reads = AtomicUsize::new(0);
-            for round in 1..=6 {
-                let idx = 45 + round;
-                let row = json!({
-                    "type": "user",
-                    "uuid": format!("u-{idx}"),
-                    "parentUuid": format!("u-{}", idx - 1),
-                    "timestamp": format!("2026-12-29T10:01:{:02}.000Z", round),
-                    "message": {"role": "user", "content": format!("grown {idx}")}
-                });
-                {
-                    let mut file = std::fs::OpenOptions::new()
-                        .append(true)
-                        .open(&path)
-                        .unwrap();
-                    writeln!(file, "{row}").unwrap();
-                }
+    #[test]
+    fn growing_chat_alternating_existing_only_and_skip_grows_without_full_rereads_in_both_orders() {
+        use std::io::Write;
+        use std::sync::atomic::{AtomicUsize, Ordering};
 
-                let order = if skip_first {
-                    [
-                        (400usize, DecodePictures::Skip),
-                        (20, DecodePictures::ExistingOnly),
-                    ]
+        for skip_first in [true, false] {
+            for attempt in 0..8 {
+                let start_counters = shared_cache_counters();
+                let dir = tempfile::tempdir().expect("tempdir");
+                let path = dir.path().join(if skip_first {
+                    "growing-skip-first.jsonl"
                 } else {
-                    [
-                        (20usize, DecodePictures::ExistingOnly),
-                        (400, DecodePictures::Skip),
-                    ]
-                };
-                for (limit, mode) in order {
-                    let page = tail_page(
-                        SessionChatTranscriptAgent::Claude,
-                        &path,
-                        limit,
-                        None,
-                        mode,
-                        Location::caller(),
-                        || {
-                            full_reads.fetch_add(1, Ordering::SeqCst);
-                            panic!(
-                                "round {round} (skip_first={skip_first}, mode={mode:?}, limit={limit}) should grow incrementally without full read"
-                            )
-                        },
-                    )
-                    .unwrap();
-                    let SessionChatTailPage::Page { messages, .. } = &*page else {
-                        panic!("expected Page");
+                    "growing-existing-first.jsonl"
+                });
+                let mut lines = Vec::new();
+                for idx in 1..=45 {
+                    let parent = if idx == 1 {
+                        Value::Null
+                    } else {
+                        json!(format!("u-{}", idx - 1))
                     };
-                    assert_eq!(
-                        messages.last().map(|m| m.id.as_str()),
-                        Some(format!("u-{idx}").as_str())
+                    lines.push(
+                        json!({
+                            "type": "user",
+                            "uuid": format!("u-{idx}"),
+                            "parentUuid": parent,
+                            "timestamp": format!("2026-12-29T10:00:{:02}.000Z", idx % 60),
+                            "message": {"role": "user", "content": format!("msg {idx}")}
+                        })
+                        .to_string(),
                     );
                 }
+                std::fs::write(&path, format!("{}\n", lines.join("\n"))).unwrap();
 
-                // Historical page must still hit cache after BOTH slots caught up to this version.
-                let _ = tail_page(
+                // Prime both picture slots (with real TailGrowth) plus one historical page.
+                let _ = crate::session_chat_tail::read_session_chat_tail_page_with_pictures(
+                    SessionChatTranscriptAgent::Claude,
+                    &path,
+                    20,
+                    None,
+                    DecodePictures::ExistingOnly,
+                )
+                .unwrap();
+                let _ = crate::session_chat_tail::read_session_chat_tail_page_with_pictures(
+                    SessionChatTranscriptAgent::Claude,
+                    &path,
+                    400,
+                    None,
+                    DecodePictures::Skip,
+                )
+                .unwrap();
+                let hist_offset = std::fs::metadata(&path).unwrap().len() / 2;
+                let _ = crate::session_chat_tail::read_session_chat_tail_page_with_pictures(
                     SessionChatTranscriptAgent::Claude,
                     &path,
                     10,
                     Some(hist_offset),
                     DecodePictures::Skip,
-                    Location::caller(),
-                    || {
-                        full_reads.fetch_add(1, Ordering::SeqCst);
-                        panic!(
-                            "historical page must remain cached after both slots grew (round {round}, skip_first={skip_first})"
-                        )
-                    },
                 )
                 .unwrap();
+
+                let full_reads = AtomicUsize::new(0);
+                let mut last_ids_ok = true;
+                for round in 1..=6 {
+                    let idx = 45 + round;
+                    let row = json!({
+                        "type": "user",
+                        "uuid": format!("u-{idx}"),
+                        "parentUuid": format!("u-{}", idx - 1),
+                        "timestamp": format!("2026-12-29T10:01:{:02}.000Z", round),
+                        "message": {"role": "user", "content": format!("grown {idx}")}
+                    });
+                    {
+                        let mut file = std::fs::OpenOptions::new()
+                            .append(true)
+                            .open(&path)
+                            .unwrap();
+                        writeln!(file, "{row}").unwrap();
+                    }
+
+                    let order = if skip_first {
+                        [
+                            (400usize, DecodePictures::Skip),
+                            (20, DecodePictures::ExistingOnly),
+                        ]
+                    } else {
+                        [
+                            (20usize, DecodePictures::ExistingOnly),
+                            (400, DecodePictures::Skip),
+                        ]
+                    };
+                    for (limit, mode) in order {
+                        let page = tail_page(
+                            SessionChatTranscriptAgent::Claude,
+                            &path,
+                            limit,
+                            None,
+                            mode,
+                            Location::caller(),
+                            || {
+                                full_reads.fetch_add(1, Ordering::SeqCst);
+                                Ok((empty_page(false, 0), None))
+                            },
+                        )
+                        .unwrap();
+                        let SessionChatTailPage::Page { messages, .. } = &*page else {
+                            last_ids_ok = false;
+                            continue;
+                        };
+                        if messages.last().map(|m| m.id.as_str())
+                            != Some(format!("u-{idx}").as_str())
+                        {
+                            last_ids_ok = false;
+                        }
+                    }
+
+                    // Historical page must still hit cache after BOTH slots caught up to this version.
+                    let _ = tail_page(
+                        SessionChatTranscriptAgent::Claude,
+                        &path,
+                        10,
+                        Some(hist_offset),
+                        DecodePictures::Skip,
+                        Location::caller(),
+                        || {
+                            full_reads.fetch_add(1, Ordering::SeqCst);
+                            Ok((empty_page(true, hist_offset), None))
+                        },
+                    )
+                    .unwrap();
+                }
+
+                if shared_cache_counters() != start_counters && attempt < 7 {
+                    continue;
+                }
+                assert_eq!(
+                    full_reads.load(Ordering::SeqCst),
+                    0,
+                    "growing alternating chat (skip_first={skip_first}) must grow incrementally without full reads"
+                );
+                assert!(
+                    last_ids_ok,
+                    "each grown page must include the newly appended row (skip_first={skip_first})"
+                );
+                break;
             }
-            assert_eq!(full_reads.load(Ordering::SeqCst), 0);
         }
     }
 }
