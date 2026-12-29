@@ -602,6 +602,7 @@ fn checkup(
                 parked_quiet: pilot.quiet_parked.is_some(),
                 capped: pilot.capped.map(Kind::words),
                 carried_on_at: pilot.carried_on_at,
+                job_ran_at: pilot.job_ran_at,
             },
             seen,
             period_ms,

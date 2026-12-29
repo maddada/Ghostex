@@ -36,6 +36,8 @@ pub(super) struct Look<'a> {
     pub capped: Option<&'static str>,
     /// When Autopilot last told it to carry on.
     pub carried_on_at: Option<i64>,
+    /// When the background job it waits on was last seen running.
+    pub job_ran_at: Option<i64>,
 }
 
 /// What Autopilot's log says about one session in the last hour.
@@ -184,18 +186,20 @@ pub(super) fn look(
             look.session,
         ));
     }
-    // "I wait on …" with nothing running, for longer than a check-up.
+    // "I wait on …" with nothing running, for longer than a check-up after the rules' own reminder
+    // was due: that one comes an idle round after its words or its job's end.
     if !working {
         let last = words.last().map(|(text, _)| text.as_str());
-        let ended = newest_words?;
-        if now - ended >= period_ms
+        let said_at = newest_words?;
+        let waits_since = said_at.max(look.job_ran_at.unwrap_or(said_at));
+        if now - waits_since >= period_ms + crate::coordinators::idle_round_ms()
             && crate::coordinators::session_idle_reason(look.session, last, false, look.idle_path)
                 == Some(IdleWaitReason::SaidWaiting)
         {
             return Some(why(
                 &format!(
                     "It said it waits on something {} ago, and nothing of it is running.",
-                    minutes(now - ended)
+                    minutes(now - said_at)
                 ),
                 look.gate,
                 look.session,
