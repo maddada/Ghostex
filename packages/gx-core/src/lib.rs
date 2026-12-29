@@ -311,6 +311,7 @@ pub use crate::sidebar_ui::{
 };
 pub use crate::sidebar_view::copies_on_other_computers;
 pub use crate::sidebar_view::extension_panel;
+pub use crate::sidebar_view::ghostex_ai_status;
 pub use crate::sidebar_view::MergedProjectRow;
 pub use crate::sidebar_view::{
     armed_actions_by_session, close_project_group_is_active, close_project_successor_candidates,
@@ -338,7 +339,7 @@ pub use crate::sidebar_view::{
     SidebarRevealPlan, SidebarSettings, SidebarUiState, SidebarUpdateWork, SidebarView,
     SidebarViewModel, Space, SpaceFirstProject, SpaceSavedIcon, SpaceSleepPlan, SpaceSleepPlans,
     SpaceSleepScope, SpaceSwitchFocus, SpaceView, SpacesState, SuggestedSessionLink, TagListItem,
-    TagListItemKind, TagPresentation, ThreadTally, TreeDropTarget, UnavailableState,
+    TagListItemKind, TagPresentation, ThreadTally, TileStatus, TreeDropTarget, UnavailableState,
     WorkGithubIssue, WorkLinearIssue, WorkLinearProject, WorkPullRequest, WorktreeView,
     ACTIVE_RECENT_MS, ACTIVE_SPACE_ID, ACTIVE_SPACE_LABEL, ARMED_ACTION_CLOSE_AFTER_DONE,
     ARMED_ACTION_DELAYED_SEND, DAEMON_RETRY_INTERVAL_MS, HOME_SPACE_ID, HOME_SPACE_LABEL,
