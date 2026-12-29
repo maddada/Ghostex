@@ -16,6 +16,7 @@ use super::super::super::fields::{
 use super::super::super::page::TITLE_ROW_HEIGHT;
 use super::super::super::palette::SettingsPalette;
 use super::data::{Account, AccountsState, provider_label};
+use super::settled::Notice;
 use super::widgets::{account_logo, account_text};
 use super::{AccountsTab, Pane};
 use ghostex_i18n::{tr, tr_args};
@@ -512,9 +513,11 @@ impl AccountsTab {
         }
         for provider in chats.iter().copied() {
             let accounts = self.settled.in_order(data.listed(provider));
+            // An answer that comes once the list stands shows its card the next time.
             let year = (provider == "claude" && !accounts.is_empty())
                 .then(|| self.render_year_card(p, data, cx))
-                .flatten();
+                .flatten()
+                .filter(|_| self.settled.on_top(Notice::Year));
             sections.extend(
                 self.render_account_list(p, Some(provider), &accounts, year, window, cx)
                     .map(|list| (format!("accounts-{provider}"), list)),
