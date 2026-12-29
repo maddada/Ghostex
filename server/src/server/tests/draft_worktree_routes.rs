@@ -364,10 +364,21 @@ async fn a_new_chat_that_anyone_else_ever_opened_stays() {
     assert!(!is_unused(&state, &chat, false) && !is_unused(&state, &chat, true));
     assert_eq!(leave(&state, &chat, false).await, json!(false));
 
+    // The window read it over this computer's link, where it goes by its own computer's id.
+    use crate::new_chat_openers::{note_in, TERMINAL};
+    let server = &state.metadata.server_id;
+    let chat = new_chat(&state);
+    note_in(&state.paths, server, NEW, id_of(&chat), "S9here");
+    assert!(!is_unused(&state, &chat, false));
+    let params = json!({
+        "projectId": NEW, "sessionId": id_of(&chat), "finish": true, "moved": true,
+        "unused": true, "shownBy": [OWN[0], "S9here"],
+    });
+    let left = call(&state, "/api/draftWorktree", params).await;
+    assert_eq!(left["closed"], json!(true));
+
     // Someone looked at its terminal.
     let chat = new_chat(&state);
-    let server = &state.metadata.server_id;
-    use crate::new_chat_openers::{note_in, TERMINAL};
     note_in(&state.paths, server, NEW, id_of(&chat), TERMINAL);
     assert!(!is_unused(&state, &chat, false));
 

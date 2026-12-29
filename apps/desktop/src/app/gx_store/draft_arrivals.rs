@@ -483,7 +483,19 @@ impl GhostexGpuiApp {
         #[cfg(ghostex_web)]
         let held_as = self.shown_sessions.holder_id.clone();
         let came_back = !held_before_as.is_empty();
-        let shown_by: Vec<String> = held_before_as.into_iter().chain(held_as).collect();
+        // What this window read over a computer's link, that computer knows by this computer's id.
+        // So it can't tell a second window here, and after a restart that id counts as another's.
+        let store = self.gx_store.core.presentation();
+        let here = store
+            .machine(&MachineId::Local)
+            .and_then(|machine| machine.loaded())
+            .map(|loaded| loaded.server_id.clone())
+            .filter(|id| !came_back && !id.is_empty());
+        let shown_by: Vec<String> = held_before_as
+            .into_iter()
+            .chain(held_as)
+            .chain(here)
+            .collect();
         let params = json!({
             "projectId": session.project_id,
             "sessionId": session.session_id,
