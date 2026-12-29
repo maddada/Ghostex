@@ -226,7 +226,9 @@ pub(crate) async fn approve_on(
             .await;
         if let Some((transport, request)) = found {
             return background
-                .spawn(async move { owner_security::approve_request(&transport, &request) })
+                .spawn(
+                    async move { owner_security::approve_request(&transport, &request, started) },
+                )
                 .await;
         }
         if started.elapsed() > REQUEST_WAIT {

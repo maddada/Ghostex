@@ -1617,6 +1617,7 @@
  "Grok Build on this computer is signed out or its sign-in expired, so Ghostex can't read its usage.": "Grok Build est déconnecté sur cet ordinateur ou sa connexion a expiré, donc Ghostex ne peut pas lire son utilisation.",
  "Grok Build works with one account per computer: the one it is signed in to here. Ghostex shows its plan usage in the sidebar and here.": "Grok Build fonctionne avec un seul compte par ordinateur : celui auquel il est connecté ici. Ghostex affiche l'utilisation de son forfait dans la barre latérale et ici.",
  "Group by tags": "Grouper par étiquettes",
+ "Group deleted": "Groupe supprimé",
  "Group projects into Spaces and switch between them from a row of icons at the top of the sidebar, or by swiping. Spaces starts off on new installs. Turning it off keeps your saved Spaces.": "Regroupez les projets en Spaces et passez de l'un à l'autre depuis une rangée d'icônes en haut de la barre latérale, ou en balayant. Les Spaces sont désactivés sur les nouvelles installations. Les désactiver conserve vos Spaces enregistrés.",
  "Guards & limits": "Garde-fous et limites",
  "HTML, SVG and PDF": "HTML, SVG et PDF",
@@ -10805,5 +10806,19 @@
  "Ask the agent for the file's full path, then download that.": "Demande à l’agent le chemin complet du fichier, puis télécharge-le.",
  "Ghostex can't play this kind of file": "Ghostex ne peut pas lire ce type de fichier",
  "Download it to play it on this computer.": "Télécharge-le pour le lire sur cet ordinateur.",
- "Open it on {computer}.": "Ouvre-le sur {computer}."
+ "Open it on {computer}.": "Ouvre-le sur {computer}.",
+ "Check out Flow mode": "Découvrir Flow",
+ "Classic goes away in a coming version.": "Classique disparaîtra dans une prochaine version.",
+ "Classic goes away in a coming version. Write what you still need it for.": "Classique disparaîtra dans une prochaine version. Écrivez pourquoi vous en avez encore besoin.",
+ "From now on you find it here.": "Vous le trouverez désormais ici.",
+ "Hide it. It stays in the sidebar's menu.": "Masquer. Il reste dans le menu de la barre latérale.",
+ "It could not be sent. Your text is still here.": "L'envoi a échoué. Votre texte est toujours là.",
+ "It is issue #{number} on GitHub now. You can follow it there.": "C'est maintenant l'issue #{number} sur GitHub. Vous pouvez la suivre là-bas.",
+ "Something keeps me on Classic": "Quelque chose me retient dans Classique",
+ "Thank you, it is sent": "Merci, c'est envoyé",
+ "What do you miss in Flow, or what does it do worse?": "Qu'est-ce qui vous manque dans Flow, ou qu'est-ce qu'il fait moins bien ?",
+ "What keeps you on Classic?": "Qu'est-ce qui vous retient dans Classique ?",
+ "Your chats sit side by side instead of behind tabs, with files, changes and web pages next to them.": "Vos chats sont côte à côte au lieu d'être derrière des onglets, avec les fichiers, les modifications et les pages web à côté.",
+ "Your text will be public on GitHub, with your Ghostex version and your system. Nothing else is sent.": "Votre texte sera public sur GitHub, avec votre version de Ghostex et votre système. Rien d'autre n'est envoyé.",
+ "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.": "En changeant, vous gardez vos chats, projets, Spaces, épingles et réglages. Tant que Classique existe, vous pouvez revenir : désactivez Flow dans Paramètres > Flow."
 }
