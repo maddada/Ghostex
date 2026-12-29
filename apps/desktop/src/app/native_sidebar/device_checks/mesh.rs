@@ -535,6 +535,11 @@ pub(super) async fn call(target: Target, name: &str, mut params: Value) -> Resul
                     "Your request was denied on {name}. Restart Ghostex to ask again.",
                     &[("name", name)],
                 )
+            } else if elsewhere && e.message.starts_with(ASK_EXPIRED) {
+                ghostex_i18n::tr_args(
+                    "Nobody pressed Approve on {name}. Try again.",
+                    &[("name", name)],
+                )
             } else if e.message.starts_with(ASK_EXPIRED) || elsewhere && e.unanswered {
                 no_answer(name)
             } else if elsewhere && e.message.starts_with(NOT_OWNER) {

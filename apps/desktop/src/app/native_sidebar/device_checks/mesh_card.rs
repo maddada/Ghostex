@@ -16,6 +16,7 @@ use super::mesh::{Ask, Candidate, Operation, Shown};
 use super::*;
 use crate::app::gx_chat::session_directory::{computer_icon, this_computer_icon};
 use crate::app::owner_security::computer_keys::ComputerKeys;
+use crate::app::owner_security::{HeldBack, held_back};
 use crate::app::window::native_modal_kit::ComputerGlyph;
 use crate::app::window::native_modal_kit::{
     RowSwitchA11y, RowToggle, SwitchOff, SwitchRowExt as _, SwitchShape, bind_press, draw_switch,
@@ -946,7 +947,15 @@ impl GhostexGpuiApp {
                 ghostex_i18n::tr_args("Has the same Ghostex id as {name}", &[("name", twin)])
             } else if wish {
                 menu.insert(0, dont_add(server.as_deref().unwrap_or_default()));
-                joins_line(old)
+                // It doesn't come in by itself after a no: the user has to press again.
+                let target = new.as_ref().and_then(|new| new.target.as_ref());
+                match target.filter(|_| !old).and_then(held_back) {
+                    Some(why) => {
+                        add = new.filter(|_| may_add);
+                        held_back_line(why).to_owned()
+                    }
+                    None => joins_line(old),
+                }
             } else if let Some(block) = block {
                 menu.clear();
                 if let Some(new) = new.filter(|_| may_add && !old) {
@@ -1154,6 +1163,15 @@ fn joins_line(old: bool) -> String {
         super::computer_use::NEEDS_UPDATE.into()
     } else {
         "Comes in when it’s back".into()
+    }
+}
+
+/// Why a computer the user wants here doesn't come in by itself.
+fn held_back_line(why: HeldBack) -> &'static str {
+    match why {
+        HeldBack::TooMany => "Takes no more requests for now",
+        HeldBack::Denied => "Your request was denied",
+        HeldBack::Lapsed => "Nobody pressed Approve there",
     }
 }
 

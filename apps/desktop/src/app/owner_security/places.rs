@@ -5,11 +5,68 @@ use super::{
     OWN_OWNER_KEY_IDS, TEST_COPY_LABEL, Transport, in_security_flow, machine_and_host,
     offered_unlock_title, re_added, rpc, text, this_computer_name, with_session,
 };
+#[cfg(not(ghostex_web))]
+use crate::app::model::GpuiRemoteGxserverRequestTarget;
 use serde_json::{Value, json};
+
+/// An answer that keeps this app from asking on another computer until the user presses again.
+#[cfg(not(ghostex_web))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HeldBack {
+    /// It takes no more asks for now.
+    TooMany,
+    Denied,
+    /// Nobody answered the ask there in time.
+    Lapsed,
+}
+
+/// What `target`'s computer last answered this app's ask, when that ended it. Only for the words
+/// on a page: reading it asks nothing and changes nothing.
+#[cfg(not(ghostex_web))]
+pub(crate) fn held_back(target: &GpuiRemoteGxserverRequestTarget) -> Option<HeldBack> {
+    with_session(&Transport::Remote(target.clone()).key(), |session| {
+        if session.token.is_some() || session.waiting_approval.is_some() {
+            None
+        } else if session.flooded.is_some() {
+            Some(HeldBack::TooMany)
+        } else if session.gave_up {
+            Some(if session.lapsed {
+                HeldBack::Lapsed
+            } else {
+                HeldBack::Denied
+            })
+        } else {
+            None
+        }
+    })
+}
 
 /// Why this app can't make a code or approve on `transport`'s gxserver yet: its owner key waits
 /// for an Approve there, or that Approve was denied or lapsed. `None` when neither.
 pub(super) fn owner_refusal(transport: &Transport) -> Option<String> {
+    refusal(
+        transport,
+        "Open the pairing code again to retry.",
+        |computer| {
+            format!(
+                "Then you can show {computer}'s pairing code and approve its devices from here."
+            )
+        },
+    )
+}
+
+/// [`owner_refusal`] for a click on a page, which the user makes again once this app is approved.
+pub(super) fn page_click_refusal(transport: &Transport) -> Option<String> {
+    refusal(transport, "Try again to ask once more.", |_| {
+        "Then try again here.".to_string()
+    })
+}
+
+fn refusal(
+    transport: &Transport,
+    ask_again: &str,
+    then: impl Fn(&str) -> String,
+) -> Option<String> {
     let (waiting, gave_up, lapsed, words, is_pin, flooded, offered) =
         with_session(&transport.key(), |session| {
             if session.token.is_some() {
@@ -30,7 +87,7 @@ pub(super) fn owner_refusal(transport: &Transport) -> Option<String> {
             return flooded;
         }
         return Some(if lapsed {
-            "The approval request expired. Open the pairing code again to retry.".to_string()
+            format!("The approval request expired. {ask_again}")
         } else {
             "The request to manage devices was denied. Restart Ghostex to ask again.".to_string()
         });
@@ -39,7 +96,8 @@ pub(super) fn owner_refusal(transport: &Transport) -> Option<String> {
         let (computer, _) = machine_and_host(transport);
         let title = offered_unlock_title(transport);
         return Some(format!(
-            "First approve \"{title}\" on this Mac. Then you can show {computer}'s pairing code and approve its devices from here."
+            "First approve \"{title}\" on this Mac. {}",
+            then(&computer)
         ));
     }
 
@@ -70,7 +128,8 @@ pub(super) fn owner_refusal(transport: &Transport) -> Option<String> {
         Transport::Remote(_) => {
             let there = machine_and_host(transport).0;
             format!(
-                "In Ghostex on {place} approve \"Let {me} manage {there}?\" first, only if it shows {check_phrase}. Then you can show {there}'s pairing code and approve its devices from here."
+                "In Ghostex on {place} approve \"Let {me} manage {there}?\" first, only if it shows {check_phrase}. {}",
+                then(&there)
             )
         }
     })
