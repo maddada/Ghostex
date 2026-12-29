@@ -49,6 +49,8 @@ mod cloud_providers;
 mod cloud_spend;
 mod cloud_state;
 mod first_visit;
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+mod kept_tests;
 mod last_answers;
 mod model;
 mod notices;
@@ -59,6 +61,7 @@ mod run_boxes;
 mod service_groups;
 
 pub(crate) use cloud_logins::CLAUDE_TOKENS_URL;
+use cloud_state::{AGENTBOX_BOXES, AGENTBOX_STATUS};
 use last_answers::waiting_words;
 use model::{BoxRow, ProviderKind, StatusSummary, provider_rows, status_summary};
 use rows::{Line, Row, RowIcon, price_block};
@@ -100,6 +103,9 @@ pub(crate) struct CloudBoxesTab {
     boxes: Option<Vec<BoxRow>>,
     boxes_error: Option<String>,
     boxes_loading: bool,
+    /// A box was stopped or destroyed while the list was being read: that answer can still have it,
+    /// so it isn't used and another read follows.
+    boxes_overtaken: bool,
     /// Re-reads the status while a setup step started here may still be running.
     watch: Option<Task<()>>,
     watch_until: Option<Instant>,
@@ -128,7 +134,14 @@ impl HasMoreMenu for CloudBoxesTab {
 
 impl CloudBoxesTab {
     fn new(store: Entity<SettingsStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        cx.observe(&store, |page: &mut Self, store, cx| {
+            // A link's section that still waits for the first answers ends when the user leaves.
+            if store.read(cx).active_tab() != SettingsTabId::CloudBoxes {
+                page.cloud.linked = None;
+            }
+            cx.notify();
+        })
+        .detach();
         // The card that raises the daily limit is answered in another window.
         cx.observe_window_activation(window, |page: &mut Self, window, cx| {
             if window.is_window_active() {
@@ -159,6 +172,7 @@ impl CloudBoxesTab {
             boxes: last.as_mut().and_then(|last| last.agentbox_boxes.take()),
             boxes_error: None,
             boxes_loading: false,
+            boxes_overtaken: false,
             watch: None,
             watch_until: None,
             adding_server,
@@ -216,6 +230,7 @@ impl CloudBoxesTab {
                     page.status_loading = false;
                     match result {
                         Ok(status) => {
+                            page.cloud.note_answer(AGENTBOX_STATUS, true);
                             page.status = Some(status);
                             page.status_error = None;
                             // Something the user started or asked for may have changed it.
@@ -223,6 +238,7 @@ impl CloudBoxesTab {
                             page.remember_answers();
                         }
                         Err(error) => {
+                            page.cloud.note_answer(AGENTBOX_STATUS, false);
                             page.status_error = Some(if error.trim().is_empty() {
                                 "gxserver did not answer.".to_string()
                             } else {
@@ -253,13 +269,19 @@ impl CloudBoxesTab {
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
                     page.boxes_loading = false;
+                    if std::mem::take(&mut page.boxes_overtaken) {
+                        page.load_boxes(cx);
+                        return;
+                    }
                     match result {
                         Ok(list) => {
+                            page.cloud.note_answer(AGENTBOX_BOXES, true);
                             page.boxes = Some(model::box_rows(&list));
                             page.boxes_error = None;
                             page.remember_answers();
                         }
                         Err(error) => {
+                            page.cloud.note_answer(AGENTBOX_BOXES, false);
                             page.boxes_error = Some(if error.trim().is_empty() {
                                 "gxserver did not answer.".to_string()
                             } else {
@@ -589,14 +611,15 @@ impl CloudBoxesTab {
             .collect();
         let missing = summary.installed == Some(false) || summary.too_old.is_some();
         if connected && (missing || (checking && !was_on)) && summary.supported {
+            let held = self.cloud.held(AGENTBOX_STATUS);
             let button = settings_button(
                 p,
                 "cloud-boxes-install",
                 if installed { "Update…" } else { "Install…" },
                 None,
                 ButtonVariant::Outline,
-                false,
-                None,
+                held.is_some(),
+                held.map(Into::into),
                 |page: &mut Self, _window, cx| page.run_terminal_command("install", &[], cx),
                 cx,
             );

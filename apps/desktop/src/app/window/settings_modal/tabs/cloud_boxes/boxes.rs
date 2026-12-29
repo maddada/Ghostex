@@ -6,6 +6,7 @@ use super::super::super::fields::{
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_gxserver_rpc;
+use super::cloud_state::AGENTBOX_BOXES;
 use super::model::{BoxRow, agent_label, provider_label, state_label};
 use super::rows::stale_note;
 use super::{CloudBoxesTab, info_row};
@@ -86,7 +87,12 @@ impl CloudBoxesTab {
     }
 
     /// `stop` keeps the box's work; `destroy` removes the box.
-    fn change_box(&mut self, name: String, action: &'static str, cx: &mut Context<Self>) {
+    pub(super) fn change_box(
+        &mut self,
+        name: String,
+        action: &'static str,
+        cx: &mut Context<Self>,
+    ) {
         self.busy_boxes.insert(name.clone());
         self.confirm_destroy = None;
         cx.notify();
@@ -118,6 +124,7 @@ impl CloudBoxesTab {
                         ),
                         Err(error) => page.toast("error", &format!("{failed} {name}"), &error, cx),
                     }
+                    page.boxes_overtaken = page.boxes_loading;
                     page.load_boxes(cx);
                     cx.notify();
                 });
@@ -198,7 +205,13 @@ impl CloudBoxesTab {
     }
 
     fn box_row(&mut self, p: &SettingsPalette, row: &BoxRow, cx: &mut Context<Self>) -> AnyElement {
-        let busy = self.busy_boxes.contains(&row.name);
+        // Why nothing can be pressed.
+        let wait: Option<SharedString> = if self.busy_boxes.contains(&row.name) {
+            Some("Working…".into())
+        } else {
+            self.cloud.held(AGENTBOX_BOXES).map(SharedString::from)
+        };
+        let busy = wait.is_some();
         let running = is_running(row);
         let mut facts: Vec<String> = Vec::new();
         if let Some(agent) = &row.agent {
@@ -226,11 +239,7 @@ impl CloudBoxesTab {
             Some(ICON_EXTERNAL),
             ButtonVariant::Outline,
             busy || !has_web_app,
-            Some(if busy {
-                "Working…".into()
-            } else {
-                "This box has no web app.".into()
-            }),
+            Some((wait.clone()).unwrap_or_else(|| "This box has no web app.".into())),
             move |page: &mut Self, _window, cx| page.open_box_web_app(open_row.clone(), cx),
             cx,
         )];
@@ -243,7 +252,7 @@ impl CloudBoxesTab {
                 Some(ICON_STOP),
                 ButtonVariant::Ghost,
                 busy,
-                Some("Working…".into()),
+                wait.clone(),
                 move |page: &mut Self, _window, cx| page.change_box(stop_name.clone(), "stop", cx),
                 cx,
             ));
@@ -256,7 +265,7 @@ impl CloudBoxesTab {
             Some(ICON_TRASH),
             ButtonVariant::Ghost,
             busy,
-            Some("Working…".into()),
+            wait,
             move |page: &mut Self, _window, cx| {
                 page.confirm_destroy = if page.confirm_destroy.as_deref() == Some(&destroy_name) {
                     None

@@ -2,7 +2,8 @@
 //! Everything of `/api/cloudBoxes` that the page starts with comes from gxserver's own database, so
 //! the page is drawn once, when all of it is there: a notice, a longer list or another set of
 //! services would push what stands below it. `agentbox doctor` can take many seconds; its row and
-//! the Advanced part keep their own room. Opened again, the page starts with what it knew.
+//! the Advanced part keep their own room. Opened again, the page starts with what it knew, which is
+//! only drawn: its buttons wait for this visit's own answer (`CloudState::held`).
 use super::super::super::fields::{keep_answer, last_answer};
 use super::super::super::palette::SettingsPalette;
 use super::CloudBoxesTab;
@@ -88,6 +89,23 @@ impl CloudState {
     }
 }
 
+/// The accounts without the page of a sign-in that is under way: it belongs to that sign-in, which
+/// can be over by the next visit.
+fn without_sign_in_pages(mut logins: Vec<CloudAgentLogin>) -> Vec<CloudAgentLogin> {
+    for login in &mut logins {
+        login.auth_url = None;
+    }
+    logins
+}
+
+/// The boxes without the address of what runs in them: it can carry a key, and it ends with the box.
+fn without_addresses(mut boxes: Vec<BoxRow>) -> Vec<BoxRow> {
+    for row in &mut boxes {
+        row.web_url = None;
+    }
+    boxes
+}
+
 impl CloudBoxesTab {
     /// Keeps what the page knows for the next time it opens.
     pub(super) fn remember_answers(&self) {
@@ -97,13 +115,13 @@ impl CloudBoxesTab {
             spend: cloud.spend.clone(),
             boxes: cloud.boxes.clone(),
             run_boxes: cloud.run_boxes.clone(),
-            logins: cloud.logins.clone(),
+            logins: cloud.logins.clone().map(without_sign_in_pages),
             limit: cloud.limit.clone(),
             sizes: cloud.sizes.clone(),
             prices: cloud.prices.clone(),
             about: cloud.about.clone(),
             agentbox: self.status.clone(),
-            agentbox_boxes: self.boxes.clone(),
+            agentbox_boxes: self.boxes.clone().map(without_addresses),
         };
         keep_answer(PAGE, None, KEY, answers);
     }

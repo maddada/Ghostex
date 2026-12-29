@@ -711,6 +711,8 @@ pub(crate) struct GpuiAppToastWindow {
     pub(crate) hovered_switch_button: Option<&'static str>,
     /// The chat the stack sat above in the last frame (window/toast/placement.rs).
     above: std::cell::Cell<Option<gpui::EntityId>>,
+    /// The Settings window draws the stack ([`Self::drawn_by_settings`]).
+    over_settings: bool,
 }
 
 impl GpuiAppToastWindow {
@@ -1217,5 +1219,31 @@ mod repeat_tests {
         )
         .expect("progress toasts update by their own id");
         assert_eq!(again.id, "p2");
+    }
+
+    #[cfg(feature = "modal-demo-snapshot")]
+    #[gpui::test]
+    fn a_toast_that_changes_windows_no_longer_waits_for_the_pointer(cx: &mut gpui::TestAppContext) {
+        let stack = cx.update(|cx| {
+            cx.new(|_| GpuiAppToastWindow {
+                app: gpui::WeakEntity::new_invalid(),
+                toasts: vec![toast("a", GpuiAppToastLevel::Error, TITLE, TEXT)],
+                hovered_toast_id: None,
+                hovered_switch_button: None,
+                above: Default::default(),
+                over_settings: true,
+            })
+        });
+        let hovered = |over_settings: bool, cx: &mut gpui::TestAppContext| {
+            stack.update(cx, |stack, cx| {
+                stack.set_hovered_toast("a", true, cx);
+                stack.drawn_by_settings(over_settings, cx);
+                stack.hovered_toast_id.is_some()
+            })
+        };
+        // Another toast came or went: the pointer is still on this one.
+        assert!(hovered(true, cx));
+        assert!(!hovered(false, cx), "Settings closed");
+        assert!(!hovered(true, cx), "Settings opened");
     }
 }

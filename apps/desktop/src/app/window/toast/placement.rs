@@ -804,7 +804,14 @@ impl GhostexGpuiApp {
         if stack.is_some() {
             cx.notify();
         }
-        let Some(settings) = self.settings_over_toasts() else {
+        let settings = self.settings_over_toasts();
+        if let Some(stack) = stack.clone() {
+            let over_settings = settings.is_some();
+            cx.defer(move |cx| {
+                stack.update(cx, |stack, cx| stack.drawn_by_settings(over_settings, cx))
+            });
+        }
+        let Some(settings) = settings else {
             return;
         };
         let notices = stack.map(|stack| -> SettingsNotices {
@@ -892,9 +899,21 @@ impl GpuiAppToastWindow {
                 hovered_toast_id: None,
                 hovered_switch_button: None,
                 above: Default::default(),
+                over_settings: false,
             }));
         }
         cx.notify();
+    }
+
+    /// Says which window draws the stack from now on. The one it leaves never tells that the pointer
+    /// left its card, which would stay for good in the other one.
+    pub(super) fn drawn_by_settings(&mut self, over_settings: bool, cx: &mut gpui::Context<Self>) {
+        if std::mem::replace(&mut self.over_settings, over_settings) == over_settings {
+            return;
+        }
+        if let Some(hovered) = self.hovered_toast_id.clone() {
+            self.set_hovered_toast(&hovered, false, cx);
+        }
     }
 
     /// The chats a toast in this stack came from (an Inbox Undo), newest first.

@@ -6,6 +6,7 @@ use super::super::super::fields::{
     settings_section,
 };
 use super::super::super::palette::SettingsPalette;
+use super::cloud_state::AGENTBOX_STATUS;
 use super::model::{StatusSummary, location_options, provider_rows};
 use super::{CloudBoxesTab, info_row};
 use gpui::{AnyElement, Context, IntoElement, SharedString, Window};
@@ -27,7 +28,7 @@ impl CloudBoxesTab {
             _ if !self.rpc_available(cx) => {
                 Some("Ghostex could not reach its server on this computer.".into())
             }
-            _ => None,
+            _ => self.cloud.held(AGENTBOX_STATUS).map(SharedString::from),
         };
         let mut rows = Vec::new();
         if show("agentboxClaudeSignIn") {

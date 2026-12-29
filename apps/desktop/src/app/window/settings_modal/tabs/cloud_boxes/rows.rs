@@ -6,11 +6,12 @@ use super::super::super::fields::{
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::agents::logos::agent_logo;
-use crate::app::window::native_modal_kit::tr_text;
+use super::CloudBoxesTab;
+use crate::app::window::native_modal_kit::{tr_text, ui_focus_ring_inset};
 use gpui::{
-    AnyElement, ElementId, HighlightStyle, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText,
-    div, px,
+    AnyElement, Context, Div, ElementId, HighlightStyle, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    StyledText, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 
@@ -160,6 +161,40 @@ pub(super) fn stale_note(p: &SettingsPalette, id: &'static str, why: String) -> 
         .child(ghostex_i18n::tr("Last check failed"))
         .tooltip(tooltip_text(why))
         .into_any_element()
+}
+
+/// Reads everything again after a failed check: words, no higher than the heading they stand in, so
+/// nothing under it moves when they come.
+pub(super) fn try_again_words(
+    p: &SettingsPalette,
+    id: &'static str,
+    cx: &mut Context<CloudBoxesTab>,
+) -> AnyElement {
+    let words = ghostex_i18n::tr("Try Again");
+    let ring = ui_focus_ring_inset(p.ring);
+    div()
+        .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(words)
+        .focusable()
+        .tab_stop(true)
+        .focus_visible(move |this| this.rounded(px(4.0)).shadow(ring))
+        .text_size(px(13.0))
+        .line_height(px(18.85))
+        .text_color(Hsla::from(p.foreground))
+        .underline()
+        .cursor_pointer()
+        .child(words)
+        .on_click(cx.listener(|page, _, _, cx| page.load_cloud_all(cx)))
+        .into_any_element()
+}
+
+/// Controls filled from what an earlier visit knew: to look at until this visit has read it.
+pub(super) fn only_shown(controls: Div) -> Div {
+    controls
+        .relative()
+        .opacity(0.5)
+        .child(div().absolute().inset_0().occlude())
 }
 
 /// The row that says what could not be read, in the place of what is missing.

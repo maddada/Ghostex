@@ -6,6 +6,7 @@ use super::super::super::fields::{
     settings_text_input,
 };
 use super::super::super::palette::SettingsPalette;
+use super::cloud_state::AGENTBOX_STATUS;
 use super::model::{
     ProviderKind, ProviderRow, StatusSummary, provider_rows, valid_alias, valid_ssh_target,
 };
@@ -101,7 +102,7 @@ impl CloudBoxesTab {
             _ if !self.rpc_available(cx) => {
                 Some("Ghostex could not reach its server on this computer.".into())
             }
-            _ => None,
+            _ => self.cloud.held(AGENTBOX_STATUS).map(SharedString::from),
         };
         let mut elements: Vec<AnyElement> = Vec::new();
         for row in &rows {
