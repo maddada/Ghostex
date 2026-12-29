@@ -52,27 +52,38 @@ pub(crate) mod test_response_wait {
     }
 }
 
+#[cfg(test)]
 fn response_wait(project_id: &str, session_id: &str) -> Duration {
-    #[cfg(test)]
-    if let Some(wait) = test_response_wait::get(project_id, session_id) {
-        return wait;
-    }
+    test_response_wait::get(project_id, session_id).unwrap_or(NATIVE_REWIND_RESPONSE_WAIT)
+}
+
+#[cfg(not(test))]
+fn response_wait(_project_id: &str, _session_id: &str) -> Duration {
     NATIVE_REWIND_RESPONSE_WAIT
 }
 
-static LATE_REWIND_FAILURES: std::sync::LazyLock<
-    Mutex<HashMap<(String, String), (String, String, String)>>,
-> = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+#[derive(Clone)]
+struct LateRewindFailure {
+    title: String,
+    detail: String,
+    detected_at: String,
+}
+
+type LateFailureMap = Mutex<HashMap<(String, String), LateRewindFailure>>;
+
+static LATE_REWIND_FAILURES: std::sync::LazyLock<LateFailureMap> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
 fn record_late_failure(project_id: &str, session_id: &str, title: String, detail: String) {
     if let Ok(mut map) = LATE_REWIND_FAILURES.lock() {
         map.insert(
             (project_id.to_string(), session_id.to_string()),
-            (
+            LateRewindFailure {
                 title,
                 detail,
-                chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-            ),
+                detected_at: chrono::Utc::now()
+                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            },
         );
     }
 }
@@ -88,7 +99,10 @@ pub(crate) fn dismiss_late_failure(project_id: &str, session_id: &str, detected_
         return false;
     };
     let key = (project_id.to_string(), session_id.to_string());
-    if map.get(&key).is_some_and(|(_, _, at)| at == detected_at) {
+    if map
+        .get(&key)
+        .is_some_and(|failure| failure.detected_at == detected_at)
+    {
         map.remove(&key);
         return true;
     }
@@ -176,7 +190,7 @@ pub(crate) fn late_failure_notice(
     project_id: &str,
     session_id: &str,
 ) -> Option<crate::session_chat_notice::SessionChatTerminalNotice> {
-    let (title, detail, detected_at) = LATE_REWIND_FAILURES
+    let failure = LATE_REWIND_FAILURES
         .lock()
         .ok()?
         .get(&(project_id.to_string(), session_id.to_string()))?
@@ -185,11 +199,11 @@ pub(crate) fn late_failure_notice(
         crate::session_chat_notice::SESSION_CHAT_NOTICE_AGENT_NOTE,
         crate::session_chat_notice::SessionChatTerminalNoticeSeverity::Error,
         crate::session_chat_notice::SessionChatTerminalNoticeSource::Watchdog,
-        title,
+        failure.title,
     )
-    .with_detail(detail)
+    .with_detail(failure.detail)
     .with_input_blocking(false);
-    notice.detected_at = detected_at;
+    notice.detected_at = failure.detected_at;
     Some(notice)
 }
 
