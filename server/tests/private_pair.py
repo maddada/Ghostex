@@ -4,6 +4,11 @@ On each computer build the lib test with cargo test --manifest-path
 server/Cargo.toml -p gxserver-core --lib --no-run. Pass the two resulting executables and
 an SSH destination. Only the test executables are started. The local host
 runs the first endpoint and a separate main computer in different homes.
+
+With --main-coordinator it checks instead which main coordinator two linked
+computers name for a project they share. "-" as the SSH destination starts the
+second endpoint on this computer, where each GX_PAIR_TEST_ID (Sa, Sb and Sh)
+then needs a Tailscale address of its own.
 """
 import argparse
 from contextlib import ExitStack
@@ -56,6 +61,27 @@ class Participant:
         raise RuntimeError("Test participant exited unexpectedly")
 
 
+def approve_pair(a, b, hub, omit_switch=False):
+    hub.call("save_endpoints", servers=[a.server, b.server])
+    left, right, main = [p.call("prepare") for p in (a, b, hub)]
+    pair_id = main["nonce"]
+    entry = dict(pair=dict(id=pair_id, ends=[left["end"], right["end"]],
+                           hub=main["end"]["address"]),
+                 hub_id=hub.server, hub_name="Test relay", enabled=False)
+    if omit_switch:
+        del entry["enabled"]
+    for participant in (hub, a, b):
+        reply = participant.call("allow", id=pair_id, entry=entry)
+        if reply.get("enabled") is not False:
+            raise RuntimeError("Approval did not confirm Agent access off")
+    return pair_id
+
+
+def enable_pair(a, b, pair_id):
+    for participant in (a, b):
+        participant.call("access", id=pair_id, enabled=True)
+
+
 def exercise(a, b, hub):
     def check(phase, route=None, blocked=False, statuses=(403,)):
         for source, target, direction in [(a, b, "A -> B"), (b, a, "B -> A")]:
@@ -70,23 +96,10 @@ def exercise(a, b, hub):
                 raise RuntimeError(result.get("message") or "Wrong route or status")
 
     def approve(omit_switch=False):
-        hub.call("save_endpoints", servers=[a.server, b.server])
-        left, right, main = [p.call("prepare") for p in (a, b, hub)]
-        pair_id = main["nonce"]
-        entry = dict(pair=dict(id=pair_id, ends=[left["end"], right["end"]],
-                               hub=main["end"]["address"]),
-                     hub_id=hub.server, hub_name="Test relay", enabled=False)
-        if omit_switch:
-            del entry["enabled"]
-        for participant in (hub, a, b):
-            reply = participant.call("allow", id=pair_id, entry=entry)
-            if reply.get("enabled") is not False:
-                raise RuntimeError("Approval did not confirm Agent access off")
-        return pair_id
+        return approve_pair(a, b, hub, omit_switch)
 
     def enable(pair_id):
-        for participant in (a, b):
-            participant.call("access", id=pair_id, enabled=True)
+        enable_pair(a, b, pair_id)
 
     print("Private gxservers   /   listSessions   /   " + time.strftime("%Y-%m-%d %H:%M %Z"))
     print("PASS   Regular client refused on all three private servers")
@@ -152,11 +165,37 @@ def exercise(a, b, hub):
     print("PASS   All private route checks completed.")
 
 
+def main_coordinator(a, b, hub):
+    """A project on two computers has one main coordinator, the one the user picked last."""
+    def check(phase, participant, leads, write_to):
+        project = participant.call("joined_main")["projects"][0]
+        found = project["main"]["title"], project["writeTo"]["title"]
+        passed = found == (leads, write_to)
+        print(f'{"PASS" if passed else "FAIL"}   {phase:16} {participant.server} names '
+              f'{found[0]}, writes to {found[1]}', flush=True)
+        if not passed:
+            raise RuntimeError(f"Expected {leads}, writing to {write_to}")
+
+    a.call("add_main", title="Garden PM", picked=False)
+    b.call("add_main", title="Greenhouse lead", picked=True)
+    check("Not linked", a, "Garden PM", "Garden PM")
+    check("Not linked", b, "Greenhouse lead", "Greenhouse lead")
+    enable_pair(a, b, approve_pair(a, b, hub))
+    # A round of answers counts for a few seconds.
+    time.sleep(4)
+    check("Linked", a, "Greenhouse lead", "Greenhouse lead")
+    check("Linked", b, "Greenhouse lead", "Greenhouse lead")
+    b.close()
+    time.sleep(4)
+    check("B switched off", a, "Greenhouse lead", "Garden PM")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("local_executable")
     parser.add_argument("ssh_destination")
     parser.add_argument("remote_executable")
+    parser.add_argument("--main-coordinator", action="store_true")
     options = parser.parse_args()
     with ExitStack() as stack:
         def launch(*args):
@@ -165,6 +204,8 @@ if __name__ == "__main__":
             participant.ready()
             return participant
 
-        exercise(launch("Sa", options.local_executable),
-                 launch("Sb", options.remote_executable, options.ssh_destination),
-                 launch("Sh", options.local_executable))
+        remote = None if options.ssh_destination == "-" else options.ssh_destination
+        run = main_coordinator if options.main_coordinator else exercise
+        run(launch("Sa", options.local_executable),
+            launch("Sb", options.remote_executable, remote),
+            launch("Sh", options.local_executable))
