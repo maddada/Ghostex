@@ -151,6 +151,10 @@ impl GhostexGpuiApp {
             dead_hotkeys: crate::app::web_host::hotkeys::web_dead_hotkeys(),
             // The web build compiles this file too, and a page cannot update, restart or quit the app.
             app_lifecycle: cfg!(not(ghostex_web)),
+            #[cfg(not(ghostex_web))]
+            flow_offered: self.may_check_out_flow(),
+            #[cfg(ghostex_web)]
+            flow_offered: false,
             focused_session_is_native_chat: store
                 .core
                 .focus()
