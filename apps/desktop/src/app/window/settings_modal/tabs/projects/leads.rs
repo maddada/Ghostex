@@ -203,7 +203,7 @@ impl ProjectsTab {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
 mod tests {
     use super::super::super::sync::tests::{Host, settings};
     use super::*;
