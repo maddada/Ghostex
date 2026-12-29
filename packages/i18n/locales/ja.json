@@ -2942,6 +2942,7 @@
  "Switches you turned on from here go off. To come back, it has to be connected again.": "ここからオンにしたスイッチはオフになります。戻すには、もう一度接続する必要があります。",
  "Switches you turned on from here go off. To come back, it has to be added again.": "ここからオンにしたスイッチはオフになります。戻るには、もう一度追加してもらう必要があります。",
  "Switching reopens its history and keeps new chat defaults.": "切り替えると履歴を開き直し、新規チャットのデフォルトはそのまま保たれます。",
+ "Switching…": "切り替え中…",
  "System does what your computer's settings ask; otherwise they show always, or only while you scroll or point at them.": "「システム」はコンピューターの設定に従います。ほかは、常に表示するか、スクロール中またはポインタを合わせたときだけ表示します。",
  "System logo": "システムのロゴ",
  "System permissions": "システムの権限",
