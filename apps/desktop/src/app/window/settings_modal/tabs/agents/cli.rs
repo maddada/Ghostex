@@ -9,7 +9,7 @@
 //! The row action and the page's controls keep separate job states, as their two React hooks do. Every request goes to the machine the page's machine picker shows (tabs/machine_picker.rs): this computer's gxserver, or a connected remote machine's through its tunnel.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    ButtonSize, ButtonVariant, MenuRow, ROW_PADDING_X, run_in_terminal_button,
+    ButtonSize, ButtonVariant, MenuRow, ROW_PADDING_X, keep_answer, run_in_terminal_button,
     settings_button_sized, settings_icon, settings_list_item, settings_text_width, tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
@@ -19,6 +19,7 @@ use super::icons;
 use super::logos::muted_fill;
 use super::roster::RowNote;
 use super::select::DropdownOption;
+use super::still;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Context, InteractiveElement as _, IntoElement,
@@ -502,7 +503,9 @@ impl AgentsTab {
         {
             return;
         }
-        self.cli_job(CliSlot::Panel, agent_id);
+        // The details open with what the list knows and don't grow line by line.
+        let known = self.cli_row_state(agent_id);
+        self.cli_job(CliSlot::Panel, agent_id).state = known;
         self.cli_read(CliSlot::Panel, agent_id, cx);
     }
 
@@ -818,6 +821,12 @@ impl AgentsTab {
                             .collect()
                     })
                     .unwrap_or_default();
+                keep_answer(
+                    still::PAGE,
+                    page.shown_machine.as_deref(),
+                    still::PROGRAMS,
+                    page.cli.list.clone(),
+                );
                 cx.notify();
             }),
             cx,
@@ -1026,6 +1035,7 @@ impl AgentsTab {
             Some(number) => RowNote {
                 line: format!("{number} → {latest}"),
                 words,
+                ..RowNote::default()
             },
             None => words.into(),
         })
@@ -1082,6 +1092,8 @@ impl AgentsTab {
     ) -> Option<AnyElement> {
         let definition = cli_definition(agent_id)?;
         let state = self.cli_row_state(agent_id);
+        // Opened by what is wrong, they stay open while the page is.
+        self.program_details |= self.held.own_page.is_some() && missing;
         let details = self.program_details
             || missing
             || self.cli_update_failed(agent_id)

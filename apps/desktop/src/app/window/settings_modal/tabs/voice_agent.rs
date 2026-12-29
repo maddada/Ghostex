@@ -16,9 +16,9 @@
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::{SettingOption, settings_catalog};
 use super::super::fields::{
-    ButtonVariant, FieldStates, RowCardTone, RowSpec, SettingsPage, bool_segmented_key, reset_key,
-    row_card, select_field, setting_row, settings_button, settings_section, settings_text_input,
-    with_row_card,
+    ButtonVariant, FieldStates, RowCardTone, RowSpec, SettingsPage, bool_segmented_key,
+    keep_answer, last_answer, reset_key, row_card, select_field, setting_row, settings_button,
+    settings_section, settings_text_input, static_note, with_row_card,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -331,6 +331,11 @@ impl VoiceAgentTab {
             self.remote_note = None;
             self.keys_machine = machine.clone();
         }
+        if self.unread()
+            && let Some(status) = last_answer("voiceAgent", machine.as_deref(), "status")
+        {
+            self.take_status(&status);
+        }
         let asked = machine.clone();
         let page = cx.entity().downgrade();
         store_machine_gxserver_rpc(
@@ -347,41 +352,8 @@ impl VoiceAgentTab {
                     match result {
                         Ok(status) => {
                             page.read_error = None;
-                            page.remote_provider = asked
-                                .as_ref()
-                                .and(status["provider"].as_str().map(str::to_string));
-                            page.remote_status = asked.as_ref().map(|_| status.clone());
-                            page.provider_choice = status["providerChoice"] == true;
-                            for provider in [Provider::Xai, Provider::OpenAi] {
-                                let key = &status["keys"][provider.id()];
-                                let field = page.key(provider);
-                                field.configured = key["configured"].as_bool();
-                                field.unreadable = key["unreadable"].as_bool() == Some(true);
-                                field.reference = key["reference"].as_str().map(str::to_string);
-                                field.chatgpt_signin = key["chatgptSignIn"] == true;
-                            }
-                            page.chatgpt_signin_available =
-                                status["chatgptSignInAvailable"] == true;
-                            page.memory = Some(status["memory"].clone());
-                            page.memory_pending =
-                                status["memorySummaryPending"].as_bool().unwrap_or(false);
-                            page.language = status["language"].as_str().map(str::to_string);
-                            page.languages = status["languages"]
-                                .as_array()
-                                .map(|languages| {
-                                    languages
-                                        .iter()
-                                        .filter_map(|language| {
-                                            Some(SettingOption {
-                                                label: language["label"].as_str()?.to_string(),
-                                                value: language["code"].as_str()?.to_string(),
-                                            })
-                                        })
-                                        .collect()
-                                })
-                                .unwrap_or_default();
-                            page.turn_words = status["turnWords"].clone();
-                            page.turn_words_shown = None;
+                            keep_answer("voiceAgent", asked.as_deref(), "status", status.clone());
+                            page.take_status(&status);
                         }
                         Err(error) => page.read_error = Some(error),
                     }
@@ -390,6 +362,49 @@ impl VoiceAgentTab {
             },
             cx,
         );
+    }
+
+    /// Shows a `/api/readVoiceAgent` answer of the computer the page shows.
+    fn take_status(&mut self, status: &serde_json::Value) {
+        self.remote_provider = self
+            .keys_machine
+            .as_ref()
+            .and(status["provider"].as_str().map(str::to_string));
+        self.remote_status = self.keys_machine.as_ref().map(|_| status.clone());
+        self.provider_choice = status["providerChoice"] == true;
+        for provider in [Provider::Xai, Provider::OpenAi] {
+            let key = &status["keys"][provider.id()];
+            let field = self.key(provider);
+            field.configured = key["configured"].as_bool();
+            field.unreadable = key["unreadable"].as_bool() == Some(true);
+            field.reference = key["reference"].as_str().map(str::to_string);
+            field.chatgpt_signin = key["chatgptSignIn"] == true;
+        }
+        self.chatgpt_signin_available = status["chatgptSignInAvailable"] == true;
+        self.memory = Some(status["memory"].clone());
+        self.memory_pending = status["memorySummaryPending"].as_bool().unwrap_or(false);
+        self.language = status["language"].as_str().map(str::to_string);
+        self.languages = status["languages"]
+            .as_array()
+            .map(|languages| {
+                languages
+                    .iter()
+                    .filter_map(|language| {
+                        Some(SettingOption {
+                            label: language["label"].as_str()?.to_string(),
+                            value: language["code"].as_str()?.to_string(),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.turn_words = status["turnWords"].clone();
+        self.turn_words_shown = None;
+    }
+
+    /// Nothing answered yet what is set up here, so where the rows stand isn't known.
+    fn unread(&self) -> bool {
+        self.memory.is_none() && self.read_error.is_none()
     }
 
     /// Sends the pasted key once (or an empty one to remove it). gxserver checks it with the
@@ -909,6 +924,9 @@ impl VoiceAgentTab {
         ) {
             blocks.push(PageBlock::section("dictate", section));
         }
+        if self.dictate.unread() || self.unread() {
+            return blocks;
+        }
         // A browser hears nothing while another app is in front.
         if !remote && !cfg!(ghostex_web) {
             let visible = |key: &str| search.row_visible("heyGhostex", key);
@@ -948,6 +966,10 @@ impl VoiceAgentTab {
         let mut blocks = Vec::new();
         if let Some(name) = self.keys_machine_name(cx) {
             blocks.extend(self.remote_voice_agent_blocks(p, &name, search, window, cx));
+            return blocks;
+        }
+        if self.unread() {
+            blocks.push(PageBlock::plain(static_note(p, "Reading…", false)));
             return blocks;
         }
         let provider = values.string(PROVIDER);

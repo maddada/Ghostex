@@ -21,6 +21,7 @@ use super::model::{
 };
 use super::row_controls::{ModelControl, PAGE_MODEL_WIDTH};
 use super::select::DropdownOption;
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Context, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -65,6 +66,8 @@ pub(super) fn off_note(name: &str) -> String {
     )
 }
 
+/// The room for a hook's state and button in a row drawn before the state was known.
+const LATE_HOOK_ROOM: f32 = 150.0;
 /// Width of the Name and Command inputs.
 const INPUT_WIDTH: f32 = 300.0;
 /// Whether the user's own Codex chats show in the Codex app (server/src/codex_workers/launch.rs).
@@ -659,14 +662,20 @@ impl AgentsTab {
             }
         }
         // The agent's skills in Agent Sync (skills.rs `render_skills_row`).
-        if let Some(row) = self.render_skills_row(p, agent, cx) {
+        let late = self.held.own_page.as_ref().is_some_and(|page| !page.skills);
+        if !late && let Some(row) = self.render_skills_row(p, agent, cx) {
             groups.push(Group::Knows, row);
         }
         let missing = self.cli_missing(cli_agent, hook_status.map(|status| status.status.as_str()));
         if let Some(program) = self.render_program(p, cli_agent, missing, window, cx) {
             // A program that is missing or whose install went wrong is what the agent needs now.
             groups.push(Group::Program, program);
-            groups.program_first = agent.enabled && (missing || self.cli_job_failed(cli_agent));
+            // It keeps that place while the page is open.
+            let first = agent.enabled && (missing || self.cli_job_failed(cli_agent));
+            groups.program_first = match &mut self.held.own_page {
+                Some(page) => *page.program_first.get_or_insert(first),
+                None => first,
+            };
         }
         // A Native agent's hook does not matter, so its page says nothing about it
         // (CDXC:AgentHooks 2026-11-30 in server/src/agent_hooks/native_mode.rs).
@@ -727,8 +736,10 @@ impl AgentsTab {
             };
             let mut spec = RowSpec::new(super::hooks_card::PICK_UP_LABEL)
                 .description(super::hooks_card::PICK_UP_DETAIL);
-            // What is wrong, in the hook check's own words.
+            // What is wrong, in the hook check's own words, unless it comes after the row was drawn.
+            let late = self.held.own_page.as_ref().is_some_and(|page| !page.hook);
             if install.is_some()
+                && !late
                 && let Some(status) = hook_status.filter(|status| !status.detail.is_empty())
             {
                 spec = spec.hint(status.detail.clone());
@@ -744,6 +755,7 @@ impl AgentsTab {
                         .flex_shrink_0()
                         .gap(px(10.0))
                         .items_center()
+                        .when(late, |this| this.min_w(px(LATE_HOOK_ROOM)).justify_end())
                         .children(word.map(|word| super::status::problem_label(p, word)))
                         .children(install)
                         .children(more)

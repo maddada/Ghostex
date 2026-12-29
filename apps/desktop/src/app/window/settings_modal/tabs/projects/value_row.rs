@@ -3,8 +3,9 @@
 //! where the text stays a draft until one of its Save buttons (or Enter) saves it.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    ButtonVariant, FieldStates, PageAction, ROW_PADDING_X, ROW_PADDING_Y, icon, settings_button,
-    settings_icon, settings_list_item, settings_text_input, settings_textarea, tooltip_text,
+    ButtonVariant, FieldStates, PageAction, ROW_PADDING_X, ROW_PADDING_Y, RoomSide, icon, room_for,
+    settings_button, settings_icon, settings_list_item, settings_text_input, settings_textarea,
+    tooltip_text, waiting_bar,
 };
 use super::super::super::palette::SettingsPalette;
 use super::ProjectsTab;
@@ -58,24 +59,44 @@ pub(super) struct ValueRow {
     pub(super) controls: Vec<AnyElement>,
 }
 
+/// The state word and the buttons at a row's right.
+pub(super) type RowControls = (Option<ValueState>, Vec<AnyElement>);
+
 /// A row that shows a value.
 pub(super) fn value_row(p: &SettingsPalette, row: ValueRow) -> AnyElement {
+    value_row_until_read(p, row, Vec::new())
+}
+
+/// [`value_row`] while an answer is still to come: with the room of the controls it may bring, and
+/// a quiet bar where the value isn't known. With no `may_come` it is the finished row.
+pub(super) fn value_row_until_read(
+    p: &SettingsPalette,
+    row: ValueRow,
+    may_come: Vec<RowControls>,
+) -> AnyElement {
     let group = SharedString::from(format!("projects-row-{}", row.key));
     let title = row_title(p, &row.key, &row.label, row.help.clone(), &group);
     let full = row.full.unwrap_or_else(|| row.value.clone());
-    let value = (!row.value.is_empty())
-        .then(|| line_with_full(format!("{}-value", row.key), row.value, &full, p.muted));
-    let controls = (row.state.is_some() || !row.controls.is_empty()).then(|| {
-        h_flex()
-            .flex_wrap()
-            .justify_end()
-            .items_center()
-            .gap_x(px(CONTROLS_GAP))
-            .gap_y(px(8.0))
-            .children(row.state.map(|state| state_word(p, state)))
-            .children(row.controls)
-            .into_any_element()
-    });
+    let value = if !row.value.is_empty() {
+        Some(line_with_full(
+            format!("{}-value", row.key),
+            row.value,
+            &full,
+            p.muted,
+        ))
+    } else {
+        (!may_come.is_empty()).then(|| waiting_bar(p, 180.0, 18.2).into_any_element())
+    };
+    let controls = row_controls(p, (row.state, row.controls));
+    let controls = if may_come.is_empty() {
+        controls
+    } else {
+        let may_come = may_come
+            .into_iter()
+            .filter_map(|controls| row_controls(p, controls))
+            .collect();
+        Some(room_for(RoomSide::End, controls, may_come).into_any_element())
+    };
     let wash = switch_row_wash(p.foreground);
     div()
         .id(SharedString::from(format!("{}-row", row.key)))
@@ -84,6 +105,20 @@ pub(super) fn value_row(p: &SettingsPalette, row: ValueRow) -> AnyElement {
         .hover(move |this| this.bg(hsla(wash)))
         .child(settings_list_item(p, None, None, title, value, controls))
         .into_any_element()
+}
+
+fn row_controls(p: &SettingsPalette, (state, buttons): RowControls) -> Option<AnyElement> {
+    (state.is_some() || !buttons.is_empty()).then(|| {
+        h_flex()
+            .flex_wrap()
+            .justify_end()
+            .items_center()
+            .gap_x(px(CONTROLS_GAP))
+            .gap_y(px(8.0))
+            .children(state.map(|state| state_word(p, state)))
+            .children(buttons)
+            .into_any_element()
+    })
 }
 
 /// "Only here" stands out; the other two are quiet.

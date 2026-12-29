@@ -18,19 +18,21 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::notice::settings_notice_colors;
 use super::super::super::fields::{
-    reorder_handle, reorder_order, reorder_row, reorder_scroll_container, settings_icon,
-    settings_section, switch_control, wrapped_tooltip_text,
+    keep_answer, reorder_handle, reorder_order, reorder_row, reorder_scroll_container,
+    settings_icon, settings_section, switch_control, waiting_bar, wrapped_tooltip_text,
 };
 use super::super::super::model::SettingsTabId;
 use super::super::super::palette::SettingsPalette;
 use super::AgentsTab;
-use super::cli::ghost_icon_button;
+use super::cli::{cli_definition, ghost_icon_button, update_button_width};
 use super::icons;
 use super::logos::agent_icon_tile;
 use super::model::{AgentButton, HookStatus, hook_agent_id, last_used_label, supports_accept_all};
 use super::row_controls::{
     ROW_CONTROL_GAP, ROW_MODEL_WIDTH, ROW_MODEL_WIDTH_LEAST, ROW_PERMISSION_WIDTH,
 };
+use super::status::RowProblem;
+use super::still;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -59,12 +61,20 @@ const WIDE_LIST: f32 = 820.0;
 const ROW_AROUND: f32 = 246.0;
 /// The least room for a name ("Antigravity"); its versions then stand on two lines.
 const ROW_NAME_ROOM: f32 = 74.0;
+/// A line of a row's second line, and a row with one of them.
+const NOTE_LINE: f32 = 18.5714;
+const ROW_HEIGHT: f32 = 67.0;
+/// About "Version 2.1.267".
+const WAITING_NOTE: f32 = 92.0;
 /// The logo tile of a row and what is left of it, which the second line starts under.
 const NARROW_INDENT: f32 = 94.0;
 
 /// Where a row's two dropdowns stand and how wide they are, the same for every row.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy)]
 struct RowLayout {
+    list: Option<gpui::Pixels>,
+    /// The room of the widest button.
+    button: f32,
     /// On a line of their own.
     narrow: bool,
     model: f32,
@@ -77,15 +87,17 @@ impl RowLayout {
     /// either. `list` is `None` until the list was drawn once.
     fn new(list: Option<gpui::Pixels>, button: f32, permission: f32) -> Self {
         let layout = |narrow, model| Self {
+            list,
+            button,
             narrow,
             model,
             permission,
         };
-        let Some(list) = list.map(f32::from) else {
+        let Some(width) = list.map(f32::from) else {
             return layout(false, ROW_MODEL_WIDTH);
         };
-        let fits = |model: f32| list - ROW_AROUND - button - permission - model >= ROW_NAME_ROOM;
-        if list < WIDE_LIST || !fits(ROW_MODEL_WIDTH_LEAST) {
+        let fits = |model: f32| width - ROW_AROUND - button - permission - model >= ROW_NAME_ROOM;
+        if width < WIDE_LIST || !fits(ROW_MODEL_WIDTH_LEAST) {
             layout(true, ROW_MODEL_WIDTH)
         } else if fits(ROW_MODEL_WIDTH) {
             layout(false, ROW_MODEL_WIDTH)
@@ -93,12 +105,27 @@ impl RowLayout {
             layout(false, ROW_MODEL_WIDTH_LEAST)
         }
     }
+
+    /// The room of a row's words beside its button (`None` without one) and its dropdowns.
+    fn words(self, button: Option<f32>, model: bool, menus: bool) -> f32 {
+        let list = self.list.map_or(0.0, f32::from);
+        let mut room = list - ROW_AROUND - button.unwrap_or(-ROW_CONTROL_GAP);
+        if !self.narrow && menus {
+            room -= self.permission + if model { self.model } else { -ROW_CONTROL_GAP };
+        }
+        room
+    }
 }
 
 /// A row's second line, and what its tooltip says.
+#[derive(Default)]
 pub(super) struct RowNote {
     pub(super) line: String,
     pub(super) words: String,
+    /// As many lines as the row has room for on this visit (still.rs); at most two without it.
+    pub(super) lines: Option<usize>,
+    /// The words are still being read: a quiet bar stands in for them.
+    pub(super) waiting: bool,
 }
 
 impl From<String> for RowNote {
@@ -106,17 +133,26 @@ impl From<String> for RowNote {
         Self {
             words: line.clone(),
             line,
+            ..Self::default()
         }
     }
 }
 
 impl RowNote {
+    pub(super) fn waiting() -> Self {
+        Self {
+            waiting: true,
+            ..Self::default()
+        }
+    }
+
     /// `word`, then `note` if there is one.
-    fn led_by(word: &str, note: Option<Self>) -> Self {
+    pub(super) fn led_by(word: &str, note: Option<Self>) -> Self {
         match note {
             Some(note) => Self {
                 line: format!("{word} · {}", note.line),
                 words: format!("{word} · {}", note.words),
+                ..Self::default()
             },
             None => word.to_string().into(),
         }
@@ -128,6 +164,7 @@ impl RowNote {
             Some(note) => Self {
                 line: format!("{} · {more}", note.line),
                 words: format!("{} · {more}", note.words),
+                ..Self::default()
             },
             None => more.to_string().into(),
         }
@@ -165,6 +202,7 @@ impl AgentsTab {
         if self.open_agent.take().is_some() {
             self.cli_close_page();
         }
+        self.held.own_page = None;
         self.program_details = false;
         self.open_menu = None;
     }
@@ -188,16 +226,10 @@ impl AgentsTab {
 
     /// The agents of the list on this pass: every listed one but those under Needs you.
     pub(super) fn listed_agents(&mut self, cx: &Context<Self>) -> Vec<AgentButton> {
-        let agents = self.ordered_agents(cx);
-        let status = self.local_hook_status(cx);
-        let broken: Vec<String> = self
-            .problems(&agents, status.as_ref(), self.hook_status_loading)
+        let broken = self.needs_you(cx).agents;
+        self.ordered_agents(cx)
             .into_iter()
-            .map(|(agent, _)| agent.agent_id)
-            .collect();
-        agents
-            .into_iter()
-            .filter(|agent| !broken.contains(&agent.agent_id))
+            .filter(|agent| !agent.enabled || !broken.contains(&agent.agent_id))
             .collect()
     }
 
@@ -213,6 +245,7 @@ impl AgentsTab {
         let any_listed = !self.ordered_agents(cx).is_empty();
         let agents = self.listed_agents(cx);
         let unlisted = self.unlisted_agents(cx);
+        let pending = self.roster_pending(cx);
         let mut rows: Vec<AnyElement> = Vec::new();
         if let Some(tidy) = self.render_tidy_up(p, &all, cx) {
             rows.push(tidy);
@@ -220,7 +253,7 @@ impl AgentsTab {
         // No agent on: a notice card in the list's place.
         // A Settings search shows only matching rows, so the card waits until the search is cleared.
         let searching = self.store.read(cx).is_searching();
-        let notice = (!any_listed && !searching)
+        let notice = (!any_listed && !searching && !pending)
             .then(|| self.render_no_agents_notice(p, !unlisted.is_empty(), cx));
         let permission_width = self.permission_width(
             agents.iter().filter(|agent| agent.enabled),
@@ -228,11 +261,17 @@ impl AgentsTab {
             window,
             cx,
         );
-        let button_width = self.row_button_width(&agents, status.as_ref(), loading, window);
-        let layout_at =
-            move |list: Option<gpui::Pixels>| RowLayout::new(list, button_width, permission_width);
-        let layout = layout_at(self.list_width.get());
-        if !agents.is_empty() {
+        let button = if pending {
+            update_button_width(window)
+        } else {
+            self.held_button_room(&agents, status.as_ref(), loading, window)
+        };
+        let layout = RowLayout::new(self.list_width.get(), button, permission_width);
+        if pending {
+            // The card as high as the rows known so far, until the list is.
+            let height = ROW_HEIGHT * agents.len().max(1) as f32;
+            rows.push(div().w_full().h(px(height)).into_any_element());
+        } else if !agents.is_empty() {
             let handle = self
                 .store
                 .update(cx, |store, _| store.scroll_handle(SettingsTabId::Agents));
@@ -304,8 +343,9 @@ impl AgentsTab {
                     let Some(now) = bounds.first().map(|bounds| bounds.size.width) else {
                         return;
                     };
-                    let before = width.replace(Some(now));
-                    if layout_at(before) != layout_at(Some(now)) {
+                    // The rows are measured at their real width before an answer comes.
+                    if width.replace(Some(now)) != Some(now) {
+                        keep_answer(still::PAGE, None, still::LIST_WIDTH, now);
                         let page = page.clone();
                         cx.defer(move |cx| {
                             let _ = page.update(cx, |_, cx| cx.notify());
@@ -399,17 +439,26 @@ impl AgentsTab {
                             .children(tag),
                     )
                     .children(note.map(|note| {
+                        if note.waiting {
+                            return waiting_bar(p, WAITING_NOTE, NOTE_LINE).into_any_element();
+                        }
                         div()
                             .id(SharedString::from(format!("agent-row-subtitle-{agent_id}")))
                             .min_w_0()
                             .overflow_hidden()
-                            .line_clamp(2)
+                            .line_clamp(note.lines.unwrap_or(2))
+                            .when_some(note.lines, |this, lines| {
+                                this.h(px(NOTE_LINE * lines as f32))
+                            })
                             .text_ellipsis()
                             .text_size(px(13.0))
-                            .line_height(px(18.5714))
+                            .line_height(px(NOTE_LINE))
                             .text_color(hsla(p.muted))
-                            .tooltip(wrapped_tooltip_text(note.words))
+                            .when(!note.words.is_empty(), |this| {
+                                this.tooltip(wrapped_tooltip_text(note.words))
+                            })
                             .child(tr_text(note.line))
+                            .into_any_element()
                     })),
             )
             .into_any_element()
@@ -556,21 +605,8 @@ impl AgentsTab {
                 .child(settings_icon(icons::GRIP_VERTICAL, 16.0, p.muted))
                 .into_any_element(),
         );
-        let mut note = self.row_note(agent, &cli_agent, cx);
-        if let Some(word) = self.row_problem_word(agent, status, loading) {
-            note = Some(RowNote::led_by(word, note));
-        }
-        let main = self.agent_row_name(
-            p,
-            &agent_id,
-            &name,
-            agent.icon.as_deref(),
-            custom_tag(p, agent),
-            note,
-            !agent.enabled,
-            cx,
-        );
-        let row_status = self.render_row_status(p, agent, status, loading, cx);
+        let row_status = self.render_row_status(p, agent, status, loading, window, cx);
+        let mut has_model = false;
         let pickers = agent.enabled.then(|| {
             // Side by side on a line of their own, else under their column names.
             let slot = |width: f32, control: Option<AnyElement>| {
@@ -586,6 +622,7 @@ impl AgentsTab {
             let permission = (agent.icon.as_deref() != Some("acp")
                 && supports_accept_all(&agent.agent_id, agent.icon.as_deref()))
             .then(|| self.permission_control(p, agent, layout.permission, window, cx));
+            has_model = model.is_some();
             let empty = model.is_none() && permission.is_none();
             // Without a model the version line gets its room; What it may do keeps its own, so a
             // model stays under its column's name. With neither, the line gets both.
@@ -603,6 +640,37 @@ impl AgentsTab {
             })
         });
         let pickers = pickers.flatten();
+        let problem = self.row_problem(agent, status, loading);
+        let mut note = self.row_note(agent, &cli_agent, cx);
+        if let Some(word) = self.row_problem_word(agent, status, loading) {
+            note = Some(RowNote::led_by(word, note));
+        }
+        if agent.enabled {
+            let button = (!row_status.is_empty()).then(|| match problem {
+                Some(RowProblem::HookOff { .. }) => layout.button,
+                _ => update_button_width(window),
+            });
+            let room = layout.words(button, has_model, pickers.is_some());
+            note = match note.or_else(|| self.note_to_come(agent, &cli_agent, cx)) {
+                Some(note) => self.hold_lines(&agent_id, note, room, window),
+                // An agent without a program Ghostex knows has no second line.
+                None if cli_definition(&cli_agent).is_none() => {
+                    self.hold_no_lines(&agent_id);
+                    None
+                }
+                None => None,
+            };
+        }
+        let main = self.agent_row_name(
+            p,
+            &agent_id,
+            &name,
+            agent.icon.as_deref(),
+            custom_tag(p, agent),
+            note,
+            !agent.enabled,
+            cx,
+        );
         let switch = self.agent_switch(p, agent, cx);
         let arrow = self.agent_row_arrow(p, &agent_id, &name, cx);
         let hover = p.raised_hover;

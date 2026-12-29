@@ -1,4 +1,5 @@
 {
+ "The artwork is drawn with what you already have: a Codex account, Gemini through Antigravity, or code.": "艺术图用你已有的方式绘制：Codex 账户、通过 Antigravity 使用的 Gemini，或代码。",
  "Keeps the files these chats make together. The folder is made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder.": "将这些聊天创建的文件放在一起。文件夹不存在时会自动创建。未设置时，聊天从您的主文件夹开始。已有的聊天保留原来的文件夹。",
  "{count} folders outside the project it may change and clean up": "项目外有 {count} 个文件夹可由它更改和清理",
  "(Empty)": "（空）",

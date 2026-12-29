@@ -2,7 +2,8 @@
 //! everyone, and the line under it while some projects keep starting another agent
 //! (CDXC:AgentLauncher 2026-12-20 in packages/settings-catalog/src/default_agent.rs).
 use super::super::super::fields::{
-    ButtonVariant, RowSpec, fitted_select_width, setting_row, settings_button, static_note,
+    ButtonVariant, RowSpec, fitted_select_width, keep_answer, setting_row, settings_button,
+    static_note,
 };
 use super::super::super::model::{DefaultAgentAction, DefaultAgentFacts, SettingsModalCommand};
 use super::super::super::palette::SettingsPalette;
@@ -11,6 +12,7 @@ use super::AgentsTab;
 use super::model::AgentButton;
 use super::roster::lower_first;
 use super::select::DropdownOption;
+use super::still;
 use gpui::{AnyElement, Context, Window};
 use serde_json::json;
 use std::rc::Rc;
@@ -102,6 +104,7 @@ impl AgentsTab {
                 action,
                 reply: Box::new(move |facts: DefaultAgentFacts, cx| {
                     let _ = page.update(cx, |page, cx| {
+                        keep_answer(still::PAGE, None, still::DEFAULT_AGENT, facts.clone());
                         if page.default_agent_facts != facts {
                             page.default_agent_facts = facts;
                             cx.notify();

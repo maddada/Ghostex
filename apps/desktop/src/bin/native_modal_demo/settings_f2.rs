@@ -48,6 +48,11 @@ pub(super) fn rpc(path: &str, params: &Value) -> Result<Value, String> {
     if path == "/api/agentCliMaintenance" {
         return agents::rpc(params);
     }
+    if path == "/api/readSidebarHud"
+        && let Some(answer) = agents::roster()
+    {
+        return Ok(answer);
+    }
     // The Check button of an "Any ACP agent" form (`agents-editor-acp-checked`).
     if path == "/api/checkAcpCommand" {
         return Ok(json!({

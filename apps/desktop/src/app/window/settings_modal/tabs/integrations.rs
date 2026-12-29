@@ -10,10 +10,10 @@ use super::super::super::native_modal_kit::*;
 use super::super::catalog::settings_catalog;
 use super::super::fields::toggle_from_row;
 use super::super::fields::{
-    ButtonVariant, FieldStates, ListItemStatus, RowCardTone, SettingsPage, local_tool_install_id,
-    row_card, row_card_dismiss, row_card_folded, row_card_reopen, row_issue_icon,
-    run_in_terminal_button, settings_button, settings_icon, settings_section, switch_control,
-    tooltip_text, with_row_card,
+    ButtonVariant, FieldStates, ListItemStatus, RowCardTone, SettingsPage, keep_answer,
+    last_answer, local_tool_install_id, row_card, row_card_dismiss, row_card_folded,
+    row_card_reopen, row_issue_icon, run_in_terminal_button, settings_button, settings_icon,
+    settings_section, switch_control, tooltip_text, with_row_card,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -359,6 +359,9 @@ pub(crate) fn integrations_tab_view(
         .into()
 }
 
+/// The page's name for the answers it keeps while the app runs (fields/steady.rs).
+const PAGE: &str = "integrations";
+
 pub(crate) struct IntegrationsTab {
     store: Entity<SettingsStore>,
     /// Which page this is: Integrations, Browser Use or Computer Use.
@@ -396,6 +399,9 @@ impl IntegrationsTab {
                 let SettingsStoreEvent::HostPayload(kind) = event;
                 if kind == "ghostexCliStatus" {
                     page.loading = false;
+                    if let Some(status) = page.store.read(cx).host_payload(kind) {
+                        keep_answer(PAGE, None, "cliStatus", status.clone());
+                    }
                     // An install, uninstall or Refresh here changes which agents see each skill.
                     if page.shown_machine.is_none() && !page.remote.loading {
                         page.load_remote_integrations(cx);
@@ -439,7 +445,7 @@ impl IntegrationsTab {
             _mac_permissions: None,
             shown_machine: None,
             shown_machine_name: None,
-            remote: remote_machine::RemoteIntegrations::default(),
+            remote: remote_machine::RemoteIntegrations::last_known(None),
             trycua_info_open: false,
             trycua_info_trigger: Rc::new(Cell::new(None)),
         };
@@ -458,7 +464,7 @@ impl IntegrationsTab {
             return false;
         }
         self.shown_machine = machine;
-        self.remote = remote_machine::RemoteIntegrations::default();
+        self.remote = remote_machine::RemoteIntegrations::last_known(self.shown_machine.as_deref());
         self.managed = tools::ManagedToolsState::default();
         self.load_remote_integrations(cx);
         self.load_managed_tools(cx);
@@ -749,8 +755,9 @@ impl IntegrationsTab {
                 cx,
             ),
         ];
-        // What is wrong and how to fix it, from the CLI status (`gpui_cli_problem`).
-        let problem = (!checking && !cli_ready)
+        // What is wrong and how to fix it, from the CLI status (`gpui_cli_problem`). It stays while
+        // a check runs.
+        let problem = (!cli_ready)
             .then(|| text(status, "cliProblem"))
             .flatten()
             .map(str::to_string);
@@ -1537,6 +1544,8 @@ impl Render for IntegrationsTab {
                 store.host_payload("ghostexCliStatus").cloned(),
             )
         };
+        // Until this visit's status comes the last one stands, marked as being checked.
+        let status = status.or_else(|| last_answer(PAGE, None, "cliStatus"));
         let status = status.as_ref();
         let checking = self.loading || status.is_none();
         let mut blocks: Vec<PageBlock> = Vec::new();
@@ -1743,6 +1752,11 @@ impl IntegrationsTab {
                     self.cli_section(p, status, checking, cx)
                         .map(|element| PageBlock::section("ghostexCli", element)),
                 );
+            }
+            // A skill's row grows by a line for each agent that has it: until that is known, neither
+            // the skills nor what stands under them is drawn.
+            if status.is_none() || self.remote.unread() {
+                return;
             }
             if search.row_visible(section, "bundledAgentSkills") {
                 blocks.extend(

@@ -34,6 +34,8 @@ use value_row::TextEdit;
 use views::ViewDraft;
 
 const TAB: SettingsTabId = SettingsTabId::Projects;
+/// The page's name for the answers it keeps while the app runs (fields/steady.rs).
+const PAGE: &str = "projects";
 
 /// Creates the Projects page view.
 pub(crate) fn projects_tab_view(
@@ -70,8 +72,10 @@ pub(crate) struct ProjectsTab {
     /// Saved values the project list doesn't show yet.
     on_their_way: HashMap<(String, OwnValue), ValueOnItsWay>,
     save_number: u64,
-    /// The setup file of each project whose page was opened (none until read).
+    /// What the read of each project's setup file said (`None`: it has none), once it answered.
     setup_files: HashMap<String, Option<SetupFile>>,
+    /// The projects whose setup file was asked for since the page opened.
+    setup_files_asked: HashSet<String>,
     linear: linear_key::LinearKeys,
     cloud_box: cloud_box::ProjectCloudBoxState,
     more_menu: Option<OpenMenu>,
@@ -97,7 +101,8 @@ impl ProjectsTab {
             on_their_way: HashMap::new(),
             save_number: 0,
             setup_files: HashMap::new(),
-            linear: Default::default(),
+            setup_files_asked: HashSet::new(),
+            linear: linear_key::LinearKeys::last_known(),
             cloud_box: Default::default(),
             more_menu: None,
             preview_applied: false,
@@ -117,9 +122,13 @@ impl ProjectsTab {
             .iter()
             .map(|project| {
                 !project.ghostex_own
-                    || !self
+                    || self
                         .changes(&projects, project, custom_views, beads_on)
-                        .is_empty()
+                        .iter()
+                        // A key read after the page was drawn doesn't add a row to it.
+                        .any(|change| {
+                            *change != project_page::Change::LinearKey || !self.linear.came_late
+                        })
             })
             .collect();
         projects
@@ -136,6 +145,7 @@ impl ProjectsTab {
             self.list_offset = scroll.offset();
         }
         scroll.set_offset(point(px(0.0), px(0.0)));
+        self.linear.came_late = self.linear.unread();
         self.open_project = Some(project_id.to_string());
         self.more_menu = None;
         cx.notify();
@@ -144,6 +154,7 @@ impl ProjectsTab {
     /// Back to the list, where it was left. A search shows a project's page too, so it ends.
     fn show_list(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.open_project = None;
+        self.linear.came_late = self.linear.unread();
         self.more_menu = None;
         let offset = self.list_offset;
         self.store.update(cx, |store, cx| {
@@ -280,7 +291,7 @@ impl Render for ProjectsTab {
         if projects.is_empty() && !searching {
             blocks.push(PageBlock::section("noProjects", no_projects(&p, cx)));
         }
-        let mut project_blocks = shown
+        let (mut project_blocks, more_to_come) = shown
             .as_ref()
             .map(|project| {
                 self.project_blocks(
@@ -296,7 +307,7 @@ impl Render for ProjectsTab {
                 )
             })
             .unwrap_or_default();
-        if searching && project_blocks.len() == 1 {
+        if searching && project_blocks.len() == 1 && !more_to_come {
             // Its name alone: nothing of this project matches.
             project_blocks.clear();
         }
@@ -314,7 +325,7 @@ impl Render for ProjectsTab {
             ));
         }
         // On a project's own page the shared values are in its rows.
-        if searching || alone || shown.is_none() {
+        if (searching || alone || shown.is_none()) && !more_to_come {
             blocks.extend(self.shared_blocks(&p, &search, projects.is_empty(), window, cx));
         }
         let page = if sub_page {

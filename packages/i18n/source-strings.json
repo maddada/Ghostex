@@ -8607,6 +8607,7 @@
  "The apps the Executor CLI reaches, under Sign-ins; add apps and their accounts in Executor itself.",
  "The apps the computer's Executor reaches, for every workspace. Add apps and their accounts in Executor itself.",
  "The artwork a light theme paints behind the sidebar and the work area in light mode, with the window solid. None keeps light mode as Window transparency sets it.",
+ "The artwork is drawn with what you already have: a Codex account, Gemini through Antigravity, or code.",
  "The artwork painted behind the sidebar and the work area in dark mode, with the window solid so your desktop never shows through: any artwork from Artwork in Themes, or Your image, a picture you choose. An artwork downloads the first time it shows. None goes back to Window transparency.",
  "The background model and the other agent defaults",
  "The bot makes a routine called Ghostex reports in its first reply. Open it in the Grok Bot desktop app and paste its POST to address and its key here. Ghostex keeps the key in an owner-only file and never shows it again.",

@@ -15,8 +15,9 @@
 use super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::fields::notice::{is_service_unreachable, service_unreachable_state};
 use super::super::fields::{
-    ButtonVariant, FieldStates, RowSpec, SettingsPage, reset_key, segmented_field, select_field,
-    setting_row, settings_button, settings_section, static_note, switch_control, toggle_field,
+    ButtonVariant, FieldStates, RowSpec, SettingsPage, keep_answer, last_answer, reset_key,
+    segmented_field, select_field, setting_row, settings_button, settings_section, static_note,
+    switch_control, toggle_field,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -41,6 +42,8 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
+/// The page's name for the answers it keeps while the app runs (fields/steady.rs).
+const PAGE: &str = "coordinators";
 /// How often the open page reads the coordinator setup again (computers come and go).
 const REFRESH_EVERY: Duration = Duration::from_secs(15);
 /// The kinds of work: the setup's key, what the page sends, the row's title.
@@ -162,7 +165,7 @@ impl CoordinatorsTab {
             customize: Default::default(),
             copy: Default::default(),
             work_pickers,
-            view: None,
+            view: last_answer(PAGE, None, "setup"),
             machine: None,
             machine_name: None,
             error: None,
@@ -254,6 +257,7 @@ impl CoordinatorsTab {
                     match result {
                         Ok(_) if read && page.saving > 0 => {}
                         Ok(answer) => {
+                            keep_answer(PAGE, machine.as_deref(), "setup", answer.clone());
                             page.view = Some(answer);
                             page.error = None;
                         }
@@ -309,7 +313,7 @@ impl CoordinatorsTab {
         );
     }
 
-    /// Follows the picker: a newly picked computer clears the page and reads its setup.
+    /// Follows the picker: a newly picked computer shows what is known of it and reads its setup.
     fn follow_picked_machine(&mut self, cx: &mut Context<Self>) {
         let choice = machine_picker::picked_machine_choice(&self.store, cx);
         let machine = choice.as_ref().and_then(|choice| choice.machine_id.clone());
@@ -318,7 +322,7 @@ impl CoordinatorsTab {
             return;
         }
         self.machine = machine.clone();
-        self.view = None;
+        self.view = last_answer(PAGE, machine.as_deref(), "setup");
         self.error = None;
         self.reset_copy();
         for picker in self.work_pickers.clone() {
@@ -896,6 +900,8 @@ impl Render for CoordinatorsTab {
                 false,
             )));
         }
+        // The Playbook stands under three sections of unknown height, so it waits for them.
+        let playbook = shown("playbook") && (self.view.is_some() || self.error.is_some());
         if self.view.is_some() {
             if shown("models") {
                 blocks.extend(self.thread_models_section(&p, cx));
@@ -908,14 +914,14 @@ impl Render for CoordinatorsTab {
             }
         }
         if let Some(name) = self.machine_name.clone().filter(|_| self.machine.is_some()) {
-            if shown("playbook") {
+            if playbook {
                 blocks.push(PageBlock::plain(static_note(
                     &p,
                     format!("The Playbook settings are kept by each computer. Change them in Settings on {name}."),
                     false,
                 )));
             }
-        } else if shown("playbook") {
+        } else if playbook {
             blocks.extend(self.playbook_section(&p, cx));
         }
         let customize_sheet = render_customize_sheet(self, &p, window, cx);

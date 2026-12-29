@@ -60,6 +60,9 @@ impl RowProblem {
     }
 }
 
+/// What a row of Needs you holds beside its words and its button: borders, sides, logo, menu and
+/// gaps.
+const PROBLEM_ROW_AROUND: f32 = 2.0 + 24.0 + 64.0 + 48.0;
 /// What a row's hook button holds beside its words: borders, sides, icon and gap.
 const HOOK_BUTTON_AROUND: f32 = 2.0 + 8.0 + 16.0 + 4.0 + 12.0;
 
@@ -108,9 +111,7 @@ impl AgentsTab {
     /// needing their hook (CDXC:AgentHooks 2026-11-30 in server/src/agent_hooks/native_mode.rs).
     pub(super) fn local_hook_status(&self, cx: &gpui::App) -> Option<HookStatus> {
         let store = self.store.read(cx);
-        let status = store
-            .host_payload("agentHookStatus")
-            .map(HookStatus::parse)?;
+        let status = HookStatus::parse(&self.hook_payload(cx)?);
         // Every agent with a native chat runs Native while agents in the terminal are hidden, so no
         // hook is a problem then.
         Some(status.with_session_modes(
@@ -202,6 +203,7 @@ impl AgentsTab {
         agent: &AgentButton,
         status: Option<&HookStatus>,
         loading: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         if !agent.enabled || self.turn_on.contains_key(&agent.agent_id) {
@@ -229,10 +231,16 @@ impl AgentsTab {
             }
             Some(RowProblem::HookOff { update }) => {
                 if let Some(hook) = hook_agent_id(agent) {
+                    // Found off only after the row was drawn: its second line says it is the hook.
+                    let label = match (self.hook_button_fits(window), update) {
+                        (true, update) => hook_button_label(update),
+                        (false, true) => "Update",
+                        (false, false) => "Install",
+                    };
                     items.push(settings_button_sized(
                         p,
                         SharedString::from(format!("agent-inline-install-{}", agent.agent_id)),
-                        hook_button_label(update),
+                        label,
                         Some(icons::DOWNLOAD),
                         ButtonVariant::Outline,
                         ButtonSize::Sm,
@@ -287,9 +295,13 @@ impl AgentsTab {
     fn fix_all(&mut self, cx: &mut Context<Self>) {
         let agents = self.ordered_agents(cx);
         let status = self.local_hook_status(cx);
+        let shown = self.needs_you(cx).agents;
         let problems = self.problems(&agents, status.as_ref(), self.hook_status_loading);
         let mut hooks = Vec::new();
-        for (agent, problem) in problems {
+        for (agent, problem) in problems
+            .into_iter()
+            .filter(|(agent, _)| shown.contains(&agent.agent_id))
+        {
             match problem {
                 RowProblem::CliMissing => {
                     let cli_agent = self.cli_agent_id(&agent);
@@ -318,7 +330,7 @@ impl AgentsTab {
     }
 
     /// The agents turned on from another computer whose CLI isn't on this one, one per CLI.
-    fn missing_from_sync(
+    pub(super) fn missing_from_sync(
         &self,
         agents: &[AgentButton],
         status: Option<&HookStatus>,
@@ -374,10 +386,23 @@ impl AgentsTab {
         if self.shown_machine.is_some() || !self.cli_connected(cx) {
             return None;
         }
-        let missing = self.missing_from_sync(agents, status, loading);
+        // The line stays once they are installed, until the next visit.
+        let shown = self.needs_you(cx).from_sync;
+        if shown.is_empty() {
+            return None;
+        }
+        let mut missing = self.missing_from_sync(agents, status, loading);
+        let done = missing.is_empty();
+        if done {
+            missing = shown;
+        }
         let first = missing.first()?;
         let from = first.synced_from.clone().unwrap_or_default();
-        let (text, icon) = amber(p);
+        let (text, icon) = if done {
+            (p.foreground, p.muted)
+        } else {
+            amber(p)
+        };
         let names: Vec<String> = missing
             .iter()
             .take(3)
@@ -413,7 +438,9 @@ impl AgentsTab {
                         .flex_1()
                         .min_w_0()
                         .text_color(hsla(p.muted))
-                        .child(div().text_color(hsla(text)).child(if missing.len() == 1 {
+                        .child(div().text_color(hsla(text)).child(if done {
+                            ghostex_i18n::tr("Installed").to_string()
+                        } else if missing.len() == 1 {
                             format!("1 agent from {from} isn't installed here")
                         } else {
                             format!(
@@ -423,14 +450,15 @@ impl AgentsTab {
                         }))
                         .child(details),
                 )
-                .child(install)
+                .children((!done).then_some(install))
                 .into_any_element(),
         )
     }
 
     /// Needs you, on top of the page: each agent that doesn't work, why, and the button that fixes
-    /// it. Nothing while all is well. An agent here leaves the list until it works again
-    /// (roster.rs `listed_agents`).
+    /// it. Nothing while all is well. An agent here leaves the list until the next visit after it
+    /// works again (roster.rs `listed_agents`): once it does, its row here says Ready. One found
+    /// broken after the page was drawn waits in its row of the list for the next visit (still.rs).
     ///
     /// CDXC:Settings 2026-12-28 DECISION:
     /// User, on the Agents page layouts: picked `A. On top, under "Needs you"` for where a broken
@@ -440,17 +468,29 @@ impl AgentsTab {
     pub(super) fn render_needs_you(
         &mut self,
         p: &SettingsPalette,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
+        let shown = self.needs_you(cx).agents;
         let status = self.local_hook_status(cx);
         let loading = self.hook_status_loading;
-        let agents = self.ordered_agents(cx);
-        let problems = self.problems(&agents, status.as_ref(), loading);
-        let count = problems.len();
-        let mut rows: Vec<AnyElement> = Vec::new();
-        for (agent, problem) in problems {
-            rows.push(self.render_problem_row(p, &agent, problem, loading, cx));
+        // The rows' lines count from this first drawing on.
+        if !self.roster_pending(cx) {
+            let listed = self.listed_agents(cx);
+            self.held_button_room(&listed, status.as_ref(), loading, window);
         }
+        let agents = self.ordered_agents(cx);
+        let mut broken = 0;
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for agent in agents
+            .iter()
+            .filter(|agent| agent.enabled && shown.contains(&agent.agent_id))
+        {
+            let problem = self.row_problem(agent, status.as_ref(), loading);
+            broken += usize::from(problem.is_some());
+            rows.push(self.render_problem_row(p, agent, problem, loading, window, cx));
+        }
+        let count = rows.len();
         if let Some(line) =
             self.render_missing_from_sync_line(p, &agents, status.as_ref(), loading, cx)
         {
@@ -464,8 +504,8 @@ impl AgentsTab {
                 None,
                 ButtonVariant::Outline,
                 ButtonSize::Sm,
-                loading,
-                Some("Hook status is being checked.".into()),
+                loading || broken == 0,
+                loading.then(|| "Hook status is being checked.".into()),
                 |page: &mut Self, _window, cx| page.fix_all(cx),
                 cx,
             )
@@ -477,38 +517,44 @@ impl AgentsTab {
         &mut self,
         p: &SettingsPalette,
         agent: &AgentButton,
-        problem: RowProblem,
+        problem: Option<RowProblem>,
         loading: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let cli_agent = self.cli_agent_id(agent);
         let note = match problem {
-            RowProblem::CliMissing if self.cli_install_failed(&cli_agent) => {
+            None => ghostex_i18n::tr("Ready").to_string(),
+            Some(RowProblem::CliMissing) if self.cli_install_failed(&cli_agent) => {
                 "The last install failed, so its chats can't start.".to_string()
             }
-            RowProblem::CliMissing => {
+            Some(RowProblem::CliMissing) => {
                 "Not installed on this computer, so its chats can't start.".to_string()
             }
-            RowProblem::UpdateFailed => match self.cli_version(&cli_agent) {
+            Some(RowProblem::UpdateFailed) => match self.cli_version(&cli_agent) {
                 Some(version) => ghostex_i18n::tr_args(
                     "The last update failed. It still runs on version {version}.",
                     &[("version", &version)],
                 ),
                 None => "The last update failed. It still runs on the version before.".to_string(),
             },
-            RowProblem::HookOff { update: false } => {
+            Some(RowProblem::HookOff { update: false }) => {
                 "Its resume hook is off, so its chats start over after a restart.".to_string()
             }
-            RowProblem::HookOff { update: true } => {
+            Some(RowProblem::HookOff { update: true }) => {
                 "Its resume hook is out of date, so its chats may start over after a restart."
                     .to_string()
             }
         };
         let fix = match problem {
-            RowProblem::CliMissing | RowProblem::UpdateFailed => {
-                self.render_cli_row_action(p, &cli_agent, problem == RowProblem::CliMissing, cx)
-            }
-            RowProblem::HookOff { update } => hook_agent_id(agent).map(|hook| {
+            None => None,
+            Some(RowProblem::CliMissing | RowProblem::UpdateFailed) => self.render_cli_row_action(
+                p,
+                &cli_agent,
+                problem == Some(RowProblem::CliMissing),
+                cx,
+            ),
+            Some(RowProblem::HookOff { update }) => hook_agent_id(agent).map(|hook| {
                 settings_button_sized(
                     p,
                     SharedString::from(format!("agent-inline-install-{}", agent.agent_id)),
@@ -526,13 +572,20 @@ impl AgentsTab {
                 )
             }),
         };
+        let list = self.list_width.get().map_or(0.0, f32::from);
+        let note = self.hold_lines(
+            &format!("needs-{}", agent.agent_id),
+            note.into(),
+            list - PROBLEM_ROW_AROUND - update_button_width(window),
+            window,
+        );
         let name = self.agent_row_name(
             p,
             &agent.agent_id,
             &agent.name,
             agent.icon.as_deref(),
             super::roster::custom_tag(p, agent),
-            Some(note.into()),
+            note,
             false,
             cx,
         );

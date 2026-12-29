@@ -7,8 +7,9 @@
 //! With another computer picked in the title (../machine_picker.rs) the page shows that computer's
 //! agent CLIs instead (remote_machine.rs).
 //!
-//! The page forgets its view state (the open agent, the form, CLI answers, a dragged order) when
-//! another page is shown; hook status belongs to the modal and stays.
+//! The page forgets its view state (the open agent, the form, a dragged order) when another page is
+//! shown. Its last answers stay while the app runs, so it opens with them and nothing moves when
+//! the new ones come (still.rs).
 mod chips;
 mod claude_context;
 mod cli;
@@ -37,9 +38,12 @@ mod row_controls;
 mod select;
 mod skills;
 mod status;
+mod still;
 mod turn_on;
 
-use super::super::fields::{FieldStates, OpenMenu, SettingsPage, push_power_user_flags};
+use super::super::fields::{
+    FieldStates, OpenMenu, SettingsPage, keep_answer, push_power_user_flags, unseen,
+};
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::rail::{rail_pages, render_no_matches};
@@ -137,6 +141,8 @@ pub(crate) struct AgentsTab {
     /// gxserver's remembered per-agent last-used model (`agentModelPins`, family -> model id).
     agent_model_pins: HashMap<String, String>,
     roster_seq: u64,
+    /// gxserver answered on this visit, with a roster or without one.
+    roster_answered: bool,
     /// The `hud.agents` the roster was read against; a change re-reads it.
     roster_hud_signature: Option<String>,
     /// Switches flipped here whose write has not come back yet.
@@ -187,6 +193,8 @@ pub(crate) struct AgentsTab {
     /// page body's (no Power User Flags) or the flags fold's. `None` draws every row (a remote
     /// machine's page).
     row_tier: Option<RowTier>,
+    /// What this visit to the page was drawn with first (still.rs).
+    held: still::Held,
 }
 
 impl AgentsTab {
@@ -214,14 +222,14 @@ impl AgentsTab {
                 }
                 {
                     // A partial post of the host's provider walk says `complete: false`.
-                    let complete = store
-                        .read(cx)
-                        .host_payload("agentHookStatus")
-                        .and_then(|payload| payload.get("complete"))
-                        .and_then(serde_json::Value::as_bool)
-                        != Some(false);
-                    if complete {
+                    let status = store.read(cx).host_payload("agentHookStatus").cloned();
+                    if status.as_ref().is_none_or(still::status_complete) {
                         page.hook_status_loading = false;
+                        if let Some(status) = status
+                            && model::HookStatus::parse(&status).error_message.is_none()
+                        {
+                            keep_answer(still::PAGE, None, still::HOOKS, status);
+                        }
                     }
                     cx.notify();
                 }
@@ -257,6 +265,7 @@ impl AgentsTab {
             roster: None,
             agent_model_pins: HashMap::new(),
             roster_seq: 0,
+            roster_answered: false,
             roster_hud_signature: None,
             pending_enabled: HashMap::new(),
             pending_modes: HashMap::new(),
@@ -283,6 +292,7 @@ impl AgentsTab {
             remote_hooks_loading: false,
             default_model_pickers: HashMap::new(),
             default_agent_facts: Default::default(),
+            held: Default::default(),
         };
         page.follow_machine(cx);
         page.sync_active(window, cx);
@@ -320,14 +330,13 @@ impl AgentsTab {
             self.inline_committed.clear();
             self.confirming_uninstall_hooks = false;
             self.compact_sizes_open = false;
-            // Read again on the next visit: a file may have changed meanwhile.
-            self.reset_memory();
-            self.reset_skill_agents();
+            // The next visit reads everything again and starts with the last answers (`recall`).
             self.cli_reset();
             self.dropdowns.clear();
             self.last_targeted_section = None;
             return;
         }
+        self.recall(cx);
         // Like the React effects, the requests go out after the page is mounted.
         cx.spawn(async move |this, cx| {
             let _ = this.update(cx, |page, cx| {
@@ -369,15 +378,14 @@ impl AgentsTab {
         }
         self.shown_machine = machine;
         self.leave_agent();
-        self.reset_memory();
-        self.reset_skill_agents();
-        self.cli_reset();
+        self.recall(cx);
         self.cli_list_refresh(cx);
-        self.remote_hooks = None;
         self.remote_hooks_error = None;
         self.remote_hooks_loading = false;
         if self.shown_machine.is_some() {
             self.request_hook_status(cx);
+        } else {
+            self.roster_refresh(cx);
         }
     }
 
@@ -507,6 +515,14 @@ impl AgentsTab {
             }
             _ => {}
         }
+    }
+}
+
+/// Keeps the places of `blocks` for links into the page, and draws none of them.
+fn keep_out_of_sight(blocks: &mut [PageBlock]) {
+    for block in blocks {
+        let element = std::mem::replace(&mut block.element, div().into_any_element());
+        block.element = unseen(element);
     }
 }
 
@@ -642,6 +658,8 @@ impl Render for AgentsTab {
             .list
             .values()
             .any(|state| state.can_create_symlinks);
+        let notice_leads = self.notice_leads();
+        let mut late_notice = None;
         if windows && !links_work {
             let remote_name = self
                 .shown_machine
@@ -655,17 +673,28 @@ impl Render for AgentsTab {
                 remote_name.as_deref(),
                 cx,
             ) {
-                blocks.push(PageBlock::section("windowsLinkNotice", notice));
+                let notice = PageBlock::section("windowsLinkNotice", notice);
+                if notice_leads {
+                    blocks.push(notice);
+                } else {
+                    late_notice = Some(notice);
+                }
             }
         }
         if self.shown_machine.is_some() {
             if let Some(section) = self.render_remote_agents(&p, cx) {
                 blocks.push(PageBlock::section(ROSTER_ANCHOR, section));
             }
+            let known = blocks.len();
             if should_show_section(&search.section(HOOKS_ANCHOR), None)
                 && let Some(section) = self.render_hooks_card(&p, &search, window, cx)
             {
                 blocks.push(PageBlock::section(HOOKS_ANCHOR, section));
+            }
+            blocks.extend(late_notice);
+            // How many agents the computer has says where the rest stands.
+            if self.cli.list.is_empty() && self.cli.list_error.is_none() {
+                keep_out_of_sight(&mut blocks[known..]);
             }
             let dialog = self.render_uninstall_hooks_dialog(&p, window, cx);
             return div()
@@ -686,7 +715,7 @@ impl Render for AgentsTab {
         // is wrong; Add an agent and For every agent follow the list.
         self.row_tier = Some(RowTier::Everyday);
         if !search.tab.is_searching
-            && let Some(section) = self.render_needs_you(&p, cx)
+            && let Some(section) = self.render_needs_you(&p, window, cx)
         {
             blocks.push(PageBlock::section("needsYou", section));
         }
@@ -699,6 +728,7 @@ impl Render for AgentsTab {
         if list_shown && let Some(section) = self.render_roster(&p, window, cx) {
             blocks.push(PageBlock::section(ROSTER_ANCHOR, section));
         }
+        let known = blocks.len();
         let add_shown = !search.tab.is_searching
             || search
                 .section("agentList")
@@ -759,6 +789,10 @@ impl Render for AgentsTab {
                     .map(|section| PageBlock::section(config::AGENTS_ADVANCED, section)),
             );
             push_power_user_flags(&self.store, &p, tab, &mut blocks, flag_blocks, cx);
+        }
+        blocks.extend(late_notice);
+        if self.roster_pending(cx) {
+            keep_out_of_sight(&mut blocks[known..]);
         }
         self.row_tier = None;
         let dialog = self

@@ -11,7 +11,7 @@ use super::super::super::fields::notice::settings_notice_colors;
 use super::super::super::fields::{
     ButtonSize, ButtonVariant, MenuRow, RowSpec, SettingsDialogSpec, dialog_footer, reset_key,
     select_field, setting_row, settings_button, settings_button_sized, settings_dialog,
-    settings_section,
+    settings_section, unseen,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::search::{TabSearch, should_show_setting};
@@ -198,7 +198,9 @@ impl AgentsTab {
                 && status
                     .as_ref()
                     .is_none_or(|status| status.error_message.is_some() || !missing.is_empty());
-            let install = needs_install.then(|| {
+            // Its room stays when the card was drawn before it could say whether it is needed.
+            let keeps_room = self.install_keeps_room(status.is_none() && !on_hooks.is_empty());
+            let install = (needs_install || keeps_room).then(|| {
                 let install_ids = on_hooks.clone();
                 settings_button_sized(
                     p,
@@ -215,6 +217,13 @@ impl AgentsTab {
                     },
                     cx,
                 )
+            });
+            let install = install.map(|install| {
+                if needs_install {
+                    install
+                } else {
+                    unseen(install)
+                }
             });
             let mut menu = vec![
                 MenuRow::action("Check again", |page: &mut Self, cx| {

@@ -191,8 +191,6 @@ pub(crate) struct ThemeTab {
     prompt_gallery: prompt_gallery::PromptGallery,
     /// Your themes: naming and the ⋯ menu open (user_themes.rs).
     user_themes: user_themes::UserThemes,
-    /// The AI card's line about who draws the artwork (ai_card.rs).
-    ai_card: ai_card::AiCard,
     /// The Colours card's width at the last paint, so rows too narrow for their label and control
     /// side by side put the control under the label (`stacks`).
     row_width: Rc<Cell<f32>>,
@@ -279,12 +277,10 @@ impl ThemeTab {
             submit: submit::SubmitForm::default(),
             prompt_gallery: prompt_gallery::PromptGallery::default(),
             user_themes: user_themes::UserThemes::default(),
-            ai_card: ai_card::AiCard::default(),
             row_width: Rc::new(Cell::new(f32::INFINITY)),
             pop_up: None,
         };
         if page.page == SettingsTabId::Theme {
-            page.load_theme_artist(cx);
             // A deep link to one of Customize this look's groups opens it (customize.rs).
             if let Some(section) = page.store.read(cx).request().initial_section.clone() {
                 page.open_fold_for(&section);

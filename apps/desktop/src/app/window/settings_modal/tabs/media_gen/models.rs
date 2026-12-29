@@ -4,11 +4,11 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     CONTROL_HEIGHT, DropdownAlign, DropdownRow, DropdownState, ROW_PADDING_X, ROW_PADDING_Y, icon,
-    searchable_dropdown, settings_icon, settings_section, toggle_dropdown,
+    keep_answer, searchable_dropdown, settings_icon, toggle_dropdown,
 };
 use super::super::super::palette::SettingsPalette;
-use super::MediaGenTab;
 use super::snapshot::{KINDS, ModelRef, SOUND_GROUPS, Snapshot};
+use super::{ANSWERS, MediaGenTab};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, Div, InteractiveElement as _, IntoElement as _,
@@ -34,6 +34,8 @@ fn menu<const N: usize>(page: &mut MediaGenTab) -> &mut DropdownState {
 
 /// Below this the two dropdowns go under the name, each with its own small label.
 const TABLE_WIDTH: f32 = 700.0;
+/// The left and the right one.
+const CARD_BORDERS: f32 = 2.0;
 const DROPDOWN_WIDTH: f32 = 316.0;
 const FIRST: &str = "First";
 const SECOND: &str = "If that fails";
@@ -68,27 +70,19 @@ impl MediaGenTab {
         }
         let width = self.table_width.clone();
         let page = cx.entity_id();
-        let top = rows.remove(0);
-        let top = div()
-            .relative()
-            .w_full()
-            .child(top)
-            .child(
-                canvas(
-                    move |bounds, _, cx| {
-                        let next = f32::from(bounds.size.width);
-                        if (width.replace(next) - next).abs() > 0.5 {
-                            cx.notify(page);
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full(),
-            )
-            .into_any_element();
-        rows.insert(0, top);
-        settings_section(p, "Which model makes it", None, None, rows)
+        let measure = canvas(
+            move |bounds, _, cx| {
+                let next = f32::from(bounds.size.width) - CARD_BORDERS;
+                if (width.replace(next) - next).abs() > 0.5 {
+                    keep_answer(ANSWERS, None, "table-width", next);
+                    cx.notify(page);
+                }
+            },
+            |_, _, _, _| {},
+        );
+        let section = self.card(p, "Which model makes it", None, rows)?;
+        // On the section, not on a row: the rows aren't drawn before the first answer.
+        Some(section.relative().child(measure.absolute().size_full()))
     }
 
     #[allow(clippy::too_many_arguments)]
