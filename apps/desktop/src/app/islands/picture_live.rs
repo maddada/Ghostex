@@ -14,15 +14,15 @@
 //! In the overview a picture is about as big as it is shown. So on the way back the focused chat
 //! gets a whole one at once, and then, one a frame, the others that stay in view.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use ghostex_islands_core::{ContentId, TileId};
 use gpui::{
-    AnyElement, App, Bounds, Context, EntityId, GroupPicture, Hsla, IntoElement as _, Pixels, Size,
-    StyleRefinement, Styled as _, Subscription, Task, Window, canvas, div, px,
+    AnyElement, App, Bounds, Context, EntityId, GroupPicture, Hsla, IntoElement as _, PaintedGroup,
+    Pixels, Size, StyleRefinement, Styled as _, Subscription, Task, Window, canvas, div, px,
 };
 
 use super::bar::BarLook;
@@ -34,6 +34,8 @@ use crate::app::screenshot_mode::screenshot_mode_on;
 
 /// How long a picture stands before what its chat said since is worth another.
 const FRESH: Duration = Duration::from_millis(250);
+/// How long after a picture could not be drawn it is tried once more.
+const ONCE_MORE: Duration = Duration::from_secs(1);
 /// How far out the zoom is when the chats that were not on screen get their pictures.
 const ALL_BUT_OUT: f32 = 0.97;
 /// How much of a view its card's border covers, which its picture can do without.
@@ -72,11 +74,32 @@ struct Picture {
     taken: Instant,
     /// The chat changed since.
     stale: bool,
-    /// The last try to draw it failed.
-    failed: Rc<Cell<bool>>,
+    trouble: Rc<RefCell<Trouble>>,
+}
+
+/// The tries to draw a picture that failed since the last one that did not.
+#[derive(Default)]
+struct Trouble {
+    tries: u32,
+    /// What could not be drawn. The states of its chat, such as where a code block is scrolled to,
+    /// are kept with it.
+    _group: Option<PaintedGroup>,
+}
+
+impl Trouble {
+    fn came(&mut self, group: PaintedGroup) {
+        self.tries += 1;
+        self._group = Some(group);
+    }
 }
 
 impl Picture {
+    /// The island has its card then. After the first time it is tried once more, as the graphics
+    /// device may only have been on its way back.
+    fn failed(&self) -> bool {
+        self.trouble.borrow().tries > 1
+    }
+
     fn is_there(&self) -> bool {
         let drawn = self.drawn.borrow();
         drawn.as_ref().is_some_and(GroupPicture::is_current)
@@ -114,6 +137,9 @@ pub(super) struct Pictures {
     /// What the pictures were taken with.
     looks: Option<Looks>,
     kept: HashMap<ContentId, Picture>,
+    /// Those that may not show any more. The states of their chats are kept with them until there
+    /// are new ones.
+    put_away: Vec<(ContentId, Picture)>,
     /// What was drawn live in the last frame and in this one, and at what size.
     live: HashMap<ContentId, Size<Pixels>>,
     live_now: HashMap<ContentId, Size<Pixels>>,
@@ -176,11 +202,14 @@ impl Pictures {
         self.live = std::mem::take(&mut self.live_now);
         let looks = Some(Looks::now());
         if self.looks != looks {
-            // Not kept until there are new ones: they could show what is hidden now.
+            // Not shown until there are new ones: they could show what is hidden now.
             self.looks = looks;
-            self.kept.clear();
+            self.put_away.extend(self.kept.drain());
             self.live.clear();
         }
+        let kept = &self.kept;
+        self.put_away
+            .retain(|(id, _)| !kept.get(id).is_some_and(Picture::is_there));
         self.shown.clear();
         self.still = false;
         self.spent = false;
@@ -203,7 +232,7 @@ impl Pictures {
         }
         let blurs = |id: ContentId| {
             let picture = self.kept.get(&id);
-            picture.is_some_and(|picture| !picture.failed.get() && !picture.is_sharp_at(1.0))
+            picture.is_some_and(|picture| !picture.failed() && !picture.is_sharp_at(1.0))
         };
         if self.first.is_some_and(blurs) {
             return self.first == Some(look.id);
@@ -218,6 +247,7 @@ impl Pictures {
     pub(super) fn end(&mut self) -> Option<Duration> {
         if !self.small {
             self.kept.clear();
+            self.put_away.clear();
             self.watched.clear();
             self.owed.clear();
         }
@@ -268,13 +298,13 @@ impl Pictures {
         let Some(picture) = self.kept.get(&look.id) else {
             return nothing();
         };
-        let shows = picture.is_there() && !picture.failed.get() && is_worth_showing(look.body, cx);
+        let shows = picture.is_there() && !picture.failed() && is_worth_showing(look.body, cx);
         if shows {
             self.shown.insert(look.id);
         } else if !record {
             return nothing();
         }
-        let (drawn, failed) = (picture.drawn.clone(), picture.failed.clone());
+        let (drawn, trouble) = (picture.drawn.clone(), picture.trouble.clone());
         let (id, size, scale, still) = (look.id, look.place.size, look.scale, self.still);
         let body = record.then(|| look.body.clone());
         let shown = drawn.clone();
@@ -287,10 +317,13 @@ impl Pictures {
                     let group = window.record_element(id.0, whole, live(&body), cx);
                     body.set_painted_focused(typed_in, cx);
                     match window.draw_group(&group, workspace_column_background()) {
-                        Ok(picture) => *drawn.borrow_mut() = Some(picture),
+                        Ok(picture) => {
+                            *drawn.borrow_mut() = Some(picture);
+                            trouble.take();
+                        }
                         Err(error) => {
                             log::error!("no picture of an island for the overview: {error:#}");
-                            failed.set(true);
+                            trouble.borrow_mut().came(group);
                         }
                     }
                 }
@@ -325,8 +358,15 @@ impl Pictures {
     ) -> bool {
         let (id, size) = (look.id, look.place.size);
         if let Some(picture) = self.kept.get(&id) {
-            if picture.failed.get() {
+            if picture.failed() {
                 return false;
+            }
+            if picture.trouble.borrow().tries > 0 {
+                let wait = ONCE_MORE.saturating_sub(picture.taken.elapsed());
+                if !wait.is_zero() {
+                    self.due_in(wait);
+                    return false;
+                }
             }
             // At rest it is as big as it is shown, which can be more than when it was taken.
             let sharp = !self.still || picture.is_sharp_at(look.scale);
@@ -360,10 +400,13 @@ impl Pictures {
             let picture = self.take(id, size);
             picture.stale = part;
             match drawn {
-                Ok(drawn) => *picture.drawn.borrow_mut() = Some(drawn),
+                Ok(drawn) => {
+                    *picture.drawn.borrow_mut() = Some(drawn);
+                    picture.trouble.take();
+                }
                 Err(error) => {
                     log::error!("no picture of an island for the overview: {error:#}");
-                    picture.failed.set(true);
+                    picture.trouble.borrow_mut().came(group);
                 }
             }
             return false;
@@ -383,13 +426,15 @@ impl Pictures {
 
     /// A picture of it is taken now. What it showed before stays until there is a new one.
     fn take(&mut self, id: ContentId, size: Size<Pixels>) -> &mut Picture {
-        let drawn = self.kept.remove(&id).map(|picture| picture.drawn);
+        let before = self.kept.remove(&id);
+        let before = before.map(|picture| (picture.drawn, picture.trouble));
+        let (drawn, trouble) = before.unwrap_or_default();
         self.kept.entry(id).or_insert(Picture {
-            drawn: drawn.unwrap_or_default(),
+            drawn,
             size,
             taken: Instant::now(),
             stale: false,
-            failed: Rc::default(),
+            trouble,
         })
     }
 
