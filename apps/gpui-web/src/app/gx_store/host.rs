@@ -541,6 +541,8 @@ impl GhostexGpuiApp {
             menu_panels: false,
             // Nor Gx Air, which is the desktop window's.
             gx_air_offered: false,
+            // Nor Ghostex Flow.
+            flow_offered: false,
             agentbox_locations: store.agentbox_locations.clone(),
             browser_view_tab_hidden: hud["settings"]["browserViewTabHidden"]
                 .as_bool()
@@ -552,9 +554,10 @@ impl GhostexGpuiApp {
             .iter()
             .map(|(project_id, stats)| (project_id.clone(), *stats))
             .collect();
-        let snapshot = store
-            .sidebar_list
-            .update(&store.core, ui, &store.menu_host, &hud, now_ms);
+        let snapshot =
+            store
+                .sidebar_list
+                .update(&mut store.core, ui, &store.menu_host, &hud, now_ms);
         self.latest_sidebar_project_snapshot = Some(crate::app::model::GpuiProjectSnapshot {
             active_project_id: self
                 .gx_store

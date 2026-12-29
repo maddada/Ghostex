@@ -13,7 +13,7 @@ use std::{
     sync::Arc,
 };
 
-use gpui::{App, AppContext as _, Entity, HighlightStyle, Hsla, RenderImage};
+use gpui::{App, AppContext as _, Entity, HighlightStyle, RenderImage};
 use image::{Frame, RgbaImage};
 use zorite_editor::EditorState;
 

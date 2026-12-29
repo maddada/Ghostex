@@ -58,14 +58,17 @@ pub fn rendered_session_ids(view: &SidebarView) -> impl Iterator<Item = &String>
         })
         .filter_map(move |group_id| view.group(group_id))
         .flat_map(|group| {
-            let open = (!group.core.collapsed).then_some(&group.core.sections);
+            let open = (!group.is_folded()).then_some(&group.core.sections);
             let sections = open.into_iter().flatten();
             let rows = sections
                 .filter(|section| !section.collapsed)
                 .flat_map(|section| section.session_ids.iter());
             // A lane's header is a chat's row too, also while the lane is folded.
             let lead = group.core.lane.as_ref().and_then(|lane| lane.lead.as_ref());
+            // So is the header of a project that only ever shows its coordinator.
+            let only = group.only_coordinator.as_ref();
             lead.map(|lead| &lead.row.sidebar_session_id)
+                .or_else(|| only.filter(|_| group.nothing_to_unfold))
                 .into_iter()
                 .chain(rows)
         })
