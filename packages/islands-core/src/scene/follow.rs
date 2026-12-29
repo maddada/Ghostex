@@ -149,6 +149,7 @@ impl Scene {
 
     /// Brings lanes of other Spaces back into the strip.
     pub(crate) fn recall(&mut self, which: impl Fn(&Lane) -> bool) {
+        self.resize_drop();
         let before = self.lanes.at();
         if self.lanes.recall(which) {
             self.stay(before);
