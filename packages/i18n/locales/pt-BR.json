@@ -10805,5 +10805,19 @@
  "Ask the agent for the file's full path, then download that.": "Peça ao agente o caminho completo do arquivo e baixe por ele.",
  "Ghostex can't play this kind of file": "O Ghostex não consegue reproduzir esse tipo de arquivo",
  "Download it to play it on this computer.": "Baixe-o para reproduzir neste computador.",
- "Open it on {computer}.": "Abra-o em {computer}."
+ "Open it on {computer}.": "Abra-o em {computer}.",
+ "Check out Flow mode": "Conhecer o Flow",
+ "Classic goes away in a coming version.": "O Clássico vai sair em uma próxima versão.",
+ "Classic goes away in a coming version. Write what you still need it for.": "O Clássico vai sair em uma próxima versão. Escreva para que você ainda precisa dele.",
+ "From now on you find it here.": "A partir de agora ele fica aqui.",
+ "Hide it. It stays in the sidebar's menu.": "Ocultar. Continua no menu da barra lateral.",
+ "It could not be sent. Your text is still here.": "Não foi possível enviar. Seu texto continua aqui.",
+ "It is issue #{number} on GitHub now. You can follow it there.": "Agora é a issue #{number} no GitHub. Você pode acompanhar por lá.",
+ "Something keeps me on Classic": "Algo me prende ao Clássico",
+ "Thank you, it is sent": "Obrigado, foi enviado",
+ "What do you miss in Flow, or what does it do worse?": "Do que você sente falta no Flow, ou o que ele faz pior?",
+ "What keeps you on Classic?": "O que prende você ao Clássico?",
+ "Your chats sit side by side instead of behind tabs, with files, changes and web pages next to them.": "Seus chats ficam lado a lado em vez de atrás de abas, com arquivos, alterações e páginas web ao lado.",
+ "Your text will be public on GitHub, with your Ghostex version and your system. Nothing else is sent.": "Seu texto ficará público no GitHub, com sua versão do Ghostex e seu sistema. Nada mais é enviado.",
+ "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.": "Ao mudar, você mantém seus chats, projetos, espaços, itens fixados e configurações. Enquanto o Clássico existir, você pode voltar: desative o Flow em Configurações > Flow."
 }

@@ -520,6 +520,11 @@ impl GhostexGpuiApp {
         let page_answers = self.render_native_sidebar_page_answers(appearance, window, cx);
         #[cfg(ghostex_web)]
         let page_answers: Option<AnyElement> = None;
+        // Classic's way to Flow (check_out_flow.rs). A page in a browser has no Flow.
+        #[cfg(not(ghostex_web))]
+        let check_out_flow = self.render_native_sidebar_check_out_flow(appearance, cx);
+        #[cfg(ghostex_web)]
+        let check_out_flow: Option<AnyElement> = None;
         v_flex()
             .relative()
             .w_full()
@@ -529,6 +534,7 @@ impl GhostexGpuiApp {
             .children(self.render_native_sidebar_achievement_notice(appearance, cx))
             // The steps, Connect phone and Feedback or Bug (getting_started/).
             .children(self.render_native_sidebar_getting_started(notice, appearance, window, cx))
+            .children(check_out_flow)
             // A computer short of memory or disk, one row each (bottom_rows.rs).
             .children(self.render_native_sidebar_computer_load_rows(appearance, cx))
             .children(self.render_native_sidebar_usage(appearance, pinned_meters, window, cx))
