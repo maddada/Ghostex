@@ -1,4 +1,5 @@
 use super::*;
+use crate::session_chat_send::test_terminal::{self, TestTerminal};
 use std::fs;
 
 // A new chat's worktree tray (`/api/draftWorktree`, worktree_ops/draft_worktree.rs). Starting the
@@ -262,7 +263,16 @@ const NEW: &str = "P1new";
 /// The window that leaves the chat: its keep-awake ids now and before its restart.
 const OWN: [&str; 2] = ["desktop-now", "desktop-before"];
 
-/// A new chat of Claude's that nobody used.
+/// The screen of a Claude whose input box holds this.
+fn terminal(input: &str) -> TestTerminal {
+    TestTerminal {
+        claude: true,
+        input: input.to_string(),
+        ..TestTerminal::default()
+    }
+}
+
+/// A new chat of Claude's that nobody used, with nothing in its terminal.
 fn new_chat(state: &AppState) -> Value {
     let db = open_gxserver_database(&state.paths).expect("open db");
     // Any folder that is there.
@@ -278,9 +288,11 @@ fn new_chat(state: &AppState) -> Value {
         "lifecycleState": "running",
         "runtimeSettings": { "draftStatus": "draft", "titleSource": "placeholder" },
     });
-    DomainRepository::new(&db, state.metadata.server_id.as_str())
+    let chat = DomainRepository::new(&db, state.metadata.server_id.as_str())
         .create_session(chat.as_object().expect("chat"), false)
-        .expect("create chat")
+        .expect("create chat");
+    test_terminal::open(chat["zmxName"].as_str().expect("zmxName"), terminal(""));
+    chat
 }
 
 fn id_of(chat: &Value) -> &str {
@@ -405,15 +417,9 @@ async fn a_new_chat_that_anyone_else_ever_opened_stays() {
 #[tokio::test]
 async fn words_in_the_terminal_keep_a_new_chat_that_came_back() {
     use crate::server::empty_session_cleanup_runtime::agent_input_is_empty;
-    use crate::session_chat_send::test_terminal::{self, TestTerminal};
 
     let temp = tempfile::tempdir().expect("tempdir");
     let state = test_app_state(get_gxserver_paths(Some(temp.path().to_path_buf())));
-    let terminal = |input: &str| TestTerminal {
-        claude: true,
-        input: input.to_string(),
-        ..TestTerminal::default()
-    };
     let unreadable = TestTerminal {
         screen: Some(None),
         ..TestTerminal::default()
@@ -428,7 +434,6 @@ async fn words_in_the_terminal_keep_a_new_chat_that_came_back() {
         let mut chat = new_chat(&state);
         let zmx_name = chat["zmxName"].as_str().expect("zmxName").to_string();
         holds(&state, &chat, "desktop-before", false).await;
-        test_terminal::open(&zmx_name, terminal(""));
         assert!(closes(&state, &chat, true, &OWN).await, "before {what}");
         test_terminal::open(&zmx_name, screen);
         assert_eq!(agent_input_is_empty(&chat).await, empty, "{what}");
