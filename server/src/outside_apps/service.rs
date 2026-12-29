@@ -64,6 +64,24 @@ pub(crate) struct Service {
     state: Arc<OnceLock<Weak<AppState>>>,
 }
 
+/// Why the door didn't open the wanted way. Nothing changed then.
+pub(super) enum NotOpened {
+    /// So many connected apps know the other address and would stop working.
+    MovesApps(usize),
+    /// The tunnel's service no longer knows this computer: only a new address helps.
+    Lost,
+    Failed(String),
+}
+
+/// Who asks for the door to open.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum For {
+    /// The switch: it stays on.
+    Good,
+    /// The connect window: off again with it when no app came of it.
+    Window,
+}
+
 fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
@@ -87,7 +105,7 @@ fn broadcast(state: &AppState) {
 /// What the door reports, into the security log and to the open windows.
 fn tell(state: &AppState, note: Note) {
     match note {
-        // Logged with the user's yes ([`log_connected`]).
+        // Logged with the user's yes (`decide` in http.rs).
         Note::Connected { .. } => {}
         Note::CopyUsed { app_id, name } => {
             let summary = format!(
@@ -216,26 +234,53 @@ impl Service {
     }
 
     async fn shut(&self, opened: &mut Option<Opened>) {
-        let Some(old) = opened.take() else {
-            return;
-        };
-        old.door.close().await;
-        if old.route.is_some() {
-            let _ = self.tunnel.stop_all().await;
+        if let Some(old) = opened.take() {
+            old.door.close().await;
+            if old.route.is_some() {
+                let _ = self.tunnel.stop_all().await;
+            }
         }
         self.show(|shown| *shown = Shown::default());
     }
 
     /// The door stands open the wanted way when this returns; `None` keeps the way it had.
-    pub(super) async fn switch_on(&self, way: Option<Way>) -> Result<(), String> {
+    /// `may_move`: the user knows that the connected apps lose an address that changes.
+    pub(super) async fn switch_on(
+        &self,
+        way: Option<Way>,
+        asked: For,
+        may_move: bool,
+    ) -> Result<(), NotOpened> {
         let mut opened = self.opened.lock().await;
-        let (on, had, name) = self.runtime.store.read(|apps| {
+        let (on, for_window, had, name, count) = self.runtime.store.read(|apps| {
             let had = apps.own_address.clone().map_or(Way::Tunnel, Way::Own);
-            (apps.on, had, apps.route_name.clone())
+            let count = apps.apps().count() + apps.from_newer().count();
+            (
+                apps.on,
+                apps.for_window,
+                had,
+                apps.route_name.clone(),
+                count,
+            )
         });
         let way = way.unwrap_or_else(|| had.clone());
-        if on && opened.is_some() && way == had {
+        if way != had && count > 0 && !may_move {
+            return Err(NotOpened::MovesApps(count));
+        }
+        // What the user switched on stays on, also behind a window.
+        let for_window = asked == For::Window && (!on || for_window);
+        let stands = on && opened.is_some() && way == had;
+        if stands && for_window == self.runtime.store.read(|apps| apps.for_window) {
             return Ok(());
+        }
+        if stands {
+            return self
+                .off_thread(move |runtime| {
+                    (runtime.store).change(|apps| apps.for_window = for_window)
+                })
+                .await
+                .and_then(|saved| saved)
+                .map_err(|reason| NotOpened::Failed(format!("Couldn't save it: {reason}")));
         }
         let name = name.unwrap_or_else(|| {
             let random = token_hash(&oauth::random_token());
@@ -251,8 +296,11 @@ impl Service {
             Err(reason) => {
                 let problem = self.tunnel.route_problem(name).await;
                 let lost = way == Way::Tunnel && problem.is_some_and(|problem| problem.lost);
-                self.show(|shown| shown.lost = lost);
-                return Err(reason);
+                return Err(if lost {
+                    NotOpened::Lost
+                } else {
+                    NotOpened::Failed(reason)
+                });
             }
         };
         let origin = new.door.origin.clone();
@@ -265,6 +313,7 @@ impl Service {
             .off_thread(move |runtime| {
                 runtime.store.change(|apps| {
                     apps.on = true;
+                    apps.for_window = for_window;
                     apps.own_address = own;
                     apps.route_name = Some(name);
                 })
@@ -273,9 +322,14 @@ impl Service {
             .and_then(|saved| saved);
         if let Err(reason) = saved {
             self.shut(&mut opened).await;
-            return Err(format!("Couldn't save it: {reason}"));
+            return Err(NotOpened::Failed(format!("Couldn't save it: {reason}")));
         }
-        self.show(|shown| shown.origin = Some(origin));
+        self.show(|shown| {
+            *shown = Shown {
+                origin: Some(origin),
+                ..Shown::default()
+            }
+        });
         Ok(())
     }
 
@@ -299,32 +353,39 @@ impl Service {
         closed
     }
 
-    /// A new address in place of one the tunnel's service no longer knows. Every app has to be
-    /// connected again, so only the user asks for it.
-    pub(super) async fn new_address(&self) -> Result<(), String> {
+    /// A new address from the tunnel: the old one is lost, or somebody floods it. Every app has to
+    /// be connected again, so only the user asks for it.
+    pub(super) async fn new_address(&self) -> Result<(), NotOpened> {
         {
             let mut opened = self.opened.lock().await;
             self.shut(&mut opened).await;
-            self.tunnel.forget_identity().await?;
+            let forgotten = self.tunnel.forget_identity().await;
+            forgotten.map_err(NotOpened::Failed)?;
         }
-        self.switch_on(Some(Way::Tunnel)).await
+        self.switch_on(None, For::Good, false).await
     }
 
-    async fn look_after(&self) {
+    pub(super) async fn look_after(&self) {
         // Somebody is opening or closing it right now.
         let Ok(mut opened) = self.opened.try_lock() else {
             return;
         };
-        let (on, empty, way, name) = self.runtime.store.read(|apps| {
+        let (on, unwanted, way, name) = self.runtime.store.read(|apps| {
             let empty = apps.apps().next().is_none() && apps.from_newer().next().is_none();
             let way = apps.own_address.clone().map_or(Way::Tunnel, Way::Own);
-            (apps.on, empty, way, apps.route_name.clone())
+            (
+                apps.on,
+                empty || apps.for_window,
+                way,
+                apps.route_name.clone(),
+            )
         });
         if !on {
             return self.shut(&mut opened).await;
         }
-        // Open for nobody: no app is connected and none is being connected.
-        if empty && self.runtime.sign_ins(|all| all.is_idle(now_ms())) {
+        // Open for nobody, or only for a window that ended without a new app: what the user had
+        // switched off doesn't stay open behind it.
+        if unwanted && self.runtime.sign_ins(|all| all.is_idle(now_ms())) {
             let _ = self.close(Closing::Off).await;
             return self.shut(&mut opened).await;
         }

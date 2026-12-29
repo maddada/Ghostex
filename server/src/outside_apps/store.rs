@@ -262,6 +262,10 @@ pub(crate) struct OutsideApps {
     /// "Let other apps in". Off closes the address for all of them and forgets nobody.
     #[serde(default)]
     pub(crate) on: bool,
+    /// Only the connect window switched it on, and no app came of it yet: then it goes off again
+    /// with the window, also when gxserver started again meanwhile.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) for_window: bool,
     /// The user's own public address (`https://host`), instead of the built-in tunnel.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) own_address: Option<String>,
@@ -349,7 +353,7 @@ impl OutsideApps {
 
     fn close(&mut self, closing: &Closing) {
         match closing {
-            Closing::Off => self.on = false,
+            Closing::Off => (self.on, self.for_window) = (false, false),
             Closing::Remove(id) => self.entries.retain(|entry| entry.id() != *id),
             Closing::AppOff(id) => {
                 if let Some(app) = self.app_mut(id) {
@@ -387,6 +391,7 @@ impl OutsideApps {
         app.tokens = Tokens::default();
         let tokens = app.tokens.issue(&self.signing_key, now_ms);
         self.entries.push(Entry::App(Box::new(app)));
+        self.for_window = false;
         Some(tokens)
     }
 

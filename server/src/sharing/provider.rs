@@ -315,9 +315,12 @@ impl OpenTunnelProvider {
         let client = self.client(&relay_url)?;
         let mut result = client.ensure(&profile).await;
         if self.keeps_identity && result.as_ref().is_err_and(is_refused) {
-            self.runtime.lock().await.refusals = REFUSALS_UNTIL_LOST;
+            // One refusal may be a hotel's login page or a short fault of the service.
+            let mut rt = self.runtime.lock().await;
+            rt.refusals = rt.refusals.saturating_add(1);
             return Err(
-                "The tunnel's service no longer knows this computer's address.".to_string(),
+                "The tunnel's service didn't accept this computer's address. Try again in a minute."
+                    .to_string(),
             );
         }
         if result.as_ref().is_err_and(is_refused) {

@@ -156,6 +156,15 @@ pub(crate) fn is_door_port(port: u16) -> bool {
     port == super::service::OWN_ADDRESS_PORT || (port != 0 && port == PORT.load(Ordering::Relaxed))
 }
 
+/// Dropped with the listener: its port may be shared again.
+struct PortFree(u16);
+
+impl Drop for PortFree {
+    fn drop(&mut self) {
+        let _ = PORT.compare_exchange(self.0, 0, Ordering::Relaxed, Ordering::Relaxed);
+    }
+}
+
 /// The running listener. Dropped, it ends soon; [`Door::close`] also waits until its port is free.
 pub(crate) struct Door {
     pub(crate) address: SocketAddr,
@@ -188,7 +197,9 @@ pub(crate) fn serve(
     PORT.store(address.port(), Ordering::Relaxed);
     let (open, closed) = watch::channel(());
     let served: Arc<str> = origin.as_str().into();
+    let port_free = PortFree(address.port());
     let listening = tokio::spawn(async move {
+        let _port_free = port_free;
         let places = Arc::new(Semaphore::new(CONNECTIONS_MAX));
         let mut ends = closed.clone();
         loop {

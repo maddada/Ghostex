@@ -236,6 +236,127 @@ async fn off_closes_the_door_for_good() {
 }
 
 #[tokio::test]
+async fn a_window_without_a_new_app_leaves_nothing_open() {
+    let rig = rig();
+    rig.connected("look", json!("all")).await;
+    rig.service.look_after().await;
+    assert_eq!(rig.service.read()["on"], json!(true), "an app came of it");
+    rig.ask(&owner(), json!({ "op": "off" })).await.unwrap();
+
+    // Off, and a window for another app: the old one would come in with it, so that is said, and
+    // nothing stays open when the window ends without an app.
+    let open = json!({ "op": "openWindow" });
+    let opened = rig.ask(&owner(), open.clone()).await.unwrap();
+    assert_eq!(opened["letsInAgain"], json!(["Claude"]));
+    rig.service.look_after().await;
+    assert_eq!(rig.service.read()["on"], json!(true), "the window is open");
+    // gxserver starts again in those ten minutes.
+    let restarted = Service::on_port(rig.folder.path(), rig.folder.path().join("state"), 0);
+    restarted.look_after().await;
+    assert_eq!(restarted.read()["on"], json!(false));
+    let close = json!({ "op": "closeWindow", "windowId": opened["windowId"] });
+    rig.ask(&owner(), close).await.unwrap();
+    rig.service.look_after().await;
+    let after = rig.service.read();
+    assert_eq!((&after["on"], &after["url"]), (&json!(false), &Value::Null));
+
+    // Switched on by the user, it stays on behind a window.
+    let on = json!({ "op": "switchOn" });
+    rig.ask(&owner(), on.clone()).await.unwrap();
+    let opened = rig.ask(&owner(), open.clone()).await.unwrap();
+    assert_eq!(opened["letsInAgain"], json!([]));
+    let close = json!({ "op": "closeWindow", "windowId": opened["windowId"] });
+    rig.ask(&owner(), close).await.unwrap();
+    rig.service.look_after().await;
+    assert_eq!(rig.service.read()["on"], json!(true));
+    // And the switch counts while a window that opened the door is still there.
+    rig.ask(&owner(), json!({ "op": "off" })).await.unwrap();
+    let opened = rig.ask(&owner(), open).await.unwrap();
+    rig.ask(&owner(), on).await.unwrap();
+    let close = json!({ "op": "closeWindow", "windowId": opened["windowId"] });
+    rig.ask(&owner(), close).await.unwrap();
+    rig.service.look_after().await;
+    assert_eq!(rig.service.read()["on"], json!(true));
+}
+
+#[tokio::test]
+async fn another_address_is_refused_while_apps_know_the_old_one() {
+    let rig = rig();
+    let on = json!({ "op": "switchOn" });
+    let nobody = rig.ask(&owner(), on).await.unwrap_err();
+    assert_eq!(nobody.2, "Connect an app first.");
+    rig.connected("look", json!("all")).await;
+    let mut other =
+        json!({ "op": "openWindow", "way": "own", "address": "https://new.example.com" });
+    let refused = rig.ask(&owner(), other.clone()).await.unwrap_err();
+    assert_eq!((refused.0, refused.1.as_str()), (409, "movesApps"));
+    assert_eq!(rig.service.read()["url"], "https://g.example.com/mcp");
+    let new = rig.ask(&owner(), json!({ "op": "newAddress" })).await;
+    assert!(new.unwrap_err().2.contains("your own address"));
+    other["moveApps"] = json!("true");
+    assert_eq!(
+        rig.ask(&owner(), other.clone()).await.unwrap_err().1,
+        "badRequest"
+    );
+    other["moveApps"] = json!(true);
+    let moved = rig.ask(&owner(), other).await.unwrap();
+    assert_eq!(moved["url"], "https://new.example.com/mcp");
+}
+
+#[tokio::test]
+async fn a_change_writes_only_what_it_names() {
+    let rig = rig();
+    let id = rig.connected("look", json!(["P1"])).await;
+    let set = |name: &str, value: Value| {
+        let mut params = json!({ "op": "setApp", "appId": id });
+        params[name] = value;
+        params
+    };
+    for (name, value) in [
+        ("enabled", json!("false")),
+        ("level", json!(3)),
+        ("projects", json!("P1")),
+    ] {
+        let wrong = rig.ask(&owner(), set(name, value)).await.unwrap_err();
+        assert_eq!(wrong.0, 400, "{name}");
+    }
+    // The phone switches it off between Settings' reading and writing: here simply before.
+    rig.ask(&phone(), set("enabled", json!(false)))
+        .await
+        .unwrap();
+    let more = set("projects", json!(["P1", "P2"]));
+    rig.ask(&owner(), more).await.unwrap();
+    let app = rig.app();
+    assert_eq!(app["projects"], json!(["P1", "P2"]));
+    assert_eq!(
+        (&app["enabled"], &app["level"]),
+        (&json!(false), &json!("look"))
+    );
+}
+
+#[tokio::test]
+async fn an_old_problem_goes_with_the_next_opening() {
+    let taken = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = taken.local_addr().unwrap().port();
+    let folder = tempfile::tempdir().unwrap();
+    let service = Service::on_port(folder.path(), folder.path().join("state"), port);
+    let rig = Rig { service, folder };
+    (rig.service.runtime.store)
+        .change(|apps| {
+            apps.on = true;
+            apps.own_address = Some("https://g.example.com".into());
+            apps.route_name = Some("apps-x".into());
+        })
+        .unwrap();
+    rig.service.runtime.sign_ins(|all| all.open(now_ms()));
+    rig.service.look_after().await;
+    assert!(rig.service.read()["problem"].is_string());
+    drop(taken);
+    let opened = rig.ask(&owner(), json!({ "op": "openWindow" })).await;
+    assert_eq!(opened.unwrap()["problem"], Value::Null);
+}
+
+#[tokio::test]
 async fn a_failed_opening_leaves_no_window_behind() {
     let rig = rig();
     for address in ["http://g.example.com", "https://localhost", "https://a.b/x"] {

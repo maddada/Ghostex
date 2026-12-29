@@ -9,7 +9,7 @@ use axum::http::StatusCode;
 use serde_json::{json, Value};
 
 use super::oauth;
-use super::service::{now_ms, projects_json, said, Service, Way};
+use super::service::{now_ms, projects_json, said, For, NotOpened, Service, Way};
 use super::sign_in::{Picked, Refused};
 use super::store::{Closed, Closing, Level, Projects};
 use crate::audit::{self, Action, Actor, Outcome};
@@ -81,6 +81,14 @@ fn text<'a>(params: &'a Value, name: &str) -> Result<&'a str, Not> {
         .ok_or_else(|| bad(format!("{name} is missing.")))
 }
 
+fn flag(params: &Value, name: &str) -> Result<Option<bool>, Not> {
+    match &params[name] {
+        Value::Null => Ok(None),
+        Value::Bool(value) => Ok(Some(*value)),
+        _ => Err(bad(format!("{name} is true or false."))),
+    }
+}
+
 fn level(params: &Value) -> Result<Level, Not> {
     Level::parse(text(params, "level")?).ok_or_else(|| bad("Unknown level."))
 }
@@ -101,14 +109,14 @@ fn projects(value: &Value) -> Result<Projects, Not> {
 }
 
 fn way(params: &Value) -> Result<Option<Way>, Not> {
-    match params["way"].as_str() {
-        None => Ok(None),
-        Some("tunnel") => Ok(Some(Way::Tunnel)),
-        Some("own") => {
+    match &params["way"] {
+        Value::Null => Ok(None),
+        way if way == "tunnel" => Ok(Some(Way::Tunnel)),
+        way if way == "own" => {
             let address = oauth::own_address(text(params, "address")?).map_err(bad)?;
             Ok(Some(Way::Own(address)))
         }
-        Some(_) => Err(bad("way is \"tunnel\" or \"own\".")),
+        _ => Err(bad("way is \"tunnel\" or \"own\".")),
     }
 }
 
@@ -183,9 +191,27 @@ async fn answer(service: &Service, caller: &Principal, params: &Value) -> Answer
     let now = now_ms();
     let window = || text(params, "windowId");
     match op {
-        "switchOn" => switch_on(service, way(params)?).await?,
+        "switchOn" => {
+            if service
+                .runtime
+                .store
+                .read(|apps| apps.apps().next().is_none())
+            {
+                return Err(failed("Connect an app first."));
+            }
+            switch_on(service, params, For::Good).await?;
+        }
         "newAddress" => {
-            service.new_address().await.map_err(failed)?;
+            if service
+                .runtime
+                .store
+                .read(|apps| apps.own_address.is_some())
+            {
+                return Err(failed(
+                    "Apps come in by your own address. Change that one instead.",
+                ));
+            }
+            service.new_address().await.map_err(not_opened)?;
             log(
                 "outsideApps.on",
                 "Other apps reach Ghostex at a new address".into(),
@@ -193,15 +219,21 @@ async fn answer(service: &Service, caller: &Principal, params: &Value) -> Answer
             );
         }
         "openWindow" => {
-            let way = way(params)?;
+            way(params)?;
+            let again: Vec<String> = service.runtime.store.read(|apps| {
+                let back = apps.apps().filter(|app| !apps.on && app.enabled);
+                back.map(|app| app.name.clone()).collect()
+            });
             // First the window: a door nobody waits at closes again.
             let id = service.runtime.sign_ins(|all| all.open(now));
-            if let Err(refused) = switch_on(service, way).await {
+            if let Err(refused) = switch_on(service, params, For::Window).await {
                 service.runtime.sign_ins(|all| all.close(&id));
                 return Err(refused);
             }
             let mut answer = service.read();
             answer["windowId"] = json!(id);
+            // It was off: these come in again too, and the window says so.
+            answer["letsInAgain"] = json!(again);
             return Ok(answer);
         }
         "closeWindow" => {
@@ -239,9 +271,7 @@ async fn answer(service: &Service, caller: &Principal, params: &Value) -> Answer
         }
         "decide" => {
             let (id, code) = (window()?, text(params, "code")?);
-            let yes = params["yes"]
-                .as_bool()
-                .ok_or_else(|| bad("yes is missing."))?;
+            let yes = flag(params, "yes")?.ok_or_else(|| bad("yes is missing."))?;
             let found = service.runtime.sign_ins(|all| all.look(id, code, now));
             let found = found.map_err(refused)?;
             if yes {
@@ -264,9 +294,31 @@ async fn answer(service: &Service, caller: &Principal, params: &Value) -> Answer
     Ok(service.read())
 }
 
-async fn switch_on(service: &Service, way: Option<Way>) -> Result<(), Not> {
+fn not_opened(why: NotOpened) -> Not {
+    match why {
+        NotOpened::MovesApps(count) => {
+            let apps = if count == 1 {
+                "1 connected app uses".to_string()
+            } else {
+                format!("{count} connected apps use")
+            };
+            let message = format!("{apps} the address you have now. With another one, connect them again.");
+            Not(StatusCode::CONFLICT, "movesApps", message)
+        }
+        NotOpened::Lost => Not(
+            StatusCode::CONFLICT,
+            "addressLost",
+            "The tunnel's service no longer knows this computer's address. A new address works, but every app has to be connected again.".into(),
+        ),
+        NotOpened::Failed(reason) => failed(reason),
+    }
+}
+
+async fn switch_on(service: &Service, params: &Value, asked: For) -> Result<(), Not> {
     let was = service.read()["url"].clone();
-    service.switch_on(way).await.map_err(failed)?;
+    let may_move = flag(params, "moveApps")? == Some(true);
+    let opened = service.switch_on(way(params)?, asked, may_move).await;
+    opened.map_err(not_opened)?;
     let now = service.read()["url"].clone();
     if now != was {
         let at = now.as_str().unwrap_or_default();
@@ -302,10 +354,12 @@ fn name_of(service: &Service, id: &str) -> Result<String, Not> {
             let own = apps.app(id).map(|app| app.name.clone());
             own.or_else(|| Some(apps.from_newer().find(|(known, _)| known == id)?.1))
         })
-        .ok_or_else(|| {
-            let gone = "This app isn't connected any more.".to_string();
-            Not(StatusCode::NOT_FOUND, "notFound", gone)
-        })
+        .ok_or_else(gone)
+}
+
+fn gone() -> Not {
+    let message = "This app isn't connected any more.".to_string();
+    Not(StatusCode::NOT_FOUND, "notFound", message)
 }
 
 /// The new state, and a warning when what was closed is not on the disk.
@@ -330,15 +384,19 @@ async fn set_app(service: &Service, caller: &Principal, params: &Value) -> Answe
             "A newer Ghostex connected this app. Update Ghostex to change it, or remove it.",
         ));
     };
-    let enabled = params["enabled"].as_bool().unwrap_or(app.enabled);
-    let level = match &params["level"] {
-        Value::Null => app.level,
-        _ => level(params)?,
+    // Only what the call names is written: another client may change the rest right now.
+    let new_enabled = flag(params, "enabled")?;
+    let new_level = match &params["level"] {
+        Value::Null => None,
+        _ => Some(level(params)?),
     };
-    let projects = match &params["projects"] {
-        Value::Null => app.projects.clone(),
-        value => projects(value)?,
+    let new_projects = match &params["projects"] {
+        Value::Null => None,
+        value => Some(projects(value)?),
     };
+    let enabled = new_enabled.unwrap_or(app.enabled);
+    let level = new_level.unwrap_or(app.level);
+    let projects = new_projects.clone().unwrap_or_else(|| app.projects.clone());
     let more_projects = match (&app.projects, &projects) {
         (Projects::All, _) => false,
         (Projects::Only(_), Projects::All) => true,
@@ -367,30 +425,44 @@ async fn set_app(service: &Service, caller: &Principal, params: &Value) -> Answe
             closed = one;
         }
     }
-    let may = said(level, &projects);
     if more {
-        let (id, projects) = (id.clone(), projects.clone());
+        let id = id.clone();
         let given = service
             .off_thread(move |runtime| {
                 runtime.store.change(|apps| {
-                    if let Some(app) = apps.app_mut(&id) {
+                    let Some(app) = apps.app_mut(&id) else {
+                        return false;
+                    };
+                    if let Some(enabled) = new_enabled {
                         app.enabled = enabled;
+                    }
+                    if let Some(level) = new_level {
                         app.level = level;
+                    }
+                    if let Some(projects) = new_projects {
                         app.projects = projects;
                     }
+                    true
                 })
             })
             .await
             .and_then(|given| given);
-        given.map_err(|reason| failed(format!("Couldn't save it: {reason}")))?;
+        if !given.map_err(|reason| failed(format!("Couldn't save it: {reason}")))? {
+            return Err(gone());
+        }
         service.changed();
     }
+    let now = service.runtime.store.read(|apps| apps.app(&id).cloned());
+    let Some(now) = now else {
+        return Err(gone());
+    };
     let kind = if more {
         "outsideApps.widen"
     } else {
         "outsideApps.narrow"
     };
-    let summary = if enabled {
+    let summary = if now.enabled {
+        let may = said(now.level, &now.projects);
         format!("The app \"{name}\" may now {may}")
     } else {
         format!("The app \"{name}\" is switched off")
