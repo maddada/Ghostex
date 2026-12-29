@@ -284,6 +284,7 @@ Security's "What always asks you" shows): `skips_approval` reads it, so the page
 | `easyConnectAllowList` | an agent's session token adds a device to the allow-list (emptying it closes it, so never asks) | you |
 | `collabShareChat`, `collabEnableSendMode` | an agent's session token makes a share, asks for its link again, or turns on Send mode | you |
 | `meshChange` | a paired phone asks to change the mesh or a computer's Agent access (`/api/meshChangeRequests`, `ai/computer-mesh.md`) | you, only in the Ghostex app on a computer: it signs the change itself, and `/api/approveApprovalRequest` refuses this kind from everybody |
+| `outsideAppMessage` | an app outside Ghostex sends to a chat that acts without asking, or where nobody can tell ("Apps outside Ghostex" below) | you: the Ghostex app here or a paired phone |
 | every other action | never | |
 
 Your own click in Ghostex is the approval for your own action, so it never makes a card. A
@@ -519,6 +520,42 @@ Code: `server/src/remote_access/pair_device.rs`, `packages/gx-protocol/src/pairi
 - Rows from before 11.0.1 are `legacy`: no token, SSH line removed at start where no Windows
   administrator prompt is needed. `remote_access::has_active_easy_connect_devices(&db)` and
   `easy_connect_devices_to_pair_again(&db)` are for the one-time re-pair notice.
+
+## Apps outside Ghostex (MCP over the network, W1467)
+
+Claude, ChatGPT, Grok Bot and others can look at your projects and chats, send messages and start
+chats. Code: `server/src/outside_apps/` (`store.rs` what is kept, `door.rs` the listener, `oauth.rs`
+and `sign_in.rs` the sign-in, `reach.rs` what an app reaches, `send.rs` handing its words to a
+chat, `http.rs` the owner's calls), the window in `apps/desktop/src/app/window/connect_app_modal.rs`.
+
+- **A door of its own.** Its listener on 127.0.0.1 serves only MCP, the sign-in and its metadata,
+  and never the API. The network reaches it through OpenTunnel or the user's own address. It runs
+  only while an app is connected and the switch is on, or while the connect window is open.
+- **Who may open it:** only `Principal::Owner` and `Principal::Device` connect an app, switch the
+  door on, raise a level or add projects (`may_open`). The token file and agents' session tokens
+  never do. Everybody who counts as you may close: Off, Remove, a lower level, fewer projects.
+- **Signing in** (OAuth 2.1, PKCE S256) works only while the connect window is open. The page an app
+  opens shows six characters, and the user types them into Ghostex. That is the check: nobody
+  compares codes, and a stranger who starts a sign-in gets nowhere without a user who types their
+  code. No approval card, so an agent has nothing to press.
+- **Tokens** are kept as hashes: access 1 hour, refresh 30 unused days and replaced at each use. An
+  old refresh token that comes back signs the app out and tells the user.
+- **What an app reaches** is read anew at every call: its level (look, send, start), its projects
+  and whether it is on. Ghostex AI's home, chats without a project and GBots are out of reach also
+  when a list names them, and what is out of reach answers "not found".
+- **An app's words are never the user's.** They stand behind Ghostex's label as a quote
+  (`label.rs`), settle no ask and approve nothing. Reading a chat gives out what the chat shows, not
+  Ghostex's notes.
+- **Sending** never uses a chat's queue. gxserver holds the text for at most 10 minutes and hands it
+  over in one step with looking at the chat: free, no prompt open, and in a mode that asks. Every
+  other chat needs the user's yes for that one message (`outsideAppMessage`): one that skips
+  permissions, one Autopilot answers for, a coordinator, and every agent whose live mode Ghostex
+  can't read. `may_go_on` in the send path refuses by default, so a new way to send is closed until
+  somebody opens it. After a no, nothing of that app goes to that chat for 10 minutes.
+- **An app can never** approve anything, answer for the user, merge, change settings, accounts or
+  its own level, open a file or a terminal, or close or delete a chat. A chat it writes to can do
+  what that chat may do, reading files included, and the window says so before Approve.
+- **Limit:** a program that runs as the user can edit `outside-apps.json` while gxserver is stopped.
 
 ## Bundled skills are signed
 
