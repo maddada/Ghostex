@@ -349,7 +349,7 @@ fn deciding() -> std::sync::MutexGuard<'static, ()> {
 pub(crate) enum Written {
     Yes,
     No,
-    /// It is there and can't be read.
+    /// It is there and can't be read, or not far enough back.
     Unknown,
 }
 
@@ -379,6 +379,7 @@ fn written(session: &Value, send: &WatchedSend) -> Written {
         let mut transcript = ThreadTranscriptPath::default();
         match recorded(session, send, &mut transcript) {
             Some(true) => return Written::Yes,
+            Some(false) if transcript.ended_early() => return Written::Unknown,
             Some(false) => return Written::No,
             None if !transcript.file().is_some_and(|file| file.is_file()) => return Written::No,
             None if again => std::thread::sleep(Duration::from_secs(1)),
@@ -432,9 +433,10 @@ pub(crate) fn put_back(
             Written::No => false,
             Written::Unknown => true,
         };
-        let (paths, images) = (Some(&state.paths), &send.image_paths);
+        let (text, images) = with_what_is_left(&send.text, &send.image_paths);
+        let paths = Some(&state.paths);
         let put = queue::append_prompt(
-            paths, db, project_id, session_id, &send.text, false, images, None, None,
+            paths, db, project_id, session_id, &text, false, &images, None, None,
         )?;
         if paused || unknown {
             queue::set_prompt_paused(db, project_id, session_id, &put.id, true)?;
@@ -448,6 +450,22 @@ pub(crate) fn put_back(
         kept.retain(|kept| !sends.iter().any(|send| send.id == kept.id))
     });
     Ok(true)
+}
+
+/// The message with the pictures that are still on the disk, and a word about each other one: a
+/// missing one would refuse the whole message.
+pub(crate) fn with_what_is_left(text: &str, images: &[String]) -> (String, Vec<String>) {
+    let (there, gone): (Vec<_>, Vec<_>) =
+        (images.iter().cloned()).partition(|image| std::path::Path::new(image).is_file());
+    let mut text = text.to_string();
+    for image in gone {
+        let name = std::path::Path::new(&image).file_name().unwrap_or_default();
+        let name = name.to_string_lossy();
+        text.push_str(&format!(
+            "\n\n(Its picture {name} is gone and didn't come along.)"
+        ));
+    }
+    (text.trim_start().to_string(), there)
 }
 
 /// Makes the Not sent row, unless the message already waits or failed in the queue.

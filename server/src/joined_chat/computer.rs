@@ -445,7 +445,7 @@ async fn pack(
     })
     .await?;
     let may_stop = params.get("stopWorking").and_then(Value::as_bool) == Some(true);
-    let before = Before::of(&session);
+    let before = Before::of(&session).await;
     switch::stop_for_move(state, &session, may_stop).await?;
     let still = stand_still(state, &key, &session, quiet).await?;
     let (worker, wanted) = (state.clone(), key.clone());
@@ -511,15 +511,36 @@ fn put_in_queue(
     message: &QueuedMessage,
 ) -> Result<(), DomainStateError> {
     use crate::session_chat_queue as queue;
-    let (db, paths, images) = (open(state)?, Some(&state.paths), &message.images);
-    if message.unsure {
-        return handed_over::put(paths, &db, key, &message.text, images).map(|_| ());
+    let (db, paths) = (open(state)?, Some(&state.paths));
+    let put = |text: &str, images: &[String]| -> Result<(), DomainStateError> {
+        if message.unsure {
+            return handed_over::put(paths, &db, key, text, images).map(|_| ());
+        }
+        queue::with_write_tx(&db, |db| {
+            let row =
+                queue::append_prompt(paths, db, &key.0, &key.1, text, false, images, None, None)?;
+            queue::set_prompt_paused(db, &key.0, &key.1, &row.id, message.paused)
+        })
+    };
+    let (text, images) =
+        crate::session_chat_native_watch::with_what_is_left(&message.text, &message.images);
+    let failed = match put(&text, &images) {
+        Ok(()) => return Ok(()),
+        Err(error) => error,
+    };
+    // The old chat closes after this, so the words come first: once more without the pictures.
+    crate::session_chat_send_diagnostics::record_send_recovery(
+        state,
+        "chatMoveMessageNotKept",
+        &key.0,
+        &key.1,
+        &failed.message,
+        &[],
+    );
+    match images.is_empty() {
+        true => Err(failed),
+        false => put(&format!("{text}\n\n(Its pictures didn't come along.)"), &[]),
     }
-    queue::with_write_tx(&db, |db| {
-        let text = &message.text;
-        let row = queue::append_prompt(paths, db, &key.0, &key.1, text, false, images, None, None)?;
-        queue::set_prompt_paused(db, &key.0, &key.1, &row.id, message.paused)
-    })
 }
 
 fn make_pack(
@@ -585,7 +606,8 @@ pub(crate) fn pack_of(
         .map(|prompt| QueuedMessage {
             text: lead_in::without_lead_in(&prompt.text).unwrap_or_else(|| prompt.text.clone()),
             images: prompt.image_paths.clone(),
-            paused: prompt.paused,
+            // A computer that doesn't know the mark doesn't send it by itself either.
+            paused: prompt.paused || handed_over::is_marked(prompt),
             unsure: handed_over::is_marked(prompt),
         })
         .collect();

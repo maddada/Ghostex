@@ -110,7 +110,7 @@ pub(super) async fn pack(
         }
     })
     .await?;
-    let before = Before::of(&session);
+    let before = Before::of(&session).await;
     switch::stop_for_move(state, &session, may_stop).await?;
     // On the disk before the agent stops: from here on nothing starts it again.
     let (worker, wanted, to) = (state.clone(), key.clone(), names.1.clone());

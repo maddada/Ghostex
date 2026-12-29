@@ -29,7 +29,7 @@ type Key = (String, String);
 /// How many a chat keeps, and for how long: a turn can take an hour.
 const KEPT: usize = 30;
 const KEPT_MS: i64 = 60 * 60 * 1000;
-/// A turn is noted as begun a moment after its message was handed over.
+/// How far back an idle chat is looked at.
 const SLACK_MS: i64 = 20_000;
 
 #[derive(Clone)]
@@ -39,6 +39,31 @@ struct Handed {
     delivered: String,
     images: Vec<String>,
     at_ms: i64,
+    went_to: Conversation,
+}
+
+/// Which agent of the chat, in which of its conversations: `/clear` and a change of the agent leave
+/// a chat with a transcript that never had the messages from before.
+#[derive(Clone, PartialEq)]
+struct Conversation {
+    agent: String,
+    id: String,
+}
+
+impl Conversation {
+    fn of(session: &Value) -> Self {
+        let id = session.pointer("/runtimeSettings/agentSessionId");
+        Self {
+            agent: crate::session_chat_follower::session_chat_agent_for_session(session)
+                .unwrap_or_default(),
+            id: id.and_then(Value::as_str).unwrap_or_default().to_string(),
+        }
+    }
+
+    /// The first message of a conversation is sent before it has an id.
+    fn is(&self, now: &Self) -> bool {
+        self.agent == now.agent && (self.id.is_empty() || self.id == now.id)
+    }
 }
 
 fn all() -> MutexGuard<'static, HashMap<Key, Vec<Handed>>> {
@@ -50,27 +75,38 @@ fn all() -> MutexGuard<'static, HashMap<Key, Vec<Handed>>> {
 
 /// The agent of this chat is being handed a message: as written, with its pills written out, and as
 /// the agent gets it.
-pub(crate) fn note(key: &Key, words: [&str; 3], images: &[String], at_ms: i64) {
-    // A command the agent runs itself leaves no row to look for.
-    if (words.iter()).any(|text| text.trim_start().starts_with(['/', '!'])) {
+pub(crate) fn note(session: &Value, words: [&str; 3], images: &[String], at_ms: i64) {
+    if words.into_iter().any(runs_itself) {
         return;
     }
+    let of = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default();
+    let key = (of("projectId").to_string(), of("sessionId").to_string());
     let [text, delivered, _] = words;
     let mut all = all();
     all.retain(|_, handed| {
         handed.retain(|one| at_ms - one.at_ms < KEPT_MS);
         !handed.is_empty()
     });
-    let handed = all.entry(key.clone()).or_default();
+    let handed = all.entry(key).or_default();
     handed.push(Handed {
         text: text.to_string(),
         delivered: delivered.to_string(),
         images: images.to_vec(),
         at_ms,
+        went_to: Conversation::of(session),
     });
     if handed.len() > KEPT {
         handed.remove(0);
     }
+}
+
+/// A command the agent runs itself leaves no row to look for. A path at the start is none.
+fn runs_itself(text: &str) -> bool {
+    let first = text.split_whitespace().next().unwrap_or_default();
+    first.starts_with('!')
+        || first
+            .strip_prefix('/')
+            .is_some_and(|name| !name.contains('/'))
 }
 
 /// The messages handed over since `since_ms` never got there: whoever sent them has them still.
@@ -87,33 +123,34 @@ pub(crate) struct Before {
     /// mark.
     pub(crate) stopped: bool,
     /// What was handed over from here on may still be in the agent's memory.
-    pub(crate) turn_began_ms: i64,
+    from_ms: i64,
 }
 
 impl Before {
-    /// For a chat whose agent was stopped a while ago: all that is kept.
-    pub(crate) fn whole(session: &Value) -> Self {
+    /// Only an agent that surely has nothing to do has taken in all but its last message. One that
+    /// waits for an answer or was stopped can hold one from long before: all that is kept is looked
+    /// at, and what the agent wrote down is left out there.
+    pub(crate) async fn of(session: &Value) -> Self {
+        let now = crate::presentation::now_iso();
+        let all = Self::all(session);
+        let idle = !all.stopped
+            && crate::presentation::presentation_activity(session, &now) == "idle"
+            && !crate::session_chat_queue_runtime::agent_is_busy(session).await;
         Self {
-            turn_began_ms: 0,
-            ..Self::of(session)
+            from_ms: match idle {
+                true => chrono::Utc::now().timestamp_millis() - SLACK_MS,
+                false => 0,
+            },
+            ..all
         }
     }
 
-    pub(crate) fn of(session: &Value) -> Self {
-        let now = chrono::Utc::now().timestamp_millis();
-        let activity = |key: &str| session.pointer(&format!("/activity/{key}"));
-        let works = activity("activity").and_then(Value::as_str) == Some("working");
-        let began = activity("workingStartedAt")
-            .and_then(Value::as_str)
-            .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
-            .map(|at| at.timestamp_millis());
+    /// For a chat of which nobody knows any more what its agent was doing.
+    pub(crate) fn all(session: &Value) -> Self {
+        let mark = session.pointer("/runtimeSettings/agentActivity/userInterrupted");
         Self {
-            stopped: activity("userInterrupted") == Some(&Value::Bool(true)),
-            // One that works since nobody knows when: all that is kept.
-            turn_began_ms: match works {
-                true => began.unwrap_or_default() - SLACK_MS,
-                false => now - SLACK_MS,
-            },
+            stopped: mark == Some(&Value::Bool(true)),
+            from_ms: 0,
         }
     }
 }
@@ -127,16 +164,20 @@ pub(crate) fn bring_back(
     session: &Value,
     before: Before,
     had: impl Fn(&str) -> bool,
-    stopped: impl FnOnce() -> bool,
+    stopped: impl Fn() -> bool,
 ) -> Result<(), DomainStateError> {
-    if !native_watch::put_back(state, db, session, before.stopped, &had, stopped)? {
-        return Err(refuse("Its agent still runs. Try again in a moment."));
-    }
     let of = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default();
     let key = (of("projectId").to_string(), of("sessionId").to_string());
     let handed = all().get(&key).cloned().unwrap_or_default();
+    // Until it is gone it may still write one down.
+    if !handed.is_empty() && !stopped()
+        || !native_watch::put_back(state, db, session, before.stopped, &had, &stopped)?
+    {
+        return Err(refuse("Its agent still runs. Try again in a moment."));
+    }
+    let now = Conversation::of(session);
     for one in handed {
-        if one.at_ms < before.turn_began_ms || had(&one.text) {
+        if one.at_ms < before.from_ms || !one.went_to.is(&now) || had(&one.text) {
             continue;
         }
         let waits = queue::read_snapshot(db, &key.0, &key.1)?
@@ -155,7 +196,8 @@ pub(crate) fn bring_back(
         if waits || matches!(written(), Written::Yes) {
             continue;
         }
-        let id = put(Some(&state.paths), db, &key, &one.text, &one.images)?;
+        let (text, images) = native_watch::with_what_is_left(&one.text, &one.images);
+        let id = put(Some(&state.paths), db, &key, &text, &images)?;
         // Retry looks into the transcript from here on.
         queue::date_session_chat_queued_prompt(&state.paths, &id, one.at_ms)?;
     }

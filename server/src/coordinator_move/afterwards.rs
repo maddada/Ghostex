@@ -287,7 +287,7 @@ pub(super) fn put_back(state: &AppState, db: &Connection, id: &str, session: &Va
     };
     // It is followed as it was sent, with Ghostex's notes under it.
     let had = |text: &str| is_in(text) || is_in(&without_added_notes(text));
-    handed_over::bring_back(state, db, session, Before::whole(session), had, || true)
+    handed_over::bring_back(state, db, session, Before::all(session), had, || true)
 }
 
 /// The workers that were linked to the copy `id` after it was put to sleep.

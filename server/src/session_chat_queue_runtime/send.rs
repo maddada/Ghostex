@@ -1471,9 +1471,8 @@ async fn send_session_chat_message_to_agent(
             | SessionChatMessageSource::AutomaticQueue
             | SessionChatMessageSource::ManualQueue
     ) {
-        let key = (project_id.to_string(), session_id.to_string());
         let words = [as_written, &without_notes, text];
-        crate::joined_chat::handed_over::note(&key, words, image_paths, send_began_ms);
+        crate::joined_chat::handed_over::note(&target.session, words, image_paths, send_began_ms);
     }
     // An ACP-mode session running inside `ghostex acp-host` takes messages directly over ACP
     // (`session/prompt`) without typing into a terminal (CDXC:AgentProviders 2026-11-22 in acp/mod.rs).

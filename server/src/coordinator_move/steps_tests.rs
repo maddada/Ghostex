@@ -728,6 +728,30 @@ fn what_an_agent_got_in_its_last_moment_waits_in_the_queue_again() {
     let waiting = new.queued(&there);
     assert_eq!(waiting.len(), before + 1);
     assert_eq!(waiting[0], "The door is in");
+
+    // One whose turn the user stopped, as its row says it: it waits there until they send it.
+    let repository = |on: &Computer, change: Value| {
+        DomainRepository::new(&on.db(), on.id())
+            .update_session(&params(change))
+            .expect("changed");
+    };
+    let (_, session) = parcel::row(&new.db(), new.id(), &there).expect("row");
+    assert!(!crate::joined_chat::handed_over::Before::all(&session).stopped);
+    let mut runtime = session["runtimeSettings"].clone();
+    runtime["agentActivity"] = json!({ "activity": "idle", "userInterrupted": true });
+    let change = json!({
+        "projectId": there.0, "sessionId": there.1, "runtimeSettings": runtime,
+    });
+    repository(&new, change);
+    let session = gives(&new, &there, "The lamp is up");
+    assert!(crate::joined_chat::handed_over::Before::all(&session).stopped);
+    afterwards::put_back(&new.state, &new.db(), &parcel.move_id, &session).expect("put back");
+    let queue = crate::session_chat_queue::read_snapshot(&new.db(), &there.0, &there.1);
+    let queue = queue.expect("queue").queue;
+    let lamp = queue.iter().find(|row| row.text == "The lamp is up");
+    assert!(lamp.expect("back").paused);
+    let door = queue.iter().find(|row| row.text == "The door is in");
+    assert!(!door.expect("still there").paused);
 }
 
 #[test]
@@ -741,17 +765,33 @@ fn what_nobody_can_tell_about_comes_along_and_is_never_sent_by_itself() {
             .map(|row| row.text)
             .collect()
     };
+    let row = |on: &Computer, key: &Key| parcel::row(&on.db(), on.id(), key).expect("row").1;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
     let back = |on: &Computer, key: &Key, stopped: bool| {
-        let (_, session) = parcel::row(&on.db(), on.id(), key).expect("row");
-        let before = Before::of(&session);
+        let session = row(on, key);
+        let before = runtime.block_on(Before::of(&session));
         handed_over::bring_back(&on.state, &on.db(), &session, before, |_| false, || stopped)
     };
+    let is = |on: &Computer, key: &Key, name: &str, value: Value| {
+        let mut settings = row(on, key)["runtimeSettings"].clone();
+        settings[name] = value;
+        let change = json!({
+            "projectId": key.0, "sessionId": key.1, "runtimeSettings": settings,
+        });
+        DomainRepository::new(&on.db(), on.id())
+            .update_session(&params(change))
+            .expect("changed");
+    };
+    let here = old.with_coordinator();
     let gives = |key: &Key, text: &str, ago: i64| {
-        handed_over::note(key, [text; 3], &[], now_ms() - ago);
+        handed_over::note(&row(&old, key), [text; 3], &[], now_ms() - ago);
     };
 
     // Not what is long over, what waits anyway, a command, or a send that failed.
-    let here = old.with_coordinator();
+    is(&old, &here, "agentActivity", json!({ "activity": "idle" }));
     let waiting = old.queued(&here);
     gives(&here, "Sweep the floor", 30 * 60 * 1000);
     gives(&here, &waiting[0], 2_000);
@@ -759,11 +799,37 @@ fn what_nobody_can_tell_about_comes_along_and_is_never_sent_by_itself() {
     gives(&here, "Order the glass", 2_000);
     gives(&here, "Never got there", 0);
     handed_over::forget(&here, now_ms() - 1_000);
+    assert!(
+        back(&old, &here, false).is_err(),
+        "its agent may still write"
+    );
+    assert!(marked(&old, &here).is_empty());
     back(&old, &here, true).expect("back");
     assert_eq!(marked(&old, &here), ["Order the glass"]);
     assert_eq!(old.queued(&here).len(), waiting.len() + 1);
     back(&old, &here, true).expect("back");
     assert_eq!(old.queued(&here).len(), waiting.len() + 1);
+
+    // An agent that works, waits for the user or was stopped can hold one from long before. What
+    // went to an earlier conversation isn't looked for in this one.
+    let busy = [
+        json!({ "activity": "working", "workingStartedAt": "2026-12-30T00:00:00Z" }),
+        json!({ "activity": "attention" }),
+        json!({ "activity": "idle", "userInterrupted": true }),
+    ];
+    let long = 5 * 60 * 1000;
+    for activity in busy {
+        let lead = old.with_coordinator();
+        is(&old, &lead, "agentActivity", activity.clone());
+        gives(&lead, "/home/plan.md, please read it", long);
+        is(&old, &lead, "agentSessionId", json!("c1"));
+        gives(&lead, "Cut the wood", long);
+        is(&old, &lead, "agentSessionId", json!("c2"));
+        gives(&lead, "Sand the wood", long);
+        back(&old, &lead, true).expect("back");
+        let there = ["/home/plan.md, please read it", "Sand the wood"];
+        assert_eq!(marked(&old, &lead), there, "{activity}");
+    }
 
     // It is still marked there, and what waits behind it goes on.
     let parcel = old.pack(&here, &new);
