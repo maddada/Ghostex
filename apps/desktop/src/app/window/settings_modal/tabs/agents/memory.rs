@@ -11,14 +11,14 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     RowCard, RowCardTone, RowSpec, keep_answer, last_answer, row_card, row_card_reopen,
-    toggle_field_with, with_row_card,
+    setting_row, switch_control, with_row_card,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::search::TabSearch;
 use super::super::super::store::store_machine_gxserver_rpc;
 use super::AgentsTab;
 use super::still;
-use gpui::{AnyElement, Context};
+use gpui::{AnyElement, Context, SharedString};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -236,21 +236,28 @@ impl AgentsTab {
         } else if folded {
             spec = spec.issue_opens("Memory is on", row_card_reopen(&self.store, key.clone()));
         }
-        let row = toggle_field_with(
+        // What was known from the last visit is only shown; the switch waits for this visit's answer.
+        let waits = if self.memory.asking {
+            Some("Checking\u{2026}".into())
+        } else if !self.memory.fresh {
+            Some("Couldn't read memory settings".into())
+        } else {
+            None
+        };
+        let switch = switch_control(
             p,
-            id,
-            spec,
+            SharedString::from(format!("{id}-switch")),
+            ghostex_i18n::tr(label),
             on.unwrap_or(false),
-            None,
+            waits.is_some(),
+            waits,
             move |page: &mut Self, next, _window, cx| {
-                if page.memory.asking {
-                    return;
-                }
                 page.memory.pending = Some((agent, next));
                 page.ask_memory(json!({ "action": "set", "agent": agent, "on": next }), cx);
             },
             cx,
         );
+        let row = setting_row(p, id, spec, None, switch, cx);
         let card = if error_folded {
             None
         } else if let Some(error) = self.memory.error.clone() {
