@@ -61,7 +61,8 @@ pub(crate) struct AccountsClient {
     pending: bool,
     active: bool,
     refresh_on_open: bool,
-    /// The open page has an answer of its own; until then it draws the last one.
+    /// The open page has read the accounts itself; until then it draws the last answer, and `busy`
+    /// holds every control: what was kept is only for drawing, also after a read that failed.
     pub(crate) answered: bool,
     poll: Option<Task<()>>,
     /// The remote machine whose accounts these are; `None` is this computer.
@@ -206,7 +207,7 @@ impl AccountsClient {
         self.pending = true;
         // A re-read of accounts already shown runs in the background and leaves every control
         // usable; only the first read and changes mark the page busy.
-        self.busy = !(params["operation"] == "list" && self.answered);
+        self.busy = mutation || (!self.answered && (self.data.is_some() || self.error.is_empty()));
         self.refreshing = params["refresh"].as_bool() == Some(true);
         cx.notify();
         let this = cx.weak_entity();
@@ -246,6 +247,7 @@ impl AccountsClient {
                             }
                             keep_answer(PAGE, client.machine(), LIST, data.raw.clone());
                             client.data = Some(data);
+                            client.answered = true;
                             client.error.clear();
                         }
                         Err(error) => {
@@ -261,8 +263,7 @@ impl AccountsClient {
                             }
                         }
                     }
-                    client.answered = true;
-                    client.busy = false;
+                    client.busy = client.data.is_some() && !client.answered;
                     client.refreshing = false;
                     client.pending = false;
                     cx.notify();
