@@ -115,6 +115,18 @@ pub fn is_pending_tag(db: &Connection, dest: &SessionKey, tag: &str) -> bool {
         .any(|p| !p.dismissed && p.tag.eq_ignore_ascii_case(&upper))
 }
 
+/// Returns `true` when `tag` belongs to any (active or dismissed) pending main-coordinator
+/// takeover confirmation card, so `op: "restore"` can refuse non-owner callers.
+pub fn has_any_pending_tag(db: &Connection, dest: &SessionKey, tag: &str) -> bool {
+    let upper = tag.trim().to_ascii_uppercase();
+    if upper.is_empty() {
+        return false;
+    }
+    read_pending(db, dest)
+        .iter()
+        .any(|p| p.tag.eq_ignore_ascii_case(&upper))
+}
+
 /// Restores a dismissed pending takeover record when the user clicks Undo on the Inbox toast.
 pub fn restore_dismissed(db: &Connection, dest: &SessionKey, tag: &str) {
     let upper = tag.trim().to_ascii_uppercase();
@@ -405,7 +417,8 @@ pub(crate) fn handle_confirm_answer(
         });
     }
 
-    if outcome == "dismissed" {
+    let approved = outcome == "answered" && answer.trim().eq_ignore_ascii_case("Take over");
+    if outcome == "dismissed" || !approved {
         in_write_transaction(db, |tx| {
             let mut list = read_pending(tx, dest_key);
             for entry in &mut list {
@@ -415,17 +428,6 @@ pub(crate) fn handle_confirm_answer(
             }
             write_pending(tx, dest_key, &list)
         })?;
-        return Ok(Some(json!({
-            "item": upper,
-            "answered": answer,
-            "settled": true,
-            "coordinatorImportExecuted": false,
-        })));
-    }
-
-    let approved = outcome == "answered" && answer.trim().eq_ignore_ascii_case("Take over");
-    if !approved {
-        drop_pending_tag(db, dest_key, &upper);
         return Ok(Some(json!({
             "item": upper,
             "answered": answer,

@@ -1825,6 +1825,17 @@ pub(crate) fn route_board_answer(
                 ));
             }
             if !owner_caller
+                && crate::coordinators::main_import_confirm::has_any_pending_tag(
+                    db,
+                    &(project_id.clone(), session_id.clone()),
+                    &tag,
+                )
+            {
+                return Err(bad(
+                    "Only the user can restore a takeover confirmation card.",
+                ));
+            }
+            if !owner_caller
                 && crate::accounts::reset_asks::is_question(db, &project_id, &session_id, &tag)
             {
                 return Err(bad(
