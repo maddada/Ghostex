@@ -22,7 +22,7 @@ use super::parts::{key_of, tick_box};
 use super::{LIST_WIDTH, LIST_WIDTH_NARROW};
 use crate::app::element::{RowHeights, RowKinds, count_badge, on_screen, rows_on_screen};
 use crate::app::native_chat::zoom::chat_scale;
-use crate::app::native_chat::{mark_text, rating_mark, rest_mark};
+use crate::app::native_chat::{mark_text, rest_mark};
 use crate::app::native_inbox::menus::done_menu;
 use crate::app::native_inbox::motion::{
     Rows, Side, SplitFrame, finished_name, head_name, row_name,
@@ -31,7 +31,7 @@ use crate::app::native_inbox::page::InboxPage;
 use crate::app::native_inbox::parts::{
     ROW_TEXT, age, at, icon_at, icon_button_saying, suggestions_tile, urgent_tile,
 };
-use crate::app::native_inbox::rows::{mark, suggestion_word, text};
+use crate::app::native_inbox::rows::{mark, row_rating, suggestion_word, text};
 use crate::app::native_sidebar::status::QUESTION_COLOR;
 use crate::app::screenshot_mode::masked_string;
 use crate::app::window::native_modal_kit::{
@@ -650,6 +650,7 @@ impl InboxPage {
         let dim = !done && !run.in_scope(entry);
         self.run_line(run, id, on, dim, title.clone(), p, cx)
             .child(icon_at(icon, 14.0, color))
+            .children(row_rating("inbox-run-rating", &entry.key, &entry.row, p).filter(|_| !done))
             .children(suggestion_word(&entry.row, p))
             .child(
                 div()
@@ -667,10 +668,6 @@ impl InboxPage {
                         rest_mark(&entry.row)
                             .filter(|_| !done)
                             .map(|words| mark_text(words, at(ROW_TEXT), hsla(p.foreground))),
-                    )
-                    .children(
-                        rating_mark(&entry.row, at(ROW_TEXT), hsla(p.muted), hsla(p.foreground))
-                            .filter(|_| !done),
                     )
                     .child(row_age(entry.row["at"].as_i64(), p)),
             })

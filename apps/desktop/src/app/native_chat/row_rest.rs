@@ -3,12 +3,13 @@
 
 use super::appearance::ChatAppearance;
 use super::state::NativeChatView;
+use super::tool_card::mix;
 use ghostex_gx_chat_core::extras::row_asks::{Asks, asks};
-use ghostex_gx_protocol::suggestion_ratings;
+use ghostex_gx_protocol::suggestion_ratings::{self, SuggestionRating};
 use ghostex_i18n::tr;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, Styled as _, div, px,
+    AnyElement, Context, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, px, rgb,
 };
 use serde_json::Value;
 
@@ -35,28 +36,72 @@ pub(crate) fn mark_text(words: String, size: gpui::Pixels, ink: gpui::Hsla) -> A
         .into_any_element()
 }
 
-/// A suggestion's rating before its time: quiet like the time, only P0 in the title's colour.
-///
-/// CDXC:Inbox 2026-12-28 WHY:
-/// The list is sorted by it, so the letters only say where one group ends. In front of the title
-/// they made two gray words before every suggestion.
-pub(crate) fn rating_mark(
-    row: &Value,
-    size: gpui::Pixels,
-    muted: gpui::Hsla,
-    ink: gpui::Hsla,
-) -> Option<AnyElement> {
-    let (word, first) = rating_of(row)?;
-    Some(mark_text(word, size, if first { ink } else { muted }))
+/// A rating mark's width beside text of `size`, the same for all four, so they make one column.
+pub(crate) fn rating_width(size: gpui::Pixels) -> gpui::Pixels {
+    size * 2.0
 }
 
-/// A suggestion's rating ("P1") and whether it is the highest; `None` for one without.
-pub(crate) fn rating_of(row: &Value) -> Option<(String, bool)> {
-    let rating = suggestion_ratings::parse(row["priority"].as_str()?)?;
-    Some((
-        rating.word.to_string(),
-        rating.id == suggestion_ratings::SUGGESTION_RATINGS[0].id,
-    ))
+/// A suggestion's rating between its icon and its title, in its own light colour; pointing at it
+/// says how high it is. `ink` and `muted` are the text colours of what it stands on, `id` names it.
+///
+/// CDXC:Inbox 2026-12-29 DECISION:
+/// User: "can we please have light colors on the p1 p2 p3 p4? very light colors and when i hover we say how high priority each one is". Each of the four has a faint fill of its own, warm for P0 and P1, cool for P2 and gray for P3, and the letters always stay, so no rating is told by colour alone.
+///
+/// CDXC:Inbox 2026-12-29 WHY:
+/// It stands in front of the title because a row's buttons take the place of its time under the pointer: there it would be gone before anyone could rest on it. The letters are the theme's own text colour with some of the hue in it, which keeps them readable in every theme.
+/// SEE-ALSO: apps/mobile/app/src/inbox/RatingMark.tsx (the same colours).
+pub(crate) fn rating_mark(
+    id: impl Into<SharedString>,
+    row: &Value,
+    size: gpui::Pixels,
+    ink: Hsla,
+    muted: Hsla,
+    light: bool,
+) -> Option<AnyElement> {
+    let rating = rating_of(row)?;
+    let hue = |dark: u32, on_light: u32| Hsla::from(rgb(if light { on_light } else { dark }));
+    let tinted = |hue: Hsla| {
+        let fill = hue.opacity(if light { 0.12 } else { 0.16 });
+        (fill, mix(ink, hue, 0.55))
+    };
+    let (fill, words) = match rating.id {
+        "p0" => tinted(hue(0xf28b82, 0xc5403a)),
+        "p1" => tinted(hue(0xe8b56a, 0xa86400)),
+        "p2" => tinted(hue(0x86b4dc, 0x3a72a8)),
+        _ => (ink.opacity(0.06), muted),
+    };
+    Some(
+        div()
+            .id(id.into())
+            .flex_shrink_0()
+            .w(rating_width(size))
+            .text_center()
+            .whitespace_nowrap()
+            .rounded(size * 0.35)
+            .bg(fill)
+            .text_size(size * 0.88)
+            .line_height(size * 1.36)
+            .text_color(words)
+            .child(rating.word)
+            .tooltip(move |window, cx| {
+                crate::app::screenshot_mode::tooltip(rating.label).build(window, cx)
+            })
+            .into_any_element(),
+    )
+}
+
+/// A suggestion's rating; `None` for one without.
+pub(crate) fn rating_of(row: &Value) -> Option<&'static SuggestionRating> {
+    suggestion_ratings::parse(row["priority"].as_str()?)
+}
+
+/// Catch up's line about `row` ("P1 \u{b7} Bug suggestion from Cakes") without the rating, which has
+/// its mark beside it.
+pub(crate) fn without_rating<'a>(row: &Value, line: &'a str) -> &'a str {
+    match rating_of(row) {
+        Some(_) => suggestion_ratings::split_front(line).1,
+        None => line,
+    }
 }
 
 /// Whether this screen has a pointer that can rest on something. A touch screen's browser has none:

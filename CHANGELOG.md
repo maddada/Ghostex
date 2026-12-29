@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **P0 to P3 have their own light colors.** A suggestion's rating now stands in front of its title, on your computer and on your phone. Point at it to read how high it is; on the phone, hold the row.
+
 ## 15.0.0 - 2026-12-29
 
 **Ghostex 15.0.0 is out.** It is a much smaller download, Ghostex Flow is easier to find your way around in, every answer you send from the Inbox has Undo, MP4 videos play in the Browser, Claude needs one sign-in a year on all your computers, and Hey Ghostex sends when you stop talking.

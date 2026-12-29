@@ -114,6 +114,23 @@ pub(super) fn mark(row: &Value, p: &ModalPalette) -> (&'static str, Rgba) {
     }
 }
 
+/// A suggestion's rating, as in its chat; `place` tells the lists apart that show the row `key`.
+pub(super) fn row_rating(
+    place: &str,
+    key: &str,
+    row: &Value,
+    p: &ModalPalette,
+) -> Option<gpui::AnyElement> {
+    rating_mark(
+        format!("{place}-{key}"),
+        row,
+        at(ROW_TEXT),
+        hsla(p.foreground),
+        hsla(p.muted),
+        p.light,
+    )
+}
+
 /// The word in front of a suggestion's title ("Save time"), as in its chat.
 pub(super) fn suggestion_word(row: &Value, p: &ModalPalette) -> Option<gpui::Div> {
     let word = crate::app::native_chat::suggestion_word(row);
@@ -273,6 +290,7 @@ impl InboxPage {
                                 }
                             })
                             .child(icon_at(icon, 15.0, color))
+                            .children(row_rating("inbox-rating", &key, row, p))
                             .children(suggestion_word(row, p))
                             .child(
                                 div()
@@ -365,12 +383,6 @@ impl InboxPage {
                                 line.children(rest_mark(row).map(|words| {
                                     mark_text(words, at(ROW_TEXT), hsla(p.foreground))
                                 }))
-                                .children(rating_mark(
-                                    row,
-                                    at(ROW_TEXT),
-                                    hsla(p.muted),
-                                    hsla(p.foreground),
-                                ))
                                 .child(
                                     div()
                                         .flex_shrink_0()

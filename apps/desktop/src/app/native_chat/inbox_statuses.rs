@@ -412,12 +412,11 @@ impl NativeChatView {
         } else {
             dock_text_width(&word, 14.0, p, cx) + DOCK_GAP
         };
-        // Its rating stands before the time, and gives way to the buttons with it.
-        let rating = super::row_rest::rating_of(row).map(|(word, _)| word);
-        let end_room = end_room
-            + rating
-                .as_ref()
-                .map_or(0.0, |word| dock_text_width(word, 14.0, p, cx) + DOCK_GAP);
+        let rating = super::row_rest::rating_of(row);
+        let word_room = word_room
+            + rating.map_or(0.0, |_| {
+                f32::from(super::row_rest::rating_width(px(14.0))) + DOCK_GAP
+            });
         let whole =
             dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - 13.0 - DOCK_GAP - end_room - word_room;
         // A suggestion's Queue it and Dismiss stand in its time's place, which then has no Seen check to
@@ -542,7 +541,7 @@ impl NativeChatView {
             } else {
                 format!("{word}: {}", text(row, "title"))
             })
-            .when_some(rating, |line, rating| line.aria_description(rating))
+            .when_some(rating, |line, rating| line.aria_description(rating.label))
             .w_full()
             .min_w_0()
             .flex()
@@ -563,20 +562,20 @@ impl NativeChatView {
                 )
             })
             .child(mark)
+            .children(super::row_rest::rating_mark(
+                format!("dock-status-rating:{key}"),
+                row,
+                px(14.0 * s),
+                p.foreground,
+                p.muted,
+                p.light,
+            ))
             .when(!word.is_empty(), |line| {
                 line.child(div().flex_shrink_0().text_color(p.muted).child(word))
             })
             .child(label)
             // They take the time's place, as the Seen check does.
-            .when(buttons.is_none(), |line| {
-                line.children(super::row_rest::rating_mark(
-                    row,
-                    px(14.0 * s),
-                    p.muted,
-                    p.foreground,
-                ))
-                .child(end)
-            })
+            .when(buttons.is_none(), |line| line.child(end))
             .children(buttons)
             .on_click(cx.listener(move |this, _, window, cx| {
                 if note {
