@@ -356,7 +356,6 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
                 | "agent-guide"
                 | "agentbox"
                 | "run-command"
-                | "run-action"
                 | "save-command"
                 | "read-sidebar-spaces"
                 | "update-sidebar-spaces"

@@ -245,31 +245,53 @@ fn explicit_flag_arg(
     Ok(None)
 }
 
-/// Whether `--computer <wanted>` names this computer itself (`local`, `this`, this computer's
-/// server id, or this computer's own name).
-pub(crate) fn is_this_computer_arg(wanted: &str) -> bool {
-    let wanted = wanted.trim();
-    if matches!(wanted, "local" | "this") {
-        return true;
+fn check_other_computer(
+    args: &[String],
+    command: &str,
+    this_server_id: Option<&str>,
+    this_name: &str,
+    connected: impl FnOnce() -> Vec<ConnectedComputer>,
+) -> CliResult<()> {
+    let Some(wanted) = explicit_computer_arg(args)? else {
+        return Ok(());
+    };
+    let trimmed = wanted.trim();
+    if matches!(trimmed, "local" | "this") || Some(trimmed) == this_server_id {
+        return Ok(());
     }
-    if super::rpc::local_gxserver_server_id().as_deref() == Some(wanted) {
-        return true;
+    let lower = name_key(trimmed);
+    if lower == name_key(this_name) {
+        let same_name: Vec<ConnectedComputer> = connected()
+            .into_iter()
+            .filter(|c| name_key(&c.name) == lower)
+            .collect();
+        if same_name.is_empty() {
+            return Ok(());
+        }
+        let this_id = this_server_id
+            .map(|id| format!(" ({id})"))
+            .unwrap_or_default();
+        return Err(CliError::Other(format!(
+            "{command} only runs on this computer, and \"{wanted}\" also matches a connected computer ({}). Use `--computer this` or this computer's server id{this_id} to target this computer.",
+            describe(&same_name)
+        )));
     }
-    name_key(wanted) == name_key(&crate::connected_computers::this_computer_name())
+    Err(CliError::Other(format!(
+        "{command} only runs on this computer and cannot target \"{wanted}\" via --computer. Run it on {wanted} directly."
+    )))
 }
 
 /// Refuses `--computer <other>` on commands that only act on this computer, so passing
 /// `--computer` never silently reads or changes this computer's state.
 pub fn refuse_other_computer(args: &[String], command: &str) -> CliResult<()> {
-    let Some(wanted) = explicit_computer_arg(args)? else {
-        return Ok(());
-    };
-    if is_this_computer_arg(&wanted) {
-        return Ok(());
-    }
-    Err(CliError::Other(format!(
-        "{command} only runs on this computer and cannot target \"{wanted}\" via --computer. Run it on {wanted} directly."
-    )))
+    let this_server_id = super::rpc::local_gxserver_server_id();
+    let this_name = crate::connected_computers::this_computer_name();
+    check_other_computer(args, command, this_server_id.as_deref(), &this_name, || {
+        super::rpc::resolve_local_gxserver_target()
+            .ok()
+            .map(|local| connected_computers(&local))
+            .unwrap_or_default()
+    })
 }
 
 /// Refuses `--computer <other>` and non-local `--server` on commands that read or modify local
@@ -844,6 +866,39 @@ mod tests {
         assert!(refuse_other_computer_or_server(
             &s(&["list", "--server", "local"]),
             "ghostex settings list"
+        )
+        .is_ok());
+
+        // Own name is allowed only when no connected computer shares that name.
+        assert!(check_other_computer(
+            &s(&["set", "chatEnterSends", "true", "--computer", "Omarchy"]),
+            "ghostex settings set",
+            Some("S9l"),
+            "Omarchy",
+            Vec::new,
+        )
+        .is_ok());
+
+        // When a connected computer has the same name as this one, refuse and ask for server id.
+        let err = check_other_computer(
+            &s(&["set", "chatEnterSends", "true", "--computer", "Omarchy"]),
+            "ghostex settings set",
+            Some("S9l"),
+            "Omarchy",
+            computers,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("Omarchy (S4k)"), "{err}");
+        assert!(err.contains("server id (S9l)"), "{err}");
+
+        // Explicit own server id still targets this computer even when names collide.
+        assert!(check_other_computer(
+            &s(&["set", "chatEnterSends", "true", "--computer", "S9l"]),
+            "ghostex settings set",
+            Some("S9l"),
+            "Omarchy",
+            computers,
         )
         .is_ok());
     }
