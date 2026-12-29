@@ -9,16 +9,18 @@ jobs:
   try:
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         include:
-          - { part: parts, os: macos-26 }
-          - { part: apart, os: macos-26 }
+          - { part: quiet, os: macos-26, from: 15.0.0, to: 14.3.0 }
+          - { part: update, os: macos-26, from: 14.2.0, to: 14.3.0 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
         with: { submodules: false, persist-credentials: false }
       - run: /bin/bash tooling/w14-real/${{ matrix.part }}.sh
+        env: { FROM: '${{ matrix.from }}', TO: '${{ matrix.to }}' }
       - if: ${{ always() }}
         uses: actions/upload-artifact@v7
-        with: { name: 'w14-real-${{ matrix.part }}', path: '${{ runner.temp }}/w14/out', retention-days: 3 }
+        with: { name: 'w14-real-${{ matrix.part }}-${{ matrix.from }}', path: '${{ runner.temp }}/w14/out', retention-days: 3 }
