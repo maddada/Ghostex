@@ -261,7 +261,8 @@ pub fn build(
     for (mut project, rows) in projects {
         let main = rows
             .iter()
-            .find(|row| is_coordinator(row) && row.is_main_coordinator);
+            // Each computer's copy of a project is a project of its own here.
+            .find(|row| is_coordinator(row) && row.is_computers_main);
         let main_id = main.map(|row| row.sidebar_session_id.as_str());
         project.main = main.map(|row| chat(row));
         project.coordinators = rows

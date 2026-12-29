@@ -306,8 +306,8 @@ pub(crate) fn publish(
     let mut sessions = Vec::new();
     let mut machines_by_server = std::collections::HashMap::new();
     let mut ghostex_ai = Vec::new();
-    for (machine, _) in store.machines() {
-        let Some(loaded) = store.loaded(machine) else {
+    for (machine, entry) in store.machines() {
+        let Some(loaded) = entry.loaded() else {
             continue;
         };
         if !loaded.server_id.is_empty() {
@@ -326,11 +326,10 @@ pub(crate) fn publish(
         if !offline && !listed_twice && loaded.projects().iter().any(|project| project.is_home) {
             ghostex_ai.push(machine_key(machine).to_string());
         }
-        sessions.extend(
-            loaded
-                .server_sessions()
-                .map(|session| known_session(loaded, session, &computer, offline)),
-        );
+        sessions.extend(loaded.server_sessions().map(|session| {
+            let main = entry.is_main_coordinator(session);
+            known_session(loaded, session, main, &computer, offline)
+        }));
     }
     let mut published = PUBLISHED.lock().unwrap_or_else(|e| e.into_inner());
     let current = published.get_or_insert_with(Published::default);
@@ -365,9 +364,13 @@ fn named_as_before(
     let Some(session) = loaded.server_session(&key.project_id, &key.session_id) else {
         return false;
     };
+    let main = store
+        .machine(&key.machine)
+        .is_some_and(|entry| entry.is_main_coordinator(session));
     let now = known_session(
         loaded,
         session,
+        main,
         machine_label_str(&key.machine, tabs),
         false,
     );
@@ -381,6 +384,7 @@ fn named_as_before(
 fn known_session(
     loaded: &ghostex_gx_core::LoadedPresentation,
     session: &ghostex_gx_core::protocol::PresentationSession,
+    main_coordinator: bool,
     computer: &str,
     offline: bool,
 ) -> KnownSession {
@@ -400,7 +404,7 @@ fn known_session(
         agent_name: session.agent_name.clone().unwrap_or_default(),
         // The same test as the sidebar's crown (`is_coordinator` in gx-core's rows).
         coordinator: session.coordinator_role.as_deref() == Some("coordinator"),
-        main_coordinator: session.is_main_coordinator,
+        main_coordinator,
         // The phone's `isCoordinatorWorker`: started or linked by a coordinator, and no
         // coordinator itself (gx-chat-core `extras::agent_message_bubbles`).
         coordinator_worker: session.coordinator_role.as_deref() != Some("coordinator")

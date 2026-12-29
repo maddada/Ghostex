@@ -1223,7 +1223,7 @@ New, and off until you turn it on. A chat changes over the next time it starts, 
 - **Executor apps** `executorApps` (Settings UI row without a settings key; use `ghostex settings open`): The apps the Executor CLI reaches, under Sign-ins; add apps and their accounts in Executor itself.
 ### When connectors start
 
-- **Start connectors only when used** `connectorsStartWhenUsed` (boolean, default false): Many connectors are programs that start with every chat and stay in memory until it closes. With this on, each one starts the first time an agent uses it and stops after 10 minutes without use, so many open chats take much less memory. Agents see all their tools from the start.
+- **Start connectors only when used** `connectorsStartWhenUsed` (boolean, default true): Many connectors are programs that start with every chat and stay in memory until it closes. With this on, each one starts the first time an agent uses it and stops after 10 minutes without use, so many open chats take much less memory. Agents see all their tools from the start.
 
 For Claude and Codex chats on this computer, from the next time each one starts. Connectors on the web don't take memory here and stay as they are.
 - **Start this one when used or with every chat** `connectorsStartWithEveryChat` (structured value; change it in Settings, not with `ghostex settings set`): With every chat suits a connector that has to be ready before it is used, or that should keep something open while nobody uses it, like a browser window.

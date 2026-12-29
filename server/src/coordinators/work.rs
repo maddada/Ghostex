@@ -5345,6 +5345,9 @@ pub fn handle_work_request(
                     return Err(bad(refusal));
                 }
                 let command = param_text(params, "command").unwrap_or_default();
+                if let Some(refusal) = crate::session_needs_you::command_refusal(&command) {
+                    return Err(bad(refusal));
+                }
                 if let Some(refusal) =
                     crate::session_needs_you::paste_refusal(&words, &detail, &command, &answers)
                 {

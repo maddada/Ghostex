@@ -471,7 +471,7 @@ fn promote(parsed: &ParsedArgs) -> CliResult<()> {
 }
 
 /// `make-main <session-ref> [--computer <name>]`: makes that coordinator its project's main
-/// coordinator on its computer, taking the label from the one that had it (right-click > Make main
+/// coordinator, taking the label from the one that had it (right-click > Make main
 /// coordinator on the desktop, and the phone's long-press item, which runs this verb). See
 /// server/src/coordinators/main_coordinator.rs.
 fn make_main(parsed: &ParsedArgs) -> CliResult<()> {
@@ -482,11 +482,20 @@ fn make_main(parsed: &ParsedArgs) -> CliResult<()> {
         )
     })?;
     let (session, flags) = resolve_session(reference, &base)?;
-    let result = call_gxserver_rpc(
-        "/api/setMainCoordinator",
-        &json!({ "projectId": session["projectId"], "sessionId": session["sessionId"] }),
-        &flags,
-    )
+    let mut params =
+        json!({ "projectId": session["projectId"], "sessionId": session["sessionId"] });
+    // The pick made last leads a project that is on several computers, also when that computer's
+    // clock is behind. Later than every project's does no harm, and the ids of a coordinator on
+    // another computer name no project here.
+    let picked = joined_mains(&Flags::default());
+    let last = picked
+        .iter()
+        .filter_map(|project| project["pickedAt"].as_str())
+        .max();
+    if let Some(at) = last {
+        params["pickedAfter"] = json!(at);
+    }
+    let result = call_gxserver_rpc("/api/setMainCoordinator", &params, &flags)
     .map_err(|error| {
         CliError::Other(format!(
             "{error} (A computer whose Ghostex is older than main coordinators needs an update first.)"
@@ -496,9 +505,14 @@ fn make_main(parsed: &ParsedArgs) -> CliResult<()> {
         print_json(&result);
     } else {
         println!(
-            "\"{}\" ({}) is now the main coordinator of its project on its computer.",
+            "\"{}\" ({}) is now the main coordinator of its project{}",
             agents::text(&session, "title"),
-            agents::text(&result, "globalRef")
+            agents::text(&result, "globalRef"),
+            if result["pickedAt"].is_string() {
+                "."
+            } else {
+                " on its computer. Ghostex there needs an update (15.1 or newer) before it can lead a project that is on several computers."
+            }
         );
     }
     Ok(())
@@ -564,6 +578,34 @@ pub(super) fn launch_settings_for(rows: &[Value], agent_id: &str) -> Value {
     settings
 }
 
+/// Every project of this computer with its one main coordinator, on whichever computer it is
+/// (coordinators/joined_main.rs). Empty from a gxserver that can't say.
+fn joined_mains(flags: &Flags) -> Vec<Value> {
+    call_gxserver_rpc(crate::coordinators::JOINED_MAIN_ENDPOINT, &json!({}), flags)
+        .ok()
+        .and_then(|answer| answer["projects"].as_array().cloned())
+        .unwrap_or_default()
+}
+
+/// Leaves `isMainCoordinator` only on the coordinators that lead their whole project, and names the
+/// one that does on those that lead just this computer's part.
+fn mark_joined_mains(listed: &mut Value, joined: &[Value]) {
+    let rows = listed["coordinators"].as_array_mut();
+    for row in rows.into_iter().flatten() {
+        if row["isMainCoordinator"] != json!(true) {
+            continue;
+        }
+        let main = joined
+            .iter()
+            .find(|project| project["projectId"] == row["projectId"])
+            .map(|project| &project["main"]);
+        if let Some(main) = main.filter(|main| main["globalRef"] != row["globalRef"]) {
+            row["isMainCoordinator"] = json!(false);
+            row["mainCoordinator"] = main.clone();
+        }
+    }
+}
+
 fn list(parsed: &ParsedArgs) -> CliResult<()> {
     let flags = server_flags(&parsed.flags);
     let include_all = parsed.flags.truthy("all");
@@ -574,7 +616,8 @@ fn list(parsed: &ParsedArgs) -> CliResult<()> {
     if include_all {
         params["includeAll"] = json!(true);
     }
-    let result = call_gxserver_rpc("/api/listCoordinators", &params, &flags)?;
+    let mut result = call_gxserver_rpc("/api/listCoordinators", &params, &flags)?;
+    mark_joined_mains(&mut result, &joined_mains(&flags));
     if parsed.flags.truthy("json") {
         print_json(&result);
         return Ok(());
@@ -606,11 +649,17 @@ fn list(parsed: &ParsedArgs) -> CliResult<()> {
             })
             .filter(|text| !text.is_empty())
             .unwrap_or_else(|| "no threads".to_string());
-        // Its project's main coordinator on this computer: the one agents contact by default.
+        // Its project's main coordinator: the one agents contact by default.
         let main = if row["isMainCoordinator"] == json!(true) {
-            "\tmain"
+            "\tmain".to_string()
+        } else if row["mainCoordinator"].is_object() {
+            format!(
+                "\tits project's main one is \"{}\" ({})",
+                agents::text(&row["mainCoordinator"], "title"),
+                agents::text(&row["mainCoordinator"], "globalRef")
+            )
         } else {
-            ""
+            String::new()
         };
         println!(
             "{}\t{}\t{}{main}",
@@ -717,6 +766,17 @@ fn status_target(parsed: &ParsedArgs) -> CliResult<(Value, Flags, bool)> {
             }
         },
     };
+    // Of a project on several computers, the one that can be read now; `--computer` names one.
+    if flag_text(&parsed.flags, "computer").is_none() {
+        let joined = joined_mains(&base)
+            .into_iter()
+            .find(|project| project["projectId"] == json!(project_id));
+        if let Some(project) = joined {
+            let main = agents::text(&project["writeTo"], "globalRef");
+            let (session, flags) = resolve_session(main, &base)?;
+            return Ok((session, flags, false));
+        }
+    }
     let listed = call_gxserver_rpc(
         "/api/listCoordinators",
         &json!({ "projectId": project_id }),

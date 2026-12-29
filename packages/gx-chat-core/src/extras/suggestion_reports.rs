@@ -88,15 +88,19 @@ pub(super) fn of(note: &Value, context: &ChatContext) -> Value {
     })
 }
 
-/// "3 times", "+1", "3 times +1": what the row of a card with more than its own words says in place
-/// of its time. Empty for any other.
+/// "x3", "+1", "x3 +1": what the row of a card with more than its own words says left of its rating.
+/// Empty for any other.
+///
+/// CDXC:Inbox 2026-12-29 DECISION:
+/// User, of a row that ended in "P3  2 times": "please here for 2 times we need to move that to just say x2 x3 to the left of P0". The row keeps its time beside its rating.
+/// SEE-ALSO: apps/desktop/src/app/native_chat/row_rest.rs `repeat_mark`, apps/mobile/app/src/inbox/RatingMark.tsx.
 pub(super) fn count_label(note: &Value) -> String {
     let related = list(note)
         .filter(|report| report["related"] == true)
         .count();
     let times = note["times"].as_u64().unwrap_or(1);
     [
-        (times > 1).then(|| format!("{times} times")),
+        (times > 1).then(|| format!("x{times}")),
         (related > 0).then(|| format!("+{related}")),
     ]
     .into_iter()

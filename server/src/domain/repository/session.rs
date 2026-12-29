@@ -304,6 +304,9 @@ impl<'a> DomainRepository<'a> {
                             &candidate_id,
                             &timestamp,
                         )?;
+                        if crate::agents::session_is_draft(&candidate) {
+                            crate::new_chat_openers::begin(db, &project_id, &candidate_id)?;
+                        }
                         return Ok((candidate_id, candidate));
                     }
                     Err(error) if crate::coordinators::is_unique_constraint_error(&error) => {
@@ -968,6 +971,23 @@ impl<'a> DomainRepository<'a> {
         rows.into_iter()
             .map(|row| session_from_row(&self.server_id, row))
             .collect()
+    }
+
+    /// The `(projectId, sessionId)` pairs of every session row that is not durably `stopped`
+    /// (`running`, `sleeping`, `missing`, `unknown`), without hydrating any session row.
+    pub fn list_open_session_keys(&self) -> DomainResult<Vec<(String, String)>> {
+        let mut statement = self
+            .db
+            .prepare_cached(
+                "SELECT projectId, sessionId FROM sessions WHERE lifecycleState IN ('running', 'sleeping', 'missing', 'unknown')",
+            )
+            .map_err(sql_error)?;
+        let rows = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(sql_error)?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(sql_error)?;
+        Ok(rows)
     }
 
     /// One ordered read for the selected projects, including missing and unknown rows.
