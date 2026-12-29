@@ -152,8 +152,12 @@ impl Rig {
 
     async fn call(&self, token: &str) -> Got {
         let header = format!("authorization: Bearer {token}\r\n");
-        self.send("POST /mcp", &header, "{\"jsonrpc\":\"2.0\",\"id\":1}")
-            .await
+        self.send(
+            "POST /mcp",
+            &header,
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}",
+        )
+        .await
     }
 }
 
@@ -189,11 +193,7 @@ async fn an_app_signs_in_with_the_users_code_and_only_then() {
     assert_eq!(tokens.status, 200, "{}", tokens.body);
     assert!(tokens.head.contains("cache-control: no-store"));
     let access = tokens.text("access_token");
-    assert_eq!(
-        rig.call(&access).await.status,
-        404,
-        "signed in, no tools yet"
-    );
+    assert_eq!(rig.call(&access).await.status, 200);
     let level = rig
         .runtime
         .store
@@ -237,11 +237,11 @@ async fn tokens_renew_and_signing_out_ends_them() {
     ];
     let second = rig.trade(&renew).await;
     let access = second.text("access_token");
-    assert_eq!(rig.call(&access).await.status, 404);
+    assert_eq!(rig.call(&access).await.status, 200);
     let mut foreign = renew;
     foreign[2].1 = "someone-else";
     assert_eq!(rig.trade(&foreign).await.status, 400);
-    assert_eq!(rig.call(&access).await.status, 404);
+    assert_eq!(rig.call(&access).await.status, 200);
 
     let body = format!("token={}", second.text("refresh_token"));
     assert_eq!(rig.send("POST /oauth/revoke", "", &body).await.status, 200);
@@ -333,7 +333,7 @@ async fn strangers_cannot_hold_up_a_connected_app() {
     assert_eq!(ended.status, 401);
     assert!(ended.head.contains("invalid_token"));
     assert_eq!(rig.status("nothing").await.status, 429);
-    assert_eq!(rig.call(&tokens.text("access_token")).await.status, 404);
+    assert_eq!(rig.call(&tokens.text("access_token")).await.status, 200);
     let refresh = tokens.text("refresh_token");
     let renewed = rig
         .trade(&[

@@ -1,18 +1,22 @@
 //! Apps outside Ghostex (Grok Bot, Claude, ChatGPT and others) that may use it over MCP.
 //!
 //! `service.rs` opens the door and gives it its address, `http.rs` answers the owner's calls,
-//! `door.rs` answers the apps. What an app may do once it is in (the tools) isn't here yet.
+//! `door.rs` answers the apps, `mcp.rs` and `tools.rs` say what they may do once they are in.
 #![allow(dead_code)]
 
 mod apps;
 mod door;
 mod http;
 mod label;
+mod look;
+mod mcp;
 mod oauth;
 mod page;
+mod reach;
 mod service;
 mod sign_in;
 mod store;
+mod tools;
 
 pub(crate) use door::is_door_port;
 pub(crate) use http::{handle_outside_apps_http, OUTSIDE_APPS_ENDPOINT};

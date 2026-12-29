@@ -29,6 +29,7 @@ pub(crate) use events::{
 use launch::*;
 use precheck::run_precheck;
 pub(crate) use precheck::{normalize_precheck, precheck_sentence, CALENDAR_TOOL, MAIL_TOOL};
+pub(crate) use records::automations_in;
 use records::*;
 use reminders::*;
 pub(crate) use reminders::{add_moved_reminder, let_go_of_reminders, pending_reminders};

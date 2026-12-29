@@ -428,6 +428,18 @@ fn run_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AutomationRunRecord
     })
 }
 
+/// A project's automations as [`automations_to_value`] writes them.
+pub(crate) fn automations_in(
+    db: &Connection,
+    project_id: &str,
+) -> Result<Vec<Value>, DomainStateError> {
+    let rows = automations_to_value(read_automations_for_project(db, project_id)?);
+    Ok(match rows {
+        Value::Array(rows) => rows,
+        _ => Vec::new(),
+    })
+}
+
 pub(super) fn automations_to_value(automations: Vec<AutomationDefinitionRecord>) -> Value {
     Value::Array(
         automations

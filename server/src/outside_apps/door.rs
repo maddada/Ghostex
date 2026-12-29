@@ -10,7 +10,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU16, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use axum::body::{to_bytes, Body};
@@ -26,6 +26,8 @@ use super::oauth::{self, Params, Refusal, SignInError};
 use super::page::{self, Page};
 use super::service::now_ms;
 use super::sign_in::{NotBegun, PageAnswer, Redeemed, SignIns};
+use crate::server::AppState;
+
 use super::store::{Closing, NewTokens, OutsideApp, Refreshed, Store, Tokens, ACCESS_MS};
 
 const CONNECTIONS_MAX: usize = 128;
@@ -108,6 +110,8 @@ pub(crate) struct Runtime {
     sign_ins: Mutex<SignIns>,
     counts: Mutex<Counts>,
     tell: Box<dyn Fn(Note) + Send + Sync>,
+    /// The gxserver the tools work in, once it runs.
+    state: OnceLock<Weak<AppState>>,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -123,7 +127,16 @@ impl Runtime {
             sign_ins: Mutex::new(SignIns::default()),
             counts: Mutex::new(Counts::default()),
             tell,
+            state: OnceLock::new(),
         }
+    }
+
+    pub(crate) fn work_in(&self, state: &Arc<AppState>) {
+        let _ = self.state.set(Arc::downgrade(state));
+    }
+
+    pub(super) fn state(&self) -> Option<Arc<AppState>> {
+        self.state.get().and_then(Weak::upgrade)
     }
 
     pub(crate) fn sign_ins<T>(&self, with: impl FnOnce(&mut SignIns) -> T) -> T {
@@ -249,12 +262,25 @@ pub(crate) fn serve(
 }
 
 /// The request as the routes read it.
-struct Asked {
+pub(super) struct Asked {
     method: Method,
     path: String,
     query: String,
-    headers: HeaderMap,
-    body: Vec<u8>,
+    pub(super) headers: HeaderMap,
+    pub(super) body: Vec<u8>,
+}
+
+#[cfg(test)]
+impl Asked {
+    pub(super) fn post(headers: HeaderMap, body: Vec<u8>) -> Self {
+        Self {
+            method: Method::POST,
+            path: oauth::MCP_PATH.into(),
+            query: String::new(),
+            headers,
+            body,
+        }
+    }
 }
 
 async fn answer(runtime: Arc<Runtime>, origin: Arc<str>, request: Request<Body>) -> Response<Body> {
@@ -293,7 +319,7 @@ async fn answer(runtime: Arc<Runtime>, origin: Arc<str>, request: Request<Body>)
         body,
     };
     if let Some(app) = app {
-        return mcp(&app, &asked);
+        return super::mcp::answer(&runtime, &app, &asked).await;
     }
     // Everything else is short, but may wait for the disk.
     tokio::task::spawn_blocking(move || route(&runtime, &origin, &asked))
@@ -371,19 +397,6 @@ fn signed_in(
         return Err(Box::new(too_many()));
     }
     Ok(app)
-}
-
-/// The tools come with the next commit; until then a connected app gets a plain "none yet".
-fn mcp(_app: &OutsideApp, asked: &Asked) -> Response<Body> {
-    let id = serde_json::from_slice::<Value>(&asked.body)
-        .ok()
-        .and_then(|call| call.get("id").cloned())
-        .unwrap_or(Value::Null);
-    let error = json!({ "code": -32601, "message": "Ghostex has no tools here yet." });
-    json_answer(
-        StatusCode::NOT_FOUND,
-        &json!({ "jsonrpc": "2.0", "id": id, "error": error }),
-    )
 }
 
 fn route(runtime: &Runtime, origin: &str, asked: &Asked) -> Response<Body> {
@@ -659,7 +672,7 @@ fn revoke(runtime: &Runtime, asked: &Asked) -> Response<Body> {
     json_answer(StatusCode::OK, &json!({}))
 }
 
-fn set(response: &mut Response<Body>, name: &'static str, value: &str) {
+pub(super) fn set(response: &mut Response<Body>, name: &'static str, value: &str) {
     if let Ok(value) = HeaderValue::from_str(value) {
         response.headers_mut().insert(name, value);
     }
@@ -674,11 +687,11 @@ fn with(status: StatusCode, kind: &str, body: String) -> Response<Body> {
     response
 }
 
-fn plain(status: StatusCode, text: &str) -> Response<Body> {
+pub(super) fn plain(status: StatusCode, text: &str) -> Response<Body> {
     with(status, "text/plain; charset=utf-8", text.to_string())
 }
 
-fn json_answer(status: StatusCode, body: &Value) -> Response<Body> {
+pub(super) fn json_answer(status: StatusCode, body: &Value) -> Response<Body> {
     with(status, "application/json", body.to_string())
 }
 

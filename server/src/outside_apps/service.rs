@@ -153,6 +153,7 @@ impl Service {
     pub(crate) fn start(state: Arc<AppState>) {
         let service = state.outside_apps.clone();
         let _ = service.state.set(Arc::downgrade(&state));
+        service.runtime.work_in(&state);
         let mut shutdown = state.shutdown_tx.subscribe();
         tokio::spawn(async move {
             let mut every = crate::ticks::steady_interval(LOOK_AFTER_EVERY);

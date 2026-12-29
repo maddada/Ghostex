@@ -1,0 +1,234 @@
+//! What an app may read at every level: projects, chats, the words in them, and automations.
+//!
+//! Only what these functions name goes out: folders, settings, tool calls, files and cards of the
+//! chats never do. Everything is cut down to what the app reaches ([`Reach`]) before it is
+//! counted or shortened, so a number never tells about the rest.
+
+use std::sync::Arc;
+
+use serde_json::{json, Map, Value};
+
+use super::reach::{Reach, NO_PROJECT};
+use super::store::{OutsideApp, Projects};
+use crate::server::AppState;
+
+pub(super) const MESSAGES_MAX: usize = 50;
+pub(super) const FOUND_MAX: usize = 50;
+const MESSAGES: usize = 10;
+const FOUND: usize = 10;
+const CHATS_MAX: usize = 200;
+const SEARCHES_MAX: usize = 30;
+/// Characters kept of one message, from its end: that is where it says what came of it.
+const MESSAGE_CHARS: usize = 6_000;
+
+pub(super) fn text<'a>(arguments: &'a Value, name: &str) -> Option<&'a str> {
+    let value = arguments[name].as_str().map(str::trim);
+    value.filter(|value| !value.is_empty())
+}
+
+fn count(arguments: &Value, usual: usize, max: usize) -> usize {
+    let asked = arguments["count"].as_u64();
+    asked.map_or(usual, |count| (count as usize).clamp(1, max))
+}
+
+/// The project an argument names, when it names one the app reaches.
+fn project<'a>(reach: &'a Reach<'_>, arguments: &Value) -> Result<Option<&'a str>, String> {
+    let Some(id) = text(arguments, "project") else {
+        return Ok(None);
+    };
+    let found = reach.project(id).ok_or(NO_PROJECT)?;
+    Ok(found["projectId"].as_str())
+}
+
+pub(super) fn list_projects(state: &AppState, app: &OutsideApp) -> Result<Value, String> {
+    let reach = Reach::of(state, app)?;
+    let projects: Vec<Value> = reach
+        .projects
+        .iter()
+        .filter(|project| project["isRecentProject"] != json!(true))
+        .filter_map(|project| {
+            let id = project["projectId"].as_str()?;
+            Some(json!({ "id": id, "name": reach.project_name(id) }))
+        })
+        .collect();
+    Ok(json!({ "projects": projects }))
+}
+
+pub(super) fn list_chats(
+    state: &AppState,
+    app: &OutsideApp,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let reach = Reach::of(state, app)?;
+    let only = project(&reach, arguments)?;
+    let only_waiting = arguments["only_waiting"] == json!(true);
+    let mut chats: Vec<Value> = crate::voice_agent::open_chats(state)?
+        .into_iter()
+        .filter(|chat| only.is_none_or(|only| only == chat.project_id))
+        .filter(|chat| !only_waiting || chat.waits_on_user)
+        .filter(|chat| {
+            let reference = format!("{}:{}", chat.project_id, chat.session_id);
+            reach.chat(&reference).is_ok()
+        })
+        .map(|chat| chat.said)
+        .collect();
+    let more = chats.len().saturating_sub(CHATS_MAX);
+    chats.truncate(CHATS_MAX);
+    Ok(json!({ "chats": chats, "leftOut": more }))
+}
+
+/// A message's words, without tool calls, pictures and what Ghostex or the agent's own program
+/// added.
+fn said(message: &Value) -> Option<Value> {
+    let from = match crate::ghostex_cli::session_chat_transcript::effective_role(message) {
+        "user" => "user",
+        "assistant" => "agent",
+        _ => return None,
+    };
+    let blocks = message["blocks"].as_array()?;
+    let words: Vec<&str> = blocks
+        .iter()
+        .filter(|block| block["type"] == "text")
+        .filter_map(|block| text(block, "text"))
+        .collect();
+    let words = words.join("\n\n");
+    let long = words.chars().count();
+    let words = if long > MESSAGE_CHARS {
+        let end: String = words.chars().skip(long - MESSAGE_CHARS).collect();
+        format!("…{end}")
+    } else {
+        words
+    };
+    let at = message["timestamp"]
+        .as_i64()
+        .and_then(chrono::DateTime::from_timestamp_millis)
+        .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+    (!words.is_empty()).then(|| json!({ "from": from, "text": words, "at": at }))
+}
+
+pub(super) async fn read_chat(
+    state: &Arc<AppState>,
+    app: OutsideApp,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let reference = text(arguments, "chat").unwrap_or_default().to_string();
+    let count = count(arguments, MESSAGES, MESSAGES_MAX);
+    let known = state.clone();
+    let row = tokio::task::spawn_blocking(move || Reach::of(&known, &app)?.chat(&reference));
+    let row = row.await.map_err(|_| "Try again.")??;
+    // Tool calls fill most of a chat, so far more rows are read than messages asked for.
+    let body = json!({ "params": {
+        "projectId": row["projectId"],
+        "sessionId": row["sessionId"],
+        "limit": (count * 12).clamp(60, 400),
+        "historyMode": "detail",
+    } });
+    let read = crate::session_chat_read::handle_read_session_chat_http(
+        state,
+        "/api/readSessionChat".into(),
+        "outside-app".into(),
+        &body,
+        false,
+        false,
+    )
+    .await;
+    let failed = || "Ghostex couldn't read this chat. Try again.".to_string();
+    if !read.response.status().is_success() {
+        return Err(failed());
+    }
+    let bytes = axum::body::to_bytes(read.response.into_body(), usize::MAX);
+    let bytes = bytes.await.map_err(|_| failed())?;
+    let chat: Value = serde_json::from_slice(&bytes).map_err(|_| failed())?;
+    let messages = chat["result"]["messages"].as_array();
+    let mut messages: Vec<Value> = messages.into_iter().flatten().filter_map(said).collect();
+    messages.drain(..messages.len().saturating_sub(count));
+    Ok(json!({
+        "title": row["title"],
+        "working": chat["result"]["working"] == json!(true),
+        "messages": messages,
+    }))
+}
+
+pub(super) fn search_chats(
+    state: &Arc<AppState>,
+    app: &OutsideApp,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let query = text(arguments, "query").ok_or("query is missing.")?;
+    let count = count(arguments, FOUND, FOUND_MAX);
+    let reach = Reach::of(state, app)?;
+    // One search gives 50 results at most, so an app with projects of its own searches those: hits
+    // elsewhere would take its places, and their number would tell about them.
+    let places: Vec<Option<&str>> = match (project(&reach, arguments)?, &app.projects) {
+        (Some(only), _) => vec![Some(only)],
+        (None, Projects::All) => vec![None],
+        (None, Projects::Only(_)) => (reach.projects.iter())
+            .map(|project| project["projectId"].as_str())
+            .take(SEARCHES_MAX)
+            .collect(),
+    };
+    let mut hits: Vec<Value> = Vec::new();
+    for place in &places {
+        let mut params = Map::new();
+        params.insert("query".into(), json!(query));
+        params.insert("limit".into(), json!(FOUND_MAX));
+        if let Some(place) = place {
+            params.insert("projectId".into(), json!(place));
+        }
+        let mut found = crate::chat_search::search(state, &reach.db, &params);
+        if let Value::Array(found) = found["results"].take() {
+            hits.extend(found);
+        }
+    }
+    if places.len() > 1 {
+        let quality = |hit: &Value| hit["quality"].as_f64().unwrap_or_default();
+        hits.sort_by(|a, b| quality(b).total_cmp(&quality(a)));
+    }
+    let found: Vec<Value> = hits
+        .iter()
+        .filter_map(|hit| {
+            let project = hit["projectId"].as_str()?;
+            let id = format!("{project}:{}", hit["sessionId"].as_str()?);
+            let chat = reach.chat(&id).ok()?;
+            Some(json!({
+                "chat": id,
+                "title": chat["title"],
+                "project": reach.project_name(project),
+                "from": if hit["source"] == "user" { "user" } else { "agent" },
+                "words": hit["snippet"],
+            }))
+        })
+        .take(count)
+        .collect();
+    Ok(json!({ "found": found }))
+}
+
+pub(super) fn list_automations(
+    state: &AppState,
+    app: &OutsideApp,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let reach = Reach::of(state, app)?;
+    let only = project(&reach, arguments)?;
+    let mut automations = Vec::new();
+    for project in &reach.projects {
+        let id = project["projectId"].as_str().unwrap_or_default();
+        if only.is_some_and(|only| only != id) {
+            continue;
+        }
+        let rows = crate::automations::automations_in(&reach.db, id)
+            .map_err(|_| "Ghostex couldn't read the automations. Try again.")?;
+        // A GBot's routines are the GBot's.
+        let own = rows.iter().filter(|row| row["ownerBotId"].is_null());
+        automations.extend(own.map(|row| {
+            json!({
+                "name": row["name"],
+                "project": reach.project_name(id),
+                "on": row["enabled"],
+                "when": crate::automations::schedule_sentence(&row["schedule"]),
+                "next": row["nextRunAt"],
+            })
+        }));
+    }
+    Ok(json!({ "automations": automations }))
+}
