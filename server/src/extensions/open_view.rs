@@ -250,6 +250,32 @@ fn installed_extension(
         })
 }
 
+fn target_project_and_session(
+    requester: &OpenViewRequester,
+    project_id: &str,
+    session_id: Option<&str>,
+    background: bool,
+) -> (String, Option<String>) {
+    match (requester, background) {
+        (
+            OpenViewRequester::Agent {
+                project_id: agent_project,
+                session_id: agent_session,
+            },
+            true,
+        ) => {
+            let agent_session = (!agent_session.is_empty()).then(|| agent_session.clone());
+            let session = if agent_project == project_id {
+                session_id.map(str::to_string).or(agent_session)
+            } else {
+                agent_session
+            };
+            (agent_project.clone(), session)
+        }
+        _ => (project_id.to_string(), session_id.map(str::to_string)),
+    }
+}
+
 /// One open, already checked for who may ask: opens `extension_id`'s view in `project_id`'s side
 /// panel the way `requester` may.
 pub(crate) async fn open_extension_view(
@@ -257,6 +283,7 @@ pub(crate) async fn open_extension_view(
     requester: OpenViewRequester,
     extension_id: &str,
     project_id: &str,
+    session_id: Option<&str>,
     background: bool,
 ) -> ExtensionResult<Value> {
     if let OpenViewRequester::Extension { id } = &requester {
@@ -277,10 +304,8 @@ pub(crate) async fn open_extension_view(
     }
     // Like an agent's background page, a background view goes to the agent's own project,
     // whatever session it named (CDXC:SwitchRequests 2026-11-26).
-    let project_id = match (&requester, background) {
-        (OpenViewRequester::Agent { project_id, .. }, true) => project_id.clone(),
-        _ => project_id.to_string(),
-    };
+    let (project_id, session_id) =
+        target_project_and_session(&requester, project_id, session_id, background);
     let opens_allowed =
         crate::switch_requests::agent_page_opens_allowed(state, OPEN_EXTENSION_VIEW_ACTION);
     let mode = open_view_mode(&requester, background, opens_allowed);
@@ -290,6 +315,9 @@ pub(crate) async fn open_extension_view(
     let mut payload = Map::new();
     payload.insert("extensionId".to_string(), json!(extension_id));
     payload.insert("projectId".to_string(), json!(project_id));
+    if let Some(session_id) = &session_id {
+        payload.insert("sessionId".to_string(), json!(session_id));
+    }
     payload.insert("mode".to_string(), json!(mode.as_str()));
     // The user's own open goes to that project, as a click there would.
     if requester == OpenViewRequester::User {
@@ -426,7 +454,15 @@ pub(crate) async fn handle_open_extension_view_http(
             },
             (None, _) => OpenViewRequester::User,
         };
-        open_extension_view(state, requester, &id, &project_id, background).await
+        open_extension_view(
+            state,
+            requester,
+            &id,
+            &project_id,
+            session_id.as_deref(),
+            background,
+        )
+        .await
     }
     .await;
     match outcome {
@@ -612,6 +648,30 @@ mod tests {
         assert_eq!(
             open_view_mode(&OpenViewRequester::User, false, false),
             OpenViewMode::Show
+        );
+    }
+
+    #[test]
+    fn target_keeps_session_and_clamps_cross_project_background_opens() {
+        let agent = OpenViewRequester::Agent {
+            project_id: "P1".to_string(),
+            session_id: "S1".to_string(),
+        };
+        assert_eq!(
+            target_project_and_session(&agent, "P1", Some("S-coord"), false),
+            ("P1".to_string(), Some("S-coord".to_string()))
+        );
+        assert_eq!(
+            target_project_and_session(&agent, "P1", Some("S-coord"), true),
+            ("P1".to_string(), Some("S-coord".to_string()))
+        );
+        assert_eq!(
+            target_project_and_session(&agent, "P2", Some("S2"), true),
+            ("P1".to_string(), Some("S1".to_string()))
+        );
+        assert_eq!(
+            target_project_and_session(&OpenViewRequester::User, "P2", Some("S2"), true),
+            ("P2".to_string(), Some("S2".to_string()))
         );
     }
 }

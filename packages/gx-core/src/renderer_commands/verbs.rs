@@ -252,6 +252,7 @@ pub enum RendererVerb {
     OpenExtensionView {
         extension_id: String,
         project_id: String,
+        session_id: Option<String>,
         mode: ExtensionViewOpenMode,
         /// Bring the project on screen when it is not (the user asked, or clicked Open).
         switch_project: bool,
@@ -512,6 +513,7 @@ pub fn plan_renderer_command(
             Ok(RendererVerb::OpenExtensionView {
                 extension_id,
                 project_id,
+                session_id: trimmed(payload, "sessionId"),
                 mode,
                 switch_project: payload.get("switchProject").and_then(Value::as_bool) == Some(true),
             })
@@ -872,6 +874,64 @@ mod tests {
             Ok(RendererVerb::OpenBrowser { agent_session: Some(ref session), project_id: None, .. })
                 if session == "S1:P1:G1"
         ));
+    }
+
+    #[test]
+    fn open_extension_view_carries_optional_session_id() {
+        let mut core = Core::new();
+        core.handle(
+            crate::Event::DomainProjectsRead {
+                machine: MachineId::Local,
+                projects: vec![json!({
+                    "projectId": "P1",
+                    "title": "Demo",
+                    "path": "/tmp/demo"
+                })],
+            },
+            0,
+        );
+
+        let with_session = plan_renderer_command(
+            &core,
+            "openExtensionView",
+            &json!({
+                "extensionId": "mobile-pane-plugin",
+                "projectId": "P1",
+                "sessionId": " S1 ",
+                "mode": "show"
+            }),
+        );
+        assert_eq!(
+            with_session,
+            Ok(RendererVerb::OpenExtensionView {
+                extension_id: "mobile-pane-plugin".to_string(),
+                project_id: "P1".to_string(),
+                session_id: Some("S1".to_string()),
+                mode: ExtensionViewOpenMode::Show,
+                switch_project: false,
+            })
+        );
+
+        let without_session = plan_renderer_command(
+            &core,
+            "openExtensionView",
+            &json!({
+                "extensionId": "mobile-pane-plugin",
+                "projectId": "P1",
+                "sessionId": "   ",
+                "mode": "background"
+            }),
+        );
+        assert_eq!(
+            without_session,
+            Ok(RendererVerb::OpenExtensionView {
+                extension_id: "mobile-pane-plugin".to_string(),
+                project_id: "P1".to_string(),
+                session_id: None,
+                mode: ExtensionViewOpenMode::Background,
+                switch_project: false,
+            })
+        );
     }
 
     #[test]

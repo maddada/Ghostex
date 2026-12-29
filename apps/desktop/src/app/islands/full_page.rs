@@ -150,10 +150,26 @@ impl GhostexGpuiApp {
         let app = cx.weak_entity();
         cx.defer(move |cx| {
             let _ = app.update(cx, |app, cx| {
-                app.islands_show_view_of(mode, project, cx);
+                app.islands_show_view_of(mode, project, None, cx);
                 cx.notify();
             });
         });
+        true
+    }
+
+    /// Opens or focuses `mode` right of `by` (when given), else beside the focused island.
+    pub(crate) fn islands_show_view_beside(
+        &mut self,
+        mode: TitlebarMode,
+        project: Option<String>,
+        by: Option<ContentId>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.gx_air_keeps_out(cx) {
+            return false;
+        }
+        self.islands_show_view_of(mode, project, by, cx);
+        cx.notify();
         true
     }
 
@@ -161,6 +177,7 @@ impl GhostexGpuiApp {
         &mut self,
         mode: TitlebarMode,
         project: Option<String>,
+        by: Option<ContentId>,
         cx: &mut Context<Self>,
     ) {
         match mode {
@@ -178,27 +195,32 @@ impl GhostexGpuiApp {
                 match open {
                     Some(open) => {
                         self.islands_uncover();
+                        if let Some(by) = by {
+                            self.islands.contents.came_from(open, by);
+                        }
                         let stage = self.islands_stage(cx);
-                        stage.update(cx, |stage, cx| stage.focus_content(open, cx));
+                        stage.update(cx, |stage, cx| match by {
+                            Some(by) => stage.move_beside(open, by, true, cx),
+                            None => stage.focus_content(open, cx),
+                        });
                         self.islands_reconcile(cx);
                         self.islands_hand_over_keyboard();
                     }
-                    None => _ = self.islands_open_view(mode, project, None, cx),
+                    None => _ = self.islands_open_view(mode, project, by, true, cx),
                 }
             }
         }
     }
 
-    /// Opens the view as a pane beside `by` without going there, or beside the focused island and
-    /// goes there.
+    /// Opens the view as a pane beside `by`, or beside the focused island when `by` is `None`.
     fn islands_open_view(
         &mut self,
         mode: TitlebarMode,
         project: Option<String>,
         by: Option<ContentId>,
+        go: bool,
         cx: &mut Context<Self>,
     ) -> ContentId {
-        let go = by.is_none();
         if go {
             self.islands_uncover();
         }
@@ -284,37 +306,90 @@ impl GhostexGpuiApp {
         .detach();
     }
 
+    /// The open, unpopped island of `(project_id, session_id)` in the strip, if it is there.
+    pub(crate) fn island_of_session(
+        &self,
+        project_id: &str,
+        session_id: &str,
+        cx: &gpui::App,
+    ) -> Option<ContentId> {
+        let project = ProjectKey::parse_workspace_project_id(project_id)?;
+        let session = ghostex_gx_core::SessionKey {
+            machine: project.machine,
+            project_id: project.project_id,
+            session_id: session_id.to_string(),
+        };
+        let id = self.islands.contents.id_of(&session)?;
+        if self.is_popped_out(id) {
+            return None;
+        }
+        let stage = self.islands.stage.as_ref()?.read(cx);
+        stage
+            .scene
+            .lanes
+            .all()
+            .any(|lane| lane.place(id).is_some())
+            .then_some(id)
+    }
+
     /// Opens the view in the strip of its project, on screen or not, while the user stays where they
     /// are. Returns false when nothing of the project is open.
     pub(crate) fn islands_open_view_unshown(
         &mut self,
         mode: TitlebarMode,
         project_id: &str,
+        by: Option<ContentId>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let scope = ViewScope {
-            project: Some(project_id.to_string()),
-            mode,
-        };
-        if self.view_pane_of(&scope).is_some() {
+        let project = super::views::keeps_project(mode).then(|| project_id.to_string());
+        let scope = ViewScope { project, mode };
+        if let Some(open) = self.view_pane_of(&scope) {
+            if let Some(by) = by {
+                self.islands.contents.came_from(open, by);
+                let stage = self.islands_stage(cx);
+                stage.update(cx, |stage, cx| stage.move_beside(open, by, false, cx));
+                self.islands_reconcile(cx);
+            }
             return true;
         }
-        let contents = &self.islands.contents;
-        let of_project = |id: &ContentId| {
-            let key = contents.key(*id);
-            key.is_some_and(|key| key.project_key().to_workspace_project_id() == project_id)
-        };
-        let Some(by) = contents.ids().into_iter().find(of_project) else {
+        let by = by.or_else(|| {
+            let contents = &self.islands.contents;
+            let of_project = |id: &ContentId| {
+                let key = contents.key(*id);
+                key.is_some_and(|key| key.project_key().to_workspace_project_id() == project_id)
+            };
+            contents.ids().into_iter().find(of_project)
+        });
+        let Some(by) = by else {
             return false;
         };
-        self.islands_open_view(mode, Some(project_id.to_string()), Some(by), cx);
+        self.islands_open_view(mode, Some(project_id.to_string()), Some(by), false, cx);
         true
     }
 
-    /// Whether the pane of this view is on screen.
-    pub(crate) fn islands_view_on_screen(&self, mode: TitlebarMode, project_id: &str) -> bool {
-        let project = Some(project_id.to_string());
-        self.view_pane_shown(&ViewScope { project, mode })
+    /// Whether the pane of this view is on screen (and right of `by`, when one is named).
+    pub(crate) fn islands_view_on_screen(
+        &self,
+        mode: TitlebarMode,
+        project_id: &str,
+        by: Option<ContentId>,
+        cx: &gpui::App,
+    ) -> bool {
+        let project = super::views::keeps_project(mode).then(|| project_id.to_string());
+        let scope = ViewScope { project, mode };
+        if !self.view_pane_shown(&scope) {
+            return false;
+        }
+        let Some(by) = by else {
+            return true;
+        };
+        let Some(open) = self.view_pane_of(&scope) else {
+            return false;
+        };
+        self.islands
+            .stage
+            .as_ref()
+            .is_some_and(|stage| stage.read(cx).scene.is_right_of(open, by))
     }
 
     /// The open pane of the view: anywhere for one that stays with its project, else in this strip.

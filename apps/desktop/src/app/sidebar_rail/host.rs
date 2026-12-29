@@ -257,6 +257,7 @@ impl GhostexGpuiApp {
         if let Err(error) = self.open_extension_view_in_side_panel(
             id,
             None,
+            None,
             ghostex_gx_core::ExtensionViewOpenMode::Show,
             false,
             cx,
