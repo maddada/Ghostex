@@ -8,6 +8,7 @@ use super::floating_card::{
     CARD_PAD_X, CARD_TITLE_LINE, CARD_TITLE_SIZE, CARD_TITLE_WEIGHT, CardFrame, CardHeights,
 };
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, px, svg,
@@ -73,7 +74,17 @@ impl NativeChatView {
                         .min_w_0()
                         .py(px((line_room - PROSE_LINE_HEIGHT) / 2.0 * s))
                         .text_color(p.prose)
-                        .child(title.clone()),
+                        .child(title.clone())
+                        // The user's words that go with it.
+                        .when_some(
+                            Some(text(suggestion, "comment")).filter(|words| !words.is_empty()),
+                            |line, words| {
+                                line.child(div().text_color(p.card_muted).child(format!(
+                                    "Your comment: {}",
+                                    crate::app::screenshot_mode::masked_string(words)
+                                )))
+                            },
+                        ),
                 );
             if !going {
                 let command = suggestion["takeBack"]["command"].clone();
@@ -189,7 +200,10 @@ impl NativeChatView {
         let suggestions = row["suggestions"].as_array();
         if let Some(suggestions) = suggestions.filter(|list| !list.is_empty()) {
             column = column.child(self.queued_suggestions(suggestions, row["busy"] == true, p, cx));
-        } else if !marked.is_empty() {
+        }
+        // A suggestion has words here only when the user edited its message.
+        let suggested = suggestions.is_some_and(|list| !list.is_empty());
+        if !marked.is_empty() {
             // In the panel's quieter colour, as its plain words were.
             let mut toned = p.clone();
             toned.prose = p.card_muted;
@@ -201,7 +215,7 @@ impl NativeChatView {
                 &toned,
                 cx,
             ));
-        } else if !words.trim().is_empty() {
+        } else if !suggested && !words.trim().is_empty() {
             column = column.child(self.ask_markdown(
                 &format!("queued-prompt:{prompt_id}"),
                 &words,

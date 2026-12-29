@@ -26,6 +26,9 @@ mod rebuild;
 mod session_rows;
 mod store;
 
+pub(crate) use fold::short_words;
+pub(crate) use indexer::lower_thread_priority;
+
 use std::collections::HashSet;
 use std::sync::{
     atomic::{AtomicU64, Ordering},

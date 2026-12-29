@@ -142,7 +142,12 @@ impl GhostexGpuiApp {
                     self.gx_store.sidebar_open.state.agent_runs += 1;
                     self.stage_agent_launch_placeholder(command, cx);
                     // Tells the runtime the newest local selection first (gx_store/burst.rs).
-                    self.dispatch_gpui_sidebar_host_message(message.clone(), cx);
+                    self.gx_store_start_clicked_agent(
+                        |this, cx| {
+                            this.dispatch_gpui_sidebar_host_message(message.clone(), cx);
+                        },
+                        cx,
+                    );
                 }
                 ActionEffect::UpdateSettingsPatch { message } => {
                     if owns_group_working_sessions_command(command) {

@@ -221,16 +221,25 @@ impl GhostexGpuiApp {
         group_id: String,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.islands_on() {
+            let group = group_id.clone();
+            let start = |this: &mut Self, cx: &mut gpui::Context<Self>| {
+                this.start_new_agent_session_target(Some(group_id), cx)
+            };
+            self.islands_start_chat(&group, start, cx);
+            return;
+        }
         self.start_new_agent_session_target(Some(group_id), cx);
     }
 
-    fn start_new_agent_session_target(
+    /// Whether it still has to find out where agents can run, and starts the agent then.
+    pub(crate) fn start_new_agent_session_target(
         &mut self,
         target_group_id: Option<String>,
         cx: &mut gpui::Context<Self>,
-    ) {
+    ) -> bool {
         let Some(agent) = self.last_used_agent_for_group(target_group_id.as_deref()) else {
-            return;
+            return false;
         };
         match self.new_agent_session_box_default(&agent, target_group_id.as_deref(), cx) {
             // No status has been answered yet (just after start): decide once the read finishes.
@@ -241,8 +250,12 @@ impl GhostexGpuiApp {
                     },
                     cx,
                 );
+                true
             }
-            default => self.start_new_agent_session_at(agent, target_group_id, default, cx),
+            default => {
+                self.start_new_agent_session_at(agent, target_group_id, default, cx);
+                false
+            }
         }
     }
 

@@ -675,6 +675,34 @@ pub(crate) fn ensure_file(
     Ok((path, bytes))
 }
 
+/// How big a card's thumbnail of an artwork is: the widest card at twice its size.
+const THUMBNAIL_WIDTH: u32 = 480;
+const THUMBNAIL_HEIGHT: u32 = 270;
+
+/// A small JPEG of `theme`'s artwork for its card, made from the checked file (`ensure_file`, which
+/// downloads it the first time). Blocking: run it off the async runtime.
+pub(crate) fn artwork_thumbnail(
+    catalog_url: &str,
+    theme: &CommunityTheme,
+) -> Result<Vec<u8>, FetchError> {
+    let (_, bytes) = ensure_file(catalog_url, theme, FileKind::Artwork, None)?;
+    let failed = |error: image::ImageError| {
+        FetchError::Refused(format!(
+            "The {} artwork could not be read: {error}.",
+            theme.name
+        ))
+    };
+    let picture = image::load_from_memory(&bytes).map_err(failed)?;
+    let small = picture
+        .thumbnail(THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT)
+        .into_rgb8();
+    let mut out = std::io::Cursor::new(Vec::new());
+    small
+        .write_to(&mut out, image::ImageFormat::Jpeg)
+        .map_err(failed)?;
+    Ok(out.into_inner())
+}
+
 /// Whether `theme`'s file of `kind` is kept already (a plain file of the catalog's size;
 /// `ensure_file` checks the hash).
 pub(crate) fn is_kept(theme: &CommunityTheme, kind: FileKind) -> bool {

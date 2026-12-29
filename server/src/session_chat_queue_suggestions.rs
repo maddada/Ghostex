@@ -1,8 +1,8 @@
-//! The queued suggestions' entry in a chat's queue: one ordinary row of
-//! `session_chat_queued_prompts` whose `suggestions` column names what is in it. The suggestions'
-//! own record decides what an entry holds (session_needs_you/suggestion_queue.rs, which is the only
-//! writer); this file stores it, and the queue (session_chat_queue.rs) orders, pauses and sends it
-//! like any other row.
+//! A queued suggestion's row in a chat's queue: one ordinary row of `session_chat_queued_prompts`
+//! whose `suggestions` column names the suggestion. The suggestion's own record decides what the row
+//! says (session_needs_you/suggestion_queue.rs, which is the only writer); this file stores it, and
+//! the queue (session_chat_queue.rs) orders, pauses and sends it like any other row. A row an older
+//! gxserver wrote can hold several.
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -13,12 +13,8 @@ use crate::session_chat_queue::{
     SESSION_CHAT_QUEUE_STATE_SENDING,
 };
 
-/// An entry goes this long after the last suggestion the user put in it.
-const QUIET_SECONDS: i64 = 60;
-
-/// What a waiting entry's status chip says, and its tooltip.
-pub(crate) const WAIT_LABEL: &str = "Waiting";
-pub(crate) const WAIT_REASON: &str = ghostex_gx_protocol::suggestion_types::QUEUE_HINT;
+/// The longest a row waits for its Undo, whatever a client asks for.
+pub(crate) const MAX_UNDO_MS: i64 = 60_000;
 
 /// One suggestion of an entry, as the chat lists it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,15 +25,24 @@ pub struct QueuedSuggestion {
     pub title: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub suggestion_type: String,
+    /// The user's words about it, which the entry's message carries.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub comment: String,
 }
 
 /// The `suggestions` column.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct Entry {
-    /// When the user put the last one in.
+    /// When the user put the last one in. Only an older gxserver reads it.
     pub(crate) last_queued_at: String,
     pub(crate) items: Vec<QueuedSuggestion>,
+    /// Until when the Undo of Queue all can still take it back; it goes out after that.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) hold_until: String,
+    /// The row's text is the user's own version of the message, which nothing writes over.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) edited: bool,
 }
 
 impl Entry {
@@ -47,24 +52,17 @@ impl Entry {
         column.map(|column| serde_json::from_str(&column).unwrap_or_default())
     }
 
-    fn encode(&self) -> String {
+    pub(crate) fn encode(&self) -> String {
         serde_json::to_string(self).unwrap_or_else(|_| "{}".to_string())
-    }
-
-    /// When the last one was put in and what is in it, of an entry's column; `None` and nothing for
-    /// a message's.
-    pub(crate) fn decode_parts(column: Option<String>) -> (Option<String>, Vec<QueuedSuggestion>) {
-        let entry = Self::decode(column).map(|entry| (entry.last_queued_at, entry.items));
-        entry.map_or((None, Vec::new()), |(at, items)| (Some(at), items))
     }
 }
 
-/// Whether the minute after the last one is still running. A clock that was set back never makes it
-/// longer.
-pub(crate) fn is_early(last_queued_at: &str) -> bool {
-    chrono::DateTime::parse_from_rfc3339(last_queued_at).is_ok_and(|last| {
-        let since = chrono::Utc::now().signed_duration_since(last).num_seconds();
-        (0..QUIET_SECONDS).contains(&since)
+/// Whether the Undo of a row held until `hold_until` is still offered. A clock that was set back
+/// never makes it longer.
+pub(crate) fn is_held(hold_until: &str) -> bool {
+    chrono::DateTime::parse_from_rfc3339(hold_until).is_ok_and(|until| {
+        let left = until.signed_duration_since(chrono::Utc::now());
+        (1..=MAX_UNDO_MS).contains(&left.num_milliseconds())
     })
 }
 
@@ -86,13 +84,34 @@ impl EntryRow {
         self.state == SESSION_CHAT_QUEUE_STATE_SENDING
     }
 
-    /// Whether another suggestion can join it: it waits, and the agent has seen nothing of it.
-    pub(crate) fn takes_more(&self) -> bool {
-        self.state == SESSION_CHAT_QUEUE_STATE_QUEUED
-            && !self.paused
-            && !self.startup_send
-            && self.error_message.is_none()
+    /// Whether the several suggestions an older gxserver put in it can each get a row of their own:
+    /// it waits, its words are Ghostex's, and it was never on its way, so the agent can't have it.
+    pub(crate) fn can_be_split(
+        &self,
+        db: &Connection,
+        project_id: &str,
+        session_id: &str,
+    ) -> Result<bool, DomainStateError> {
+        if self.state != SESSION_CHAT_QUEUE_STATE_QUEUED
+            || self.startup_send
+            || self.error_message.is_some()
+            || self.entry.edited
+        {
+            return Ok(false);
+        }
+        db.query_row(
+            "SELECT NOT EXISTS (SELECT 1 FROM session_chat_send_requests
+             WHERE projectId = ?1 AND sessionId = ?2 AND sendRequestId = ?3)",
+            params![project_id, session_id, delivery_request_id(&self.id)],
+            |row| row.get(0),
+        )
+        .map_err(sql_error)
     }
+}
+
+/// The id a row's delivery has in the send ledger (session_chat_queue.rs `deliver_once`).
+pub(crate) fn delivery_request_id(prompt_id: &str) -> String {
+    format!("queuedPrompt:{prompt_id}")
 }
 
 fn sql_error(error: rusqlite::Error) -> DomainStateError {
@@ -142,6 +161,23 @@ pub(crate) fn is_entry(db: &Connection, prompt_id: &str) -> bool {
     .unwrap_or(false)
 }
 
+/// Chats with a row that holds several suggestions, from an older gxserver.
+pub(crate) fn chats_with_shared_rows(
+    db: &Connection,
+) -> Result<Vec<(String, String)>, DomainStateError> {
+    let mut statement = db
+        .prepare(
+            "SELECT DISTINCT projectId, sessionId FROM session_chat_queued_prompts
+             WHERE suggestions IS NOT NULL AND json_valid(suggestions)
+               AND json_array_length(suggestions, '$.items') > 1",
+        )
+        .map_err(sql_error)?;
+    let rows = statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .map_err(sql_error)?;
+    rows.collect::<Result<_, _>>().map_err(sql_error)
+}
+
 /// Puts a new entry at the end of the queue and returns its row's id.
 pub(crate) fn add_entry(
     db: &Connection,
@@ -165,6 +201,57 @@ pub(crate) fn add_entry(
     .map(|row| row.id)
 }
 
+/// Puts row `id` right behind row `after`, paused as that one is.
+pub(crate) fn put_behind(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    id: &str,
+    after: &str,
+) -> Result<(), DomainStateError> {
+    db.execute(
+        "UPDATE session_chat_queued_prompts
+         SET paused = (SELECT paused FROM session_chat_queued_prompts WHERE promptId = ?2)
+         WHERE promptId = ?1",
+        params![id, after],
+    )
+    .map_err(sql_error)?;
+    let mut order: Vec<String> = db
+        .prepare_cached(
+            "SELECT promptId FROM session_chat_queued_prompts
+             WHERE projectId = ?1 AND sessionId = ?2 AND promptId != ?3
+             ORDER BY position, createdAt, promptId",
+        )
+        .and_then(|mut statement| {
+            statement
+                .query_map(params![project_id, session_id, id], |row| row.get(0))?
+                .collect()
+        })
+        .map_err(sql_error)?;
+    let place = (order.iter().position(|row| row == after)).map_or(order.len(), |at| at + 1);
+    order.insert(place, id.to_string());
+    for (position, id) in order.iter().enumerate() {
+        db.execute(
+            "UPDATE session_chat_queued_prompts SET position = ?2 WHERE promptId = ?1",
+            params![id, position as i64],
+        )
+        .map_err(sql_error)?;
+    }
+    Ok(())
+}
+
+/// The user changed row `prompt_id`'s text where it waits, when it is an entry.
+pub(crate) fn mark_edited(db: &Connection, prompt_id: &str) -> Result<(), DomainStateError> {
+    db.execute(
+        "UPDATE session_chat_queued_prompts
+         SET suggestions = json_set(suggestions, '$.edited', json('true'))
+         WHERE promptId = ?1 AND suggestions IS NOT NULL AND json_valid(suggestions)",
+        params![prompt_id],
+    )
+    .map(|_| ())
+    .map_err(sql_error)
+}
+
 /// Writes what `row` holds now, or takes it out of the queue with nothing left in it.
 pub(crate) fn set_entry(
     db: &Connection,
@@ -174,7 +261,13 @@ pub(crate) fn set_entry(
     text: &str,
     entry: &Entry,
 ) -> Result<(), DomainStateError> {
-    if row.is_going() || (row.text == text && row.entry == *entry) {
+    let entry = Entry {
+        hold_until: row.entry.hold_until.clone(),
+        edited: row.entry.edited,
+        ..entry.clone()
+    };
+    let text = if entry.edited { &row.text } else { text };
+    if row.is_going() || (row.text == text && row.entry == entry) {
         return Ok(());
     }
     let version = bump_queue_version(db, project_id, session_id)? as i64;
@@ -199,49 +292,4 @@ pub(crate) fn set_entry(
     }
     .map(|_| ())
     .map_err(sql_error)
-}
-
-/// Moves the message `prompt_id` up past the entries it stands right behind.
-///
-/// CDXC:Coordinators 2026-12-27 WHY: an agent can work for hours on what an entry asks for, and the
-/// user's own message queued after it would wait all that time. So a message goes ahead of the
-/// entries at the end of the queue; where the user drags them after that is where they stay.
-pub(crate) fn put_ahead_of_entries(
-    db: &Connection,
-    project_id: &str,
-    session_id: &str,
-    prompt_id: &str,
-) -> Result<(), DomainStateError> {
-    let mut statement = db
-        .prepare_cached(
-            "SELECT promptId, position, suggestions IS NOT NULL AND paused = 0 AND state != 'sending'
-             FROM session_chat_queued_prompts
-             WHERE projectId = ?1 AND sessionId = ?2
-             ORDER BY position, createdAt, promptId",
-        )
-        .map_err(sql_error)?;
-    let rows: Vec<(String, i64, bool)> = statement
-        .query_map(params![project_id, session_id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })
-        .and_then(Iterator::collect)
-        .map_err(sql_error)?;
-    let Some(at) = rows.iter().position(|(id, _, _)| id == prompt_id) else {
-        return Ok(());
-    };
-    let entries = rows[..at].iter().rev().take_while(|row| row.2).count();
-    if entries == 0 {
-        return Ok(());
-    }
-    let first = at - entries;
-    let mut order: Vec<&(String, i64, bool)> = rows[first..=at].iter().collect();
-    order.rotate_right(1);
-    for (place, (id, _, _)) in order.into_iter().enumerate() {
-        db.execute(
-            "UPDATE session_chat_queued_prompts SET position = ?2 WHERE promptId = ?1",
-            params![id, rows[first + place].1],
-        )
-        .map_err(sql_error)?;
-    }
-    Ok(())
 }

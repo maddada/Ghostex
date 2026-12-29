@@ -191,7 +191,8 @@ fn without(command: &Value, fields: &[&str]) -> Value {
 }
 
 /// Whether `command` is one `item` offers: an answer, its Seen, its Approve, its Dismiss, its Mark
-/// answered, its Unsnooze, a Snooze of any length, or words or ticks sent through its Reply.
+/// answered, its Unsnooze, a Snooze of any length, words or ticks sent through its
+/// Reply, or the words of its Comment + queue.
 pub fn offers(item: &Value, command: &Value) -> bool {
     const LENGTH: [&str; 3] = ["hours", "snoozeIndefinite", "snoozeUntil"];
     const SENT: [&str; 2] = ["text", "picks"];
@@ -218,5 +219,8 @@ pub fn offers(item: &Value, command: &Value) -> bool {
             })
             || (item["reply"]["command"].is_object()
                 && without(command, &SENT) == item["reply"]["command"]
-                && picks(command)))
+                && picks(command))
+            // Words that go with a suggestion into the queue.
+            || (item["comment"]["command"].is_object()
+                && without(command, &["text"]) == item["comment"]["command"]))
 }

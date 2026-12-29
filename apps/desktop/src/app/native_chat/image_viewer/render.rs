@@ -106,17 +106,18 @@ impl ImageViewerWindow {
     fn action_button(
         &self,
         id: &'static str,
-        label: &'static str,
+        label: impl Into<gpui::SharedString>,
         icon: &'static str,
         done: bool,
         p: &ChatAppearance,
         cx: &Context<Self>,
         action: impl Fn(&mut ImageViewerWindow, &mut Window, &mut Context<Self>) + 'static,
     ) -> AnyElement {
+        let label: gpui::SharedString = label.into();
         div()
             .id(id)
             .role(gpui::Role::Button)
-            .aria_label(label)
+            .aria_label(label.clone())
             .tab_index(0)
             .size(px(28.0))
             .flex()
@@ -127,7 +128,7 @@ impl ImageViewerWindow {
             .hover(|style| style.bg(p.input))
             .focus_visible(|style| style.bg(p.input))
             .tooltip(move |window, cx| {
-                crate::app::screenshot_mode::tooltip(label).build(window, cx)
+                crate::app::screenshot_mode::tooltip(label.clone()).build(window, cx)
             })
             .child(
                 svg()
@@ -407,9 +408,12 @@ impl Render for ImageViewerWindow {
             ))
         })
         .when(copyable, |bar| {
+            let copy_label = ghostex_gx_core::copy_path::copy_path_button(
+                self.chat.read(cx).file_computer().as_deref(),
+            );
             bar.child(self.action_button(
                 "chat-image-copy-path",
-                "Copy path",
+                copy_label,
                 "titlebar/link.svg",
                 completed == Some("Path copied"),
                 &p,

@@ -82,6 +82,7 @@ jobs:
           - packages/project-docs
           - packages/video-convert
           - server
+          - server/answer-box
           - server/collab
           - server/storage-scan
           - server/push-relay

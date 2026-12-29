@@ -58,6 +58,7 @@ pub(super) fn panel(parsed: &ParsedArgs) -> CliResult<()> {
             "revision": reply["revision"],
             "cases": reply["draft"]["config"]["rules"],
             "fallback": reply["draft"]["config"]["fallback"],
+            "sharedStandingRules": reply["draft"]["sharedStandingRules"],
             "standingRules": reply["draft"]["standingRules"],
             "hardGuards": reply["hardGuards"],
             "sharedWork": reply["shared"]["work"],
@@ -207,12 +208,13 @@ pub(super) fn rule(parsed: &ParsedArgs) -> CliResult<()> {
                 print_json(&reply);
                 return Ok(());
             }
+            let shared_rules = reply["sharedRules"].as_array().cloned().unwrap_or_default();
             let rules = reply["rules"].as_array().cloned().unwrap_or_default();
-            if rules.is_empty() {
-                println!("Standing rules: none. Add one with: ghostex coordinator rule add --when <always|after-merge|after-done|after-approval|before-done|when-unowned> \"<rule>\"");
+            if shared_rules.is_empty() && rules.is_empty() {
+                println!("Standing rules: none. Add one with: ghostex coordinator rule add [--shared] --when <always|after-merge|after-done|after-approval|before-done|when-unowned> \"<rule>\"");
                 return Ok(());
             }
-            for r in rules {
+            let print_rule = |r: &Value| {
                 let id = r["id"].as_str().unwrap_or_default();
                 let when = r["when"].as_str().unwrap_or("always");
                 let text = r["text"].as_str().unwrap_or_default();
@@ -228,20 +230,38 @@ pub(super) fn rule(parsed: &ParsedArgs) -> CliResult<()> {
                     }
                 };
                 println!("  {id} [{when}] ({status}): {text}");
+            };
+            if !shared_rules.is_empty() {
+                println!("Shared across this project:");
+                for r in &shared_rules {
+                    print_rule(r);
+                }
+            }
+            if !rules.is_empty() {
+                if !shared_rules.is_empty() {
+                    println!("This coordinator:");
+                }
+                for r in &rules {
+                    print_rule(r);
+                }
             }
             Ok(())
         }
         "add" => {
             let when = flag_text(&parsed.flags, "when").unwrap_or_else(|| "always".to_string());
-            let text_arg = parsed
-                .rest
-                .get(1..)
-                .map(|parts| parts.join(" "))
-                .unwrap_or_default();
+            let mut words: Vec<String> = parsed.rest.get(1..).unwrap_or_default().to_vec();
+            let is_shared = match parsed.flags.0.get("shared") {
+                Some(crate::ghostex_cli::args::FlagValue::Text(captured)) => {
+                    words.insert(0, captured.clone());
+                    true
+                }
+                _ => parsed.flags.truthy("shared"),
+            };
+            let text_arg = words.join(" ");
             let text_val = flag_text(&parsed.flags, "text").unwrap_or(text_arg);
             if text_val.trim().is_empty() {
                 return Err(CliError::Other(
-                    "Usage: ghostex coordinator rule add [--when <trigger>] \"<rule text>\"".into(),
+                    "Usage: ghostex coordinator rule add [--shared] [--when <trigger>] \"<rule text>\"".into(),
                 ));
             }
             let reply = call_gxserver_rpc(
@@ -250,6 +270,7 @@ pub(super) fn rule(parsed: &ParsedArgs) -> CliResult<()> {
                     "projectId": row["projectId"],
                     "sessionId": row["sessionId"],
                     "op": "ruleAdd",
+                    "shared": is_shared,
                     "when": when,
                     "text": text_val.trim(),
                 }),
@@ -261,31 +282,45 @@ pub(super) fn rule(parsed: &ParsedArgs) -> CliResult<()> {
             }
             let id = reply["rule"]["id"].as_str().unwrap_or_default();
             let trigger = reply["rule"]["when"].as_str().unwrap_or("always");
+            let scope = if reply["shared"] == true {
+                " (shared across this project)"
+            } else {
+                ""
+            };
             if reply["needsConfirm"] == true {
                 let tag = reply["confirmTag"].as_str().unwrap_or_default();
                 if tag.is_empty() {
                     let reason = reply["confirmError"].as_str().unwrap_or("unknown reason");
                     println!(
-                        "Saved {id} [{trigger}] as pending, but its confirmation card could not be posted: {reason} The rule stays off. Fix that, then add the same rule again to retry."
+                        "Saved {id} [{trigger}]{scope} as pending, but its confirmation card could not be posted: {reason} The rule stays off. Fix that, then add the same rule again to retry."
                     );
                 } else {
                     println!(
-                        "Saved {id} [{trigger}] as pending confirmation ({tag}). It activates once the user clicks Confirm rule."
+                        "Saved {id} [{trigger}]{scope} as pending confirmation ({tag}). It activates once the user clicks Confirm rule."
                     );
                 }
             } else {
-                println!("Activated standing rule {id} [{trigger}].");
+                println!("Activated standing rule {id} [{trigger}]{scope}.");
             }
             Ok(())
         }
         "remove" | "delete" | "rm" => {
-            let selector = parsed
-                .rest
-                .get(1)
+            let mut words: Vec<String> = parsed.rest.get(1..).unwrap_or_default().to_vec();
+            let is_shared = match parsed.flags.0.get("shared") {
+                Some(crate::ghostex_cli::args::FlagValue::Text(captured)) => {
+                    words.insert(0, captured.clone());
+                    true
+                }
+                _ => parsed.flags.truthy("shared"),
+            };
+            let selector = words
+                .first()
                 .cloned()
                 .or_else(|| flag_text(&parsed.flags, "id"))
                 .ok_or_else(|| {
-                    CliError::Other("Usage: ghostex coordinator rule remove <SR1>".into())
+                    CliError::Other(
+                        "Usage: ghostex coordinator rule remove [--shared] <SR1|PSR1>".into(),
+                    )
                 })?;
             let reply = call_gxserver_rpc(
                 ENDPOINT,
@@ -293,6 +328,7 @@ pub(super) fn rule(parsed: &ParsedArgs) -> CliResult<()> {
                     "projectId": row["projectId"],
                     "sessionId": row["sessionId"],
                     "op": "ruleRemove",
+                    "shared": is_shared,
                     "id": selector,
                 }),
                 &flags,

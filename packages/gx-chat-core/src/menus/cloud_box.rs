@@ -18,7 +18,7 @@
 //! from the Run on row into this picker under More providers, and the Run on row goes wherever
 //! the segment is offered. D4 ("agent list only"): Claude's own cloud is not listed here. D10
 //! ("allow and explain"): a plan limit is explained, not hidden. D8: at the cap new boxes are
-//! refused with Raise the cap; running boxes keep running.
+//! refused with Raise the Limit; running boxes keep running.
 //!
 //! CDXC:CloudBoxes 2026-12-25 DECISION:
 //! User: "when user picks option to run a chat on remote box we should run agent cli locally and start box for him remotely for agent to do all the work there except editing code". A gxserver that does so says `agentStaysHere`, and the picker is then only which service the box runs at (`menu_here`): snapshots, sizes and running boxes belong to an agent that runs on the box, which is parked ("let's keep this fully for later"). A phone or web page on a computer with an older gxserver keeps that picker, because there the agent still starts on the box.
@@ -360,7 +360,7 @@ fn prices_day(facts: &Value, provider: &str) -> Option<Value> {
 }
 
 /// "25 Dec 2026" of "2026-12-25".
-fn plain_day(iso: &str) -> Option<String> {
+pub fn plain_day(iso: &str) -> Option<String> {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
@@ -379,7 +379,7 @@ fn spend_state(facts: &Value) -> (String, Option<String>) {
         spend.get("capUsd").and_then(Value::as_f64),
     ) {
         (Some(total), Some(cap)) if cap > 0.0 => Some(format!(
-            "{} of your {} monthly cap",
+            "{} of your {} monthly limit",
             money(total),
             money(cap)
         )),
@@ -504,15 +504,15 @@ pub fn menu(state: &ChatState, facts: &Value, picked: &Value) -> Vec<Value> {
         let (spend, line) = spend_state(facts);
         if spend == "reached" {
             rows.push(json!({
-                "label": "Monthly cap reached",
+                "label": "Monthly limit reached",
                 "description": format!(
                     "{}. New boxes are paused; running boxes keep running.",
-                    line.clone().unwrap_or_else(|| "This month's spend reached your cap".to_string())
+                    line.clone().unwrap_or_else(|| "This month's costs are at your limit".to_string())
                 ),
                 "disabled": true,
             }));
             rows.push(json!({
-                "label": "Raise the cap…",
+                "label": "Raise the Limit…",
                 "command": settings_command(SETTINGS_PAGE),
             }));
             rows.push(separator());
@@ -690,7 +690,7 @@ pub fn refusal(facts: &Value, picked: &Value) -> Option<String> {
         && (agent_stays_here(facts) || picked.get("reuse").is_none_or(Value::is_null))
     {
         return Some(
-            "This month's Cloud Box spend reached your cap. Raise it in Settings › Cloud Boxes."
+            "This month's Cloud Boxes costs are at your limit. Raise it in Settings › Cloud Boxes."
                 .to_string(),
         );
     }

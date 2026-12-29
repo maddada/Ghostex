@@ -14,6 +14,7 @@ use gpui::{
 use gpui_component::v_flex;
 use serde_json::{Value, json};
 
+use super::page_bar::{PageBar, PageItem};
 use super::pages_ahead::{PageOf, PagesAhead, SENDS};
 use crate::app::element::CefSurface;
 use crate::app::helpers::{GpuiRemoteProjectReference, cef_parent_native_view};
@@ -25,7 +26,7 @@ use crate::app::page_find_bar::{PageFind, PageFindCommand};
 use crate::app::visual_page_modal_lifecycle::{ResolvedVisualPageUrl, visual_page_reader_url};
 use crate::app::window::native_modal_kit::{ModalPalette, hsla};
 use crate::app::window::visual_page_modal::{
-    PAGE_SUBMIT_SCRIPT, VISUAL_PAGE_CEF_PROFILE_ID, page_id,
+    ItemKind, PAGE_SUBMIT_SCRIPT, SendBar, VISUAL_PAGE_CEF_PROFILE_ID, page_id,
 };
 
 /// Loads the page again without losing what was picked on it.
@@ -44,6 +45,19 @@ const PAGE_RESTS_SCRIPT: &str = r#";(() => {
   for (const kind of ['scroll', 'click', 'input', 'transitionend'])
     addEventListener(kind, later, { capture: true, passive: true });
 })();"#;
+
+/// Lets the page hand over its buttons and its count, and say when the pointer is at its top edge.
+const CATCH_UP_BAR_SCRIPT: &str = include_str!("catch_up_bar.js");
+
+/// What the page handed over, shared with its bridge: a page that is opened ahead of its turn has
+/// said it by the time it is shown.
+#[derive(Default)]
+pub(super) struct HandedBar {
+    bar: SendBar,
+    /// The page was told that the row has no room for its two buttons. A new document starts
+    /// without knowing.
+    floats: bool,
+}
 
 /// The page on screen, shared with the browser's own handlers.
 #[derive(Default)]
@@ -71,6 +85,7 @@ pub(super) struct PageView {
     pub(super) load: String,
     pub(super) surface: Option<Entity<CefSurface>>,
     pub(super) shown: Rc<RefCell<Shown>>,
+    pub(super) handed: Rc<RefCell<HandedBar>>,
     pub(super) broadcast: bool,
     /// The page was sent and taken back, and the browser still shows it as sent.
     pub(super) again: bool,
@@ -250,6 +265,7 @@ impl InboxPage {
         if again {
             surface.update(cx, |surface, _| surface.reload());
         }
+        self.place_page_buttons(&surface, cx);
         if self.look_mut().wants_picture() {
             self.picture_new_page(cx);
         }
@@ -410,15 +426,23 @@ impl InboxPage {
         surface.read(cx).set_find_callbacks(Some(callbacks));
         if let Some(mut bridge) = CefSurface::install_page_bridge(
             &surface,
-            &format!("{PAGE_SUBMIT_SCRIPT}{PAGE_RESTS_SCRIPT}"),
+            &format!("{PAGE_SUBMIT_SCRIPT}{PAGE_RESTS_SCRIPT}\n{CATCH_UP_BAR_SCRIPT}"),
             cx,
         ) {
-            let shown = view.shown.clone();
+            let (shown, handed) = (view.shown.clone(), view.handed.clone());
             view._bridge = Some(cx.spawn(async move |this, cx| {
                 while let Some(said) = bridge.next().await {
                     let Ok(said) = serde_json::from_str::<Value>(&said) else {
                         continue;
                     };
+                    if said["type"] == "sendBar" {
+                        let mut handed = handed.borrow_mut();
+                        if said["state"].is_null() {
+                            *handed = HandedBar::default();
+                        } else {
+                            handed.bar.read(&said["state"]);
+                        }
+                    }
                     if this
                         .update(cx, |this, cx| this.live_page_said(&shown, &said, cx))
                         .is_err()
@@ -441,6 +465,24 @@ impl InboxPage {
         use crate::app::pending_actions;
         let live = &self.run_view.live;
         let on_screen = Rc::ptr_eq(shown, &live.view.shown) && !live.hidden;
+        if said["type"] == "sendBar" {
+            if on_screen {
+                cx.notify();
+            }
+            return;
+        }
+        if said["type"] == "resized" {
+            if on_screen && self.look_mut().page_resized() {
+                cx.notify();
+            }
+            return;
+        }
+        if said["type"] == "topEdge" {
+            if on_screen {
+                self.peek_top_row(cx);
+            }
+            return;
+        }
         if said["type"] == "pageRests" {
             if let Some(surface) = live.view.surface.clone().filter(|_| on_screen) {
                 surface.update(cx, |surface, cx| {
@@ -507,6 +549,71 @@ impl InboxPage {
                 pending_actions::PageSentFrom::InboxRun,
                 cx,
             );
+        });
+    }
+
+    /// The page's two buttons stand in the row under it, or float over it where the row has no room
+    /// for them or isn't there.
+    fn place_page_buttons(&mut self, surface: &Entity<CefSurface>, cx: &mut Context<Self>) {
+        let floats = self.look().is_bare() || !self.row_takes_page_buttons();
+        let mut handed = self.run_view.live.view.handed.borrow_mut();
+        if !handed.bar.page_has_bar() || handed.floats == floats {
+            return;
+        }
+        handed.floats = floats;
+        let script = format!(
+            "window.__ghostexKit&&__ghostexKit.barSends&&__ghostexKit.barSends({});",
+            !floats
+        );
+        surface.update(cx, |surface, _| surface.execute_app_owned_script(&script));
+    }
+
+    /// What the page on screen says in Catch up's own rows. A page of an older server never hands
+    /// over the two buttons, which float over it.
+    pub(super) fn page_bar(&self) -> Option<PageBar> {
+        let live = &self.run_view.live;
+        if live.hidden {
+            return None;
+        }
+        let handed = live.view.handed.borrow();
+        let item = |id: &'static str| {
+            let item = handed.bar.item(id).filter(|item| !item.label.is_empty())?;
+            Some(PageItem {
+                id,
+                label: item.label.clone(),
+                short: match item.short.is_empty() {
+                    true => item.label.clone(),
+                    false => item.short.clone(),
+                },
+                tip: item.tip.clone(),
+                good: item.tone == "good",
+                bad: item.tone == "error",
+                presses: item.kind != ItemKind::Text && !item.disabled,
+                disabled: item.disabled,
+                focused: item.focused,
+            })
+        };
+        // The box under the page has its own Send.
+        let writes = live.change_box.shown().is_some();
+        Some(PageBar {
+            count: item("status").or_else(|| item("count")),
+            ask: item("ask").filter(|_| !writes),
+            send: item("send").filter(|_| !writes),
+        })
+    }
+
+    /// Presses the page's own button.
+    pub(super) fn press_page(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        let Some(surface) = self.live_page_on_screen() else {
+            return;
+        };
+        surface.update(cx, |surface, _| {
+            // What a press opens is in the page, and typing and Escape go there.
+            surface.focus();
+            surface.execute_app_owned_script(&format!(
+                "window.__ghostexKit&&__ghostexKit.barPress&&__ghostexKit.barPress({});",
+                json!(id)
+            ));
         });
     }
 
@@ -720,7 +827,7 @@ fn find_callbacks(
                 if in_field {
                     live.keys_back = true;
                     cx.notify();
-                } else {
+                } else if !page.leave_full_page(cx) {
                     page.stop_run(cx);
                 }
             }))

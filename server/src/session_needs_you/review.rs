@@ -132,6 +132,18 @@ fn is_open(link: &str) -> bool {
     })
 }
 
+/// Whether pull request `link` can be merged on the user's word: open, not a draft, and with no
+/// failing checks or changes asked for, which its agent has to see to first.
+fn is_ready(link: &str) -> bool {
+    crate::coordinators::item_pr(link).is_some_and(|pr| {
+        pr["state"]
+            .as_str()
+            .is_some_and(|state| state.eq_ignore_ascii_case("open"))
+            && pr["checks"] != "failing"
+            && pr["review"] != "changesRequested"
+    })
+}
+
 /// Whether a pull request the status links has not been read yet, so it may still move to Review.
 pub(crate) fn awaits_pull_request(note: &StatusNote) -> bool {
     note.review_why.is_empty()
@@ -143,7 +155,8 @@ pub(crate) fn awaits_pull_request(note: &StatusNote) -> bool {
 
 /// Why a status is for review, worked out again from what is known now: `notMerged`, `page`,
 /// `asked` (the agent's own tag) or "" (it goes under Finished). A pull request whose state was not
-/// read yet says nothing, so finished work never flashes as not merged. Returns whether it moved.
+/// read yet says nothing, so finished work never flashes as not merged. One that is ready to merge
+/// waits for the user's yes (`awaits_merge`); a draft does not. Returns whether anything changed.
 pub(crate) fn settle_why(note: &mut StatusNote) -> bool {
     let why = if note.review_cleared || note.is_suggestion() {
         ""
@@ -160,8 +173,10 @@ pub(crate) fn settle_why(note: &mut StatusNote) -> bool {
     } else {
         ""
     };
-    let moved = note.review_why != why;
+    let awaits_merge = why == "notMerged" && note.pull_requests.iter().any(|link| is_ready(link));
+    let moved = note.review_why != why || note.awaits_merge != awaits_merge;
     note.review_why = why.to_string();
+    note.awaits_merge = awaits_merge;
     moved
 }
 
@@ -635,6 +650,7 @@ pub(crate) fn resume(state: Arc<AppState>) {
         let paths = state.paths.clone();
         let jobs = tokio::task::spawn_blocking(move || {
             super::review_old::sort_once(&state);
+            crate::session_chat_open_questions::put_back_lost_opens_once(&state);
             let Ok(db) = crate::storage::open_gxserver_database(&paths) else {
                 return Vec::new();
             };

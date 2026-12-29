@@ -244,7 +244,6 @@ impl NativeChatView {
         id: String,
         label: impl Into<gpui::SharedString>,
         icon: &'static str,
-        disabled: bool,
         command: Value,
         p: &ChatAppearance,
         cx: &Context<Self>,
@@ -261,28 +260,21 @@ impl NativeChatView {
                 crate::app::screenshot_mode::tooltip(label.clone()).build(window, cx)
             })
             .group("native-chat-queue-action")
-            .when(disabled, |this| {
-                this.opacity(0.4).on_click(|_, _, cx| cx.stop_propagation())
-            })
-            .when(!disabled, |this| {
-                this.chat_cursor_pointer()
-                    .hover(|style| style.bg(p.foreground.opacity(0.08)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        // The row under it opens the message's popup on a click.
-                        cx.stop_propagation();
-                        this.invoke(command.clone(), cx)
-                    }))
-            })
+            .chat_cursor_pointer()
+            .hover(|style| style.bg(p.foreground.opacity(0.08)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                // The row under it opens the message's popup on a click.
+                cx.stop_propagation();
+                this.invoke(command.clone(), cx)
+            }))
             // CDXC:SessionChat 2026-09-24 WHY: a GPUI svg paints only with its OWN text color; it does not inherit the parent's, so without one these icons took up space and drew nothing.
             .child(
                 gpui::svg()
                     .path(icon)
                     .size(px(14.0 * p.scale))
                     .text_color(p.muted)
-                    .when(!disabled, |this| {
-                        this.group_hover("native-chat-queue-action", |style| {
-                            style.text_color(p.foreground)
-                        })
+                    .group_hover("native-chat-queue-action", |style| {
+                        style.text_color(p.foreground)
                     }),
             )
             .into_any_element()
@@ -374,14 +366,17 @@ impl NativeChatView {
             ] {
                 let on_card =
                     self.snapshot["sendFailureCardPromptId"].as_str() == Some(id.as_str());
+                // A row on its way to the agent can't be changed any more, so it has no buttons.
+                let sends = matches!(capability, "canRetry" | "canSendNow");
                 if capabilities[capability] == true
+                    && !busy
+                    && !(blocked && sends)
                     && (capability != "canRetry" || (failed && !on_card))
                 {
                     actions = actions.child(self.queue_action(
                         format!("queue-{capability}:{id}"),
                         label,
                         icon,
-                        busy || blocked,
                         command,
                         p,
                         cx,
@@ -399,7 +394,6 @@ impl NativeChatView {
                         format!("queue-pause:{id}"),
                         label,
                         icon,
-                        busy,
                         json!({"type":"pauseQueue","promptId":id,"paused":!paused}),
                         p,
                         cx,
@@ -496,9 +490,13 @@ impl NativeChatView {
                     },
                 )
                 .child(actions);
-            // A row gxserver has not answered for yet has no id to show it by.
-            let opens = !id
-                .starts_with(ghostex_gx_chat_core::composer::document::QUEUEING_PROMPT_ID_PREFIX);
+            // A row gxserver has not answered for yet has no id to show it by; a suggestion's is
+            // known by the suggestion.
+            let suggested = (prompt["suggestions"].as_array()).is_some_and(|list| !list.is_empty());
+            let opens = suggested
+                || !id.starts_with(
+                    ghostex_gx_chat_core::composer::document::QUEUEING_PROMPT_ID_PREFIX,
+                );
             let opened = id.clone();
             div()
                 .id(format!("queued-prompt:{id}"))

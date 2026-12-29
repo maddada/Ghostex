@@ -67,7 +67,7 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section: "agentRoles",
         section_title: "Agent roles",
         title: "Agent for Ghostex's own prompts",
-        subtitle: "Agent id used when Ghostex sends a prompt on your behalf (for example PR review) and by Send Bug / Feedback's agent. It changes with Default agent (defaultAgentId) until it is set to another one. Use an id from the configured agents.",
+        subtitle: "Agent id used when Ghostex sends a prompt on your behalf (for example PR review) and by Send Bug / Feedback's agent. It changes with New chats start with (defaultAgentId) until it is set to another one. Use an id from the configured agents.",
         options: &[],
         user_only: false,
     },

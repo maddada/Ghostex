@@ -203,7 +203,10 @@ impl GhostexGpuiApp {
             }
             // Every door makes the launched agent the last-used one, as the host message door does.
             Some("runSidebarAgent") => {
-                self.gx_store_run_sidebar_agent_message(message, cx);
+                self.gx_store_start_clicked_agent(
+                    |this, cx| this.gx_store_run_sidebar_agent_message(message, cx),
+                    cx,
+                );
                 true
             }
             Some("confirmAgentHookLaunch") => {
@@ -308,6 +311,24 @@ impl GhostexGpuiApp {
         self.gx_store.sidebar_list.note_changes(&output.changes);
         self.gx_store_update_sidebar_list(cx);
         Some(key)
+    }
+
+    /// The user clicked an agent, and `start` launches it.
+    pub(crate) fn gx_store_start_clicked_agent(
+        &mut self,
+        start: impl FnOnce(&mut Self, &mut gpui::Context<Self>),
+        cx: &mut gpui::Context<Self>,
+    ) {
+        #[cfg(not(ghostex_web))]
+        self.islands_start_agent(start, cx);
+        #[cfg(ghostex_web)]
+        start(self, cx);
+    }
+
+    /// The row put up last for a chat or terminal that is still on its way.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn gx_store_newest_start(&self) -> Option<&SessionKey> {
+        Some(&self.gx_store.create.pending_creates.last()?.key)
     }
 
     /// Promotes a staged pending row to the real session key returned by gxserver. When the user

@@ -148,8 +148,13 @@ pub(crate) fn gpui_command_action_execution_text(command: &str, run_id: &str) ->
     The wrapper stamps only safe command lifecycle fields into the env-provided session-state file before and after the action. That file is how GPUI can clear a reused command-pane tab from Working back to Idle without parsing terminal output, titles, command text, cwd, env, or stdout/stderr.
     */
     let run = gpui_command_action_run_text(command, run_id);
-    gpui_with_atuin_ignored_shell_history_prefix(format!("{run}\nexec /bin/zsh -l"))
+    gpui_with_atuin_ignored_shell_history_prefix(format!("{run}\n{LASTING_SHELL}"))
 }
+
+/// The shell an Action's tab keeps afterwards, which must understand the next run's script too.
+/// Many Linux computers have no zsh: the failed `exec` ended the terminal there, and its tab went
+/// away with the output.
+const LASTING_SHELL: &str = "if [ -x /bin/zsh ]; then exec /bin/zsh -l; else exec bash -l; fi";
 
 /// The same for a shell that stays as it is afterwards.
 pub(crate) fn gpui_command_action_run_text(command: &str, run_id: &str) -> String {
@@ -198,7 +203,7 @@ pub(crate) fn gpui_command_action_status_stamp_text(
     vec![
         "__ghostex_session_state_file=\"${GHOSTEX_SESSION_STATE_FILE:-${VSMUX_SESSION_STATE_FILE:-$ghostex_SESSION_STATE_FILE}}\"".to_string(),
         "if [ -n \"$__ghostex_session_state_file\" ]; then".to_string(),
-        "  __ghostex_state_dir=\"${__ghostex_session_state_file:h}\"".to_string(),
+        "  __ghostex_state_dir=\"${__ghostex_session_state_file%/*}\"".to_string(),
         "  [ \"$__ghostex_state_dir\" = \"$__ghostex_session_state_file\" ] && __ghostex_state_dir=\".\"".to_string(),
         "  mkdir -p -- \"$__ghostex_state_dir\"".to_string(),
         "  __ghostex_status_updated_at=\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"".to_string(),
@@ -308,6 +313,14 @@ pub(crate) fn gpui_command_action_mounted_terminal_script_text(
         "{}\n{execution_text}\n",
         gpui_command_action_state_export_text(status_file_path)
     )
+}
+
+/// Deletes the script behind a startup text that was not typed.
+pub(crate) fn gpui_discard_command_action_startup_text(startup_text: &str) {
+    let quoted = startup_text.trim().strip_prefix(". '");
+    if let Some(path) = quoted.and_then(|rest| rest.strip_suffix('\'')) {
+        let _ = fs::remove_file(path);
+    }
 }
 
 // CDXC:PlatformSupport 2026-07-05: staged mounted-Action scripts are

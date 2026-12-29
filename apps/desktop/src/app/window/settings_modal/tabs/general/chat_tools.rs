@@ -24,20 +24,6 @@ fn chat_section(
     }
     let s = "chat";
     let mut rows: Vec<AnyElement> = Vec::new();
-    if g.visible(s, "preferredAgentInterface") {
-        let spec = RowSpec::new("Default view for compatible agents")
-            .description("Chat switches on automatically as soon as Ghostex detects a compatible agent. The terminal stays live in the background, and you can switch back at any time. Settings > Agents can override this for one agent at a time.")
-            .modified(g.values.is_modified("preferredAgentInterface"));
-        rows.extend(page.segmented(
-            g,
-            s,
-            "preferredAgentInterface",
-            spec,
-            Some(reset_key::<GeneralTab>("preferredAgentInterface")),
-            g.options("PREFERRED_AGENT_INTERFACE_OPTIONS"),
-            cx,
-        ));
-    }
     // CDXC:SessionChat 2026-12-12 SEE-ALSO: the user's words on this row are on `model_pick_scope`
     // in packages/gx-chat-core/src/menus/picker/model_picker.rs.
     if g.visible(s, "chatModelPickScope") {

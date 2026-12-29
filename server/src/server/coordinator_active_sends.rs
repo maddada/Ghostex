@@ -37,13 +37,13 @@ const REPEATING_WAKE_KEPT_MS: i64 = 30 * 60_000;
 /// One wake or worker scope update, sent on the supervisor loop's next tick.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct PendingActiveSend {
-    pub(super) target: SessionKey,
-    pub(super) remote_server_id: Option<String>,
-    pub(super) message: String,
-    pub(super) request_id: String,
+pub(crate) struct PendingActiveSend {
+    pub(crate) target: SessionKey,
+    pub(crate) remote_server_id: Option<String>,
+    pub(crate) message: String,
+    pub(crate) request_id: String,
     /// `(coord, item_number, thread_key, scope_version)` recorded once delivered.
-    pub(super) scope_sync: Option<(SessionKey, i64, String, u32)>,
+    pub(crate) scope_sync: Option<(SessionKey, i64, String, u32)>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -141,7 +141,7 @@ fn scope_of(send: &PendingActiveSend) -> Option<(&SessionKey, i64, &str)> {
 }
 
 /// Keeps `send` and sends it on the supervisor loop's next tick.
-pub(super) fn enqueue_active_send(db: &rusqlite::Connection, send: PendingActiveSend) {
+pub(crate) fn enqueue_active_send(db: &rusqlite::Connection, send: PendingActiveSend) {
     let mut outbox = outbox();
     load(db, &mut outbox);
     if outbox

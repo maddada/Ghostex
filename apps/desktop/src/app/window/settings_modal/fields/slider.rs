@@ -7,7 +7,7 @@
 //! Base UI's `thumbAlignment='edge'` (the thumb never leaves the track).
 use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
-use super::row::{CONTROL_LANE_WIDTH, PageAction, RowSpec, setting_row};
+use super::row::{PageAction, RowSpec, control_lane_width, setting_row};
 use super::{FieldStates, SettingsPage};
 use gpui::Focusable as _;
 use gpui::{
@@ -452,7 +452,7 @@ pub(crate) fn slider_number_field<V: SettingsPage>(
     let slider = settings_slider(p, binding.key, &slider_state, &focus, &binding, window, cx);
     let input = settings_number_input(p, &input_state, 76.0, window, cx);
     let control = h_flex()
-        .w(px(CONTROL_LANE_WIDTH))
+        .w(px(control_lane_width(p)))
         .max_w_full()
         .items_center()
         .gap(px(12.0))

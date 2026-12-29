@@ -281,6 +281,7 @@ pub(crate) use background_tasks::*;
 pub(crate) use beads_view_http::*;
 pub(crate) use board_start_work_target_http::*;
 pub(crate) use commit_message_generation::*;
+pub(crate) use coordinator_active_sends::{enqueue_active_send, PendingActiveSend};
 pub(crate) use coordinator_report_retry::request_report_retry;
 pub(crate) use coordinator_runtime::queue_session_chat_prompt;
 pub(crate) use coordinator_runtime::republish_session_chat;

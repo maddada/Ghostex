@@ -815,7 +815,7 @@ works.
    A video may offer several `<source>` files: the player uses one the reader's
    device can play (H.264 first on phones) and tries the others if it fails.
    Web videos load from their host on Play. Avoid private URLs and filenames
-   in labels. Share the Live page link so recipients can stream its recordings.
+   in labels. Share the Live page link so recipients can stream long recordings.
    Passwords, keys and tokens never go to GitHub, Discord or a public share link.
 2. The page runs in a sandbox with no origin of its own: `localStorage`,
    cookies and requests to `http://` or `localhost` don't work. Keep state in
@@ -911,7 +911,10 @@ a page's own `ghostex.submit(answers)` does the same there (`ghostex.exported`
 is set in an exported page). The file makes no requests and keeps its draft in
 the browser; what the page itself loads from https still needs the internet,
 so keep a page meant for export self-contained, and pictures can't be pasted
-into it. When the user drops or pastes that JSON into the chat, you receive the
+into it. Its local recordings go into the file (on Ghostex newer than 15.0.0; before
+that they don't play there), up to 24 MB together (6 MB when exported on the
+phone). A larger one is replaced by its picture and a line saying so, and
+`visual export` tells you. When the user drops or pastes that JSON into the chat, you receive the
 page's usual answers message, keyed the same way as the page's own Send, so
 read it the same way. Several people may answer one exported page, so answers
 to the same page can arrive more than once, once per person. A JSON for a page

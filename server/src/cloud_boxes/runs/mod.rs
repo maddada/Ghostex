@@ -4,7 +4,7 @@
 //! boxes are `ghostex_gx_cloud::run_box`, of the files `ghostex_gx_cloud::run_files`.
 //!
 //! CDXC:CloudBoxes 2026-12-25 DECISION:
-//! User: "the idea isn't just to run my agents there on those machines. I also like my main machine here having the agent editing work and then give my agent here. knowledge that i have cloud boxes it can run work remotely on to save on local resources", "i dont want ui for it, max we add is a boost maybe that tells the agent what a key was added for". On the page of options they chose the command, the line and the Boosts for every service ("all three", services "all"), "ask per project" (one card the first time in a project), and for when agents use a box: "we need good boosts about this i believe that can be used for these cases". So agents know about the boxes and use one when the user, a Boost or their brief says so, never by themselves, and there is no new screen.
+//! User: "the idea isn't just to run my agents there on those machines. I also like my main machine here having the agent editing work and then give my agent here. knowledge that i have cloud boxes it can run work remotely on to save on local resources", "i dont want ui for it, max we add is a boost maybe that tells the agent what a key was added for". On the page of options they chose the command, the line and the Boosts for every service ("all three", services "all"), "ask per project" (one card the first time in a project), and for when agents use a box: "we need good boosts about this i believe that can be used for these cases". So agents know about the boxes and use one when the user, a Boost or their brief says so, never by themselves, and there is no new screen. (Superseded for the screen on 2026-12-28: "list them", so these boxes are rows of Settings › Cloud Boxes › Your boxes; the DECISION is in apps/desktop cloud_boxes/cloud_box_list.rs.)
 
 mod boxes;
 mod chat_boxes;
@@ -37,4 +37,7 @@ pub(crate) use project::can_run;
 pub(crate) use raise::{
     asked as raise_asked, hold as hold_raises, may_ask as may_raise, one_line, own_raise,
     refusal as raise_refusal, request as raise_request,
+};
+pub(crate) use store::{
+    cloud_run_outcome_from_paths, open_cloud_runs_for_db, open_cloud_runs_from_paths, OpenCloudRun,
 };

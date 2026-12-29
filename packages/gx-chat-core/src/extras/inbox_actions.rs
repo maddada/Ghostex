@@ -52,9 +52,12 @@ pub(super) fn press(
                 .collect()
         }
         // The Inbox's Statuses section: fold it, unfold it, show all or the first few, answer one.
-        ActionKind::InboxStatuses => {
-            crate::extras::inbox_statuses::handle(state, &action.params, &mut next_request_id)
-        }
+        ActionKind::InboxStatuses => crate::extras::inbox_statuses::handle(
+            state,
+            context,
+            &action.params,
+            &mut next_request_id,
+        ),
         // The Inbox's Pings header: fold it, Snooze all, Mark all read (inbox_pings.rs).
         ActionKind::InboxPings => {
             crate::extras::inbox_pings::handle(state, context, &action.params, &mut next_request_id)
@@ -303,7 +306,9 @@ pub(super) fn settle_rpc(
         return Some(Vec::new());
     }
     crate::extras::inbox_pings::settle(state, request_id, answer())
-        .or_else(|| crate::extras::coordinator_board::settle_change(state, request_id, answer()))
+        .or_else(|| {
+            crate::extras::coordinator_board::settle_change(state, context, request_id, answer())
+        })
         .or_else(|| crate::extras::relayed_approvals::settle(state, request_id, answer()))
 }
 

@@ -29,6 +29,9 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 
+mod online_copy;
+
+use self::online_copy::{OnlineAccount, copy_note, leaving_note};
 use super::native_modal_kit::*;
 use crate::app::gx_store::gx_rpc;
 use crate::app::helpers::*;
@@ -330,6 +333,9 @@ pub(crate) struct ShareLinkPopoverWindow {
     error: Option<String>,
     expiry_index: usize,
     passcode_on: bool,
+    online_on: bool,
+    online_account: OnlineAccount,
+    watching_copy: bool,
     expiry_initialized: bool,
     copied: Option<&'static str>,
     fit: ModalFit,
@@ -355,6 +361,9 @@ impl ShareLinkPopoverWindow {
             error: None,
             expiry_index: 1, // 24h default
             passcode_on: false,
+            online_on: false,
+            online_account: OnlineAccount::default(),
+            watching_copy: false,
             expiry_initialized: false,
             copied: None,
             fit: ModalFit::new(),
@@ -368,6 +377,7 @@ impl ShareLinkPopoverWindow {
             popover.hear_of(id, cx);
         }
         popover.reload(cx);
+        popover.ask_online_account(cx);
         popover
     }
 
@@ -406,6 +416,7 @@ impl ShareLinkPopoverWindow {
                         this.state = Some(state);
                         this.error = None;
                         this.fit.refit();
+                        this.watch_copy(cx);
                     }
                     Err(error) => {
                         this.error = Some(error.message);
@@ -497,6 +508,7 @@ impl ShareLinkPopoverWindow {
                     "pageId": page_id,
                     "expiry": expiry,
                     "requirePasscode": passcode,
+                    "online": self.keeps_online(),
                 }),
                 title.clone(),
             ),
@@ -547,6 +559,7 @@ impl ShareLinkPopoverWindow {
                 self.loading = false;
                 self.state = Some(status);
                 self.fit.refit();
+                self.watch_copy(cx);
             }
             None => self.reload(cx),
         }
@@ -646,16 +659,24 @@ impl Render for ShareLinkPopoverWindow {
             ShareLinkTarget::Page { title, .. } => title.clone(),
             ShareLinkTarget::Port { port, title } => format!("{title} (:{port})"),
         });
-        let privacy_note = match &self.target {
-            ShareLinkTarget::Page { .. } => {
-                "Anyone with the link can view this Live page and answer its questions. Outside answers arrive in this chat labeled with their name."
+        let active = self.active_share().cloned();
+        let online = active
+            .as_ref()
+            .map(|share| share["online"].clone())
+            .filter(Value::is_object);
+        let going_online = online
+            .as_ref()
+            .is_some_and(|online| online["state"] == "goingOnline");
+        let copy = online.as_ref().map(online_copy::note);
+        let privacy_note: SharedString = match (&self.target, copy) {
+            (ShareLinkTarget::Page { .. }, Some(note)) => note,
+            (ShareLinkTarget::Page { .. }, None) => {
+                "Anyone with the link can view this Live page and answer its questions. Outside answers arrive in this chat labeled with their name.".into()
             }
-            ShareLinkTarget::Port { port, .. } => {
-                let _ = port;
-                "Anyone with the link can reach this local port while Ghostex is open on this computer."
+            (ShareLinkTarget::Port { .. }, _) => {
+                "Anyone with the link can reach this local port while Ghostex is open on this computer.".into()
             }
         };
-        let active = self.active_share().cloned();
         let enabled = self.sharing_enabled();
         let green = if p.light {
             gpui::rgb(0x168049)
@@ -707,7 +728,7 @@ impl Render for ShareLinkPopoverWindow {
                                         "titlebar/link.svg"
                                     })
                                     .size(px(15.0))
-                                    .text_color(if offline.is_some() {
+                                    .text_color(if offline.is_some() || going_online {
                                         amber.into()
                                     } else if active.is_some() {
                                         green.into()
@@ -737,7 +758,11 @@ impl Render for ShareLinkPopoverWindow {
                                             }),
                                     )
                                     .when(active.is_some(), |this| {
-                                        let color = if offline.is_some() { amber } else { green };
+                                        let color = if offline.is_some() || going_online {
+                                            amber
+                                        } else {
+                                            green
+                                        };
                                         this.child(
                                             h_flex()
                                                 .items_center()
@@ -752,6 +777,8 @@ impl Render for ShareLinkPopoverWindow {
                                                 .child(div().size(px(6.0)).rounded_full().bg(color))
                                                 .child(ghostex_i18n::tr(if offline.is_some() {
                                                     "Offline"
+                                                } else if going_online {
+                                                    "Going online"
                                                 } else {
                                                     "Live"
                                                 })),
@@ -855,6 +882,16 @@ impl Render for ShareLinkPopoverWindow {
                         .line_height(px(17.0))
                         .text_color(amber)
                         .child(reason),
+                );
+            }
+            if let Some((note, wrong)) = online.as_ref().and_then(copy_note) {
+                body = body.child(
+                    div()
+                        .w_full()
+                        .text_size(px(12.0))
+                        .line_height(px(17.0))
+                        .text_color(if wrong { amber.into() } else { hsla(p.muted) })
+                        .child(crate::app::screenshot_mode::masked_string(note)),
                 );
             }
             body = body
@@ -1050,7 +1087,12 @@ impl Render for ShareLinkPopoverWindow {
         } else {
             let passcode_on = self.passcode_on;
             let busy = self.busy;
+            let online_row = self.online_row(&p, cx);
+            let under_online = online_row.is_some();
+            let leaving =
+                (self.state.as_ref()).and_then(|state| leaving_note(&p, &state["copiesLeaving"]));
             body = body
+                .children(leaving)
                 .child(
                     div()
                         .w_full()
@@ -1085,13 +1127,13 @@ impl Render for ShareLinkPopoverWindow {
                         )),
                 )
                 .child(
-                    modal_panel(&p).child(
+                    modal_panel(&p).children(online_row).child(
                         modal_panel_row(
                             &p,
                             "Require passcode",
                             Some("Ask visitors for a 6-digit code before opening."),
                             modal_switch(&p, passcode_on, busy),
-                            false,
+                            under_online,
                         )
                         .id("share-popover-passcode-row")
                         .switch_row_press(

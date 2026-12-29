@@ -162,7 +162,7 @@ pub(super) fn take(state: &mut ChatState, context: &ChatContext) -> Option<Step>
 /// its Reply box.
 pub(super) fn values(
     steps: &[Step],
-    typed: Option<(&str, String)>,
+    typed: Option<(&str, (String, Option<String>))>,
     past: &Past,
     now_ms: i64,
 ) -> (Value, Value) {
@@ -172,9 +172,10 @@ pub(super) fn values(
     let comes_back = !step.is_out() || step.ids.iter().all(|id| past.way_back(id).is_some());
     let command = if step.can_undo(now_ms) && comes_back {
         let mut command = json!({ "type": "inboxCatchUp", "op": "undo" });
-        if let Some((row, words)) = typed {
+        if let Some((row, (words, draft))) = typed {
             command["row"] = json!(row);
             command["typed"] = json!(words);
+            command["draft"] = json!(draft);
         }
         command
     } else {

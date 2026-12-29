@@ -40,6 +40,11 @@ pub(super) const SWATCH_GAP: f32 = 6.0;
 pub(super) const CARD_INSET_X: f32 = 20.0;
 pub(super) const CARD_INSET_Y: f32 = 14.0;
 
+/// [`CARD_INSET_X`], as narrow as the rows beside it in the Themes pop-up.
+pub(super) fn card_inset_x(p: &SettingsPalette) -> f32 {
+    if p.narrow { 14.0 } else { CARD_INSET_X }
+}
+
 /// One group's More row: an icon tile, the label over a muted summary of what is inside, and a
 /// chevron at the end.
 #[allow(clippy::too_many_arguments)]
@@ -56,14 +61,14 @@ pub(super) fn more_options_button(
     h_flex()
         .id(id)
         .w_full()
-        .px(px(CARD_INSET_X))
+        .px(px(card_inset_x(p)))
         .py(px(10.0))
         .gap(px(ICON_TILE_GAP))
         .items_center()
         .cursor_pointer()
         .hover(move |this| this.bg(hsla(hover)))
         .on_click(cx.listener(move |page, _: &ClickEvent, window, cx| on_toggle(page, window, cx)))
-        .child(icon_tile(p, ICON_MORE))
+        .when(!p.narrow, |this| this.child(icon_tile(p, ICON_MORE)))
         .child(
             v_flex()
                 .flex_1()
@@ -112,7 +117,7 @@ pub(super) fn subhead(
 ) -> AnyElement {
     h_flex()
         .w_full()
-        .px(px(CARD_INSET_X))
+        .px(px(card_inset_x(p)))
         .py(px(CARD_INSET_Y))
         .gap(px(8.0))
         .items_center()
@@ -139,11 +144,16 @@ pub(super) fn subhead(
 
 /// A card child lined up with the text of the icon rows above it (the picture slots and the Live
 /// gallery under Behind the glass).
-pub(super) fn indented_row(content: impl IntoElement) -> AnyElement {
+pub(super) fn indented_row(p: &SettingsPalette, content: impl IntoElement) -> AnyElement {
+    let inset = card_inset_x(p);
     div()
         .w_full()
-        .pl(px(CARD_INSET_X + ICON_TILE_SIZE + ICON_TILE_GAP))
-        .pr(px(CARD_INSET_X))
+        .pl(px(if p.narrow {
+            inset
+        } else {
+            inset + ICON_TILE_SIZE + ICON_TILE_GAP
+        }))
+        .pr(px(inset))
         .pb(px(CARD_INSET_Y))
         .child(content)
         .into_any_element()
@@ -402,7 +412,8 @@ pub(super) fn colourfulness_preview(p: &SettingsPalette, colours: (Rgb, Rgb, Rgb
     h_flex()
         .id("theme-colour-live-preview")
         .flex_shrink_0()
-        .w(px(96.0))
+        // Beside the slider in the narrow Themes pop-up too.
+        .w(px(if p.narrow { 60.0 } else { 96.0 }))
         .h(px(32.0))
         .overflow_hidden()
         .rounded(px(MODAL_RADIUS_CONTROL))

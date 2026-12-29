@@ -80,7 +80,7 @@ impl InboxPart {
         match self {
             Self::Quick => "Quick answers",
             Self::Page => "Pages that ask you",
-            Self::Review => "To review",
+            Self::Review => "Review",
             Self::Suggestion => "Suggestions",
             Self::Finished => "Finished",
         }
@@ -540,10 +540,12 @@ impl InboxRun {
         for entries in &mut own {
             entries.sort_by_key(|at| self.entries[*at].part.rank());
         }
+        let mut suggested = suggested.concat();
+        suggested.sort_by_key(|at| crate::inbox_list::suggestion_order(&self.entries[*at].row));
         let own = own.into_iter().enumerate();
         let sections = std::iter::once((Head::Urgent, stopped))
             .chain(own.map(|(at, entries)| (Head::Project(at), entries)))
-            .chain([(Head::Suggestions, suggested.concat())])
+            .chain([(Head::Suggestions, suggested)])
             .filter(|(_, entries)| !entries.is_empty());
         InboxRunPlaces(sections.collect())
     }

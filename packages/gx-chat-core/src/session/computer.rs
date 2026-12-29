@@ -242,6 +242,7 @@ pub fn held_as_pending(state: &ChatState) -> Vec<PendingSend> {
             shell_command: false,
             left_queue_at_ms: None,
             awaiting_attachments: false,
+            card: None,
         })
         .collect()
 }

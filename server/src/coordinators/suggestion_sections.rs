@@ -2,55 +2,81 @@
 //! cards in the Inbox (stop_guard.rs); any other agent's go on the project's list of suggestions
 //! without a card (session_needs_you/suggestion_lines.rs).
 
+use ghostex_gx_protocol::suggestion_ratings;
+
 /// One top-level bullet of a `💡` section: its bold-free lead (before `: `), the rest, and the
 /// bullet as written.
 struct SuggestionBullet {
     lead: String,
     rest: String,
     written: String,
+    /// Its rating, written in front (`P2 Bug: …`), or empty.
+    rating: &'static str,
 }
 
-/// The cards a reply's `💡` sections make, as `(title, detail)`: one card per section.
+/// One card of a reply.
+pub(super) struct SuggestionCard {
+    pub(super) title: String,
+    pub(super) detail: String,
+    /// Its rating (gx-protocol `suggestion_ratings`), or empty.
+    pub(super) rating: &'static str,
+}
+
+/// The cards a reply's `💡` sections make: one card per section, as much as its highest bullet.
 ///
 /// CDXC:Coordinators 2026-12-08 DECISION:
 /// User, of a coordinator's four-step answer under a `💡 Best way to try Coordinator v2 here` heading that became four Inbox cards: "wtf is this why answering like this in 4 suggestion pieces are u serious? why not 1 with 4 steps maybe?". A section with one bullet keeps its own card (`Suggestion: <lead>`, the rest as its detail). A section with several makes one card titled from the heading's own words (`Suggestion: Best way to try Coordinator v2 here`), or, when the heading only says "Suggestion(s)", from the first bullet's lead plus "and N more"; its detail lists every bullet in order, so Do it, Reply and Not now act on the whole card. Supersedes one card per bullet.
 /// SEE-ALSO: the `💡` lines in playbook.md and playbook_v1.md (an answer to the user's own question never goes under `💡`).
-pub(super) fn suggestion_cards(reply: &str) -> Vec<(String, String)> {
+pub(super) fn suggestion_cards(reply: &str) -> Vec<SuggestionCard> {
     suggestion_sections(reply, false)
         .into_iter()
-        .filter_map(|(heading, bullets)| match bullets.as_slice() {
-            [] => None,
-            [one] => Some(typed_card(one).unwrap_or_else(|| {
-                (
-                    format!("Suggestion: {}", one.lead),
-                    if one.rest.is_empty() {
-                        one.written.clone()
-                    } else {
-                        one.rest.clone()
-                    },
-                )
-            })),
-            [first, others @ ..] => {
-                let title = if heading.is_empty() {
-                    format!("Suggestion: {} and {} more", first.lead, others.len())
-                } else {
-                    format!("Suggestion: {heading}")
-                };
-                let detail = bullets
-                    .iter()
-                    .map(|bullet| {
-                        if bullet.rest.is_empty() {
-                            format!("- {}", bullet.lead)
-                        } else {
-                            format!("- **{}:** {}", bullet.lead, bullet.rest)
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                Some((title, detail))
-            }
+        .filter_map(|(heading, bullets)| {
+            let rating = (bullets.iter()).fold("", |highest, bullet| {
+                suggestion_ratings::higher(highest, bullet.rating)
+            });
+            let (title, detail) = card_words(&heading, &bullets)?;
+            Some(SuggestionCard {
+                title,
+                detail,
+                rating,
+            })
         })
         .collect()
+}
+
+fn card_words(heading: &str, bullets: &[SuggestionBullet]) -> Option<(String, String)> {
+    match bullets {
+        [] => None,
+        [one] => Some(typed_card(one).unwrap_or_else(|| {
+            (
+                format!("Suggestion: {}", one.lead),
+                if one.rest.is_empty() {
+                    one.written.clone()
+                } else {
+                    one.rest.clone()
+                },
+            )
+        })),
+        [first, others @ ..] => {
+            let title = if heading.is_empty() {
+                format!("Suggestion: {} and {} more", first.lead, others.len())
+            } else {
+                format!("Suggestion: {heading}")
+            };
+            let detail = bullets
+                .iter()
+                .map(|bullet| {
+                    if bullet.rest.is_empty() {
+                        format!("- {}", bullet.lead)
+                    } else {
+                        format!("- **{}:** {}", bullet.lead, bullet.rest)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            Some((title, detail))
+        }
+    }
 }
 
 /// The `💡` sections of a reply, each with its heading's own words and its bullets. `plain` takes a
@@ -97,11 +123,13 @@ fn suggestion_sections(reply: &str, plain: bool) -> Vec<(String, Vec<SuggestionB
             continue;
         };
         let clean = bullet.replace("**", "");
+        let (rating, clean) = suggestion_ratings::split_front(&clean);
+        let rated = !rating.is_empty();
         let (lead, rest) = match clean.split_once(": ") {
             Some((head, rest)) if !head.is_empty() && head.chars().count() <= 96 => {
                 (head.trim(), rest.trim())
             }
-            _ => (clean.as_str(), ""),
+            _ => (clean, ""),
         };
         let lead = lead
             .strip_prefix("Suggestion:")
@@ -109,10 +137,21 @@ fn suggestion_sections(reply: &str, plain: bool) -> Vec<(String, Vec<SuggestionB
             .map(str::trim)
             .unwrap_or(lead);
         if let Some((_, bullets)) = sections.last_mut() {
+            // A P0 says why; without a reason it counts as not rated.
+            let rating = if rating == "p0" && rest.is_empty() {
+                ""
+            } else {
+                rating
+            };
             bullets.push(SuggestionBullet {
                 lead: lead.to_string(),
                 rest: rest.to_string(),
-                written: bullet.to_string(),
+                written: if rated {
+                    clean.to_string()
+                } else {
+                    bullet.to_string()
+                },
+                rating,
             });
         }
     }

@@ -7,21 +7,22 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
-use super::{decode_data_uri_or_b64, download_bytes, ProviderCallParams, ProviderOutput};
+use super::{decode_data_uri_or_b64, download_bytes, Failure, ProviderCallParams, ProviderOutput};
 use crate::media::types::MediaKind;
 
 const IMAGE_TIMEOUT: Duration = Duration::from_secs(180);
 const VIDEO_MAX_WAIT: Duration = Duration::from_secs(12 * 60);
 const VIDEO_POLL_EVERY: Duration = Duration::from_secs(5);
 
-pub fn generate(api_key: &str, call: &ProviderCallParams<'_>) -> Result<ProviderOutput, String> {
+pub fn generate(api_key: &str, call: &ProviderCallParams<'_>) -> Result<ProviderOutput, Failure> {
     match call.kind {
         MediaKind::Image | MediaKind::Edit => generate_image(api_key, call),
         MediaKind::Video => generate_video(api_key, call),
+        MediaKind::Audio => Err(Failure::unpaid(super::NOT_A_PICTURE)),
     }
 }
 
-fn generate_image(api_key: &str, call: &ProviderCallParams<'_>) -> Result<ProviderOutput, String> {
+fn generate_image(api_key: &str, call: &ProviderCallParams<'_>) -> Result<ProviderOutput, Failure> {
     let agent = ureq::Agent::config_builder()
         .timeout_global(Some(IMAGE_TIMEOUT))
         .http_status_as_error(false)
@@ -62,7 +63,7 @@ fn generate_image(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provid
         .header("X-Title", "Ghostex Media Gen")
         .header("Content-Type", "application/json")
         .send(Value::Object(payload).to_string())
-        .map_err(|e| format!("OpenRouter image request failed: {e}"))?;
+        .map_err(|e| Failure::unanswered(&e, format!("OpenRouter image request failed: {e}")))?;
 
     let status = resp.status().as_u16();
     let body: Value = resp
@@ -78,9 +79,9 @@ fn generate_image(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provid
             .and_then(Value::as_str)
             .or_else(|| body.get("message").and_then(Value::as_str))
             .unwrap_or("OpenRouter rejected the image request");
-        return Err(format!(
-            "OpenRouter ({}) returned HTTP {status}: {msg}",
-            call.model
+        return Err(Failure::refused(
+            status,
+            format!("OpenRouter ({}) returned HTTP {status}: {msg}", call.model),
         ));
     }
 
@@ -128,10 +129,14 @@ fn generate_image(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provid
         });
     }
 
-    Err("OpenRouter image response contained neither base64 data nor a URL.".to_string())
+    Err(
+        "OpenRouter image response contained neither base64 data nor a URL."
+            .to_string()
+            .into(),
+    )
 }
 
-fn generate_video(api_key: &str, call: &ProviderCallParams<'_>) -> Result<ProviderOutput, String> {
+fn generate_video(api_key: &str, call: &ProviderCallParams<'_>) -> Result<ProviderOutput, Failure> {
     let agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(60)))
         .http_status_as_error(false)
@@ -167,7 +172,7 @@ fn generate_video(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provid
         .header("X-Title", "Ghostex Media Gen")
         .header("Content-Type", "application/json")
         .send(Value::Object(payload).to_string())
-        .map_err(|e| format!("OpenRouter video submit failed: {e}"))?;
+        .map_err(|e| Failure::unanswered(&e, format!("OpenRouter video submit failed: {e}")))?;
 
     let status = resp.status().as_u16();
     let body: Value = resp.body_mut().read_json().unwrap_or(Value::Null);
@@ -177,9 +182,9 @@ fn generate_video(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provid
             .and_then(Value::as_str)
             .or_else(|| body.get("message").and_then(Value::as_str))
             .unwrap_or("OpenRouter rejected the video request");
-        return Err(format!(
-            "OpenRouter ({}) returned HTTP {status}: {msg}",
-            call.model
+        return Err(Failure::refused(
+            status,
+            format!("OpenRouter ({}) returned HTTP {status}: {msg}", call.model),
         ));
     }
 
@@ -206,9 +211,9 @@ fn generate_video(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provid
 
     loop {
         if started.elapsed() > VIDEO_MAX_WAIT {
-            return Err(format!(
-                "OpenRouter video job `{job_id}` timed out after 12 minutes."
-            ));
+            return Err(
+                format!("OpenRouter video job `{job_id}` timed out after 12 minutes.").into(),
+            );
         }
         thread::sleep(VIDEO_POLL_EVERY);
         let mut poll = agent
@@ -250,7 +255,8 @@ fn generate_video(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provid
                     .and_then(Value::as_str)
                     .or_else(|| pbody.get("error").and_then(Value::as_str))
                     .unwrap_or("Video generation failed on OpenRouter.");
-                return Err(format!("OpenRouter video failed: {err}"));
+                // It says itself that it made nothing.
+                return Err(Failure::unpaid(format!("OpenRouter video failed: {err}")));
             }
             _ => continue,
         }

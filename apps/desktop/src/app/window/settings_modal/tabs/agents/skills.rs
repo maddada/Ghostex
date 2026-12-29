@@ -1,4 +1,4 @@
-//! The Skills group inside each agent's panel in Settings > Agents: a row that says whether the
+//! The Skills row under What it knows on each agent's page in Settings > Agents: a row that says whether the
 //! agent sees the Ghostex skill, with a Skills button. Which agents the computer has and whether
 //! each sees the Ghostex skill come from gxserver's per-agent check (`/api/machineIntegrations`,
 //! server/src/agent_skills_readers.rs), the same answer Settings > Integrations lists under the
@@ -10,7 +10,7 @@
 //! or a skills page per agent in Settings, so there is one place that shows and fixes an agent's
 //! skills. Then (W113): "revert. show this new go to skills button inside the agent itself there
 //! not here in the outer area". So the button and the "Missing the Ghostex skill" note live in
-//! the agent's expanded panel, never on its collapsed row. Supersedes the 2026-12-08 placement on
+//! the agent's own page, never on its row in the list. Supersedes the 2026-12-08 placement on
 //! the row beside Install. Agent Sync reads this computer only, so the group hides while another
 //! computer is picked.
 //! SEE-ALSO: apps/desktop/src/app/window/agents_hub/window.rs (`initial_agent`), apps/desktop/src/app/delayed_send/app_modal_sidebar_command/dispatch.rs (`openAgentSyncAgent`).
@@ -138,7 +138,7 @@ impl AgentsTab {
         })
     }
 
-    /// The panel's Skills row: whether the agent sees the Ghostex skill, and the Skills button.
+    /// The page's Skills row: whether the agent sees the Ghostex skill, and the Skills button.
     pub(super) fn render_skills_row(
         &mut self,
         p: &SettingsPalette,
@@ -150,7 +150,7 @@ impl AgentsTab {
         let button = settings_button_sized(
             p,
             SharedString::from(format!("agent-skills-{}", agent.agent_id)),
-            "Skills",
+            "Open skills",
             None,
             ButtonVariant::Outline,
             ButtonSize::Sm,
@@ -178,7 +178,7 @@ impl AgentsTab {
         Some(setting_row(
             p,
             SharedString::from(format!("agent-skills-row-{}", agent.agent_id)),
-            RowSpec::new("Agent skills").description(
+            RowSpec::new("Skills").description(
                 "Opens this agent's card in Agent Sync, with every skill it has and Fix for what's missing.",
             ),
             None,

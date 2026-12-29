@@ -67,8 +67,8 @@ pub fn clean_theme_fill(appearance: &str, role: &str) -> &'static str {
         .unwrap_or("default")
 }
 
-/// The dimming, blur and glass tints an artwork is shown with when its theme names none, for a
-/// dark theme or a light one: what Art sets for an art theme (`background_changes`).
+/// The dimming, blur, style and glass tints an artwork is shown with when its theme names none, for
+/// a dark theme or a light one: what Art sets for an art theme (`background_changes`).
 pub fn art_background_defaults(dark: bool) -> Vec<(&'static str, &'static str)> {
     let mut defaults = vec![
         (
@@ -76,6 +76,8 @@ pub fn art_background_defaults(dark: bool) -> Vec<(&'static str, &'static str)> 
             if dark { ART_DIM_DARK } else { ART_DIM_LIGHT },
         ),
         ("windowArtBlur", "0"),
+        ("windowArtStyle", "picture"),
+        ("windowArtMonochrome", "false"),
     ];
     defaults.extend(if dark {
         ART_TINTS_DARK
@@ -268,6 +270,7 @@ pub const BACKGROUND_KEYS: &[&str] = &[
     "windowArtDim",
     "windowArtBlur",
     "windowArtStyle",
+    "windowArtMonochrome",
     "windowGlass",
     "windowGlassSource",
     "windowGlassLiveStyleDark",
@@ -407,6 +410,9 @@ struct Theme {
     ///
     /// CDXC:Theming 2026-12-14 WHY: Orchid Dusk draws its artwork in Dither (CDXC:Theming 2026-12-14 in theme_gallery.rs), so every theme's Art sets the style, or a Dither left behind by Orchid Dusk would draw the next theme's artwork in dots.
     art_style: String,
+    /// Whether Art draws it in Black and white (`windowArtMonochrome`). Set by every theme's Art
+    /// for the same reason as the style.
+    art_monochrome: bool,
     /// Its glass tints (sidebar, work area) for Live and Transparent; the shipped ones when it
     /// names none.
     tints: [String; 2],
@@ -462,7 +468,9 @@ impl Theme {
                 changes.set("windowArtDim", &dim);
                 changes.set("windowArtBlur", &blur);
                 changes.set("windowArtStyle", &self.art_style);
-                if self.kind == "default" {
+                changes.set("windowArtMonochrome", &self.art_monochrome.to_string());
+                // An art theme's tints are for its artwork; the agent-made looks' are for Live.
+                if self.kind != "look" {
                     self.set_tints(&mut changes);
                 } else {
                     let tints = if self.dark {
@@ -621,6 +629,7 @@ fn gallery_theme(look: &J) -> Theme {
             )
         }),
         art_style: all.get("windowArtStyle").unwrap_or("picture").to_string(),
+        art_monochrome: all.get("windowArtMonochrome") == Some("true"),
         tints: tint_keys.map(|key| {
             all.get(key)
                 .map(str::to_string)
@@ -685,6 +694,7 @@ fn default_theme(platform: Platform) -> Theme {
         )),
         art_look: has_default_art.then(|| (shipped("windowArtDim"), shipped("windowArtBlur"))),
         art_style: shipped("windowArtStyle"),
+        art_monochrome: shipped("windowArtMonochrome") == "true",
         tints: TINT_KEYS_DARK.map(|key| shipped(key)),
         art,
         changes,

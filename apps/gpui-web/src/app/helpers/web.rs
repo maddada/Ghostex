@@ -91,6 +91,15 @@ pub(crate) fn gpui_copy_named_to_clipboard(
     cx.write_to_clipboard(item);
 }
 
+/// The desktop's copied notice names the other computer; the page shows no copy feedback.
+pub(crate) fn gpui_copy_path_to_clipboard(
+    path: String,
+    _computer: Option<&str>,
+    cx: &mut gpui::App,
+) {
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(path));
+}
+
 /// The desktop converts the picture to PNG and reads the clipboard back
 /// (`helpers/copy_picture.rs`); the browser's clipboard write cannot be read back here, so the
 /// page only writes it.

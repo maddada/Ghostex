@@ -108,6 +108,10 @@ pub(crate) fn section_of(
     if row.is_browser {
         return SectionId::Browser;
     }
+    // Ghostex AI's one row never folds away on a shelf, also when an older version put it there.
+    if row.is_chief {
+        return SectionId::Pinned;
+    }
     if is_snoozed(row, now_ms) {
         return SectionId::Snoozed;
     }
@@ -224,7 +228,9 @@ fn order_kind(
     let mut snoozed: Vec<usize> = Vec::new();
     for index in indices {
         let row = &rows[*index];
-        if is_snoozed(row, now_ms) {
+        if row.is_chief {
+            pinned.push(*index);
+        } else if is_snoozed(row, now_ms) {
             snoozed.push(*index);
         } else if enable_parking && row.is_parked {
             parked.push(*index);

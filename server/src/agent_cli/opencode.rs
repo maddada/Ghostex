@@ -9,8 +9,11 @@
 //! the catalog's official installer instead of a generic "not connected".
 //! SEE-ALSO: server/src/session_chat_opencode/mirror.rs (the notice), server/src/session_chat_agent_restart.rs (its actions).
 
-use super::{catalog::CATALOG, mise, process};
-use crate::managed_tools::probe_cache::{ProbeOutcome, ProgramProbeCache};
+use super::{
+    answers::{self, Question},
+    catalog::CATALOG,
+    mise, process,
+};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -71,28 +74,37 @@ pub(crate) fn parse_release(output: &str) -> Release {
     }
 }
 
-static RELEASES: LazyLock<ProgramProbeCache<PathBuf, Release>> =
-    LazyLock::new(ProgramProbeCache::new);
+/// `opencode --version`.
+const VERSION: Question = Question {
+    id: "opencode-version",
+    stands: Duration::from_secs(10 * 60),
+    wait: answers::SHORT_WAIT,
+    can_mislead: false,
+};
 
-/// The release of one executable, kept while the file on disk is unchanged; a failed or timed-out
-/// `--version` probe backs off briefly and tries again rather than pinning `Unusable` for good.
+/// The release of one executable, for a caller that can wait for it to say so.
 pub(crate) fn release(path: &Path, home: &Path) -> Release {
-    RELEASES
-        .get_or_probe_file(path, || {
-            let mut command = crate::platform::process::background_command(path);
-            command.arg("--version").current_dir(home).env("HOME", home);
-            let release = crate::agent_hooks::probing::run_command_stdout_with_timeout(
-                command,
-                Duration::from_secs(10),
-            )
-            .map_or(Release::Unusable, |output| parse_release(&output));
-            match release {
-                Release::Unusable => ProbeOutcome::Failed(None),
-                good => ProbeOutcome::Good(good),
-            }
-        })
-        .value
-        .unwrap_or(Release::Unusable)
+    answers::ask_patiently(VERSION, path, version_question(path, home))
+        .map_or(Release::Unusable, |output| parse_release(&output))
+}
+
+/// [`release`] for a chat that is being made, which no slow OpenCode holds up
+/// (agent_cli/answers.rs): `Unusable` while it has not answered.
+fn release_so_far(path: &Path, home: &Path) -> Release {
+    answers::ask(VERSION, path, version_question(path, home))
+        .map_or(Release::Unusable, |output| parse_release(&output))
+}
+
+fn version_question(
+    path: &Path,
+    home: &Path,
+) -> impl FnOnce(Duration) -> Option<String> + Send + 'static {
+    let (path, home) = (path.to_path_buf(), home.to_path_buf());
+    move |limit| {
+        let mut command = crate::platform::process::background_command(path);
+        (command.arg("--version").current_dir(&home)).env("HOME", &home);
+        crate::agent_hooks::probing::run_command_stdout_with_timeout(command, limit)
+    }
 }
 
 fn install_dirs(home: &Path) -> Vec<PathBuf> {
@@ -134,7 +146,7 @@ fn find_launch(home: &Path) -> Result<Option<PathBuf>, ()> {
         .and_then(|found| crate::agent_hooks::on_demand::probe_target(&found, "opencode", home))
         .and_then(|found| real_executable(&found, home))
     {
-        if release(&path, home) == Release::Two {
+        if release_so_far(&path, home) == Release::Two {
             return Ok(None);
         }
     }
@@ -156,7 +168,7 @@ fn find_launch(home: &Path) -> Result<Option<PathBuf>, ()> {
                 crate::agent_hooks::on_demand::Kind::Real
                     | crate::agent_hooks::on_demand::Kind::AsdfShim
             )
-            && release(&candidate, home) == Release::Two
+            && release_so_far(&candidate, home) == Release::Two
         {
             return Ok(Some(candidate));
         }
@@ -167,10 +179,12 @@ fn find_launch(home: &Path) -> Result<Option<PathBuf>, ()> {
 static LAUNCH: LazyLock<Mutex<Option<(Instant, Result<Option<PathBuf>, ()>)>>> =
     LazyLock::new(|| Mutex::new(None));
 
-/// `find_launch`, read again at most every 15 seconds and right after an install.
+/// `find_launch`, read again at most every 15 seconds and right after an install; sooner when it
+/// found none, which can be an OpenCode that has not answered yet.
 pub(crate) fn launch_executable(home: &Path) -> Result<Option<PathBuf>, ()> {
     if let Some((at, found)) = LAUNCH.lock().ok().and_then(|cached| cached.clone()) {
-        if at.elapsed() < Duration::from_secs(15) {
+        let stands = if found.is_ok() { 15 } else { 3 };
+        if at.elapsed() < Duration::from_secs(stands) {
             return found;
         }
     }
@@ -194,7 +208,7 @@ pub(crate) fn opencode2_program(home: &Path) -> Option<PathBuf> {
 }
 
 fn forget_launch() {
-    RELEASES.clear_failures();
+    answers::forget_failures(VERSION);
     if let Ok(mut cached) = LAUNCH.lock() {
         *cached = None;
     }

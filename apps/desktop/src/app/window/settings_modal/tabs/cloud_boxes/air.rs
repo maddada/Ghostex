@@ -8,7 +8,7 @@ use super::super::super::air::{
 use super::super::super::fields::{settings_icon, settings_number_input, settings_select};
 use super::super::super::palette::SettingsPalette;
 use super::CloudBoxesTab;
-use super::cloud_limit::amount;
+use super::cloud_limit::{LimitBox, amount};
 use super::cloud_providers::plan_text;
 use super::cloud_spend::{IDLE_KEY, row_options, usd};
 use super::cloud_state::ConnectForm;
@@ -335,7 +335,7 @@ impl CloudBoxesTab {
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         let kept = self.cloud.limit.as_ref()?.kept_usd;
-        let input = self.limit_input(&amount(kept), window, cx);
+        let input = self.limit_input(LimitBox::Day, &amount(kept), window, cx);
         let end = h_flex()
             .items_center()
             .gap(px(6.0))

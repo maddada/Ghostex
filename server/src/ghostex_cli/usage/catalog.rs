@@ -564,8 +564,8 @@ pub fn usage() -> String {
             "Check visuals/forms/pages, build Live pages from JSON, or manage Boosts (ghostex visual --help)",
         ),
         format_help_command(
-            "media image|edit|video|models|status|history|defaults|guide",
-            "Generate images, image edits, and video through Media Gen (ghostex media --help)",
+            "media image|edit|video|audio|models|status|history|defaults|guide",
+            "Generate images, image edits, video, and sound through Media Gen (ghostex media --help)",
         ),
         format_help_command(
             "image peek <path> [--size auto|small|medium|large] [--json]",
@@ -820,7 +820,7 @@ pub fn usage_all() -> String {
         ),
         format_help_command(
             "shown-command open <id> | link-session <selector> ...",
-            "Stage a shown command in No project or link a session via raw flags",
+            "Stage a shown command in Chats or link a session via raw flags",
         ),
         format_help_command(
             "editor-daemon <ensure|status|warm|shutdown>",

@@ -60,6 +60,15 @@ pub const QUICK_AUTOMATIONS_PROJECT_ID: &str = "quick-automations";
 /// project (gxserver `no_project/`), shown on the sidebar group, the draft pill and the phone.
 /// One constant so a rename is one line (the user is choosing a name, 2026-11-27).
 pub const NO_PROJECT_NAME: &str = "No project";
+/// What the list of the chats without a project is called: in the sidebar, in Flow, in the Inbox and
+/// on the phone. A choice of project (the draft's pill, the settings) still reads
+/// [`NO_PROJECT_NAME`], because there it means "use no project".
+///
+/// CDXC:Projects 2026-12-28 DECISION:
+/// User (Q3449): "Chats", with the note "remove "without a project" show it when hovering". So the heading has no grey words beside it and its tooltip reads [`CHATS_TOOLTIP`]. Supersedes the "No project" heading of 2026-11-27.
+pub const CHATS_NAME: &str = "Chats";
+/// The tooltip of the [`CHATS_NAME`] heading.
+pub const CHATS_TOOLTIP: &str = "Chats without a project";
 /// Title of a session that has none.
 pub const DEFAULT_TERMINAL_SESSION_TITLE: &str = "Terminal Session";
 /// Upper bound of a tab title, in UTF-16 code units like the JavaScript it replaces.

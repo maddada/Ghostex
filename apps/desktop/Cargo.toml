@@ -149,14 +149,17 @@ arboard = { version = "3.7", default-features = false, features = ["wayland-data
 # CDXC:WebGpui 2026-09-22 WHY: `std::time::Instant::now()` panics on wasm32, and apps/gpui-web compiles the drawing files of this crate for the browser. `web_time::Instant` IS `std::time::Instant` on every native target (a re-export, already in the graph through gpui), so files shared with the web build name it instead.
 web-time = "1"
 instant = "0.1"
+# CDXC:Notifications 2026-10-20 WHY: completion and copy sounds play in-process on Linux and Windows (app/helpers/os_cli/native_event_queue.rs; macOS uses afplay). rodio 0.23 plays through cpal 0.18; on Linux it needs the ALSA headers (libasound2-dev), which the release and remote-build Linux jobs already install, and libasound2/alsa-lib, which every Linux package already declares. The MP4 (AAC) and WAV decoders play Dictate's recordings in Settings (settings_modal/tabs/voice_agent_player.rs).
+# CDXC:SessionChat 2026-12-29 WHY: the sound player (app/sound_player/) needs Pause, Seek and a position, which afplay has not, so rodio is in the macOS app too, now with FLAC and Ogg Vorbis. It has no Opus: libopus below decodes that, on every system; its cmake build needs nothing that cef-dll-sys' does not.
+rodio = { version = "0.23", default-features = false, features = ["playback", "symphonia-mp3", "mp4", "wav", "flac", "vorbis"] }
+# CDXC:RemoteScreen 2026-12-17 WHY: the Linux remote screen viewer decodes the remote computer's sound (app/window/remote_screen/native_sound.rs) with libopus (BSD-3-Clause), built from the crate's own source and linked in, so no package needs a new dependency. Not audiopus_sys, which packages/video-convert uses: it is unmaintained (RUSTSEC-2026-0150) and the dependency check covers this crate.
+opusic-sys = "0.7"
 
 # CDXC:CefRuntime 2026-07-04: the Linux CEF adapter (src/cef/linux_x11.rs)
 # positions/maps/focuses CEF child X11 windows through x11rb, pinned to the same
 # major as gpui's own X11 backend dependency so both speak the protocol from one
 # crate lineage; x11rb needs no libX11/libxcb at link time.
-# CDXC:Notifications 2026-10-20 WHY: completion and copy sounds play in-process on Linux and Windows (app/helpers/os_cli/native_event_queue.rs; macOS uses afplay). rodio 0.23 plays through cpal 0.18; on Linux it needs the ALSA headers (libasound2-dev), which the release and remote-build Linux jobs already install, and libasound2/alsa-lib, which every Linux package already declares. The MP4 (AAC) and WAV decoders play Dictate's recordings in Settings (settings_modal/tabs/voice_agent_player.rs).
 [target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
-rodio = { version = "0.23", default-features = false, features = ["playback", "symphonia-mp3", "mp4", "wav"] }
 # CDXC:VoiceMode 2026-10-20 WHY: the voice conversation and Dictate on Windows and Linux (app/voice_agent/audio_cpal.rs) capture and play through the same cpal 0.18 rodio sits on, and cancel the agent's echo with Sonora, a pure-Rust port of WebRTC's audio processing (AEC3, noise suppression; BSD-3-Clause, about 0.5 MB, plain cargo build on every target). The system cancellers were rejected: Windows' communications mode depends on the driver, PipeWire's echo-cancel module needs the user to load it, and the C++ WebRTC builds need meson or a prebuilt download. Sonora is young, so it is pinned exactly; bump it on purpose and re-run the voice audio lab (docs/2026-10-20/voice-mode/windows-linux-phase1.md).
 cpal = "0.18"
 sonora = "=0.3.0"
@@ -205,8 +208,6 @@ cef-dll-sys = { path = "../../.dependencies/cef-rs/sys", default-features = fals
 # zero external runtime libraries) over tungstenite (already in the lockfile via tokio-tungstenite).
 openh264 = { version = "0.9", default-features = false, features = ["source"] }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
-# CDXC:RemoteScreen 2026-12-17 WHY: the same viewer decodes the remote computer's sound (app/window/remote_screen/native_sound.rs) with libopus (BSD-3-Clause), built from the crate's own source and linked in, so no Linux package needs a new dependency. Not audiopus_sys, which packages/video-convert uses: it is unmaintained (RUSTSEC-2026-0150) and the dependency check covers this crate.
-opusic-sys = "0.7"
 
 # CDXC:CefRuntime 2026-07-04: the Windows CEF adapter (src/cef/windows.rs)
 # drives a message-only pump HWND and child-HWND frame/visibility/focus through

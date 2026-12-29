@@ -101,15 +101,18 @@ impl GhostexGpuiApp {
             && snapshot
                 .as_deref()
                 .is_some_and(|snapshot| snapshot.autopilot_mode);
+        // Ghostex AI is its one row, with no header over it and nothing to fold (CDXC:Chief
+        // 2026-12-28 in gx-core sidebar_view/chief.rs `one_ghostex_ai_row`).
+        let ghostex_ai = group.is_home && !autopilot_list;
         let body = self
             .native_sidebar
             .disclosures
-            .present(&key, group.collapsed && !autopilot_list)
+            .present(&key, group.collapsed && !autopilot_list && !ghostex_ai)
             .then(|| {
                 let content = v_flex()
                     .w_full()
                     .pb(px(3.0 * scale))
-                    // Main Hub before Chief of Staff's first open: its row's place (chief.rs).
+                    // Before Ghostex AI's first open: its row's place (chief.rs).
                     .when(!autopilot_list, |column| {
                         column.children(
                             self.render_native_sidebar_chief_placeholder(group, appearance, cx),
@@ -158,8 +161,8 @@ impl GhostexGpuiApp {
                     )
                     .children(group.sections.iter().enumerate().map(|(index, section)| {
                         let key = format!("section:{}:{}", group.group_id, section.id);
-                        // Ghostex AI's computer rows have no heading to unfold them by, so they
-                        // never stay folded (a fold saved before 2026-11-27 included).
+                        // Ghostex AI's row has no heading to unfold it by, so it never stays
+                        // folded (a fold saved before 2026-11-27 included).
                         let collapsed = section.collapsed
                             && !(group.is_home && section.id == "pinned")
                             && !autopilot_list;
@@ -191,9 +194,8 @@ impl GhostexGpuiApp {
                                 };
                                 self.render_native_disclosure(key, rows, cx)
                             });
-                        // CDXC:Chief 2026-11-27 DECISION: User (Q5287 B): the Ghostex AI header
-                        // is followed straight by one row per computer, with no "Pinned" heading
-                        // above them (they are pinned only to stay first).
+                        // Ghostex AI's row is pinned only to stay first, so it has no "Pinned"
+                        // heading above it.
                         let hide_heading = hide_lone_sessions_heading
                             || autopilot_list
                             || (group.is_home && section.id == "pinned");
@@ -251,14 +253,18 @@ impl GhostexGpuiApp {
             })
             .w_full()
             .flex_shrink_0()
-            .when(!autopilot_list, |block| {
+            .when(!group.is_home, |block| {
                 block.child(self.render_native_project_header(group, hud, appearance, false, cx))
             })
             // The folder rows the header's folder count chip unfolds (project_folders.rs).
-            .when(!autopilot_list, |block| {
+            .when(!group.is_home, |block| {
                 block.children(self.render_project_folder_rows(group, appearance, cx))
             })
             .children(body);
+        let block = match ghostex_ai {
+            true => self.with_main_hub_card(&group.group_id, block, cx),
+            false => block.into_any_element(),
+        };
         div()
             .relative()
             .w_full()

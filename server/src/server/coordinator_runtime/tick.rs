@@ -178,7 +178,15 @@ pub(super) fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> T
     }
     output.active_sends = take_due_active_sends(&db);
     if coordinator_hygiene_sweep_due(sweep_now) {
-        run_coordinator_hygiene_sweep(&db);
+        for (project_id, session_id) in run_coordinator_hygiene_sweep(&db, &repository) {
+            let _ = schedule_presentation_session_delta(
+                state,
+                &db,
+                &repository,
+                &project_id,
+                &session_id,
+            );
+        }
     }
     if coordinator_keys_valid
         && super::coordinator_upkeep::run_when_due(

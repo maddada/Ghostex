@@ -97,6 +97,7 @@ pub(crate) mod web_runtime_prompt_modal;
 pub(crate) mod window_name;
 pub(crate) mod work_link_picker_modal;
 
+pub(crate) use super::helpers::window_art_style;
 pub(crate) use add_project_modal::*;
 pub(crate) use add_session_link_modal::*;
 pub(crate) use agent_hooks_required_modal::*;

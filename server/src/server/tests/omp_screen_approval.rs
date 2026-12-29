@@ -683,11 +683,12 @@ fn a_screen_only_approval_does_not_relabel_a_read_row() {
     )
     .expect("prior completion");
     mark_notification_read(&db, finished["id"].as_str().expect("id")).expect("mark it read");
-    let before = crate::notification_feed::read_notification_feed_endpoint(&db).expect("before");
+    let before =
+        crate::notification_feed::store::read_notification_feed_state(&db).expect("before");
     assert_eq!(before["unreadCount"], json!(0));
     fixture.read_screen();
     assert_eq!(fixture.awaiting_approval(), Some(json!(true)));
-    let after = crate::notification_feed::read_notification_feed_endpoint(&db).expect("after");
+    let after = crate::notification_feed::store::read_notification_feed_state(&db).expect("after");
     assert_eq!(after, before, "the bell is as it was");
 }
 

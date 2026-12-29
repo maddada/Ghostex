@@ -221,14 +221,6 @@ impl NativeChatView {
             0.0
         };
         let reply_width = reply_width + details_width;
-        // Jump to context before Reply, on a row whose asking message is in another chat (gx-chat-core
-        // `work_cards::context_of`).
-        let context_button = if look.buttons.is_some() || settled {
-            None
-        } else {
-            self.dock_context_icon(&key, row, p, cx)
-        };
-        let reply_width = reply_width + context_button.as_ref().map_or(0.0, |_| icon_width + 6.0);
         let all_width = buttons_width(&widths) + reply_width;
         // The answers and Reply are one line, never wrapped: when they do not all fit beside the
         // title, the answers fold into one Choose an answer dropdown in their place. Measured, with
@@ -250,7 +242,7 @@ impl NativeChatView {
             && buttons_width(&widths) > choose_width
             && all_width > beside_room;
         // Its buttons show while the pointer or the keyboard is on it, or its menu is open; at rest
-        // one word stands in their place (CDXC:Inbox 2026-12-27 in gx-chat-core extras/row_asks.rs).
+        // its time stands in their place (CDXC:Inbox 2026-12-27 in gx-chat-core extras/row_asks.rs).
         let in_dock = look.age.is_none();
         let rest_name = format!("dock:{}{key}", look.scope);
         let at_rest = in_dock
@@ -272,13 +264,12 @@ impl NativeChatView {
         if has_details_button {
             buttons.push(self.dock_details_button(&key, p, cx));
         }
-        // Reply is always the rightmost button, whatever stands before it (answers, Details, Jump
-        // to context), so it never shifts between rows.
+        // Reply is always the rightmost button, whatever stands before it (answers, Details),
+        // so it never shifts between rows.
         //
         // CDXC:Coordinators 2026-11-20 DECISION:
         // User, of a thread to-do whose Jump to context sat right of Reply: "switch it so Reply is
         // always on the most right instead of shifting around".
-        buttons.extend(context_button);
         if let Some(answer) = &reply_answer {
             buttons.push(self.dock_reply_icon(&format!("{key}:reply"), answer, busy, p, cx));
         }
@@ -533,19 +524,25 @@ impl NativeChatView {
         let age_menu = match look.age {
             Some(age) => age,
             None if at_rest => {
-                let word = if look.quiet {
-                    age.clone()
-                } else {
-                    crate::app::native_chat::rest_word(row, age.clone())
-                };
+                let mark = crate::app::native_chat::rest_mark(row).filter(|_| !look.quiet);
                 div()
                     .flex_shrink_0()
                     .h(px(PROSE_LINE_HEIGHT * s))
                     .flex()
                     .items_center()
+                    .gap(px(DOCK_GAP * s))
                     .whitespace_nowrap()
                     .text_color(p.muted)
-                    .child(word)
+                    .children(mark.map(|words| {
+                        let size = px(PROSE_SIZE * s);
+                        crate::app::native_chat::mark_text(words, size, p.foreground)
+                    }))
+                    .child(
+                        div()
+                            .min_w(px(crate::app::native_chat::AGE_WIDTH * s))
+                            .text_right()
+                            .child(age.clone()),
+                    )
                     .into_any_element()
             }
             None => self.row_age_menu(&key, &age, &hover, row, p, cx),

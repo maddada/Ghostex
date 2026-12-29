@@ -214,6 +214,13 @@ fn main() {
     {
         std::process::exit(gxserver::run_draw_icon_child());
     }
+    // One look at a session's console, for which this process leaves its own (server/src/zmx/shell_prompt_windows.rs).
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new(gxserver::CONSOLE_AT_PROMPT_COMMAND))
+    {
+        std::process::exit(gxserver::run_console_at_prompt_child());
+    }
     if invoked_as_cli() {
         std::process::exit(gxserver::ghostex_cli::run());
     }

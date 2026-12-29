@@ -64,7 +64,7 @@ impl InboxPage {
 
     /// In Flow as tall as the bar of a chat, which no zoom changes, or more for its buttons.
     pub(super) fn top_height(&self) -> gpui::Pixels {
-        self.in_flow
+        self.top_frame()
             .map_or(at(48.0), |flow| px(flow.height).max(at(flow.height)))
     }
 
@@ -77,6 +77,12 @@ impl InboxPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let rows = self.page_rows(cx);
+        if run == Some(InboxRunPhase::Item)
+            && let Some(run) = self.run(cx)
+            && let Some(row) = self.render_run_top(&run, &rows.summary, shown, p, cx)
+        {
+            return row;
+        }
         let going = run.is_some();
         h_flex()
             .flex_shrink_0()
@@ -102,7 +108,7 @@ impl InboxPage {
                 (run.is_some())
                     .then(|| self.run(cx))
                     .flatten()
-                    .and_then(|run| self.run_low_notice(&run, p, cx)),
+                    .and_then(|run| self.run_low_notice(&run, true, p, cx)),
             )
             .when(
                 matches!(run, Some(InboxRunPhase::Start | InboxRunPhase::Item)),
@@ -1130,6 +1136,11 @@ impl Render for InboxPage {
         let run = self.run(cx);
         let floating = run.clone().filter(|_| self.run_floats(cx));
         let run = run.filter(|_| floating.is_none());
+        let full = run.as_ref().is_some_and(|run| self.is_full_page(run));
+        if self.look().is_bare() != full {
+            self.look_mut().stand_bare(full);
+            self.full_page_changed(cx);
+        }
         let split = self.step_split(run.as_ref(), cx);
         self.sync_catch_up_look(window, cx);
         self.note_focused_row(window, cx);
@@ -1167,6 +1178,12 @@ impl Render for InboxPage {
                 .children(card);
         };
         let body = self.render_run(&shown, run.is_none(), &split, alone, &p, window, cx);
+        if full {
+            let page = page
+                .child(self.run_backdrop(1.0, &p))
+                .capture_any_mouse_up(cx.listener(Self::keep_run_keys));
+            return self.render_full_page(page, top, body, &p, cx);
+        }
         let shown = match split.moving() {
             true => split.pane.opened,
             false => 1.0,

@@ -759,7 +759,7 @@ pub(super) fn describe_row(message: &SessionChatMessage) -> Option<String> {
             }
         }),
         SessionChatBlock::Text { text } => first_line(text).map(|line| format!("It wrote: {line}")),
-        SessionChatBlock::ImageRef { .. } => None,
+        SessionChatBlock::ImageRef { .. } | SessionChatBlock::SoundRef { .. } => None,
     })?;
     let mut line = line
         .chars()

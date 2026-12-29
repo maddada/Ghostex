@@ -31,7 +31,14 @@ pub(super) fn coordinator_hygiene_sweep_due(now: i64) -> bool {
         .is_ok()
 }
 
-pub(super) fn run_coordinator_hygiene_sweep(db: &rusqlite::Connection) {
+pub(super) fn run_coordinator_hygiene_sweep(
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+) -> Vec<SessionKey> {
+    let now_utc = chrono::Utc::now();
+    let now_iso = crate::presentation::now_iso();
+    let open_cloud_runs = crate::cloud_boxes::open_cloud_runs_for_db(db);
+    let mut changed_sessions = Vec::new();
     if let Ok(records) = coordinators::list_coordinators(db) {
         for coord in records {
             let key = coord.key();
@@ -52,19 +59,230 @@ pub(super) fn run_coordinator_hygiene_sweep(db: &rusqlite::Connection) {
                     let _ = coordinators::write_coordinator(db, &coord);
                 }
             }
+            sweep_finished_sleeping_threads(
+                db,
+                repository,
+                &key,
+                &now_iso,
+                now_utc,
+                &open_cloud_runs,
+                &mut changed_sessions,
+            );
         }
     }
     coordinators::prune_orphaned_item_outcome_rows(db);
     coordinators::prune_stale_read_grants(db, 7);
+    changed_sessions
 }
 
-/// Heuristic + explicit opt-in guard so long-lived reusable threads (installers, rebuilds, CI
-/// watchers, or threads reused across multiple finished items) stay open when an item finishes
-/// (Q1131).
+/// Resolves stale sleeping/closed threads whose attached items are all finished/dropped (idle
+/// >= 2h) or that reported >= 24h ago with no attached open items, skipping reusable threads,
+/// coordinators, open asks, unshown pages, active `task_wait`, and in-flight cloud runs
+/// (CDXC:Coordinators 2026-12-27 WK-4).
+fn sweep_finished_sleeping_threads(
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    coord_key: &SessionKey,
+    now_iso: &str,
+    now_utc: chrono::DateTime<chrono::Utc>,
+    open_cloud_runs: &[crate::cloud_boxes::OpenCloudRun],
+    changed_sessions: &mut Vec<SessionKey>,
+) {
+    let all_items = coordinators::list_work_items(db, coord_key).unwrap_or_default();
+    let parse_ts = |s: &str| {
+        chrono::DateTime::parse_from_rfc3339(s)
+            .ok()
+            .map(|dt| dt.with_timezone(&chrono::Utc))
+    };
+
+    if let Ok(open_local) = coordinators::list_open_threads_for(db, &coord_key.0, &coord_key.1) {
+        for thread in open_local {
+            let tkey = thread.key();
+            if tkey == *coord_key {
+                continue;
+            }
+            if coordinators::read_coordinator(db, &tkey.0, &tkey.1)
+                .ok()
+                .flatten()
+                .is_some()
+            {
+                continue;
+            }
+            if coordinators::task_wait::detail(&tkey.0, &tkey.1).is_some() {
+                continue;
+            }
+            let matches_local = |wt: &coordinators::WorkThread| {
+                wt.server_id.is_empty() && wt.project_id == tkey.0 && wt.session_id == tkey.1
+            };
+            let has_open_item = all_items.iter().any(|item| {
+                item.dropped_at.is_none()
+                    && item.finished_at.is_none()
+                    && item.status != "finished"
+                    && item.threads.iter().any(&matches_local)
+            });
+            if has_open_item {
+                continue;
+            }
+            let has_open_ask = all_items.iter().any(|item| {
+                item.dropped_at.is_none()
+                    && item.asks.iter().any(|ask| {
+                        ask.is_open()
+                            && !ask.withdrawn
+                            && ask.from_thread.as_ref().is_some_and(&matches_local)
+                    })
+            });
+            if has_open_ask
+                || coordinators::unshown_page_title_for_thread(db, coord_key, &tkey).is_some()
+            {
+                continue;
+            }
+            let session = repository.get_session(&tkey.0, &tkey.1).ok().flatten();
+            let title = session
+                .as_ref()
+                .map(coordinators::session_title_of)
+                .unwrap_or_default();
+            let runtime = session.as_ref().and_then(|s| s.get("runtimeSettings"));
+            if is_reusable_thread(&title, &thread.task, 0, runtime) {
+                continue;
+            }
+            if !open_cloud_runs.is_empty() {
+                let path = session
+                    .as_ref()
+                    .and_then(|s| {
+                        crate::worktree_sessions::read_worktree_session_marker(s)
+                            .map(|m| m.path)
+                            .or_else(|| s.get("cwd").and_then(Value::as_str).map(str::to_string))
+                    })
+                    .unwrap_or_default();
+                let norm = path.trim().trim_end_matches('/');
+                if !norm.is_empty()
+                    && open_cloud_runs
+                        .iter()
+                        .any(|r| r.worktree.trim().trim_end_matches('/') == norm)
+                {
+                    continue;
+                }
+            }
+            let live_state = coordinators::classify_thread_live(
+                session.as_ref(),
+                ThreadProgress::of(&thread),
+                now_iso,
+            );
+            let agent_exited = session
+                .as_ref()
+                .and_then(|s| s.pointer("/runtimeSettings/agentActivity/reason"))
+                .and_then(Value::as_str)
+                == Some("agentExited");
+            let eligible_state = matches!(
+                live_state,
+                ThreadState::Sleeping | ThreadState::Closed | ThreadState::Done
+            ) || (live_state == ThreadState::Waiting && agent_exited);
+            if !eligible_state {
+                continue;
+            }
+            let last_at = [
+                thread.reported_at.as_deref(),
+                Some(thread.updated_at.as_str()),
+                Some(thread.created_at.as_str()),
+            ]
+            .into_iter()
+            .flatten()
+            .filter_map(parse_ts)
+            .max();
+            let Some(last_at) = last_at else {
+                continue;
+            };
+            let idle = now_utc.signed_duration_since(last_at);
+            let has_finished_item = all_items.iter().any(|item| {
+                item.dropped_at.is_none()
+                    && (item.finished_at.is_some() || item.status == "finished")
+                    && item.threads.iter().any(&matches_local)
+            });
+            let due = ((has_finished_item || live_state == ThreadState::Closed || agent_exited)
+                && idle >= chrono::Duration::hours(2))
+                || (thread.reported_at.is_some() && idle >= chrono::Duration::hours(24));
+            if !due {
+                continue;
+            }
+            if set_thread_resolved(db, &tkey.0, &tkey.1, true).unwrap_or(false) {
+                coordinators::clear_read_grants(db, &tkey.0, &tkey.1);
+                if !changed_sessions.contains(&tkey) {
+                    changed_sessions.push(tkey);
+                }
+            }
+        }
+    }
+
+    if let Ok(remotes) = coordinators::list_remote_threads_for(db, coord_key) {
+        for remote in remotes {
+            if remote.resolved_at.is_some() {
+                continue;
+            }
+            let rkey = remote.key();
+            if is_reusable_thread(&remote.title, &remote.task, 0, None) {
+                continue;
+            }
+            if matches!(
+                remote.last_state.as_deref(),
+                Some("working" | "waiting" | "finished")
+            ) {
+                continue;
+            }
+            let matches_remote = |wt: &coordinators::WorkThread| {
+                wt.server_id == rkey.0 && wt.project_id == rkey.1 && wt.session_id == rkey.2
+            };
+            let has_open_item = all_items.iter().any(|item| {
+                item.dropped_at.is_none()
+                    && item.finished_at.is_none()
+                    && item.status != "finished"
+                    && item.threads.iter().any(&matches_remote)
+            });
+            let has_open_ask = all_items.iter().any(|item| {
+                item.dropped_at.is_none()
+                    && item.asks.iter().any(|ask| {
+                        ask.is_open()
+                            && !ask.withdrawn
+                            && ask.from_thread.as_ref().is_some_and(&matches_remote)
+                    })
+            });
+            if has_open_item || has_open_ask {
+                continue;
+            }
+            let last_at = [
+                remote.reported_at.as_deref(),
+                Some(remote.updated_at.as_str()),
+            ]
+            .into_iter()
+            .flatten()
+            .filter_map(parse_ts)
+            .max();
+            let Some(last_at) = last_at else {
+                continue;
+            };
+            let idle = now_utc.signed_duration_since(last_at);
+            let has_finished_item = all_items.iter().any(|item| {
+                item.dropped_at.is_none()
+                    && (item.finished_at.is_some() || item.status == "finished")
+                    && item.threads.iter().any(&matches_remote)
+            });
+            let due = ((has_finished_item || remote.last_state.as_deref() == Some("closed"))
+                && idle >= chrono::Duration::hours(2))
+                || (remote.reported_at.is_some() && idle >= chrono::Duration::hours(24));
+            if due {
+                let _ = coordinators::set_remote_thread_resolved(db, &rkey, true);
+            }
+        }
+    }
+}
+
+/// Explicit opt-in guard so reusable threads stay open when an item finishes (CDXC:Coordinators
+/// 2026-12-27 WK-4: relies on `runtimeSettings.reusableThread == true` or explicit title opt-in
+/// matching `finished_worker_backlog::says_keep`, never brief substring guesses or finished item
+/// count).
 pub(super) fn is_reusable_thread(
     title: &str,
-    task: &str,
-    finished_item_count: usize,
+    _task: &str,
+    _finished_item_count: usize,
     runtime_settings: Option<&Value>,
 ) -> bool {
     if runtime_settings
@@ -74,22 +292,10 @@ pub(super) fn is_reusable_thread(
     {
         return true;
     }
-    if finished_item_count >= 2 {
-        return true;
-    }
     let lower_title = title.to_ascii_lowercase();
-    let lower_task = task.to_ascii_lowercase();
-    [
-        "rebuild",
-        "installer",
-        "reusable",
-        "keep open",
-        "keep-open",
-        "put test build",
-        "brief-mac-rebuild",
-    ]
-    .iter()
-    .any(|kw| lower_title.contains(kw) || lower_task.contains(kw))
+    ["reusable", "keep open", "keep-open"]
+        .iter()
+        .any(|kw| lower_title.contains(kw))
 }
 
 /// Auto-resolves attached local and remote threads when their last active work item finishes,

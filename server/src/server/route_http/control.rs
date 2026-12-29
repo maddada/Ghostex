@@ -370,6 +370,16 @@ pub(super) async fn route_control_http(
         path if super::COLLAB_ENDPOINTS.contains(&path) => {
             super::handle_collab_http(&state, &caller, endpoint.path, request_id, &body_json).await
         }
+        crate::visual_pages::SEND_PAGE_TO_CLAUDE_ENDPOINT => {
+            crate::visual_pages::handle_send_page_to_claude_http(
+                &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
         path if crate::sharing::SHARING_ENDPOINTS.contains(&path) => {
             crate::sharing::handle_sharing_http(
                 state,

@@ -1,4 +1,4 @@
-//! The Messages group of OMP's and Pi's row panels in Settings > Agents, also shown for every custom
+//! The Messages row on OMP's and Pi's own pages in Settings > Agents, also shown for every custom
 //! agent that works like one of them: Messages sent while it works (Steer or After yield). One
 //! setting for all of them; gxserver passes it with each message it hands a busy OMP or Pi
 //! (server/src/session_chat_queue_runtime/pi_channel_send.rs, where the user's decision is).
@@ -20,14 +20,14 @@ pub(super) fn is_pi_like(agent: &AgentButton) -> bool {
     (agent.is_default && pi_like(&agent.agent_id)) || agent.icon.as_deref().is_some_and(pi_like)
 }
 
-/// Whether a search found the group's row, which opens the panels that hold it.
+/// Whether a search found the group's row, which opens the pages that hold it.
 pub(super) fn search_opens_pi(search: &TabSearch) -> bool {
     let section = search.section("agentList");
     section.is_searching && section.visible_keys.contains(MESSAGES_WHILE_WORKING)
 }
 
 impl AgentsTab {
-    /// The group's row, in the panel's own row shape (`panel_child`).
+    /// The group's row, in the page's own row shape (`panel_child`).
     pub(super) fn pi_messages_row(
         &mut self,
         p: &SettingsPalette,

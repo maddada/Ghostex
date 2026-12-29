@@ -29,6 +29,7 @@ pub enum PageAction {
     Unstar,
     Export,
     ExportPdf,
+    SendToClaude,
     Import,
     Light,
     Dark,
@@ -52,6 +53,7 @@ impl PageAction {
             Self::Star | Self::Unstar => "star",
             Self::Export => "exportPage",
             Self::ExportPdf => "exportPdf",
+            Self::SendToClaude => "sendToClaude",
             Self::Import => "importAnswers",
             Self::Light | Self::Dark => "pageTheme",
             Self::Reload => "reload",
@@ -70,6 +72,7 @@ impl PageAction {
             "star" if page["starred"] == true => Self::Unstar,
             "star" => Self::Star,
             "exportPage" => Self::Export,
+            "sendToClaude" => Self::SendToClaude,
             "importAnswers" => Self::Import,
             _ => return None,
         })
@@ -91,6 +94,7 @@ impl PageAction {
             Self::Unstar => "Unstar page",
             Self::Export => "Export page",
             Self::ExportPdf => "Export as PDF",
+            Self::SendToClaude => "Send to Claude",
             Self::Import => "Import answers",
             Self::Light => "Light theme",
             Self::Dark => "Dark theme",
@@ -114,6 +118,7 @@ impl PageAction {
             Self::Unstar => "titlebar/star-filled.svg",
             Self::Export => "titlebar/file-down.svg",
             Self::ExportPdf => "titlebar/file-text.svg",
+            Self::SendToClaude => "titlebar/send.svg",
             Self::Import => "titlebar/file-up.svg",
             Self::Light => "modals/settings/sun.svg",
             Self::Reload => "titlebar/reload.svg",
@@ -137,6 +142,9 @@ impl PageAction {
                 "Save this page as one file that anyone can open and answer in a browser."
             }
             Self::ExportPdf => "Save this page as a PDF, with your answers and notes.",
+            Self::SendToClaude => {
+                "Start a chat in which Claude puts a copy of this page on claude.ai. Only you can open it until you press Share there."
+            }
             Self::Import => "Send the agent the answers someone gave in an exported page.",
             Self::Reload => "Load this page again. What you picked and wrote stays.",
             _ => "",
@@ -259,7 +267,7 @@ pub fn more(offers: &PageOffers) -> Vec<PageAction> {
         .chain(star)
         .chain([PageAction::Export])
         .chain(offers.reload.then_some(PageAction::ExportPdf))
-        .chain([PageAction::Import])
+        .chain([PageAction::SendToClaude, PageAction::Import])
         .chain(theme)
         // Here and not in the page's right-click menu (CDXC:ContextMenus 2026-12-26 DECISION in
         // apps/desktop/src/cef/shell/browser_handlers.rs).

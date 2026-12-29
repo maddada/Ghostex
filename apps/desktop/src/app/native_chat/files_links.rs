@@ -207,7 +207,11 @@ impl NativeChatView {
         let mut path_actions: Vec<AnyElement> = Vec::new();
         if !path.is_empty() {
             let folder = row["icon"] == "folder";
-            let mut actions = vec![("copy", "titlebar/copy.svg", "Copy Path".to_string())];
+            let mut actions = vec![(
+                "copy",
+                "titlebar/copy.svg",
+                ghostex_gx_core::copy_path::copy_path_button(self.file_computer().as_deref()),
+            )];
             if self.file_locate_available() {
                 actions.push((
                     "locate",
@@ -217,6 +221,13 @@ impl NativeChatView {
                     } else {
                         "Open File Location".to_string()
                     },
+                ));
+            }
+            if !folder && self.file_downloadable(&path) {
+                actions.push((
+                    "download",
+                    "titlebar/download.svg",
+                    self.file_download_label(&path).to_string(),
                 ));
             }
             for (action, icon, tooltip) in actions {
@@ -241,10 +252,10 @@ impl NativeChatView {
                         })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            if action == "copy" {
-                                this.copy_file_path(&path, cx);
-                            } else {
-                                this.locate_file(&path, cx);
+                            match action {
+                                "copy" => this.copy_file_path(&path, cx),
+                                "download" => this.download_file(&path, cx),
+                                _ => this.locate_file(&path, cx),
                             }
                         }))
                         .into_any_element(),

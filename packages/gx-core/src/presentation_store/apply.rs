@@ -113,6 +113,7 @@ impl PresentationStore {
         side.chat_extensions = chat_extensions;
 
         let mut next = LoadedPresentation::from_snapshot(server_id.to_string(), snapshot);
+        next.from_read = origin == SnapshotOrigin::Read;
         for project in &mut next.projects {
             entry.overlays.rename_arriving_project(project);
         }
@@ -201,7 +202,8 @@ impl PresentationStore {
             // "current" with them. Answered as `NotLoaded` rather than as a stale revision,
             // because that is the outcome the caller already handles by resubscribing without
             // `lastRevision`, which is exactly what these rows need.
-            PresentationState::Loaded(loaded) if loaded.last_seen => {
+            // Nor are a link's rows the list this revision stands for (`from_read`).
+            PresentationState::Loaded(loaded) if loaded.last_seen || loaded.from_read => {
                 ChangeSummary::ignored(IgnoredReason::NotLoaded)
             }
             PresentationState::Loaded(loaded) => {
@@ -640,5 +642,34 @@ fn update_domain_project_icon(
         None => {
             icons.remove(project_id);
         }
+    }
+}
+
+#[cfg(test)]
+mod link_rows_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// A link's list has no notes under the same revision, so taking it for the whole list would
+    /// leave them out and a save in the empty Note dialog would write over them.
+    #[test]
+    fn a_links_rows_are_never_confirmed_as_the_whole_list() {
+        let machine = MachineId::Remote("remote-arch".to_owned());
+        let list = || -> PresentationSnapshot {
+            serde_json::from_value(json!({
+                "revision": 7,
+                "generatedAt": "2026-12-28T00:00:00.000Z",
+                "projects": [], "groups": [], "sessions": [],
+            }))
+            .expect("a snapshot")
+        };
+        let mut store = PresentationStore::default();
+        store.apply_snapshot(&machine, "S1", list(), SnapshotOrigin::Read);
+        let current = store.apply_snapshot_current(&machine, "S1", 7);
+        assert_eq!(current.ignored, Some(IgnoredReason::NotLoaded));
+        // The whole list the stream then sends counts as current again.
+        store.apply_snapshot(&machine, "S1", list(), SnapshotOrigin::Stream);
+        let current = store.apply_snapshot_current(&machine, "S1", 7);
+        assert_eq!(current.ignored, None);
     }
 }
