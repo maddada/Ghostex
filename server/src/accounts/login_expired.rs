@@ -819,17 +819,23 @@ pub(crate) fn heal(state: &AppState, db: &rusqlite::Connection) -> Result<(), Do
     Ok(())
 }
 
-/// Whether a running chat is mid-turn, waiting on an approval/question, or running background
-/// work, so an automatic recovery restart must leave it alone until it is idle.
-pub(crate) fn session_busy(state: &AppState, session: &Value) -> bool {
+/// Whether a running chat is mid-turn or waiting on an approval/question, so a sign-in restart
+/// from Settings > Accounts or another card must not put it to sleep mid-turn.
+pub(crate) fn session_in_turn(session: &Value) -> bool {
     let now = Utc::now().to_rfc3339();
+    crate::presentation::presentation_activity(session, &now) == "working"
+        || crate::session_approval::session_awaits_approval(session, &now)
+        || crate::session_approval::session_awaits_answer(session)
+}
+
+/// Whether a running chat is mid-turn, waiting on an approval/question, or running background
+/// work, so an automatic recovery pass (without a user click) must leave it alone until idle.
+fn session_busy_for_recovery(state: &AppState, session: &Value) -> bool {
     let (Some(pid), Some(sid)) = (session["projectId"].as_str(), session["sessionId"].as_str())
     else {
         return false;
     };
-    crate::presentation::presentation_activity(session, &now) == "working"
-        || crate::session_approval::session_awaits_approval(session, &now)
-        || crate::session_approval::session_awaits_answer(session)
+    session_in_turn(session)
         || crate::session_details::session_has_running_background_work(state, pid, sid, session)
 }
 
@@ -1072,7 +1078,11 @@ async fn restart_account_holds(
                 .collect()
         };
         let initial = collect_running_held(&repo);
-        if initial.is_empty() || initial.iter().any(|row| session_busy(&check_state, row)) {
+        if initial.is_empty()
+            || initial
+                .iter()
+                .any(|row| session_busy_for_recovery(&check_state, row))
+        {
             return None;
         }
         let mut keys: Vec<(String, String)> = initial
@@ -1104,7 +1114,9 @@ async fn restart_account_holds(
         }
         let fresh = collect_running_held(&repo);
         if fresh.is_empty()
-            || fresh.iter().any(|row| session_busy(&check_state, row))
+            || fresh
+                .iter()
+                .any(|row| session_busy_for_recovery(&check_state, row))
             || fresh.iter().any(|row| {
                 let Some(pair) = row["projectId"]
                     .as_str()
@@ -1258,7 +1270,7 @@ async fn restart_own_login_hold(
         let row = repo.get_session(&pid, &sid).ok()??;
         if row["lifecycleState"].as_str() != Some("running")
             || !holds_login_expired(&row)
-            || session_busy(&check_state, &row)
+            || session_busy_for_recovery(&check_state, &row)
             || super::long_token::night_cover::checks_chat(&pid, &sid)
         {
             return None;
@@ -1374,7 +1386,7 @@ pub(crate) fn release_hold_if_proven(
             return Ok(false);
         };
         let is_running = row["lifecycleState"].as_str() == Some("running");
-        if is_running && session_busy(state, &row) {
+        if is_running && session_busy_for_recovery(state, &row) {
             return Ok(false);
         }
         if !hold_proven_ready(state, db, repo, &row, provider, hold_at) {
