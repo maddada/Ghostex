@@ -2074,7 +2074,7 @@ pub(super) async fn route_sessions_http(
             endpoint.path,
             request_id,
             body_json,
-            move |repository, _db, params, _| hold_sessions_awake(repository, params),
+            move |repository, db, params, _| hold_sessions_awake(db, repository, params),
         ).await,
         "/api/holdSessionChatGrid" => handle_domain_http(
             state.clone(),

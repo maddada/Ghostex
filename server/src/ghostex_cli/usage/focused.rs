@@ -1095,7 +1095,10 @@ the part that needs their hands (Touch ID or fingerprint, clicking Approve, sign
 browser window that opened). It takes the session's next Q tag and stays until the user presses
 Done or you clear it, even if the chat is cleared. The user reads it with nothing else on screen,
 often in another chat: its title names what it is about ("Run the signing setup on this computer"),
-never "it", "this" or "that" without the thing. --command shows as a chip the user clicks to copy.
+never "it", "this" or "that" without the thing. --command shows as a chip the user clicks to copy;
+one of several lines can be read in full on the opened card. --command and --detail take up to
+2,000 characters each and more is refused: save a longer command as a script file and give the
+line that runs it.
 --window <id|app>: on a Mac, when the step happens in another window on this computer (a browser
 sign-in, system prompt or app dialog), pass that window's numeric id or app name (if an app has
 several windows open, pass its numeric id). Tapping the notification on the phone

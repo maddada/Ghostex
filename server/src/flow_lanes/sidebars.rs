@@ -8,8 +8,8 @@ use ghostex_gx_core::flow_lanes::{flow_list, FlowCopies, FlowDocument, FlowList}
 use ghostex_gx_core::protocol::PresentationSnapshot;
 use ghostex_gx_core::unified_sidebar::unified_lane_inputs;
 use ghostex_gx_core::{
-    hidden_items_from_storage, Core, MachineId, SessionSortMode, SidebarHiddenItems, SidebarInputs,
-    SidebarSettings, SidebarViewModel, HIDDEN_ITEMS_STORAGE_KEY,
+    hidden_items_from_storage, Core, MachineId, ProjectJoining, SessionSortMode,
+    SidebarHiddenItems, SidebarInputs, SidebarSettings, SidebarViewModel, HIDDEN_ITEMS_STORAGE_KEY,
 };
 use serde_json::Value;
 
@@ -49,8 +49,9 @@ pub fn list_from_sidebars(
         .iter()
         .map(|(machine, ..)| machine.clone())
         .collect();
-    let core = Core::reading(computers, now_ms);
+    let mut core = Core::reading(computers, now_ms);
     let list_inputs = list_inputs(settings, client_storage);
+    core.set_project_joining(ProjectJoining::of(&list_inputs.settings));
     let views: Vec<(MachineId, SidebarViewModel)> = machines
         .into_iter()
         .map(|machine| {

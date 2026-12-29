@@ -3,6 +3,17 @@
 ## Unreleased
 
 - **Let every chat of a project start leads.** Turn on **Enable leads for this project** in Settings > Projects, on the project's page under Power User Flags. You no longer have to ask for it in each chat. It is off at first, because leads use far more tokens than coordinators, and only you can turn it on ([#1697](https://github.com/maddada/Ghostex/issues/1697)).
+- **P0 to P3 have their own light colors.** Every rating stands in the same place, right before the time. Point at it to read how high it is; on the phone, hold the row.
+- **x2 instead of 2 times.** A suggestion that several agents came across says x2 or x3 left of its rating, and keeps its time.
+- **Short times.** How long ago something came is never longer than three characters: 45m, 6h, 1d, 7w.
+
+### 🌊 Ghostex Flow
+
+- **Empty new chats close by themselves after a restart too.** One that was open when you quit stayed under Drafts for good. Now it goes once you go to another project or close its pane, if there is still nothing in it and you never opened it on your phone, on another computer or as a terminal.
+
+### 🩹 Fixes
+
+- **Dropping files into Ghostex works on KDE Plasma.** Files dragged from Dolphin or other file managers now drop onto the chat box and sidebar rows instead of doing nothing ([#3073](https://github.com/maddada/Ghostex/issues/3073)).
 
 ## 15.0.2 - 2026-12-29
 

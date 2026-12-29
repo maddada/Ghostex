@@ -38,6 +38,30 @@ const KEPT_FOR_MS: i64 = ghostex_gx_chat_core::extras::recent_answers::RECENT_KE
 /// than they carried unread.
 const KEPT_MOST: usize = MAX_UNSEEN_CARDS;
 
+/// Why a card's command is refused, or `None` when it fits.
+///
+/// CDXC:Notifications 2026-12-29 DECISION:
+/// Issue #3212: a 14 KB sudo script was cut to its first 2,000 characters without a word, and Copy gave the user a script that stopped in the middle. The user picked "Repair it" (Q3570): refuse it instead of cutting it, say to use a script file, and keep the limit of 2,000. Never store part of a command.
+pub(crate) fn command_refusal(command: &str) -> Option<String> {
+    let count = command.trim().chars().count();
+    (count > MAX_COMMAND_CHARS).then(|| {
+        format!(
+            "--command has {count} characters and the most is {MAX_COMMAND_CHARS}. Nothing was added. Save the command as a script file and give the one line that runs it, for example --command \"sudo bash /path/to/script.sh\"."
+        )
+    })
+}
+
+/// `detail` within what a to-do holds, its cut marked with "…": only for a question Ghostex files
+/// out of an agent's own question tool, where a refusal would keep it from the user.
+pub(crate) fn shortened_detail(detail: &str) -> String {
+    let detail = detail.trim();
+    if detail.chars().count() <= MAX_DETAIL_CHARS {
+        return detail.to_string();
+    }
+    let kept: String = detail.chars().take(MAX_DETAIL_CHARS - 1).collect();
+    format!("{}\u{2026}", kept.trim_end())
+}
+
 /// One thing only the user can do.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -876,6 +900,15 @@ impl NewItem {
         {
             return Err(DomainStateError::bad_request(refusal));
         }
+        if let Some(refusal) = command_refusal(&self.command) {
+            return Err(DomainStateError::bad_request(refusal));
+        }
+        let detail_chars = self.detail.trim().chars().count();
+        if detail_chars > MAX_DETAIL_CHARS {
+            return Err(DomainStateError::bad_request(format!(
+                "--detail has {detail_chars} characters and the most is {MAX_DETAIL_CHARS}. Nothing was added. Save a long script or text as a file and link it in --detail, or put it on a Live page (`ghostex visual guide`)."
+            )));
+        }
         let recommended = self.recommended.trim();
         let recommended = if recommended.is_empty() {
             String::new()
@@ -900,13 +933,8 @@ impl NewItem {
         Ok(Self {
             title,
             answer_details: super::answer_details::answer_detail_params(&answer_details),
-            detail: self.detail.trim().chars().take(MAX_DETAIL_CHARS).collect(),
-            command: self
-                .command
-                .trim()
-                .chars()
-                .take(MAX_COMMAND_CHARS)
-                .collect(),
+            detail: self.detail.trim().to_string(),
+            command: self.command.trim().to_string(),
             answers,
             recommended,
             free_text: self.free_text,

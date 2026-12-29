@@ -236,6 +236,14 @@ async fn private_mesh_participant() {
                 crate::connected_computers::unregister(id);
                 json!({"open":open})
             }
+            // What Settings writes for the computers saved on this one.
+            "save" => {
+                let file = crate::shared_settings_file::shared_settings_path(&state.paths);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                let settings = json!({"remoteMachines":ask["rows"]});
+                std::fs::write(file, settings.to_string()).unwrap();
+                json!({})
+            }
             "removeSaved" => {
                 pairs::forget_computer(&state.paths, ask["target"].as_str().unwrap());
                 json!({})

@@ -11,6 +11,8 @@ use super::constants::{AGENT_TUI_CLEAR_INPUT_LINE, BRACKETED_PASTE_END, BRACKETE
 pub(crate) struct TestTerminal {
     /// `None` draws the input box; `Some` returns the fixed screen, with `Some(None)` unreadable.
     pub(crate) screen: Option<Option<String>>,
+    /// It ended. `screen` is `Some(None)` then.
+    pub(crate) gone: bool,
     /// How often the screen was read.
     pub(crate) captures: usize,
     /// What the input box shows.
@@ -45,6 +47,11 @@ pub(crate) fn open(name: &str, terminal: TestTerminal) {
     TERMINALS.with(|terminals| {
         terminals.borrow_mut().insert(name.to_string(), terminal);
     });
+}
+
+/// Whether no process of the terminal opened as `name` is left; `None` when it is no test terminal.
+pub(crate) fn is_gone(name: &str) -> Option<bool> {
+    TERMINALS.with(|terminals| terminals.borrow().get(name).map(|terminal| terminal.gone))
 }
 
 /// The terminal opened as `name`, as it is now.

@@ -1674,7 +1674,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // CDXC:RemoteMachines 2026-11-03 WHY: a coordinator's threads on another computer are linked on the coordinator's own computer, by its own CLI, so only this computer's clients may change them.
         "/api/linkRemoteCoordinatorThread"
         | "/api/updateRemoteCoordinatorThread"
-        | "/api/listRemoteCoordinatorThreads" => full_local(path),
+        | "/api/listRemoteCoordinatorThreads"
+        // Which computer's coordinator leads a project (coordinators/joined_main.rs): asks the connected computers, so only this computer's own clients ask it.
+        | crate::coordinators::joined_main::JOINED_MAIN_ENDPOINT => full_local(path),
         /*
         CDXC:Notifications 2026-10-31 WHY:
         A phone registers its push token over the link it already uses, the SSH or Easy Connect forward to the loopback listener with the bearer token; no other listener serves it. The token is a send credential, so the route never answers on the remote listener.
