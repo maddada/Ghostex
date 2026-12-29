@@ -9,6 +9,9 @@
   const desktop = () => !shared() && (host() === 1 || host() === 2);
   let native = null;
   let looking = Promise.resolve();
+  // Only Apple's video hardware is known to stop on such a recording (convert.rs
+  // `breaks_mac_decoder`). Elsewhere Play starts at once, also while the copy is being made.
+  const waitsForCopy = /Mac|iPhone|iPad/.test(navigator.platform);
   const tag = (name, text, cls) => {
     const el = document.createElement(name);
     if (text) el.textContent = text;
@@ -298,6 +301,8 @@
         if (answer !== 'gone' && !inView()) return ready();
         show('playing');
       }
+      // Nothing failed yet: it starts with the copy, or as it is when none could be made.
+      if (before && (answer === 'ok' || answer === 'repaired')) return load();
       if (answer === 'gone' && copies[copy] !== films[copy]) {
         copies[copy] = films[copy];
         return load();
@@ -393,7 +398,12 @@
         return systemVideo();
       }
       tries = confirmed = failedAt = 0;
-      if (coming && copies[copy] === films[copy]) return recover(3, true);
+      if (waitsForCopy && coming && copies[copy] === films[copy]) {
+        // Some browsers let a video start later only if this press started it once.
+        video.play().catch(() => {});
+        video.pause();
+        return recover(3, true);
+      }
       load(!video.error);
     }
     function load(keep) {
@@ -407,6 +417,8 @@
       const attempt = ++last;
       video.play().catch((e) => {
         if (state !== 'playing' || last !== attempt || e.name === 'AbortError') return;
+        // Refused without a press: that is no broken video, and a new address has no source yet.
+        if (e.name === 'NotAllowedError') return ready();
         if (video.error || video.networkState === 3) broke();
         else ready(); // The browser wants another press.
       });
