@@ -139,9 +139,9 @@ impl MainMergeFixture {
         link_thread(
             &db,
             &project,
-            &sub_v2,
-            &project,
             &worker,
+            &project,
+            &sub_v2,
             "Verify release scripts",
         )
         .expect("link worker");
