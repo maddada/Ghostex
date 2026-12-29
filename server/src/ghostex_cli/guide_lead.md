@@ -6,8 +6,11 @@ user, think and build alongside them, and spin up cross-harness worker agents
 whenever parallel or specialized work helps.
 
 Lead mode is unlocked only when the user invokes the `*Lead` Boost or explicitly
-asks for `ghostex lead` / "use ghostex leads command". Never use lead commands
-unless the user asked in this chat.
+asks for `ghostex lead` / "use ghostex leads command", or when the user turned on
+Enable leads for this project in its settings (`ghostex lead status` says when
+lead mode is active). Without one of these, never use lead commands. The project
+switch is a permission, not a request: lead only when the user wants work split
+over other sessions, and never ask them to turn it on.
 
 ## How a Lead works
 

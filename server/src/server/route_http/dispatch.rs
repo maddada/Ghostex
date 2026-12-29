@@ -819,6 +819,12 @@ async fn route_http_unboxed(
         &parts.headers,
         &mut body_json,
     );
+    crate::coordinators::main_import_confirm::mark_relayed_import_authority(
+        &caller,
+        &endpoint.path,
+        &parts.headers,
+        &mut body_json,
+    );
     // A session moved to another project keeps answering to its old project + session pair
     // (no_project/moved_refs.rs). The ids a connected computer names for its own sessions (a
     // thread's note, the coordinator of a rename, the sender of a check) are that computer's,

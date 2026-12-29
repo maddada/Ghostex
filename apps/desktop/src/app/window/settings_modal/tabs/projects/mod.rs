@@ -5,6 +5,7 @@
 //! CDXC:Projects 2026-06-19-12:11 SEE-ALSO: the page edits project metadata only and never offers project deletion.
 mod cloud_box;
 mod items;
+mod leads;
 mod linear_key;
 mod own_values;
 mod preview;
@@ -73,6 +74,7 @@ pub(crate) struct ProjectsTab {
     /// The setup file of each project whose page was opened (none until read).
     setup_files: HashMap<String, Option<SetupFile>>,
     linear: linear_key::LinearKeys,
+    leads: leads::ProjectLeads,
     cloud_box: cloud_box::ProjectCloudBoxState,
     more_menu: Option<OpenMenu>,
     preview_applied: bool,
@@ -98,6 +100,7 @@ impl ProjectsTab {
             save_number: 0,
             setup_files: HashMap::new(),
             linear: Default::default(),
+            leads: Default::default(),
             cloud_box: Default::default(),
             more_menu: None,
             preview_applied: false,
@@ -168,8 +171,9 @@ impl ProjectsTab {
             && let Some(current) = current
         {
             self.open_project = Some(current.project_id.clone());
-            // Its first group is under the project's name: start there.
-            if section != "projectCloudBox" {
+            // Its first group is under the project's name: start there. The others are scrolled to,
+            // which also opens the Power User Flags.
+            if section != "projectCloudBox" && section != leads::SECTION {
                 tracker.pending_scroll = None;
             }
         }
@@ -247,6 +251,7 @@ impl Render for ProjectsTab {
         self.settle_saves(&projects);
         let projects = self.listed_projects(projects, &custom_views, beads_on);
         self.ensure_linear_keys(cx);
+        self.ensure_project_leads(cx);
         // The project Settings opened from, else the first one.
         let current = projects
             .iter()

@@ -79,7 +79,6 @@
       moved = 0,
       watch = 0,
       broken = false,
-      preparing = 0,
       rect = '',
       pulse = 0;
     // Every copy of the recording this viewer can try, best first. A phone starts with H.264, which
@@ -97,6 +96,8 @@
     add(video.dataset.gxWebm);
     add(video.dataset.gxH264);
     add(src);
+    // The addresses the page names. A copy that took a film's place (reach) can go away again.
+    const films = copies.slice();
     let copy = 0;
     const isLocal = url && url.origin === new URL(location.href).origin;
     function send(action, extra) {
@@ -146,9 +147,27 @@
         button('More ways to watch', () => choices(true)),
       ]);
     }
+    function inView() {
+      const b = frame.getBoundingClientRect();
+      return !document.hidden && b.bottom > 0 && b.top < innerHeight;
+    }
+    function gone(answer) {
+      copy = 0;
+      show('offline', 'Video unavailable', [button('Try again', start, '', 'start')]);
+      overlay.append(
+        tag(
+          'span',
+          answer === 'ended'
+            ? 'This page is no longer shared.'
+            : shared()
+              ? 'The sender’s computer no longer has this video.'
+              : 'The video file was moved, changed or deleted.'
+        )
+      );
+    }
     // Whether the video's server answers: 'ok', 'gone' (it no longer has the file), 'preparing'
     // (it is making a copy this browser can decode), 'repaired' (that copy took this one's place)
-    // or 'down'.
+    // or 'down'; for a visitor also 'ended' (the page is no longer shared).
     async function reach(code) {
       const slot = copy;
       const at = absolute(copies[slot]);
@@ -162,8 +181,20 @@
           return 'ok';
         }
         if (shared()) {
-          const r = await fetch(at.href, { method: 'HEAD', cache: 'no-store', signal });
-          return r.ok ? 'ok' : r.status === 404 || r.status === 410 ? 'gone' : 'down';
+          // MediaError.MEDIA_ERR_DECODE: ask for a copy too (sharing/proxy.rs).
+          const r = await fetch(at.href + (code === 3 ? '/check' : ''), {
+            method: code === 3 ? 'GET' : 'HEAD',
+            cache: 'no-store',
+            signal,
+          });
+          if (!r.ok) return r.status === 404 ? 'gone' : r.status === 410 ? 'ended' : 'down';
+          if (code !== 3) return 'ok';
+          const a = await r.json();
+          if (a.video) {
+            copies[slot] = a.video;
+            return 'repaired';
+          }
+          return a.preparing ? 'preparing' : 'ok';
         }
         // A page read through a connected computer has its addresses under /linked/<computer>.
         const root = location.pathname.slice(0, location.pathname.indexOf('/visual/'));
@@ -200,7 +231,7 @@
       broken = true;
       const attempt = ++last;
       const stale = () => {
-        if (state !== 'playing' || last !== attempt) return true;
+        if ((state !== 'playing' && state !== 'preparing') || last !== attempt) return true;
         // Code 0 is a stall: the reader may press pause meanwhile. An error pauses by itself.
         if (code || !video.paused) return false;
         broken = false;
@@ -212,21 +243,37 @@
       if (wait === undefined) return connectionLost();
       await new Promise((done) => setTimeout(done, wait));
       if (stale()) return;
-      const answer = await reach(code);
+      let answer = await reach(code);
       if (stale()) return;
+      if (answer === 'preparing') {
+        show('preparing', 'Getting this video ready…');
+        overlay.append(
+          tag('span', 'It plays by itself once it is ready. A long video can take a few minutes.'),
+          button('Cancel', ready, 'gx-v-back')
+        );
+        // The server ends a copy that takes too long, so this wait ends too.
+        for (let missed = 0; answer === 'preparing' || (answer === 'down' && ++missed < 4); ) {
+          if (answer === 'preparing') missed = 0;
+          await new Promise((done) => setTimeout(done, 1000));
+          if (stale()) return;
+          answer = await reach(code);
+          if (stale()) return;
+        }
+        if (answer === 'down') return connectionLost();
+        // Never start with sound where the reader isn't looking.
+        if (answer !== 'gone' && !inView()) return ready();
+        show('playing');
+      }
+      if (answer === 'gone' && copies[copy] !== films[copy]) {
+        copies[copy] = films[copy];
+        return load();
+      }
       if ((answer === 'gone' || (answer === 'ok' && code > 2)) && copy + 1 < copies.length) {
         copy += 1;
         tries--;
         return load();
       }
-      if (answer === 'gone' || answer === 'preparing') {
-        copy = 0;
-        return show('offline', 'Video unavailable', [button('Try again', start, '', 'start')]);
-      }
-      if (answer === 'preparing' && ++preparing < 80) {
-        tries--;
-        return recover(code);
-      }
+      if (answer === 'gone' || answer === 'ended') return gone(answer);
       if (answer === 'ok' && code > 2) {
         copy = 0;
         if (++confirmed > 2) return choices(false);
@@ -311,7 +358,7 @@
       ) {
         return systemVideo();
       }
-      tries = confirmed = failedAt = preparing = 0;
+      tries = confirmed = failedAt = 0;
       load(!video.error);
     }
     function load(keep) {
@@ -343,8 +390,14 @@
       ready,
       reply(event, n) {
         if (event === 'time') current = n;
-        if (event === 'unavailable' && state === 'checking')
-          show('offline', 'Video unavailable', [button('Try again', () => choices(false))]);
+        if (event === 'unavailable' && state === 'checking') {
+          const attempt = last;
+          reach(0).then((answer) => {
+            if (state !== 'checking' || last !== attempt) return;
+            if (answer === 'gone') return gone();
+            show('offline', 'Couldn’t reach this video', [button('Try again', () => choices(false))]);
+          });
+        }
         if (event === 'ended' || event === 'opened') ready();
         if (event === 'size') confirm(n);
         if (event === 'failed' && state !== 'ready') {

@@ -229,6 +229,10 @@ pub fn handle_with_ids(
                 }]
             }
         }
+        ActionKind::InboxAnswer => {
+            super::inbox_catch_up::elsewhere::note(state, context, action);
+            Vec::new()
+        }
         // "Ask for changes" sent from the open page (the window, the Inbox's reader, the web app, the
         // phone): the app that took it says so, and the page is being updated everywhere at once.
         ActionKind::PageChangePending => {

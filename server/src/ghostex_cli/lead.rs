@@ -1,7 +1,7 @@
 //! `ghostex lead` (`ghostex leads`): hands-on Lead workflow over `/api/leadLinks`.
 //!
 //! Only unlocked when the user invokes the `*Lead` Boost or explicitly asks for `ghostex lead`
-//! / "use ghostex leads command" (enforced server-side in `agents/lead_links/consent.rs`).
+//! / "use ghostex leads command", or enabled leads for the project in its settings (enforced server-side in `agents/lead_links/consent.rs`).
 //! Intentionally excluded from `ghostex agent-guide` so ordinary sessions pay zero prompt tokens.
 
 use serde_json::{json, Value};
