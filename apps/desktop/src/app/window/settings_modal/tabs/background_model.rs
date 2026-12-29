@@ -19,8 +19,8 @@ use super::super::catalog::{SettingOption, settings_catalog};
 use super::super::fields::model_picker::{ModelPickerConfig, ModelPickerEvent, ModelPickerField};
 use super::super::fields::{
     ButtonVariant, CONTROL_HEIGHT, FieldStates, PageAction, RowSpec, SettingsPage, custom_note,
-    push_power_user_flags, reset_key, segmented_field, setting_row, settings_button,
-    settings_section, text_field, toggle_field, toggle_field_with,
+    keep_answer, last_answer, push_power_user_flags, reset_key, segmented_field, setting_row,
+    settings_button, settings_section, text_field, toggle_field, toggle_field_with,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -291,7 +291,7 @@ impl BackgroundModelTab {
             asking_label: None,
             label_tried: None,
             picker_error: None,
-            activity: None,
+            activity: last_answer("backgroundModel", None, "activity"),
             status_asked: false,
             testing: false,
             test_result: None,
@@ -584,8 +584,12 @@ impl BackgroundModelTab {
                 agent != default_text(TITLE_AGENT) || !model.is_empty() || !effort.is_empty(),
             );
             if let Some(activity) = self.activity.as_ref() {
-                mode_spec = mode_spec.hint(format_activity_line(activity));
+                keep_answer("backgroundModel", None, "activity", activity.clone());
             }
+            mode_spec = mode_spec.hint(match self.activity.as_ref() {
+                Some(activity) => format_activity_line(activity),
+                None => "Reading…".to_string(),
+            });
 
             let reset: PageAction<Self> = Rc::new(|page: &mut Self, _window, cx| {
                 page.test_result = None;
