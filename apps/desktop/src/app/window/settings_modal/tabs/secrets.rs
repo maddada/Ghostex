@@ -76,6 +76,8 @@ pub(crate) struct SecretsTab {
     fields: FieldStates,
     /// `None` until the first read answered.
     providers: Option<Vec<ProviderRow>>,
+    /// `providers` is this visit's own answer; until then their buttons wait.
+    own_answer: bool,
     cli_installed: bool,
     read_error: Option<String>,
     add_open: bool,
@@ -136,6 +138,7 @@ impl SecretsTab {
             store,
             fields: FieldStates::default(),
             providers,
+            own_answer: false,
             cli_installed,
             read_error: None,
             add_open: false,
@@ -287,8 +290,15 @@ impl SecretsTab {
                                 (providers.clone(), page.cli_installed),
                             );
                             page.providers = Some(providers);
+                            page.own_answer = true;
                         }
-                        Err(error) => page.read_error = Some(error),
+                        Err(error) => {
+                            // Known accounts make way for the error: they may be old.
+                            if !page.own_answer {
+                                page.providers = None;
+                            }
+                            page.read_error = Some(error);
+                        }
                     }
                     cx.notify();
                 });
@@ -450,7 +460,7 @@ impl SecretsTab {
                 24.0,
                 ButtonVariant::Ghost,
                 Some("Remove".into()),
-                false,
+                !self.own_answer,
                 move |page: &mut Self, _window, cx| page.remove(id.clone(), cx),
                 cx,
             );
@@ -662,7 +672,7 @@ impl SecretsTab {
                 label,
                 None,
                 ButtonVariant::Outline,
-                self.check_busy,
+                self.check_busy || !self.own_answer,
                 None,
                 move |page: &mut Self, _window, cx| page.check(id.clone(), cx),
                 cx,
