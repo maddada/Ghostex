@@ -24,11 +24,13 @@ use super::super::super::fields::{
 use super::super::super::model::SettingsTabId;
 use super::super::super::palette::SettingsPalette;
 use super::AgentsTab;
-use super::cli::ghost_icon_button;
+use super::cli::{ghost_icon_button, update_button_width};
 use super::icons;
 use super::logos::agent_icon_tile;
 use super::model::{AgentButton, HookStatus, hook_agent_id, last_used_label, supports_accept_all};
-use super::row_controls::{ROW_CONTROL_GAP, ROW_MODEL_WIDTH, ROW_PERMISSION_WIDTH};
+use super::row_controls::{
+    ROW_CONTROL_GAP, ROW_MODEL_WIDTH, ROW_MODEL_WIDTH_LEAST, ROW_PERMISSION_WIDTH,
+};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -50,18 +52,47 @@ fn custom_tag_color(p: &SettingsPalette) -> gpui::Rgba {
     }
 }
 
-/// Below this width of the list the two dropdowns take a line of their own: beside them and Update
-/// a version needs what is left.
+/// Below this width of the list the two dropdowns take a line of their own.
 const WIDE_LIST: f32 = 820.0;
-/// What a longer dropdown may take from the version, which then stands on two lines; the name
-/// ("Antigravity") needs the rest.
-const VERSION_GIVES: f32 = 30.0;
+/// What a row holds beside its name, Update and the two dropdowns: borders, sides, grip, logo,
+/// switch, arrow and gaps.
+const ROW_AROUND: f32 = 246.0;
+/// The least room for a name ("Antigravity"); its versions then stand on two lines.
+const ROW_NAME_ROOM: f32 = 74.0;
 /// The logo tile of a row and what is left of it, which the second line starts under.
 const NARROW_INDENT: f32 = 94.0;
 
-/// [`WIDE_LIST`] with What it may do as wide as the app's language needs it.
-fn wide_list(permission_width: f32) -> f32 {
-    WIDE_LIST + (permission_width - ROW_PERMISSION_WIDTH - VERSION_GIVES).max(0.0)
+/// Where a row's two dropdowns stand and how wide they are, the same for every row.
+#[derive(Clone, Copy, PartialEq)]
+struct RowLayout {
+    /// On a line of their own.
+    narrow: bool,
+    model: f32,
+    permission: f32,
+}
+
+impl RowLayout {
+    /// The model takes its whole width where the name, Update (as wide as `update`) and what the
+    /// agent may do leave it; they move below the name only where its least width has no room
+    /// either. `list` is `None` until the list was drawn once.
+    fn new(list: Option<gpui::Pixels>, update: f32, permission: f32) -> Self {
+        let layout = |narrow, model| Self {
+            narrow,
+            model,
+            permission,
+        };
+        let Some(list) = list.map(f32::from) else {
+            return layout(false, ROW_MODEL_WIDTH);
+        };
+        let fits = |model: f32| list - ROW_AROUND - update - permission - model >= ROW_NAME_ROOM;
+        if list < WIDE_LIST || !fits(ROW_MODEL_WIDTH_LEAST) {
+            layout(true, ROW_MODEL_WIDTH)
+        } else if fits(ROW_MODEL_WIDTH) {
+            layout(false, ROW_MODEL_WIDTH)
+        } else {
+            layout(false, ROW_MODEL_WIDTH_LEAST)
+        }
+    }
 }
 
 /// A row's second line, and what its tooltip says.
@@ -197,11 +228,10 @@ impl AgentsTab {
             window,
             cx,
         );
-        let wide_list = wide_list(permission_width);
-        let narrow = self
-            .list_width
-            .get()
-            .is_some_and(|width| f32::from(width) < wide_list);
+        let update_width = update_button_width(window);
+        let layout_at =
+            move |list: Option<gpui::Pixels>| RowLayout::new(list, update_width, permission_width);
+        let layout = layout_at(self.list_width.get());
         if !agents.is_empty() {
             let handle = self
                 .store
@@ -217,8 +247,7 @@ impl AgentsTab {
                     index,
                     status.as_ref(),
                     loading,
-                    narrow,
-                    permission_width,
+                    layout,
                     window,
                     cx,
                 );
@@ -244,7 +273,7 @@ impl AgentsTab {
             rows.push(list.into_any_element());
         }
         // The dropdowns' column names, over them while they sit on the row.
-        let columns = (!narrow && agents.iter().any(|agent| agent.enabled)).then(|| {
+        let columns = (!layout.narrow && agents.iter().any(|agent| agent.enabled)).then(|| {
             let column = |label: &'static str, width: f32| {
                 div()
                     .w(px(width))
@@ -257,8 +286,8 @@ impl AgentsTab {
             h_flex()
                 .gap(px(ROW_CONTROL_GAP))
                 .pr(px(COLUMNS_END))
-                .child(column("Model", ROW_MODEL_WIDTH))
-                .child(column("What it may do", permission_width))
+                .child(column("Model", layout.model))
+                .child(column("What it may do", layout.permission))
                 .into_any_element()
         });
         let section = settings_section(p, "Your agents", None, columns, rows);
@@ -275,9 +304,8 @@ impl AgentsTab {
                     let Some(now) = bounds.first().map(|bounds| bounds.size.width) else {
                         return;
                     };
-                    let is_narrow = |width: gpui::Pixels| f32::from(width) < wide_list;
                     let before = width.replace(Some(now));
-                    if before.is_some_and(is_narrow) != is_narrow(now) {
+                    if layout_at(before) != layout_at(Some(now)) {
                         let page = page.clone();
                         cx.defer(move |cx| {
                             let _ = page.update(cx, |_, cx| cx.notify());
@@ -499,11 +527,11 @@ impl AgentsTab {
         index: usize,
         status: Option<&HookStatus>,
         loading: bool,
-        narrow: bool,
-        permission_width: f32,
+        layout: RowLayout,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let narrow = layout.narrow;
         let agent_id = agent.agent_id.clone();
         let cli_agent = self.cli_agent_id(agent);
         let name = agent.name.clone();
@@ -551,13 +579,13 @@ impl AgentsTab {
                     .when(!narrow, |this| this.w(px(width)).flex_shrink_0())
                     .children(control)
             };
-            let model = match self.model_control(p, agent, ROW_MODEL_WIDTH, false, window, cx) {
+            let model = match self.model_control(p, agent, layout.model, false, window, cx) {
                 Some(super::row_controls::ModelControl::Pick { control, .. }) => Some(control),
                 _ => None,
             };
             let permission = (agent.icon.as_deref() != Some("acp")
                 && supports_accept_all(&agent.agent_id, agent.icon.as_deref()))
-            .then(|| self.permission_control(p, agent, permission_width, window, cx));
+            .then(|| self.permission_control(p, agent, layout.permission, window, cx));
             let empty = model.is_none() && permission.is_none();
             // Without a model the version line gets its room; What it may do keeps its own, so a
             // model stays under its column's name. With neither, the line gets both.
@@ -568,9 +596,9 @@ impl AgentsTab {
                         this.w_full().flex_wrap().pl(px(NARROW_INDENT)).pb(px(12.0))
                     })
                     .when(!narrow, |this| this.flex_shrink_0())
-                    .children(model.map(|model| slot(ROW_MODEL_WIDTH, Some(model))))
+                    .children(model.map(|model| slot(layout.model, Some(model))))
                     .when(!narrow || permission.is_some(), |this| {
-                        this.child(slot(permission_width, permission))
+                        this.child(slot(layout.permission, permission))
                     })
             })
         });

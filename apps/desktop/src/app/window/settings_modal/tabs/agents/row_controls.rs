@@ -14,7 +14,12 @@ use serde_json::Value;
 
 /// How wide the two are on a row of the list, and the gap between them.
 /// What it may do grows with the app's language ([`AgentsTab::permission_width`]).
-pub(super) const ROW_MODEL_WIDTH: f32 = 196.0;
+/// The model's fits "Gemini 4 Neon · Medium", and gives way to the least where a longer language
+/// needs the room.
+pub(super) const ROW_MODEL_WIDTH: f32 = 215.0;
+pub(super) const ROW_MODEL_WIDTH_LEAST: f32 = 196.0;
+/// The same on an agent's own page, with its logo.
+pub(super) const PAGE_MODEL_WIDTH: f32 = 240.0;
 pub(super) const ROW_PERMISSION_WIDTH: f32 = 190.0;
 /// "Ask for risky things" in the longest language fits.
 const PERMISSION_WIDTH_MAX: f32 = 290.0;

@@ -19,7 +19,7 @@ use super::model::{
     inherit_value, non_cli_mode_family, preferred_interface_override_options, session_mode_native,
     session_mode_options, supports_accept_all, supports_chat_view,
 };
-use super::row_controls::ModelControl;
+use super::row_controls::{ModelControl, PAGE_MODEL_WIDTH};
 use super::select::DropdownOption;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Context, InteractiveElement as _, IntoElement,
@@ -582,7 +582,7 @@ impl AgentsTab {
                     }
                 }
             }
-            match self.model_control(p, agent, SELECT_WIDTH, true, window, cx) {
+            match self.model_control(p, agent, PAGE_MODEL_WIDTH, true, window, cx) {
                 Some(ModelControl::Pick {
                     control,
                     description,
