@@ -196,12 +196,12 @@ impl MediaGenPage {
             .collect()
     }
 
-    pub(super) fn first_spec(&self, cx: &App) -> Option<String> {
+    pub(super) fn first_spec(&self) -> Option<String> {
         if self.typed_model.is_some() {
             return self.typed_model.clone();
         }
         if self.kind == GenKind::Audio {
-            return self.active_sound_model(cx).map(|model| model.spec.clone());
+            return self.active_sound_model().map(|model| model.spec.clone());
         }
         self.selected_model
             .clone()
@@ -262,7 +262,7 @@ impl MediaGenPage {
 
     /// The price of what would be made now.
     pub(super) fn price_now(&self, cx: &App) -> Option<String> {
-        let spec = self.first_spec(cx)?;
+        let spec = self.first_spec()?;
         Some(match self.model_of(&spec) {
             Some(model) => self.price_of(model, self.count_now(), cx),
             None => tr("Price unknown").to_string(),
@@ -284,6 +284,10 @@ impl MediaGenPage {
         }
         if opens && menu == BarMenu::Model {
             self.bar.finds_chosen.set(true);
+            // A list can only scroll once it has been drawn, so the first opening draws twice.
+            cx.on_next_frame(window, |_, window, cx| {
+                cx.on_next_frame(window, |_, _, cx| cx.notify());
+            });
             self.bar.search.update(cx, |search, cx| {
                 search.set_value("", window, cx);
                 search.focus(window, cx);

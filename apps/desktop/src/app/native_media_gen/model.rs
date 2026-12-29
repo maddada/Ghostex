@@ -451,7 +451,7 @@ impl MediaGenPage {
         }
         let prompt = self.prompt_text(cx);
         let source = self.ref_image_input.read(cx).value().trim().to_string();
-        let model = self.first_spec(cx);
+        let model = self.first_spec();
         let missing = if prompt.is_empty() {
             Some(tr("Write what you want first."))
         } else if self.kind == GenKind::Edit && source.is_empty() {
