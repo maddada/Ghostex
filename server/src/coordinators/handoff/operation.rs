@@ -1051,7 +1051,7 @@ pub(crate) async fn handle_role_handoff_http(
                             .as_ref()
                             == Some(&source_key)
                         {
-                            set_main_coordinator(&db, &repository, &target_key)?
+                            hand_over_main_coordinator(&db, &repository, &source_key, &target_key)?
                         } else {
                             Vec::new()
                         };
