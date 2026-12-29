@@ -163,7 +163,7 @@ fn show(
     let mut probe = state.clone();
     let command = match text(&command, "type") == items::REPLY {
         true => items::reply_command(&probe, context, &command)?,
-        false => command,
+        false => items::with_note(&command),
     };
     let action = serde_json::from_value::<UserAction>(command).ok()?;
     let action = crate::extras::inbox_undo::plain(&action).into_owned();

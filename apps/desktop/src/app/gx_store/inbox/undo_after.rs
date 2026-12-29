@@ -84,7 +84,7 @@ impl GhostexGpuiApp {
             return;
         };
         let written = match (&held.reply, held.answers.as_slice()) {
-            (Some((write, _)), [(_, item)]) => Some((item.clone(), *write)),
+            (Some(reply), [(_, item)]) => Some((item.clone(), reply.write)),
             _ => None,
         };
         // A run the reader left takes its own step back too.

@@ -365,8 +365,7 @@ impl InboxPage {
                 "Send",
                 0.0,
             );
-            let row = row.clone();
-            presses.push(Box::new(move |this, _, cx| this.send_run_ticks(&row, cx)));
+            presses.push(Box::new(|this, _, cx| this.run_send_reply(cx)));
         } else if row["multiple"] != true {
             for (place, answer) in run_item_answers(&row).iter().enumerate() {
                 let label = short_label(&answer_words(answer).0);

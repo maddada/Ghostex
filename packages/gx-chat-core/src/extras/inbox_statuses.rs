@@ -522,7 +522,7 @@ fn seen_row(note: &Value, answer: &str, at: i64, now_ms: i64) -> Value {
         "availability": text(note, "availability"),
         "detailsBody": crate::transcript::native_markdown::ask_markdown(for_agents),
         "statusAction": action_of(note),
-        "readOnly": super::recent_answers::read_only(&[], ""),
+        "readOnly": super::recent_answers::read_only(&[], "", ""),
         "showInChat": Value::Null,
         // Back under Statuses, unseen (`mark_note_seen`).
         "markUnread": { "type": "markInboxUnread", "statusId": id },
@@ -1160,7 +1160,7 @@ fn settled_note_recent_row(at: i64, row: &Value, now_ms: i64) -> Value {
         "availability": row["availability"],
         "detailsBody": row["detailsBody"],
         "statusAction": row["statusAction"],
-        "readOnly": super::recent_answers::read_only(&[], ""),
+        "readOnly": super::recent_answers::read_only(&[], "", ""),
         "showInChat": Value::Null,
         "markUnread": if status_id.is_empty() {
             Value::Null

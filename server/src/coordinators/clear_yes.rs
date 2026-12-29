@@ -229,6 +229,41 @@ pub(crate) fn approval_in(asked: &str, answer: &str) -> Approval {
     }
 }
 
+/// [`approval_in`] for an answer with the user's own words beside it, read as a page's note is. One
+/// as long as what is kept of it may have lost its end, so it is never read as a yes.
+pub(crate) fn approval_with_note(asked: &str, answer: &str, note: &str) -> Approval {
+    let answer = approval_in(asked, answer);
+    if note.trim().is_empty() {
+        return answer;
+    }
+    let cut = note.chars().count() >= super::work::MAX_NOTE_CHARS;
+    let note = if cut {
+        Approval::Neither
+    } else {
+        approval_in("", note)
+    };
+    together(&[answer, note], true)
+}
+
+/// Whether the user's `note` beside a yes leaves that yes standing: none, or a yes itself. Any other
+/// ("not before Friday") ties it to something, so what the yes would start waits.
+pub(crate) fn note_agrees(note: &str) -> bool {
+    approval_with_note("", "Yes", note) == Approval::Yes
+}
+
+/// What several answers say as one. A yes that is not all of them is one with a condition.
+fn together(said: &[Approval], all_answered: bool) -> Approval {
+    if said.contains(&Approval::HeldBack) {
+        Approval::HeldBack
+    } else if !said.contains(&Approval::Yes) {
+        Approval::Neither
+    } else if all_answered && said.iter().all(|one| *one == Approval::Yes) {
+        Approval::Yes
+    } else {
+        Approval::HeldBack
+    }
+}
+
 fn is_clear_yes(asked: &str, answer: &str) -> bool {
     let words = words_of(answer);
     if words.is_empty()
@@ -352,15 +387,7 @@ pub(crate) fn approval_on_page(answers: &Value, questions: &[PageQuestion]) -> A
     let all_answered = questions
         .iter()
         .all(|question| is_answered(answers, &question.key));
-    if said.contains(&Approval::HeldBack) {
-        Approval::HeldBack
-    } else if !said.contains(&Approval::Yes) {
-        Approval::Neither
-    } else if all_answered && said.iter().all(|one| *one == Approval::Yes) {
-        Approval::Yes
-    } else {
-        Approval::HeldBack
-    }
+    together(&said, all_answered)
 }
 
 /// "Other" only points at the words typed under it, which are read as an answer of their own.

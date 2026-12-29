@@ -26,8 +26,8 @@ use serde_json::{Value, json};
 use web_time::Duration;
 
 use super::{
-    InboxAnswer, InboxItemRef, InboxWrite, OUT_OF_REACH, change_inbox, is_lost, undo_failed,
-    update_inbox,
+    InboxAnswer, InboxItemRef, OUT_OF_REACH, UnsentReply, as_sent, change_inbox, is_lost,
+    undo_failed, update_inbox,
 };
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::{read_preference_value, write_client_document_value};
@@ -90,17 +90,12 @@ impl Kept {
         }
     }
 
-    /// What the reader wrote, and in which box.
-    fn words(&self) -> Option<(InboxWrite, String)> {
-        written(&self.command)
-    }
-
     fn too_old(&self, now: i64) -> bool {
-        let keep = if self.words().is_some() {
-            KEEP_WORDS
-        } else {
-            KEEP_PRESS
-        };
+        // Words beside a pick go back to their box with it: a pick, such as Merge, is not wanted hours
+        // later.
+        let written = UnsentReply::of(&self.command)
+            .is_some_and(|reply| self.command["type"] == REPLY && reply.picks.is_empty());
+        let keep = if written { KEEP_WORDS } else { KEEP_PRESS };
         now - self.pressed_ms.max(self.until_ms) > keep.as_millis() as i64
     }
 
@@ -120,23 +115,10 @@ impl Kept {
             "op": "waits",
             "answerId": self.id,
             "item": self.item,
-            "command": self.command,
+            "command": as_sent(self.command.clone()),
             "leftMs": (self.until_ms - now_ms()).max(0),
         })
     }
-}
-
-/// The words of a Reply or a comment, and which of the two it is. An answer that was picked carries
-/// words of its own, for the agent.
-pub(super) fn written(command: &Value) -> Option<(InboxWrite, String)> {
-    if command["type"] != REPLY {
-        return None;
-    }
-    let write = match command["comment"] == true {
-        true => InboxWrite::Comment,
-        false => InboxWrite::Reply,
-    };
-    (command["text"].as_str()).map(|words| (write, words.to_string()))
 }
 
 #[derive(Default)]
@@ -537,7 +519,7 @@ async fn how_it_ends(
         let mut params = kept.about("answer");
         params["item"] = json!(kept.item);
         params["offer"] = json!(kept.offer);
-        params["command"] = kept.command.clone();
+        params["command"] = as_sent(kept.command.clone());
         params["waitMs"] = json!((kept.until_ms - now).max(0));
         let given = change_inbox(&app, &kept.machine, params, cx).await;
         // Without an answer its window was closed meanwhile, and the call may have got there.
@@ -668,8 +650,8 @@ fn came_back(kept: &Kept, app: &WeakEntity<GhostexGpuiApp>, why: [&str; 2], cx: 
         let host = &mut app.gx_store.inbox;
         host.leaving.retain(|leaving| *leaving != item);
         app.gx_store_let_go_of_held(&item, &[]);
-        if let Some(words) = kept.words() {
-            app.gx_store.inbox.keep_words(&item, words);
+        if let Some(reply) = UnsentReply::of(&kept.command) {
+            app.gx_store.inbox.keep_unsent(&item, reply);
         }
         app.gx_store_join_inbox(cx);
         // The row may have changed under the click: what it is now.
