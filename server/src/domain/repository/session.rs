@@ -970,6 +970,23 @@ impl<'a> DomainRepository<'a> {
             .collect()
     }
 
+    /// The `(projectId, sessionId)` pairs of every session row that is not durably `stopped`
+    /// (`running`, `sleeping`, `missing`, `unknown`), without hydrating any session row.
+    pub fn list_open_session_keys(&self) -> DomainResult<Vec<(String, String)>> {
+        let mut statement = self
+            .db
+            .prepare_cached(
+                "SELECT projectId, sessionId FROM sessions WHERE lifecycleState IN ('running', 'sleeping', 'missing', 'unknown')",
+            )
+            .map_err(sql_error)?;
+        let rows = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(sql_error)?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(sql_error)?;
+        Ok(rows)
+    }
+
     /// One ordered read for the selected projects, including missing and unknown rows.
     pub(crate) fn open_sessions_by_project(
         &self,
