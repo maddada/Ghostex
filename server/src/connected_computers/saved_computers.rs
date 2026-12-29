@@ -1,24 +1,61 @@
 //! Which computer an entry in Saved computers is, when no server id is recorded for it: told from
 //! what is saved about it and about the others, without a connection or a name lookup.
-use crate::remote_access::server_links::LinksFile;
+use super::registry::is_server_id;
+use crate::{remote_access::server_links::LinksFile, resume_lookup::expand_home};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use ghostex_pair_route::End;
 use serde_json::Value;
-use std::{collections::BTreeSet, net::IpAddr};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::ErrorKind,
+    net::IpAddr,
+    path::{Path, PathBuf},
+};
 
-/// A computer agents ask about, with what its pair or its place among the user's computers says.
-pub(super) struct Peer<'a> {
-    pub(super) end: &'a End,
-    /// More addresses it is known by: its Tailscale address now, its Easy Connect doors.
-    pub(super) also_at: Vec<String>,
+/// A computer agents ask about, with every name and address its approved pair and its place among
+/// the user's computers give it. Both kinds of link have to ask with the same ones, or one lets
+/// through what the other refuses.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Peer {
+    pub(super) server_id: String,
+    names: Vec<String>,
+    addresses: Vec<IpAddr>,
 }
 
-impl<'a> From<&'a End> for Peer<'a> {
-    fn from(end: &'a End) -> Self {
+/// What the user's computers say of each other, by server id.
+pub(super) type Known = BTreeMap<String, Peer>;
+
+impl Peer {
+    pub(super) fn called(server_id: &str) -> Self {
         Self {
-            end,
-            also_at: vec![],
+            server_id: server_id.to_owned(),
+            ..Self::default()
         }
+    }
+
+    pub(super) fn new(end: &End) -> Self {
+        let mut peer = Self::called(&end.server_id);
+        peer.also(end);
+        peer
+    }
+
+    /// The computer of an approved pair, with what `known` adds.
+    pub(super) fn of(end: &End, known: &Known) -> Self {
+        let mut peer = Self::new(end);
+        if let Some(more) = known.get(&end.server_id) {
+            peer.names.extend(more.names.iter().cloned());
+            peer.addresses.extend(&more.addresses);
+        }
+        peer
+    }
+
+    pub(super) fn also(&mut self, end: &End) {
+        self.names.push(end.name.clone());
+        self.also_at(end.address.ip());
+    }
+
+    pub(super) fn also_at(&mut self, address: IpAddr) {
+        self.addresses.push(address);
     }
 }
 
@@ -31,21 +68,21 @@ pub(super) struct Marks {
 }
 
 impl Marks {
-    /// Of one entry in Saved computers. `ssh_config` says what a short name in `sshHost` stands for.
-    pub(super) fn of_entry(entry: &Value, ssh_config: &str) -> Self {
+    /// Of one entry in Saved computers.
+    pub(super) fn of_entry(entry: &Value, ssh_config: &SshConfig) -> Self {
         let text = |key: &str| entry[key].as_str().unwrap_or_default().trim();
         let mut marks = Self::default();
         marks.name(text("name"));
         marks.easy(text("easyConnectAddress"));
         let host = clean_host(text("sshHost"));
+        if host.is_empty() {
+            return marks;
+        }
         // Another system on the same computer: a WSL distribution, or a port of this computer's
         // own that leads elsewhere. The host alone doesn't say which one it is.
         let distribution = text("wslDistribution").to_lowercase();
         let port = entry["sshPort"].as_u64().unwrap_or(22);
-        for host in [ssh_config_host(ssh_config, &host), Some(host.clone())]
-            .into_iter()
-            .flatten()
-        {
+        for host in ssh_config.hosts(&host).into_iter().chain([host.clone()]) {
             if !distribution.is_empty() {
                 marks.hosts.insert(format!("{host} wsl {distribution}"));
             } else if is_loopback(&host) {
@@ -57,23 +94,23 @@ impl Marks {
         marks
     }
 
-    /// Of `peer`: its record, its server links here and the entries already known to be it.
+    /// Of `peer`: what it is known by, its server links here and the entries already known to be
+    /// it. Only those two know its Easy Connect key: the door between the user's computers has a
+    /// key of its own (tailcat/group.rs), which no saved entry holds.
     pub(super) fn of_peer<'v>(
         peer: &Peer,
         links: &LinksFile,
         entries: impl Iterator<Item = &'v Value>,
-        ssh_config: &str,
+        ssh_config: &SshConfig,
     ) -> Self {
         let mut marks = Self::default();
-        marks.name(&peer.end.name);
-        marks.host(&peer.end.address.ip().to_string());
-        for address in &peer.also_at {
-            match address.parse::<IpAddr>() {
-                Ok(ip) => marks.host(&ip.to_string()),
-                Err(_) => marks.easy(address),
-            }
+        for name in &peer.names {
+            marks.name(name);
         }
-        let server_id = peer.end.server_id.as_str();
+        for address in &peer.addresses {
+            marks.host(&address.to_canonical().to_string());
+        }
+        let server_id = peer.server_id.as_str();
         let outgoing = links.outgoing.iter();
         for link in outgoing.filter(|link| link.server_id.as_deref() == Some(server_id)) {
             marks.name(&link.name);
@@ -121,6 +158,28 @@ impl Marks {
     }
 }
 
+/// Whether an entry says enough about its computer, undamaged, to tell it from others. One that
+/// doesn't may be any of them.
+pub(super) fn is_telling(entry: &Value) -> bool {
+    let text = |key: &str| match entry.get(key) {
+        None => Some(""),
+        Some(value) => value.as_str().map(str::trim),
+    };
+    let texts = [
+        "name",
+        "sshHost",
+        "sshUser",
+        "easyConnectAddress",
+        "wslDistribution",
+    ];
+    texts.iter().all(|key| text(key).is_some())
+        && text("computerServerId").is_some_and(|id| id.is_empty() || is_server_id(id))
+        && entry.get("sshPort").is_none_or(Value::is_u64)
+        && ["sshHost", "easyConnectAddress"]
+            .iter()
+            .any(|key| text(key).is_some_and(|value| !value.is_empty()))
+}
+
 /// The host of an SSH target: without a user, brackets or the dot that ends a full name.
 fn clean_host(target: &str) -> String {
     let host = target.rsplit('@').next().unwrap_or_default();
@@ -146,33 +205,158 @@ fn easy_connect_key(address: &str) -> Vec<u8> {
         .unwrap_or_else(|| address.as_bytes().to_vec())
 }
 
-/// The `HostName` the user's SSH config gives `host`, when a `Host` line names it exactly.
-fn ssh_config_host(config: &str, host: &str) -> Option<String> {
-    let mut applies = false;
-    for line in config.lines() {
-        let line = line.trim();
-        let Some((key, value)) = line.split_once(|c: char| c.is_whitespace() || c == '=') else {
-            continue;
+/// The lines of the user's and the system's SSH config, each with how many files deep it was
+/// included.
+#[derive(Default)]
+pub(super) struct SshConfig(Vec<(usize, String)>);
+
+impl SshConfig {
+    /// `Err` when a file is there and can't be read: what it says of a host isn't known then.
+    pub(super) fn read() -> std::io::Result<Self> {
+        let system = if cfg!(windows) {
+            std::env::var_os("ProgramData").map(|dir| PathBuf::from(dir).join("ssh"))
+        } else {
+            Some(PathBuf::from("/etc/ssh"))
         };
-        let value = value.trim_matches(|c: char| c.is_whitespace() || matches!(c, '=' | '"'));
-        match key.to_ascii_lowercase().as_str() {
-            "host" => {
-                applies = value
-                    .split_whitespace()
-                    .any(|name| name.eq_ignore_ascii_case(host));
-            }
-            "match" => applies = false,
-            "hostname" if applies => return Some(clean_host(value)),
-            _ => {}
+        let mut config = Self::default();
+        config.add(&expand_home("~/.ssh/config"), &expand_home("~/.ssh"), 0)?;
+        if let Some(system) = system {
+            config.add(&system.join("ssh_config"), &system, 0)?;
         }
+        Ok(config)
     }
-    None
+
+    fn add(&mut self, file: &Path, folder: &Path, depth: usize) -> std::io::Result<()> {
+        // As ssh: files that include each other end somewhere.
+        const DEEPEST: usize = 16;
+        if depth > DEEPEST {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        let bytes = match std::fs::read(file) {
+            Ok(bytes) => bytes,
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                return Ok(());
+            }
+            Err(e) => return Err(e),
+        };
+        // Starts anew after the file before it, which may end inside a `Host` block.
+        self.0.push((depth, String::new()));
+        for line in String::from_utf8_lossy(&bytes).lines() {
+            self.0.push((depth, line.to_owned()));
+            let Some((key, values)) = ssh_config_line(line) else {
+                continue;
+            };
+            if key != "include" {
+                continue;
+            }
+            for value in values {
+                for file in files_named(&folder.join(expand_home(&value)))? {
+                    self.add(&file, folder, depth + 1)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Every `HostName` a block that may apply to `host` gives it. ssh takes the first; the rest
+    /// only make more entries count as the same computer.
+    fn hosts(&self, host: &str) -> BTreeSet<String> {
+        let mut found = BTreeSet::new();
+        // Whether the lines at each depth apply. An included file starts as the line that names it.
+        let mut applies = vec![true];
+        for (depth, line) in &self.0 {
+            let around = applies[(*depth).min(applies.len() - 1)];
+            applies.truncate(depth + 1);
+            applies.resize(depth + 1, around);
+            let Some((key, values)) = ssh_config_line(line) else {
+                continue;
+            };
+            let named = || values.iter().flat_map(|value| value.split(','));
+            match key.as_str() {
+                "host" => {
+                    let no = |name: &str| name.strip_prefix('!').is_some_and(|n| like(n, host));
+                    applies[*depth] = named().any(|n| like(n, host)) && !named().any(no);
+                }
+                "match" => applies[*depth] = named().any(|n| n == "all" || like(n, host)),
+                "hostname" if applies[*depth] => {
+                    let name = values.first().map(|name| name.replace("%h", host));
+                    found.extend(name.map(|name| clean_host(&name)));
+                }
+                _ => {}
+            }
+        }
+        found
+    }
 }
 
-/// The user's SSH config, or nothing when there is none to read.
-pub(super) fn ssh_config() -> String {
-    std::fs::read_to_string(crate::resume_lookup::home_dir().join(".ssh/config"))
-        .unwrap_or_default()
+/// The keyword in lower case and its values, without quotes. Nothing for a comment.
+fn ssh_config_line(line: &str) -> Option<(String, Vec<String>)> {
+    let line = line.trim();
+    let end = line.find(|c: char| c.is_whitespace() || c == '=')?;
+    let (key, rest) = line.split_at(end);
+    if key.starts_with('#') {
+        return None;
+    }
+    let rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '=');
+    let (mut values, mut quoted) = (vec![String::new()], false);
+    for c in rest.chars() {
+        match c {
+            '"' => quoted = !quoted,
+            c if c.is_whitespace() && !quoted => values.push(String::new()),
+            c => values.last_mut()?.push(c),
+        }
+    }
+    values.retain(|value| !value.is_empty());
+    Some((key.to_ascii_lowercase(), values))
+}
+
+/// Whether `text` is what `pattern` names, with `*` and `?` as in a shell, whatever the case.
+fn like(pattern: &str, text: &str) -> bool {
+    let mut chars = pattern.chars();
+    match chars.next() {
+        None => text.is_empty(),
+        Some('*') => {
+            let mut ends = text.char_indices().map(|(at, _)| at).chain([text.len()]);
+            ends.any(|at| like(chars.as_str(), &text[at..]))
+        }
+        Some(c) => {
+            let mut rest = text.chars();
+            rest.next()
+                .is_some_and(|t| c == '?' || c.eq_ignore_ascii_case(&t))
+                && like(chars.as_str(), rest.as_str())
+        }
+    }
+}
+
+/// The files at `path`, whose parts may hold `*` and `?`.
+fn files_named(path: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut found = vec![PathBuf::new()];
+    for part in path.components() {
+        let name = part.as_os_str().to_string_lossy();
+        if !name.contains(['*', '?']) {
+            found.iter_mut().for_each(|path| path.push(part));
+            continue;
+        }
+        let mut next = vec![];
+        for folder in found {
+            let entries = match std::fs::read_dir(&folder) {
+                Ok(entries) => entries,
+                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            for entry in entries {
+                let entry = entry?;
+                if like(&name, &entry.file_name().to_string_lossy()) {
+                    next.push(entry.path());
+                }
+            }
+        }
+        found = next;
+    }
+    found.retain(|path| !path.is_dir());
+    Ok(found)
 }
 
 #[cfg(test)]
@@ -181,11 +365,24 @@ mod tests {
 
     #[test]
     fn a_short_name_in_ssh_config_is_the_address_it_stands_for() {
-        let config = "Host other\n  HostName 10.0.0.1\nHost vm desk\n  User me\n  HostName=100.70.0.2\nHost *\n  HostName 10.0.0.9\n";
-        assert_eq!(
-            ssh_config_host(config, "desk").as_deref(),
-            Some("100.70.0.2")
-        );
-        assert_eq!(ssh_config_host(config, "nobody"), None);
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        std::fs::create_dir(at("more")).unwrap();
+        std::fs::write(at("more/a.conf"), "Host desk\n  HostName 100.70.0.2\n").unwrap();
+        std::fs::write(at("more/b.txt"), "Host desk\n  HostName 100.70.0.5\n").unwrap();
+        let main = b"# caf\xe9\nInclude more/*.conf\nHost other\n  HostName 10.0.0.1\nHost vm-? !vm-2\n  HostName=\"%h.lan\"\n";
+        std::fs::write(at("config"), main).unwrap();
+        let mut config = SshConfig::default();
+        config.add(&at("config"), dir.path(), 0).unwrap();
+        let hosts = |host: &str| Vec::from_iter(config.hosts(host));
+        assert_eq!(hosts("desk"), ["100.70.0.2"]);
+        assert_eq!(hosts("vm-1"), ["vm-1.lan"]);
+        assert!(hosts("vm-2").is_empty() && hosts("nobody").is_empty());
+        // One that isn't there says nothing; one that can't be read may say anything.
+        let mut config = SshConfig::default();
+        assert!(config.add(&at("none"), dir.path(), 0).is_ok());
+        assert!(config.add(&at("more"), dir.path(), 0).is_err());
+        std::fs::write(at("round"), "Include round\n").unwrap();
+        assert!(config.add(&at("round"), dir.path(), 0).is_err());
     }
 }

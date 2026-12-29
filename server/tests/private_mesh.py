@@ -181,6 +181,15 @@ def exercise(a, b, c, d):
     about = b.members()
     assert about["SMc"]["blockedBy"] == "Old VM" and about["SMa"]["blockedBy"] is None
     passed("and only C, and B says which entry does it")
+    # All four have this computer's one address, so an entry with nothing but that is each of them.
+    records = [json.loads(r["body"]) for r in b.status()["mesh"]["records"]["records"]]
+    first = next(r for r in records if "member" in r)
+    address = first["member"]["end"]["address"].rsplit(":", 1)[0]
+    b.ask("save", rows=[dict(old, sshHost=address)])
+    until("One that matches only by address blocks who is there",
+          lambda: refused(b, c) and refused(c, b) and refused(b, a))
+    b.ask("save", rows=[dict(old, id=7)])
+    until("One with a broken id blocks everyone", lambda: refused(b, c) and refused(a, b))
     b.ask("save", rows=[])
     until("Entry removed: C is back", lambda: reaches(b, c) and reaches(c, b))
 
