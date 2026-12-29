@@ -5,7 +5,6 @@ use super::super::super::mode_section;
 use super::super::window::ChatOptionMenuPanel;
 use super::style::TRAIT_ROW_HEIGHT;
 use gpui::{Context, Window, px};
-use serde_json::Value;
 
 /// `state.flyout` while the mode list is the open side list.
 pub(super) const MODE_FLYOUT: usize = usize::MAX;
