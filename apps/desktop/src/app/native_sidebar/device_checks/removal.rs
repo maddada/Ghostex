@@ -136,7 +136,7 @@ impl What {
 #[cfg(not(ghostex_web))]
 const PAIRING_TIMEOUT: Duration = Duration::from_secs(300);
 
-fn saved() -> Vec<Value> {
+pub(super) fn saved() -> Vec<Value> {
     crate::shared_settings::shared_sidebar_settings_snapshot()
         .object()
         .get("remoteMachines")

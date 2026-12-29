@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::window::settings_modal::fields::steady::unseen;
 /// CDXC:RemoteMachines 2026-12-13 DECISION:
 /// Use one mesh in Remote. Select a computer to inspect or edit it and drag one computer onto another to review a connection. This replaces the separate From and To columns in Device checks.
 pub(super) fn network(
@@ -149,12 +150,43 @@ pub(super) fn network(
         });
         *count += 1;
     }
-    let n = nodes.len();
-    if n == 0 {
+    if nodes.is_empty() {
         return div().into_any_element();
     }
+    // Every tile keeps the place it was first drawn in, whatever order the answers come in.
+    let mut order: Vec<(usize, usize)> = nodes
+        .iter()
+        .enumerate()
+        .map(|(index, node)| {
+            let key = node.machine.as_ref().or_else(|| identities.get(&index));
+            (
+                place_in(&checks.tile_order, key.unwrap_or(&node.name)),
+                index,
+            )
+        })
+        .collect();
+    order.sort_unstable();
+    let mut moved = vec![0; nodes.len()];
+    let mut was: Vec<Option<MeshNode>> = nodes.into_iter().map(Some).collect();
+    let mut nodes = Vec::with_capacity(was.len());
+    for (index, (_, old)) in order.into_iter().enumerate() {
+        moved[old] = index;
+        nodes.extend(was[old].take());
+    }
+    for line in &mut lines {
+        (line.a, line.b) = (moved[line.a], moved[line.b]);
+    }
+    let lanes: BTreeMap<(usize, usize), usize> = lanes
+        .into_iter()
+        .map(|((a, b), count)| {
+            let (a, b) = (moved[a], moved[b]);
+            ((a.min(b), a.max(b)), count)
+        })
+        .collect();
+    let n = nodes.len();
     let available = computers(checks);
-    let can_drag = available.len() > 1 && !checks.busy;
+    let several = available.len() > 1;
+    let can_drag = several && !checks.busy;
     let eligible = |machine: &String| available.iter().any(|pc| &pc.id == machine);
     let link = if n == 3 && !lanes.contains_key(&(1, 2)) {
         nodes[1]
@@ -165,11 +197,7 @@ pub(super) fn network(
     } else {
         None
     };
-    let height = match n {
-        1 | 2 => MESH_H,
-        3 => 2. * MESH_H + 58.,
-        _ => (n.div_ceil(2) - 1) as f32 * MESH_STEP + MESH_H,
-    };
+    let height = mesh_height(n);
     let mut graph = div().relative().w_full().flex_none().h(px(height));
     if !lines.is_empty() {
         graph = mesh_arrows(graph, n, lines, lanes, cx);
@@ -324,9 +352,8 @@ pub(super) fn network(
         .flex_none()
         .gap(px(12.))
         .child(graph)
-        .when(can_drag, |map| {
-            map.child(muted("Drag one onto another to connect.").px(px(21.)))
-        })
+        // While a check runs the line stays, so the list under it does too.
+        .when(several, |map| map.child(drag_line()))
         .into_any_element()
 }
 
@@ -409,6 +436,43 @@ struct MeshLine {
 const MESH_H: f32 = 82.;
 const MESH_STEP: f32 = 178.;
 const MESH_W: f32 = 0.33;
+
+fn mesh_height(n: usize) -> f32 {
+    match n {
+        1 | 2 => MESH_H,
+        3 => 2. * MESH_H + 58.,
+        _ => (n.div_ceil(2) - 1) as f32 * MESH_STEP + MESH_H,
+    }
+}
+
+fn drag_line() -> gpui::Div {
+    muted("Drag one onto another to connect.").px(px(21.))
+}
+
+/// The map of `n` computers while it is still to come: empty tiles in their places.
+pub(super) fn waiting_map(n: usize) -> AnyElement {
+    let tiles = (0..n).map(|index| {
+        let (left, top) = mesh_position(index, n);
+        div()
+            .absolute()
+            .left(gpui::relative(left))
+            .top(px(top))
+            .w(gpui::relative(MESH_W))
+            .h(px(MESH_H))
+            .rounded(px(9.))
+            .border_1()
+            .border_color(titlebar_popup_menu_border_color())
+            .bg(card_fill())
+    });
+    let map = div().relative().w_full().flex_none().h(px(mesh_height(n)));
+    v_flex()
+        .w_full()
+        .flex_none()
+        .gap(px(12.))
+        .child(map.children(tiles))
+        .when(n > 1, |map| map.child(unseen(drag_line())))
+        .into_any_element()
+}
 
 fn mesh_position(index: usize, n: usize) -> (f32, f32) {
     if (n == 3 || n == 1) && index == 0 {

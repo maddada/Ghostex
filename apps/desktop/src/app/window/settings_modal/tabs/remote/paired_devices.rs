@@ -156,7 +156,11 @@ pub(super) fn phone_rows(
     let line =
         |text: &'static str| vec![remote_row(detail(t, text, true).into_any_element(), None)];
     let mut rows = match tab.paired_devices.clone() {
-        None => line("Looking for your phones…"),
+        // It stands in the list's place until an answer comes.
+        None => match tab.request_error.clone() {
+            Some(error) => vec![inset(error_line(t, error))],
+            None => line("Looking for your phones…"),
+        },
         Some(devices) => {
             // A confirmation for a device that went away is dropped.
             if !devices
@@ -186,11 +190,6 @@ pub(super) fn phone_rows(
         tab.still_open
             .iter()
             .map(|line| remote_row(detail(t, line.clone(), true).into_any_element(), None)),
-    );
-    rows.extend(
-        tab.request_error
-            .clone()
-            .map(|error| inset(error_line(t, error))),
     );
     rows
 }

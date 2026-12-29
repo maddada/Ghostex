@@ -67,6 +67,8 @@ const QUALITIES: [(&str, &str); 3] = [
 pub(crate) struct RemoteScreenView {
     /// `/api/remoteScreenStatus`, read with the page's slow refresh.
     pub(super) status: Option<RemoteScreenStatus>,
+    /// It answered since the page opened, also with an error.
+    answered: bool,
     /// The always allowed device whose Remove is on its way.
     pub(super) removing: Option<String>,
     pub(super) resetting: bool,
@@ -138,6 +140,7 @@ impl RemoteTab {
             TIMEOUT,
             cx,
             |this, answer, cx| {
+                this.remote_screen.answered = true;
                 // An older gxserver has no Remote screen: the row then shows its switch only.
                 if let Ok(status) = answer
                     .and_then(|value| serde_json::from_value(value).map_err(|e| e.to_string()))
@@ -156,8 +159,8 @@ impl RemoteTab {
                     {
                         this.scroll_to("remoteScreen", cx);
                     }
-                    cx.notify();
                 }
+                cx.notify();
             },
         );
     }
@@ -268,6 +271,14 @@ pub(super) fn remote_screen_sections(
         main = main.hint(on_screen(line));
     }
     let mut main_rows = vec![switch_row(tab, t, ENABLED, main, cx)];
+    // Which rows there are and how high they get comes with the answer, and what stood under them
+    // would move.
+    let known = tab.remote_screen.status.is_some() || tab.remote_screen.answered;
+    if tab.rpc_available(cx) && !tab.stands("screen", known) {
+        return devices_section(t, "", None, None, main_rows)
+            .into_iter()
+            .collect();
+    }
     // The rows under the switch hide while it is off (AGENTS.md, dependent Settings rows).
     let shared_rows = if enabled {
         shared_rows(tab, t, search, cx)

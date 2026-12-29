@@ -10,6 +10,7 @@ use super::super::super::fields::{
 };
 use super::super::super::model::SettingsTabId;
 use super::super::super::page::PageBlock;
+use super::model::TailcatStatus;
 use super::style::*;
 use super::{CURRENT_MACHINE_SSH, RemoteTab, search_page_sections};
 use gpui::{AnyElement, Context, IntoElement, ParentElement as _, Styled as _, Window, div, px};
@@ -18,7 +19,7 @@ use serde_json::json;
 
 /// The card's line under its title: whether Easy Connect is on, and what that means.
 fn reach_line(tab: &RemoteTab) -> &'static str {
-    let Some(status) = tab.easy_connect.as_ref() else {
+    let Some(status) = shown_status(tab) else {
         return "Checking Easy Connect…";
     };
     if status.installing || tab.install_pending {
@@ -46,7 +47,7 @@ fn helper_missing_block(
     rpc: bool,
     cx: &mut Context<RemoteTab>,
 ) -> Option<AnyElement> {
-    let status = tab.easy_connect.as_ref()?;
+    let status = shown_status(tab)?;
     if status.binary_found {
         return None;
     }
@@ -216,6 +217,11 @@ pub(super) fn ssh_off_line(
     )
 }
 
+/// Easy Connect as it answered, or as the last opening knew it until then.
+fn shown_status(tab: &RemoteTab) -> Option<&TailcatStatus> {
+    tab.easy_connect.as_ref().or(tab.easy_before.as_ref())
+}
+
 /// The page's groups. A search keeps the ones it finds.
 pub(super) fn ways_to_connect(
     tab: &mut RemoteTab,
@@ -236,6 +242,14 @@ pub(super) fn ways_to_connect(
         let section = devices_section(t, "", None, None, rows);
         blocks.extend(section.map(|section| PageBlock::section("easyConnect", section)));
     }
+    // A link goes to its place at once, and a search shows all it found.
+    let section = tab.targeted_section.as_deref();
+    let at_once = found.is_some() || section.is_some_and(|name| name != "easyConnect");
+    let failed = tab.request_error.is_some();
+    let known = (shown_status(tab).is_some() || failed) && !tab.from_app.waits;
+    if !tab.stands("easy connect", known) && !at_once {
+        return;
+    }
     if shows("tailscale") {
         let sections = super::tailscale::tailscale_sections(tab, t, cx);
         blocks.extend(
@@ -248,6 +262,10 @@ pub(super) fn ways_to_connect(
         let row = super::current_machine::ssh_row(tab, t, window, cx);
         let section = devices_section(t, "With a password or key", None, None, vec![row]);
         blocks.extend(section.map(|section| PageBlock::section(CURRENT_MACHINE_SSH, section)));
+    }
+    let known = tab.access.is_some() || failed;
+    if !tab.stands("ssh", known) && !at_once {
+        return;
     }
     if shows("remoteAdvanced") {
         let rows = super::advanced::advanced_rows(tab, t, window, cx);
@@ -272,7 +290,7 @@ fn easy_connect_rows(
     rpc: bool,
     cx: &mut Context<RemoteTab>,
 ) -> Vec<AnyElement> {
-    let status = tab.easy_connect.clone();
+    let status = shown_status(tab).cloned();
     let is_on = status.as_ref().is_some_and(|status| status.enabled);
     let binary_found = status.as_ref().is_some_and(|status| status.binary_found);
     let switch = switch_control(

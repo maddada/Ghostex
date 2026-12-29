@@ -105,7 +105,27 @@ pub(crate) struct Checks {
     steps: std::collections::BTreeSet<String>,
     /// The last finished check found a failure.
     trouble: bool,
+    /// The rows of the list and the tiles of the map in the order they were first drawn. Nothing
+    /// changes places while the page is open: what goes wrong moves up when it opens again.
+    row_order: std::cell::RefCell<Vec<String>>,
+    tile_order: std::cell::RefCell<Vec<String>>,
+    /// Whether the list had warnings when it was first drawn. Later ones come at its end.
+    warned: std::cell::Cell<Option<bool>>,
+    /// Devices opened then and knew nothing yet; none once the page is drawn.
+    waits_since: Option<web_time::Instant>,
 }
+
+/// The place of `key` in `order`, a new one at its end.
+fn place_in(order: &std::cell::RefCell<Vec<String>>, key: &str) -> usize {
+    let mut order = order.borrow_mut();
+    order.iter().position(|one| one == key).unwrap_or_else(|| {
+        order.push(key.to_owned());
+        order.len() - 1
+    })
+}
+
+/// How long the page waits for what this computer knows before it draws what is there.
+const WAITS_FOR: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// The message a computer sends while another check is still running there: not a failure.
 const BUSY_ELSEWHERE: &str = "Checks already running. Try again shortly.";
@@ -220,10 +240,18 @@ impl GhostexGpuiApp {
         self.flush_remote_controls(cx);
         let generation = self.native_sidebar.checks.generation + 1;
         // A removal that runs goes on to its end, and one that stopped is still there to go on with.
-        let removal = self.native_sidebar.checks.removal.take();
+        let last = std::mem::take(&mut self.native_sidebar.checks);
+        // What the page knew stays, so it opens with it the next time.
         self.native_sidebar.checks = Checks {
             generation,
-            removal: removal.filter(|remove| remove.unfinished()),
+            removal: last.removal.filter(|remove| remove.unfinished()),
+            #[cfg(not(ghostex_web))]
+            mesh: last.mesh.known(),
+            #[cfg(not(ghostex_web))]
+            uses: last.uses.known(),
+            sources: last.sources,
+            reports: last.reports,
+            trouble: last.trouble,
             ..Default::default()
         };
         self.notify_native_sidebar(cx);
@@ -241,6 +269,54 @@ impl GhostexGpuiApp {
             self.request_device_checks(true, cx);
         }
     }
+    /// Whether the page still waits for what this computer knows by itself: its saved computers,
+    /// the group and its phones. So all of it is drawn in one go, and in its place.
+    fn waits_for_this_computer(&mut self, cx: &mut Context<Self>) -> bool {
+        let checks = &mut self.native_sidebar.checks;
+        let Some(since) = checks.waits_since else {
+            return false;
+        };
+        #[cfg(not(ghostex_web))]
+        let group = checks.mesh.shown.is_some();
+        #[cfg(ghostex_web)]
+        let group = true;
+        let view = checks.controls.view.as_ref();
+        let all = group && view.is_none_or(|view| view.read(cx).knows_its_devices(cx));
+        let waits = checks.reports.is_empty() || (!all && since.elapsed() < WAITS_FOR);
+        if !waits {
+            checks.waits_since = None;
+        }
+        waits
+    }
+
+    /// Says what came of a click over the window, where it moves nothing on the page.
+    fn say_what_came_of_it(&mut self, cx: &mut Context<Self>) {
+        let click = self.native_sidebar.checks.notice.take();
+        #[cfg(not(ghostex_web))]
+        let group = {
+            // An open dialog says it itself.
+            let asking = self.mesh_question().is_some();
+            let checks = &mut self.native_sidebar.checks;
+            let asking = asking || checks.removal.is_some();
+            (!asking).then(|| checks.mesh.take_new_notice()).flatten()
+        };
+        #[cfg(ghostex_web)]
+        let group: Option<String> = None;
+        let lines: Vec<String> = click.into_iter().chain(group).collect();
+        if lines.is_empty() {
+            return;
+        }
+        let app = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = app.update(cx, |app, cx| {
+                for line in lines {
+                    let line = ghostex_i18n::tr(&line).to_string();
+                    app.dispatch_gpui_workspace_action_toast("info", &line, "", cx);
+                }
+            });
+        });
+    }
+
     fn request_device_checks(&mut self, run: bool, cx: &mut Context<Self>) {
         self.check_from(run, None, cx);
     }
@@ -304,7 +380,7 @@ impl GhostexGpuiApp {
         let generation = checks.generation;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let reports = futures::stream::iter(sources)
+            let mut answers = futures::stream::iter(sources)
                 .map(|(name, target)| async move {
                     let result = crate::app::gx_store::gx_rpc_with_timeout(
                         target,
@@ -325,9 +401,23 @@ impl GhostexGpuiApp {
                     });
                     (name, result)
                 })
-                .buffered(5)
-                .collect::<Vec<_>>()
-                .await;
+                .buffered(5);
+            let mut reports = vec![];
+            while let Some(answer) = answers.next().await {
+                // This computer knows all saved ones: the page doesn't wait for the others.
+                if reports.is_empty() && only.is_none() {
+                    let own = answer.clone();
+                    let _ = this.update(cx, |app, cx| {
+                        let checks = &mut app.native_sidebar.checks;
+                        if checks.generation == generation && checks.reports.is_empty() {
+                            checks.sources = vec![None];
+                            checks.reports = vec![own];
+                            cx.notify();
+                        }
+                    });
+                }
+                reports.push(answer);
+            }
             #[cfg(not(ghostex_web))]
             let reports = {
                 let noted = async move {
@@ -458,9 +548,11 @@ impl GhostexGpuiApp {
             .map(|view| view.update(cx, |view, cx| view.your_devices(window, cx)))
             .unwrap_or_default();
         parts.dialogs.extend(self.removal_dialog(window, cx));
+        self.say_what_came_of_it(cx);
+        let waits = self.waits_for_this_computer(cx);
         #[cfg(not(ghostex_web))]
         if self.native_sidebar.checks.air {
-            return self.air_computers(parts.dialogs, window, cx);
+            return self.air_computers(waits, parts.dialogs, window, cx);
         }
         let checks = &mut self.native_sidebar.checks;
         let show_card = !checks.reports.is_empty() && std::mem::take(&mut checks.show_card);
@@ -506,12 +598,6 @@ impl GhostexGpuiApp {
             controls::page_head(SettingsTabId::Remote, Some(self.devices_actions(cx)))
                 .into_any_element(),
         ];
-        top.extend(
-            checks
-                .notice
-                .clone()
-                .map(|line| note(line).into_any_element()),
-        );
         top.extend(parts.above);
         if checks.legend {
             top.push(note(MESH_KEY).into_any_element())
@@ -522,7 +608,9 @@ impl GhostexGpuiApp {
                     .into_any_element(),
             );
         }
-        if !locals.is_empty() {
+        if waits {
+            top.push(network::waiting_map(removal::saved().len() + 1));
+        } else if !locals.is_empty() {
             top.push(network(&edges, checks, self, cx).into_any_element());
         }
         if show_card {
@@ -531,12 +619,17 @@ impl GhostexGpuiApp {
         let mut body = v_flex().w_full().gap(px(24.));
         #[cfg(not(ghostex_web))]
         {
-            body = body.child(self.computer_list(checks, cx));
+            body = body.child(if waits {
+                self.waiting_list(removal::saved().len() + 1, cx)
+            } else {
+                self.computer_list(checks, cx)
+            });
             parts.dialogs.extend(self.mesh_dialog(window, cx));
         }
         // What a click on the map or in ⋯ adds comes last: the page scrolls to its end for it.
         body = body
-            .children(parts.below)
+            // Under a list that is still to come nothing is drawn: it would be pushed down.
+            .children(parts.below.into_iter().filter(|_| !waits))
             .children(self.connections_card(checks, cx));
         #[cfg(not(ghostex_web))]
         {
@@ -1176,8 +1269,24 @@ impl GhostexGpuiApp {
         if !self.native_sidebar.checks.open {
             self.native_sidebar.checks.open = true;
             // CDXC:RemoteMachines 2026-12-15 DECISION: the user picked "Hide checks until something is wrong" (Q1625): Devices shows the computers and their settings, checks them quietly when it opens, and shows Check now and the evidence only when a connection fails. The saved computers are read first so the graph draws at once.
-            self.native_sidebar.checks.quiet_followup = true;
-            self.request_device_checks(false, cx);
+            let checks = &mut self.native_sidebar.checks;
+            // What it knew the last time is drawn at once, and checked right away.
+            let known = !checks.reports.is_empty() && {
+                let there = computers(checks);
+                removal::saved()
+                    .iter()
+                    .all(|one| there.iter().any(|m| one["id"] == m.id.as_str()))
+            };
+            checks.quiet_followup = !known;
+            if checks.reports.is_empty() {
+                checks.waits_since = Some(web_time::Instant::now());
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(WAITS_FOR).await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+            }
+            self.request_device_checks(known, cx);
             #[cfg(not(ghostex_web))]
             {
                 self.refresh_approved_pairs_quietly(cx);

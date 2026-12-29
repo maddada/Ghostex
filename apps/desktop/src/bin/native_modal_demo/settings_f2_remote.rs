@@ -564,6 +564,11 @@ pub(super) fn rpc(path: &str, params: &Value) -> Result<Value, String> {
             "/api/pairedDevices" => {
                 Ok(json!({ "devices": fixture.devices, "pending": fixture.pending }))
             }
+            "/api/serverLinks" => Ok(json!({
+                "links": [
+                    { "serverId": "story-link", "name": "Windows Desk", "state": "linked", "outgoing": true, "incoming": true, "agentAccess": true },
+                ],
+            })),
             // Three pairings from before 11.0.1 still wait (tabs/remote/pair_again.rs), or a real
             // gxserver's answer saved to GHOSTEX_NATIVE_MODAL_DEMO_NOTICE.
             "/api/securityUpgradeNotice" => Ok(crate::security_upgrade_demo::saved_notice()
