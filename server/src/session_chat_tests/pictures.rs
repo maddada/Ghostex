@@ -528,7 +528,7 @@ fn tail_cache_non_save_grow_caches_idle_reads_and_reopen_saves_new_picture() {
         DecodePictures::ExistingOnly,
     )
     .expect("existing hit");
-    let SessionChatTailPage::Page { messages, .. } = existing.page else {
+    let SessionChatTailPage::Page { messages, .. } = existing.as_ref() else {
         panic!("expected page");
     };
     assert!(messages.iter().any(|m| m.blocks.iter().any(|b| matches!(
@@ -594,7 +594,7 @@ fn tail_cache_non_save_grow_caches_idle_reads_and_reopen_saves_new_picture() {
         crate::session_chat_files::saved_picture_generation() > gen_before,
         "saving a new picture must bump saved_picture_generation"
     );
-    let SessionChatTailPage::Page { messages, .. } = saved2.page else {
+    let SessionChatTailPage::Page { messages, .. } = saved2.as_ref() else {
         panic!("expected page");
     };
     assert!(messages.iter().any(|m| m.blocks.iter().any(|b| matches!(
@@ -610,7 +610,7 @@ fn tail_cache_non_save_grow_caches_idle_reads_and_reopen_saves_new_picture() {
         DecodePictures::ExistingOnly,
     )
     .expect("existing sees newly saved");
-    let SessionChatTailPage::Page { messages, .. } = existing2.page else {
+    let SessionChatTailPage::Page { messages, .. } = existing2.as_ref() else {
         panic!("expected page");
     };
     assert!(messages.iter().any(|m| m.blocks.iter().any(|b| matches!(
@@ -667,7 +667,7 @@ fn codex_fork_from_message_with_cold_cache_saves_tool_screenshot() {
         !shot_path.exists(),
         "Skip read must not materialize screenshot before fork"
     );
-    let SessionChatTailPage::Page { messages, .. } = skip_page.page else {
+    let SessionChatTailPage::Page { messages, .. } = skip_page.as_ref() else {
         panic!("expected page");
     };
     let reply_id = messages
@@ -718,6 +718,7 @@ fn codex_fork_from_message_with_cold_cache_saves_tool_screenshot() {
         }),
         "archived fork history must retain the saved screenshot path"
     );
+    let _ = fs::remove_file(&shot_path);
 }
 
 #[test]
