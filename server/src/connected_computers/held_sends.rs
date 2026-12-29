@@ -1081,10 +1081,8 @@ mod tests {
     fn a_held_message_goes_over_the_link_only_when_nothing_was_sent() {
         let took = || (200, json!({ "ok": true }));
         // No own connection, and one that nobody answers.
-        let closed = {
-            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-            format!("http://{}", listener.local_addr().unwrap())
-        };
+        let closed_port = crate::test_home::RefusingPort::bind();
+        let closed = format!("http://{}", closed_port.addr());
         for own in [None, Some(own(&closed))] {
             let (outcome, asked) = deliver_with(own, took());
             assert!(matches!(outcome, Delivery::Sent));

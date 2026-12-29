@@ -141,6 +141,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 sha1 = "0.11"
 sha2 = "0.11"
+# Holds a bound, non-listening loopback TCP port for refusing-port unit tests on Linux (`test_home::RefusingPort`); already in Cargo.lock.
+socket2 = "0.6"
 subtle = "2"
 # Unpacks signed component archives in process (server/src/components/mod.rs); already in Cargo.lock.
 tar = "0.4"

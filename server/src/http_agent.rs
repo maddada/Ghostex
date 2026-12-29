@@ -363,9 +363,8 @@ mod tests {
 
     #[test]
     fn never_connected_against_local_listener() {
-        let closed = TcpListener::bind("127.0.0.1:0").expect("bind closed port probe");
-        let closed_port = closed.local_addr().expect("closed addr").port();
-        drop(closed);
+        let closed = crate::test_home::RefusingPort::bind();
+        let closed_port = closed.port();
 
         let err = agent()
             .get(&format!("http://127.0.0.1:{closed_port}/test"))
