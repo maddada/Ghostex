@@ -249,7 +249,7 @@ fn move_map_entry<T>(map: &mut BTreeMap<String, T>, from_key: &str, to_key: &str
     let Some(value) = map.remove(from_key) else {
         return false;
     };
-    map.entry(to_key.to_string()).or_insert(value);
+    map.insert(to_key.to_string(), value);
     true
 }
 

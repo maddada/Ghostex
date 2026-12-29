@@ -293,11 +293,18 @@ fn write_config(
     write_metadata(db, &storage(k), &payload)
 }
 pub(super) fn carry(db: &Connection, from: &SessionKey, to: &SessionKey) -> Result<()> {
-    let row = read_metadata(db, &storage(from))?;
-    if row.get("config").is_some() && read_metadata(db, &storage(to))?.get("config").is_none() {
-        write_metadata(db, &storage(to), &row)?;
-        direct::carry(db, from, to)?;
+    if from == to {
+        return Ok(());
     }
+    let row = read_metadata(db, &storage(from))?;
+    db.execute("DELETE FROM metadata WHERE key = ?1", [storage(to)])
+        .map_err(sql_error)?;
+    if row.get("config").is_some() {
+        write_metadata(db, &storage(to), &row)?;
+    }
+    db.execute("DELETE FROM metadata WHERE key = ?1", [storage(from)])
+        .map_err(sql_error)?;
+    direct::carry(db, from, to)?;
     Ok(())
 }
 /// The computers a case may name. One the user set to Never is not `available`; `never` says that
