@@ -475,10 +475,11 @@ struct PanelInputs {
     /// this cache on the next tick instead of waiting up to `PANEL_REBUILD_EVERY`.
     next_snooze_expiry: Option<chrono::DateTime<chrono::Utc>>,
     built_at: std::time::Instant,
-    /// Its Being built pages and when each one's thread last reported (coming_pages.rs).
+    /// Its Being built pages, when each one's thread last reported, and whether a coordinator-held
+    /// page has crossed the 24-hour stale threshold (coming_pages.rs).
     coming: (
         Vec<super::coming_pages::ComingPage>,
-        Vec<(i64, Option<String>)>,
+        Vec<(i64, Option<String>, bool)>,
     ),
     /// Coordinators v2 rollout summary (version, queued, idle, silenced, conversion links).
     v2_upgrade: Value,
@@ -1270,14 +1271,15 @@ fn recent_until(row: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
     Some(active_at.with_timezone(&chrono::Utc) + chrono::Duration::milliseconds(RECENT_THREAD_MS))
 }
 
-/// A coordinator's Being built pages with when each one's thread last reported.
+/// A coordinator's Being built pages with when each one's thread last reported and stale flags.
 fn coming_pages_of(
     pages: Vec<super::coming_pages::ComingPage>,
     threads: &[&Arc<ThreadRecord>],
     remote: &[&RemoteThreadRecord],
+    now: chrono::DateTime<chrono::Utc>,
 ) -> (
     Vec<super::coming_pages::ComingPage>,
-    Vec<(i64, Option<String>)>,
+    Vec<(i64, Option<String>, bool)>,
 ) {
     if pages.is_empty() {
         return (pages, Vec::new());
@@ -1298,7 +1300,7 @@ fn coming_pages_of(
             )
         })
         .collect();
-    let reported = super::coming_pages::coming_pages_input(&pages, &local, &remote);
+    let reported = super::coming_pages::coming_pages_input(&pages, &local, &remote, now);
     (pages, reported)
 }
 
@@ -1781,7 +1783,7 @@ fn rebuild_coordinator_panels(
         );
         let local_threads = threads_of.get(&key).map(Vec::as_slice).unwrap_or_default();
         let remote_slice = remote_of.get(&key).map(Vec::as_slice).unwrap_or_default();
-        let coming = coming_pages_of(open_coming, local_threads, remote_slice);
+        let coming = coming_pages_of(open_coming, local_threads, remote_slice, now);
         let v2_upgrade = super::v2_rollout::v2_upgrade_panel_value_cached(
             &rollout_store,
             chief.as_ref(),
@@ -1857,7 +1859,7 @@ fn rebuild_coordinator_panels(
         let mut being_built_entries = if coming.0.is_empty() {
             Vec::new()
         } else {
-            super::coming_pages::coming_pages_value(&coming.0, &panel_rows, &coming.1)
+            super::coming_pages::coming_pages_value(&coming.0, &panel_rows, &coming.1, now, true)
                 .as_array()
                 .cloned()
                 .unwrap_or_default()
@@ -1865,7 +1867,11 @@ fn rebuild_coordinator_panels(
         let mut covered_threads: std::collections::HashSet<(String, String)> = coming
             .0
             .iter()
-            .filter(|p| p.builder_server_id.is_none())
+            .filter(|p| {
+                !p.by_coordinator()
+                    && p.builder_server_id.is_none()
+                    && !super::coming_pages::is_stale_coordinator_page(p, now)
+            })
             .map(|p| p.builder.clone())
             .collect();
         for item in work["items"].as_array().into_iter().flatten() {
@@ -2185,6 +2191,13 @@ fn rebuild_coordinator_panels(
             }
             if let Some(expiry) = input.next_snooze_expiry {
                 clamp_utc(&mut earliest, expiry);
+            }
+            for page in &input.coming.0 {
+                if let Some(stale_at) = super::coming_pages::coordinator_page_stale_at(page) {
+                    if stale_at > now {
+                        clamp_utc(&mut earliest, stale_at);
+                    }
+                }
             }
         }
         Some(earliest)

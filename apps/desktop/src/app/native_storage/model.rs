@@ -270,6 +270,11 @@ impl StoragePage {
             .unwrap_or_else(|| "this computer".to_string())
     }
 
+    /// The computer shown, when it is another one.
+    pub(super) fn other_computer_name(&self) -> Option<String> {
+        (self.selected != "local").then(|| self.computer_name(&self.selected))
+    }
+
     /// The computers to show: this one, then each connected computer (not a connection back to
     /// this one), named as in Settings › Devices.
     pub(crate) fn list_computers(&self, cx: &gpui::App) -> Vec<Computer> {

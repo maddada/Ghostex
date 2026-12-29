@@ -497,14 +497,14 @@ impl GhostexGpuiApp {
                             .links
                             .get(machine_id)
                             .is_some_and(super::linked::Link::is_healthy)
-                            && self
-                                .remote_machine_connect_states
-                                .get(machine_id)
-                                .map(String::as_str)
-                                == Some(ghostex_gx_core::MACHINE_STATE_CONNECTED);
+                            && (super::linked::link_only(machine_id).is_none()
+                                || self
+                                    .remote_machine_connect_states
+                                    .get(machine_id)
+                                    .map(String::as_str)
+                                    == Some(ghostex_gx_core::MACHINE_STATE_CONNECTED));
                     }
-                    self.gpui_remote_gxserver_request_target(machine_id)
-                        .is_some()
+                    self.gpui_remote_gxserver_chat_target(machine_id).is_some()
                         && (self
                             .remote_machine_connect_states
                             .get(machine_id)
@@ -525,9 +525,9 @@ impl GhostexGpuiApp {
         }
         match machine {
             MachineId::Local => Some(None),
-            MachineId::Remote(machine_id) => self
-                .gpui_remote_gxserver_request_target(machine_id)
-                .map(Some),
+            MachineId::Remote(machine_id) => {
+                self.gpui_remote_gxserver_chat_target(machine_id).map(Some)
+            }
         }
     }
 

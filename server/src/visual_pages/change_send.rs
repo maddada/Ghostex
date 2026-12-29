@@ -177,6 +177,7 @@ pub(super) fn put_back(state: &AppState, id: &str, key: &str, job: &Delivery, re
         }
         Some(record.clone())
     });
+    super::user_actions::forget_active_change_request(dir, id, Some(ms));
     if let Some((page, words)) = job
         .change_note
         .as_deref()

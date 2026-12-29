@@ -11038,7 +11038,7 @@
       "sectionTitle": "Internal state (not user settings)",
       "type": "json",
       "default": {
-        "activeTab": "settings",
+        "activeTab": "experience",
         "extensionsGroupOpen": false,
         "scrollTopByTab": {},
         "version": 1
