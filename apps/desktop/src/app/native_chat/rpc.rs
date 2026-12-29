@@ -105,12 +105,17 @@ fn finish_when_approved(endpoint: &str, params: &Value) -> Value {
 /// CDXC:SessionChat 2026-10-31 WHY:
 /// gxserver answers a send once it has typed it, and a send to a mid-turn agent waits up to five minutes for each of its three attempts to show on screen (session_chat_send/busy_input_wait.rs). This call used to give up after 60 s of silence: the message left the thread and went back to the chat box with a socket error while gxserver went on typing it, so the agent could still take a message the user then sent again, and the real answer minutes later had nobody listening (GitHub #374). The wait is the send's; only a daemon that has stopped answering should end it.
 const SEND_RPC_TIMEOUT: Duration = Duration::from_secs(16 * 60);
+/// CDXC:SessionChat 2026-12-29 WHY:
+/// GitHub #3118: rewinding a stopped Native chat wakes the agent and then rewinds it inside a 55 s
+/// server budget; matching the phone's 75 s RPC timeout gives network/proxy overhead room so the
+/// desktop never reports a false timeout while the rewind finishes on gxserver.
+const REWIND_RPC_TIMEOUT: Duration = Duration::from_secs(75);
 
 fn request_timeout(endpoint: &str) -> Duration {
-    if endpoint == "/api/sendSessionChatMessage" {
-        SEND_RPC_TIMEOUT
-    } else {
-        Duration::from_secs(60)
+    match endpoint {
+        "/api/sendSessionChatMessage" => SEND_RPC_TIMEOUT,
+        "/api/rewindSessionChat" => REWIND_RPC_TIMEOUT,
+        _ => Duration::from_secs(60),
     }
 }
 

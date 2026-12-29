@@ -294,3 +294,17 @@ async fn rewind_reports_wake_failure_when_stopped_agent_cannot_start() {
     );
     assert_eq!(wakes.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn host_rewind_timeout_keeps_wake_plus_rewind_under_client_limits() {
+    use crate::session_chat_rewind::native::host_rewind_timeout;
+    assert_eq!(host_rewind_timeout(Duration::ZERO), Duration::from_secs(55));
+    assert_eq!(
+        host_rewind_timeout(Duration::from_secs(20)),
+        Duration::from_secs(35)
+    );
+    assert_eq!(
+        host_rewind_timeout(Duration::from_secs(60)),
+        Duration::from_secs(1)
+    );
+}

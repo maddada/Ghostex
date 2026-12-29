@@ -10,11 +10,22 @@ use crate::pi_chat_channel::ChannelError;
 use crate::session_chat_send::SessionChatSendTarget;
 use crate::storage::open_gxserver_database;
 
-/// Restarting Claude Code (or reading Codex's turn pages) can take a while on a long chat.
-const NATIVE_REWIND_TIMEOUT: Duration = Duration::from_secs(90);
+/// Total server-side budget for waking a stopped Native chat and completing its host rewind:
+/// kept under 60 s so older desktop clients (60 s RPC timeout) and phone clients (75 s) never
+/// give up before the server answers.
+const NATIVE_REWIND_TOTAL_BUDGET: Duration = Duration::from_secs(55);
+/// Restarting Claude Code (or reading Codex's turn pages) for an internal `go_back_to` call.
+const NATIVE_REWIND_TIMEOUT: Duration = Duration::from_secs(55);
 /// How long rewind waits for a stopped Native agent to start and connect its host channel.
-const NATIVE_REWIND_WAKE_TIMEOUT: Duration = Duration::from_secs(45);
+const NATIVE_REWIND_WAKE_TIMEOUT: Duration = Duration::from_secs(20);
 const NATIVE_REWIND_WAKE_POLL: Duration = Duration::from_millis(150);
+
+/// Remaining host-rewind timeout inside [`NATIVE_REWIND_TOTAL_BUDGET`] after waking a stopped chat.
+pub(crate) fn host_rewind_timeout(elapsed: Duration) -> Duration {
+    NATIVE_REWIND_TOTAL_BUDGET
+        .saturating_sub(elapsed)
+        .max(Duration::from_secs(1))
+}
 
 /// CDXC:SessionChat 2026-12-29 WHY:
 /// GitHub #3118: a Native chat whose process stopped (idle auto-stop or Ghostex restart) failed
@@ -48,13 +59,23 @@ pub(super) async fn rewind(
         validate_before_wake(&check_session, &check_message_id, &check_agent)
     })
     .await?;
+    let started = std::time::Instant::now();
     let target = ensure_connected(state, target, label).await?;
     idle(&target.session, label)?;
+    let host_timeout = host_rewind_timeout(started.elapsed());
     let result = match agent {
-        "codex" => rewind_codex(state, &target, message_id).await?,
-        "opencode" => ask_host(&target, json!({ "messageId": message_id }), "OpenCode").await?,
-        "pi" => rewind_pi(state, &target, message_id).await?,
-        _ => rewind_claude(state, &target, message_id).await?,
+        "codex" => rewind_codex(state, &target, message_id, host_timeout).await?,
+        "opencode" => {
+            ask_host(
+                &target,
+                json!({ "messageId": message_id }),
+                "OpenCode",
+                host_timeout,
+            )
+            .await?
+        }
+        "pi" => rewind_pi(state, &target, message_id, host_timeout).await?,
+        _ => rewind_claude(state, &target, message_id, host_timeout).await?,
     };
     crate::session_chat_follower::request_session_chat_resnapshot(
         state,
@@ -285,13 +306,14 @@ async fn ask_host(
     target: &SessionChatSendTarget,
     params: Value,
     label: &str,
+    timeout: Duration,
 ) -> Result<Value, DomainStateError> {
     crate::acp::channel::request(
         &target.project_id,
         &target.session_id,
         "rewind",
         params,
-        NATIVE_REWIND_TIMEOUT,
+        timeout,
     )
     .await
     .map_err(|error| host_error(error, label))
@@ -345,12 +367,14 @@ async fn rewind_claude(
     state: &AppState,
     target: &SessionChatSendTarget,
     message_id: &str,
+    timeout: Duration,
 ) -> Result<Value, DomainStateError> {
     let path = claude_transcript_path(&target.session)?;
     // No start time: a restarted Claude Code loads only what follows the latest compaction, so a
     // prompt above one is refused (`beforeCompaction`) instead of a resume point Claude can't find.
     let rewind_target = resolve_rewind_target(&path, message_id, None, None)?;
-    let warning = rewind_claude_to(state, target, &path, rewind_target.leaf_id.clone()).await?;
+    let warning =
+        rewind_claude_to(state, target, &path, rewind_target.leaf_id.clone(), timeout).await?;
     Ok(json!({
         "ok": true,
         "warning": warning,
@@ -387,7 +411,7 @@ pub(crate) async fn go_back_to(
     end_turn.await?;
     let started = std::time::Instant::now();
     let warning = loop {
-        match rewind_claude_to(state, target, &path, leaf_id.clone()).await {
+        match rewind_claude_to(state, target, &path, leaf_id.clone(), NATIVE_REWIND_TIMEOUT).await {
             Err(error) if error.code == "agentBusy" && started.elapsed() < SETTLE_TIMEOUT => {
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
@@ -421,6 +445,7 @@ async fn rewind_claude_to(
     target: &SessionChatSendTarget,
     path: &Path,
     leaf_id: Option<String>,
+    timeout: Duration,
 ) -> Result<Option<String>, DomainStateError> {
     let previous = session_chat_pending_rewind(path);
     let record = |path: &Path| -> Result<(), DomainStateError> {
@@ -442,7 +467,8 @@ async fn rewind_claude_to(
         Ok(())
     };
     record(path)?;
-    let answer = match ask_host(target, json!({ "leafId": leaf_id }), "Claude Code").await {
+    let answer = match ask_host(target, json!({ "leafId": leaf_id }), "Claude Code", timeout).await
+    {
         Ok(answer) => answer,
         Err(error) => {
             match previous {
@@ -492,6 +518,7 @@ async fn rewind_codex(
     state: &AppState,
     target: &SessionChatSendTarget,
     message_id: &str,
+    timeout: Duration,
 ) -> Result<Value, DomainStateError> {
     let thread_id = read_runtime_text(&target.session, "agentSessionId")
         .ok_or_else(|| message_not_found("This session has no Codex transcript yet."))?;
@@ -509,7 +536,7 @@ async fn rewind_codex(
             message_not_found("That message is not an active user prompt of this conversation.")
         })?;
     let kept = prompts[index + 1..].to_vec();
-    let answer = ask_host(target, json!({ "messageId": message_id }), "Codex").await?;
+    let answer = ask_host(target, json!({ "messageId": message_id }), "Codex", timeout).await?;
     let new_path = answer
         .get("transcriptPath")
         .and_then(Value::as_str)
@@ -557,9 +584,16 @@ async fn rewind_pi(
     state: &AppState,
     target: &SessionChatSendTarget,
     message_id: &str,
+    timeout: Duration,
 ) -> Result<Value, DomainStateError> {
     let previous_id = read_runtime_text(&target.session, "agentSessionId").unwrap_or_default();
-    let answer = ask_host(target, json!({ "messageId": message_id }), "Pi Agent").await?;
+    let answer = ask_host(
+        target,
+        json!({ "messageId": message_id }),
+        "Pi Agent",
+        timeout,
+    )
+    .await?;
     let next_id = answer
         .get("sessionId")
         .and_then(Value::as_str)
