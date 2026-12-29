@@ -10819,5 +10819,19 @@
  "What keeps you on Classic?": "Apa yang membuat Anda tetap di Klasik?",
  "Your chats sit side by side instead of behind tabs, with files, changes and web pages next to them.": "Chat Anda berdampingan, tidak lagi di balik tab, dengan file, perubahan, dan halaman web di sebelahnya.",
  "Your text will be public on GitHub, with your Ghostex version and your system. Nothing else is sent.": "Teks Anda akan terbuka untuk umum di GitHub, dengan versi Ghostex dan sistem Anda. Tidak ada hal lain yang dikirim.",
- "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.": "Saat beralih, chat, proyek, Space, sematan, dan pengaturan Anda tetap ada. Selama Klasik masih ada, Anda bisa kembali: matikan Flow di Pengaturan > Flow."
+ "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.": "Saat beralih, chat, proyek, Space, sematan, dan pengaturan Anda tetap ada. Selama Klasik masih ada, Anda bisa kembali: matikan Flow di Pengaturan > Flow.",
+ "Finished work": "Pekerjaan selesai",
+ "Finished work, and 1 worker that reports to it there": "Pekerjaan selesai, dan 1 worker yang melapor kepadanya di sana",
+ "Finished work, and {count} workers that report to it there": "Pekerjaan selesai, dan {count} worker yang melapor kepadanya di sana",
+ "Move Coordinator…": "Pindahkan Koordinator…",
+ "Move {name} to": "Pindahkan {name} ke",
+ "Moves": "Pindah",
+ "Online, has this project": "Online, punya proyek ini",
+ "Stays here": "Tetap",
+ "The chat, goal, notes, rules, open work": "Chat, tujuan, catatan, aturan, pekerjaan terbuka",
+ "The connection was lost on the way. It goes on by itself when both computers are connected.": "Koneksi terputus di tengah jalan. Ini berlanjut sendiri saat kedua komputer terhubung.",
+ "There is no other computer yet.": "Belum ada komputer lain.",
+ "This project isn't there": "Proyek ini tidak ada di sana",
+ "the other computer": "komputer lain",
+ "{name} didn't move": "{name} tidak dipindahkan"
 }

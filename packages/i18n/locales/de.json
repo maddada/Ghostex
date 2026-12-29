@@ -10818,5 +10818,19 @@
  "What keeps you on Classic?": "Was hält Sie bei Klassisch?",
  "Your chats sit side by side instead of behind tabs, with files, changes and web pages next to them.": "Ihre Chats liegen nebeneinander statt hinter Tabs, mit Dateien, Änderungen und Webseiten daneben.",
  "Your text will be public on GitHub, with your Ghostex version and your system. Nothing else is sent.": "Ihr Text wird auf GitHub öffentlich, mit Ihrer Ghostex-Version und Ihrem System. Sonst wird nichts gesendet.",
- "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.": "Beim Wechsel bleiben Ihre Chats, Projekte, Spaces, angehefteten Einträge und Einstellungen erhalten. Solange es Klassisch gibt, können Sie zurück: Schalten Sie Flow unter Einstellungen > Flow aus."
+ "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.": "Beim Wechsel bleiben Ihre Chats, Projekte, Spaces, angehefteten Einträge und Einstellungen erhalten. Solange es Klassisch gibt, können Sie zurück: Schalten Sie Flow unter Einstellungen > Flow aus.",
+ "Finished work": "Fertige Arbeit",
+ "Finished work, and 1 worker that reports to it there": "Fertige Arbeit und 1 Worker, der ihm dort berichtet",
+ "Finished work, and {count} workers that report to it there": "Fertige Arbeit und {count} Worker, die ihm dort berichten",
+ "Move Coordinator…": "Koordinator verschieben…",
+ "Move {name} to": "{name} verschieben nach",
+ "Moves": "Zieht um",
+ "Online, has this project": "Online, hat dieses Projekt",
+ "Stays here": "Bleibt hier",
+ "The chat, goal, notes, rules, open work": "Chat, Ziel, Notizen, Regeln, offene Arbeit",
+ "The connection was lost on the way. It goes on by itself when both computers are connected.": "Die Verbindung ging unterwegs verloren. Es geht von selbst weiter, sobald beide Computer verbunden sind.",
+ "There is no other computer yet.": "Es gibt noch keinen anderen Computer.",
+ "This project isn't there": "Dieses Projekt ist dort nicht vorhanden",
+ "the other computer": "der andere Computer",
+ "{name} didn't move": "{name} wurde nicht verschoben"
 }

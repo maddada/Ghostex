@@ -10820,5 +10820,19 @@
  "What keeps you on Classic?": "O que prende você ao Clássico?",
  "Your chats sit side by side instead of behind tabs, with files, changes and web pages next to them.": "Seus chats ficam lado a lado em vez de atrás de abas, com arquivos, alterações e páginas web ao lado.",
  "Your text will be public on GitHub, with your Ghostex version and your system. Nothing else is sent.": "Seu texto ficará público no GitHub, com sua versão do Ghostex e seu sistema. Nada mais é enviado.",
- "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.": "Ao mudar, você mantém seus chats, projetos, espaços, itens fixados e configurações. Enquanto o Clássico existir, você pode voltar: desative o Flow em Configurações > Flow."
+ "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.": "Ao mudar, você mantém seus chats, projetos, espaços, itens fixados e configurações. Enquanto o Clássico existir, você pode voltar: desative o Flow em Configurações > Flow.",
+ "Finished work": "Trabalho concluído",
+ "Finished work, and 1 worker that reports to it there": "Trabalho concluído e 1 worker que se reporta a ele lá",
+ "Finished work, and {count} workers that report to it there": "Trabalho concluído e {count} workers que se reportam a ele lá",
+ "Move Coordinator…": "Mover coordenador…",
+ "Move {name} to": "Mover {name} para",
+ "Moves": "Vai junto",
+ "Online, has this project": "Online, tem este projeto",
+ "Stays here": "Fica aqui",
+ "The chat, goal, notes, rules, open work": "O chat, o objetivo, as notas, as regras e o trabalho em aberto",
+ "The connection was lost on the way. It goes on by itself when both computers are connected.": "A conexão caiu no caminho. Continua sozinho quando os dois computadores estiverem conectados.",
+ "There is no other computer yet.": "Ainda não há outro computador.",
+ "This project isn't there": "Este projeto não está lá",
+ "the other computer": "o outro computador",
+ "{name} didn't move": "{name} não foi movido"
 }

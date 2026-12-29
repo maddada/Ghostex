@@ -10821,5 +10821,19 @@
  "What keeps you on Classic?": "Seni Klasik'te tutan ne?",
  "Your chats sit side by side instead of behind tabs, with files, changes and web pages next to them.": "Sohbetlerin sekmelerde değil yan yana durur; dosyalar, değişiklikler ve web sayfaları da yanlarında.",
  "Your text will be public on GitHub, with your Ghostex version and your system. Nothing else is sent.": "Metnin, Ghostex sürümün ve sisteminle birlikte GitHub'da herkese açık olur. Başka bir şey gönderilmez.",
- "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.": "Geçiş yaptığında sohbetlerin, projelerin, alanların, sabitlediklerin ve ayarların kalır. Klasik kalkana kadar geri dönebilirsin: Ayarlar > Flow'da Flow'u kapat."
+ "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.": "Geçiş yaptığında sohbetlerin, projelerin, alanların, sabitlediklerin ve ayarların kalır. Klasik kalkana kadar geri dönebilirsin: Ayarlar > Flow'da Flow'u kapat.",
+ "Finished work": "Biten işler",
+ "Finished work, and 1 worker that reports to it there": "Biten işler ve ona orada rapor veren 1 çalışan",
+ "Finished work, and {count} workers that report to it there": "Biten işler ve ona orada rapor veren {count} çalışan",
+ "Move Coordinator…": "Koordinatörü Taşı…",
+ "Move {name} to": "{name} şuraya taşınsın",
+ "Moves": "Taşınır",
+ "Online, has this project": "Çevrimiçi, bu proje var",
+ "Stays here": "Burada kalır",
+ "The chat, goal, notes, rules, open work": "Sohbet, hedef, notlar, kurallar, açık işler",
+ "The connection was lost on the way. It goes on by itself when both computers are connected.": "Bağlantı yolda koptu. İki bilgisayar da bağlandığında kendiliğinden devam eder.",
+ "There is no other computer yet.": "Henüz başka bilgisayar yok.",
+ "This project isn't there": "Bu proje orada yok",
+ "the other computer": "diğer bilgisayar",
+ "{name} didn't move": "{name} taşınmadı"
 }

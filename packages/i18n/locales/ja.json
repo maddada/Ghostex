@@ -10824,5 +10824,19 @@
  "What keeps you on Classic?": "クラシックを使い続ける理由は何ですか？",
  "Your chats sit side by side instead of behind tabs, with files, changes and web pages next to them.": "チャットはタブに隠れず横に並び、ファイル、変更、Web ページもその隣に開きます。",
  "Your text will be public on GitHub, with your Ghostex version and your system. Nothing else is sent.": "入力した文章は、Ghostex のバージョンとお使いのシステムとともに GitHub で公開されます。ほかには何も送信されません。",
- "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.": "切り替えても、チャット、プロジェクト、スペース、ピン留め、設定はそのままです。クラシックがなくなるまでは元に戻せます。設定 > Flow で Flow をオフにします。"
+ "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.": "切り替えても、チャット、プロジェクト、スペース、ピン留め、設定はそのままです。クラシックがなくなるまでは元に戻せます。設定 > Flow で Flow をオフにします。",
+ "Finished work": "完了した作業",
+ "Finished work, and 1 worker that reports to it there": "完了した作業と、移動先に報告するワーカー 1 件",
+ "Finished work, and {count} workers that report to it there": "完了した作業と、移動先に報告するワーカー {count} 件",
+ "Move Coordinator…": "コーディネーターを移動…",
+ "Move {name} to": "{name} の移動先",
+ "Moves": "移動",
+ "Online, has this project": "オンライン、このプロジェクトあり",
+ "Stays here": "ここに残る",
+ "The chat, goal, notes, rules, open work": "チャット、目標、メモ、ルール、未完了の作業",
+ "The connection was lost on the way. It goes on by itself when both computers are connected.": "途中で接続が切れました。両方のコンピューターが接続されると自動的に続行します。",
+ "There is no other computer yet.": "ほかのコンピューターはまだありません。",
+ "This project isn't there": "このプロジェクトがありません",
+ "the other computer": "もう一方のコンピューター",
+ "{name} didn't move": "{name} は移動しませんでした"
 }
