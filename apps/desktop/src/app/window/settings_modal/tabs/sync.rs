@@ -28,9 +28,11 @@ use gpui_component::h_flex;
 use serde_json::{Value, json};
 use std::time::Duration;
 
+use turn_on::AsksFirst as _;
+
 mod follow_main;
 mod transfer;
-mod turn_on;
+pub(crate) mod turn_on;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 const READ_PATH: &str = "/api/readSettingsSync";
@@ -800,7 +802,7 @@ fn flag(value: &Value, key: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::super::super::native_modal_kit::ModalPalette;
     use super::super::super::model::{
         GxserverRpcReply, SettingsModalCommand, SettingsModalHost, SettingsOpenRequest,
@@ -810,14 +812,15 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    /// What the page asked gxserver, unanswered, and what it saved.
+    /// What a page asked gxserver, unanswered, what it saved and what it told the user.
     #[derive(Default)]
-    struct Host {
-        asked: Vec<(String, GxserverRpcReply)>,
-        saved: Vec<Value>,
+    pub(crate) struct Host {
+        pub(crate) asked: Vec<(String, GxserverRpcReply)>,
+        pub(crate) saved: Vec<Value>,
+        pub(crate) told: Vec<String>,
     }
 
-    fn open(cx: &mut TestAppContext) -> (Entity<SyncTab>, Rc<RefCell<Host>>) {
+    pub(crate) fn settings(cx: &mut TestAppContext) -> (Entity<SettingsStore>, Rc<RefCell<Host>>) {
         let host = Rc::new(RefCell::new(Host::default()));
         let seen = host.clone();
         let commands: SettingsModalHost = Rc::new(move |command, _| match command {
@@ -827,10 +830,13 @@ mod tests {
             SettingsModalCommand::SavePatch { patch, .. } => {
                 seen.borrow_mut().saved.push(Value::Object(patch));
             }
+            SettingsModalCommand::Toast { description, .. } => {
+                seen.borrow_mut().told.push(description);
+            }
             _ => {}
         });
-        let page = cx.update(|cx| {
-            let store = cx.new(|_| {
+        let store = cx.update(|cx| {
+            cx.new(|_| {
                 SettingsStore::new(
                     commands,
                     SettingsPalette::resolve(&ModalPalette::resolve(false, None)),
@@ -841,9 +847,14 @@ mod tests {
                     Value::Null,
                     super::super::super::restore::OpenFormMemory::from_stored(&Value::Null),
                 )
-            });
-            cx.new(|cx| SyncTab::new(store, cx))
+            })
         });
+        (store, host)
+    }
+
+    fn open(cx: &mut TestAppContext) -> (Entity<SyncTab>, Rc<RefCell<Host>>) {
+        let (store, host) = settings(cx);
+        let page = cx.update(|cx| cx.new(|cx| SyncTab::new(store, cx)));
         cx.run_until_parked();
         (page, host)
     }
