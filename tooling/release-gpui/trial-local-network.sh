@@ -5,6 +5,7 @@ set -euo pipefail
 #   same       the older one, with a terminal, closed and opened again
 #   swap       the newer one put in its place without the installer
 #   installer  the newer one through the installer; only the installer's own button is pressed
+#   own        Ghostex's own update to the newest release (its updater, download and restart, without its window)
 [[ "${GITHUB_ACTIONS:-}" == true ]] || exit 1
 WAY="$1" OLDER="$2" NEWER="$3" INSTALLER="$4" REPORT="$5"
 APP=/Applications/Ghostex.app
@@ -63,10 +64,20 @@ installer)
 	sleep 5
 	osascript -e 'tell application "System Events" to keystroke return'
 	;;
+own)
+	BEFORE="$(pgrep -xo Ghostex)"
+	"$CLI" app-update install >"$REPORT/own-update.txt" 2>&1 || say "the update did not start"
+	for _ in {1..240}; do
+		sleep 1
+		NOW="$(pgrep -xo Ghostex || true)"
+		[[ "$(version 2>/dev/null)" == 15.0.2 && -n "$NOW" && "$NOW" != "$BEFORE" ]] && break
+	done
+	[[ "$(version)" == 15.0.2 ]] || { say "Ghostex did not update itself"; "$CLI" app-update status >>"$REPORT/own-update.txt" 2>&1 || true; }
+	;;
 esac
 for _ in {1..60}; do sleep 1; [[ "$WAY" == same || "$(version 2>/dev/null)" != "" ]] && pgrep -xq Ghostex && break; done
 watch 100 "after-$WAY"
 ps -Axo pid,ppid,lstart,command | grep -i -E 'ghostex|gxserver|zmx' | grep -v grep | cut -c1-260 >"$REPORT/programs.txt" || true
 sudo pkill tcpdump || true
-log show --last 5m --style compact --info --debug --predicate '(process == "nehelper" OR process == "nesessionmanager" OR process == "UserNotificationCenter" OR (process == "kernel" AND eventMessage CONTAINS[c] "local network"))' 2>/dev/null | cut -c1-500 >"$REPORT/log.txt" || true
+log show --last 9m --style compact --info --debug --predicate '(process == "nehelper" OR process == "nesessionmanager" OR process == "UserNotificationCenter" OR (process == "kernel" AND eventMessage CONTAINS[c] "local network"))' 2>/dev/null | cut -c1-500 >"$REPORT/log.txt" || true
 grep -E '^[0-9]{4}' "$REPORT/log.txt" | grep -i -E 'local.?network|prompt|ghostex' | tail -40 >"$REPORT/log-short.txt" || true
