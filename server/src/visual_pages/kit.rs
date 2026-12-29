@@ -733,12 +733,14 @@ function refPill(ref){
   p.setAttribute("aria-label",ref.kind==="boost"?"Boost: "+ref.label:ref.kind==="session"?"Agent: "+ref.label:ref.kind==="skill"?"Skill: "+ref.label:ref.label);
   p.innerHTML=ref.kind==="boost"?REF_VISUAL.boostIcon:ref.kind==="session"?AGENT_ICON:ref.kind==="skill"?(REF_VISUAL.skillIcon||""):IMAGE_ICON;p.append(ref.label);return p;
 }
-/* Whether an input method is still writing a word in the box (Japanese, Chinese, most Android keyboards): its text is not in the textarea yet, and any change to the box would end the word. `run` waits for it to be finished. */
-function composing(ed){return ed.__gxWas!=null;}
-function whenWritten(area,run){var ed=area.__gxBox;if(ed&&composing(ed))ed.addEventListener("compositionend",function(){setTimeout(function(){whenWritten(area,run);},0);},{once:true});else run();}
+/* Whether an input method is still writing a word in the box (Japanese, Chinese, most Android keyboards): its text is not in the textarea yet, and any change to the box would end the word. A box that takes no more input has none. `run` waits for it to be finished. */
+function composing(ed){return ed.__gxWas!=null&&!ed.__gxArea.readOnly;}
+function whenWritten(area,run){var ed=area.__gxBox;if(ed&&composing(ed))(ed.__gxNext=ed.__gxNext||[]).push(run);else run();}
+function endWord(ed){var next=ed.__gxNext||[];ed.__gxWas=ed.__gxNext=null;next.forEach(function(run){setTimeout(function(){whenWritten(ed.__gxArea,run);},0);});}
 /* Draws the box from its textarea. CDXC:LivePages 2026-12-29 WHY: the page draws all its boxes again on every update ("Send this one", then each look at how the agent gets on), and new text nodes put the caret at the start of the box and empty its undo history. So a box that shows its text already is left alone, and one whose text did change under the reader keeps their caret. Every pill has text on both sides (a zero-width space where there is none), so the caret can stand before and after it. */
 function renderBox(area){
   var ed=area.__gxBox;if(!ed)return;var v=area.value,at=0;
+  if(area.readOnly)endWord(ed);
   if(composing(ed)||(boxText(ed)===v&&!stale(ed,v))){boxState(area);return;}
   var caret=document.activeElement===ed?caretIn(ed):null,top=ed.scrollTop;ed.textContent="";
   refs(v).forEach(function(r){if(r.start>at)ed.append(v.slice(at,r.start));ed.append(refPill(r));at=r.end;});
@@ -764,12 +766,16 @@ function stale(ed,v){
 }
 function syncBox(area,e){
   var ed=area.__gxBox;if(e&&e.isComposing)return;var v=boxText(ed);
-  if(v!==area.value){area.value=v;area.__gxQuiet=true;try{fire(area);}finally{area.__gxQuiet=false;}}
+  if(v!==area.value){if(ed.__gxWas!=null)ed.__gxWas=v;area.value=v;area.__gxQuiet=true;try{fire(area);}finally{area.__gxQuiet=false;}}
   if(stale(ed,v))renderBox(area);else boxState(area);
 }
+/* The open word is done. A textarea that changed meanwhile was filled by the page (the card was sent on another device): that text shows now. */
+function written(ed){var area=ed.__gxArea,was=ed.__gxWas;endWord(ed);if(area.readOnly||was!=null&&was!==area.value)renderBox(area);else syncBox(area);}
+/* Before the reader changes the box on purpose (picks a mention, removes a picture): what they wrote so far counts, and the change shows at once. */
+function finishWord(ed){if(ed&&ed.__gxWas!=null)written(ed);}
 /* Takes reference `pill` out of its box's text (with one space beside it when `spaced`), and leaves the caret where it was. */
 function removeRef(area,pill,spaced){
-  var ed=area.__gxBox,i=Array.prototype.indexOf.call(ed.childNodes,pill);if(i<0)return;
+  var ed=area.__gxBox;finishWord(ed);var i=Array.prototype.indexOf.call(ed.childNodes,pill);if(i<0)return;
   var s=boxText(ed,ed,i).at,e=s+pill.getAttribute("data-ref").length,v=area.value;if(v.slice(s,e)!==pill.getAttribute("data-ref"))return;
   if(spaced){if(s>0&&v.charAt(s-1)===" ")s--;else if(v.charAt(e)===" ")e++;}
   var focused=document.activeElement===ed;area.value=v.slice(0,s)+v.slice(e);fire(area);if(focused)setCaret(ed,s);
@@ -792,8 +798,9 @@ function richBox(area){
   area.focus=function(){ed.focus();setCaret(ed,area.value.length);};
   ed.addEventListener("input",function(e){syncBox(area,e);});
   ed.addEventListener("compositionstart",function(){ed.__gxWas=area.value;});
-  /* A textarea that changed meanwhile was filled by the page (the card was sent on another device): that text shows now. */
-  ed.addEventListener("compositionend",function(){var was=ed.__gxWas;ed.__gxWas=null;if(was!=null&&was!==area.value)renderBox(area);else syncBox(area);});
+  ed.addEventListener("compositionend",function(){written(ed);});
+  /* A browser that never says the word ended: leaving the box ends it. */
+  ed.addEventListener("blur",function(){finishWord(ed);});
   ["keyup","keypress"].forEach(function(type){ed.addEventListener(type,function(e){if(e.key!=="Escape")e.stopPropagation();});});
   ed.addEventListener("keydown",function(e){
     /* The box keeps its keys from the page's own key handlers (see the SessionChat 2026-12-01 WHY on KIT_SCRIPT); Escape and Ctrl or Cmd+Enter (without Shift/Alt) still reach the kit and the window. */

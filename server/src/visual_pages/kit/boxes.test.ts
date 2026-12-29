@@ -45,7 +45,7 @@ const script = kit.slice(kit.indexOf("var ZW="), kit.indexOf("/* The picture beh
 const document = { activeElement: null, createElement: (tag: string) => new Node_(tag.toUpperCase()) };
 const el = (tag: string, cls?: string) => Object.assign(new Node_(tag.toUpperCase()), { className: cls ?? "" });
 const page = new Function("document", "el", "location", "getSelection", "IMAGE_ICON", "AGENT_ICON", "REF_VISUAL",
-  `${script};return{richBox:richBox,renderBox:renderBox};`,
+  `${script};return{richBox:richBox,renderBox:renderBox,whenWritten:whenWritten,finishWord:finishWord};`,
 )(document, el, { pathname: "/visual/x" }, () => null, "", "", {});
 
 function box(value: string) {
@@ -83,4 +83,46 @@ test("an update does not touch a box with an input method's word open", () => {
   ed.dispatchEvent({ type: "compositionend" });
   expect(ed.firstChild).toBe(typed);
   expect(area.value).toBe("start 日本");
+});
+
+test("a mention picked while a word is open shows at once, and what is typed after it stays", () => {
+  const { area, ed } = box("hi ");
+  ed.dispatchEvent({ type: "compositionstart" });
+  ed.firstChild!.nodeValue = "hi @ab";
+  page.finishWord(ed);
+  expect(area.value).toBe("hi @ab");
+  area.value = "hi @abby ";
+  page.renderBox(area);
+  expect(ed.firstChild!.nodeValue).toBe("hi @abby ");
+  ed.firstChild!.nodeValue = "hi @abby and more";
+  ed.dispatchEvent({ type: "compositionend" });
+  expect(area.value).toBe("hi @abby and more");
+});
+
+test("the reader's own text in an open word is never taken for the page's", () => {
+  const { area, ed } = box("a");
+  ed.dispatchEvent({ type: "compositionstart" });
+  ed.firstChild!.nodeValue = "ab";
+  ed.dispatchEvent({ type: "input" });
+  ed.firstChild!.nodeValue = "abc";
+  ed.dispatchEvent({ type: "compositionend" });
+  expect(area.value).toBe("abc");
+  expect(ed.firstChild!.nodeValue).toBe("abc");
+});
+
+test("a word whose end is never told ends with the box, and what waited goes on", async () => {
+  for (const end of ["blur", "locked"]) {
+    const { area, ed } = box("a");
+    let ran = 0;
+    ed.dispatchEvent({ type: "compositionstart" });
+    ed.firstChild!.nodeValue = "ab";
+    page.whenWritten(area, () => ran++);
+    expect(ran).toBe(0);
+    if (end === "blur") ed.dispatchEvent({ type: "blur" });
+    else { area.readOnly = true; page.renderBox(area); }
+    await new Promise((done) => setTimeout(done, 5));
+    expect(ran).toBe(1);
+    expect(area.value).toBe(end === "blur" ? "ab" : "a");
+    expect(ed.firstChild!.nodeValue).toBe(area.value);
+  }
 });
