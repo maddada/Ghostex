@@ -41,7 +41,7 @@ pub(super) fn about(state: &AppState, db: &Connection, key: &Key) -> Result<(Val
     let look = json!({
         "refused": refused.map(|error| error.message),
         "chat": Pack::about(db, &project, &session)?,
-        "approval": parcel::approval(db, &project, &session)?.as_str(),
+        "approval": parcel::approval(db, &project, &session)?,
         "isMain": main.as_ref() == Some(key),
         "workers": open.iter().map(worker).collect::<Vec<_>>(),
     });
@@ -57,19 +57,21 @@ pub(super) fn worker(worker: &Worker) -> Value {
     })
 }
 
-/// On the computer it goes to: whether its agent starts there in that project, and whether that
-/// computer reaches every worker it would lead.
+/// On the computer it goes to, which the user sees as `called`: whether its agent starts there in
+/// that project, and whether that computer reaches every worker it would lead.
 pub(super) fn there(
     state: &AppState,
     db: &Connection,
     project_id: &str,
+    called: &str,
     look: &Value,
 ) -> Result<Value> {
     let server_id = state.metadata.server_id.as_str();
-    let chat: Pack = serde_json::from_value(look["chat"].clone()).map_err(internal)?;
-    let approval = look["approval"].as_str().unwrap_or_default();
-    let started = arriving::can_start(state, db, project_id, &chat, approval);
-    let approval = started.as_ref().ok().map(|level| level.as_str());
+    let mut chat: Pack = serde_json::from_value(look["chat"].clone()).map_err(internal)?;
+    chat.to_name = called.to_string();
+    // Not said is Ask.
+    let allowed = serde_json::from_value(look["approval"].clone()).unwrap_or_default();
+    let started = arriving::can_start(state, db, project_id, &chat, allowed);
     let refused = started.as_ref().err().map(|error| error.message.clone());
     let repository = DomainRepository::new(db, server_id);
     let main = match coordinators::main_coordinator_of(db, &repository, project_id) {
@@ -79,7 +81,7 @@ pub(super) fn there(
     let workers = look["workers"].as_array().cloned().unwrap_or_default();
     Ok(json!({
         "refused": refused,
-        "approval": approval,
+        "approval": started.as_ref().ok(),
         "main": main.and_then(|session| read_session_text(&session, "title")),
         "notReached": not_reached(&repository, &workers),
     }))

@@ -12,10 +12,10 @@ use serde_json::{json, Map, Value};
 use super::ledger::{self, Incoming, Lineage, Move, Place, State, With};
 use super::parcel::{self, Contents, Parcel};
 use super::records::Records;
-use super::{durable, internal, look, refuse, workers, Key, Result};
+use super::{durable, internal, refuse, workers, Key, Result};
 use crate::acp::AcpApprovalLevel;
 use crate::agents::{self, object_field};
-use crate::coordinators;
+use crate::coordinators::{self, Allowed};
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::joined_chat::computer::{self, Pack};
 use crate::joined_chat::moved_away::{self, Elsewhere};
@@ -73,20 +73,19 @@ pub(super) struct Plan {
 }
 
 /// The coordinator's agent as this computer starts it: with its model when it is here, and never
-/// allowed more without asking than `approval`, what it was allowed where it comes from.
+/// allowed more without asking than `allowed`, what it was where it comes from.
 fn plan(
     db: &Connection,
     server_id: &str,
     project_id: &str,
     chat: &Pack,
     questions: &Map<String, Value>,
-    approval: &str,
+    allowed: Allowed,
 ) -> Result<Plan> {
     let project = DomainRepository::new(db, server_id)
         .get_project(project_id)?
         .ok_or_else(|| DomainStateError::not_found("That project isn't on this computer."))?;
     crate::project_folder_move::refuse_if_moving(project_id, None)?;
-    let allowed = AcpApprovalLevel::parse(approval).unwrap_or_default();
     let mut runtime = chat.runtime();
     runtime.extend(questions.clone());
     runtime.insert(
@@ -94,7 +93,6 @@ fn plan(
         json!(coordinators::COORDINATOR_ROLE_SKILL),
     );
     let mut failed = None;
-    let mut asks_less = None;
     for (agent, model, effort) in chat.launches() {
         let mut asked = Map::new();
         for (name, value) in [
@@ -118,15 +116,14 @@ fn plan(
         let family =
             agents::requested_agent_family_id(db, &project, &asked).unwrap_or_else(|| agent.into());
         let grows = |params: &Map<String, Value>| {
-            let level = parcel::starts_at(db, &project, params);
-            look::lower(level, allowed) != level
+            parcel::starts_at(db, &project, params).grows_from(allowed)
         };
         let planned = agents::retired::refuse_new_session(Some(&family)).and_then(|()| {
             let params = agents::create_agent_session_params_for_project(db, &project, &asked)?;
             if !grows(&params) {
                 return Ok(params);
             }
-            let mode = match allowed {
+            let mode = match allowed.chat {
                 AcpApprovalLevel::Auto => "auto",
                 _ => "disabled",
             };
@@ -134,11 +131,12 @@ fn plan(
             agents::create_agent_session_params_for_project(db, &project, &asked)
         });
         match planned {
-            // A switch in the agent's own command, which Ghostex can't take off.
+            // A switch in the agent's own command, which Ghostex can't take off. The user takes it
+            // out: another agent in its place isn't what they moved.
             Ok(params) if grows(&params) => {
-                asks_less = Some(refuse(format!(
-                    "On {} the command of {agent} in Settings > Agents asks less than this coordinator does. Take that option out of the command there.",
-                    chat.to_name
+                return Err(refuse(format!(
+                    "On {} the command of {} in Settings > Agents asks less than this coordinator does. Take that option out of the command there.",
+                    chat.to_name, chat.agent_name
                 )));
             }
             Ok(params) => {
@@ -158,7 +156,7 @@ fn plan(
             error.message
         );
     }
-    Err(asks_less.unwrap_or_else(|| chat.cannot_start()))
+    Err(chat.cannot_start())
 }
 
 /// Before anything stops: whether the agent of `chat` can start in that project here, and what it
@@ -168,10 +166,10 @@ pub(super) fn can_start(
     db: &Connection,
     project_id: &str,
     chat: &Pack,
-    approval: &str,
-) -> Result<AcpApprovalLevel> {
+    allowed: Allowed,
+) -> Result<Allowed> {
     let server_id = state.metadata.server_id.as_str();
-    let plan = plan(db, server_id, project_id, chat, &Map::new(), approval)?;
+    let plan = plan(db, server_id, project_id, chat, &Map::new(), allowed)?;
     // Its folder is looked for too.
     DomainRepository::new(db, server_id).kept_session_row(&plan.project, &plan.params, "G0000")?;
     Ok(parcel::starts_at(db, &plan.project, &plan.params))
@@ -334,7 +332,7 @@ pub(super) fn receive(
             project_id,
             &contents.chat,
             &contents.questions,
-            &contents.approval,
+            contents.approval,
         )?;
     }
     let incoming = Incoming {
@@ -386,7 +384,7 @@ fn take_in(
         &row.key.0,
         &contents.chat,
         &contents.questions,
-        &contents.approval,
+        contents.approval,
     )?;
     let session = DomainRepository::new(db, server_id).kept_session_row(
         &plan.project,
@@ -489,7 +487,7 @@ fn put_in(
         workers: led,
         approval,
     } = &arrived.contents;
-    let plan = plan(db, server_id, project_id, chat, questions, approval)?;
+    let plan = plan(db, server_id, project_id, chat, questions, *approval)?;
     let session = repository.kept_session_row(&plan.project, &plan.params, session_id)?;
     repository.insert_kept_session(&session)?;
     let session = agents::apply_created_session_identity(&repository, &session, &plan.params)?;
@@ -642,7 +640,7 @@ pub(super) fn open_here(
         &row.key.0,
         &contents.chat,
         &contents.questions,
-        &contents.approval,
+        contents.approval,
     );
     show(state, &db, &row.key);
     let _ = std::fs::remove_file(&path);

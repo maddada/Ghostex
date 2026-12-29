@@ -150,7 +150,8 @@ where
             return Err(stays(refused.to_string()));
         }
         let there = json!({
-            "action": "lookThere", "projectId": trip.to_project, "look": look,
+            "action": "lookThere", "projectId": trip.to_project, "toName": trip.to_name,
+            "look": look,
         });
         let there =
             (self.ask(Side::New, there).await).map_err(|error| stays(why(error, &trip.to_name)))?;

@@ -150,7 +150,8 @@ fn at_once(state: &AppState, db: &Connection, action: &str, asked: &mut Asked) -
     match action {
         "lookThere" => {
             let look = asked.take("look");
-            look::there(state, db, &asked.text("projectId")?, &look)
+            let called = asked.text("toName").unwrap_or_default();
+            look::there(state, db, &asked.text("projectId")?, &called, &look)
         }
         "receive" => {
             let pack = asked.take("pack");

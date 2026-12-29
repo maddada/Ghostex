@@ -1397,7 +1397,7 @@ pub(crate) fn source_saved_approval_level(
 }
 
 /// The level a chat made from `create_params` starts at.
-pub(crate) fn resolved_approval_level(
+fn resolved_approval_level(
     project: &Value,
     create_params: &Map<String, Value>,
 ) -> crate::acp::AcpApprovalLevel {
@@ -1443,6 +1443,47 @@ pub(crate) fn resolved_approval_level(
         })
         .unwrap_or_default();
     approval_level_from_terminal_command(&family, cmd)
+}
+
+/// How much an agent does without asking.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Allowed {
+    /// The level of its chat.
+    pub(crate) chat: crate::acp::AcpApprovalLevel,
+    /// What the agent's own saved Command turns off, whatever level the chat has: in Native the
+    /// host starts that Command as it is (acp/spec.rs `build_acp_server_argv`), and the planned
+    /// launch only names it. Ask for an agent without one.
+    pub(crate) command: crate::acp::AcpApprovalLevel,
+}
+
+impl Allowed {
+    /// What a chat made from `create_params` starts with.
+    pub(crate) fn at_start(project: &Value, create_params: &Map<String, Value>) -> Self {
+        Self {
+            chat: resolved_approval_level(project, create_params),
+            command: own_command_level(project, &Value::Object(create_params.clone())),
+        }
+    }
+
+    /// Whether an agent with this does something unasked that one with `before` asked for.
+    pub(crate) fn grows_from(self, before: Self) -> bool {
+        use crate::acp::AcpApprovalLevel;
+        let at = |level| AcpApprovalLevel::ALL.iter().position(|it| *it == level);
+        at(self.chat) > at(before.chat)
+            || at(self.command) > at(before.chat).max(at(before.command))
+    }
+}
+
+/// [`Allowed::command`] of a chat, a session's row or what one is made of.
+pub(crate) fn own_command_level(project: &Value, chat: &Value) -> crate::acp::AcpApprovalLevel {
+    let agent_id = chat.get("agentId").and_then(Value::as_str);
+    crate::acp::session_acp_family(chat)
+        .and_then(|family| {
+            let command =
+                crate::agents::native_own_command(project, agent_id.unwrap_or_default(), &family)?;
+            Some(approval_level_from_terminal_command(&family, &command))
+        })
+        .unwrap_or_default()
 }
 
 fn resolve_create_with_fallback(
@@ -1575,6 +1616,25 @@ pub(crate) fn create_successor_session_params(
                     source_level.label()
                 ));
             }
+        }
+        // No launch flag takes a switch out of the agent's own Command.
+        let before = Allowed {
+            chat: source_level,
+            command: own_command_level(project, source_session),
+        };
+        let after = Allowed {
+            command: own_command_level(project, &Value::Object(create_params.clone())),
+            ..Allowed::default()
+        };
+        if after.grows_from(before) {
+            return Err(DomainStateError {
+                code: "forbidden",
+                message: format!(
+                    "The agent's command in Settings > Agents asks less than the source coordinator does ({}, the source is at {}). Take that option out of the command first.",
+                    after.command.label(),
+                    source_level.label()
+                ),
+            });
         }
     }
 

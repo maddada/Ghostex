@@ -6,7 +6,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::*;
-use crate::coordinators::{self, handle_coordinator_endpoint, insert_coordinator, link_thread};
+use crate::acp::AcpApprovalLevel;
+use crate::coordinators::{
+    self, handle_coordinator_endpoint, insert_coordinator, link_thread, Allowed,
+};
 use crate::domain::DomainRepository;
 use crate::joined_chat::record::JoinedChat;
 use crate::joined_chat::{dividers, history, switch};
@@ -542,6 +545,17 @@ fn a_short_text_is_not_taken_for_a_part_of_a_word() {
     assert_eq!(typed("look\n\nok"), "look\n\nok");
 }
 
+/// The permission level of the whole computer.
+fn asks(on: &Computer, level: &str) {
+    let path = crate::shared_settings_file::shared_settings_path(&on.state.paths);
+    let settings = json!({
+        "agentPermissionLevel": level,
+        "agentPermissionLevelConfirmedAt": "2026-12-29T00:00:00Z",
+    });
+    std::fs::create_dir_all(path.parent().expect("folder")).expect("folder");
+    std::fs::write(path, settings.to_string()).expect("settings");
+}
+
 #[test]
 fn it_never_does_more_without_asking_than_it_did() {
     let on = Computer::new("S1a");
@@ -549,9 +563,108 @@ fn it_never_does_more_without_asking_than_it_did() {
     let db = on.db();
     let (look, _) = look::about(&on.state, &db, &key).expect("look");
     let chat = serde_json::from_value(look["chat"].clone()).expect("chat");
-    for level in crate::acp::AcpApprovalLevel::ALL {
-        let starts = arriving::can_start(&on.state, &db, &on.project, &chat, level.as_str());
+    asks(&on, "skip-permissions");
+    for level in AcpApprovalLevel::ALL {
+        let before = Allowed {
+            chat: level,
+            ..Allowed::default()
+        };
+        let starts = arriving::can_start(&on.state, &db, &on.project, &chat, before);
         let starts = starts.expect("it starts");
-        assert_eq!(look::lower(starts, level), starts, "{}", level.as_str());
+        assert!(!starts.grows_from(before), "{starts:?} from {before:?}");
     }
+}
+
+#[test]
+fn a_level_that_was_lowered_since_counts() {
+    let on = Computer::new("S1a");
+    let db = on.db();
+    let project = DomainRepository::new(&db, on.id())
+        .get_project(&on.project)
+        .expect("read")
+        .expect("project");
+    let skips = "claude --dangerously-skip-permissions";
+    let made_with_all = json!({
+        "agentId": "claude", "projectId": on.project,
+        "launchSettings": { "agentLaunchPlan": { "command": skips } },
+    });
+    let now = || {
+        parcel::approval(&db, &project, &made_with_all)
+            .expect("level")
+            .chat
+    };
+    asks(&on, "skip-permissions");
+    assert_eq!(now(), AcpApprovalLevel::FullAccess);
+    asks(&on, "ask-everything");
+    assert_eq!(now(), AcpApprovalLevel::Ask);
+}
+
+#[test]
+fn an_agent_whose_own_command_skips_asking_is_refused_in_words() {
+    let on = Computer::new("S1a");
+    let key = on.with_coordinator();
+    let db = on.db();
+    let (mut look, _) = look::about(&on.state, &db, &key).expect("look");
+    look["chat"]["agentId"] = json!("custom-team");
+    look["chat"]["agentName"] = json!("Team Claude");
+    let asked = json!({ "chat": "ask", "command": "ask" });
+    let with_team = |command: &str| {
+        let agent = json!({
+            "agentId": "custom-team", "name": "Team Claude", "icon": "claude", "command": command,
+        });
+        let folder = tempfile::tempdir().expect("folder");
+        let row = json!({ "name": "Team", "path": folder.path(), "customAgents": [agent] });
+        let project = DomainRepository::new(&db, on.id())
+            .create_project(&params(row))
+            .expect("project");
+        (project, folder)
+    };
+    let there = |command: &str, approval: &Value| {
+        let mut look = look.clone();
+        look["approval"] = approval.clone();
+        let (project, _folder) = with_team(command);
+        let id = project["projectId"].as_str().expect("id");
+        look::there(&on.state, &db, id, "Laptop", &look).expect("look")
+    };
+    asks(&on, "ask-everything");
+    let fine = there("/opt/team/start-claude --model opus", &asked);
+    assert_eq!(
+        (&fine["refused"], &fine["approval"]),
+        (&Value::Null, &asked)
+    );
+
+    let skips = "/opt/team/start-claude --dangerously-skip-permissions";
+    let refused = there(skips, &asked);
+    let words = refused["refused"].as_str().expect("refused");
+    assert!(
+        words.contains("Team Claude") && words.contains("Laptop"),
+        "{words}"
+    );
+
+    // One that ran that command already does nothing more there, and its chat still asks.
+    let same = json!({ "chat": "ask", "command": "full-access" });
+    let moves = there(skips, &same);
+    assert_eq!(
+        (&moves["refused"], &moves["approval"]),
+        (&Value::Null, &same)
+    );
+
+    // A handoff on this computer goes by the same.
+    let (project, _folder) = with_team(skips);
+    let request = params(json!({
+        "projectId": project["projectId"], "agentId": "custom-team", "title": "Shop lead",
+    }));
+    let hand_over = |source: Value| {
+        coordinators::create_successor_session_params(&db, &project, &source, &request)
+    };
+    let launch = json!({ "acceptAllMode": "disabled" });
+    let in_terminal = json!({ "agentId": "custom-team", "launchSettings": launch });
+    assert!(hand_over(in_terminal).is_err());
+    let native = json!({
+        "agentId": "custom-team", "launchSettings": launch,
+        "runtimeSettings": { "acpMode": true, "acpFamily": "claude" },
+    });
+    let native = hand_over(native).expect("the same agent with the same command");
+    let starts = Allowed::at_start(&project, &native.create_params);
+    assert_eq!(json!(starts), same);
 }
