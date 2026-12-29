@@ -170,17 +170,31 @@ fn write_whole(path: &Path, text: &str) -> io::Result<()> {
         })
 }
 
+/// Appended to a prepared summary when background commands or subagents were still running at
+/// hand-over time (the copy itself had them detached).
+const BACKGROUND_RUNNING_NOTE: &str = "\n\nBackground commands and agents started before this summary were not stopped by it. If the summary says that one stopped or did not finish, check on it before starting it again.";
+
+/// Adds [`BACKGROUND_RUNNING_NOTE`] when `background_running` is true.
+pub(crate) fn with_background_running_note(summary: &str, background_running: bool) -> String {
+    if !background_running {
+        return summary.to_string();
+    }
+    let mut text = String::with_capacity(summary.len() + BACKGROUND_RUNNING_NOTE.len());
+    text.push_str(summary);
+    text.push_str(BACKGROUND_RUNNING_NOTE);
+    text
+}
+
 /// What Claude reads in place of the summarized messages: the summary of the compacted copy, the
 /// reminders Claude's own compaction left after it (files it had read, skills in use, its plan),
 /// and, with `background_running`, that the copy says nothing about work still running.
-pub(crate) fn summary_text(
-    copy: &str,
+pub(crate) fn summary_text_from_entries(
+    rows: &[Value],
     cut: &str,
     copy_session_id: &str,
     source_session_id: &str,
     background_running: bool,
 ) -> Option<String> {
-    let rows = super::claude_prepared_compaction::parse_transcript(copy, false)?;
     let after = rows
         .iter()
         .position(|row| row.get("uuid").and_then(Value::as_str) == Some(cut))?;
@@ -214,10 +228,31 @@ pub(crate) fn summary_text(
         }
     }
     if background_running {
-        text.push_str("\n\nBackground commands and agents started before this summary were not stopped by it. If the summary says that one stopped or did not finish, check on it before starting it again.");
+        text.push_str(BACKGROUND_RUNNING_NOTE);
     }
     // The copy is deleted; the full history is in the chat's own transcript.
     Some(text.replace(copy_session_id, source_session_id))
+}
+
+/// What Claude reads in place of the summarized messages: the summary of the compacted copy, the
+/// reminders Claude's own compaction left after it (files it had read, skills in use, its plan),
+/// and, with `background_running`, that the copy says nothing about work still running.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn summary_text(
+    copy: &str,
+    cut: &str,
+    copy_session_id: &str,
+    source_session_id: &str,
+    background_running: bool,
+) -> Option<String> {
+    let rows = super::claude_prepared_compaction::parse_transcript(copy, false)?;
+    summary_text_from_entries(
+        &rows,
+        cut,
+        copy_session_id,
+        source_session_id,
+        background_running,
+    )
 }
 
 /// A summary this plugin handed to Claude, as Claude Code records it.

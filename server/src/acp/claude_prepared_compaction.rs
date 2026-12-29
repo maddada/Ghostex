@@ -342,13 +342,10 @@ pub(crate) fn copy_rows(source: &str, cut: &str, copy_session_id: &str) -> Optio
     Some(out)
 }
 
-/// Whether the copy holds a finished compaction after the cut and nothing else: no reply, no
-/// queued message. A copy something else wrote to is never adopted or deleted.
-pub(crate) fn is_unused_compacted_copy(copy: &str, cut: &str) -> bool {
-    let Some(entries) = parse_transcript(copy, false) else {
-        return false;
-    };
-    let Some(after) = rows_after_cut(&entries, cut) else {
+/// Whether already-parsed copy rows hold a finished compaction after the cut and nothing else:
+/// no reply, no queued message. A copy something else wrote to is never adopted or deleted.
+pub(crate) fn is_unused_compacted_copy_entries(entries: &[Value], cut: &str) -> bool {
+    let Some(after) = rows_after_cut(entries, cut) else {
         return false;
     };
     let Some(boundary) = after.iter().rposition(|entry| {
@@ -360,7 +357,16 @@ pub(crate) fn is_unused_compacted_copy(copy: &str, cut: &str) -> bool {
     let summarized = after[boundary + 1..].iter().any(|entry| {
         is_chain_entry(entry) && entry.get("isCompactSummary") == Some(&Value::Bool(true))
     });
-    summarized && is_untouched_copy(&entries, after)
+    summarized && is_untouched_copy(entries, after)
+}
+
+/// Whether the copy holds a finished compaction after the cut and nothing else: no reply, no
+/// queued message. A copy something else wrote to is never adopted or deleted.
+pub(crate) fn is_unused_compacted_copy(copy: &str, cut: &str) -> bool {
+    let Some(entries) = parse_transcript(copy, false) else {
+        return false;
+    };
+    is_unused_compacted_copy_entries(&entries, cut)
 }
 
 /// Whether the file is still only what Ghostex and the copy's own /compact wrote, compacted or

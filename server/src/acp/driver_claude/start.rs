@@ -62,13 +62,19 @@ pub(super) fn spawn_and_init_claude(
         state,
     )?;
 
-    let quick_compact_folder = {
+    let (quick_compact_folder, stale_copy) = {
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
         let rewound = s.resume_session_at.is_some() || s.fresh_session_id.is_some();
         // Background shells and agents end with the Claude that ran them.
-        s.background.starting(rewound);
-        background::add_plugin(&mut s.background, &prog, &mut argv)
+        let stale = s.background.starting(rewound);
+        (
+            background::add_plugin(&mut s.background, &prog, &mut argv),
+            stale,
+        )
     };
+    if let Some(copy) = stale_copy {
+        copy.delete();
+    }
 
     let mut command = Command::new(&prog);
     if let Some(folder) = &quick_compact_folder {
@@ -627,23 +633,31 @@ pub(super) fn spawn_and_init_claude(
                                     s.compacting_started_at = None;
                                 }
                             } else if subtype == Some("compact_boundary") {
-                                let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
-                                s.compacting = false;
-                                s.compacting_started_at = None;
-                                // A subagent's own compaction names the call that started it.
-                                if msg.get("parent_tool_use_id").is_none_or(Value::is_null) {
-                                    s.resumed_size = None;
-                                    // Clear the stale pre-compact context size so
-                                    // `context_tokens_in` does not re-read it and trigger a second
-                                    // compaction minutes later (CDXC:Coordinators 2026-12-27 Q1135 RT-2).
-                                    let used = s.usage_used_tokens.take();
-                                    background::report_compaction(
-                                        s.background.compacted(used),
-                                        &msg["compact_metadata"],
-                                        target_out.as_ref(),
-                                        msg.get("uuid").and_then(Value::as_str),
-                                    );
+                                let (offered, stale_copy) = {
+                                    let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                                    s.compacting = false;
+                                    s.compacting_started_at = None;
+                                    // A subagent's own compaction names the call that started it.
+                                    if msg.get("parent_tool_use_id").is_none_or(Value::is_null) {
+                                        s.resumed_size = None;
+                                        // Clear the stale pre-compact context size so
+                                        // `context_tokens_in` does not re-read it and trigger a second
+                                        // compaction minutes later (CDXC:Coordinators 2026-12-27 Q1135 RT-2).
+                                        let used = s.usage_used_tokens.take();
+                                        s.background.compacted(used)
+                                    } else {
+                                        (false, None)
+                                    }
+                                };
+                                if let Some(copy) = stale_copy {
+                                    copy.delete();
                                 }
+                                background::report_compaction(
+                                    offered,
+                                    &msg["compact_metadata"],
+                                    target_out.as_ref(),
+                                    msg.get("uuid").and_then(Value::as_str),
+                                );
                             } else if let Some(change) = msg.as_object().and_then(
                                 crate::session_chat_claude_model_change::claude_model_change,
                             ) {

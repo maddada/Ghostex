@@ -27,7 +27,24 @@ fn look(s: &mut ClaudeState) -> Option<Start> {
     let Some(Look::Job(used)) = next_look(s) else {
         return None;
     };
-    start_summary(s, Look::Job(used), Some(used), Some(POINT), None)
+    let (start, stale) = start_summary(s, Look::Job(used), Some(used), Some(POINT), None);
+    if let Some(copy) = stale {
+        copy.delete();
+    }
+    start
+}
+
+fn finish(
+    s: &mut ClaudeState,
+    start: &Start,
+    outcome: Result<Option<PreparedCopy>, String>,
+    took: Duration,
+) -> Option<String> {
+    let (line, to_delete) = finish_summary_locked(s, start, outcome, took);
+    if let Some(copy) = to_delete {
+        copy.delete();
+    }
+    line
 }
 
 /// What `prepare` returns: the copy Claude compacted, cut at row `r1`.
@@ -45,7 +62,9 @@ fn copy(root: &Path, start: &Start) -> PreparedCopy {
             "This session is being continued from a previous conversation. Steps 1 to 6 are done." } }),
     ];
     let text: String = rows.iter().map(|row| format!("{row}\n")).collect();
-    assert!(rules::is_unused_compacted_copy(&text, "r1"));
+    let entries = rules::parse_transcript(&text, false).unwrap();
+    assert!(rules::is_unused_compacted_copy_entries(&entries, "r1"));
+    let summary = summary_text_from_entries(&entries, "r1", "copy", &start.source, false);
     fs::write(&path, text).unwrap();
     PreparedCopy {
         source: start.source.clone(),
@@ -57,6 +76,7 @@ fn copy(root: &Path, start: &Start) -> PreparedCopy {
         after_tokens: 5_000,
         tokens_at_cut: 65_000,
         in_place: false,
+        summary,
     }
 }
 
@@ -70,7 +90,7 @@ fn ready(root: &Path) -> ClaudeState {
     let mut s = job(root, 70_000);
     let start = look(&mut s).expect("a summary is due");
     let done = copy(root, &start);
-    assert!(finish_summary(&mut s, &start, Ok(Some(done)), Duration::ZERO).is_some());
+    assert!(finish(&mut s, &start, Ok(Some(done)), Duration::ZERO).is_some());
     s
 }
 
@@ -91,13 +111,15 @@ fn a_job_past_the_start_size_gets_a_summary_while_it_works() {
 
     let done = copy(root.path(), &start);
     let path = done.path.clone();
-    assert!(finish_summary(&mut s, &start, Ok(Some(done)), Duration::ZERO).is_some());
+    assert!(finish(&mut s, &start, Ok(Some(done)), Duration::ZERO).is_some());
     assert!(offered(&s), "Claude finds it at its next compaction");
     assert!(!path.exists(), "the copy is not needed any more");
     s.usage_used_tokens = Some(80_000);
     assert!(next_look(&mut s).is_none(), "one is waiting");
 
-    assert!(s.background.compacted(s.usage_used_tokens), "it was used");
+    let (took_over, stale) = s.background.compacted(s.usage_used_tokens);
+    assert!(stale.is_none());
+    assert!(took_over, "it was used");
     assert!(!offered(&s));
     assert!(next_look(&mut s).is_none(), "the old size says nothing now");
     s.usage_used_tokens = Some(68_000);
@@ -108,7 +130,7 @@ fn a_job_past_the_start_size_gets_a_summary_while_it_works() {
 fn without_the_plugin_a_job_compacts_the_usual_way() {
     let root = tempfile::tempdir().unwrap();
     let mut s = job(root.path(), 90_000);
-    s.background.starting(false);
+    assert!(s.background.starting(false).is_none());
     assert!(next_look(&mut s).is_none(), "this Claude did not load it");
     s.background.in_place = None;
     assert!(next_look(&mut s).is_none());
@@ -116,9 +138,11 @@ fn without_the_plugin_a_job_compacts_the_usual_way() {
     s.working = false;
     s.completed_turns = 1;
     assert_eq!(next_look(&mut s), Some(Look::Reply));
-    let start = start_summary(&mut s, Look::Reply, Some(90_000), Some(POINT), None).unwrap();
+    let (start, stale) = start_summary(&mut s, Look::Reply, Some(90_000), Some(POINT), None);
+    assert!(stale.is_none());
+    let start = start.unwrap();
     let done = copy(root.path(), &start);
-    finish_summary(&mut s, &start, Ok(Some(done)), Duration::ZERO);
+    finish(&mut s, &start, Ok(Some(done)), Duration::ZERO);
     let waiting = s.background.ready.as_ref().unwrap();
     assert!(!waiting.in_place && waiting.path.exists());
 }
@@ -128,13 +152,12 @@ fn claude_compacting_first_drops_the_summary_being_written() {
     let root = tempfile::tempdir().unwrap();
     let mut s = job(root.path(), 90_000);
     let start = look(&mut s).unwrap();
-    assert!(
-        !s.background.compacted(s.usage_used_tokens),
-        "none was ready"
-    );
+    let (took_over, stale) = s.background.compacted(s.usage_used_tokens);
+    assert!(stale.is_none());
+    assert!(!took_over, "none was ready");
     let done = copy(root.path(), &start);
     let path = done.path.clone();
-    assert!(finish_summary(&mut s, &start, Ok(Some(done)), Duration::ZERO).is_none());
+    assert!(finish(&mut s, &start, Ok(Some(done)), Duration::ZERO).is_none());
     assert!(!offered(&s) && !path.exists() && !s.background.preparing);
 
     // Ready while Claude is still at it: too late as well.
@@ -142,7 +165,7 @@ fn claude_compacting_first_drops_the_summary_being_written() {
     let start = look(&mut s).unwrap();
     s.compacting = true;
     let done = copy(root.path(), &start);
-    assert!(finish_summary(&mut s, &start, Ok(Some(done)), Duration::ZERO).is_none());
+    assert!(finish(&mut s, &start, Ok(Some(done)), Duration::ZERO).is_none());
     assert!(!offered(&s));
 }
 
@@ -151,7 +174,7 @@ fn a_failed_summary_is_tried_again_only_after_the_job_grew() {
     let root = tempfile::tempdir().unwrap();
     let mut s = job(root.path(), 66_000);
     let start = look(&mut s).unwrap();
-    let line = finish_summary(&mut s, &start, Err("no answer".to_string()), Duration::ZERO);
+    let line = finish(&mut s, &start, Err("no answer".to_string()), Duration::ZERO);
     assert_eq!(line.as_deref(), Some("Quick Compact skipped: no answer"));
     s.usage_used_tokens = Some(70_000);
     assert!(next_look(&mut s).is_none());
@@ -166,12 +189,13 @@ fn stop_keeps_the_summary_and_a_restart_or_rewind_is_safe() {
     let mut s = ready(root.path());
     s.working = false;
     s.last_turn_interrupted = true;
-    assert!(drop_left_behind(&mut s) && offered(&s));
+    let (waiting, stale) = drop_left_behind(&mut s);
+    assert!(waiting && stale.is_none() && offered(&s));
     // Claude crashed and is resumed on the same conversation: still good, once it loads the plugin.
-    s.background.starting(false);
+    assert!(s.background.starting(false).is_none());
     assert!(offered(&s) && !s.background.in_place_loaded());
     // A rewind goes to before what the summary covers.
-    s.background.starting(true);
+    assert!(s.background.starting(true).is_none());
     assert!(!offered(&s) && s.background.ready.is_none());
 }
 
@@ -180,13 +204,14 @@ fn another_model_or_effort_drops_the_summary() {
     let root = tempfile::tempdir().unwrap();
     let mut s = ready(root.path());
     s.current_effort = Some("low".to_string());
-    assert!(!drop_left_behind(&mut s));
+    let (waiting, stale) = drop_left_behind(&mut s);
+    assert!(!waiting && stale.is_none());
     assert!(!offered(&s));
     let mut s = job(root.path(), 70_000);
     let start = look(&mut s).unwrap();
     s.current_model = Some("claude-sonnet-5-6".to_string());
     let done = copy(root.path(), &start);
-    assert!(finish_summary(&mut s, &start, Ok(Some(done)), Duration::ZERO).is_none());
+    assert!(finish(&mut s, &start, Ok(Some(done)), Duration::ZERO).is_none());
     assert!(!offered(&s));
 }
 
@@ -197,7 +222,7 @@ fn a_running_background_command_is_named_in_the_summary() {
     s.background.running_tasks = 1;
     let start = look(&mut s).unwrap();
     let done = copy(root.path(), &start);
-    finish_summary(&mut s, &start, Ok(Some(done)), Duration::ZERO);
+    finish(&mut s, &start, Ok(Some(done)), Duration::ZERO);
     let folder = s.background.in_place.as_ref().unwrap().folder();
     let handed = fs::read_to_string(folder.join("ready.json")).unwrap();
     assert!(handed.contains("were not stopped by it"));
@@ -209,7 +234,7 @@ fn a_running_background_command_is_named_in_the_summary() {
     s.background.running_tasks = 1;
     let done = copy(root.path(), &start);
     let path = done.path.clone();
-    assert!(finish_summary(&mut s, &start, Ok(Some(done)), Duration::ZERO).is_none());
+    assert!(finish(&mut s, &start, Ok(Some(done)), Duration::ZERO).is_none());
     assert!(!path.exists());
 }
 
@@ -236,4 +261,47 @@ fn an_open_question_or_a_running_compaction_starts_nothing() {
     s.compacting = false;
     s.child_pid = 0;
     assert!(next_look(&mut s).is_none(), "Claude is not running");
+}
+
+#[test]
+fn finish_summary_locked_offers_pre_extracted_summary_and_defers_copy_deletion() {
+    let root = tempfile::tempdir().unwrap();
+    let mut s = job(root.path(), 70_000);
+    let start = look(&mut s).expect("a summary is due");
+    let done = copy(root.path(), &start);
+    let path = done.path.clone();
+
+    // Corrupt the copy file on disk to prove `finish_summary_locked` uses the pre-extracted
+    // summary and never reads `path` while holding the session lock.
+    let original = fs::read_to_string(&path).unwrap();
+    fs::write(&path, "not-json\n").unwrap();
+
+    let (line, to_delete) = finish_summary_locked(&mut s, &start, Ok(Some(done)), Duration::ZERO);
+    assert!(line.is_some());
+    assert!(
+        offered(&s),
+        "summary offered without reading copy file under lock"
+    );
+    assert!(
+        path.exists(),
+        "copy file deletion is deferred until after the session lock is released"
+    );
+    let to_delete = to_delete.expect("in-place hand-over schedules copy deletion");
+
+    // If someone else wrote to the copy (e.g. resumed it), deferred deletion leaves it alone.
+    let resumed = format!(
+        "{original}{}\n",
+        json!({ "type": "user", "uuid": "u-new", "message": { "content": "keep going" } })
+    );
+    fs::write(&path, resumed).unwrap();
+    to_delete.clone().delete();
+    assert!(
+        path.exists(),
+        "a copy someone else wrote to is never deleted"
+    );
+
+    // An untouched copy is removed once the lock is released.
+    fs::write(&path, original).unwrap();
+    to_delete.delete();
+    assert!(!path.exists(), "untouched copy is deleted outside the lock");
 }
