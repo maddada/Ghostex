@@ -57,13 +57,18 @@ pub(crate) fn gxserver_post_typed_operation_waiting_out_restart(
     timeout: Duration,
     restart_wait: Duration,
 ) -> Result<(u16, String), String> {
+    let transport = crate::app::owner_security::Transport::Local;
+    if let Some(refused) =
+        crate::app::owner_security::page_click_needs_owner(&transport, path, params)
+    {
+        return Ok(refused);
+    }
     let answer = gxserver_post_typed_operation_across_restart(path, params, timeout, restart_wait);
     let Ok((status, body)) = &answer else {
         return answer;
     };
     // The app's own sensitive click: the system prompt now, then the same call with its approval
     // (CDXC:Security 2026-11-08 in app/owner_security/mod.rs).
-    let transport = crate::app::owner_security::Transport::Local;
     if let Some(params) = crate::app::owner_security::approve_own_call(&transport, *status, body)
         .and_then(|approval_id| crate::app::owner_security::with_approval_id(params, &approval_id))
     {
