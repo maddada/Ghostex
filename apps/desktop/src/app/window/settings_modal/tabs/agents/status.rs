@@ -77,6 +77,22 @@ pub(super) fn problem_label(p: &SettingsPalette, text: &'static str) -> AnyEleme
 }
 
 impl AgentsTab {
+    /// What is wrong with a row's agent, for the start of its second line: beside its button and
+    /// the dropdowns the word left no room for the agent's name.
+    pub(super) fn row_problem_word(
+        &self,
+        agent: &AgentButton,
+        status: Option<&HookStatus>,
+        loading: bool,
+    ) -> Option<&'static str> {
+        if self.turn_on.contains_key(&agent.agent_id) {
+            return None;
+        }
+        self.row_problem(agent, status, loading)
+            .filter(|problem| *problem != RowProblem::UpdateFailed)
+            .map(|problem| ghostex_i18n::tr(problem.label()))
+    }
+
     /// This computer's hook status, with agents whose Session mode is Native marked as not
     /// needing their hook (CDXC:AgentHooks 2026-11-30 in server/src/agent_hooks/native_mode.rs).
     pub(super) fn local_hook_status(&self, cx: &gpui::App) -> Option<HookStatus> {
@@ -146,7 +162,7 @@ impl AgentsTab {
         }
     }
 
-    /// The status at the right of a row: nothing when all is well.
+    /// The button at the right of a row that helps its agent: nothing when all is well.
     pub(super) fn render_row_status(
         &mut self,
         p: &SettingsPalette,
@@ -174,13 +190,11 @@ impl AgentsTab {
         let mut items = Vec::new();
         match problem {
             Some(RowProblem::CliMissing) => {
-                items.push(problem_label(p, RowProblem::CliMissing.label()));
                 if let Some(action) = self.render_cli_row_action(p, &cli_agent, true, cx) {
                     items.push(action);
                 }
             }
-            Some(problem @ RowProblem::HookOff { update }) => {
-                items.push(problem_label(p, problem.label()));
+            Some(RowProblem::HookOff { update }) => {
                 if let Some(hook) = hook_agent_id(agent) {
                     items.push(settings_button_sized(
                         p,

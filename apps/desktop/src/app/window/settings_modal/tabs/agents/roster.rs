@@ -72,6 +72,17 @@ impl From<String> for RowNote {
 }
 
 impl RowNote {
+    /// `word`, then `note` if there is one.
+    fn led_by(word: &str, note: Option<Self>) -> Self {
+        match note {
+            Some(note) => Self {
+                line: format!("{word} · {}", note.line),
+                words: format!("{word} · {}", note.words),
+            },
+            None => word.to_string().into(),
+        }
+    }
+
     /// `note` with `more` behind it, or `more` alone.
     fn joined(note: Option<Self>, more: &str) -> Self {
         match note {
@@ -500,7 +511,10 @@ impl AgentsTab {
                 .child(settings_icon(icons::GRIP_VERTICAL, 16.0, p.muted))
                 .into_any_element(),
         );
-        let note = self.row_note(agent, &cli_agent, cx);
+        let mut note = self.row_note(agent, &cli_agent, cx);
+        if let Some(word) = self.row_problem_word(agent, status, loading) {
+            note = Some(RowNote::led_by(word, note));
+        }
         let main = self.agent_row_name(
             p,
             &agent_id,
