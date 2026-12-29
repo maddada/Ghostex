@@ -102,7 +102,7 @@ pub(super) struct CloudState {
     /// Boxes whose delete was refused (unpushed work): the reason, and Delete Anyway is offered.
     pub(super) needs_force: HashMap<String, String>,
     /// The next read, and how long it waits.
-    poll: Option<(Duration, Task<()>)>,
+    pub(super) poll: Option<(Duration, Task<()>)>,
     /// The page was drawn since the last read: a page out of view stops reading.
     pub(super) drawn: bool,
 }
