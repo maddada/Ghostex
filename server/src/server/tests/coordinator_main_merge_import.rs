@@ -94,7 +94,7 @@ impl MainMergeFixture {
             CoordinatorVersion::V2,
         )
         .expect("stamp main v2");
-        set_main_coordinator(&db, &repo, &(project.clone(), main_coord.clone()))
+        set_main_coordinator(&db, &repo, &(project.clone(), main_coord.clone()), None)
             .expect("set main coordinator");
 
         insert_coordinator(

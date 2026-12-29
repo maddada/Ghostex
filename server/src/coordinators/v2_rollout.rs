@@ -1286,6 +1286,7 @@ impl ModelFallbackInfo {
 
 /// Result of resolving a successor coordinator's launch parameters, including any model/effort
 /// fallback and approval-level carry notice.
+#[derive(Debug)]
 pub(crate) struct SuccessorSessionParams {
     pub(crate) create_params: Map<String, Value>,
     pub(crate) model_fallback: Option<ModelFallbackInfo>,
