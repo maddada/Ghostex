@@ -275,7 +275,8 @@ fn new_chat(state: &AppState) -> Value {
     .expect("insert project");
     let chat = json!({
         "projectId": NEW, "kind": "agent", "agentId": "claude", "title": "Claude Session",
-        "lifecycleState": "running", "runtimeSettings": { "draftStatus": "draft" },
+        "lifecycleState": "running",
+        "runtimeSettings": { "draftStatus": "draft", "titleSource": "placeholder" },
     });
     DomainRepository::new(&db, state.metadata.server_id.as_str())
         .create_session(chat.as_object().expect("chat"), false)
@@ -434,10 +435,12 @@ async fn words_in_the_terminal_keep_a_new_chat_that_came_back() {
         holds(&state, &chat, "desktop-before", false).await;
         test_terminal::open(chat["zmxName"].as_str().expect("zmxName"), terminal);
         assert_eq!(agent_input_is_empty(&chat).await, empty, "{what}");
-        if !empty {
-            assert_eq!(leave(&state, &chat, true).await, json!(false), "{what}");
-        }
         chat["lifecycleState"] = json!("sleeping");
         assert_eq!(agent_input_is_empty(&chat).await, asleep, "{what}");
+        assert_eq!(
+            leave(&state, &chat, true).await,
+            json!(empty),
+            "{what}: left"
+        );
     }
 }
