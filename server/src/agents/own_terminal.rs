@@ -18,36 +18,44 @@ use crate::server::AppState;
 /// writes it, from the token of the caller that created the terminal.
 pub(crate) const OPENED_BY_CHAT_KEY: &str = "openedByChat";
 
-/// What an agent that may not start a command in a terminal is told.
-pub(crate) const REFUSED: &str = "Only your own devices can pass a custom startup command. In this chat, start it with your own background tool instead.";
-
 /// The longest command the security log keeps.
 const LOGGED_COMMAND_CHARS: usize = 300;
 
-/// Notes the calling chat on a plain terminal it creates. `params` went through
-/// `guard_create_session_params`, which removed any opener the request named.
-pub(crate) fn note_opener(caller: &Principal, params: &mut Map<String, Value>) {
+/// Notes the calling chat on a plain terminal it just created, and answers the session as saved.
+/// Any opener the request named is gone by now (`guard_create_session_params`).
+pub(crate) fn note_opener(
+    repository: &DomainRepository<'_>,
+    caller: &Principal,
+    session: Value,
+) -> Result<Value, DomainStateError> {
     let Principal::Session {
         project_id,
         session_id,
         ..
     } = caller
     else {
-        return;
+        return Ok(session);
     };
-    let restored = ["restoredFromSessionId", "restoredFromHistoryId"]
-        .iter()
-        .any(|key| params.get(*key).is_some_and(|value| !value.is_null()));
-    if restored || params.get("kind").and_then(Value::as_str) != Some("terminal") {
-        return;
+    let text = |key: &str| session.get(key).and_then(Value::as_str);
+    let restored =
+        text("restoredFromSessionId").is_some() || text("restoredFromHistoryId").is_some();
+    if restored || text("kind") != Some("terminal") {
+        return Ok(session);
     }
-    let runtime = params
-        .entry("runtimeSettings")
-        .or_insert_with(|| json!({}));
-    if !runtime.is_object() {
-        *runtime = json!({});
+    let mut runtime = object_field(&session, "runtimeSettings");
+    runtime.insert(
+        OPENED_BY_CHAT_KEY.to_string(),
+        json!({ "projectId": project_id, "sessionId": session_id }),
+    );
+    let mut update = Map::new();
+    for key in ["projectId", "sessionId"] {
+        update.insert(
+            key.to_string(),
+            session.get(key).cloned().unwrap_or_default(),
+        );
     }
-    runtime[OPENED_BY_CHAT_KEY] = json!({ "projectId": project_id, "sessionId": session_id });
+    update.insert("runtimeSettings".to_string(), Value::Object(runtime));
+    repository.update_session(&update)
 }
 
 /// The chat that opened this terminal: its project and session id.
@@ -125,10 +133,12 @@ fn own_project(
         return Ok(true);
     }
     let worktree = repository.get_project(terminal_project)?;
-    Ok(match (worktree.as_ref().and_then(path), path(chat_project)) {
-        (Some(worktree), Some(main)) => lead_links::is_git_worktree_of(&worktree, &main),
-        _ => false,
-    })
+    Ok(
+        match (worktree.as_ref().and_then(path), path(chat_project)) {
+            (Some(worktree), Some(main)) => lead_links::is_git_worktree_of(&worktree, &main),
+            _ => false,
+        },
+    )
 }
 
 fn read_saved(
@@ -159,7 +169,12 @@ fn read_saved(
         return Ok(Saved::Refused);
     }
     if crate::acp::session_is_acp(&session) {
-        return Ok(Saved::AskHost);
+        // A level the user just lowered is saved before a busy host takes it over, so the saved
+        // one refuses at once whatever the host still answers. Only gxserver writes it.
+        return Ok(match stored_session_approval_level(&session) {
+            Some(level) if level != AcpApprovalLevel::FullAccess => Saved::Refused,
+            _ => Saved::AskHost,
+        });
     }
     Ok(if terminal_chat_skips(&project, &session, settings) {
         Saved::Allowed
@@ -168,12 +183,14 @@ fn read_saved(
     })
 }
 
-/// Whether `caller` may start the terminal `params` name with their `startupText`; an allowed one
-/// is written to the security log. Anything that can't be read is a refusal.
-pub(crate) async fn may_start_command(
+/// Whether this request starts the calling chat's own new terminal with a command, and the chat may
+/// do that; an allowed one is written to the security log. Everything else, also a row that can't
+/// be read, is `false` and goes the way it always went.
+pub(crate) async fn lets_through(
     state: &AppState,
     caller: &Principal,
-    params: &Map<String, Value>,
+    endpoint_path: &str,
+    body: &Value,
 ) -> bool {
     let Principal::Session {
         project_id,
@@ -184,13 +201,15 @@ pub(crate) async fn may_start_command(
         return false;
     };
     let text = |key: &str| {
-        params
-            .get(key)
-            .and_then(Value::as_str)
+        body["params"][key]
+            .as_str()
             .unwrap_or_default()
             .trim()
             .to_string()
     };
+    if endpoint_path != "/api/startSessionProvider" || text("startupText").is_empty() {
+        return false;
+    }
     let chat = (project_id.clone(), session_id.clone());
     let terminal = (text("projectId"), text("sessionId"));
     let read_state = state.clone();
@@ -217,14 +236,11 @@ pub(crate) async fn may_start_command(
         Some(Saved::Refused) | None => false,
     };
     if allowed {
-        let command: String = text("startupText")
-            .chars()
-            .take(LOGGED_COMMAND_CHARS)
-            .collect();
+        let command = logged_command(&text("startupText"));
         crate::audit::record(
             crate::audit::Action::new(
                 crate::audit::AGENT_TERMINAL,
-                format!("Started a terminal that runs: {command}"),
+                format!("Asked to start a terminal that runs: {command}"),
             )
             .target(format!("{}:{}", chat.0, chat.1)),
             crate::audit::Actor::current(),
@@ -233,6 +249,21 @@ pub(crate) async fn may_start_command(
         );
     }
     allowed
+}
+
+/// `command` as the security log keeps it: on one line, without anything that looks like a key, and
+/// cut short. Any agent can read the log, so a key a command carries stays out of it; keys go
+/// before the cut, which could leave half of one. A plain password is not recognised.
+fn logged_command(command: &str) -> String {
+    use ghostex_gx_chat_core::composer::secret_like::mask_key_fragments;
+    mask_key_fragments(command)
+        .unwrap_or_else(|| command.to_string())
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(LOGGED_COMMAND_CHARS)
+        .collect()
 }
 
 /// Whether the saved rows let `chat` start `terminal` with a command, its running level aside.
@@ -247,4 +278,22 @@ pub(crate) fn allowed_by_rows(
         read_saved(repository, settings, chat, terminal),
         Ok(Saved::Allowed | Saved::AskHost)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::logged_command;
+
+    #[test]
+    fn the_log_keeps_one_line_and_no_key_not_even_half_of_one() {
+        let key = format!("sk-ant-api03-{}", "aB3dE5gH7jK9mN1pQ2rS".repeat(4));
+        let command = format!("{} API_KEY={key} bun run dev\nsecond line", "x".repeat(270));
+        let logged = logged_command(&command);
+        assert!(!logged.contains("sk-ant-api03-aB3"), "{logged}");
+        assert!(logged.chars().count() <= 300);
+        assert_eq!(
+            logged_command("bun run dev\n  --port 3000"),
+            "bun run dev --port 3000"
+        );
+    }
 }

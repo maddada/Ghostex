@@ -221,7 +221,11 @@ pub(crate) fn launch_note_text(
 /// installed extension that may add one (extensions/agent_notes.rs) and, while Grok Bot is
 /// connected, by the line that tells agents about `ghostex grokbot notify` (grokbot/mod.rs),
 /// which coordinators get too.
-pub(crate) fn current_launch_note_text(paths: &GxserverPaths, role: NoteRole, skips_permissions: bool) -> Option<String> {
+pub(crate) fn current_launch_note_text(
+    paths: &GxserverPaths,
+    role: NoteRole,
+    skips_permissions: bool,
+) -> Option<String> {
     current_launch_note_text_for_workspace(paths, role, skips_permissions, None)
 }
 
@@ -345,13 +349,15 @@ mod tests {
         assert!(ghostex_note_text(
             PreviewBrowser::from_setting(Some("internal-browser")),
             Path::new(IMAGES),
-            NoteRole::Chat, true
+            NoteRole::Chat,
+            true
         )
         .contains("opened in the Ghostex browser.\n\n"));
         assert!(ghostex_note_text(
             PreviewBrowser::from_setting(Some("system-default-browser")),
             Path::new(IMAGES),
-            NoteRole::Chat, true
+            NoteRole::Chat,
+            true
         )
         .contains("opened in their default browser.\n\n"));
     }

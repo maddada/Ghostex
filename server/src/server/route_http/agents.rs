@@ -595,6 +595,24 @@ pub(super) async fn route_agents_http(
         | "/api/sleepSession"
         | "/api/wakeSession"
         | "/api/killSession" => {
+            // A chat on Skip permissions starts its own new terminal with a command; everyone else
+            // goes on into the refusal below.
+            if crate::agents::own_terminal::lets_through(
+                &state,
+                &caller,
+                &endpoint.path,
+                &body_json,
+            )
+            .await
+            {
+                return Ok(handle_zmx_lifecycle_http(
+                    &state,
+                    endpoint.path,
+                    request_id,
+                    &body_json,
+                )
+                .await);
+            }
             if matches!(
                 endpoint.path.as_str(),
                 "/api/startSessionProvider" | "/api/wakeSession" | "/api/attachSessionMetadata"
@@ -605,20 +623,14 @@ pub(super) async fn route_agents_http(
                         .get("startupText")
                         .and_then(Value::as_str)
                         .is_some_and(|s| !s.trim().is_empty());
-                    // An agent on Skip permissions may start its own new terminal with a command.
-                    if has_startup_text
-                        && !(endpoint.path == "/api/startSessionProvider"
-                            && crate::agents::own_terminal::may_start_command(
-                                &state, &caller, &params,
-                            )
-                            .await)
-                    {
+                    if has_startup_text {
                         return Ok(domain_error_response(
                             endpoint.path,
                             request_id,
                             DomainStateError {
                                 code: "forbidden",
-                                message: crate::agents::own_terminal::REFUSED.to_string(),
+                                message: "Only your own devices can pass a custom startup command."
+                                    .to_string(),
                             },
                         ));
                     }

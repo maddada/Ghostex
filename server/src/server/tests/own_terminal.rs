@@ -125,7 +125,13 @@ impl Rig {
         .await;
         std::fs::rename(&away, &folder).expect("move it back");
         if status == StatusCode::FORBIDDEN {
-            assert!(body["message"].as_str().unwrap_or_default().contains("background tool"), "{body}");
+            assert!(
+                body["message"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("Only your own devices"),
+                "{body}"
+            );
         }
         status != StatusCode::FORBIDDEN
     }
@@ -134,8 +140,13 @@ impl Rig {
     async fn may(&self, chat: &str) -> bool {
         let token = self.token(chat);
         let terminal = self.new_terminal(&token, &self.project, json!({})).await;
-        self.starts("/api/startSessionProvider", &token, &self.project, &terminal)
-            .await
+        self.starts(
+            "/api/startSessionProvider",
+            &token,
+            &self.project,
+            &terminal,
+        )
+        .await
     }
 }
 
@@ -149,7 +160,10 @@ async fn only_a_chat_on_skip_permissions_starts_its_dev_server_in_a_terminal() {
     let skips = rig.terminal_chat("claude --dangerously-skip-permissions");
     assert!(rig.may(&skips).await);
     assert!(!rig.may(&rig.terminal_chat("claude")).await);
-    assert!(!rig.may(&rig.terminal_chat("claude --permission-mode auto")).await);
+    assert!(
+        !rig.may(&rig.terminal_chat("claude --permission-mode auto"))
+            .await
+    );
     // Lowered since: at once.
     rig.settings("ask-risky", false);
     assert!(!rig.may(&skips).await);
@@ -182,14 +196,19 @@ async fn only_its_own_new_terminal_in_its_own_project() {
     assert!(!rig.starts(start, &token, project, &theirs).await);
     assert!(!rig.starts(start, &rig.token(&asks), project, &theirs).await);
     // The user's own terminal, and a chat (its own included).
-    let users = rig.new_terminal(&rig.state.auth_token, project, json!({})).await;
+    let users = rig
+        .new_terminal(&rig.state.auth_token, project, json!({}))
+        .await;
     assert!(!rig.starts(start, &token, project, &users).await);
     assert!(!rig.starts(start, &token, project, &chat).await);
     assert!(!rig.starts(start, &token, project, &asks).await);
     // Nor does a wake or an attach carry a command.
     let own = rig.new_terminal(&token, project, json!({})).await;
     assert!(!rig.starts("/api/wakeSession", &token, project, &own).await);
-    assert!(!rig.starts("/api/attachSessionMetadata", &token, project, &own).await);
+    assert!(
+        !rig.starts("/api/attachSessionMetadata", &token, project, &own)
+            .await
+    );
     // An update can't hand a terminal over.
     let (status, body) = call(
         &rig.state,
@@ -207,7 +226,10 @@ async fn only_its_own_new_terminal_in_its_own_project() {
     // The token file, which any program of the user's reads.
     let file = rig.state.auth_token.clone();
     let terminal = rig.new_terminal(&token, project, json!({})).await;
-    let _ = rig.starts(start, &file, project, &terminal).await;
+    assert!(
+        rig.starts(start, &file, project, &terminal).await,
+        "a user's caller, as before"
+    );
     // One that ran before.
     let ran = rig.new_terminal(&token, project, json!({})).await;
     let db = crate::storage::open_gxserver_database(&rig.state.paths).expect("database");
@@ -217,6 +239,31 @@ async fn only_its_own_new_terminal_in_its_own_project() {
     )
     .expect("stop it");
     assert!(!rig.starts(start, &token, project, &ran).await);
+}
+
+/// The user lowered a working chat: the level is saved, but its busy host still answers the old one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lowered_level_is_never_left_to_the_host() {
+    let rig = rig("S5f").await;
+    let db = crate::storage::open_gxserver_database(&rig.state.paths).expect("database");
+    let repository = DomainRepository::new(&db, rig.state.metadata.server_id.as_str());
+    let settings = crate::agents::read_agent_settings(&db).expect("settings");
+    for (level, asks_host) in [("ask", false), ("auto", false), ("full-access", true)] {
+        let chat = rig.native(level, json!({}));
+        let terminal = rig
+            .new_terminal(&rig.token(&chat), &rig.project, json!({}))
+            .await;
+        assert_eq!(
+            crate::agents::own_terminal::allowed_by_rows(
+                &repository,
+                &settings,
+                (&rig.project, &chat),
+                (&rig.project, &terminal),
+            ),
+            asks_host,
+            "{level}"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -230,7 +277,13 @@ async fn a_worktree_of_the_project_counts_only_when_git_says_it_is_one() {
     let worktree = rig.temp.path().join("shop-fix");
     run_git_for_server_test(
         &main,
-        &["worktree", "add", "-b", "fix", worktree.to_str().expect("path")],
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "fix",
+            worktree.to_str().expect("path"),
+        ],
     );
     let worktree_id = add_project(&rig.state, &worktree).await;
     let other = add_project(&rig.state, &rig.temp.path().join("other")).await;
@@ -240,13 +293,25 @@ async fn a_worktree_of_the_project_counts_only_when_git_says_it_is_one() {
         async move {
             let db = crate::storage::open_gxserver_database(&state.paths).expect("database");
             let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-            let (_, body) = call(&state, "/api/createSession", &token, json!({ "projectId": project, "kind": "terminal", "title": "Dev server" })).await;
-            let terminal = body["result"]["session"]["sessionId"].as_str().expect("id").to_string();
+            let (_, body) = call(
+                &state,
+                "/api/createSession",
+                &token,
+                json!({ "projectId": project, "kind": "terminal", "title": "Dev server" }),
+            )
+            .await;
+            let terminal = body["result"]["session"]["sessionId"]
+                .as_str()
+                .expect("id")
+                .to_string();
             let chat = body["result"]["session"]["runtimeSettings"]["openedByChat"].clone();
             crate::agents::own_terminal::allowed_by_rows(
                 &repository,
                 &crate::agents::read_agent_settings(&db).expect("settings"),
-                (chat["projectId"].as_str().expect("id"), chat["sessionId"].as_str().expect("id")),
+                (
+                    chat["projectId"].as_str().expect("id"),
+                    chat["sessionId"].as_str().expect("id"),
+                ),
                 (&project, &terminal),
             )
         }
@@ -271,7 +336,9 @@ async fn an_allowed_start_is_in_the_security_log_with_its_chat_and_command() {
     let logged = crate::audit::live_log()
         .read_recent(200)
         .into_iter()
-        .find(|entry| entry.action == "terminal.agentOpen" && entry.target.as_deref() == Some(target.as_str()))
+        .find(|entry| {
+            entry.action == "terminal.agentOpen" && entry.target.as_deref() == Some(target.as_str())
+        })
         .expect("an entry");
     assert!(logged.summary.contains("bun run dev"), "{}", logged.summary);
     assert_eq!(logged.actor.kind, "session");
