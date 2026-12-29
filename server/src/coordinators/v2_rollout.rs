@@ -1716,10 +1716,14 @@ pub(crate) fn create_successor_session_params(
                 ));
             }
         }
-        // No launch flag takes a switch out of the agent's own Command.
+        // No launch flag takes a switch out of the agent's own Command, and a Terminal's launch
+        // line says it with the rest. `source_level` can come from a launch before the user
+        // lowered the level.
         let before = Allowed::of_chat(db, project, source_session)?;
         let before = higher(before.chat, before.command);
-        let after = Allowed::at_start(db, project, &create_params).command;
+        let start = Allowed::at_start(db, project, &create_params);
+        let in_native = crate::acp::session_is_acp(&Value::Object(create_params.clone()));
+        let after = if in_native { start.command } else { start.chat };
         if lower(after, before) != after {
             return Err(DomainStateError {
                 code: "forbidden",
