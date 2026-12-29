@@ -345,8 +345,14 @@ pub(crate) fn build_zmx_run_command(input: ZmxRunCommandInput) -> String {
         .any(|(key, _)| *key == crate::acp::channel::ACP_CHANNEL_SECRET_ENV);
     // The agent's run carries the launch mark (zmx/foreground_job.rs), taken away again after it
     // so a program the user starts later at the prompt never has it.
+    // Not for a Native chat: its host raises only the agent it starts (acp/child_lifetime.rs).
+    let raise = if has_acp_secret {
+        String::new()
+    } else {
+        crate::memory_guard::raise_shell_line()
+    };
     let marked_startup = format!(
-        "export {mark}=1\n{startup_command}\nunset {mark}",
+        "{raise}export {mark}=1\n{startup_command}\nunset {mark}",
         mark = super::foreground_job::AGENT_LAUNCH_MARK,
     );
     // Atuin's pty-proxy is held back from the start script on (`atuin_pty_proxy::HOLD` below) and

@@ -681,6 +681,15 @@ fn resume_input_for(
         // here (agent_skills_session.rs).
         let command =
             crate::agent_skills_session::with_ghostex_skills_on(agent_id.as_deref(), &command);
+        // The agent's own connectors, started when used (connectors/agent/when_used.rs).
+        let command = crate::connectors::with_connectors_when_used(
+            agent_id.as_deref(),
+            session.get("runtimeSettings").and_then(Value::as_object),
+            read_text_value(session, "cwd")
+                .or_else(|| read_text_value(project, "path"))
+                .as_deref(),
+            &command,
+        );
         // The home folder's secret folders (home_secret_folders.rs), a GBot's screen tools when
         // it may not use them (gbot_computer_use.rs), and a coordinator's Codex thread lean while
         // Lean Codex workers is on (codex_lean.rs).

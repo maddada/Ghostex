@@ -127,7 +127,7 @@ Persistent agent and shell sessions (kept alive by `zmx` / `wmx` across app rest
 - **Key capabilities**:
   - **Clear & Compact**: `/clear` in Native Claude/Codex defers until the next message; `ghostex clear-command` and `ghostex compact-command` act on idle sessions.
   - **Forking & Branches**: **Fork** (Claude, Codex, Pi, Empryo, Copilot, Grok Build, Muse Code, Native OpenCode & Antigravity) or **Fork from here** (any agent) splits a chat; **Branches** switches sibling forks; **Bring back to parent** sends only new fork turns back.
-  - **Sleeping & Native auto-stop**: Auto Sleep (`autoSleepAgentIdleMinutes`, off by default) sleeps idle Terminal-based sessions & background views. **Native chats** have no manual Sleep—Ghostex quietly stops their process after 10m idle (30m if viewed; holds up to 4h for background work) and restarts seamlessly on the next message.
+  - **Sleeping & Native auto-stop**: Auto Sleep (`autoSleepAgentIdleMinutes`, off by default) sleeps idle Terminal-based sessions & background views. **Native chats** have no manual Sleep—Ghostex quietly stops their process after about 2m idle (8m while the chat is open in front of you; holds up to 4h for background work) and starts it again where it left off as soon as you type or a message arrives. Nothing is lost and no draft is touched.
   - **Seamless switching**: Change **agent** mid-chat from the model picker (hands over last 20 turns + full transcript; switching back resumes the original thread), or move **project/computer** via the where-pill above the chat box.
   - **Import & Export**: Imports chats from Claude Code, Claude Desktop (local Code tab), T3 Code, and Codex across accounts. Export writes Markdown with configurable history range and section filters (never copies secrets).
   - **When a chat or terminal can't start**: A card stands where it was to open and says why, with **Try again** and **Close**; it stays until you press one, also after Ghostex restarts, and its row in the sidebar has a red dot. What you typed is kept and waits in the message box once the chat starts. An agent that isn't installed has its own notice with **Install**, and a missing project folder is marked at the project's name.
@@ -204,6 +204,7 @@ Configures built-in, custom, and ACP agents, Native vs. Terminal-based mode, CLI
   - **Cross-agent orchestration**: Sessions spawned by an agent nest as subworkers and auto-close when done (`--standalone` makes a normal session). Use `ghostex agents` to list, create, message (`--queue`, `--interrupt`, `--with-next`), wait (`wait-reply`), set standing roles (`role set`), and deep-link sessions (`[title](Global Ref)`).
 - **CLI & settings**: `ghostex agents [whoami|types|create|list|send|close|reload|wait-reply|switch-account|default|show|hide|guide]`, `ghostex create-agent`, `ghostex acp-agents`, `ghostex agent-cli status|install|update`, `ghostex agent-hooks`, `ghostex agent-sync`, `ghostex run-action <id> --project-id <id> [--scope global]`, `ghostex save-command`. Settings: `defaultAgentId`, `agentSessionMode`, `agentDefaultModels`, `agentDefaultEfforts`, `agentModelsFollowNewest`, `claudeInChrome`, `nativeNeverStopApprovals`, `actionsHidden`, `leanCodexWorkers`.
 - **Gotchas**:
+  - Native Codex chats can share one running Codex on Linux to save memory: **Settings > Agents > Codex > Share one Codex between Native chats** (`codexSharedByNativeChats`), off by default; a chat changes over the next time it starts. While it is on (**Resources** lists it under Ghostex as **Codex for all Native chats**), a crash of that Codex stops every chat in it, and every chat comes back by itself; one that was working says its reply is not complete: send a message to go on. **Codex did not stop** in a chat means its last reply still runs there while other chats work: send the message again a little later. A chat in the home folder keeps a Codex of its own.
   - Native Codex `/` menu supports only `/compact`, `/btw`, `/side`, and `/mention` (other slash commands need Terminal-based mode); Native Antigravity requires CLI ≥1.5.1 and has no Rewind.
   - Custom wrapper scripts run in Native mode only for Claude-like and OMP-like agents; on remote computers custom agents fall back to the built-in agent they work like.
   - Only the user can save custom scripts/flags/icons or delete custom agents.
@@ -261,7 +262,7 @@ Always-on meta-agent (formerly Main Hub / Chief of Staff) one row at the top of 
 
 How each project is set up, and what they all share.
 
-- **Open / enable**: **Settings > Projects** lists your projects, the one you're working in first, with their worktrees under them. Main Hub and No project are in it only while they have a value of their own. Each row says what the project does its own way ("2 changes") or **Same as every project**. A click opens the project's page. With one project its page opens right away.
+- **Open / enable**: **Settings > Projects** lists your projects, the one you're working in first, with their worktrees under them. Ghostex AI's home folder and **No project** (the chats listed under **Chats**) are in it only while they have a value of their own. Each row says what the project does its own way ("2 changes") or **Same as every project**. A click opens the project's page. With one project its page opens right away.
 - **Key capabilities**:
   - **On a project's page**: **Run in new worktrees**, **Extra docs folder**, **Linear key** (and with Beads on, **Ticket key** and **Beads folder**), its cloud box, and what each custom view opens. A row shows the value in use and whose it is: **Only here**, **Shared** or **Its own file** (a setup file of the project such as `.cursor/worktrees.json`, once trusted).
   - **Change** opens the row: **Save for <project>** keeps it for that project, **Save for every project** shares it. **Put back** returns to the shared value; the page's **⋯** puts all changes back.
@@ -272,7 +273,7 @@ How each project is set up, and what they all share.
 
 ## Chats (chats without a project)
 
-The sidebar's list of chats, terminals and coordinators that belong to no project, Ghostex Help chats included (called **No project** up to 15.0).
+The sidebar's list of chats, terminals and coordinators that belong to no project, Ghostex Help chats included (called **No project** before 15.0).
 
 - **Open / enable**: In the sidebar while it holds a session; it can be folded, not hidden. Start one with **No project** above a new chat's box. Change its default folder (blank = `~`) in **Settings > Projects > For every project > Chats without a project start in** (`noProjectChatsFolder`).
 - **Key capabilities**: Runs with home secret-folder protections and no Git/worktrees. Move any chat into a real project with **More > Move to Project** (or the project pill above the chat box) keeping full history and offering **Undo** (old refs keep routing).
@@ -437,7 +438,7 @@ Answer "can my computers share projects, move a conversation to another computer
 - **Download a file from another computer (yes)**: Right-click a file that a chat of a connected computer names (a video, a PDF, any file of the project) > **Download**. It lands in this computer's Downloads folder, with progress and **Cancel** on a notice and **Show in Folder** at the end; a dropped connection continues where it stopped. In **Files**, **Download** does the same for the open file. Outside the project only pictures, common videos and sounds (MP4, MOV, WebM, MP3), PDFs and text can be downloaded. A click on a video or sound plays it in the Browser; one no browser plays, such as MOV, offers **Download** instead.
 - **Whose path is it?** Where a file or project is on another computer, the menu says **Copy Path on <computer>**, and so does the notice after copying. What is copied is the plain path.
 - **Low memory & disk warnings** (off by default): Enable per computer in **Settings > Extensions > Staff picks / Beta > Low memory and disk warnings** (`computerLoadWarningsEnabled`). Clicking **Memory low** opens **Resources**; clicking **Disk almost full** stages a safe cleanup prompt in a No project session.
-- **What takes the memory**: **Resources** (`⋯` in the left rail, or `ghostex resources`; on the phone from the memory notice) lists builds, apps, connectors and agents by memory. **Connectors** has a row per connector with its number of copies, because every chat starts its own copy; open a row to see the chats and go to one. Sleeping a chat ends its copies.
+- **What takes the memory**: **Resources** (`⋯` in the left rail, or `ghostex resources`; on the phone from the memory notice) lists builds, apps, connectors and agents by memory. **Connectors** has a row per connector with its number of copies, because every chat starts its own copy; open a row to see the chats and go to one. Sleeping a chat ends its copies. **Settings > Connectors > Start connectors only when used** (`connectorsStartWhenUsed`, off by default) starts each one only when an agent uses it.
 - **Machines on demand**: Ghostex does not spin up new personal computers; for on-demand cloud machines per task, see **Cloud Boxes**.
 
 ### Connecting a phone, another computer, the web app
@@ -788,7 +789,7 @@ Hides emails, API keys, tokens, IPs, SSH hosts, pairing codes, account names, an
 
 ### Memory guard (when the computer runs out of memory)
 
-**Settings > Power & Sleep > Memory** (`memoryGuardEnabled`, on by default): After 10s of critical memory pressure (macOS/Linux), stops the largest child build/test/dev-server of the heaviest agent session (>2 GB), restarts the agent if it is the culprit, or stops the session 30s later with a **Resume** card. Never touches sessions under 2 GB or apps outside Ghostex. Syncs across all computers. (Not on Windows yet.)
+**Settings > Power & Sleep > Memory** (`memoryGuardEnabled`, on by default): After 10s of critical memory pressure (macOS/Linux), stops the largest child build/test/dev-server of the heaviest agent session (>2 GB), restarts the agent if it is the culprit (a Codex that Native chats share comes back in all of them), or stops the session 30s later with a **Resume** card. Never touches sessions under 2 GB or apps outside Ghostex. On Linux, when memory is gone faster than that, Linux itself ends an agent before your desktop, browser or Ghostex; the chat says **ran out of memory**, and a Native chat starts again where it left off (this order holds even with the setting off). Syncs across all computers. (Not on Windows yet.)
 
 ---
 

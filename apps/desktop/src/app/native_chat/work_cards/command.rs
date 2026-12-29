@@ -377,15 +377,23 @@ impl NativeChatView {
                 );
             }));
 
-            let run_btn = neutral_btn(
-                format!("{prefix}-run:{key}"),
-                "Run it".to_string(),
-                "titlebar/player-play.svg",
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.invoke(run_action.clone(), cx);
-            }));
+            // A command with words of its own ("Sign in") is one button: what it runs is no news.
+            let own_label = text(row, "runLabel");
+            let named = !own_label.is_empty();
+            let (run_label, run_icon) = if named {
+                (own_label, "titlebar/external-link.svg")
+            } else {
+                ("Run it".to_string(), "titlebar/player-play.svg")
+            };
+            let run_btn = neutral_btn(format!("{prefix}-run:{key}"), run_label, run_icon).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.invoke(run_action.clone(), cx);
+                }),
+            );
+            if named {
+                return Some(div().flex().child(run_btn).into_any_element());
+            }
 
             return Some(
                 div()

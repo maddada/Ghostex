@@ -410,6 +410,7 @@ impl Drop for ClaudeExitGuard {
         }
         {
             let mut s = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            crate::acp::out_of_memory::agent_output_ended(s.working);
             s.child_exited = true;
             s.working = false;
             s.turn_interrupt_requested = false;
