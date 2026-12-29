@@ -2236,11 +2236,6 @@ pub(crate) fn keep_updates(list: &Value) {
     super::fields::keep_answer(ANSWERS, None, UPDATES_PAYLOAD, list.clone());
 }
 
-/// Nothing answered yet which pages the rail lists here.
-pub(crate) fn rail_answers_missing() -> bool {
-    super::page_listing::pages_in_use_unread()
-}
-
 /// Keeps what the app asked before Settings was ever opened: Collab's component and the pages in
 /// use (page_listing.rs), so the first window's rail is complete too.
 pub(crate) fn keep_rail_answers(components: Option<&Value>, pages_in_use: Option<Value>) {

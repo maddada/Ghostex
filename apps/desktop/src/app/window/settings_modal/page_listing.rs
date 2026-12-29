@@ -142,10 +142,6 @@ pub(crate) fn asks_gxserver(tab: SettingsTabId) -> bool {
     SET_UP_PAGES.contains(&tab)
 }
 
-pub(crate) fn pages_in_use_unread() -> bool {
-    LAST_ANSWER.with(|last| last.borrow().is_none())
-}
-
 /// Keeps an answer the app asked for before Settings was opened, unless a window read one since.
 pub(crate) fn keep_pages_in_use(answer: Value) {
     if answer["pages"].is_object() {

@@ -22,6 +22,7 @@ pub(crate) use password::is_password_update;
 pub(crate) use remote::THIS_COMPUTER;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -361,7 +362,8 @@ impl GhostexGpuiApp {
             let result = background
                 .spawn(async move { gpui_gxserver_rpc_result(ENDPOINT, &params, RPC_TIMEOUT) })
                 .await;
-            if result.is_ok() && settings_store::rail_answers_missing() {
+            static RAIL_ASKED: AtomicBool = AtomicBool::new(false);
+            if result.is_ok() && !RAIL_ASKED.swap(true, Ordering::Relaxed) {
                 cx.spawn(async move |cx| read_settings_rail(cx).await)
                     .detach();
             }
