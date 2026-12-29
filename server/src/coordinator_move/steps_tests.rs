@@ -677,8 +677,17 @@ fn an_agent_whose_own_command_skips_asking_is_refused_in_words() {
             "agentLaunchPlan": { "command": "claude --dangerously-skip-permissions" },
         },
     });
+    let mut to_terminal = request.clone();
+    to_terminal.insert("acpMode".into(), json!(false));
+    let hand_to_terminal = |source: &Value| {
+        coordinators::create_successor_session_params(&db, &project, source, &to_terminal)
+    };
     assert!(hand_over(lowered.clone()).is_err());
+    assert!(hand_to_terminal(&lowered).is_err());
     asks(&on, "skip-permissions");
+    let started = hand_to_terminal(&lowered).expect("it skipped asking too");
+    let session = Value::Object(started.create_params);
+    assert!(!crate::acp::session_is_acp(&session));
     assert!(hand_over(lowered).is_ok());
 }
 
