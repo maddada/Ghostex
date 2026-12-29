@@ -343,12 +343,14 @@ impl Account {
         !self.user_disabled() && self.raw["showInTitlebar"].as_bool() == Some(true)
     }
 
+    /// Why its usage can't be read, in the app's language: gxserver's words, or another program's
+    /// as they came.
     pub(crate) fn usage_error(&self) -> Option<String> {
         self.raw
             .get("usageError")
             .and_then(Value::as_str)
             .filter(|error| !error.is_empty())
-            .map(str::to_string)
+            .map(ghostex_i18n::tr_sent)
     }
 
     /// The wizard gave the account a one-year sign-in, and nobody signs in here any more
