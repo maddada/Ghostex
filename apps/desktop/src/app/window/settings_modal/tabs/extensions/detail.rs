@@ -21,6 +21,7 @@ use super::data::{
     preference_values,
 };
 use super::place::{INSTALLED_PLACE_LINE, open_button};
+use super::preferences_draft::PreferencesDraft;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -327,18 +328,18 @@ impl ExtensionsTab {
             cx,
         );
         let definitions = extension.preferences();
-        // `useState(() => preferenceValues(definitions, stored))`, reset when the stored values change.
-        let stored = preference_values(&definitions, &extension.stored_preferences());
         // What the app remembers of an earlier visit has no values: they come with this one's list.
         let waits = !self.browser.fresh;
-        let draft = match &self.preferences_draft {
-            Some((draft_id, draft)) if *draft_id == id => draft.clone(),
-            _ if waits => Map::new(),
-            _ => {
-                self.preferences_draft = Some((id.clone(), stored.clone()));
-                stored.clone()
+        self.preferences_draft.take_if(|draft| draft.id != id);
+        if !waits {
+            let read = preference_values(&definitions, &extension.stored_preferences());
+            match &mut self.preferences_draft {
+                Some(draft) => draft.follow(read),
+                None => self.preferences_draft = Some(PreferencesDraft::new(id.clone(), read)),
             }
-        };
+        }
+        let draft = self.preferences_draft.as_ref();
+        let draft = draft.map_or_else(Map::new, |draft| draft.values().clone());
         let mut main: Vec<AnyElement> = Vec::new();
         if extension.is_terminal_pane() {
             let control = {
@@ -453,12 +454,12 @@ impl ExtensionsTab {
                     pending || waits || !missing.is_empty(),
                     None,
                     move |page: &mut Self, _window, cx| {
-                        let values = page
-                            .preferences_draft
-                            .as_ref()
-                            .filter(|(draft_id, _)| *draft_id == id)
-                            .map(|(_, values)| values.clone())
-                            .unwrap_or_default();
+                        let draft = page.preferences_draft.as_ref();
+                        let draft = draft.filter(|draft| draft.id == id);
+                        let values = draft.map_or_else(Map::new, |draft| draft.changed());
+                        if values.is_empty() {
+                            return;
+                        }
                         page.set_extension_state(
                             id.clone(),
                             json!({ "preferences": Value::Object(values) }),
@@ -874,8 +875,8 @@ impl ExtensionsTab {
         if !self.browser.fresh {
             return;
         }
-        if let Some((_, draft)) = self.preferences_draft.as_mut() {
-            draft.insert(name.to_string(), value);
+        if let Some(draft) = self.preferences_draft.as_mut() {
+            draft.set(name, value);
             cx.notify();
         }
     }

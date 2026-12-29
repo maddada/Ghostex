@@ -26,6 +26,7 @@ mod more_pages;
 mod on_tab;
 pub(crate) mod page_tabs;
 pub(crate) mod place;
+mod preferences_draft;
 mod rail_off_rows;
 mod remembered_form;
 mod remote_machine;
@@ -121,7 +122,7 @@ pub(crate) struct ExtensionsTab {
     /// The custom view card being dragged (`DragDropProvider` of "Your views").
     pub(crate) grid_drag: Option<GridDrag>,
     /// The preferences being edited on an installed extension's page.
-    pub(crate) preferences_draft: Option<(String, serde_json::Map<String, Value>)>,
+    pub(crate) preferences_draft: Option<preferences_draft::PreferencesDraft>,
     /// The inputs masked as passwords (`sync_masked`).
     pub(crate) masked_inputs: std::collections::HashMap<gpui::SharedString, bool>,
     /// The page opened a preview state's dialog or menu already.
