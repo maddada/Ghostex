@@ -13,9 +13,11 @@ use serde_json::{Map, Value};
 /// `ghostex settings hotkeys` saves whole (ghostex_cli/settings_hotkeys.rs), theme roles, saved
 /// themes, per-agent session mode (`agentSessionMode` for the "Use Native for new chats" checkbox
 /// and phone announcement sheet), per-agent "Switch to Native" offer dismissals
-/// (`nativeSwitchOfferDismissedAgents`, Q4767/Q4769/Q4770), and the compact card's last pick
-/// (`compactBeforeSendingChoice`), which the web build and the phone save.
-fn api_writable_json_keys() -> [&'static str; 7] {
+/// (`nativeSwitchOfferDismissedAgents`, Q4767/Q4769/Q4770), the compact card's last pick
+/// (`compactBeforeSendingChoice`), which the web build and the phone save, and the connectors that
+/// start with every chat (`connectorsStartWithEveryChat`): a list of connector names, which allows
+/// no more than the switch beside it already does.
+fn api_writable_json_keys() -> [&'static str; 8] {
     [
         "hotkeys",
         ghostex_settings_catalog::TERMINAL_HOTKEYS_SETTING_KEY,
@@ -26,6 +28,7 @@ fn api_writable_json_keys() -> [&'static str; 7] {
         crate::acp::SESSION_MODE_SETTING_KEY,
         crate::acp::NATIVE_SWITCH_OFFER_DISMISSED_KEY,
         "compactBeforeSendingChoice",
+        crate::connectors::CONNECTORS_WITH_EVERY_CHAT_SETTING,
     ]
 }
 

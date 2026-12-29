@@ -802,7 +802,7 @@ pub fn catalog_json() -> String {
 /// CDXC:SessionChat 2026-11-11 DECISION:
 /// The coordinator, for the user: Help must not change on main before the next release, so the three Quiet View rows (Settings > Chat > Advanced) are held the same way; their Help waits in the held help patch (release-11.3.1/help/quiet-view.patch).
 /// CDXC:AgentProviders 2026-11-13 DECISION:
-/// Continue on Opus when Fable runs out (Settings > Accounts > Claude rules) is held the same way
+/// Continue on Opus when Fable runs out (Settings > Accounts > More rules) is held the same way
 /// until the release that ships it; its hand-written paragraph waits in the held help patch
 /// (~/.local/share/agent-work/Ghostex/limit-card/help-fable-fallback.patch).
 /// 2026-11-13: that patch is applied for 11.6.1, so nothing is held now.

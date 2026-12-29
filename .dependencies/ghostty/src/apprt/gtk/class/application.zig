@@ -271,6 +271,13 @@ pub const Application = extern struct {
         // logging system rather than just getting dumped directly to stderr.
         _ = glib.logSetWriterFunc(glibLogWriterFunction, null, null);
 
+        // The AT-SPI bridge fetches our program and application names
+        // when the application initializes and establishes itself over D-Bus.
+        // We must do it now since otherwise the application won't have a name
+        // to identify as.
+        glib.setPrgname("Ghostty");
+        glib.setApplicationName("Ghostty");
+
         // Log our GTK versions
         try gtk_version.logVersion();
         try adw_version.logVersion();
@@ -573,7 +580,7 @@ pub const Application = extern struct {
             _ = glib.MainContext.iteration(ctx, 1);
 
             // Tick the core Ghostty terminal app
-            try priv.core_app.tick(priv.rt_app);
+            try priv.core_app.tick();
 
             // Check if we must quit based on the current state.
             const must_quit = q: {
@@ -797,6 +804,7 @@ pub const Application = extern struct {
             .toggle_maximize => Action.toggleMaximize(target),
             .toggle_fullscreen => Action.toggleFullscreen(target),
             .toggle_quick_terminal => return Action.toggleQuickTerminal(self),
+            .toggle_background_opacity => return Action.toggleBackgroundOpacity(target),
             .toggle_tab_overview => return Action.toggleTabOverview(target),
             .toggle_window_decorations => return Action.toggleWindowDecorations(target),
             .toggle_command_palette => return Action.toggleCommandPalette(target),
@@ -815,7 +823,6 @@ pub const Application = extern struct {
             .close_all_windows,
             .float_window,
             .toggle_visibility,
-            .toggle_background_opacity,
             .render_inspector,
             .renderer_health,
             .color_change,
@@ -1538,17 +1545,17 @@ pub const Application = extern struct {
     fn activate(self: *Self) callconv(.c) void {
         log.debug("activate", .{});
 
-        // Queue a new window
-        const priv = self.private();
-        _ = priv.core_app.mailbox.push(global.io(), .{
-            .new_window = .{},
-        }, .{ .forever = {} });
-
         // Call the parent activate method.
         gio.Application.virtual_methods.activate.call(
             Class.parent,
             self.as(Parent),
         );
+
+        // We're the app mailbox's only consumer, so pushing to it could
+        // block forever.
+        self.core().newWindow(self.rt(), null) catch |err| {
+            log.warn("error opening new window on activate err={}", .{err});
+        };
     }
 
     fn dispose(self: *Self) callconv(.c) void {
@@ -1964,8 +1971,8 @@ pub const Application = extern struct {
         parameter_: ?*glib.Variant,
         self: *Self,
     ) callconv(.c) void {
-        const target: CoreApp.Message.OpenConfig = target: {
-            const target_map: std.StaticStringMap(CoreApp.Message.OpenConfig) = .initComptime(&.{
+        const target: apprt.action.OpenConfig = target: {
+            const target_map: std.StaticStringMap(apprt.action.OpenConfig) = .initComptime(&.{
                 .{ "os-open", .os_open },
                 .{ "new-window", .new_window },
             });
@@ -1996,7 +2003,9 @@ pub const Application = extern struct {
             };
         };
 
-        _ = self.core().mailbox.push(global.io(), .{ .open_config = target }, .forever);
+        _ = self.performAction(.app, .open_config, target) catch |err| {
+            log.warn("error opening config err={}", .{err});
+        };
     }
 
     fn actionPresentSurface(
@@ -2014,23 +2023,14 @@ pub const Application = extern struct {
             return;
         }
 
-        // Convert the u64 to a core surface by using it as a surface ID.
         // A value of zero means that there was no target surface for the
         // notification so we don't focus any surface.
         const surface_id = parameter.getUint64();
         if (surface_id == 0) return;
         const surface = self.core().findSurfaceByID(surface_id) orelse return;
-
-        _ = self.core().mailbox.push(
-            global.io(),
-            .{
-                .surface_message = .{
-                    .surface = surface,
-                    .message = .present_surface,
-                },
-            },
-            .forever,
-        );
+        surface.handleMessage(.present_surface) catch |err| {
+            log.warn("error presenting surface err={}", .{err});
+        };
     }
 
     pub fn actionRingBell(
@@ -2877,7 +2877,7 @@ const Action = struct {
     pub fn render(target: apprt.Target) void {
         switch (target) {
             .app => {},
-            .surface => |v| v.rt_surface.surface.redraw(),
+            .surface => |v| v.rt_surface.surface.framePushed(),
         }
     }
 
@@ -3119,10 +3119,33 @@ const Action = struct {
         const win = gobject.ext.newInstance(Window, .{
             .application = self,
             .@"quick-terminal" = true,
+            // See `Window.new`.
+            .@"accessible-role" = gtk.AccessibleRole.window,
         });
         assert(win.isQuickTerminal());
         initAndShowWindow(self, win, null, .none);
         return true;
+    }
+
+    pub fn toggleBackgroundOpacity(target: apprt.Target) bool {
+        switch (target) {
+            .app => {
+                log.warn("toggle_background_opacity to app is unexpected", .{});
+                return false;
+            },
+            .surface => |core| {
+                const surface = core.rt_surface.surface;
+                const window = ext.getAncestor(
+                    Window,
+                    surface.as(gtk.Widget),
+                ) orelse {
+                    log.warn("surface is not in a window, ignoring toggle_background_opacity", .{});
+                    return false;
+                };
+                window.toggleBackgroundOpacity();
+                return true;
+            },
+        }
     }
 
     pub fn toggleSplitZoom(target: apprt.Target) bool {

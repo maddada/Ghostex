@@ -287,30 +287,24 @@ pub(crate) fn usage_lines(
     window: &mut Window,
 ) -> Vec<AnyElement> {
     let labels: Vec<String> = windows.iter().map(card_label).collect();
-    let mut style = window.text_style();
-    style.font_family = MODAL_UI_FONT.into();
-    let widest = labels
-        .iter()
-        .map(|label| {
-            let text: SharedString = label.clone().into();
-            let run = style.to_run(text.len());
-            f32::from(
-                window
-                    .text_system()
-                    .shape_line(text, px(USAGE_LABEL_SIZE), &[run], None)
-                    .width,
-            )
-        })
-        .fold(0.0, f32::max);
-    // A pixel to spare, so rounding never cuts the widest label.
-    let column = (widest.ceil() + 1.0).clamp(USAGE_LABEL_MIN_WIDTH, USAGE_LABEL_MAX_WIDTH);
-    let cut = widest + 1.0 > USAGE_LABEL_MAX_WIDTH;
+    let (column, cut) = usage_label_column(&labels, USAGE_LABEL_SIZE, window);
     windows
         .iter()
         .zip(labels)
         .enumerate()
         .map(|(index, (usage, label))| usage_line(p, usage, label, column, cut.then_some(index)))
         .collect()
+}
+
+/// How wide the labels' column is at this text size, and whether the longest one is still cut.
+pub(super) fn usage_label_column(labels: &[String], size: f32, window: &mut Window) -> (f32, bool) {
+    let widest = labels
+        .iter()
+        .map(|label| text_width(label, size, window))
+        .fold(0.0, f32::max);
+    // A pixel to spare, so rounding never cuts the widest label.
+    let column = (widest.ceil() + 1.0).clamp(USAGE_LABEL_MIN_WIDTH, USAGE_LABEL_MAX_WIDTH);
+    (column, widest + 1.0 > USAGE_LABEL_MAX_WIDTH)
 }
 
 /// A row's label on the account card: the account's own two windows spelled out, every other
@@ -321,7 +315,7 @@ pub(crate) fn usage_lines(
 /// The card has room, so its main 5h and 7d rows read "5 hours" and "7 days". This is a stated
 /// exception to the 2026-10-14 rule that windows are written 5h and 7d: model rows ("Claude/GPT
 /// 5h", "Fable 7d") and the sidebar, the usage popup, the CLI and the phone keep 5h and 7d.
-fn card_label(window: &UsageWindow) -> String {
+pub(super) fn card_label(window: &UsageWindow) -> String {
     let label = window.short_label();
     if window.model.is_some() {
         return label;
@@ -385,9 +379,9 @@ fn usage_line(
 /// The tone of a `status_tag`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TagTone {
-    /// A grey dot: Auto-switch off.
+    /// A grey dot: off.
     Off,
-    /// A green dot: Auto-switch on.
+    /// A green dot: on.
     On,
     /// Amber: Needs sign-in.
     Warning,
@@ -397,7 +391,7 @@ pub(crate) enum TagTone {
     Plain,
 }
 
-/// A small rounded tag with an optional status dot ("Auto-switch on", "Needs sign-in").
+/// A small rounded tag with an optional status dot ("Paused", "Needs sign-in").
 pub(crate) fn status_tag(
     p: &SettingsPalette,
     text: impl Into<SharedString>,
@@ -449,4 +443,18 @@ pub(crate) fn status_tag(
         .children(dot.map(|dot| div().size(px(6.0)).rounded_full().bg(hsla(dot))))
         .child(text.into())
         .into_any_element()
+}
+
+/// How wide `text` is drawn in the Settings font.
+pub(super) fn text_width(text: &str, size: f32, window: &Window) -> f32 {
+    let mut style = window.text_style();
+    style.font_family = MODAL_UI_FONT.into();
+    let text: SharedString = text.to_string().into();
+    let run = style.to_run(text.len());
+    f32::from(
+        window
+            .text_system()
+            .shape_line(text, px(size), &[run], None)
+            .width,
+    )
 }

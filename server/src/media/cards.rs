@@ -1,11 +1,14 @@
 //! Interactive Media Gen chat cards (`mediacard:<id>`):
-//! 1. First-use / unset default model picker (Main + Secondary fallback, with custom text input).
-//! 2. Video model picker showing options across OpenRouter, fal.ai & Google AI Studio with prices.
-//! 3. Paid spend-cap confirmation card (Approve once / Switch to cheaper / Cancel).
+//! 1. First use: which model comes first and which one if that fails, with room to type another.
+//! 2. Which video model, with the price of each for this video.
+//! 3. A picture, video or sound above the user's limits: make it, a cheaper model, or cancel.
+//! 4. The first model failed and the second one is above the limits: use it, or cancel.
 //!
 //! Reuses `SessionChatInteractivePrompt::Question`, so Desktop, Web, and all existing phones
 //! (11.2.1+) render and answer these cards with zero new card types. Answering is intercepted in
 //! `server/src/session_chat_send/answer_http.rs` and never types into the agent's terminal.
+//! Autopilot leaves them all to the user: they spend money. An agent never agrees to a price for
+//! its own request (`agrees_to_price`).
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -22,12 +25,16 @@ use crate::session_chat_interactive::{
 };
 use crate::storage::open_gxserver_database;
 
-use super::types::{CatalogModel, MediaKind, MediaProviderId, ModelRef};
+use super::second_model::Limits;
+use super::types::{about_dollars, dollars, CatalogModel, MediaKind, MediaProviderId, ModelRef};
 
 pub(crate) const CARD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const RESHOW_EVERY: Duration = Duration::from_secs(10);
 pub(crate) const TOOL_USE_PREFIX: &str = "mediacard:";
 const CARD_TOOL_NAME: &str = "ghostex_media_gen";
+/// What the id of a card that asks about a price starts with (2 to 4 above).
+const PRICE_ID: &str = "price-";
+const CANCEL: &str = "Cancel";
 
 /// Raw answer returned from a waiting media card.
 #[derive(Clone, Debug)]
@@ -62,6 +69,30 @@ fn card_id_of(prompt: &SessionChatInteractivePrompt) -> Option<&str> {
 
 pub(crate) fn is_media_card(prompt: &SessionChatInteractivePrompt) -> bool {
     card_id_of(prompt).is_some()
+}
+
+/// Whether this answer lets the price on `card` be spent: each one but a plain Cancel.
+fn agrees_to_price(
+    card: &SessionChatInteractivePrompt,
+    selections: &[SessionChatQuestionSelection],
+) -> bool {
+    let SessionChatInteractivePrompt::Question { questions, .. } = card else {
+        return false;
+    };
+    if !card_id_of(card).is_some_and(|id| id.starts_with(PRICE_ID)) {
+        return false;
+    }
+    let picked = selections
+        .first()
+        .filter(|first| {
+            first
+                .other
+                .as_deref()
+                .is_none_or(|typed| typed.trim().is_empty())
+        })
+        .and_then(|first| first.indices.first())
+        .and_then(|index| questions.first()?.options.get(*index));
+    picked.is_none_or(|option| option.label != CANCEL)
 }
 
 pub(crate) fn waiting_card(session: &Value) -> Option<String> {
@@ -208,9 +239,14 @@ async fn ask_questions(
     project_id: &str,
     session_id: &str,
     questions: Vec<SessionChatQuestion>,
+    asks_about_price: bool,
 ) -> CardReply {
     let mut shutdown = state.shutdown_tx.subscribe();
-    let id = uuid::Uuid::new_v4().to_string();
+    let id = format!(
+        "{}{}",
+        if asks_about_price { PRICE_ID } else { "" },
+        uuid::Uuid::new_v4()
+    );
     let prompt = SessionChatInteractivePrompt::Question {
         questions,
         tool_use_id: Some(format!("{TOOL_USE_PREFIX}{id}")),
@@ -266,10 +302,12 @@ async fn ask_questions(
 }
 
 /// Intercepts `answerSessionChatPrompt` when the session is showing a `mediacard:<id>` card.
+/// `own_call`: the session whose request waits on the card sent this answer itself.
 pub(crate) fn answer_from_chat(
     state: &AppState,
     session: &Value,
     params: &Map<String, Value>,
+    own_call: bool,
 ) -> Option<Result<Value, DomainStateError>> {
     if params.get("kind").and_then(Value::as_str) != Some("question") {
         return None;
@@ -301,6 +339,12 @@ pub(crate) fn answer_from_chat(
         .cloned()
         .and_then(|v| serde_json::from_value(v).ok())
         .unwrap_or_default();
+    if own_call && agrees_to_price(&stored, &selections) {
+        return Some(Err(DomainStateError {
+            code: "forbidden",
+            message: "Only the user can agree to this price. You may cancel it or wait. Tell the user the card is there; never agree for them.".to_string(),
+        }));
+    }
     finish(state, &card_id, CardReply::Answered(selections));
     Some(Ok(json!({ "answered": true })))
 }
@@ -352,19 +396,20 @@ pub(crate) struct DefaultPickOutcome {
 }
 
 /// Shows an interactive 2-question card letting the user pick Main + Secondary (fallback) models
-/// (or type what they want!) when no default is configured yet.
+/// (or type what they want!) when no default is configured yet. `what` is "a picture" or "music";
+/// without `remember` the usual model stays the usual one.
 pub(crate) async fn ask_default_models(
     state: &Arc<AppState>,
     project_id: &str,
     session_id: &str,
-    kind: MediaKind,
+    what: &str,
+    remember: bool,
     options: &[CatalogModel],
 ) -> Result<DefaultPickOutcome, String> {
     let capped: Vec<CatalogModel> = options.iter().take(6).cloned().collect();
     if capped.is_empty() {
         return Err(format!(
-            "No providers are ready for {} yet. Open Settings > Media Gen to add an API key or enable Antigravity/Codex.",
-            kind.label().to_lowercase()
+            "Nothing is set up for {what} yet. The user can sign in to Codex or Antigravity, or add a key, in Settings > Media Gen."
         ));
     }
 
@@ -384,13 +429,13 @@ pub(crate) async fn ask_default_models(
         .iter()
         .map(|m| SessionChatQuestionOption {
             label: m.label.clone(),
-            description: Some(format!("Fallback if main fails · {}", m.price_label)),
+            description: Some(m.price_label.clone()),
             preview: None,
         })
         .collect();
     secondary_opts.push(SessionChatQuestionOption {
-        label: "None (no automatic fallback)".to_string(),
-        description: Some("Stop and show the error if the main model fails.".to_string()),
+        label: "None".to_string(),
+        description: Some("Stop when the first one can't make it.".to_string()),
         preview: None,
     });
 
@@ -407,11 +452,16 @@ pub(crate) async fn ask_default_models(
 
     let questions = vec![
         SessionChatQuestion {
-            question: format!(
-                "Pick your main {} model (saved as your default on the main computer — or type any provider:model you want)",
-                kind.label().to_lowercase()
-            ),
-            header: Some(format!("Main {} model", kind.label().to_lowercase())),
+            question: if remember {
+                format!(
+                    "Which model should make {what}? Ghostex remembers it. You can also type a provider:model."
+                )
+            } else {
+                format!(
+                    "The model you picked can't make {what}. Which one should make it this time? You can also type a provider:model."
+                )
+            },
+            header: Some("First".to_string()),
             multi_select: false,
             allow_custom: Some(true),
             tool_name: Some(CARD_TOOL_NAME.to_string()),
@@ -420,11 +470,8 @@ pub(crate) async fn ask_default_models(
             options: primary_opts,
         },
         SessionChatQuestion {
-            question: format!(
-                "Pick a secondary fallback {} model if the main one fails (or type another model)",
-                kind.label().to_lowercase()
-            ),
-            header: Some("Secondary fallback".to_string()),
+            question: "And if that one fails?".to_string(),
+            header: Some("If that fails".to_string()),
             multi_select: false,
             allow_custom: Some(true),
             tool_name: Some(CARD_TOOL_NAME.to_string()),
@@ -434,7 +481,7 @@ pub(crate) async fn ask_default_models(
         },
     ];
 
-    match ask_questions(state, project_id, session_id, questions).await {
+    match ask_questions(state, project_id, session_id, questions, false).await {
         CardReply::Answered(selections) => {
             let primary = resolve_picked_model(selections.first(), &capped, None)
                 .ok_or_else(|| "Media generation cancelled (no model picked).".to_string())?;
@@ -472,13 +519,13 @@ pub(crate) async fn ask_video_model(
     duration_secs: u32,
     resolution: &str,
     options: &[CatalogModel],
-    today_spend: f64,
+    today_spend: Option<f64>,
     daily_cap: f64,
 ) -> Result<VideoPickOutcome, String> {
     let capped: Vec<CatalogModel> = options.iter().take(7).cloned().collect();
     if capped.is_empty() {
         return Err(
-            "No video providers are configured yet. Add an OpenRouter, fal.ai, or Google AI Studio API key in Settings > Media Gen."
+            "Nothing is set up for video yet. The user can add an OpenRouter, fal.ai or Google AI Studio key in Settings > Media Gen."
                 .to_string(),
         );
     }
@@ -488,13 +535,13 @@ pub(crate) async fn ask_video_model(
         .iter()
         .map(|m| {
             let est = m.estimate_cost_usd(MediaKind::Video, Some(duration_secs), Some(resolution));
-            let cap_warn = if today_spend + est > daily_cap {
-                format!(" · exceeds ${daily_cap:.2} daily cap")
+            let cap_warn = if today_spend.is_some_and(|spent| spent + est > daily_cap) {
+                format!(" · over your {} a day", dollars(daily_cap))
             } else {
                 String::new()
             };
             SessionChatQuestionOption {
-                label: format!("{} · ~${est:.2}", m.label),
+                label: format!("{} · {}", m.label, about_dollars(est)),
                 description: Some(format!(
                     "{} ({duration_secs}s {resolution}) · {}{cap_warn}",
                     m.quality_tier, m.notes
@@ -504,18 +551,26 @@ pub(crate) async fn ask_video_model(
         })
         .collect();
     model_opts.push(SessionChatQuestionOption {
-        label: "Cancel video generation".to_string(),
-        description: Some("Do not spend money or generate this clip.".to_string()),
+        label: CANCEL.to_string(),
+        description: Some("No video is made and nothing is spent.".to_string()),
         preview: None,
     });
 
     let rec = capped.iter().position(|m| m.recommended).unwrap_or(0);
+    let spent = match today_spend {
+        Some(spent) => format!(
+            "You have spent {} of {} today.",
+            dollars(spent),
+            dollars(daily_cap)
+        ),
+        None => "Ghostex can't read what was spent today.".to_string(),
+    };
     let questions = vec![
         SessionChatQuestion {
             question: format!(
-                "Choose a video model for \"{prompt_snippet}\" ({duration_secs}s, {resolution}; today's spend ${today_spend:.2}/${daily_cap:.2}) — or type any provider:model"
+                "Which model should make this video? \"{prompt_snippet}\" ({duration_secs} s, {resolution}). {spent} You can also type a provider:model."
             ),
-            header: Some("Video model & price".to_string()),
+            header: Some("Video model".to_string()),
             multi_select: false,
             allow_custom: Some(true),
             tool_name: Some(CARD_TOOL_NAME.to_string()),
@@ -524,8 +579,8 @@ pub(crate) async fn ask_video_model(
             options: model_opts,
         },
         SessionChatQuestion {
-            question: "Use this pick just once, or save it as your default video model?".to_string(),
-            header: Some("Default behavior".to_string()),
+            question: "Use this model for the next videos too?".to_string(),
+            header: Some("Next time".to_string()),
             multi_select: false,
             allow_custom: Some(false),
             tool_name: Some(CARD_TOOL_NAME.to_string()),
@@ -533,20 +588,20 @@ pub(crate) async fn ask_video_model(
             preview_layout: false,
             options: vec![
                 SessionChatQuestionOption {
-                    label: "Ask me each time (recommended)".to_string(),
-                    description: Some("Video prices and quality vary widely, so show options every time.".to_string()),
+                    label: "Ask me each time".to_string(),
+                    description: Some("Videos differ a lot in price and quality.".to_string()),
                     preview: None,
                 },
                 SessionChatQuestionOption {
-                    label: "Save as my main video model".to_string(),
-                    description: Some("Save this model as default on the main computer and skip asking next time.".to_string()),
+                    label: "Use it from now on".to_string(),
+                    description: Some("You can change it in Settings > Media Gen.".to_string()),
                     preview: None,
                 },
             ],
         },
     ];
 
-    match ask_questions(state, project_id, session_id, questions).await {
+    match ask_questions(state, project_id, session_id, questions, true).await {
         CardReply::Answered(selections) => {
             if selections
                 .first()
@@ -577,8 +632,7 @@ pub(crate) enum SpendDecision {
     Cancel,
 }
 
-/// Shows a paid spend-cap confirmation card when a single call exceeds `confirmAboveUsd` or
-/// would exceed `dailyCapUsd`.
+/// Asks before a picture, video or sound that is above the user's limits, and offers a cheaper model.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn ask_spend_approval(
     state: &Arc<AppState>,
@@ -587,53 +641,44 @@ pub(crate) async fn ask_spend_approval(
     kind: MediaKind,
     model: &CatalogModel,
     est_cost: f64,
-    today_spend: f64,
-    daily_cap: f64,
+    limits: &Limits,
     prompt: &str,
     cheaper: Option<(&CatalogModel, f64)>,
 ) -> Result<SpendDecision, String> {
     let prompt_snippet: String = prompt.chars().take(90).collect();
-    let over_daily = today_spend + est_cost > daily_cap;
-    let reason = if over_daily {
-        format!(
-            "This {} call is estimated at ~${est_cost:.2}, which passes your ${daily_cap:.2} daily cap (today's spend: ${today_spend:.2}).",
-            kind.label().to_lowercase()
-        )
-    } else {
-        format!(
-            "This {} call is estimated at ~${est_cost:.2} (today's spend: ${today_spend:.2} of ${daily_cap:.2} daily cap).",
-            kind.label().to_lowercase()
-        )
-    };
-
     let mut options = vec![SessionChatQuestionOption {
-        label: format!("Approve once (~${est_cost:.2})"),
-        description: Some(format!("Run {} for \"{prompt_snippet}\"", model.label)),
+        label: format!("Make It for {}", about_dollars(est_cost)),
+        description: Some(format!("{}: \"{prompt_snippet}\"", model.maker())),
         preview: None,
     }];
     let switch_index = if let Some((alt, alt_cost)) = cheaper {
         options.push(SessionChatQuestionOption {
             label: if alt.included_in_plan {
-                format!("Use {} (Included)", alt.label)
+                format!("Use {}", alt.maker())
             } else {
-                format!("Use {} (~${alt_cost:.2})", alt.label)
+                format!("Use {} for {}", alt.maker(), about_dollars(alt_cost))
             },
-            description: Some(alt.price_label.clone()),
+            description: Some(if alt.included_in_plan {
+                "In your plan, costs nothing extra.".to_string()
+            } else {
+                alt.quality_tier.clone()
+            }),
             preview: None,
         });
         Some(1usize)
     } else {
         None
     };
-    options.push(SessionChatQuestionOption {
-        label: "Cancel".to_string(),
-        description: Some("Stop without spending money.".to_string()),
-        preview: None,
-    });
+    options.push(cancel_option(kind));
 
     let questions = vec![SessionChatQuestion {
-        question: format!("Approve paid Media Gen? {reason}"),
-        header: Some("Paid Media Gen".to_string()),
+        question: format!(
+            "Make this {} for {}? {}",
+            kind.noun(),
+            about_dollars(est_cost),
+            limits.reason(est_cost)
+        ),
+        header: Some("Media Gen".to_string()),
         multi_select: false,
         allow_custom: Some(false),
         tool_name: Some(CARD_TOOL_NAME.to_string()),
@@ -642,7 +687,7 @@ pub(crate) async fn ask_spend_approval(
         options,
     }];
 
-    match ask_questions(state, project_id, session_id, questions).await {
+    match ask_questions(state, project_id, session_id, questions, true).await {
         CardReply::Answered(selections) => {
             match selections.first().and_then(|s| s.indices.first().copied()) {
                 Some(0) => Ok(SpendDecision::Approve),
@@ -659,8 +704,232 @@ pub(crate) async fn ask_spend_approval(
                 _ => Ok(SpendDecision::Cancel),
             }
         }
-        CardReply::Cancelled | CardReply::Expired | CardReply::Restarting => {
-            Ok(SpendDecision::Cancel)
+        CardReply::Cancelled | CardReply::Expired | CardReply::Restarting => Err(format!(
+            "The user didn't answer whether {} may make this {} for {}, so nothing was made and nothing was spent.",
+            model.maker(),
+            kind.noun(),
+            about_dollars(est_cost)
+        )),
+    }
+}
+
+fn cancel_option(kind: MediaKind) -> SessionChatQuestionOption {
+    SessionChatQuestionOption {
+        label: CANCEL.to_string(),
+        description: Some(format!("No {} is made and nothing is spent.", kind.noun())),
+        preview: None,
+    }
+}
+
+/// The first model couldn't make it and the second one is above the user's limits. Only their
+/// "Use It" is a yes: no answer, or a restart, spends nothing.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn ask_second_model(
+    state: &Arc<AppState>,
+    project_id: &str,
+    session_id: &str,
+    kind: MediaKind,
+    failed: &str,
+    second: &CatalogModel,
+    cost: f64,
+    limits: &Limits,
+) -> Result<bool, String> {
+    let questions = vec![SessionChatQuestion {
+        question: format!("{failed} couldn't make it. {}", limits.offer(second, cost)),
+        header: Some("Media Gen".to_string()),
+        multi_select: false,
+        allow_custom: Some(false),
+        tool_name: Some(CARD_TOOL_NAME.to_string()),
+        recommended: Some(0),
+        preview_layout: false,
+        options: vec![
+            SessionChatQuestionOption {
+                label: if second.price_is_a_guess {
+                    "Use It".to_string()
+                } else {
+                    format!("Use It for {}", about_dollars(cost))
+                },
+                description: Some(second.maker()),
+                preview: None,
+            },
+            SessionChatQuestionOption {
+                label: CANCEL.to_string(),
+                description: Some(format!("No {} is made.", kind.noun())),
+                preview: None,
+            },
+        ],
+    }];
+    match ask_questions(state, project_id, session_id, questions, true).await {
+        CardReply::Answered(selections) => Ok(selections
+            .first()
+            .and_then(|s| s.indices.first().copied())
+            == Some(0)),
+        CardReply::Cancelled | CardReply::Expired | CardReply::Restarting => Err(format!(
+            "{failed} couldn't make it, and the user didn't answer whether {} may, so it wasn't used.",
+            second.maker()
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audit::{with_caller, Caller};
+    use crate::security::{Principal, SessionRole};
+    use crate::server::tests::helpers::test_app_state;
+
+    /// A chat whose request waits on the second model's price.
+    struct Asked {
+        state: Arc<AppState>,
+        project: String,
+        session: String,
+        answer: tokio::task::JoinHandle<Result<bool, String>>,
+        _temp: tempfile::TempDir,
+    }
+
+    impl Asked {
+        async fn new() -> Self {
+            let temp = tempfile::tempdir().expect("temp dir");
+            let state = test_app_state(crate::paths::get_gxserver_paths(Some(
+                temp.path().to_path_buf(),
+            )));
+            let (project, session) = {
+                let db = open_gxserver_database(&state.paths).expect("db");
+                let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+                let project = repository
+                    .create_project(
+                        json!({ "name": "Pictures", "path": temp.path() })
+                            .as_object()
+                            .expect("params"),
+                    )
+                    .expect("project")["projectId"]
+                    .as_str()
+                    .expect("id")
+                    .to_string();
+                let session = repository
+                    .create_session(
+                        json!({
+                            "projectId": project, "kind": "agent", "agentId": "claude",
+                            "title": "Draw", "lifecycleState": "running",
+                            "runtimeSettings": { "agentName": "claude" },
+                        })
+                        .as_object()
+                        .expect("params"),
+                        false,
+                    )
+                    .expect("session")["sessionId"]
+                    .as_str()
+                    .expect("id")
+                    .to_string();
+                (project, session)
+            };
+            let answer = tokio::spawn({
+                let (state, project, session) = (state.clone(), project.clone(), session.clone());
+                async move {
+                    let spec = "openrouter:google/gemini-3.1-flash-image-preview";
+                    let second = crate::media::catalog::lookup_or_synthesize(
+                        &ModelRef::parse(spec, None).expect("a known service"),
+                        MediaKind::Image,
+                    );
+                    let limits = Limits {
+                        ask_above: 0.25,
+                        a_day: 5.0,
+                        spent_today: Some(0.0),
+                        running: 0.0,
+                    };
+                    ask_second_model(
+                        &state,
+                        &project,
+                        &session,
+                        MediaKind::Image,
+                        "Codex",
+                        &second,
+                        0.4,
+                        &limits,
+                    )
+                    .await
+                }
+            });
+            let asked = Self {
+                state,
+                project,
+                session,
+                answer,
+                _temp: temp,
+            };
+            for _ in 0..100 {
+                if asked.waits() {
+                    return asked;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            panic!("the card never showed");
         }
+
+        fn row(&self) -> Value {
+            let db = open_gxserver_database(&self.state.paths).expect("db");
+            DomainRepository::new(&db, self.state.metadata.server_id.as_str())
+                .get_session(&self.project, &self.session)
+                .expect("read")
+                .expect("session")
+        }
+
+        fn waits(&self) -> bool {
+            waiting_card(&self.row()).is_some()
+        }
+
+        /// Presses the button at `position`; whether the press was taken.
+        async fn press(&self, caller: Option<&Principal>, position: usize) -> bool {
+            crate::session_chat_send::handle_answer_session_chat_prompt_http(
+                &self.state,
+                caller,
+                "/api/answerSessionChatPrompt".to_string(),
+                uuid::Uuid::new_v4().to_string(),
+                &json!({ "params": {
+                    "projectId": self.project, "sessionId": self.session, "kind": "question",
+                    "selections": [{ "indices": [position] }],
+                } }),
+            )
+            .await
+            .response
+            .status()
+            .is_success()
+        }
+
+        fn agent(&self) -> Principal {
+            Principal::Session {
+                project_id: self.project.clone(),
+                session_id: self.session.clone(),
+                role: SessionRole::Agent,
+            }
+        }
+    }
+
+    fn user() -> Principal {
+        Principal::Owner {
+            device_id: "desk".to_string(),
+        }
+    }
+
+    /// It would spend the user's money without their yes.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_agents_yes_to_its_own_price_is_refused_and_the_users_is_taken() {
+        let asked = Asked::new().await;
+        assert!(!asked.press(Some(&asked.agent()), 0).await);
+        let from_inside = Caller::SharedToken {
+            claimed_session: Some(format!("S7k:{}:{}", asked.project, asked.session)),
+        };
+        assert!(!with_caller(from_inside, asked.press(Some(&Principal::LocalAgent), 0)).await);
+        assert!(asked.waits(), "the card still asks the user");
+
+        assert!(asked.press(Some(&user()), 0).await);
+        assert_eq!(asked.answer.await.expect("asked"), Ok(true));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_agent_may_cancel_its_own_price() {
+        let asked = Asked::new().await;
+        assert!(asked.press(Some(&asked.agent()), 1).await);
+        assert_eq!(asked.answer.await.expect("asked"), Ok(false));
     }
 }

@@ -1311,11 +1311,22 @@ pub(super) async fn deliver(
                                             && it.status != "finished"
                                             && it.has_thread(&th_key.0, &th_key.1)
                                     });
+                                    let has_open_ask = items
+                                        .iter()
+                                        .filter(|it| it.dropped_at.is_none())
+                                        .flat_map(|it| it.asks.iter())
+                                        .any(|ask| {
+                                            ask.is_open()
+                                                && ask.from_thread.as_ref().is_some_and(|ft| {
+                                                    ft.project_id == th_key.0
+                                                        && ft.session_id == th_key.1
+                                                })
+                                        });
                                     let unshown = coordinators::unshown_page_title_for_thread(
                                         &db, &coord_key, &th_key,
                                     )
                                     .is_some();
-                                    has_open || unshown
+                                    has_open || has_open_ask || unshown
                                 })
                                 .await
                                 .unwrap_or(true)
@@ -1339,7 +1350,9 @@ pub(super) async fn deliver(
                                         report.sender.title
                                     )
                                 };
-                                (true, false, Some(line))
+                                // WK-4: auto-resolve eligible threads after their quiet wrap-up
+                                // turn (the settle block still guards with `!is_reusable_thread`).
+                                (true, true, Some(line))
                             } else {
                                 (false, false, None)
                             }

@@ -380,6 +380,48 @@ mod tests {
         assert!(fit(1, "overflow").is_empty(), "{computer}");
     }
 
+    /// Windows' own count of this account's failed sign-ins since its last good one.
+    #[cfg(windows)]
+    fn failed_sign_ins() -> u32 {
+        let output = std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "([ADSI]\"WinNT://./$([Environment]::UserName),user\").BadPasswordAttempts.Value",
+            ])
+            .output()
+            .expect("PowerShell");
+        let text = String::from_utf8_lossy(&output.stdout);
+        text.trim()
+            .parse()
+            .unwrap_or_else(|_| panic!("no count: {output:?}"))
+    }
+
+    /// A browser that no longer takes the answer in its new profile (`settle_blank_password_test`)
+    /// signs in with a blank password again, and enough page checks lock the Windows account.
+    #[cfg(windows)]
+    #[test]
+    fn a_page_check_is_no_failed_windows_sign_in() {
+        if chrome_binary().is_none() {
+            eprintln!("skipped: no Chrome to check pages with");
+            return;
+        }
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        let page = dir.path().join("page.html");
+        std::fs::write(&page, "<!doctype html><title>Page</title><p>Hello</p>").expect("the page");
+        let check = PageCheck {
+            width: DESKTOP_WIDTH,
+            text_scale: 1.0,
+            light: false,
+            screenshot: None,
+            screen: None,
+        };
+        let before = failed_sign_ins();
+        check_page(&page, &[check]).expect("the check");
+        assert_eq!(failed_sign_ins(), before);
+    }
+
     /// Opens a page the way `ghostex show` would publish it in a headless Chrome at the computer's
     /// width, then evaluates the expression there. `None` where no Chrome is installed.
     fn eval_in_page(body: &str, expression: &str) -> Option<Value> {

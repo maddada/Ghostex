@@ -60,7 +60,7 @@ impl GhostexGpuiApp {
             if machine_id == crate::app::gx_chat::LOCAL_MACHINE_ID {
                 continue;
             }
-            let target = self.gpui_remote_gxserver_request_target(&machine_id);
+            let target = self.gpui_remote_gxserver_chat_target(&machine_id);
             let changed = {
                 let current = &view.read(cx).config.remote;
                 current.as_ref().map(|t| (t.local_port, t.token.as_str()))
@@ -79,7 +79,7 @@ impl GhostexGpuiApp {
                     .as_ref()
                     .map(|bootstrap| (bootstrap.base_url.clone(), bootstrap.auth_token.clone()))
             } else {
-                self.gpui_remote_gxserver_request_target(&machine_id)
+                self.gpui_remote_gxserver_chat_target(&machine_id)
                     .filter(|t| t.local_port != 0)
                     .map(|target| {
                         (

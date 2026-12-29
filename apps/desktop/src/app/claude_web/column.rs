@@ -94,6 +94,15 @@ impl GhostexGpuiApp {
                     window,
                 );
             }
+            Some(super::place::TakeoverPage::LivePages) => {
+                let live_pages = self.live_pages_takeover_view(window, cx);
+                return self.render_takeover_native_column(
+                    "ghostex-gpui-live-pages-takeover",
+                    gpui::AnyView::from(live_pages).into_any_element(),
+                    layout,
+                    window,
+                );
+            }
             Some(super::place::TakeoverPage::Inbox) => {
                 let inbox = self.render_inbox_page(window, cx);
                 return self.render_takeover_native_column(

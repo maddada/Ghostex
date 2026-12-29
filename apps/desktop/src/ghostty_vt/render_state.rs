@@ -615,7 +615,7 @@ impl VtCellRef<'_> {
             )
         } {
             ffi::GHOSTTY_SUCCESS => Ok(Some(color)),
-            ffi::GHOSTTY_INVALID_VALUE => Ok(None),
+            ffi::GHOSTTY_NO_VALUE => Ok(None),
             code => Err(VtError { code }),
         }
     }

@@ -67,18 +67,26 @@ impl GhostexGpuiApp {
         };
         let project_id = session.project_id.clone();
         let session_id = session.session_id.clone();
+        // Said at the press, and asked for by name: a second press before the first is answered
+        // repeats it instead of undoing it.
+        let armed = !(self.gx_store.core.presentation())
+            .loaded(&session.machine)
+            .and_then(|loaded| loaded.server_session(&project_id, &session_id))
+            .is_some_and(|row| row.close_after_done);
+        if armed {
+            self.dispatch_gpui_app_modal_toast(
+                "info",
+                "Close After Done enabled",
+                "It closes 3 minutes after it finishes.",
+                cx,
+            );
+        } else {
+            self.dispatch_gpui_app_modal_toast("info", "Close After Done canceled", "", cx);
+        }
         cx.spawn(async move |this, cx| {
-            let result = toggle_close_after_done(remote, project_id, session_id, None).await;
+            let result = toggle_close_after_done(remote, project_id, session_id, Some(armed)).await;
             let _ = this.update(cx, |this, cx| match result {
-                Ok(true) => this.dispatch_gpui_app_modal_toast(
-                    "info",
-                    "Close After Done enabled",
-                    "It closes 3 minutes after it finishes.",
-                    cx,
-                ),
-                Ok(false) => {
-                    this.dispatch_gpui_app_modal_toast("info", "Close After Done canceled", "", cx)
-                }
+                Ok(_) => {}
                 Err(error) if error.code.as_deref() == Some("notFound") => {
                     this.dispatch_gpui_app_modal_toast("info", &error.message, "", cx)
                 }

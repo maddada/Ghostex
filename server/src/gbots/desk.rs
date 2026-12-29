@@ -316,6 +316,7 @@ pub(crate) fn build_desk(
         "colorHex": color_hex(&bot.color),
         "face": look["face"],
         "status": status,
+        "askModeSafety": bot.approval == "ask",
         "workingOn": working_title,
         "chats": { "open": open_chats, "working": working, "waiting": waiting },
         "nextRun": next_run,

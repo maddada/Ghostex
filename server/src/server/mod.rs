@@ -193,7 +193,7 @@ mod memory_guard_runtime;
 mod network_status_runtime;
 pub(crate) mod never_stop;
 mod open_conversation_http;
-mod own_call_card_gate;
+pub(crate) mod own_call_card_gate;
 mod peer_http;
 mod phone_link_log;
 pub mod presentation_delta;
@@ -281,6 +281,7 @@ pub(crate) use background_tasks::*;
 pub(crate) use beads_view_http::*;
 pub(crate) use board_start_work_target_http::*;
 pub(crate) use commit_message_generation::*;
+pub(crate) use coordinator_active_sends::{enqueue_active_send, PendingActiveSend};
 pub(crate) use coordinator_report_retry::request_report_retry;
 pub(crate) use coordinator_runtime::queue_session_chat_prompt;
 pub(crate) use coordinator_runtime::republish_session_chat;
@@ -292,13 +293,13 @@ pub use foreground::*;
 use http_dispatch::*;
 pub(crate) use http_endpoints::*;
 pub(crate) use http_infra::*;
-pub(crate) use memory_guard_runtime::resume_after_memory_stop;
+pub(crate) use memory_guard_runtime::{agent_ended_by_kernel, resume_after_memory_stop};
 pub(crate) use presentation_delta::*;
 pub(crate) use project_paths::*;
 pub(crate) use project_picker::{
     add_entry_details, enclosing_repository_root, folder_details,
     handle_project_picker_places_http, invalidate_places_cache, is_network_filesystem,
-    note_recent_location, registered_project_paths,
+    note_recent_location, registered_project_paths, visible_project_paths,
 };
 use route_http::*;
 pub(crate) use route_http::{deduplicate_snapshot_icons, strip_snapshot_icons_to_refs};

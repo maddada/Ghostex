@@ -48,7 +48,7 @@ fn write_staging_inputs(dir: &Path, call: &ProviderCallParams<'_>) -> Result<Vec
 }
 
 /// Runs a child command with a strict wall-clock timeout and returns `(success, stdout, stderr)`.
-fn run_with_timeout(
+pub(super) fn run_with_timeout(
     cmd: Command,
     timeout: Duration,
     label: &str,

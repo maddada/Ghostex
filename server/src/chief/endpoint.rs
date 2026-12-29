@@ -383,7 +383,11 @@ fn status(state: &AppState) -> Result<Value, DomainStateError> {
     let repository = DomainRepository::new(&db, &state.metadata.server_id);
     let record =
         read_record(&db).filter(|record| super::session::session_open(&repository, record));
-    let earlier_chats = super::session::earlier_chats(&repository, &db);
+    let past_chats = super::session::past_chats(&repository, &db);
+    let earlier_chats: Vec<&Value> = past_chats
+        .iter()
+        .filter(|chat| chat["closed"] != true)
+        .collect();
     // Only agents whose CLI is installed are offered (CDXC:AgentLauncher 2026-11-21 in
     // agents/cli_missing.rs).
     let projects = repository.list_projects()?;
@@ -462,7 +466,10 @@ fn status(state: &AppState) -> Result<Value, DomainStateError> {
         // Change Agent keeps the chat, so clients ask only while its agent works.
         "changesAgentInPlace": true,
         "gbotAgents": gbot_agents,
-        // Its earlier chats still open (asleep), newest first, for the row's Earlier Chats.
+        // Its earlier chats still open (asleep), newest first: what clients from before `pastChats`
+        // list, which can't restore a closed one.
         "earlierChats": earlier_chats,
+        // Every past chat, for the row's Earlier Chats.
+        "pastChats": past_chats,
     }))
 }

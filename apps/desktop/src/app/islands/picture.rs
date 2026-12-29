@@ -249,7 +249,12 @@ impl Pictures {
             picture.stale = true;
         }
         let view = body.view();
-        match self.how(&look, window, &view) {
+        let how = if !look.small() && look.opacity == 1.0 && body.glides(cx) {
+            How::Live
+        } else {
+            self.how(&look, window, &view)
+        };
+        match how {
             How::Live => {
                 self.leaving.extend(self.kept.remove(&id));
                 self.live_now.insert(id, place);

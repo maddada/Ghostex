@@ -179,8 +179,8 @@ pub(super) struct PromptGallery {
     pub(super) busy: Option<String>,
     /// The Artwork row's page of artworks, from 0.
     pub(super) artworks_page: usize,
-    /// The setup (dark or not) the Artwork row last opened on the picked artwork's page for.
-    pub(super) artworks_opened_for: Option<bool>,
+    /// The setup (dark or not) and the picked tile the Artwork row last showed the page of.
+    pub(super) artworks_opened_for: Option<(bool, usize)>,
     /// The Artwork row's width at the last paint, for how many tiles a page holds.
     pub(super) artworks_width: std::rc::Rc<std::cell::Cell<f32>>,
 }
@@ -199,6 +199,19 @@ fn short_reason(message: &str) -> String {
     }
 }
 
+/// Whether a theme colour is saved the way a theme wants it (`default`: none saved).
+pub(super) fn same_role(saved: Option<&str>, wanted: &str) -> bool {
+    use ghostex_settings_catalog::theme_roles::{format_role_value, parse_role_value};
+    match (saved, wanted) {
+        (None, "default") => true,
+        (Some(a), b) => match (parse_role_value(a), parse_role_value(b)) {
+            (Ok(a), Ok(b)) => format_role_value(a) == format_role_value(b),
+            _ => false,
+        },
+        (None, _) => false,
+    }
+}
+
 /// The theme whose colours are the ones set now (every theme colour it sets, "default" meaning
 /// none saved), with how many it sets and whether Your messages is one. Of the themes that match,
 /// the one most of whose other settings still hold wins (Default and Inkstone share colours).
@@ -206,16 +219,7 @@ pub(crate) fn applied_theme<'a>(
     themes: &'a [GalleryTheme],
     values: &SettingsValues,
 ) -> Option<(&'a GalleryTheme, usize, bool)> {
-    use ghostex_settings_catalog::theme_roles::{format_role_value, parse_role_value};
     let roles = values.value("themeRoles");
-    let same = |saved: Option<&str>, wanted: &str| match (saved, wanted) {
-        (None, "default") => true,
-        (Some(a), b) => match (parse_role_value(a), parse_role_value(b)) {
-            (Ok(a), Ok(b)) => format_role_value(a) == format_role_value(b),
-            _ => false,
-        },
-        (None, _) => false,
-    };
     let mut best: Option<(usize, (&GalleryTheme, usize, bool))> = None;
     for theme in themes {
         let mut colours = 0;
@@ -229,7 +233,7 @@ pub(crate) fn applied_theme<'a>(
                     .get(appearance)
                     .and_then(|roles| roles.get(role))
                     .and_then(Value::as_str);
-                if !same(saved, wanted) {
+                if !same_role(saved, wanted) {
                     matches = false;
                     break;
                 }
@@ -323,6 +327,7 @@ impl ThemeTab {
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
                     page.prompt_gallery.busy = None;
+                    page.theme_answered(result.is_ok(), cx);
                     if let Err(message) = result {
                         let reason = short_reason(&message);
                         store.update(cx, |store, cx| store.toast("warning", failed, &reason, cx))

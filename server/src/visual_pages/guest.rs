@@ -184,7 +184,7 @@ pub(crate) fn save_guest_answers(
     let key = submission_id.unwrap_or_else(uuid::Uuid::new_v4).to_string();
     let mut delivery = super::delivery::Delivery::new(message, false);
     delivery.collab = true;
-    let answered_at = super::store::store_outside_answers(
+    let (answered_at, _) = super::store::store_outside_answers(
         &state.paths.root_dir,
         page_id,
         guest,

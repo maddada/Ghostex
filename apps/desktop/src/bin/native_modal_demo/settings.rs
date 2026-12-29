@@ -49,6 +49,9 @@ mod settings_grok_bot;
 mod settings_mac_permissions;
 #[path = "settings_machines.rs"]
 mod settings_machines;
+mod settings_media_gen;
+#[path = "settings_projects.rs"]
+mod settings_projects;
 mod settings_secrets;
 #[path = "settings_sync.rs"]
 mod settings_sync;
@@ -142,6 +145,7 @@ fn story_settings(state: &str) -> serde_json::Map<String, Value> {
     settings_mac_permissions::story_settings(state, &mut settings);
     settings_updates::story_settings(state, &mut settings);
     settings_cloud_boxes::story_settings(state, &mut settings);
+    settings_projects::story_settings(state, &mut settings);
     if let Ok(Value::Object(extra)) = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS")
         .map_err(|_| ())
         .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|_| ()))
@@ -486,6 +490,12 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     cx.defer(move |cx| reply(result, cx));
                     return;
                 }
+                if settings_media_gen::owns(&host_state)
+                    && let Some(result) = settings_media_gen::rpc(&host_state, &path, &params)
+                {
+                    cx.defer(move |cx| reply(result, cx));
+                    return;
+                }
                 if settings_grok_bot::owns(&host_state)
                     && let Some(result) = settings_grok_bot::rpc(&host_state, &path, &params)
                 {
@@ -495,6 +505,10 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 if settings_workspaces::owns(&host_state)
                     && let Some(result) = settings_workspaces::rpc(&host_state, &path, &params)
                 {
+                    cx.defer(move |cx| reply(result, cx));
+                    return;
+                }
+                if let Some(result) = settings_projects::rpc(&host_state, &path, &params) {
                     cx.defer(move |cx| reply(result, cx));
                     return;
                 }
@@ -570,6 +584,26 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     .detach();
                     return;
                 }
+                // Another computer's Agent Permissions, read from the same gxserver as this one's.
+                // A save would change that server under another computer's name, so it is refused.
+                if host_state.starts_with("machines-which-permissions")
+                    && settings_sync::gxserver_rpc_available()
+                {
+                    if params["op"] != "read" {
+                        let refused = "This preview only reads another computer's settings.";
+                        cx.defer(move |cx| reply(Err(refused.to_string()), cx));
+                        return;
+                    }
+                    let background = cx.background_executor().clone();
+                    cx.spawn(async move |cx| {
+                        let result = background
+                            .spawn(async move { settings_sync::rpc(&path, &params) })
+                            .await;
+                        let _ = cx.update(|cx| reply(result, cx));
+                    })
+                    .detach();
+                    return;
+                }
                 let result = settings_mac_permissions::remote_rpc(&host_state, &path, &params)
                     .unwrap_or_else(|| settings_machines::remote_rpc(&host_state, &path, &params));
                 cx.defer(move |cx| reply(result, cx));
@@ -639,10 +673,10 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         "pick-color" | "theme-terminal-colours" => {
             json!({ "initialTab": "theme", "initialSection": "terminalColours" })
         }
-        // Settings > Permissions scrolled to its security log, unfolded (the bell's deep link).
+        // Settings > Permissions with its activity log open (the bell's deep link).
         "security-log" => json!({ "initialTab": "permissions", "initialSection": "log" }),
         "sounds-downloading" | "sounds-failed" => json!({ "initialTab": "notifications" }),
-        // Settings > Permissions scrolled to Approvals for this computer (the merged Security rows).
+        // Settings > Permissions scrolled to What always asks you, by its old section name.
         "permissions-approvals" => {
             json!({ "initialTab": "permissions", "initialSection": "approvals" })
         }
@@ -700,10 +734,12 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             .or_else(|| settings_f1::open_message(&state))
             .or_else(|| settings_sync::open_message(&state))
             .or_else(|| settings_cloud_boxes::open_message(&state))
+            .or_else(|| settings_projects::open_message(&state))
             .or_else(|| settings_secrets::open_message(&state))
             .or_else(|| settings_browser_profiles::open_message(&state))
             .or_else(|| settings_web_runtime::open_message(&state))
             .or_else(|| settings_grok_bot::open_message(&state))
+            .or_else(|| settings_media_gen::open_message(&state))
             .or_else(|| settings_voice::open_message(&state))
             .or_else(|| settings_f2::open_message(&state))
             .or_else(|| settings_e::open_message(&state))
@@ -748,6 +784,10 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         true
     } else if settings_cloud_boxes::owns(&state) {
         settings_cloud_boxes::gxserver_rpc_available(&state)
+    } else if settings_media_gen::owns(&state) {
+        settings_media_gen::gxserver_rpc_available(&state)
+    } else if settings_projects::owns(&state) {
+        settings_projects::gxserver_rpc_available(&state)
     } else {
         settings_f2::gxserver_rpc_available(&state) || settings_f1::gxserver_rpc_available(&state)
     };
@@ -798,8 +838,73 @@ fn air() -> bool {
     super::env("GHOSTEX_NATIVE_MODAL_DEMO_AIR") == "1"
 }
 
+/// The pop-up's host: saves go into `settings` (and the test gxserver, when there is one) and come
+/// back as the app's hydrate does, and `/api/theme` goes to that server.
+fn theme_editor_host(
+    settings: Rc<RefCell<serde_json::Map<String, Value>>>,
+    opened: Rc<RefCell<Option<Entity<GpuiThemeEditorWindow>>>>,
+) -> SettingsModalHost {
+    let hydrate = {
+        let settings = settings.clone();
+        move |cx: &mut App| {
+            let message = sidebar_state(&settings.borrow());
+            let editor = opened.borrow().clone();
+            if let Some(editor) = editor {
+                cx.defer(move |cx| {
+                    editor.update(cx, |editor, cx| editor.receive_sidebar_state(message, cx))
+                });
+            }
+        }
+    };
+    Rc::new(move |command, cx: &mut App| match command {
+        SettingsModalCommand::Close => cx.quit(),
+        SettingsModalCommand::OpenThemeSettings => eprintln!("open theme settings"),
+        SettingsModalCommand::SavePatch { patch, source } => {
+            eprintln!("save patch ({source}): {}", Value::Object(patch.clone()));
+            settings_themes::save_on_server(&patch);
+            settings.borrow_mut().extend(patch);
+            hydrate(cx);
+        }
+        SettingsModalCommand::Toast {
+            title, description, ..
+        } => eprintln!("toast: {title}: {description}"),
+        SettingsModalCommand::GxserverRpc {
+            path,
+            params,
+            reply,
+            ..
+        } => {
+            if !settings_themes::forwards(&path) {
+                cx.defer(move |cx| reply(Err("No test gxserver.".to_string()), cx));
+                return;
+            }
+            let changes_look = settings_themes::changes_look(&params);
+            let background = cx.background_executor().clone();
+            let settings = settings.clone();
+            let hydrate = hydrate.clone();
+            cx.spawn(async move |cx| {
+                let result = background
+                    .spawn(async move { settings_themes::forward(&path, &params) })
+                    .await;
+                let server = (changes_look && result.is_ok())
+                    .then(settings_themes::server_settings)
+                    .flatten();
+                let _ = cx.update(|cx| {
+                    if let Some(server) = server {
+                        settings.borrow_mut().extend(server);
+                        hydrate(cx);
+                    }
+                    reply(result, cx)
+                });
+            })
+            .detach();
+        }
+        _ => {}
+    })
+}
+
 /// Standalone preview of the compact draggable floating Theme Editor (`GHOSTEX_NATIVE_MODAL_DEMO=theme-editor`),
-/// rendered at its real 320x640 size floating over a 1650x962 app-window backdrop so offscreen
+/// rendered at its real size floating over a 1650x962 app-window backdrop so offscreen
 /// screenshots show its frosted glass surface and live layout in both dark glass and light mode.
 pub(super) fn open_theme_editor(demo: &super::DemoEnv, cx: &mut App) {
     use gpui::{
@@ -1051,6 +1156,10 @@ pub(super) fn open_theme_editor(demo: &super::DemoEnv, cx: &mut App) {
     };
     let request =
         SettingsOpenRequest::from_open_message("settings", &json!({ "initialTab": "theme" }));
+    // With a test gxserver, the pop-up starts on that server's settings, as Settings does.
+    if let Some(server) = settings_themes::server_settings() {
+        initial.extend(server);
+    }
     let config = SettingsModalConfig {
         palette,
         request,
@@ -1058,12 +1167,8 @@ pub(super) fn open_theme_editor(demo: &super::DemoEnv, cx: &mut App) {
         open_forms: Value::Null,
         devices_page: None,
     };
-    let host: SettingsModalHost = Rc::new(|command, cx| match command {
-        SettingsModalCommand::Close => cx.quit(),
-        SettingsModalCommand::OpenThemeSettings => eprintln!("open theme settings"),
-        SettingsModalCommand::SwitchToGxMax => eprintln!("switch to Gx Max"),
-        _ => {}
-    });
+    let opened: Rc<RefCell<Option<Entity<GpuiThemeEditorWindow>>>> = Rc::new(RefCell::new(None));
+    let host = theme_editor_host(Rc::new(RefCell::new(initial)), opened.clone());
     let width = super::env("GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS_WIDTH")
         .parse::<f32>()
         .unwrap_or(1650.0);
@@ -1073,26 +1178,29 @@ pub(super) fn open_theme_editor(demo: &super::DemoEnv, cx: &mut App) {
     let light = demo.palette.light;
     let open_picker = state == "picker" || state == "theme-editor-picker";
     let open_role_picker = state == "theme-editor-role-picker";
+    let open_groups = state == "theme-editor-groups" || open_role_picker;
+    let scroll = super::env("GHOSTEX_NATIVE_MODAL_DEMO_SCROLL")
+        .parse::<f32>()
+        .unwrap_or(0.0);
     let _ = super::open_modal_window(
         width,
         height,
         move |window, cx| {
-            let editor = cx.new(|cx| {
-                let mut view = GpuiThemeEditorWindow::new(config, host, window, cx);
+            let editor = cx.new(|cx| GpuiThemeEditorWindow::new(config, host, window, cx));
+            *opened.borrow_mut() = Some(editor.clone());
+            let page = editor.read(cx).page_for_demo();
+            page.update(cx, |page, cx| {
+                page.show_for_demo(open_groups, scroll, cx);
                 if open_picker {
-                    view.open_custom_color_picker_for_demo(!light, window, cx);
+                    page.open_picker_for_demo(None, window, cx);
                 }
                 if open_role_picker {
                     let role = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_ROLE")
                         .ok()
                         .filter(|role| !role.is_empty())
                         .map_or("danger", |role| &*Box::leak(role.into_boxed_str()));
-                    view.open_role_picker_for_demo(role, !light, window, cx);
-                    if let Ok(y) = super::env("GHOSTEX_NATIVE_MODAL_DEMO_SCROLL").parse::<f32>() {
-                        view.scroll_for_demo(y);
-                    }
+                    page.open_picker_for_demo(Some(role), window, cx);
                 }
-                view
             });
             cx.new(|_| FloatingThemeEditorStage { editor, light })
         },

@@ -267,10 +267,18 @@ pub(super) fn spawn_and_init_claude(
 
                                 let mut reason = None;
                                 if !is_question && !is_plan_exit {
-                                    let (level, roots, cwd, native_bypass, shell_ask_rules) = {
+                                    let (
+                                        level,
+                                        read_only,
+                                        roots,
+                                        cwd,
+                                        native_bypass,
+                                        shell_ask_rules,
+                                    ) = {
                                         let s = st_out.lock().unwrap_or_else(|p| p.into_inner());
                                         (
                                             s.approval_level,
+                                            s.read_only,
                                             s.writable_roots.clone(),
                                             s.cwd.clone(),
                                             claude_native_mode_to_approval_level(&s.native_mode)
@@ -278,6 +286,24 @@ pub(super) fn spawn_and_init_claude(
                                             s.shell_ask_rules.clone(),
                                         )
                                     };
+                                    // A `--read-only` thread hard-blocks direct file mutations
+                                    // while still letting ExitPlanMode ask the user to leave plan
+                                    // mode (CDXC:Coordinators 2026-12-27 SAF-3).
+                                    if read_only && claude_tool_kind(&tool_name) == "edit" {
+                                        let message = "This thread is read-only (`--read-only`), so file edits and writes are blocked. Return your review or findings without modifying files.";
+                                        println!(
+                                            "\r\n[Claude Native] Refused (read-only thread): {} ({})",
+                                            tool_name, summary
+                                        );
+                                        let _ = std::io::stdout().flush();
+                                        let _ = t_out.control_respond_deny(
+                                            &req_id,
+                                            message,
+                                            false,
+                                            tool_use_id.as_deref(),
+                                        );
+                                        return;
+                                    }
                                     let synthetic =
                                         synthetic_acp_params_for_claude(&tool_name, &input);
                                     let opts = vec![
@@ -308,6 +334,30 @@ pub(super) fn spawn_and_init_claude(
                                         .and_then(Value::as_str)
                                         .filter(|_| !is_read);
                                     let flag = ask.flag(command.is_some());
+                                    // Read-only threads get a workspace read allowlist covering
+                                    // `cwd`, sibling git worktrees, `agent-work`, and
+                                    // `~/.cache/ghostex-builds` (never secret/private folders,
+                                    // never bypassing ask rules or safety checks) (SAF-3).
+                                    if read_only
+                                        && is_read
+                                        && matches!(
+                                            flag,
+                                            ClaudeFlag::None | ClaudeFlag::OutsideFolders
+                                        )
+                                        && read_only_workspace_read(&tool_name, &input, &cwd)
+                                    {
+                                        println!(
+                                            "\r\n[Claude Native] Auto-approved (read-only allowlist): {} ({})",
+                                            tool_name, summary
+                                        );
+                                        let _ = std::io::stdout().flush();
+                                        let _ = t_out.control_respond_allow(
+                                            &req_id,
+                                            input,
+                                            tool_use_id.as_deref(),
+                                        );
+                                        return;
+                                    }
                                     let shell =
                                         command.filter(|_| tool_name == "Bash").map(|command| {
                                             let home = crate::resume_lookup::home_dir();

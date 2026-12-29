@@ -404,6 +404,11 @@ impl NativeChatView {
         }
     }
 
+    /// Whether Catch up offers Find in page: never here, the browser's own finds in it.
+    pub(super) fn catch_up_page_on_screen(&self, _: &gpui::App) -> bool {
+        false
+    }
+
     /// Cmd+F over Catch up's page: the page is a frame the browser itself finds in (its own
     /// Cmd+F while the frame has the keyboard), so the chat's find stays the chat's.
     pub(super) fn open_catch_up_page_find(&mut self, _cx: &mut Context<Self>) -> bool {

@@ -6,7 +6,7 @@ use ghostex_gx_core::text_search::is_unspaced;
 /// What the short-word index stores for folded `text`: its words, and for runs of Chinese,
 /// Japanese and Korean every pair of letters next to each other, so a two-letter word is found
 /// anywhere in a run.
-pub(super) fn short_words(text: &str, out: &mut String) {
+pub(crate) fn short_words(text: &str, out: &mut String) {
     out.clear();
     out.push_str(text);
     if text.is_ascii() {

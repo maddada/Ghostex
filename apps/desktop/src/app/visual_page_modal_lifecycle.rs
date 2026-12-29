@@ -774,6 +774,10 @@ impl GhostexGpuiApp {
                 self.export_visual_page_to_file(url, cx);
                 return;
             }
+            VisualPageModalCommand::SendToClaude { url } => {
+                self.send_visual_page_to_claude(url, cx);
+                return;
+            }
             VisualPageModalCommand::ExportPdf { surface } => {
                 self.export_page_as_pdf(surface, cx);
                 return;
@@ -863,23 +867,25 @@ impl GhostexGpuiApp {
 impl GhostexGpuiApp {
     /// A page card's Export: the page's address as the session's computer wrote it, made one this
     /// computer can reach (a remote computer's goes through its tunnel, as Open does), then
-    /// exported (`export_visual_page_to_file`).
+    /// exported (`export_visual_page_to_file`), or sent to Claude (`send_visual_page_to_claude`).
     pub(crate) fn export_session_chat_visual_page(
         &mut self,
         session_id: TerminalSessionId,
         url: &str,
+        to_claude: bool,
         cx: &mut gpui::Context<Self>,
     ) {
         match self.resolve_session_visual_page_url(session_id, url) {
-            ResolvedVisualPageUrl::Ready { url, .. } => self.export_visual_page_to_file(url, cx),
-            ResolvedVisualPageUrl::MachineLoopback { url, .. } => {
-                self.export_visual_page_to_file(url, cx);
-            }
+            ResolvedVisualPageUrl::Ready { url, .. }
+            | ResolvedVisualPageUrl::MachineLoopback { url, .. } => match to_claude {
+                true => self.send_visual_page_to_claude(url, cx),
+                false => self.export_visual_page_to_file(url, cx),
+            },
             ResolvedVisualPageUrl::Disconnected { machine_name } => {
                 self.dispatch_gpui_app_modal_toast(
                     "warning",
                     "This page is on another computer",
-                    &format!("Connect {machine_name} to export it."),
+                    &format!("Connect {machine_name} and try again."),
                     cx,
                 );
             }
@@ -895,10 +901,12 @@ impl GhostexGpuiApp {
     /// Export used to hand the page's `/export` address to the system browser. For a page on another computer that is a tunnel port on this machine (`http://127.0.0.1:50423/…`), which the other computer's 11.5.0 gxserver answered with a 404, and a tunnel address has no business in a browser anyway.
     pub(crate) fn export_visual_page_to_file(&mut self, url: String, cx: &mut gpui::Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let exported = crate::app::gx_store::gx_rpc(
+            // The films go into the file too, and may come from another computer.
+            let exported = crate::app::gx_store::gx_rpc_with_timeout(
                 None,
                 "/api/exportVisualPage",
-                serde_json::json!({ "url": url }),
+                serde_json::json!({ "url": url, "filmBytes": 24 * 1024 * 1024 }),
+                std::time::Duration::from_secs(300),
             )
             .await;
             let exported = match exported {
@@ -921,6 +929,11 @@ impl GhostexGpuiApp {
                 .filter(|name| !name.is_empty())
                 .unwrap_or("ghostex-page.html")
                 .to_string();
+            let left_out = match exported["filmsLeftOut"].as_u64().unwrap_or(0) {
+                0 => "",
+                1 => ". One video did not go in the file. The page says why in its place.",
+                _ => ". Some videos did not go in the file. The page says why in their place.",
+            };
             let folder = crate::app::visual_page_pdf::page_export_folder();
             let picked = cx.update(|cx| cx.prompt_for_new_path(&folder, Some(name.as_str())));
             let Ok(Ok(Some(path))) = picked.await else {
@@ -931,7 +944,7 @@ impl GhostexGpuiApp {
                 Ok(()) => this.dispatch_gpui_app_modal_toast(
                     "success",
                     "Page exported",
-                    &format!("Saved to {}", path.display()),
+                    &format!("Saved to {}{left_out}", path.display()),
                     cx,
                 ),
                 Err(error) => this.dispatch_gpui_app_modal_toast(
@@ -999,10 +1012,8 @@ pub(crate) fn visual_page_reader_url(url: &str, light: bool) -> Option<String> {
     {
         url.query_pairs_mut().append_pair("gx-page-script", "1");
     }
-    url.set_fragment(Some(if light {
-        "gx-theme=light"
-    } else {
-        "gx-theme=dark"
-    }));
+    let answers = crate::app::window::visual_page_modal::to_new_answers(url.as_str());
+    let theme = if light { "light" } else { "dark" };
+    url.set_fragment(Some(&format!("gx-theme={theme}{answers}")));
     Some(url.into())
 }

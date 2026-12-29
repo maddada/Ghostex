@@ -63,7 +63,7 @@ fn open_thread(
         param(params, "projectId")?.to_string(),
         param(params, "sessionId")?.to_string(),
     );
-    // The jump from a Live page to its sender: a closed one
+    // The jump from an Inbox item or a Live page to its sender: a closed one
     // comes back asleep, to be read; the next message sent to it starts its agent.
     let read = params.get("read") == Some(&Value::Bool(true));
     let project_id = param(params, "threadProjectId")?;

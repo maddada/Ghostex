@@ -225,10 +225,10 @@ pub enum AsksWhen {
 
 /*
 CDXC:Security 2026-11-10 DECISION:
-User (Q2140 = B, then Q2173 for Settings > Permissions' "What still asks"): only what lets someone new in asks for an Approve. This list is the rule: gxserver's `SecurityState::skips_approval` (server/src/security/policy.rs) asks for exactly these actions and nothing else, and Settings > Permissions shows each line as written here, so the page can't drift from the code. Add or remove an action here and both follow.
+User (Q2140 = B, then Q2173 for Settings > Agent Permissions' "What always asks you"): only what lets someone new in asks for an Approve. This list is the rule: gxserver's `SecurityState::skips_approval` (server/src/security/policy.rs) asks for exactly these actions and nothing else, and Settings > Permissions shows each line as written here, so the page can't drift from the code. Add or remove an action here and both follow.
 */
 /// Every action that still asks for an Approve under option B, with when it asks and the line
-/// Settings > Permissions shows for it.
+/// Settings > Agent Permissions shows for it.
 pub const STILL_ASKS: &[(SensitiveAction, AsksWhen, &str)] = &[
     (
         SensitiveAction::UseLocalExecutor,
@@ -328,8 +328,7 @@ pub const STILL_ASKS: &[(SensitiveAction, AsksWhen, &str)] = &[
 ];
 
 /// The line under the list: what doesn't ask.
-pub const STILL_ASKS_CLOSING: &str =
-    "Everything else works without asking, and your own clicks never ask.";
+pub const STILL_ASKS_CLOSING: &str = "Your own clicks never ask.";
 
 /// When `action` asks for an Approve ([`STILL_ASKS`]); `None` when it never asks.
 pub fn asks_when(action: &SensitiveAction) -> Option<AsksWhen> {

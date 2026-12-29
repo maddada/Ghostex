@@ -315,7 +315,6 @@ pub const PAGES: &[PageFlags] = &[
             "newSessionAgentScope",
             "compactWorkersBeforeReturn",
             "leanCodexWorkers",
-            "agentResumeHooks",
             "antigravityIdleCompaction",
             "antigravityIdleCompactAbove",
             "opencodeIdleCompaction",

@@ -5,7 +5,8 @@
 //! The bar is a real row of the view's own layout above the page, never drawn over it: the page
 //! is a native view on most setups, and nothing GPUI paints can sit above one. Matching runs in
 //! Chromium (`CefSurface::find_text`), which reports the count back through the page's metadata
-//! handler (`BrowserPageMetadataEvent::FindResult`).
+//! handler (`BrowserPageMetadataEvent::FindResult`); a Live page is searched by a script of its
+//! own (`LIVE_PAGE_FIND`).
 //!
 //! CDXC:SessionChat 2026-12-12 DECISION:
 //! User: "please add cmd + f search for live pages and when showing live pages in catch up". A Live page window and the page Catch up shows find in their page with the Browser's own find bar: the same look, Enter and Shift+Enter (or the arrows) for the next and previous match, the match count, and Escape to close it. In Catch up, Cmd+F finds in the page while one shows, instead of in the chat behind it.
@@ -221,6 +222,37 @@ pub(crate) struct PageFind {
     input: Option<Entity<InputState>>,
     _subscription: Option<Subscription>,
     state: GpuiBrowserFindState,
+    /// Brings what a Live page found (its query, how many, which one) to the view that owns this.
+    found: Option<LivePageFound>,
+}
+
+type LivePageFound = Rc<dyn Fn(String, i32, i32, &mut App)>;
+
+/// Finds in a Live page (`window.__gxFind`).
+///
+/// CDXC:LivePages 2026-12-29 WHY: Chromium's own find, which the Browser keeps, never scrolled to a match in Ghostex (CEF 158, seen on Linux), so on a long page only the places already on screen could be reached, and it leaves out what a page's tab hides. A Live page is searched as on the phone instead.
+const LIVE_PAGE_FIND: &str = include_str!("live_page_find.js");
+
+fn look_in_live_page(query: &str) -> String {
+    let query = serde_json::Value::from(query);
+    format!("{LIVE_PAGE_FIND}\nwindow.__gxFind?.look({query});")
+}
+
+fn is_live_page(surface: &Entity<CefSurface>, cx: &App) -> bool {
+    let url = surface.read(cx).page_url();
+    crate::app::window::visual_page_modal::page_id(&url).is_some()
+}
+
+/// Takes the marks off the page.
+fn stop_finding(surface: &Entity<CefSurface>, cx: &mut App) {
+    let live = is_live_page(surface, cx);
+    surface.update(cx, |surface, _| {
+        if live {
+            surface.execute_app_owned_script("window.__gxFind?.close();");
+        } else {
+            surface.stop_finding(true);
+        }
+    });
 }
 
 impl PageFind {
@@ -240,7 +272,7 @@ impl PageFind {
             return;
         }
         if let Some(surface) = surface {
-            surface.update(cx, |surface, _| surface.stop_finding(true));
+            stop_finding(surface, cx);
         }
         *self = Self::default();
     }
@@ -281,7 +313,17 @@ impl PageFind {
         let Some(surface) = surface else {
             return false;
         };
-        surface.update(cx, |surface, _| surface.find_text(&query, forward, true));
+        if is_live_page(surface, cx) {
+            let step = if forward { 1 } else { -1 };
+            // A page that loaded anew since is searched from the start.
+            let script = format!(
+                "if (window.__gxFind) window.__gxFind.step({step});\nelse {{ {} }}",
+                look_in_live_page(&self.state.query)
+            );
+            self.ask_live_page(surface, script, cx);
+        } else {
+            surface.update(cx, |surface, _| surface.find_text(&query, forward, true));
+        }
         true
     }
 
@@ -313,15 +355,42 @@ impl PageFind {
         self.state.match_count = 0;
         self.state.active_match_ordinal = 0;
         self.state.final_update = false;
-        if let Some(surface) = surface {
-            surface.update(cx, |surface, _| {
-                if query.trim().is_empty() {
-                    surface.stop_finding(true);
-                } else {
-                    surface.find_text(&query, true, false);
-                }
-            });
+        let Some(surface) = surface else {
+            return;
+        };
+        if query.trim().is_empty() {
+            stop_finding(surface, cx);
+        } else if is_live_page(surface, cx) {
+            self.ask_live_page(surface, look_in_live_page(&query), cx);
+        } else {
+            surface.update(cx, |surface, _| surface.find_text(&query, true, false));
         }
+    }
+
+    /// Runs `script` in a Live page and shows what it found then, unless the reader looks for
+    /// something else by the time it answers.
+    fn ask_live_page(&self, surface: &Entity<CefSurface>, script: String, cx: &mut App) {
+        let Some(found) = self.found.clone() else {
+            return;
+        };
+        let script = format!("{script}\nwindow.__gxFind?.found() ?? ''");
+        let Some(mut pending) = surface.read(cx).evaluate_page_script(&script) else {
+            return;
+        };
+        cx.spawn(async move |cx| {
+            let answer = (&mut pending.settled).await.ok().flatten();
+            drop(pending);
+            let answer = answer.and_then(|answer| serde_json::from_str(&answer).ok());
+            if let Some((query, count, at)) = answer {
+                cx.update(|cx| found(query, count, at, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// What a Live page found for `query`. Answers whether the bar shows it.
+    fn take_found(&mut self, query: &str, count: i32, at: i32) -> bool {
+        self.state.query == query && self.take_result(count, at, true)
     }
 
     /// Makes the field the first time the open bar is drawn and gives it the keyboard when asked.
@@ -338,6 +407,16 @@ impl PageFind {
     ) {
         if !self.open {
             return;
+        }
+        if self.found.is_none() {
+            let view = cx.weak_entity();
+            self.found = Some(Rc::new(move |query, count, at, cx| {
+                let _ = view.update(cx, |view, cx| {
+                    if find_of(view).take_found(&query, count, at) {
+                        cx.notify();
+                    }
+                });
+            }));
         }
         if self.input.is_none() {
             let input = cx.new(|cx| {

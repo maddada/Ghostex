@@ -95,7 +95,7 @@ impl GhostexGpuiApp {
             };
             if needs_remote {
                 let machine_id = view.read(cx).config.machine_id.clone();
-                if let Some(target) = self.gpui_remote_gxserver_request_target(&machine_id) {
+                if let Some(target) = self.gpui_remote_gxserver_chat_target(&machine_id) {
                     if let Some(base_url) = target.tunnel_origin() {
                         crate::app::gx_chat::set_endpoint(&machine_id, &base_url, &target.token);
                     }
@@ -118,7 +118,7 @@ impl GhostexGpuiApp {
             ),
             GpuiWorkspaceTerminalSessionKey::Remote(key) => (
                 key.remote_machine_id.clone(),
-                self.gpui_remote_gxserver_request_target(&key.remote_machine_id),
+                self.gpui_remote_gxserver_chat_target(&key.remote_machine_id),
                 gpui_remote_scoped_session_id(
                     &key.remote_machine_id,
                     &key.project_id,

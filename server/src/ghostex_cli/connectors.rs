@@ -35,9 +35,16 @@ pub fn require_connectors() -> CliResult<()> {
 /// guide | [status] | list | add <service|url> [--name <name>] [--no-open] |
 /// reconnect <name> | remove <name> | sign-in [--no-open] | sign-out | refresh | connect <app>
 /// [--no-open] | disconnect <app> | tools | call <tool> [--args <json>] | rules | rule <tool|all> <ask|allow|never|default>
-/// | executor …`, each with `[--workspace name|id]`, and the hidden `mcp` that agent sessions
-/// start.
+/// | executor …`, each with `[--workspace name|id]`, and the hidden `mcp` and `relay` that agent
+/// sessions start.
 pub fn connectors_command(args: &[String]) -> CliResult<()> {
+    // Before the usual flags are read: its words are an agent's, and may name anything.
+    if let Some(("relay", words)) = args
+        .split_first()
+        .map(|(first, words)| (first.as_str(), words))
+    {
+        return crate::connectors::run_connector_relay(words).map_err(CliError::Other);
+    }
     let parsed = parse_args(args);
     let flags = &parsed.flags;
     let subcommand = parsed.rest.first().map(String::as_str).unwrap_or("status");

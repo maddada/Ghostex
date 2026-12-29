@@ -21,11 +21,13 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | Inbox: Snooze Item | `s` |  | none |  | While the Session Inbox has keyboard focus, open the Snooze menu for the highlighted item. | `inboxSnooze` |
 | Inbox: Reply | `r` |  | none |  | While the Session Inbox has keyboard focus, reply to the highlighted item. | `inboxReply` |
 | Inbox: Open Link | `o` |  | none |  | While the Session Inbox has keyboard focus, open the highlighted item's link (an issue, a pull request or a page). | `inboxOpenLink` |
+| Inbox: Open the Chat | `c` |  | none |  | While the Session Inbox has keyboard focus, open the chat that sent the highlighted item, where it was sent. | `inboxOpenChat` |
 | Inbox: Mark Seen | `right` |  | none |  | While the Session Inbox has keyboard focus, mark the highlighted item seen. | `inboxMarkRead` |
 | Open Catch up | `ctrl+alt+u` | `cmd+alt+shift+u` | none |  | Go through everything waiting in the focused chat's Session Inbox, one at a time. | `openCatchUp` |
 | Catch up: Later | `left` |  | none |  | While Catch up is open, keep the current item in your Inbox for later and go on. | `catchUpLater` |
 | Catch up: Seen or Next | `right` |  | none |  | While Catch up is open, mark a finished item seen, or go on from anything else and leave it in your Inbox. It never approves or answers. | `catchUpRead` |
 | Catch up: Open Link | `o` |  | none |  | While Catch up is open, open the current item's link (an issue, a pull request or a page). | `catchUpOpenLink` |
+| Catch up: Full Page | `f` |  | none |  | While Catch up is open in the Inbox, give the current item's Live page the whole window, or go back. | `catchUpFullPage` |
 | Catch up: Reply | `r` |  | none |  | While Catch up is open, reply to the current item. | `catchUpReply` |
 | Catch up: For agents | `d` |  | none |  | While Catch up is open, show or hide the links and numbers agents use on the current item. | `catchUpDetails` |
 | Catch up: Undo | `z` |  | none |  | While Catch up is open, undo the last step. | `catchUpUndo` |
@@ -188,7 +190,7 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | Split Sideways | `cmd+d` |  | `cmd+d` | `cmd+shift+o` | Create a terminal beside the focused pane. | `splitMore` |
 | Split Downwards | `cmd+shift+d` |  | `cmd+shift+d` | `cmd+shift+e` | Create a terminal below the focused pane. | `splitMoreDown` |
 | Paste | `cmd+v` |  | `cmd+v` | `cmd+shift+v` | Paste the clipboard into the focused terminal. | `pasteIntoTerminal` |
-| Find | `cmd+f` |  | `cmd+f` | `cmd+shift+f` | Find text in the focused terminal, browser page, chat or file. On Windows and Linux, Ctrl+F also finds anywhere but in a terminal. | `findInFocusedView` |
+| Find | `cmd+f` |  | `cmd+f` | `cmd+shift+f` | Find text in the focused terminal, browser page, chat or file, or find in page on a Live page. On Windows and Linux, Ctrl+F also finds anywhere but in a terminal. | `findInFocusedView` |
 | Find Next | `cmd+g` |  | none |  | Go to the next match of Find in a browser page. | `findNextInBrowser` |
 | Find Previous | `cmd+shift+g` |  | none |  | Go to the previous match of Find in a browser page. | `findPreviousInBrowser` |
 | Zoom In | `cmd+=` |  | `cmd+=` |  | Make everything Scale sizes bigger (the sidebar, chats, Files and terminal text), or with Scale areas separately on, just the focused one. A browser page, Live page or picture zooms by itself. | `zoomInFocusedView` |

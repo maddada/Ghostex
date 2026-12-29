@@ -28,21 +28,23 @@ use super::wire::{
 };
 use crate::sidebar_view::text::js_trim;
 
-const TABS: [(QuickAccessTab, &str, &str); 8] = [
+const TABS: [(QuickAccessTab, &str, &str); 9] = [
     (QuickAccessTab::All, "All", "cmd+1"),
     (QuickAccessTab::RecentSessions, "Chats", "cmd+2"),
-    (QuickAccessTab::RecentProjects, "Projects", "cmd+3"),
-    (QuickAccessTab::Files, "Files", "cmd+4"),
-    (QuickAccessTab::Inbox, "Inbox", "cmd+5"),
-    (QuickAccessTab::Commands, "Commands", "cmd+6"),
-    (QuickAccessTab::Settings, "Settings", "cmd+7"),
-    (QuickAccessTab::SavedPrompts, "Prompts", "cmd+8"),
+    (QuickAccessTab::Pages, "Pages", "cmd+3"),
+    (QuickAccessTab::RecentProjects, "Projects", "cmd+4"),
+    (QuickAccessTab::Files, "Files", "cmd+5"),
+    (QuickAccessTab::Inbox, "Inbox", "cmd+6"),
+    (QuickAccessTab::Commands, "Commands", "cmd+7"),
+    (QuickAccessTab::Settings, "Settings", "cmd+8"),
+    (QuickAccessTab::SavedPrompts, "Prompts", "cmd+9"),
 ];
 
 fn placeholder(tab: QuickAccessTab) -> &'static str {
     match tab {
-        QuickAccessTab::All => "Search chats, messages, files, settings...",
-        QuickAccessTab::Inbox => "Search the Inbox and Live pages...",
+        QuickAccessTab::All => "Search chats, messages, Live pages, files...",
+        QuickAccessTab::Pages => "Search Live pages, your answers in them, videos...",
+        QuickAccessTab::Inbox => "Search the Inbox and work items...",
         QuickAccessTab::Settings => "Search settings...",
         QuickAccessTab::Commands => "Search commands...",
         QuickAccessTab::RecentProjects => "Search projects...",
@@ -142,6 +144,7 @@ impl QuickAccessController {
             // Their rows are chats and found things, answered above.
             QuickAccessTab::All
             | QuickAccessTab::RecentSessions
+            | QuickAccessTab::Pages
             | QuickAccessTab::Inbox
             | QuickAccessTab::Settings => {}
         }
@@ -386,7 +389,12 @@ impl QuickAccessController {
                 }
             }
             QuickAccessTab::RecentProjects => match find_project(self.projects.as_ref(), key) {
-                Some(project) => project_menu_items(project, self.machine_id.as_deref(), platform),
+                Some(project) => project_menu_items(
+                    project,
+                    self.machine_id.as_deref(),
+                    self.other_computer(context.data),
+                    platform,
+                ),
                 None if key.starts_with("project:") => {
                     vec![item(ACTIVATE_ACTION_ID, "Open", "folder-open", platform)]
                 }
@@ -394,6 +402,7 @@ impl QuickAccessController {
             },
             QuickAccessTab::All
             | QuickAccessTab::RecentSessions
+            | QuickAccessTab::Pages
             | QuickAccessTab::Inbox
             | QuickAccessTab::Settings => Vec::new(),
             QuickAccessTab::SavedPrompts => {
@@ -472,10 +481,21 @@ impl QuickAccessController {
                 }
                 vec![
                     item(ACTIVATE_ACTION_ID, "Open File", "file", platform),
-                    item("file:copyPath", "Copy Path", "copy", platform),
+                    item(
+                        "file:copyPath",
+                        &crate::copy_path::copy_path_row(self.other_computer(context.data)),
+                        "copy",
+                        platform,
+                    ),
                 ]
             }
         }
+    }
+
+    /// The name of the other computer Quick Access is showing; `None` for this one.
+    fn other_computer<'d>(&self, data: &'d super::data::QuickAccessData) -> Option<&'d str> {
+        let name = data.machine_name(self.machine_id.as_deref()?);
+        (!name.is_empty()).then_some(name)
     }
 
     /// The footer's name for Return, short because the footer also carries the kinds.
@@ -534,7 +554,10 @@ impl QuickAccessController {
         }
         if id == "file:copyPath" {
             if let Some(path) = self.file_absolute_path(key, context.data) {
-                effects.push(QuickAccessEffect::CopyText(path));
+                effects.push(QuickAccessEffect::CopyPath {
+                    path,
+                    computer: self.other_computer(context.data).map(str::to_string),
+                });
             }
             return false;
         }
@@ -655,6 +678,7 @@ impl QuickAccessController {
             QuickAccessTab::Files => self.file_groups(data),
             QuickAccessTab::All
             | QuickAccessTab::RecentSessions
+            | QuickAccessTab::Pages
             | QuickAccessTab::Inbox
             | QuickAccessTab::Settings => {
                 let found = self.found_groups(context, armed.as_deref());
@@ -682,8 +706,11 @@ impl QuickAccessController {
             }
             // The names answer at once, so waiting only shows while nothing has matched yet.
             QuickAccessTab::All | QuickAccessTab::RecentSessions => {
-                searching && groups.is_empty() && (self.messages_loading() || self.files_loading())
+                searching
+                    && groups.is_empty()
+                    && (self.messages_loading() || self.files_loading() || self.pages_loading())
             }
+            QuickAccessTab::Pages => groups.is_empty() && self.pages_loading(),
             QuickAccessTab::SavedPrompts => prompts::saved_loading(&self.prompts),
             QuickAccessTab::Files => groups.is_empty() && self.files_loading(),
             QuickAccessTab::Commands | QuickAccessTab::Inbox | QuickAccessTab::Settings => false,
@@ -694,6 +721,7 @@ impl QuickAccessController {
             QuickAccessTab::SavedPrompts => "Loading saved prompts...",
             QuickAccessTab::Commands => "Loading commands...",
             QuickAccessTab::Files => "Searching files...",
+            QuickAccessTab::Pages if !searching => "Loading Live pages...",
             _ => "Searching...",
         };
         let empty = match self.tab {
@@ -706,9 +734,10 @@ impl QuickAccessController {
                 }
             }
             QuickAccessTab::RecentSessions if !searching => self.sessions_tab_empty_copy(),
-            QuickAccessTab::Inbox if !searching => {
-                "Nothing in the Inbox, and no Live pages yet.".to_string()
+            QuickAccessTab::Pages if !searching => {
+                "No Live pages yet. Agents make them to show you something.".to_string()
             }
+            QuickAccessTab::Inbox if !searching => "Nothing in the Inbox.".to_string(),
             QuickAccessTab::SavedPrompts => prompts::empty_copy(&self.prompts, data).to_string(),
             QuickAccessTab::Files => self.files_empty_copy(data).to_string(),
             _ => format!("Nothing found for “{}”.", js_trim(&self.query)),

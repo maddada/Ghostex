@@ -27,6 +27,19 @@ pub(crate) fn page_id(url: &str) -> Option<String> {
         .then(|| id.to_ascii_lowercase())
 }
 
+/// In the address of a page opened from the notice about new answers to its share link: the page
+/// goes to them (`__showNew`, server/src/visual_pages/theme.rs).
+pub(crate) const NEW_ANSWERS_FRAGMENT: &str = "gx-answers=1";
+
+/// That part of `url`'s fragment, to add to another one.
+pub(crate) fn to_new_answers(url: &str) -> &'static str {
+    let fragment = url.split_once('#').map_or("", |(_, fragment)| fragment);
+    match fragment.split('&').any(|part| part == NEW_ANSWERS_FRAGMENT) {
+        true => "&gx-answers=1",
+        false => "",
+    }
+}
+
 /// `url` (no fragment) asking gxserver's page for no Dark / Light switch of its own, because the
 /// viewer's ⋯ menu holds it (`?gx-theme-menu=1`, server/src/visual_pages/serve.rs
 /// `THEME_MENU_QUERY`, CDXC:SessionChat 2026-12-06 in server/src/visual_pages/kit.rs), and for its

@@ -56,6 +56,27 @@ impl Drop for ScratchDir {
     }
 }
 
+/// Writes a new profile's `Local State` so that the browser leaves the Windows account alone.
+///
+/// CDXC:Visualizer 2026-12-29 WHY: On Windows, Chromium tests once per profile whether the account's
+/// password is blank, by signing in with a blank one (`CheckBlankPasswordWithPrefs` in
+/// password_manager_util_win.cc). Every check has a profile of its own, so every check was a failed
+/// sign-in, and Windows locks an account after ten of them in ten minutes. Chromium skips the test
+/// when the profile holds an answer newer than the password's last change. The profile stays a new
+/// one for each check, so nothing of one page reaches the next.
+#[cfg(any(windows, test))]
+pub(super) fn settle_blank_password_test(profile: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(profile)?;
+    let state = serde_json::json!({
+        "password_manager": {
+            "os_password_blank": false,
+            // Chromium keeps 64-bit numbers as text.
+            "os_password_last_changed": i64::MAX.to_string(),
+        }
+    });
+    std::fs::write(profile.join("Local State"), state.to_string())
+}
+
 /// Removes stale `ghostex-page-check-*` folders left in `temp_dir` by earlier killed or crashed
 /// runs, without touching the current run or any live concurrent check.
 fn cleanup_stale_scratch_dirs(current: &Path) {
@@ -189,5 +210,31 @@ fn is_pid_alive(pid: u32) -> bool {
     #[cfg(not(any(unix, windows)))]
     {
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The names and the number's form are Chromium's; with any other it signs in again.
+    #[test]
+    fn a_new_profile_holds_the_answer_to_the_blank_password_test() {
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        let profile = dir.path().join("profile");
+        settle_blank_password_test(&profile).expect("the profile");
+        let state: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(profile.join("Local State")).expect("the Local State file"),
+        )
+        .expect("JSON");
+        assert_eq!(
+            state,
+            serde_json::json!({
+                "password_manager": {
+                    "os_password_blank": false,
+                    "os_password_last_changed": "9223372036854775807",
+                }
+            })
+        );
     }
 }

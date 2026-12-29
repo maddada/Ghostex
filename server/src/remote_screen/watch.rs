@@ -232,7 +232,9 @@ pub(super) fn mic_active(session_id: u64) -> bool {
 /// switches they draw).
 pub(crate) fn note_settings_changed(state: &AppState) {
     let paths = &state.paths;
-    let (enabled, moved, turned_on, cancelled) = {
+    // Notes the first choice for good.
+    super::gate::remote_screen_never_chosen(paths);
+    let (enabled, moved, turned_on, by_default, cancelled) = {
         // Read under the lock, so a slower caller cannot put older switches back.
         let mut last = LAST_SWITCHES.lock().unwrap_or_else(|e| e.into_inner());
         let Ok((enabled, sharing_epoch, cancelled)) = super::approvals::sync_sharing_checked(paths)
@@ -266,7 +268,9 @@ pub(crate) fn note_settings_changed(state: &AppState) {
         let moved = last.as_ref().is_some_and(|last| last != &read);
         let turned_on = enabled && last.as_ref().is_some_and(|(last, ..)| !last[0]);
         *last = Some(read);
-        (enabled, moved, turned_on, cancelled)
+        // Taken under the lock too: `switch::set` clears it once its own call here is through.
+        let by_default = turned_on && super::switch::take_by_default();
+        (enabled, moved, turned_on, by_default, cancelled)
     };
     if enabled {
         super::helper::want_helper();
@@ -275,7 +279,9 @@ pub(crate) fn note_settings_changed(state: &AppState) {
         // A Mac that has not allowed GhostexScreen yet asks now, not when a viewer connects
         // (CDXC:RemoteScreen 2026-12-17 in permissions.rs).
         if let Some(state) = STATE.get().cloned() {
-            tokio::task::spawn_blocking(move || super::permissions::note_turned_on(&state));
+            tokio::task::spawn_blocking(move || {
+                super::permissions::note_turned_on(&state, !by_default)
+            });
         }
     }
     // Cut any open viewer from a prior sharing epoch immediately (even after a quick off/on

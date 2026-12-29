@@ -36,6 +36,11 @@ pub(crate) const CONTROL_HEIGHT: f32 = 32.0;
 pub(crate) const SELECT_WIDTH: f32 = 192.0;
 /// `.settings-control-lane` and `.settings-slider-number`: `width: 17rem`.
 pub(crate) const CONTROL_LANE_WIDTH: f32 = 272.0;
+/// The same in the narrow Themes pop-up, so a slider keeps the line of its label
+/// (`SettingsPalette::narrow`), and a row's side padding and least height there.
+const NARROW_LANE_WIDTH: f32 = 190.0;
+const NARROW_ROW_PADDING_X: f32 = 14.0;
+const NARROW_ROW_MIN_HEIGHT: f32 = 44.0;
 /// `TooltipProvider delayDuration={300}`.
 pub(crate) const TOOLTIP_DELAY: Duration = Duration::from_millis(300);
 /// `MODIFIED_SETTING_TOOLTIP`.
@@ -612,15 +617,31 @@ fn label_marker(
     .into_any_element()
 }
 
+/// A slider row's control lane: [`CONTROL_LANE_WIDTH`], less in the narrow Themes pop-up.
+pub(crate) fn control_lane_width(p: &SettingsPalette) -> f32 {
+    if p.narrow {
+        NARROW_LANE_WIDTH
+    } else {
+        CONTROL_LANE_WIDTH
+    }
+}
+
 fn setting_row_bound(
     p: &SettingsPalette,
     id: SharedString,
-    spec: RowSpec,
+    mut spec: RowSpec,
     on_reset: Option<BoundPress>,
     control: AnyElement,
     toggle: Option<super::super::super::native_modal_kit::RowToggle>,
     from_primary: Option<super::primary_line::FollowedMarker>,
 ) -> AnyElement {
+    let (min_height, padding_x) = if p.narrow {
+        // No room for the icon tiles there.
+        spec.icon = None;
+        (NARROW_ROW_MIN_HEIGHT, NARROW_ROW_PADDING_X)
+    } else {
+        (ROW_MIN_HEIGHT, ROW_PADDING_X)
+    };
     // Read-only while the main computer is offline: the control is dimmed and the row no longer
     // toggles (fields/primary_line.rs; the store refuses the change too).
     let read_only = from_primary.as_ref().is_some_and(|marker| marker.offline);
@@ -787,8 +808,8 @@ fn setting_row_bound(
         .id(ElementId::Name(format!("{id}-row").into()))
         .group(group)
         .w_full()
-        .min_h(px(ROW_MIN_HEIGHT))
-        .px(px(spec.inset_x.unwrap_or(ROW_PADDING_X)))
+        .min_h(px(min_height))
+        .px(px(spec.inset_x.unwrap_or(padding_x)))
         .py(px(ROW_PADDING_Y))
         .flex()
         // CDXC:SwitchRows 2026-11-06: a row whose control is a switch toggles from a click anywhere
@@ -962,7 +983,7 @@ pub(crate) fn settings_section_heading(
     actions: Option<AnyElement>,
 ) -> Div {
     let title: SharedString = tr_text(title);
-    let description = tr_text_opt(description);
+    let description = tr_text_opt(description.filter(|_| !p.narrow));
     // The links' element ids: the title, or the description itself when there is no title.
     let link_key = match (&title, &description) {
         (title, Some(description)) if title.is_empty() => description.to_string(),
@@ -1024,6 +1045,18 @@ pub(crate) enum ListItemStatus {
     Success,
     Warning,
     Neutral,
+}
+
+impl ListItemStatus {
+    /// The dot's fill. Neutral follows the theme: a white wash can't be seen on a light card.
+    pub(crate) fn dot_color(self, p: &SettingsPalette) -> gpui::Rgba {
+        match self {
+            Self::Success => modal_rgba(0x34d399, 0.8),
+            Self::Warning => modal_rgba(0xfbbf24, 0.85),
+            Self::Neutral if p.light => p.foreground_alpha(0.45),
+            Self::Neutral => modal_rgba(0xffffff, 0.2),
+        }
+    }
 }
 
 /// `SettingsListItem`: a management row (agents, actions, open targets) on the setting rows'
@@ -1106,17 +1139,11 @@ fn list_item(
                 .gap(px(ROW_GAP))
                 .items_center()
                 .children(status.map(|status| {
-                    let color = match status {
-                        ListItemStatus::Success => modal_rgba(0x34d399, 0.8),
-                        ListItemStatus::Warning => modal_rgba(0xfbbf24, 0.85),
-                        ListItemStatus::Neutral if p.light => modal_rgba(0x000000, 0.2),
-                        ListItemStatus::Neutral => modal_rgba(0xffffff, 0.2),
-                    };
                     div()
                         .flex_shrink_0()
                         .size(px(LIST_ITEM_DOT))
                         .rounded_full()
-                        .bg(hsla(color))
+                        .bg(hsla(status.dot_color(p)))
                 }))
                 .children(icon.map(|icon| {
                     div()

@@ -188,7 +188,7 @@ impl ThemeTab {
         match picked {
             Backdrop::Artwork(_) | Backdrop::YourImage => {
                 if picked == Backdrop::YourImage && your_image_path(&values, dark).is_none() {
-                    rows.push(indented_row(self.no_picture_line(&p, dark, cx)));
+                    rows.push(indented_row(&p, self.no_picture_line(&p, dark, cx)));
                 }
                 rows.push(self.strength_row(t, StrengthLocation::UnderArt, window, cx));
                 // CDXC:Theming 2026-11-25 (`dither_in_theme_colours` in helpers/window_art.rs).
@@ -261,13 +261,10 @@ impl ThemeTab {
                 }
             }
             Backdrop::Live => {
-                rows.push(indented_row(self.live_gallery(
+                rows.push(indented_row(
                     &p,
-                    &values,
-                    !dark,
-                    t.native_picker,
-                    cx,
-                )));
+                    self.live_gallery(&p, &values, !dark, t.native_picker, cx),
+                ));
                 rows.extend(self.animated_control_rows(t, !dark, window, cx));
             }
             Backdrop::None => {}
@@ -632,7 +629,8 @@ impl ThemeTab {
             0.0
         };
         let pages = tiles.len().div_ceil(per_page).max(1);
-        // The row opens on the page holding the picked tile, once per setup (None is on the first).
+        // The row shows the page holding the picked tile when it opens and when the pick changes (a
+        // theme was applied, or undone), else the page the arrows left it on. None is on the first.
         let artworks = ghostex_settings_catalog::ARTWORKS;
         let picked_slot = match picked {
             Backdrop::None => 0,
@@ -643,10 +641,10 @@ impl ThemeTab {
             Backdrop::YourImage => artworks.len() + 1,
             Backdrop::Live => artworks.len() + 2,
         };
-        if self.prompt_gallery.artworks_opened_for != Some(dark)
+        if self.prompt_gallery.artworks_opened_for != Some((dark, picked_slot))
             && self.prompt_gallery.artworks_width.get() > 1.0
         {
-            self.prompt_gallery.artworks_opened_for = Some(dark);
+            self.prompt_gallery.artworks_opened_for = Some((dark, picked_slot));
             self.prompt_gallery.artworks_page = picked_slot / per_page;
         }
         self.prompt_gallery.artworks_page = self.prompt_gallery.artworks_page.min(pages - 1);

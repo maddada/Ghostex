@@ -26,13 +26,28 @@ const HOTKEYS: [&str; 4] = [
 
 /// The numbered answers of what is on screen: an ask's, Approve on what is for review, and on the
 /// last card the Catch up that is left.
-pub(super) fn of(value: &Value) -> &Value {
-    match value["phase"].as_str() {
-        Some("status") => &value["card"]["answers"],
-        Some("ask") => &value["ask"]["answers"],
-        Some("end") => &value["end"]["answers"],
-        _ => &Value::Null,
+///
+/// A suggestion's Comment + queue comes after its Queue it: `comment` is its box
+/// (gx-chat-core `extras::suggestion_queue::comment`), where the others have a `command`.
+pub(super) fn of(value: &Value) -> Value {
+    let mut answers = match value["phase"].as_str() {
+        Some("status") => value["card"]["answers"].clone(),
+        Some("ask") => value["ask"]["answers"].clone(),
+        Some("end") => value["end"]["answers"].clone(),
+        _ => Value::Null,
+    };
+    let comment = &value["ask"]["comment"];
+    if value["phase"] == "ask"
+        && comment.is_object()
+        && let Some(list) = answers.as_array_mut()
+    {
+        list.push(json!({
+            "label": comment["label"],
+            "comment": comment,
+            "busy": value["ask"]["row"]["busy"],
+        }));
     }
+    answers
 }
 
 /// The answer the pressed number key stands for.
@@ -40,7 +55,8 @@ pub(in crate::app::native_chat) fn by_hotkey(answers: &Value, hotkey: &str) -> O
     let place = HOTKEYS.iter().position(|id| *id == hotkey)?;
     answers
         .get(place)
-        .filter(|answer| answer["busy"] != true && answer["command"].is_object())
+        .filter(|answer| answer["busy"] != true)
+        .filter(|answer| answer["command"].is_object() || answer["comment"].is_object())
         .cloned()
 }
 
@@ -177,7 +193,13 @@ impl NativeChatView {
                     .unwrap_or_default();
                 let recommended = answer["recommended"] == true;
                 let busy = answer["busy"] == true;
-                let queues = answer["queues"] == true;
+                let comment = answer["comment"].clone();
+                let icon = if comment.is_object() {
+                    Some(super::super::suggestion_queue::COMMENT_ICON)
+                } else {
+                    (answer["queues"] == true).then_some(super::super::suggestion_queue::QUEUE_ICON)
+                };
+                let queues = icon.is_some();
                 let command = answer["command"].clone();
                 div()
                     .id(("inbox-catch-up-answer", index))
@@ -205,8 +227,8 @@ impl NativeChatView {
                     .when(busy, |row| row.opacity(0.5))
                     .when(!key.is_empty(), |row| row.child(key_cap(&key, p)))
                     // Queue it is always an icon (CDXC:Coordinators 2026-12-26 DECISION,
-                    // suggestion_queue.rs).
-                    .when(queues, |row| {
+                    // suggestion_queue.rs), and so is Comment + queue beside it.
+                    .when_some(icon, |row, icon| {
                         let tip = label.clone();
                         row.justify_center()
                             .tooltip(move |window, cx| {
@@ -214,7 +236,7 @@ impl NativeChatView {
                             })
                             .child(
                                 gpui::svg()
-                                    .path(super::super::suggestion_queue::QUEUE_ICON)
+                                    .path(icon)
                                     .size(px(18.0 * s))
                                     .my(px(1.5 * s))
                                     .text_color(p.foreground),
@@ -245,9 +267,14 @@ impl NativeChatView {
                                     .build(window, cx)
                             })
                     })
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, event, window, cx| {
                         cx.stop_propagation();
-                        if !busy && this.look().settled() {
+                        if busy || !this.look().settled() {
+                            return;
+                        }
+                        if comment.is_object() {
+                            Self::opens_comment(&comment)(this, event, window, cx);
+                        } else {
                             this.invoke(command.clone(), cx);
                         }
                     }))

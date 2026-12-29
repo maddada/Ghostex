@@ -8,17 +8,17 @@ use crate::rows::{row, section, Page, Section};
 /// keyed by UI ids so the search and Ghostex Help can find every part of the page.
 ///
 /// CDXC:CloudBoxes 2026-11-02 DECISION: the user's Cloud Boxes picks (Q995 to Q1024, D1 to D13) put Instabox and Boat first on this page: Connect in the browser with a pasted key as the fallback (Q998), this month's spend and the monthly cap (Q1000, Q1001, D8), the 15-minute idle stop and the 7-day delete of archived boxes (Q1011, Q1012), every box with its actions (Q1017), agent logins for boxes (D5, D6), starting boxes from the phone (Q1016, D7); today's agentbox providers move under Advanced as "More providers" (Q997 "advanced").
+/// CDXC:CloudBoxes 2026-12-28 DECISION: the user's picks for a clearer page ("one page", "list them", "on the service") changed the order: what it costs and the boxes come before the services, and the prices sit on the services. The section ids stay, so old links still land.
 pub(crate) fn page() -> Page {
     Page {
         id: "cloudBoxes",
         title: "Cloud Boxes",
         sections: vec![
-            cloud_providers(),
-            cloud_prices(),
             cloud_spending(),
-            cloud_lifetime(),
             cloud_box_list(),
+            cloud_providers(),
             cloud_agent_logins(),
+            cloud_lifetime(),
             overview(),
             providers(),
             agent_sign_in(),
@@ -48,47 +48,14 @@ pub const CLOUD_BOXES_DELETE_AFTER_DAY_OPTIONS: &[NumOpt] = &[
     num_opt("30 days", 30.0),
 ];
 
-pub(crate) fn cloud_providers() -> Section {
-    section(
-        "cloudProviders",
-        "Providers",
-        vec![
-            row("cloudBoxesInstabox", "Instabox", "Connect your Instabox.sh account in the browser, or paste an API key. Boxes run on your account and bill to it."),
-            row("cloudBoxesAgent37", "Agent 37", "Paste an API key from your Agent 37 dashboard. Agent 37 bills for running time and disk space."),
-            row("cloudBoxesBoat", "Boat", "Connect your Boat.dev account: Ghostex asks for your email, opens Boat's page and shows a 6-digit code to type there. Or paste an API key."),
-            row("agentboxStatus", "AgentBox", "A free, open-source command that makes boxes in Docker on this computer or on your own server, with no account. Install it here, see its version and whether Docker is running, and run its check."),
-        ],
-    )
-}
-
-pub(crate) fn cloud_prices() -> Section {
-    section(
-        "cloudPrices",
-        "Prices",
-        vec![row("cloudBoxesPrices", "Prices", "What a box costs an hour at Instabox, Boat and Agent 37 for every size, what each service's plan costs, and what a new account gets for free.")],
-    )
-}
-
 pub(crate) fn cloud_spending() -> Section {
     section(
         "cloudSpending",
-        "Spending",
+        "What it costs",
         vec![
-            row("cloudBoxesSpend", "This month", "What your Cloud Boxes cost this month, per provider and in total. Instabox and Agent 37 count the whole account. Boat counts only Ghostex boxes."),
-            row("cloudBoxesDailyLimit", "Daily limit", "What the boxes agents run commands on (ghostex cloud run) and the chat boxes agents start may cost together in a day, $20 unless you change it. The commands stop there, and an agent has to ask you before it starts another box. Only you can raise it."),
-            row("cloudBoxesMonthlyCapUsd", "Monthly cap", "Ghostex warns at 80% of this many dollars a month and starts no new box at 100%. Running boxes keep running. 0 turns the cap off."),
-        ],
-    )
-}
-
-pub(crate) fn cloud_lifetime() -> Section {
-    section(
-        "cloudLifetime",
-        "Stopping and deleting",
-        vec![
-            row("cloudBoxesIdleStopMinutes", "Stop idle boxes after", "A box with no agent working and no terminal open pauses (Instabox or Agent 37) or stops (Boat) after this long. Sending a message wakes it.").num_options(CLOUD_BOXES_IDLE_STOP_MINUTE_OPTIONS),
-            row("cloudBoxesDeleteStoppedAfterDays", "Delete archived boxes after", "When every session on a box is archived, the box stops and is deleted after this many days. A box with unpushed work is kept until you push or delete it.").num_options(CLOUD_BOXES_DELETE_AFTER_DAY_OPTIONS),
-            row("cloudBoxesPhoneStartEnabled", "Start boxes from your phone", "Keep your provider key, agent logins, Default snapshots and picked secrets on your paired phones, so they can start a box while this computer is off."),
+            row("cloudBoxesDailyLimit", "Daily limit", "What the boxes agents run commands on (ghostex cloud run) and the chat boxes agents start cost today, and what they may cost together in a day, $20 unless you change it. The commands stop there, and an agent has to ask you before it starts another box. Only you can raise it."),
+            row("cloudBoxesSpend", "This month", "What your Cloud Boxes cost this month, per service and in total. Instabox and Agent 37 count the whole account. Boat counts only Ghostex boxes."),
+            row("cloudBoxesMonthlyCapUsd", "Monthly limit", "Ghostex warns at 80% of this many dollars a month and starts no new box at 100%. Running boxes keep running. 0 turns the limit off."),
         ],
     )
 }
@@ -97,17 +64,43 @@ pub(crate) fn cloud_box_list() -> Section {
     section(
         "cloudBoxList",
         "Your boxes",
-        vec![row("cloudBoxesBoxes", "Your boxes", "Every box with its state, project, age and cost. Stop a box, or delete it; a box with unpushed work asks first.")],
+        vec![row("cloudBoxesBoxes", "Your boxes", "Every box with its state, project and cost: the ones your chats run on, and the ones agents run builds and tests on. Open its chat, stop a box, or delete it; a box with work that isn't pushed asks first.")],
+    )
+}
+
+pub(crate) fn cloud_providers() -> Section {
+    section(
+        "cloudProviders",
+        "Services",
+        vec![
+            row("cloudBoxesInstabox", "Instabox", "Connect your Instabox.sh account in the browser, or paste an API key. Boxes run on your account and bill to it."),
+            row("cloudBoxesBoat", "Boat", "Connect your Boat.dev account: Ghostex asks for your email, opens Boat's page and shows a 6-digit code to type there. Or paste an API key."),
+            row("cloudBoxesAgent37", "Agent 37", "Paste an API key from your Agent 37 dashboard. Agent 37 bills for running time and disk space."),
+            row("agentboxStatus", "AgentBox", "A free, open-source command that makes boxes in Docker on this computer or on your own server, with no account. Install it here, see its version and whether Docker is running, and run its check."),
+            row("cloudBoxesPrices", "All prices", "What a box costs an hour at Instabox, Boat and Agent 37 for every size, what each service's plan costs, and what a new account gets for free. Each service's row shows the price of one normal box."),
+        ],
     )
 }
 
 pub(crate) fn cloud_agent_logins() -> Section {
     section(
         "cloudAgentLogins",
-        "Agent logins for boxes",
+        "Accounts your boxes may use",
         vec![
             row("cloudBoxesClaudeLogins", "Claude on cloud boxes", "Allow a Claude account on boxes: it makes a one-year box token after one approval in your browser, so Claude on this computer stays signed in."),
             row("cloudBoxesCodexLogins", "Codex on cloud boxes", "Allow a Codex account on boxes: each box gets a fresh copy of its login and sends refreshed sign-ins back to this computer."),
+        ],
+    )
+}
+
+pub(crate) fn cloud_lifetime() -> Section {
+    section(
+        "cloudLifetime",
+        "When boxes start and stop",
+        vec![
+            row("cloudBoxesIdleStopMinutes", "Stop idle boxes after", "A box with no agent working and no terminal open pauses (Instabox or Agent 37) or stops (Boat) after this long. Sending a message wakes it.").num_options(CLOUD_BOXES_IDLE_STOP_MINUTE_OPTIONS),
+            row("cloudBoxesDeleteStoppedAfterDays", "Delete archived boxes after", "When every session on a box is archived, the box stops and is deleted after this many days. A box with unpushed work is kept until you push or delete it.").num_options(CLOUD_BOXES_DELETE_AFTER_DAY_OPTIONS),
+            row("cloudBoxesPhoneStartEnabled", "Start boxes from your phone", "Keep your provider key, agent logins, Default snapshots and picked secrets on your paired phones, so they can start a box while this computer is off."),
         ],
     )
 }

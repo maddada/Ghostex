@@ -708,12 +708,14 @@ impl GhostexGpuiApp {
         self.native_docs_notify(cx);
     }
 
-    /// Configure docs folders: Settings on the Projects page, where the Docs folders live.
+    /// Configure docs folders: Settings > Projects with its For every project fold open, where the
+    /// folders Files looks in are.
     fn native_docs_open_folders_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let modal = crate::app::model::GpuiAppModalKind::Settings;
         let sidebar_state_message = self.gpui_app_modal_sidebar_state_message_for_open(modal, cx);
         let mut open_message = json!({
             "initialTab": "projects",
+            "initialSection": "everyProject",
             "modal": modal.modal_id(),
             "type": "open",
         });

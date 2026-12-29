@@ -12,13 +12,11 @@
 //! picker drivers read it exactly as they read the published file.
 //! SEE-ALSO: packages/gx-chat-core/src/menus/catalog.rs (the `legacyRule` these lineups set).
 
-use std::{
-    io::Read,
-    process::{Command, Stdio},
-    time::{Duration, Instant},
-};
+use std::{process::Command, time::Duration};
 
 use serde_json::{json, Value};
+
+use crate::platform::process::{run_bounded, Keep, RunLimits};
 
 /// The agents whose lineup comes from their CLI. Claude Code also reads the CLI's
 /// `/model` picker (`agent_model_pickers.rs`).
@@ -209,36 +207,19 @@ fn opencode_service_get(home: &std::path::Path, path: &str) -> Option<Value> {
         .ok()
 }
 
-/// Runs a command to its end and returns its stdout. Codex prints about half a megabyte, so the
-/// output is drained while the process runs rather than after it exits.
-fn run_to_end(mut command: Command) -> Option<String> {
-    crate::platform::process::NoConsoleWindow::no_console_window(&mut command)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let mut child = command.spawn().ok()?;
-    let mut stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
-        let mut text = String::new();
-        let _ = stdout.read_to_string(&mut text);
-        text
-    });
-    let started = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() < READ_TIMEOUT => {
-                std::thread::sleep(Duration::from_millis(50))
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
+/// Runs a command to its end and returns its stdout. One that hangs is ended with everything it
+/// started.
+fn run_to_end(command: Command) -> Option<String> {
+    let limits = RunLimits {
+        timeout: READ_TIMEOUT,
+        stdin: None,
+        // Codex prints about half a megabyte, OpenCode with OpenRouter more.
+        stdout: Keep::AtMost(32 * 1024 * 1024),
+        stderr: Keep::Tail(1024),
     };
-    let text = reader.join().ok()?;
-    status.success().then_some(text)
+    let output = run_bounded(command, limits).ok()?;
+    let text = String::from_utf8(output.stdout).ok()?;
+    output.status.success().then_some(text)
 }
 
 fn agent_entry(name: &str, fast_mode: Value, models: Vec<Value>) -> Value {

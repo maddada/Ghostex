@@ -164,15 +164,19 @@ pub(crate) struct SidebarMenuSearch {
 
 /// The rows `query` leaves: a row whose label, suffix and detail hold every typed word, with the headings
 /// and separators of what is left. A row marked `searchHidden` (All sessions) leaves as soon as
-/// anything is typed, so it can't take Enter from a match. When the first row's `search` has a
+/// anything is typed, so it can't take Enter from a match. A `foot` row stays, below the scrolling
+/// ones (menus/panels.rs). When the first row's `search` has a
 /// `submit`, a row that hands on the text itself comes first, so Enter takes it as typed; the
 /// matches are a Down away.
 pub(crate) fn searched_menu_rows(rows: &[Value], query: &str) -> Vec<Value> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    if words.is_empty() {
+        return rows.to_vec();
+    }
     let mut left: Vec<Value> = Vec::new();
     let mut heading: Option<&Value> = None;
     for row in rows {
-        if row["separator"] == true {
+        if row["separator"] == true || row["foot"] == true {
             heading = None;
         } else if row["heading"] == true {
             heading = Some(row);
@@ -217,9 +221,24 @@ pub(crate) fn searched_menu_rows(rows: &[Value], query: &str) -> Vec<Value> {
             }),
         );
     }
+    // The names one of whose words starts with the typed text come first, so Enter takes them.
+    if rows
+        .first()
+        .is_some_and(|row| row["search"]["startsFirst"] == true)
+    {
+        let typed = typed.to_lowercase();
+        left.sort_by_key(|row| {
+            let label = row["label"].as_str().unwrap_or_default().to_lowercase();
+            !(label.starts_with(&typed)
+                || label
+                    .split_whitespace()
+                    .any(|word| word.starts_with(&typed)))
+        });
+    }
     if left.is_empty() {
         left.push(serde_json::json!({"label": "No matches", "disabled": true}));
     }
+    left.extend(rows.iter().filter(|row| row["foot"] == true).cloned());
     left
 }
 
@@ -272,6 +291,8 @@ pub(crate) struct SidebarMenuPanel {
     pub(crate) max_height: Option<Pixels>,
     /// Set for a menu that narrows as the user types.
     pub(crate) search: Option<SidebarMenuSearch>,
+    /// The Space whose row a dragged one would land at, and whether below it (menus/space_rows.rs).
+    pub(crate) space_drop: Option<(String, bool)>,
     /// The row whose two-click button took its first click (`confirm_id`), and which arming
     /// that was, so an older arming's timer doesn't disarm a newer one.
     pub(crate) armed: Option<(String, u64)>,
@@ -379,6 +400,7 @@ impl SidebarMenuPanel {
             child_item: None,
             max_height: None,
             search: None,
+            space_drop: None,
             armed: None,
             armed_at: None,
             quick_fit: None,
@@ -605,11 +627,69 @@ impl SidebarMenuPanel {
         search.query = query;
         self.narrow_rows();
         self.select_first_row();
+        // Enter takes a match, never what always stands below the list (New Space).
+        if self.is_typed_into()
+            && self
+                .selected
+                .is_some_and(|index| self.items[index]["foot"] == true)
+        {
+            self.selected = None;
+        }
         self.scroll.scroll_to_item(0);
         #[cfg(test)]
         {
             self.back_to_top += 1;
         }
+    }
+
+    pub(crate) fn is_typed_into(&self) -> bool {
+        self.search
+            .as_ref()
+            .is_some_and(|search| !search.query.trim().is_empty())
+    }
+
+    /// Moves a Space's row next to another's, where the list stands. Returns the Spaces' order from
+    /// before, or `None` when the row is there already.
+    pub(crate) fn move_space_row(
+        &mut self,
+        id: &str,
+        target: &str,
+        after: bool,
+    ) -> Option<Vec<String>> {
+        // Typed into while a row was held: the rows left are not the whole list to put in order.
+        if self.is_typed_into() {
+            return None;
+        }
+        let space = |row: &Value| {
+            row[super::menus::space_rows::DRAG_SPACE]
+                .as_str()
+                .map(str::to_owned)
+        };
+        let order: Vec<String> = self.items.iter().filter_map(space).collect();
+        let mut rows = self.items.clone();
+        let from = rows
+            .iter()
+            .position(|row| space(row).as_deref() == Some(id))?;
+        // The menu's field hangs on whichever row is first.
+        let field = rows[0].as_object_mut()?.remove("search");
+        let row = rows.remove(from);
+        let at = rows
+            .iter()
+            .position(|row| space(row).as_deref() == Some(target))?
+            + usize::from(after);
+        if at == from {
+            return None;
+        }
+        rows.insert(at, row);
+        if let Some(field) = field {
+            rows[0]["search"] = field;
+        }
+        if let Some(search) = &mut self.search {
+            search.rows = rows.clone();
+        }
+        self.items = rows;
+        self.selected = Some(at);
+        Some(order)
     }
 
     /// The rows the current query leaves. An armed button stands down because its row may have
@@ -978,6 +1058,20 @@ impl SidebarMenuPanel {
         } else {
             gpui::px(4.0 * scale)
         };
+        let center = self.center_x.unwrap_or(sidebar.center().x);
+        // A row that must not be cut (`whole`: Copy Path on another computer) lets the menu grow
+        // past the sidebar's right side, by what it needs.
+        let sidebar = if self.items.iter().any(|item| item["whole"] == true) {
+            Bounds {
+                size: gpui::size(
+                    sidebar.size.width.max(fitted_width + side * 2.0),
+                    sidebar.size.height,
+                ),
+                ..sidebar
+            }
+        } else {
+            sidebar
+        };
         let width = fitted_width.min((sidebar.size.width - side * 2.0).max(gpui::px(0.0)));
         let estimate = if launcher {
             super::agent_launcher_menu::estimated_height(&self.items, width, scale)
@@ -1093,7 +1187,6 @@ impl SidebarMenuPanel {
                 .min(sidebar.right() - width - margin)
                 .max(sidebar.left() + margin)
         } else {
-            let center = self.center_x.unwrap_or(sidebar.center().x);
             menu_left_centered(center, sidebar, side, width)
         };
         Bounds {
@@ -1329,6 +1422,43 @@ mod tests {
             key_char: Some(text.to_string()),
             ..Default::default()
         }
+    }
+
+    fn space_rows() -> Vec<Value> {
+        let mut rows: Vec<Value> = ["Acme", "Old clock", "Client", "Notes"]
+            .iter()
+            .map(|name| serde_json::json!({"label": name, "dragSpace": name}))
+            .collect();
+        rows[0]["search"] = serde_json::json!({"placeholder": "Find", "startsFirst": true});
+        rows.push(serde_json::json!({"separator": true, "foot": true}));
+        rows.push(serde_json::json!({"label": "New Space", "foot": true}));
+        rows
+    }
+
+    #[test]
+    fn a_dragged_space_moves_alone_and_the_list_still_searches() {
+        let mut panel =
+            SidebarMenuPanel::new(space_rows(), Point::default()).with_requested_search();
+        assert_eq!(panel.move_space_row("Client", "Old clock", true), None);
+        let before = panel.move_space_row("Notes", "Acme", false);
+        assert_eq!(before.unwrap(), ["Acme", "Old clock", "Client", "Notes"]);
+        let moved = ["Notes", "Acme", "Old clock", "Client", "--", "New Space"];
+        assert_eq!(labels(&panel.items), moved);
+        assert!(panel.search_key(&typed("c")));
+        assert_eq!(
+            labels(&panel.items),
+            ["Old clock", "Client", "Acme", "--", "New Space"]
+        );
+        assert!(panel.search_key(&typed("l")));
+        assert_eq!(
+            labels(&panel.items),
+            ["Old clock", "Client", "--", "New Space"]
+        );
+        // Nothing is put in order while only some of the rows show, and Enter takes no New Space.
+        assert_eq!(panel.move_space_row("Client", "Old clock", false), None);
+        assert!(panel.search_key(&typed("z")));
+        assert_eq!(labels(&panel.items), ["No matches", "--", "New Space"]);
+        assert_eq!(panel.selected, None);
     }
 
     #[test]
@@ -1729,6 +1859,22 @@ mod tests {
             let menu = row_menu(sidebar, left, right, 1.0).bounds(sidebar, 1.0, false);
             assert!(menu.left() >= sidebar.left() + px(4.0));
             assert!(menu.right() <= sidebar.right() - px(4.0));
+        }
+    }
+
+    #[test]
+    fn a_whole_row_grows_the_menu_past_a_narrow_sidebar() {
+        let sidebar = Bounds::new(Point::new(px(48.0), px(0.0)), size(px(180.0), px(900.0)));
+        let mut panel = row_menu(sidebar, 12.0, 12.0, 1.0);
+        panel.items[0] =
+            serde_json::json!({"label": "Copy Path on The Computer in the Studio", "whole": true});
+        for menu in [panel.bounds(sidebar, 1.0, false), {
+            panel.placement = SidebarMenuPlacement::Pointer;
+            panel.bounds(sidebar, 1.0, false)
+        }] {
+            assert_near(menu.size.width, px(panel.fitted_width()));
+            assert!(menu.right() > sidebar.right());
+            assert!(menu.left() >= sidebar.left());
         }
     }
 

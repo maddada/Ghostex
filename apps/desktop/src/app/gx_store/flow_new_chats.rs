@@ -156,14 +156,25 @@ impl GhostexGpuiApp {
     /// on that computer, else where Classic starts one. When the picked Space has not got that, it is the
     /// project used last in this one, or no project at Home.
     pub(crate) fn gx_store_start_flow_chat(&mut self, cx: &mut gpui::Context<Self>) {
-        let here = self.islands_project_in_view(cx);
-        let here = here.filter(|project| !self.gx_store_is_system_project(project));
-        let Some(project) = here.or_else(|| self.gx_store_flow_project_to_start_in()) else {
+        self.gx_store_start_flow_chat_for(true, cx);
+    }
+
+    /// The same, or without the user (`user`) the message box of an empty window, whose pane comes
+    /// with it.
+    pub(crate) fn gx_store_start_flow_chat_for(
+        &mut self,
+        user: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(project) = self.gx_store_flow_chat_project(cx) else {
             return;
         };
         let presentation = self.gx_store.core.presentation();
         let empty = self.islands_open_sessions().find(|session| {
             session.project_key() == project
+                // Not one in a window of its own: that comes forward later than the next letters,
+                // and on some desktops never, so they would be typed in the chat in view here.
+                && self.popped_out_shell_session(session).is_none()
                 && !self.gx_store_did_not_start(session)
                 && presentation
                     .session(session)
@@ -173,10 +184,26 @@ impl GhostexGpuiApp {
         if let Some(empty) = empty.cloned() {
             self.gx_store_hand_over_coordinator_mode(&empty, cx);
             self.open_flow_chat(&empty.to_sidebar_session_id(), cx);
+            self.islands_go_to_unused(&empty, cx);
             return;
         }
         self.gx_store.flow_lanes.asked = Some(Instant::now());
-        self.start_new_agent_session_in_group(project.to_sidebar_group_id(), cx);
+        let group = project.to_sidebar_group_id();
+        if user {
+            self.start_new_agent_session_in_group(group, cx);
+        } else {
+            self.start_new_agent_session_target(Some(group), cx);
+        }
+    }
+
+    /// Where that is now.
+    pub(crate) fn gx_store_flow_chat_project(
+        &self,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<ProjectKey> {
+        let here = self.islands_project_in_view(cx);
+        let here = here.filter(|project| !self.gx_store_is_system_project(project));
+        here.or_else(|| self.gx_store_flow_project_to_start_in())
     }
 
     /// New coordinator asked for a chat and this empty one is it. One that is not drawn yet takes
@@ -246,6 +273,11 @@ impl GhostexGpuiApp {
         self.gx_store_flow_list().is_some()
             && self.gx_store_launch_hud().is_some()
             && self.gx_store_new_session_default_group_id().is_some()
+    }
+
+    /// Whether a chat was just asked for that has no row yet.
+    pub(crate) fn gx_store_flow_chat_asked(&self) -> bool {
+        self.gx_store.flow_lanes.asked.is_some()
     }
 
     /// Whether a chat was asked for and is not there yet.

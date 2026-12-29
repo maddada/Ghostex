@@ -98,6 +98,15 @@ impl UsageWindow {
         })
     }
 
+    /// [`Self::reset_text`] without its words: "2h 14m", "Thu 9:00" or "now".
+    pub(crate) fn reset_time(&self) -> Option<String> {
+        let text = self.reset_text()?;
+        let time = text
+            .strip_prefix("resets in ")
+            .or_else(|| text.strip_prefix("resets "));
+        Some(time.unwrap_or(&text).to_string())
+    }
+
     /// The window's short name: `5h`, `7d`, `Fable`, `<Model> 7d`, or `<n>h` / `<n>d` from its
     /// length, whatever label an older gxserver sent (gxserver's `CDXC:AgentProviders 2026-10-14`
     /// on `duration_label`; Fable stays "Fable" per gx-core's 2026-09-12 decision on
@@ -250,6 +259,15 @@ impl Account {
     /// the user turned off never does.
     pub(crate) fn needs_sign_in(&self) -> bool {
         !matches!(self.status().as_str(), "ready" | "loading") && !self.user_disabled()
+    }
+    /// Its sign-in is missing here and the user marked it Not used on this computer, so nothing
+    /// asks for it.
+    pub(crate) fn not_used_here(&self) -> bool {
+        self.needs_sign_in() && self.raw["signInIgnored"] == true
+    }
+    /// It waits for the user to sign in: it stands in Needs you.
+    pub(crate) fn asks_for_sign_in(&self) -> bool {
+        self.needs_sign_in() && !self.not_used_here()
     }
     /// The user turned the account off (the Enabled switch; gxserver's `CDXC:AgentProviders
     /// 2026-10-14` on `SavedAccount::user_disabled`).
@@ -547,22 +565,15 @@ impl AccountsState {
         accounts
     }
 
-    /// The saved accounts of `provider` in the account list's order: the ones in use and the ones
-    /// that need something (sign in, Reconnect, a missing Claude Swap or Codex Swap) first,
-    /// turned-off ones last, each part by slot.
+    /// The saved accounts of `provider` in the account list's order: the ones in use, then the ones
+    /// not used on this computer, then the paused ones, each part by slot. Slots, switching and
+    /// rotation still follow `registered`.
     ///
-    /// CDXC:Accounts 2026-11-17 DECISION: User, of the Claude and Codex lists with Disabled rows
-    /// between the working ones: "pls group disabled accounts here at the bottom of the list and
-    /// keep active ones at the top, and keep ones that need to be relogged in and stuff like that
-    /// top also (per claude and per codex separately)". Only the list's order changes; slots,
-    /// switching and rotation still follow `registered`. The phone's Accounts screen already
-    /// puts turned-off accounts last (apps/mobile/app/src/accounts/client.ts).
+    /// CDXC:Settings 2026-12-28 DECISION:
+    /// User, of a paused account: "bring it bottom of it's own part of the list". Paused accounts stay last per agent, as they asked on 2026-11-17 ("group disabled accounts here at the bottom of the list ... per claude and per codex separately"); the ones that need a sign-in are no longer kept between the working ones, they stand in Needs you above every list (rows.rs).
     pub(crate) fn listed(&self, provider: &str) -> Vec<Account> {
-        let (mut accounts, off): (Vec<Account>, Vec<Account>) = self
-            .registered(provider)
-            .into_iter()
-            .partition(|account| !account.user_disabled());
-        accounts.extend(off);
+        let mut accounts = self.registered(provider);
+        accounts.sort_by_key(|account| (account.user_disabled(), account.not_used_here()));
         accounts
     }
 

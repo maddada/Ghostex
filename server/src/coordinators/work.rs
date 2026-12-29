@@ -80,10 +80,12 @@ const DELIVERIES_KEY: &str = "coordinatorDeliveries";
 /// published by GitHub Actions, which this computer cannot see, so the release flow records them
 /// (`ghostex coordinator item delivered release v11.7.1`, ghostex-release skill), per project, so
 /// another project's release clears nothing here.
-pub const WAIT_EVENTS: [(&str, &str); 3] = [
+pub const WAIT_EVENTS: [(&str, &str); 5] = [
     ("release", "release"),
     ("ota", "phone update"),
     ("rebuild", "rebuild"),
+    ("cloud", "cloud run"),
+    ("pr", "PR / CI"),
 ];
 
 /// Whether `word` is a bare work-item reference (`W12`, `w12`, `B12`, `b12`).
@@ -110,13 +112,40 @@ fn strip_wait_prefix(word: &str) -> &str {
     trimmed
 }
 
-/// The event a wait word names (`release`, `ota`, `rebuild` and a few spellings), or `None` for
-/// words.
+/// The event a wait word names (`release`, `ota`, `rebuild`, `cloud`, `pr` and a few spellings),
+/// or `None` for words.
 pub fn wait_event(word: &str) -> Option<&'static str> {
     match word.trim().to_ascii_lowercase().as_str() {
         "release" | "next-release" => Some("release"),
         "ota" | "phone-update" | "next-ota" => Some("ota"),
         "rebuild" | "app-rebuild" | "next-rebuild" => Some("rebuild"),
+        "cloud" | "cloud-run" | "cloud-box" | "box-build" => Some("cloud"),
+        "pr" | "ci" | "pr-ci" | "github-ci" => Some("pr"),
+        _ => None,
+    }
+}
+
+/// Parses a targeted external wait such as `cloud:<runId>` or `pr:<number>` (`pr:#2768`,
+/// `ci:2768`), returning `(kind, target_id, normalized_on)` (CDXC:Coordinators 2026-12-27 WK-2).
+pub fn parse_targeted_external_wait(word: &str) -> Option<(&'static str, String, String)> {
+    let trimmed = word.trim();
+    let (prefix, rest) = trimmed.split_once(':')?;
+    let rest = rest.trim();
+    if rest.is_empty() || rest.chars().any(char::is_whitespace) {
+        return None;
+    }
+    match prefix.trim().to_ascii_lowercase().as_str() {
+        "cloud" | "cloud-run" | "cloud-box" | "box-build" => {
+            Some(("cloud", rest.to_string(), format!("cloud:{rest}")))
+        }
+        "pr" | "ci" => {
+            let num = rest.trim_start_matches('#');
+            if !num.is_empty() && num.chars().all(|c| c.is_ascii_digit()) {
+                Some(("pr", num.to_string(), format!("pr:{num}")))
+            } else {
+                None
+            }
+        }
         _ => None,
     }
 }
@@ -203,27 +232,130 @@ fn record_delivery(
     name: &str,
     at: &str,
 ) -> Result<(), DomainStateError> {
-    let mut all = read_deliveries(db);
-    all.entry(project_id.to_string()).or_default().insert(
-        kind.to_string(),
-        Delivery {
+    let all = super::playbook::in_write_transaction(db, |db| {
+        let mut all = read_deliveries(db);
+        let entry = all.entry(project_id.to_string()).or_default();
+        let delivery = Delivery {
             at: at.to_string(),
             name: name.to_string(),
-        },
-    );
-    db.execute(
-        r#"
-        INSERT INTO metadata (key, value, updatedAt)
-        VALUES (?1, ?2, ?3)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt
-        "#,
-        params![DELIVERIES_KEY, to_json(&all), at],
-    )
-    .map_err(sql_error)?;
+        };
+        entry.insert(kind.to_string(), delivery.clone());
+        // Store named `pr` / `cloud` deliveries under target-specific keys too so concurrent waits
+        // like `--on pr:41 --on pr:42` stay independently satisfied instead of overwriting one slot.
+        if kind.eq_ignore_ascii_case("pr") {
+            let norm = name.trim().trim_start_matches('#');
+            if !norm.is_empty() && norm.bytes().all(|b| b.is_ascii_digit()) {
+                entry.insert(format!("pr:{norm}"), delivery);
+            }
+        } else if kind.eq_ignore_ascii_case("cloud") {
+            let norm = name.trim();
+            if !norm.is_empty() {
+                entry.insert(format!("cloud:{norm}"), delivery);
+            }
+        }
+        db.execute(
+            r#"
+            INSERT INTO metadata (key, value, updatedAt)
+            VALUES (?1, ?2, ?3)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt
+            "#,
+            params![DELIVERIES_KEY, to_json(&all), at],
+        )
+        .map_err(sql_error)?;
+        Ok(all)
+    })?;
     if let Ok(mut loaded) = DELIVERIES.write() {
         *loaded = Some(all);
     }
     Ok(())
+}
+
+/// Persists a finished cloud run delivery under its specific `cloud:<runId>` slot in
+/// `DELIVERIES_KEY` so explicit `--on cloud:<runId>` waits stay satisfied even after
+/// `cloud_run_runs` prunes ended runs after 3 days. Never writes the project-wide bare `"cloud"`
+/// slot (per-item bare `--on cloud` waits are settled individually via
+/// [`settle_cloud_wait_on_item`]).
+pub fn record_cloud_run_delivered(
+    db: &Connection,
+    project_id: &str,
+    run_id: &str,
+) -> Result<(), DomainStateError> {
+    let norm = run_id.trim();
+    if project_id.trim().is_empty() || norm.is_empty() {
+        return Ok(());
+    }
+    let at = now_iso();
+    let all = super::playbook::in_write_transaction(db, |db| {
+        let mut all = read_deliveries(db);
+        let entry = all.entry(project_id.to_string()).or_default();
+        let delivery = Delivery {
+            at: at.clone(),
+            name: norm.to_string(),
+        };
+        entry.insert(format!("cloud:{norm}"), delivery);
+        db.execute(
+            r#"
+            INSERT INTO metadata (key, value, updatedAt)
+            VALUES (?1, ?2, ?3)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt
+            "#,
+            params![DELIVERIES_KEY, to_json(&all), at],
+        )
+        .map_err(sql_error)?;
+        Ok(all)
+    })?;
+    if let Ok(mut loaded) = DELIVERIES.write() {
+        *loaded = Some(all);
+    }
+    Ok(())
+}
+
+/// Marks matching open cloud wait(s) (`cloud:<run_id>` and, when `settle_bare` is true, bare
+/// `cloud`) on one work item as over (`wait.over = run_id`) without affecting other items or
+/// other coordinators. Returns `true` if any open wait on that item was settled.
+pub fn settle_cloud_wait_on_item(
+    db: &Connection,
+    coord: &SessionKey,
+    item_number: i64,
+    run_id: &str,
+    settle_bare: bool,
+) -> Result<bool, DomainStateError> {
+    let norm = run_id.trim();
+    if norm.is_empty() {
+        return Ok(false);
+    }
+    let settled = super::playbook::in_write_transaction(db, |db| {
+        let Some(mut item) = read_item(db, coord, item_number)? else {
+            return Ok(None);
+        };
+        if item.dropped_at.is_some() || item.finished_at.is_some() || item.status == "finished" {
+            return Ok(None);
+        }
+        let mut changed = false;
+        for wait in &mut item.waits {
+            if !wait.over.is_empty() {
+                continue;
+            }
+            let matches_explicit = parse_targeted_external_wait(&wait.on)
+                .is_some_and(|(kind, tid, _)| kind == "cloud" && tid == norm);
+            let matches_bare = settle_bare && wait_event(&wait.on) == Some("cloud");
+            if matches_explicit || matches_bare {
+                wait.over = norm.to_string();
+                changed = true;
+            }
+        }
+        if !changed {
+            return Ok(None);
+        }
+        item.record("wait", format!("Cloud run {norm} ended"), &now_iso());
+        write_work_item_row(db, coord, &item)?;
+        Ok(Some(item))
+    })?;
+    if let Some(item) = settled {
+        after_work_item_written(db, coord, &item);
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 pub(super) fn parse_time(at: &str) -> Option<DateTime<Utc>> {
@@ -469,8 +601,29 @@ fn refuse_free_text_wait(name: &str, raw: &str) -> String {
             "Plain-text wait refused (\"{raw}\"): use `ghostex coordinator item wait {name} --on release` so it clears automatically when the next release ships."
         );
     }
+    if lower.contains("cloud")
+        || lower.contains("box-build")
+        || lower.contains("build box")
+        || lower.contains("agent37")
+        || lower.contains("instabox")
+    {
+        return format!(
+            "Plain-text wait refused (\"{raw}\"): use `ghostex coordinator item wait {name} --on cloud` (or `--on cloud:<runId>`) so it tracks the cloud run directly."
+        );
+    }
+    if lower.contains("pull request")
+        || lower.contains("pr #")
+        || lower.contains("pr#")
+        || lower.contains("github actions")
+        || lower.contains(" ci")
+        || lower.starts_with("ci ")
+    {
+        return format!(
+            "Plain-text wait refused (\"{raw}\"): use `ghostex coordinator item wait {name} --on pr:<number>` (or `--on pr`). Ghostex does not poll GitHub PRs automatically; once a worker reports the PR/CI result, clear it with `ghostex coordinator item delivered pr <number>`."
+        );
+    }
     format!(
-        "A wait must name a real target, not plain words (\"{raw}\"): use `--on Q<n>` (a question), `--on W<n>` (another item), `--on release`, `--on ota` (phone update), `--on rebuild`, or a due date (`--until YYYY-MM-DD`, with optional `--every 7d`). Put notes in the optional trailing line, or park it with `ghostex coordinator item edit {name} --status parked`."
+        "A wait must name a real target, not plain words (\"{raw}\"): use `--on Q<n>` (a question), `--on W<n>` (another item), `--on cloud[:<runId>]`, `--on pr[:<num>]`, `--on release`, `--on ota` (phone update), `--on rebuild`, or a due date (`--until YYYY-MM-DD`, with optional `--every 7d`). Put notes in the optional trailing line, or park it with `ghostex coordinator item edit {name} --status parked`."
     )
 }
 
@@ -1197,6 +1350,11 @@ pub struct WorkContext<'a> {
     now: DateTime<Utc>,
     /// gxserver state directory used to inspect stored Live pages (title, answered/retired status).
     gxserver_state_dir: Option<PathBuf>,
+    /// gxserver paths (when coordinator context is attached) for cloud-run lookups (WK-2).
+    gxserver_paths: Option<crate::paths::GxserverPaths>,
+    /// Currently open `cloud_run_runs` rows (`ended = 0`), used so threads waiting on an in-flight
+    /// cloud run stay `moving` instead of dropping to `idle` / `mine` (WK-2).
+    open_cloud_runs: Vec<crate::cloud_boxes::OpenCloudRun>,
 }
 
 impl<'a> WorkContext<'a> {
@@ -1213,6 +1371,8 @@ impl<'a> WorkContext<'a> {
             deliveries: ProjectDeliveries::new(),
             now: Utc::now(),
             gxserver_state_dir: None,
+            gxserver_paths: None,
+            open_cloud_runs: Vec::new(),
         }
     }
 
@@ -1229,9 +1389,29 @@ impl<'a> WorkContext<'a> {
             self.published_tags =
                 crate::session_chat_open_questions::cached_published_page_tags(&key.0, &key.1);
             self.deliveries = project_deliveries(&key.0);
-            self.gxserver_state_dir = Some(crate::paths::get_gxserver_paths(None).root_dir);
+            let paths = crate::paths::get_gxserver_paths(None);
+            self.gxserver_state_dir = Some(paths.root_dir.clone());
+            self.open_cloud_runs = crate::cloud_boxes::open_cloud_runs_from_paths(&paths);
+            self.gxserver_paths = Some(paths);
         }
         self
+    }
+
+    /// Whether an attached thread's worktree/cwd matches any in-flight `cloud_run_runs` entry
+    /// (WK-2).
+    fn thread_has_open_cloud_run(&self, row: &Value) -> bool {
+        if self.open_cloud_runs.is_empty() {
+            return false;
+        }
+        let path = text(row, "worktreePath");
+        let norm_thread = path.trim().trim_end_matches('/');
+        if norm_thread.is_empty() {
+            return false;
+        }
+        self.open_cloud_runs.iter().any(|run| {
+            let norm_run = run.worktree.trim().trim_end_matches('/');
+            !norm_run.is_empty() && norm_run == norm_thread
+        })
     }
 
     fn root_dir(&self) -> Option<&Path> {
@@ -1391,11 +1571,67 @@ impl<'a> WorkContext<'a> {
                 // A question on a `ghostex show` page surfaced into Needs you without a pasted block.
                 out["open"] = json!(!answered);
             }
+        } else if let Some((kind, target_id, _)) = parse_targeted_external_wait(&wait.on) {
+            out["kind"] = json!(kind);
+            out["event"] = json!(kind);
+            if kind == "cloud" {
+                out["label"] = json!(format!("cloud run {target_id}"));
+                if !wait.over.is_empty() {
+                    out["open"] = json!(false);
+                    out["delivered"] = json!(wait.over);
+                }
+                if out["open"] == true {
+                    if let Some(paths) = self.gxserver_paths.as_ref() {
+                        if let Some(outcome) =
+                            crate::cloud_boxes::cloud_run_outcome_from_paths(paths, &target_id)
+                        {
+                            if outcome.ended {
+                                out["open"] = json!(false);
+                                let summary = if let Some(why) = outcome.why.as_deref() {
+                                    format!("{target_id} ({why})")
+                                } else if let Some(code) = outcome.exit_code {
+                                    format!("{target_id} (exit {code})")
+                                } else {
+                                    format!("{target_id} (ended)")
+                                };
+                                out["delivered"] = json!(summary);
+                            }
+                        }
+                    }
+                }
+                if out["open"] == true {
+                    let target_key = format!("cloud:{target_id}");
+                    let matched = self.delivered(&target_key, &wait.since).or_else(|| {
+                        self.delivered(kind, &wait.since)
+                            .filter(|event| event.name.trim() == target_id)
+                    });
+                    if let Some(event) = matched {
+                        out["open"] = json!(false);
+                        out["delivered"] = json!(event.name);
+                        out["deliveredAt"] = json!(event.at);
+                    }
+                }
+            } else {
+                out["label"] = json!(format!("PR #{target_id}"));
+                let target_key = format!("pr:{target_id}");
+                let matched = self.delivered(&target_key, &wait.since).or_else(|| {
+                    self.delivered(kind, &wait.since)
+                        .filter(|event| event.name.trim().trim_start_matches('#') == target_id)
+                });
+                if let Some(event) = matched {
+                    out["open"] = json!(false);
+                    out["delivered"] = json!(event.name);
+                    out["deliveredAt"] = json!(event.at);
+                }
+            }
         } else if let Some(kind) = wait_event(&wait.on) {
             out["kind"] = json!("event");
             out["event"] = json!(kind);
             out["label"] = json!(wait_event_words(kind));
-            if let Some(event) = self.delivered(kind, &wait.since) {
+            if !wait.over.is_empty() {
+                out["open"] = json!(false);
+                out["delivered"] = json!(wait.over);
+            } else if let Some(event) = self.delivered(kind, &wait.since) {
                 out["open"] = json!(false);
                 out["delivered"] = json!(event.name);
                 out["deliveredAt"] = json!(event.at);
@@ -2054,11 +2290,13 @@ pub fn derive(item: &WorkItem, context: &WorkContext<'_>) -> (&'static str, Valu
         if let Some(row) = threads.iter().find(|row| thread_has_paused_wait(row)) {
             return ("moving", thread_owner(row));
         }
-        // A thread that still owes work (a job running, a turn cut off) keeps the ball.
-        if let Some(row) = threads
-            .iter()
-            .find(|row| !text(row, "unfinished").is_empty())
-        {
+        // A thread that still owes work (a job running, a turn cut off), holds a verified
+        // `task_wait`, or has an in-flight cloud run (`cloud_run_runs`, WK-2) keeps the ball.
+        if let Some(row) = threads.iter().find(|row| {
+            !text(row, "unfinished").is_empty()
+                || !text(row, "taskWait").is_empty()
+                || context.thread_has_open_cloud_run(row)
+        }) {
             return ("moving", thread_owner(row));
         }
         // CDXC:Coordinators 2026-12-06 FIX (work-items review Card 9):
@@ -3037,7 +3275,7 @@ pub struct WorkProblem {
 /// The end-of-turn problem kinds in the order `--check` prints them: a heading, the words
 /// `status` and the automatic `<ghostex-system>` note use, and the commands that settle one
 /// (`W<n>` stands for its item).
-pub const WORK_PROBLEM_KINDS: [(&str, &str, &str, &str); 10] = [
+pub const WORK_PROBLEM_KINDS: [(&str, &str, &str, &str); 11] = [
     (
         "request",
         "User requests with no work item yet",
@@ -3055,6 +3293,12 @@ pub const WORK_PROBLEM_KINDS: [(&str, &str, &str, &str); 10] = [
         "Published Live page not pasted in chat (added to Needs you automatically)",
         "unpasted Live page",
         "Paste its ```visual block in your reply, or run `ghostex page retire <id>` if obsolete.",
+    ),
+    (
+        "stale_page",
+        "Coming Live page held by you for over a day (removed from user's In progress)",
+        "stale coming page",
+        "Show the page with `ghostex show`, or drop it with `ghostex coordinator page drop <id>`.",
     ),
     (
         "reopened",
@@ -3231,6 +3475,24 @@ pub fn turn_problems(work: &Value) -> Vec<WorkProblem> {
             detail,
         });
     }
+    for page in work["staleComingPages"].as_array().into_iter().flatten() {
+        let id = page.get("id").and_then(Value::as_str).unwrap_or_default();
+        if id.is_empty() {
+            continue;
+        }
+        let age = text(page, "age");
+        let detail = if age.is_empty() {
+            format!("held by you; show it or run `ghostex coordinator page drop {id}`")
+        } else {
+            format!("held by you for {age}; show it or run `ghostex coordinator page drop {id}`")
+        };
+        problems.push(WorkProblem {
+            kind: "stale_page",
+            reference: format!("P{id}"),
+            title: text(page, "title"),
+            detail,
+        });
+    }
     for req in work["unlinkedRequests"].as_array().into_iter().flatten() {
         let reference = text(req, "ref");
         if reference.is_empty() {
@@ -3390,10 +3652,11 @@ pub fn waiters_after_delivered(
         if item.dropped_at.is_some() || item.finished_at.is_some() || item.status == "finished" {
             continue;
         }
-        let waited_on_kind = item
-            .waits
-            .iter()
-            .any(|w| wait_event(&w.on).is_some_and(|k| k.eq_ignore_ascii_case(kind)));
+        let waited_on_kind = item.waits.iter().any(|w| {
+            wait_event(&w.on).is_some_and(|k| k.eq_ignore_ascii_case(kind))
+                || parse_targeted_external_wait(&w.on)
+                    .is_some_and(|(k, _, _)| k.eq_ignore_ascii_case(kind))
+        });
         if !waited_on_kind {
             continue;
         }
@@ -3947,6 +4210,32 @@ fn mark_items_with_open_live_pages(
 pub(super) fn attach_unpasted_pages(work: &mut Value, db: &Connection, key: &SessionKey) {
     let root = crate::paths::get_gxserver_paths(None).root_dir;
     mark_items_with_open_live_pages(work, &root, db, key);
+    let now = Utc::now();
+    let stale_pages = super::coming_pages::stale_coordinator_pages(db, key, now);
+    if !stale_pages.is_empty() {
+        let rows: Vec<Value> = stale_pages
+            .into_iter()
+            .map(|page| {
+                let age = parse_time(&page.asked_at)
+                    .map(|at| {
+                        let hours = now.signed_duration_since(at).num_hours().max(1);
+                        if hours >= 48 {
+                            format!("{}d", hours / 24)
+                        } else {
+                            format!("{hours}h")
+                        }
+                    })
+                    .unwrap_or_default();
+                json!({
+                    "id": page.id.to_string(),
+                    "title": page.title,
+                    "askedAt": page.asked_at,
+                    "age": age,
+                })
+            })
+            .collect();
+        work["staleComingPages"] = json!(rows);
+    }
     // Coordinators v2: `ghostex show` pages surface straight into the Inbox (both direct worker
     // publishes and the coordinator's own pages on turn end), so nagging the coordinator to paste
     // ```visual blocks or re-list `unlinkedPages` bloats chat replies for nothing (Q1129).
@@ -3993,6 +4282,42 @@ fn cached_coordinator_work(db: &Connection, key: &SessionKey) -> Option<(Vec<Wor
     Some((items, work))
 }
 
+/// Stable per-item cooldown family key for `Work items check` deduplication (WK-1):
+/// `mine` ("In progress on you") and `idle` ("not being worked on") share the `"unowned"` family
+/// so an untouched item flipping from `mine` to `idle` one turn later does not bypass its
+/// 30-minute cooldown.
+pub fn problem_cooldown_key(problem: &WorkProblem) -> String {
+    let family = match problem.kind {
+        "mine" | "idle" => "unowned",
+        other => other,
+    };
+    format!("{}:{family}", problem.reference)
+}
+
+/// Lists open work-item problems for `key`, optionally excluding `mine` while mid-turn.
+pub fn work_problems_list(
+    db: &Connection,
+    key: &SessionKey,
+    include_mine: bool,
+) -> Vec<WorkProblem> {
+    let Some((_, work)) = cached_coordinator_work(db, key) else {
+        return Vec::new();
+    };
+    turn_problems(&work)
+        .into_iter()
+        .filter(|problem| include_mine || problem.kind != "mine")
+        .collect()
+}
+
+/// Formats a non-empty slice of [`WorkProblem`]s as the compact `<ghostex-system>` note.
+pub fn format_work_problems_note(problems: &[WorkProblem]) -> String {
+    let summary = format_compact_problems(problems, 10);
+    format!(
+        "Work items check ({} to fix): {summary}. Run `ghostex coordinator item list --check` for exact commands.",
+        problems.len()
+    )
+}
+
 /// A compact `<ghostex-system>` note naming the coordinator's open work-item problems, paired
 /// with a stable digest for deduplication (`drift.rs`). `None` when all clear.
 ///
@@ -4005,21 +4330,27 @@ pub fn work_problems_note(
     key: &SessionKey,
     include_mine: bool,
 ) -> Option<(String, String)> {
-    let (_, work) = cached_coordinator_work(db, key)?;
-    let problems: Vec<WorkProblem> = turn_problems(&work)
-        .into_iter()
-        .filter(|problem| include_mine || problem.kind != "mine")
-        .collect();
+    let problems = work_problems_list(db, key, include_mine);
     if problems.is_empty() {
         return None;
     }
     let digest = problems_fingerprint(&problems);
-    let summary = format_compact_problems(&problems, 10);
-    let note = format!(
-        "Work items check ({} to fix): {summary}. Run `ghostex coordinator item list --check` for exact commands.",
-        problems.len()
-    );
+    let note = format_work_problems_note(&problems);
     Some((digest, note))
+}
+
+/// Same as [`compaction_summary`], also returning the per-item cooldown keys included in the
+/// summary so `drift.rs` seeds its per-item cooldown map cleanly (WK-1).
+pub fn compaction_summary_with_keys(
+    db: &Connection,
+    key: &SessionKey,
+) -> Option<(String, Option<String>, Vec<String>)> {
+    let (summary, digest) = compaction_summary(db, key)?;
+    let keys = work_problems_list(db, key, true)
+        .iter()
+        .map(problem_cooldown_key)
+        .collect();
+    Some((summary, digest, keys))
 }
 
 /// A short summary of a coordinator's open work, next free question tag, memory notes, global
@@ -4336,7 +4667,7 @@ fn delivered_request(
     let word = param_text(params, "event").unwrap_or_default();
     let kind = wait_event(&word).ok_or_else(|| {
         bad(format!(
-            "Name the event: release, ota or rebuild (not \"{word}\")."
+            "Name the event: release, ota, rebuild, cloud or pr (not \"{word}\")."
         ))
     })?;
     let name = param_text(params, "name").unwrap_or_default();
@@ -5125,7 +5456,7 @@ pub fn handle_work_request(
             }
             if on.is_empty() && until.is_empty() {
                 return Err(bad(
-                    "Say what it waits on: --on W12, --on Q12, --on release, --on ota, --on rebuild, or a due date (--until YYYY-MM-DD [--every 7d]).",
+                    "Say what it waits on: --on W12, --on Q12, --on cloud[:<runId>], --on pr[:<num>], --on release, --on ota, --on rebuild, or a due date (--until YYYY-MM-DD [--every 7d]).",
                 ));
             }
             if let Some(refusal) = super::user_handoff::wait_refusal(
@@ -5238,6 +5569,14 @@ pub fn handle_work_request(
                         every: every.clone(),
                         over: String::new(),
                     });
+                } else if let Some((_, _, normalized)) = parse_targeted_external_wait(wait) {
+                    parsed_waits.push(WorkWait {
+                        on: normalized,
+                        until: until.clone(),
+                        since: now.clone(),
+                        every: every.clone(),
+                        over: String::new(),
+                    });
                 } else if let Some(kind) = wait_event(wait) {
                     parsed_waits.push(WorkWait {
                         on: kind.to_string(),
@@ -5288,7 +5627,13 @@ pub fn handle_work_request(
                 .waits
                 .iter()
                 .map(|wait| {
-                    if let Some(kind) = wait_event(&wait.on) {
+                    if let Some((kind, target_id, _)) = parse_targeted_external_wait(&wait.on) {
+                        if kind == "cloud" {
+                            format!("cloud run {target_id}")
+                        } else {
+                            format!("PR #{target_id}")
+                        }
+                    } else if let Some(kind) = wait_event(&wait.on) {
                         wait_event_words(kind).to_string()
                     } else if question_tag(&wait.on).is_some() {
                         "your answer".to_string()

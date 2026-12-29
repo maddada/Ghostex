@@ -1,0 +1,851 @@
+//! The account lists of Settings › Accounts: what needs you on top, then each agent's accounts with
+//! their usage in columns.
+//!
+//! CDXC:Settings 2026-12-28 DECISION:
+//! User, on the page of drawings ("Accounts: I don't like the layout there"): layout A ("What needs you first, then one tidy list"), and for broken sign-ins "One group", adding "make it able to disable an acc to hide it from the top there bring it bottom of it's own part of the list". An account whose sign-in stopped stands in Needs you, whatever its agent, with Pause beside Reconnect; paused, it stands last in its agent's list, where Resume brings it back as it was. Supersedes the signed-out rows between the working ones (2026-11-17 in data.rs).
+//! SEE-ALSO: apps/mobile/app/src/accounts/AccountsScreen.tsx (the same order on the phone).
+use super::super::super::super::native_modal_kit::*;
+use super::super::super::fields::{
+    ROW_PADDING_X, SizedButtonSize, SizedButtonVariant, settings_icon, settings_section,
+    settings_sized_button, tooltip_text,
+};
+use super::super::super::palette::SettingsPalette;
+use super::data::{Account, AccountsState, PROVIDERS, USAGE_PROVIDERS, UsageWindow};
+use super::data::{helper_label, provider_label};
+use super::widgets::{
+    account_badge, account_logo, account_mark, account_text, text_width, usage_bar,
+};
+use super::{AccountsTab, Pane};
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+};
+use gpui_component::{h_flex, v_flex};
+use serde_json::json;
+
+/// The Settings window's width from which a list has room for its usage columns; below it the bars
+/// stand under the name.
+const COLUMNS_FROM: f32 = 960.0;
+/// The least a name gets beside its row's buttons.
+const NAME_ROOM: f32 = 200.0;
+const MARK: f32 = 28.0;
+const GAP: f32 = 14.0;
+const STATE_WIDTH: f32 = 112.0;
+const WINDOW_WIDTH: f32 = 142.0;
+/// Manage's own width in English, so the columns before it line up from row to row.
+const MANAGE_WIDTH: f32 = 96.0;
+
+/// [`MANAGE_WIDTH`] in the language shown, for the rows and for the titles over their columns.
+fn manage_width(window: &Window) -> f32 {
+    let longer =
+        text_width(ghostex_i18n::tr("Manage"), 14.0, window) - text_width("Manage", 14.0, window);
+    MANAGE_WIDTH + longer.ceil().max(0.0)
+}
+
+/// Whether the lists draw their usage in columns.
+pub(super) fn columns_fit(window: &Window) -> bool {
+    f32::from(window.viewport_size().width) >= COLUMNS_FROM
+}
+
+/// How an account stands, for its row's state column.
+struct Standing {
+    words: String,
+    /// It wants a look: drawn in the text colour instead of the quiet one.
+    strong: bool,
+    why: Option<String>,
+}
+
+impl Standing {
+    fn quiet(words: &str) -> Self {
+        Self {
+            words: words.into(),
+            strong: false,
+            why: None,
+        }
+    }
+
+    fn strong(words: &str) -> Self {
+        Self {
+            strong: true,
+            ..Self::quiet(words)
+        }
+    }
+}
+
+/// The state words of an account that can be used or was set aside. `None` for a usage-only one
+/// that is simply there.
+fn standing(account: &Account) -> Option<Standing> {
+    let broadcasting = crate::app::screenshot_mode::screenshot_mode_on();
+    if account.user_disabled() {
+        return Some(Standing::quiet("Paused"));
+    }
+    if account.not_used_here() {
+        return Some(Standing::quiet("Not used here"));
+    }
+    if account.status() == "loading" {
+        return Some(Standing::quiet("Checking…"));
+    }
+    if account.usage_only() {
+        return None;
+    }
+    if let Some(reason) = account.disabled_reason().filter(|_| !account.eligible()) {
+        return Some(Standing {
+            why: Some(reason),
+            ..Standing::strong("Access disabled")
+        });
+    }
+    let at_limit = !broadcasting
+        && overview_windows(account)
+            .iter()
+            .any(|window| window.used_percent >= 100.0);
+    Some(if at_limit {
+        Standing::strong("At its limit")
+    } else {
+        Standing::quiet("Ready")
+    })
+}
+
+/// [`standing`]'s words for the account's own page, its sign-in included.
+pub(super) fn standing_words(account: &Account) -> Option<String> {
+    if account.needs_sign_in() && !account.not_used_here() {
+        return Some("Sign-in needed".into());
+    }
+    standing(account).map(|standing| standing.words)
+}
+
+impl AccountsTab {
+    /// Everything that waits for the user: a first sign-in still open in the browser, then every
+    /// account whose sign-in is missing here. Gone when there is nothing.
+    pub(super) fn render_needs_you(
+        &mut self,
+        p: &SettingsPalette,
+        data: &AccountsState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let mut rows = self.waiting_sign_in_rows(p, cx);
+        let chats = self.sign_in_providers(cx);
+        let accounts: Vec<Account> = PROVIDERS
+            .iter()
+            .filter(|provider| chats.contains(provider))
+            .chain(USAGE_PROVIDERS.iter())
+            .flat_map(|provider| data.listed(provider))
+            .filter(Account::asks_for_sign_in)
+            .collect();
+        let wide = columns_fit(window);
+        rows.extend(
+            accounts
+                .iter()
+                .map(|account| self.needs_you_row(p, account, wide, cx)),
+        );
+        settings_section(p, "Needs you", None, None, rows).map(IntoElement::into_any_element)
+    }
+
+    /// A first sign-in still open in the browser after Back to accounts: Resume sign-in.
+    fn waiting_sign_in_rows(
+        &mut self,
+        p: &SettingsPalette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let place = self.helper_place(cx);
+        let waiting: Vec<&'static str> = PROVIDERS
+            .into_iter()
+            .filter(|provider| self.flow_active(&format!("setup:{provider}:new")))
+            .collect();
+        waiting
+            .into_iter()
+            .map(|provider| {
+                let resume = settings_sized_button(
+                    p,
+                    SharedString::from(format!("accounts-{provider}-resume-sign-in")),
+                    "Resume sign-in",
+                    None,
+                    None,
+                    SizedButtonVariant::Primary,
+                    SizedButtonSize::Sm,
+                    false,
+                    None,
+                    move |page: &mut Self, _window, cx| {
+                        // Straight to the pane: `select_pane` would start the add over.
+                        page.pane = Some(Pane::Add(provider));
+                        page.add_wizard_step_two = true;
+                        cx.notify();
+                    },
+                    cx,
+                );
+                row_frame(format!("accounts-{provider}-waiting"))
+                    .child(mark_box(account_logo(p, provider, 22.0)))
+                    .child(identity(
+                        p,
+                        format!("{} sign-in waiting", provider_label(provider)),
+                        Some(ghostex_i18n::tr_args(
+                            "Finish it in your browser. The login goes to {computer}.",
+                            &[("computer", &place)],
+                        )),
+                        None,
+                    ))
+                    .child(actions(vec![resume]))
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// Whether the sign-in under `key` is still running.
+    pub(super) fn flow_active(&self, key: &str) -> bool {
+        self.flows.get(key).is_some_and(|flow| {
+            flow.starting || flow.job.as_ref().is_some_and(super::connect::job_active)
+        })
+    }
+
+    fn needs_you_row(
+        &mut self,
+        p: &SettingsPalette,
+        account: &Account,
+        wide: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = account.id();
+        let provider = account.provider();
+        let signing_in =
+            self.flow_active(&format!("reconnect:{id}")) || self.usage_sign_in_active_for(&id);
+        let helper = self.helper_setup_needed(&provider, cx);
+        let words = match (&helper, account.synced_from()) {
+            _ if signing_in => tr_text("Waiting for sign-in…").to_string(),
+            (Some((tool, _)), _) if tool.running_action().is_some() => {
+                ghostex_i18n::tr_args("Installing {name}…", &[("name", helper_label(&provider))])
+            }
+            (Some(_), _) => {
+                ghostex_i18n::tr_args("Needs {name}", &[("name", helper_label(&provider))])
+            }
+            (None, Some(_)) => self.here_or_there(
+                ghostex_i18n::tr("Not signed in here"),
+                |name| ghostex_i18n::tr_args("Not signed in on {computer}", &[("computer", name)]),
+                cx,
+            ),
+            (None, None) => tr_text("Sign-in needed").to_string(),
+        };
+        let mut buttons = Vec::new();
+        if !signing_in {
+            buttons.push(self.pause_button(p, account, cx));
+            if helper.is_none() {
+                buttons.push(self.sign_in_button(p, account, SizedButtonVariant::Primary, cx));
+            }
+        }
+        buttons.push(self.manage_button(p, account, cx));
+        let state = div()
+            .flex_shrink_0()
+            .text_size(px(13.0))
+            .text_color(hsla(p.foreground))
+            .whitespace_nowrap()
+            .child(words);
+        let who = h_flex()
+            .flex_1()
+            .flex_basis(px(NAME_ROOM))
+            .min_w_0()
+            .gap(px(GAP))
+            .child(mark_box(account_icon(p, account)).opacity(0.6))
+            .child(self.account_identity_lines(p, account, cx));
+        row_frame(format!("account-{id}-needs-you"))
+            // Too narrow for both, the buttons go under the name.
+            .flex_wrap()
+            .child(who)
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .justify_end()
+                    .ml_auto()
+                    .gap_x(px(if wide { 24.0 } else { GAP }))
+                    .gap_y(px(8.0))
+                    .child(state)
+                    .child(actions(buttons)),
+            )
+            .into_any_element()
+    }
+
+    /// One agent's accounts under its name, or the other agents' together (`provider` `None`).
+    /// `above` stands between the heading and the list.
+    pub(super) fn render_account_list(
+        &mut self,
+        p: &SettingsPalette,
+        provider: Option<&'static str>,
+        accounts: &[Account],
+        above: Option<AnyElement>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let accounts: Vec<&Account> = accounts
+            .iter()
+            .filter(|account| !account.asks_for_sign_in())
+            .collect();
+        if accounts.is_empty() && above.is_none() {
+            return None;
+        }
+        let wide = columns_fit(window);
+        let manage = manage_width(window);
+        // Every other agent counts its own windows, so those name themselves.
+        let titles =
+            (wide && provider.is_some() && !accounts.is_empty()).then(|| column_titles(p, manage));
+        let rows: Vec<AnyElement> = accounts
+            .iter()
+            .map(|account| self.account_row(p, account, wide, manage, cx))
+            .collect();
+        let name = provider.map_or("Other agents", provider_label);
+        // The titles stand right over the bars, also with something between them and the name.
+        let (beside, over) = match above {
+            Some(_) => (None, titles),
+            None => (titles, None),
+        };
+        let heading = h_flex()
+            .w_full()
+            .min_h(px(21.0))
+            .px(px(2.0))
+            .gap(px(8.0))
+            .items_center()
+            .children(provider.map(|provider| account_logo(p, provider, 18.0)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(16.0))
+                    .line_height(px(20.8))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(hsla(p.foreground))
+                    .child(tr_text(name)),
+            )
+            .children(beside);
+        Some(
+            v_flex()
+                .w_full()
+                .gap(px(12.0))
+                .child(heading)
+                .children(above)
+                .children(
+                    over.map(|titles| h_flex().w_full().px(px(2.0)).justify_end().child(titles)),
+                )
+                .children(settings_section(p, "", None, None, rows))
+                .into_any_element(),
+        )
+    }
+
+    /// One account: who it is, how it stands, both usage windows and Manage.
+    fn account_row(
+        &mut self,
+        p: &SettingsPalette,
+        account: &Account,
+        wide: bool,
+        manage_width: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = account.id();
+        let paused = account.user_disabled();
+        let signing_in = self.flow_active(&format!("reconnect:{id}"));
+        let sign_in_again = (account.sign_in_ends_soon() || account.on_token_since().is_some())
+            && !signing_in
+            && self.helper_setup_needed(&account.provider(), cx).is_none();
+        let state = if sign_in_again {
+            Some(self.sign_in_button(p, account, SizedButtonVariant::Outline, cx))
+        } else if signing_in {
+            Some(state_words(
+                p,
+                &id,
+                Standing::strong("Waiting for sign-in…"),
+            ))
+        } else {
+            standing(account).map(|standing| state_words(p, &id, standing))
+        };
+        let mark = mark_box(account_icon(p, account)).when(paused, |mark| mark.opacity(0.5));
+        let who = self.account_identity_lines(p, account, cx);
+        let manage = self.manage_button(p, account, cx);
+        let resume = paused.then(|| self.resume_button(p, account, cx));
+        let usage = if paused || account.not_used_here() {
+            Vec::new()
+        } else {
+            self.usage_cells(p, account, wide)
+        };
+        if !wide {
+            return v_flex()
+                .id(SharedString::from(format!("account-{id}-overview")))
+                .w_full()
+                .px(px(ROW_PADDING_X))
+                .py(px(12.0))
+                .gap(px(10.0))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .gap(px(GAP))
+                        .items_center()
+                        .child(mark)
+                        .child(who)
+                        .children(state.map(|state| div().flex_shrink_0().child(state)))
+                        .child(actions(resume.into_iter().chain([manage]).collect())),
+                )
+                .when(!usage.is_empty(), |row| {
+                    row.child(
+                        h_flex().w_full().pl(px(MARK + GAP)).gap(px(24.0)).children(
+                            usage
+                                .into_iter()
+                                .flatten()
+                                .map(|cell| div().flex_1().min_w_0().child(cell)),
+                        ),
+                    )
+                })
+                .into_any_element();
+        }
+        let right = h_flex()
+            .flex_shrink_0()
+            .gap(px(GAP))
+            .items_center()
+            .child(div().w(px(STATE_WIDTH)).flex_shrink_0().children(state));
+        let right = if usage.is_empty() {
+            right.child(
+                h_flex()
+                    .w(px(WINDOW_WIDTH * 2.0 + GAP))
+                    .flex_shrink_0()
+                    .justify_end()
+                    .children(resume),
+            )
+        } else {
+            right.children(
+                usage
+                    .into_iter()
+                    .map(|cell| div().w(px(WINDOW_WIDTH)).flex_shrink_0().children(cell)),
+            )
+        };
+        row_frame(format!("account-{id}-overview"))
+            .child(mark)
+            .child(who)
+            .child(
+                right.child(
+                    h_flex()
+                        .min_w(px(manage_width))
+                        .flex_shrink_0()
+                        .justify_end()
+                        .child(manage),
+                ),
+            )
+            .into_any_element()
+    }
+
+    /// The account's name, then what tells it apart, then when its sign-in ends.
+    fn account_identity_lines(
+        &self,
+        p: &SettingsPalette,
+        account: &Account,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let hide = self.hide_emails(cx);
+        let mut quiet: Vec<String> = Vec::new();
+        let (name, email) = (account.shown_name(), account.email());
+        let title = if account.usage_only() {
+            if !name.eq_ignore_ascii_case(provider_label(&account.provider())) {
+                quiet.push(account_text(&name, hide));
+            }
+            provider_label(&account.provider()).to_string()
+        } else {
+            account_text(&name, hide)
+        };
+        if !email.is_empty() && email != account.name() {
+            quiet.push(account_text(&email, hide));
+        }
+        if account.usage_only() {
+            quiet.push(tr_text("Usage only").to_string());
+        } else if !account.user_disabled() && !account.eligible() {
+            quiet.push(
+                tr_text(if account.rigid() {
+                    "Manual (rigid)"
+                } else {
+                    "Manual (flexible)"
+                })
+                .to_string(),
+            );
+        }
+        if let Some(from) = account.synced_from().filter(|_| account.needs_sign_in()) {
+            quiet.push(ghostex_i18n::tr_args(
+                "Added from {computer}",
+                &[("computer", &from)],
+            ));
+        }
+        quiet.extend(self.chat_caption(account, cx));
+        if shows_old_usage(account) {
+            quiet.push(tr_text("Last known usage").to_string());
+        }
+        let ends = match account.on_token_since() {
+            Some(since) => Some((format!("On its one-year sign-in since {since}"), true)),
+            None => account
+                .sign_in_ends()
+                .map(|ends| (ends, account.sign_in_ends_soon())),
+        };
+        identity(p, title, Some(quiet.join(" · ")), ends)
+    }
+
+    /// The row's two usage cells, in the order of the columns. Empty when it has nothing to say.
+    fn usage_cells(
+        &self,
+        p: &SettingsPalette,
+        account: &Account,
+        wide: bool,
+    ) -> Vec<Option<AnyElement>> {
+        // CDXC:ScreenshotMode 2026-12-16 WHY: an account's usage says who it is, so the list leaves
+        // it out in Broadcast mode, as the account's own page does (details_usage.rs).
+        if crate::app::screenshot_mode::screenshot_mode_on() || account.status() == "loading" {
+            return vec![None, None];
+        }
+        let id = account.id();
+        let windows = overview_windows(account);
+        if windows.is_empty() {
+            let why = account.usage_error();
+            let note = div()
+                .id(SharedString::from(format!("account-{id}-no-usage")))
+                .text_size(px(12.0))
+                .text_color(hsla(p.muted))
+                .when_some(why, |note, why| note.tooltip(tooltip_text(why)))
+                .child(tr_text("No usage yet"))
+                .into_any_element();
+            return vec![Some(note), None];
+        }
+        // Under the 5 hours and 7 days titles, unless the window is another one.
+        let titled = wide && !account.usage_only();
+        let mut cells: [Option<AnyElement>; 2] = [None, None];
+        let mut rest: Vec<UsageWindow> = Vec::new();
+        for window in windows {
+            let column = match window.short_label().as_str() {
+                "5h" if titled => 0,
+                "7d" if titled => 1,
+                _ => {
+                    rest.push(window);
+                    continue;
+                }
+            };
+            cells[column] = Some(usage_cell(p, &id, &window, false));
+        }
+        for window in rest {
+            if let Some(free) = cells.iter_mut().find(|cell| cell.is_none()) {
+                *free = Some(usage_cell(p, &id, &window, true));
+            }
+        }
+        cells.into()
+    }
+
+    fn manage_button(
+        &self,
+        p: &SettingsPalette,
+        account: &Account,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = account.id();
+        settings_sized_button(
+            p,
+            SharedString::from(format!("account-{id}-overview-manage")),
+            "Manage",
+            None,
+            Some("modals/settings/chevron-right.svg"),
+            SizedButtonVariant::Outline,
+            SizedButtonSize::Sm,
+            false,
+            None,
+            move |page: &mut Self, _window, cx| page.select_pane(Pane::Account(id.clone()), cx),
+            cx,
+        )
+    }
+
+    /// Reconnect, or Sign in again before a sign-in ends. The sign-in shows on the account's page.
+    fn sign_in_button(
+        &self,
+        p: &SettingsPalette,
+        account: &Account,
+        variant: SizedButtonVariant,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let label = if !account.needs_sign_in() {
+            "Sign in again".to_string()
+        } else if account.synced_from().is_some() {
+            self.here_or_there(
+                "Sign in here",
+                |name| ghostex_i18n::tr_args("Sign in on {computer}", &[("computer", name)]),
+                cx,
+            )
+        } else {
+            "Reconnect".to_string()
+        };
+        let account = account.clone();
+        settings_sized_button(
+            p,
+            SharedString::from(format!("account-{}-overview-reconnect", account.id())),
+            label,
+            None,
+            None,
+            variant,
+            SizedButtonSize::Sm,
+            false,
+            None,
+            move |page: &mut Self, _window, cx| {
+                page.select_pane(Pane::Account(account.id()), cx);
+                if account.usage_only() {
+                    page.start_usage_sign_in(&account.provider(), Some(account.id()), cx);
+                } else {
+                    page.start_reconnect(&account, cx);
+                }
+            },
+            cx,
+        )
+    }
+
+    fn pause_button(
+        &self,
+        p: &SettingsPalette,
+        account: &Account,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = account.id();
+        let button = self.set_enabled_button(p, account, false, cx);
+        div()
+            .id(SharedString::from(format!("account-{id}-pause-tip")))
+            .tooltip(tooltip_text(
+                "Stops using it and asking for its sign-in. It moves to the end of its list.",
+            ))
+            .child(button)
+            .into_any_element()
+    }
+
+    fn resume_button(
+        &self,
+        p: &SettingsPalette,
+        account: &Account,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.set_enabled_button(p, account, true, cx)
+    }
+
+    /// Pause or Resume. gxserver keeps how the account was used, so Resume brings that back.
+    fn set_enabled_button(
+        &self,
+        p: &SettingsPalette,
+        account: &Account,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = account.id();
+        settings_sized_button(
+            p,
+            SharedString::from(format!("account-{id}-set-enabled")),
+            if enabled { "Resume" } else { "Pause" },
+            None,
+            None,
+            SizedButtonVariant::Outline,
+            SizedButtonSize::Sm,
+            self.client.read(cx).busy,
+            Some("Accounts are being updated.".into()),
+            move |page: &mut Self, _window, cx| {
+                page.flows.remove(&format!("reconnect:{id}"));
+                page.account_request(
+                    json!({ "operation": "setEnabled", "id": id, "enabled": enabled }),
+                    None,
+                    cx,
+                )
+            },
+            cx,
+        )
+    }
+}
+
+/// Usage from an earlier reading. An account on a one-year sign-in can't read its own, and says so
+/// on its page.
+fn shows_old_usage(account: &Account) -> bool {
+    account.raw["usageStale"] == true
+        && !account.needs_sign_in()
+        && !account.user_disabled()
+        && !crate::app::screenshot_mode::screenshot_mode_on()
+}
+
+/// The five-hour and weekly windows of a saved account, else its headline windows; a usage-only
+/// meter's first two.
+pub(super) fn overview_windows(account: &Account) -> Vec<UsageWindow> {
+    if account.usage_only() {
+        return account.usage_bars().into_iter().take(2).collect();
+    }
+    let main: Vec<UsageWindow> = account
+        .usage()
+        .into_iter()
+        .filter(|window| window.model.is_none())
+        .collect();
+    let five = main.iter().find(|w| w.short_label() == "5h").cloned();
+    let week = main.iter().find(|w| w.short_label() == "7d").cloned();
+    let both: Vec<UsageWindow> = [five, week].into_iter().flatten().collect();
+    if both.is_empty() {
+        account.headline_windows().into_iter().take(2).collect()
+    } else {
+        both
+    }
+}
+
+fn row_frame(id: String) -> gpui::Stateful<Div> {
+    h_flex()
+        .id(SharedString::from(id))
+        .w_full()
+        .min_h(px(60.0))
+        .px(px(ROW_PADDING_X))
+        .py(px(11.0))
+        .gap_x(px(GAP))
+        .gap_y(px(8.0))
+        .items_center()
+}
+
+fn mark_box(mark: AnyElement) -> Div {
+    div()
+        .size(px(MARK))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(mark)
+}
+
+/// The account's badge over its agent's logo, or the logo alone.
+fn account_icon(p: &SettingsPalette, account: &Account) -> AnyElement {
+    let badge = account_badge(account);
+    if account.usage_only() || badge.is_empty() || badge == "-" {
+        account_logo(p, &account.provider(), 22.0)
+    } else {
+        account_mark(p, &account.provider(), &badge, 1.35)
+    }
+}
+
+fn actions(buttons: Vec<AnyElement>) -> Div {
+    h_flex().flex_shrink_0().gap(px(8.0)).children(buttons)
+}
+
+/// A name over its quiet lines, each cut where the room ends. `ends` is the sign-in's end, drawn
+/// in the text colour when it is near.
+fn identity(
+    p: &SettingsPalette,
+    title: String,
+    quiet: Option<String>,
+    ends: Option<(String, bool)>,
+) -> Div {
+    let line = |text: String, strong: bool| {
+        div()
+            .min_w_0()
+            .truncate()
+            .text_size(px(12.0))
+            .line_height(px(16.0))
+            .text_color(hsla(if strong { p.foreground } else { p.muted }))
+            .child(text)
+    };
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap(px(1.0))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(14.0))
+                .line_height(px(19.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(hsla(p.foreground))
+                .child(title),
+        )
+        .children(
+            quiet
+                .filter(|quiet| !quiet.is_empty())
+                .map(|quiet| line(quiet, false)),
+        )
+        .children(ends.map(|(ends, soon)| line(ends, soon)))
+}
+
+fn state_words(p: &SettingsPalette, id: &str, standing: Standing) -> AnyElement {
+    div()
+        .id(SharedString::from(format!("account-{id}-state")))
+        .text_size(px(13.0))
+        .line_height(px(17.0))
+        .text_color(hsla(if standing.strong {
+            p.foreground
+        } else {
+            p.muted
+        }))
+        .when_some(standing.why, |state, why| state.tooltip(tooltip_text(why)))
+        .child(tr_text(standing.words))
+        .into_any_element()
+}
+
+/// "5 hours" and "7 days" over the lists' usage columns.
+fn column_titles(p: &SettingsPalette, manage_width: f32) -> Div {
+    let title = |text: &'static str| {
+        div()
+            .w(px(WINDOW_WIDTH))
+            .flex_shrink_0()
+            .text_size(px(12.0))
+            .text_color(hsla(p.muted))
+            .child(tr_text(text))
+    };
+    h_flex()
+        .flex_shrink_0()
+        .gap(px(GAP))
+        // As far from the edge as the row's Manage button and the card's own side.
+        .pr(px(manage_width + GAP + ROW_PADDING_X - 1.0))
+        .child(title("5 hours"))
+        .child(title("7 days"))
+}
+
+/// One window: what is used, when it starts over, and the bar.
+fn usage_cell(p: &SettingsPalette, id: &str, window: &UsageWindow, named: bool) -> AnyElement {
+    let used = window.used_percent.clamp(0.0, 100.0);
+    let full = used >= 100.0;
+    let percent = format!("{}%", used.round() as i64);
+    let label = window.short_label();
+    let tip = match window.reset_text() {
+        Some(reset) => format!("{label}: {percent} used, {reset}"),
+        None => format!("{label}: {percent} used"),
+    };
+    v_flex()
+        .id(SharedString::from(format!(
+            "account-{id}-window-{}",
+            window.id
+        )))
+        .w_full()
+        .gap(px(5.0))
+        .tooltip(tooltip_text(tip))
+        .child(
+            h_flex()
+                .w_full()
+                .gap(px(4.0))
+                .items_center()
+                .text_size(px(12.0))
+                .line_height(px(15.0))
+                .whitespace_nowrap()
+                .when(named, |line| {
+                    line.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(hsla(p.muted))
+                            .child(label),
+                    )
+                })
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(hsla(p.foreground))
+                        .child(percent),
+                )
+                .child(div().flex_1())
+                .children(reset_mark(p, window, full)),
+        )
+        .child(h_flex().w_full().child(usage_bar(p, used, 5.0)))
+        .into_any_element()
+}
+
+/// The round arrow and when the window starts over, brighter while it is what one waits for.
+pub(super) fn reset_mark(p: &SettingsPalette, window: &UsageWindow, bright: bool) -> Option<Div> {
+    let ink = if bright { p.foreground } else { p.muted };
+    window.reset_time().map(|time| {
+        h_flex()
+            .flex_shrink_0()
+            .gap(px(4.0))
+            .items_center()
+            .text_color(hsla(ink))
+            .child(settings_icon("modals/settings/refresh.svg", 11.0, ink))
+            .child(time)
+    })
+}

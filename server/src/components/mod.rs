@@ -21,7 +21,9 @@ mod failure;
 pub(crate) mod integrity;
 pub(crate) mod proxy;
 
-pub(crate) use failure::{reason_for_request, DownloadError, DownloadFailureReason};
+pub(crate) use failure::{
+    reason_for_body_read, reason_for_request, DownloadError, DownloadFailureReason,
+};
 
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -323,13 +325,10 @@ pub(crate) fn fetch_verified(
     let mut buffer = vec![0_u8; 256 * 1024];
     loop {
         let read = reader.read(&mut buffer).map_err(|error| {
-            let reason = match error.kind() {
-                std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted => {
-                    DownloadFailureReason::Blocked
-                }
-                _ => DownloadFailureReason::Server,
-            };
-            DownloadError::new(reason, format!("The {title} download stopped: {error}"))
+            DownloadError::new(
+                reason_for_body_read(&error),
+                format!("The {title} download stopped: {error}"),
+            )
         })?;
         if read == 0 {
             break;

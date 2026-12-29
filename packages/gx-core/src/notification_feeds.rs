@@ -156,6 +156,7 @@ pub fn merged_notification_feed_message(feeds: &[MachineNotificationFeed<'_>]) -
     let mut remote_unseen = 0u64;
     let mut candidates: Vec<JumpCandidate<'_>> = Vec::new();
     let mut offline_names: Vec<&str> = Vec::new();
+    let mut page_answers: Vec<Value> = Vec::new();
     for feed in feeds {
         let Some(message) = feed.message else {
             continue;
@@ -195,6 +196,13 @@ pub fn merged_notification_feed_message(feeds: &[MachineNotificationFeed<'_>]) -
                 object.insert("machineName".into(), Value::from(feed.machine_name));
             }
             items.push(row);
+        }
+        for notice in message["pageAnswers"].as_array().into_iter().flatten() {
+            let mut notice = notice.clone();
+            if let Some(machine_id) = feed.machine.remote_id() {
+                notice["machineId"] = Value::from(machine_id);
+            }
+            page_answers.push(notice);
         }
         // A target beyond the rows the daemon listed has nothing to open, as on one computer.
         let next = message
@@ -254,6 +262,9 @@ pub fn merged_notification_feed_message(feeds: &[MachineNotificationFeed<'_>]) -
         if let Some(machine_id) = next.machine.remote_id() {
             merged.insert("nextUnreadMachineId".into(), Value::from(machine_id));
         }
+    }
+    if !page_answers.is_empty() {
+        merged.insert("pageAnswers".into(), Value::Array(page_answers));
     }
     if let Some(notice) = offline_notice(&offline_names) {
         merged.insert("offlineNotice".into(), Value::from(notice));

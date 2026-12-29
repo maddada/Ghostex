@@ -16,7 +16,7 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 
 use super::parts::{Look, RunButton};
-use crate::app::gx_store::InboxItemRef;
+use crate::app::gx_store::{InboxItemRef, InboxWrite};
 use crate::app::native_chat::appearance::ChatAppearance;
 use crate::app::native_chat::card_deck::CARD_WIDTH;
 use crate::app::native_chat::floating_card::card_button;
@@ -193,8 +193,9 @@ impl InboxPage {
                         secret.busy = false;
                         // Words written since then stay.
                         let sent = |words: &str| words.trim() == replied;
-                        if this.run_view.drafts.get(&key).is_some_and(|own| sent(own)) {
-                            this.run_view.drafts.remove(&key);
+                        let draft = (key.clone(), InboxWrite::Reply);
+                        if (this.run_view.drafts.get(&draft)).is_some_and(|own| sent(own)) {
+                            this.run_view.drafts.remove(&draft);
                         }
                         let open = this.run_view.reply.as_ref();
                         if open.is_some_and(|reply| sent(&reply.input.read(cx).value())) {

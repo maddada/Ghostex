@@ -154,6 +154,9 @@ fn tool_actions(name: &str, input: &Value, working_directory: Option<&str>) -> V
     if let Some(server_tool) = name.strip_prefix("mcp__") {
         return mcp_action(server_tool).into_iter().collect();
     }
+    if let Some(action) = sound_action(name) {
+        return vec![action];
+    }
     let normalized = normalized_name(name);
     if let Some(actions) = named_tool_actions(&normalized, input, working_directory) {
         return actions;
@@ -329,8 +332,24 @@ fn write_stdin_action(input: &Value) -> Action {
     }
 }
 
+/// Codex's sound plugin: `sound.generate_audio` starts a sound and `sound.get_audio_result` waits
+/// for it, whatever the server they came through is called. Each prompt is Codex's own long one,
+/// so the line says only what is being done.
+fn sound_action(tool: &str) -> Option<Action> {
+    let tool = tool.rsplit("__").next().unwrap_or(tool);
+    let tool = tool.rsplit('.').next().unwrap_or(tool);
+    match tool {
+        "generate_audio" => Some(Action::new("Made a sound", "")),
+        "get_audio_result" => Some(Action::new("Waited for the sound", "")),
+        _ => None,
+    }
+}
+
 /// `mcp__spaceo__spaceo_click` reads as "Used spaceo click".
 fn mcp_action(server_tool: &str) -> Option<Action> {
+    if let Some(action) = sound_action(server_tool) {
+        return Some(action);
+    }
     let (server, tool) = server_tool.split_once("__").unwrap_or(("", server_tool));
     let tool = tool
         .strip_prefix(server)
@@ -401,6 +420,7 @@ fn script_actions(script: &str, working_directory: Option<&str>) -> Vec<Action> 
             }
             "update_plan" => actions.push(Action::new("Updated the plan", "")),
             name if name.starts_with("web") => actions.extend(web_run_actions(argument)),
+            name if sound_action(name).is_some() => actions.extend(sound_action(name)),
             name => {
                 let words = name.replace("__", " ").replace('_', " ");
                 actions.push(Action::new("Used", words.trim().to_string()));
@@ -1045,6 +1065,7 @@ fn running_verb(verb: &'static str) -> &'static str {
         "Found files" => "Finding files",
         "Listed" => "Listing",
         "Looked up tools for" => "Looking up tools for",
+        "Made a sound" => "Making a sound",
         "Moved" => "Moving",
         "Opened" => "Opening",
         "Ran" => "Running",
@@ -1059,6 +1080,7 @@ fn running_verb(verb: &'static str) -> &'static str {
         "Used the skill" => "Using the skill",
         "Viewed" => "Viewing",
         "Waited for a running command" => "Waiting for a running command",
+        "Waited for the sound" => "Making the sound",
         "Wrote" => "Writing",
         other => other,
     }
@@ -1078,6 +1100,7 @@ fn unfinished_verb(verb: &'static str) -> &'static str {
         "Found files" => "Find files",
         "Listed" => "List",
         "Looked up tools for" => "Look up tools for",
+        "Made a sound" => "Make a sound",
         "Moved" => "Move",
         "Opened" => "Open",
         "Ran" => "Run",
@@ -1091,6 +1114,7 @@ fn unfinished_verb(verb: &'static str) -> &'static str {
         "Used the skill" => "Use the skill",
         "Viewed" => "View",
         "Waited for a running command" => "Wait for a running command",
+        "Waited for the sound" => "Wait for the sound",
         "Wrote" => "Write",
         // "Read" is spelled the same in both.
         other => other,

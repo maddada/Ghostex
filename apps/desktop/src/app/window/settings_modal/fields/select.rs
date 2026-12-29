@@ -133,6 +133,7 @@ pub(crate) fn settings_select_in_dialog<V: SelectOwner>(
         disabled,
         disabled_reason,
         3,
+        None,
         Rc::new(on_change),
         window,
         cx,
@@ -151,6 +152,9 @@ pub(crate) fn settings_select_described<V: SelectOwner>(
     width: Option<f32>,
     disabled: bool,
     disabled_reason: Option<SharedString>,
+    // Words the closed dropdown shows in grey instead of the picked option's: what applies while
+    // the option itself says "Same for every agent".
+    quiet: Option<SharedString>,
     on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + Clone + 'static,
     window: &mut Window,
     cx: &mut Context<V>,
@@ -170,6 +174,7 @@ pub(crate) fn settings_select_described<V: SelectOwner>(
         disabled,
         disabled_reason,
         1,
+        quiet,
         Rc::new(on_change),
         window,
         cx,
@@ -208,6 +213,7 @@ pub(crate) fn settings_select_with_unavailable<V: SelectOwner>(
         disabled,
         disabled_reason,
         1,
+        None,
         Rc::new(on_change),
         window,
         cx,
@@ -242,6 +248,7 @@ pub(crate) fn settings_select_with_footer<V: SelectOwner>(
         false,
         None,
         1,
+        None,
         Rc::new(on_change),
         window,
         cx,
@@ -262,6 +269,7 @@ fn settings_select_shared<V: SelectOwner>(
     disabled: bool,
     disabled_reason: Option<SharedString>,
     popup_priority: usize,
+    quiet: Option<SharedString>,
     on_change: SelectChange<V>,
     window: &mut Window,
     cx: &mut Context<V>,
@@ -275,6 +283,8 @@ fn settings_select_shared<V: SelectOwner>(
     let label = selected
         .map(|index| ghostex_i18n::tr(&options[index].label).to_string())
         .unwrap_or_else(|| value.to_string());
+    let is_quiet = quiet.is_some();
+    let label = quiet.map_or(label, |quiet| ghostex_i18n::tr(&quiet).to_string());
     let (open, focus, trigger_bounds, highlight) = {
         let state = page.select_fields().select_state(&id, cx);
         (
@@ -329,7 +339,7 @@ fn settings_select_shared<V: SelectOwner>(
         .bg(hsla(p.raised))
         .text_size(px(14.0))
         .line_height(px(20.0))
-        .text_color(hsla(p.foreground))
+        .text_color(hsla(if is_quiet { p.muted } else { p.foreground }))
         .when(disabled, |this| this.opacity(0.5))
         .when_some(disabled_reason.filter(|_| disabled), |this, reason| {
             this.tooltip(tooltip_text(reason))

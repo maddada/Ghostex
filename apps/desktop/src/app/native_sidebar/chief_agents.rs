@@ -39,12 +39,16 @@ pub(crate) struct ChiefAgent {
     family: Option<String>,
 }
 
-/// One earlier chat of Ghostex AI returned by `/api/chief` status `earlierChats`.
+/// One past chat of Ghostex AI, from `/api/chief` status `pastChats`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ChiefEarlierChat {
     pub(super) project_id: String,
     pub(super) session_id: String,
     pub(super) title: String,
+    /// ISO time; empty when unknown.
+    pub(super) last_active_at: String,
+    /// It is restored to open it.
+    pub(super) closed: bool,
 }
 
 /// What this app knows of one computer's list.
@@ -180,21 +184,27 @@ impl GhostexGpuiApp {
                 })
             })
             .collect();
-        let earlier_chats = status["earlierChats"].as_array().map(|chats| {
-            chats
-                .iter()
-                .filter_map(|chat| {
-                    Some(ChiefEarlierChat {
-                        project_id: chat["projectId"].as_str()?.to_string(),
-                        session_id: chat["sessionId"].as_str()?.to_string(),
-                        title: chat["title"]
-                            .as_str()
-                            .unwrap_or(super::chief_row_view::CHIEF_LABEL)
-                            .to_string(),
+        // A computer from before `pastChats` says only the ones still open.
+        let earlier_chats = status["pastChats"]
+            .as_array()
+            .or(status["earlierChats"].as_array())
+            .map(|chats| {
+                chats
+                    .iter()
+                    .filter_map(|chat| {
+                        Some(ChiefEarlierChat {
+                            project_id: chat["projectId"].as_str()?.to_string(),
+                            session_id: chat["sessionId"].as_str()?.to_string(),
+                            title: chat["title"]
+                                .as_str()
+                                .unwrap_or(super::chief_row_view::CHIEF_LABEL)
+                                .to_string(),
+                            last_active_at: text(chat, "lastActiveAt").unwrap_or_default(),
+                            closed: chat["closed"] == true,
+                        })
                     })
-                })
-                .collect::<Vec<_>>()
-        });
+                    .collect::<Vec<_>>()
+            });
         let known = self
             .native_sidebar
             .chief_agents

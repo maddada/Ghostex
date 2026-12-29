@@ -112,7 +112,14 @@ pub(crate) fn show_copied_indicator(cx: &mut App) {
 /// one without the pointer ever being on its row.
 pub(crate) fn show_copied_name_indicator(name: &str, cx: &mut App) {
     let name = ghostex_i18n::tr(name);
-    let label = ghostex_i18n::tr_args("Copied {name}", &[("name", name)]);
+    show_copied_notice(
+        ghostex_i18n::tr_args("Copied {name}", &[("name", name)]),
+        cx,
+    );
+}
+
+/// The same with the whole notice given.
+pub(crate) fn show_copied_notice(label: String, cx: &mut App) {
     // No wider than the words need (a wide script's letters take twice the room), so the window
     // covers as little as it can of what is under it.
     let text: f32 = label

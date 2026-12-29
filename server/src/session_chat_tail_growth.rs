@@ -208,6 +208,16 @@ pub(crate) fn page_bytes(page: &SessionChatTailPage) -> u64 {
             .flatten()
             .map(String::len)
             .sum(),
+        SessionChatBlock::SoundRef {
+            path,
+            name,
+            failure,
+            ..
+        } => [path, name, failure]
+            .into_iter()
+            .flatten()
+            .map(String::len)
+            .sum(),
     };
     messages
         .iter()

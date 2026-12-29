@@ -29,7 +29,11 @@ mod process_owner;
 pub(crate) mod process_table_macos;
 mod prompt_line_clear;
 mod shell_prompt;
+#[cfg(windows)]
+mod shell_prompt_windows;
 pub(crate) use prompt_line_clear::session_line_clear_input;
+#[cfg(windows)]
+pub use shell_prompt_windows::{run_console_at_prompt_child, CONSOLE_AT_PROMPT_COMMAND};
 pub mod provider;
 mod read_text_suggestion;
 pub mod screen_capture;

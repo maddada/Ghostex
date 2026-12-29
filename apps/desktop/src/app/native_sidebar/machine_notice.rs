@@ -99,7 +99,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         #[cfg(not(ghostex_web))]
-        if crate::app::gx_store::linked::server(&notice.machine_id).is_some() {
+        if crate::app::gx_store::linked::link_only(&notice.machine_id).is_some() {
             // CDXC:RemoteMachines 2026-12-21 DECISION: Keep link notices out of the sidebar
             // (Q2138). Native chat shows connection errors. There is no SSH target to retry.
             return div().into_any_element();

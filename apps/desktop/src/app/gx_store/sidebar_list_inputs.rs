@@ -13,8 +13,8 @@
 //! publish; the channel replaced it in M4d part 2 step 3.
 
 use ghostex_gx_core::{
-    MachineTabInput, SessionSortMode, SidebarHostInputs, SidebarInputs, SidebarSettings,
-    SidebarUiState, UnavailableState,
+    MachineTabInput, OpenedLast, SessionSortMode, SidebarHostInputs, SidebarInputs,
+    SidebarSettings, SidebarUiState, UnavailableState,
 };
 use serde_json::Value;
 
@@ -52,6 +52,7 @@ pub(super) fn refresh_inputs(
     inputs: &mut SidebarInputs,
     cache: &mut InputsCache,
     ui: &SidebarUiState,
+    opened_last: OpenedLast,
     ui_generation: u64,
     settings: SidebarSettings,
     facts: &SidebarRuntimeFacts,
@@ -63,6 +64,7 @@ pub(super) fn refresh_inputs(
         cache.ui_generation = ui_generation;
         inputs.ui = ui.clone();
     }
+    inputs.ui.opened_last = opened_last;
     if cache.settings.as_ref() != Some(&settings) {
         cache.settings = Some(settings.clone());
         inputs.settings = settings;

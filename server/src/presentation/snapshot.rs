@@ -1180,9 +1180,11 @@ pub fn build_presentation_project_delta(
             "type": "projectRemoved",
         }));
     }
+    let mut row = project_presentation_project(&project);
+    crate::settings_sync::insert_main_computer(&mut row, repository.connection());
     Ok(json!({
         "domainProject": project,
-        "project": project_presentation_project(&project),
+        "project": row,
         "type": delta_type,
     }))
 }

@@ -1,7 +1,7 @@
 //! The Environment section's RAM row: how much memory the session's processes use right now.
 //!
 //! CDXC:SessionDetails 2026-11-02 WHY:
-//! The number is the titlebar Resources panel's session row, measured where the session runs so the web build, the phone and remote computers see it too: every process of the session's zmx daemon (`zmx run|attach|watch-title <name>`) and everything below it (agent, shells, tools), summed from macOS's phys_footprint ledger (Activity Monitor's Memory column) and from rss elsewhere. It is read with the panel's own poll, never on a timer of its own.
+//! The number is the titlebar Resources panel's session row, measured where the session runs so the web build, the phone and remote computers see it too: every process of the session's zmx daemon (`zmx run|attach|watch-title <name>`) and everything below it (agent, shells, tools), summed from macOS's phys_footprint ledger (Activity Monitor's Memory column) and from rss elsewhere. A Native Codex chat's commands run below the Codex such chats share, not below its zmx, so they are looked up there (acp/codex_share/processes.rs); that Codex itself is no single chat's. It is read with the panel's own poll, never on a timer of its own.
 //! SEE-ALSO: apps/desktop/src/app/titlebar/resources_snapshot.rs (the Resources panel's session rows), apps/desktop/src/app/helpers/titlebar/resource_monitor.rs (the same ledger read).
 
 use std::collections::{HashMap, HashSet};
@@ -221,19 +221,34 @@ fn linux_pss_bytes(pid: u32) -> Option<u64> {
     None
 }
 
+/// The session a process was started in.
+#[cfg(unix)]
+fn session_of(pid: u32) -> Option<String> {
+    crate::accounts::process_launch(pid.into())?
+        .environment
+        .into_iter()
+        .find(|(name, _)| name == "ZMX_SESSION")
+        .map(|(_, session)| session)
+}
+
 #[cfg(unix)]
 fn memory_bytes_from_table(processes: &[Process], zmx_name: &str) -> Option<u64> {
     let mut tree = session_tree(processes, zmx_name);
+    let table: Vec<_> = processes
+        .iter()
+        .map(|process| (process.pid, process.ppid, process.command.as_str()))
+        .collect();
+    let mut queue: Vec<u32> =
+        crate::acp::shared_codex_processes::shared_codex_commands(&table, session_of)
+            .into_iter()
+            .filter(|(_, session)| session == zmx_name)
+            .map(|(pid, _)| pid)
+            .collect();
+    let mut seen: HashSet<u32> = tree.iter().copied().collect();
+    // Include detached `ppid == 1` processes tagged with `ZMX_SESSION=<zmx_name>`.
     #[cfg(target_os = "linux")]
     {
-        // Include detached `ppid == 1` processes tagged with `ZMX_SESSION=<zmx_name>` and their trees.
-        let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
-        for process in processes {
-            children.entry(process.ppid).or_default().push(process.pid);
-        }
-        let mut seen: HashSet<u32> = tree.iter().copied().collect();
         let prefix = format!("ZMX_SESSION={zmx_name}");
-        let mut queue = Vec::new();
         for process in processes {
             if process.ppid != 1 || seen.contains(&process.pid) {
                 continue;
@@ -247,11 +262,16 @@ fn memory_bytes_from_table(processes: &[Process], zmx_name: &str) -> Option<u64>
                 }
             }
         }
-        while let Some(pid) = queue.pop() {
-            if seen.insert(pid) {
-                tree.push(pid);
-                queue.extend(children.get(&pid).into_iter().flatten().copied());
-            }
+    }
+    // Each with what runs below it.
+    let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+    for process in processes {
+        children.entry(process.ppid).or_default().push(process.pid);
+    }
+    while let Some(pid) = queue.pop() {
+        if seen.insert(pid) {
+            tree.push(pid);
+            queue.extend(children.get(&pid).into_iter().flatten().copied());
         }
     }
     if tree.is_empty() {

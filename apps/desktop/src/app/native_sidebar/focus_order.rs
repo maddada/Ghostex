@@ -467,16 +467,8 @@ impl GhostexGpuiApp {
             // Enter on a session row: after the row's own click, which selected the session once,
             // the keyboard follows the session it opened.
             .when(session_row, |element| {
-                element.on_click(cx.listener(|_, event: &gpui::ClickEvent, window, cx| {
-                    if let gpui::ClickEvent::Keyboard(click) = event
-                        && click.button == gpui::KeyboardButton::Enter
-                    {
-                        cx.defer_in(window, |app, window, cx| {
-                            if app.native_sidebar_stop_focused(window) {
-                                app.sidebar_keyboard_open_session_surface(window, cx);
-                            }
-                        });
-                    }
+                element.on_click(cx.listener(|app, event: &gpui::ClickEvent, window, cx| {
+                    app.sidebar_keyboard_follow_opened(event, window, cx);
                 }))
             });
         let focused = stops.focused.clone();

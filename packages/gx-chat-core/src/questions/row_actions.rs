@@ -69,7 +69,7 @@ pub(super) fn press(
             )
         }
         ActionKind::CancelQuestion => later::cancel(state, id()),
-        ActionKind::MarkQuestionAnswered => later::mark_answered(state, id()),
+        ActionKind::MarkQuestionAnswered => later::mark_answered(state, context, id()),
         ActionKind::QuestionsReply => later::reply(
             state,
             context,

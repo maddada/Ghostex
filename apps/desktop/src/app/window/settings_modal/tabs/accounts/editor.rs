@@ -1,5 +1,7 @@
-//! Account detail. The header opens the name and session badge fields immediately below it.
-//! Status, usage, preferences and management follow the account identity.
+//! An account's page. The header opens the name and session badge fields immediately below it.
+//!
+//! CDXC:Settings 2026-12-28 DECISION:
+//! User picked "New" for the account page on the page of drawings: three groups, Usage, When Ghostex uses it and Sign-ins (sign_ins.rs), with Start a chat in the header and Advanced and Remove last. How the account is used is said once, by the Use this account menu, so the header's "Auto-switch on/off" tag (2026-10-14) is gone and its quiet line says how the account stands. Supersedes the Preferences, Website, Start work, Computers and one-year sign-in cards.
 //!
 //! CDXC:AgentProviders 2026-10-01 DECISION:
 //! User: drop the Save changes button and apply edits right away. The name and indicator save when
@@ -13,12 +15,13 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
-    ButtonVariant, FieldStates, RowSpec, SizedButtonSize, SizedButtonVariant, setting_row,
-    settings_button, settings_icon, settings_list_item, settings_section, settings_select,
+    FieldStates, ROW_MIN_HEIGHT, ROW_PADDING_X, RowSpec, SizedButtonSize, SizedButtonVariant,
+    setting_row, settings_icon, settings_list_item, settings_section, settings_select,
     settings_sized_button, settings_text_input, switch_control, tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use super::data::{Account, helper_label, normalize_account_indicator_input};
+use super::rows::standing_words;
 use super::widgets::{TagTone, account_badge, account_mark, account_text, status_tag};
 use super::{AccountsTab, Pane};
 use gpui::prelude::FluentBuilder as _;
@@ -32,7 +35,7 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::json;
 
 /// The width of every text field and menu in the detail pane.
-pub(crate) const DETAIL_CONTROL_WIDTH: f32 = 184.0;
+pub(crate) const DETAIL_CONTROL_WIDTH: f32 = 194.0;
 /// The detail pane's side padding; its rows use it as their inset.
 pub(crate) const DETAIL_INSET: f32 = 16.0;
 
@@ -226,7 +229,7 @@ impl AccountsTab {
         );
         let edit_id = id.clone();
         let focus_name = name_input.clone();
-        let more = settings_sized_button(
+        let edit = settings_sized_button(
             p,
             "account-profile-edit",
             if draft.editing {
@@ -257,8 +260,15 @@ impl AccountsTab {
             },
             cx,
         );
-        let mut blocks: Vec<AnyElement> =
-            vec![self.render_detail_header(p, account, &draft, connected, hide, more, cx)];
+        let buttons = [Some(edit), self.start_chat_button(p, account, cx)];
+        let mut blocks: Vec<AnyElement> = vec![self.render_detail_header(
+            p,
+            account,
+            &draft,
+            connected,
+            hide,
+            buttons.into_iter().flatten().collect(),
+        )];
         if draft.editing {
             let name = setting_row(
                 p,
@@ -284,7 +294,8 @@ impl AccountsTab {
         if account.user_disabled() {
             blocks.push(
                 div()
-                    .p(px(12.0))
+                    .px(px(ROW_PADDING_X))
+                    .py(px(12.0))
                     .rounded(px(MODAL_RADIUS_CONTROL))
                     .border_1()
                     .border_color(hsla(p.hairline))
@@ -350,7 +361,8 @@ impl AccountsTab {
             blocks.push(
                 h_flex()
                     .gap(px(12.0))
-                    .p(px(12.0))
+                    .px(px(ROW_PADDING_X))
+                    .py(px(12.0))
                     .items_center()
                     .rounded(px(MODAL_RADIUS_CONTROL))
                     .border_1()
@@ -402,7 +414,7 @@ impl AccountsTab {
         } else if connected {
             blocks.push(
                 div()
-                    .px(px(DETAIL_INSET))
+                    .px(px(2.0))
                     .child(status_tag(
                         p,
                         "Connected. Usage is up to date.",
@@ -412,19 +424,19 @@ impl AccountsTab {
             );
         }
         blocks.extend(self.detail_usage(p, account, window, cx));
-        blocks.extend(self.render_computers_section(p, account, cx));
-        blocks.extend(self.render_long_token_section(p, account, window, cx));
-        blocks.push(self.render_detail_rows(p, account, accounts, &draft, busy, hide, window, cx));
+        blocks.extend(self.render_uses(p, account, busy, window, cx));
+        blocks.extend(self.render_sign_ins(p, account, cx));
+        blocks.extend(self.render_last_rows(p, account, accounts, &draft, busy, hide, window, cx));
         v_flex()
             .id(SharedString::from(format!("account-{id}-detail")))
             .w_full()
-            .pt(px(DETAIL_INSET))
-            .gap(px(14.0))
+            .pt(px(4.0))
+            .gap(px(24.0))
             .children(blocks)
             .into_any_element()
     }
 
-    /// The badge, name, email, sessions and the account's tag.
+    /// The badge, the name, who and how the account is, and its buttons.
     fn render_detail_header(
         &self,
         p: &SettingsPalette,
@@ -432,8 +444,7 @@ impl AccountsTab {
         draft: &EditorDraft,
         connected: bool,
         hide: bool,
-        more: AnyElement,
-        cx: &gpui::App,
+        buttons: Vec<AnyElement>,
     ) -> AnyElement {
         let id = account.id();
         let badge = if draft.indicator.is_empty() {
@@ -444,55 +455,25 @@ impl AccountsTab {
         let subtitle = {
             let email = account.email();
             let label = super::data::provider_label(&account.provider());
-            if email.is_empty() || email == account.name() {
-                label.to_string()
-            } else {
-                format!("{label} · {}", account_text(&email, hide))
+            let mut parts = vec![label.to_string()];
+            if !email.is_empty() && email != account.name() {
+                parts.push(account_text(&email, hide));
             }
+            if connected && !account.needs_sign_in() {
+                parts.push(tr_text("Connected").to_string());
+            } else {
+                parts.extend(standing_words(account).map(|words| tr_text(words).to_string()));
+            }
+            parts.join(" · ")
         };
-        // CDXC:AgentProviders 2026-10-14 DECISION: User picked an "Auto-switch on/off" tag instead of the Automatic or Manual label with its info icon (supersedes the 2026-09-09 label). The tag's tooltip explains it.
-        let tag = if account.user_disabled() {
-            status_tag(p, "Paused", TagTone::Warning)
-        } else if connected && !account.needs_sign_in() {
-            status_tag(p, "Connected", TagTone::Success)
-        } else if account.needs_sign_in() {
-            // Neutral: the card under the header already asks for the sign-in (finding 12).
-            status_tag(p, "Signed out", TagTone::Off)
-        } else if account.eligible() {
-            status_tag(p, "Auto-switch on", TagTone::On)
-        } else {
-            status_tag(p, "Auto-switch off", TagTone::Off)
-        };
-        let tag_tip = if account.user_disabled() {
-            "You paused this account. Set Use this account to Automatically or Manual to use it again.".to_string()
-        } else if account.synced_from().is_some() {
-            self.here_or_there(
-                "Sign in on this computer to use this account here.",
-                |name| {
-                    ghostex_i18n::tr_args(
-                        "Sign in on {computer} to use this account there.",
-                        &[("computer", name)],
-                    )
-                },
-                cx,
-            )
-        } else if account.needs_sign_in() {
-            "Reconnect this account to read its usage and use it again.".to_string()
-        } else if account.eligible() {
-            "Ghostex can move a session to this account when another account hits its limit."
-                .to_string()
-        } else {
-            "Ghostex uses this account only when you pick it. Automatic switching skips it."
-                .to_string()
-        };
-        // CDXC:AgentProviders 2026-10-08 DECISION: User: show why gxserver set an account to Manual, as a short line under its Automatic/Manual status ("Subscription access disabled"), with the full reason in its tooltip. Since 2026-10-14 the line sits under the Auto-switch off tag.
+        // CDXC:AgentProviders 2026-10-08 DECISION: User: show why gxserver set an account to Manual, as a short line under its Automatic/Manual status ("Subscription access disabled"), with the full reason in its tooltip. Since 2026-12-28 the line stands under the account's name.
         let disabled = account.disabled_reason().filter(|_| !account.eligible() && !account.user_disabled()).map(|reason| {
             div()
                 .id(SharedString::from(format!("account-{id}-disabled-reason")))
                 .text_size(px(11.5))
                 .text_color(hsla(p.destructive))
                 .tooltip(tooltip_text(format!(
-                    "{reason} Ghostex turned Auto-switch off for this account. Set Use this account back to Automatically, reconnect it, or pick it for a session when its access works again."
+                    "{reason} Ghostex only uses this account when you pick it now. Set Use this account back to Automatically, reconnect it, or pick it for a session when its access works again."
                 )))
                 .child(ghostex_i18n::tr("Subscription access disabled"))
         });
@@ -539,22 +520,16 @@ impl AccountsTab {
                             .line_height(px(17.0))
                             .text_color(hsla(p.muted))
                             .child(subtitle),
-                    ),
-            )
-            .child(
-                v_flex()
-                    .flex_shrink_0()
-                    .items_end()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("account-{id}-status")))
-                            .tooltip(tooltip_text(tag_tip))
-                            .child(tag),
                     )
                     .children(disabled),
             )
-            .child(more)
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .ml_auto()
+                    .gap(px(8.0))
+                    .children(buttons),
+            )
             .into_any_element()
     }
 
@@ -672,147 +647,61 @@ impl AccountsTab {
         )
     }
 
-    /// "claude.ai in Ghostex": whether this account's own Browser profile is signed in to
-    /// claude.ai, with Sign in to claude.ai or Sign out (CDXC:ClaudeCloud in
-    /// app/claude_cloud_page.rs). Ghostex learns it from the account's claude.ai pages.
-    fn render_claude_ai_row(
-        &mut self,
+    /// Start a chat on this account, on this computer only.
+    fn start_chat_button(
+        &self,
         p: &SettingsPalette,
         account: &Account,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let id = account.id();
-        let signin = claude_ai_signin(&id);
-        let (description, signed_in) = match &signin {
-            Some(Some(email)) => (
-                format!("Signed in as {email}. Its cloud sessions open here."),
-                true,
-            ),
-            Some(None) => (
-                "Not signed in. Its cloud sessions' pages ask you to sign in.".to_string(),
-                false,
-            ),
-            None => (
-                "Not checked yet. Sign in once so this account's cloud sessions open in Ghostex."
-                    .to_string(),
-                false,
-            ),
-        };
-        let waiting = super::claude_ai_wait::waiting(&id, signed_in);
-        if waiting {
-            self.watch_claude_ai_sign_ins(cx);
+    ) -> Option<AnyElement> {
+        if self.client.read(cx).machine().is_some()
+            || account.user_disabled()
+            || account.status() != "ready"
+        {
+            return None;
         }
-        let (name, email) = (account.name(), account.email());
-        let button = if signed_in {
-            let id = id.clone();
-            settings_button(
-                p,
-                SharedString::from(format!("account-editor-{id}-claude-ai-signout")),
-                "Sign out",
-                None,
-                ButtonVariant::Outline,
-                false,
-                None,
-                move |page: &mut Self, _window, cx| {
-                    super::super::super::store::post_store_message(
-                        &page.store,
-                        json!({ "type": "signOutClaudeAccountFromClaudeAi", "accountId": id }),
-                        cx,
-                    );
-                },
-                cx,
-            )
-        } else {
-            let id = id.clone();
-            settings_button(
-                p,
-                SharedString::from(format!("account-editor-{id}-claude-ai-signin")),
-                "Sign in to claude.ai",
-                None,
-                ButtonVariant::Outline,
-                false,
-                None,
-                move |page: &mut Self, _window, cx| {
-                    super::claude_ai_wait::start(&id);
-                    page.watch_claude_ai_sign_ins(cx);
-                    super::super::super::store::post_store_message(
-                        &page.store,
-                        json!({
-                            "type": "signInClaudeAccountToClaudeAi",
-                            "accountId": id,
-                            "name": name,
-                            "email": email,
-                            "machineId": page.store.read(cx).picked_machine(),
-                        }),
-                        cx,
-                    );
-                },
-                cx,
-            )
-        };
-        setting_row(
+        let (agent, id) = (account.provider(), account.id());
+        let block = self.chat_launch_block(cx);
+        Some(settings_sized_button(
             p,
-            SharedString::from(format!("account-editor-{}-claude-ai", account.id())),
-            RowSpec::new("claude.ai in Ghostex").description(description),
+            SharedString::from(format!("account-{id}-start-chat")),
+            "Start a chat",
             None,
-            h_flex()
-                .gap(px(8.0))
-                .items_center()
-                .when(waiting, |row| {
-                    row.child(
-                        div()
-                            .id(SharedString::from(format!(
-                                "account-editor-{}-claude-ai-waiting",
-                                account.id()
-                            )))
-                            .flex()
-                            .tooltip(tooltip_text(super::claude_ai_wait::WAITING_TOOLTIP))
-                            .child(super::connect::spinner(
-                                format!("account-editor-{}-claude-ai-spinner", account.id()),
-                                p.muted,
-                            )),
-                    )
-                })
-                .child(button)
-                .into_any_element(),
+            None,
+            SizedButtonVariant::Primary,
+            SizedButtonSize::Sm,
+            block.is_some(),
+            block,
+            move |page: &mut Self, window, cx| page.start_chat_on(&agent, &id, window, cx),
             cx,
-        )
+        ))
     }
 
-    /// Preferences and account management.
-    #[allow(clippy::too_many_arguments)]
-    fn render_detail_rows(
+    /// When Ghostex uses it: how, whether every new chat starts on it, its usage in the sidebar,
+    /// and the chat Settings was opened from.
+    fn render_uses(
         &mut self,
         p: &SettingsPalette,
         account: &Account,
-        accounts: &[Account],
-        draft: &EditorDraft,
         busy: bool,
-        hide: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let id = account.id();
-        let mut rows: Vec<AnyElement> = Vec::new();
-        let enabled = !account.user_disabled();
-        let mut groups = Vec::new();
-        rows.push(self.render_use_row(p, account, busy, window, cx));
-        // Show usage in the sidebar means nothing while the account is paused.
-        if enabled {
-            // Show usage in the sidebar.
-            let shown = account.show_in_titlebar();
+    ) -> Option<AnyElement> {
+        let mut rows = vec![self.render_use_row(p, account, busy, window, cx)];
+        if !account.user_disabled() {
+            rows.extend(self.always_start_row(p, account, busy, cx));
+            let id = account.id();
             let sidebar_account = account.clone();
             rows.push(setting_row(
                 p,
                 SharedString::from(format!("account-editor-{id}-sidebar")),
-                RowSpec::new("Show usage in the sidebar")
-                    .hint("Hiding the meter keeps the account saved."),
+                RowSpec::new("Show its usage in the sidebar"),
                 None,
                 switch_control(
                     p,
                     SharedString::from(format!("account-editor-{id}-sidebar-switch")),
-                    "Show usage in the sidebar",
-                    shown,
+                    "Show its usage in the sidebar",
+                    account.show_in_titlebar(),
                     busy,
                     Some("Accounts are being updated.".into()),
                     move |page: &mut Self, next, _window, cx| {
@@ -822,96 +711,90 @@ impl AccountsTab {
                 ),
                 cx,
             ));
+            rows.extend(self.chat_row(p, Some(account), cx));
         }
-        let data = self.client.read(cx).data.clone();
-        if let Some(data) = &data
-            && let Some(starts) = self.render_start_rows(p, account, data, cx)
-        {
-            rows.extend(starts);
+        settings_section(p, "When Ghostex uses it", None, None, rows)
+            .map(IntoElement::into_any_element)
+    }
+
+    /// Every new chat of this agent starts on the account while it is on; off goes back to the
+    /// automatic choice (New chats start on, in rules.rs).
+    fn always_start_row(
+        &mut self,
+        p: &SettingsPalette,
+        account: &Account,
+        busy: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let provider: &'static str = if account.provider() == "claude" {
+            "claude"
+        } else {
+            "codex"
+        };
+        let id = account.id();
+        let hide = self.hide_emails(cx);
+        let data = self.client.read(cx).data.as_ref()?;
+        let choice = data.new_session_choice(provider);
+        let on = choice["rule"] == "pinned" && choice["id"] == id.as_str();
+        if !on && account.status() != "ready" {
+            return None;
         }
-        groups.extend(settings_section(
+        let label = match provider {
+            "claude" => "Always start new Claude chats here",
+            _ => "Always start new Codex chats here",
+        };
+        let hint = if on {
+            "Chats already open stay on their accounts.".to_string()
+        } else {
+            let now = self.new_chats_label(data, provider, hide);
+            ghostex_i18n::tr_args("Now: {account}", &[("account", &now)])
+        };
+        Some(setting_row(
             p,
-            "Preferences",
+            SharedString::from(format!("account-editor-{id}-always")),
+            RowSpec::new(label).hint(hint),
             None,
-            None,
-            std::mem::take(&mut rows),
-        ));
-        if enabled && self.client.read(cx).machine().is_none() {
-            if account.provider() == "claude" && !cfg!(target_arch = "wasm32") {
-                rows.push(self.render_claude_ai_row(p, account, cx));
-            }
-            #[cfg(not(ghostex_web))]
-            if account.provider() == "codex" && crate::app::claude_web::WebPlace::Codex.enabled() {
-                let web_id = account.id();
-                let open = settings_sized_button(
-                    p,
-                    "account-open-chatgpt",
-                    "Open ChatGPT",
-                    None,
-                    None,
-                    SizedButtonVariant::Outline,
-                    SizedButtonSize::Sm,
-                    false,
-                    None,
-                    move |page: &mut Self, window, cx| {
-                        super::super::super::store::post_store_message(
-                            &page.store,
-                            json!({"type":"openCodexAccountWebsite","accountId":web_id}),
-                            cx,
-                        );
-                        page.return_to_work(window, cx);
-                    },
-                    cx,
-                );
-                rows.push(settings_list_item(p,None,None,"ChatGPT",Some(div().child("Sign in or sign out in Codex Web. This login is separate from the agent.").into_any_element()),Some(open)));
-            }
-            groups.extend(settings_section(
+            switch_control(
                 p,
-                "Website",
-                None,
-                None,
-                std::mem::take(&mut rows),
-            ));
-        }
-        if let Some(data) = &data {
-            groups.extend(self.chat_start_section(p, account, data, cx));
-        }
-        // During a night cover the card at the top has this button.
-        if enabled && !account.needs_sign_in() && account.on_token_since().is_none() {
-            let login = account.clone();
-            let button = settings_sized_button(
-                p,
-                "account-reauth",
-                "Sign in again",
-                None,
-                None,
-                SizedButtonVariant::Outline,
-                SizedButtonSize::Sm,
+                SharedString::from(format!("account-editor-{id}-always-switch")),
+                label,
+                on,
                 busy,
-                None,
-                move |page: &mut Self, _, cx| page.start_reconnect(&login, cx),
+                Some("Accounts are being updated.".into()),
+                move |page: &mut Self, next, _window, cx| {
+                    let choice = if next {
+                        json!({ "rule": "pinned", "id": id })
+                    } else {
+                        json!({ "rule": "auto" })
+                    };
+                    page.account_request(
+                        json!({ "operation": "defaultAccount", "provider": provider, "choice": choice }),
+                        None,
+                        cx,
+                    );
+                },
                 cx,
-            );
-            rows.push(settings_list_item(
-                p,
-                None,
-                None,
-                "Refresh this login",
-                Some(
-                    div()
-                        .child(match account.sign_in_ends() {
-                            Some(ends) => {
-                                format!("{ends}. Signing in again keeps this account's settings.")
-                            }
-                            None => "Keep the same identity and preferences.".to_string(),
-                        })
-                        .into_any_element(),
-                ),
-                Some(button),
-            ));
-        }
-        // Keep the destructive action outside the number swap group. A synced
-        // account without a local slot cannot participate in a swap.
+            ),
+            cx,
+        ))
+    }
+
+    /// The rare things at the end: the account's number under Advanced, and Remove.
+    #[allow(clippy::too_many_arguments)]
+    fn render_last_rows(
+        &mut self,
+        p: &SettingsPalette,
+        account: &Account,
+        accounts: &[Account],
+        draft: &EditorDraft,
+        busy: bool,
+        hide: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let id = account.id();
+        let mut rows: Vec<AnyElement> = Vec::new();
+        // A synced account without a local slot has no number to swap.
         let can_swap = !account.selector().is_empty()
             && accounts
                 .iter()
@@ -923,8 +806,8 @@ impl AccountsTab {
                 h_flex()
                     .id(SharedString::from(format!("account-editor-{id}-advanced")))
                     .w_full()
-                    .min_h(px(44.0))
-                    .px(px(20.0))
+                    .min_h(px(ROW_MIN_HEIGHT))
+                    .px(px(ROW_PADDING_X))
                     .gap(px(8.0))
                     .items_center()
                     .cursor_pointer()
@@ -969,20 +852,13 @@ impl AccountsTab {
                     self.render_number_row(p, account, accounts, draft, busy, hide, window, cx),
                 );
             }
-            groups.extend(settings_section(
-                p,
-                "Manage",
-                None,
-                None,
-                std::mem::take(&mut rows),
-            ));
         }
+        let mut blocks: Vec<AnyElement> = Vec::new();
         if draft.remove {
-            groups.push(
-                div()
-                    .w_full()
-                    .child(self.render_remove_confirmation(p, account, busy, hide, cx)),
+            blocks.extend(
+                settings_section(p, "", None, None, rows).map(IntoElement::into_any_element),
             );
+            blocks.push(self.render_remove_confirmation(p, account, busy, hide, cx));
         } else {
             let remove_id = account.id();
             let remove = settings_sized_button(
@@ -1015,19 +891,11 @@ impl AccountsTab {
                 ),
                 Some(remove),
             ));
-            groups.extend(settings_section(
-                p,
-                if can_swap { "" } else { "Manage" },
-                None,
-                None,
-                rows,
-            ));
+            blocks.extend(
+                settings_section(p, "", None, None, rows).map(IntoElement::into_any_element),
+            );
         }
-        v_flex()
-            .w_full()
-            .gap(px(16.))
-            .children(groups)
-            .into_any_element()
+        blocks
     }
 
     fn render_badge_row(
@@ -1300,7 +1168,8 @@ impl AccountsTab {
                 v_flex()
                     .w_full()
                     .gap(px(8.0))
-                    .p(px(12.0))
+                    .px(px(ROW_PADDING_X))
+                    .py(px(12.0))
                     .rounded(px(MODAL_RADIUS_CONTROL))
                     .border_1()
                     .border_color(hsla(css_fade(p.destructive, 0.35)))
@@ -1338,38 +1207,6 @@ impl AccountsTab {
         }
         column.into_any_element()
     }
-}
-
-/// What the app last saw of a Claude account's claude.ai sign-in (`claude-cloud-signins.json`,
-/// written by app/claude_cloud_page.rs): `Some(Some(email))` signed in, `Some(None)` signed out,
-/// `None` not seen yet. Read again only when the file changes.
-fn claude_ai_signin(account_id: &str) -> Option<Option<String>> {
-    thread_local! {
-        static CACHE: std::cell::RefCell<(Option<std::time::SystemTime>, serde_json::Value)> =
-            std::cell::RefCell::new((None, serde_json::Value::Null));
-    }
-    let path = ghostex_paths::GhostexPaths::resolve()
-        .state_dir
-        .join("claude-cloud-signins.json");
-    let modified = std::fs::metadata(&path)
-        .and_then(|meta| meta.modified())
-        .ok();
-    CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if cache.0 != modified {
-            cache.1 = std::fs::read_to_string(&path)
-                .ok()
-                .and_then(|text| serde_json::from_str(&text).ok())
-                .unwrap_or(serde_json::Value::Null);
-            cache.0 = modified;
-        }
-        cache.1.get(account_id).map(|entry| {
-            entry
-                .get("email")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string)
-        })
-    })
 }
 
 /// A select with no value shows its placeholder ("Swap with…") in the muted tone; the label sits

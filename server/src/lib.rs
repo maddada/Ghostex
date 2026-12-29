@@ -90,10 +90,13 @@ pub mod gbots;
 pub mod ghostex_apps;
 pub(crate) mod ghostex_way_page;
 pub mod no_project;
+pub(crate) mod page_search;
 pub mod project_chat;
 pub(crate) mod search_names;
 /// `gxserver __draw-ghostex-app-icon`, the child that draws an agent's SVG icon (ghostex_apps/icon.rs).
 pub use ghostex_apps::icon::{run_draw_icon_child, DRAW_ICON_COMMAND};
+#[cfg(windows)]
+pub use zmx::{run_console_at_prompt_child, CONSOLE_AT_PROMPT_COMMAND};
 pub(crate) mod computer_load;
 pub(crate) mod freefall;
 #[path = "ghostex_cli/shared.rs"]
@@ -356,6 +359,7 @@ pub(crate) mod session_chat_skill_invocation;
 pub(crate) mod session_chat_skill_variants;
 pub mod session_chat_skills;
 pub(crate) mod session_chat_slow_start;
+mod session_chat_sounds;
 pub(crate) mod session_chat_start_failure;
 pub(crate) mod session_chat_status_line;
 pub mod session_chat_stream;
@@ -378,6 +382,7 @@ pub mod session_chat_zcode;
 pub mod session_chat_zcode_question;
 pub mod session_close_log;
 pub(crate) mod session_details;
+pub(crate) mod session_draft_start;
 pub(crate) mod session_files_links;
 pub mod session_git_status;
 pub mod session_handovers;

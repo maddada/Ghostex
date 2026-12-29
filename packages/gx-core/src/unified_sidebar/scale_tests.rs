@@ -86,6 +86,7 @@ fn group(project: &str, origin: &str, sessions: Vec<SessionRow>) -> GroupView {
             moved_to: None,
         }),
         holds_active_session_group: false,
+        only_coordinator: None,
     }
 }
 

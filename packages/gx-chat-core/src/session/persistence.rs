@@ -118,8 +118,13 @@ pub fn kept_sends(state: &ChatState) -> Vec<KeptSend> {
 /// The sends [`kept_sends`] writes.
 pub(crate) fn sends_to_keep(state: &ChatState) -> impl Iterator<Item = &PendingSend> {
     let moving = state.menus.draft_worktree.moving_echo();
+    // An answer from the Inbox that gxserver has not taken yet is on the record of its own
+    // (`extras/coordinator_board/on_record.rs`): kept here it would come back as a sent message.
+    let answers = crate::extras::coordinator_board::bubbles_on_their_way(state);
     let sends = state.pending.sends.iter();
-    sends.filter(move |send| keeps(send) && moving != Some(send.id.as_str()))
+    sends.filter(move |send| {
+        keeps(send) && moving != Some(send.id.as_str()) && !answers.contains(&send.id)
+    })
 }
 
 /// Whether [`kept_sends`] keeps `send`.

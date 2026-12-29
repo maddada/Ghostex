@@ -435,10 +435,27 @@ pub(in crate::coordinators) fn rules_after_compaction(
     if !instructions.is_empty() {
         text.push_str(&format!("\n\n## Standing instructions\n\n{instructions}"));
     }
+    let shared_notes = super::super::project_shared::read_shared_memory(db, &key.0);
+    if !shared_notes.is_empty() {
+        text.push_str("\n\n## Shared project memory\n");
+        for note in &shared_notes {
+            let id = if note.id.is_empty() {
+                "PM"
+            } else {
+                note.id.as_str()
+            };
+            text.push_str(&format!("\n- [{id}] {}", note.text.trim()));
+        }
+    }
     if !record.memory.is_empty() {
         text.push_str("\n\n## Memory notes\n");
         for (index, note) in record.memory.iter().enumerate() {
-            text.push_str(&format!("\n{}. {}", index + 1, note.text.trim()));
+            let id = if note.id.is_empty() {
+                format!("M{}", index + 1)
+            } else {
+                note.id.clone()
+            };
+            text.push_str(&format!("\n- [{id}] {}", note.text.trim()));
         }
     }
     if let Some(pinned) = super::super::standing_rules::pinned_rules_block(db, key) {

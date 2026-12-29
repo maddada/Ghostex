@@ -237,6 +237,15 @@ impl GhostexGpuiApp {
             .map(shell_id)
     }
 
+    /// Whether another pane than this session's is in front. Never for one that is popped out.
+    pub(crate) fn island_is_behind(&self, session: TerminalSessionId) -> bool {
+        let front = self.islands.focused.filter(|_| self.islands_on());
+        let Some(id) = content_id(session) else {
+            return false;
+        };
+        front.is_some_and(|front| front != id) && !self.islands.popped.contains_key(&id)
+    }
+
     /// Brings the chats and terminals, the keyboard, the sidebar's selection and the saved layout in
     /// line with the strip. Nothing happens when they are.
     pub(crate) fn islands_reconcile(&mut self, cx: &mut Context<Self>) {
@@ -349,6 +358,10 @@ impl GhostexGpuiApp {
         });
         self.persist_shell_layout_state();
         cx.notify();
+        if self.islands_on() {
+            // The pane of a draft may have closed beside the one with the focus.
+            self.gx_store_prune_untouched_drafts(cx);
+        }
     }
 
     /// Islands left the screen: its chats keep what they hold and stop working, and its terminals say
@@ -402,7 +415,13 @@ impl GhostexGpuiApp {
                 .gx_store_main_chat_of(&key)
                 .or_else(|| self.islands.focused.and_then(opener));
             let key = main.unwrap_or(key);
-            if self.gx_store.session_in_front() != Some(&key) {
+            // The one that is there at a start is the user's own.
+            self.islands.opened.get_or_insert_with(|| key.clone());
+            // The row of a chat on its way may still be the picked one, also when the user goes back
+            // to the chat that was in front before.
+            let picked = self.gx_store.core.pending_focus();
+            let picked = picked.is_some_and(|row| *row != key);
+            if picked || self.gx_store.session_in_front() != Some(&key) {
                 self.gx_store_select_opened_session(&key, cx);
                 self.gx_store_persist_remembered_sessions(cx);
             }
@@ -487,7 +506,7 @@ impl GhostexGpuiApp {
             };
             // The computer was not connected yet when its chat was made.
             if let Some(machine_id) = machine_id
-                && let Some(target) = self.gpui_remote_gxserver_request_target(&machine_id)
+                && let Some(target) = self.gpui_remote_gxserver_chat_target(&machine_id)
             {
                 if let Some(base_url) = target.tunnel_origin() {
                     crate::app::gx_chat::set_endpoint(&machine_id, &base_url, &target.token);
@@ -548,7 +567,7 @@ impl GhostexGpuiApp {
             MachineId::Local => (crate::app::gx_chat::LOCAL_MACHINE_ID.to_string(), None),
             MachineId::Remote(machine_id) => (
                 machine_id.clone(),
-                self.gpui_remote_gxserver_request_target(machine_id),
+                self.gpui_remote_gxserver_chat_target(machine_id),
             ),
         };
         NativeChatConfig {
@@ -810,7 +829,8 @@ impl GhostexGpuiApp {
     }
 
     /// What the strip says and shows for each open session.
-    pub(super) fn island_faces(&self) -> HashMap<ContentId, Face> {
+    pub(super) fn island_faces(&self, cx: &gpui::App) -> HashMap<ContentId, Face> {
+        let playing = crate::app::sound_player::playing_now(cx);
         self.islands
             .contents
             .ids()
@@ -820,7 +840,13 @@ impl GhostexGpuiApp {
                     return Some((id, self.island_page_face(id, page)));
                 }
                 if let Some(view) = self.islands.contents.view(id) {
-                    return Some((id, self.island_view_face(id, view)));
+                    let face = self.island_view_face(id, view);
+                    let Some(row) = self.island_waits_for(id) else {
+                        return Some((id, face));
+                    };
+                    let mut waits = self.island_face(row, face.body);
+                    waits.terminal = self.island_waits(id) == Some(true);
+                    return Some((id, waits));
                 }
                 let key = self.islands.contents.key(id)?;
                 let failed = self.failed_start(key);
@@ -832,7 +858,16 @@ impl GhostexGpuiApp {
                     .or_else(|| self.island_terminal_pane(id).map(Body::Terminal));
                 // The popup draws it, also while its island still fades.
                 let body = body.filter(|_| !self.is_popped_out(id));
-                Some((id, self.island_face(key, body)))
+                let mut face = self.island_face(key, body);
+                face.heard = playing.as_ref().is_some_and(|playing| {
+                    let machine = key.machine.remote_id().unwrap_or("local");
+                    playing.starts_with(&crate::app::native_chat::sounds::chat_sound_prefix(
+                        machine,
+                        &key.project_id,
+                        &key.session_id,
+                    ))
+                });
+                Some((id, face))
             })
             .collect()
     }
@@ -865,6 +900,7 @@ impl GhostexGpuiApp {
                 view_rows: Vec::new(),
                 terminal: false,
                 page: None,
+                heard: false,
                 dot: None,
                 doing: None,
                 both: false,
@@ -905,6 +941,7 @@ impl GhostexGpuiApp {
                     .failed_start(key)
                     .is_some_and(|failed| failed.is_terminal()),
             page: None,
+            heard: false,
             dot: state.map(|(color, _)| color),
             doing: state.map(|(_, doing)| doing),
             both: !row.is_draft

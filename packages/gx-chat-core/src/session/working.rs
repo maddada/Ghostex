@@ -138,6 +138,7 @@ fn has_optimistic_send(state: &crate::state::ChatState) -> bool {
     let moving = state.menus.draft_worktree.moving_echo();
     state.pending.sends.iter().any(|entry| {
         entry.queued_prompt_id.is_none()
+            && entry.card != Some(crate::state::CardSend::Undoable)
             && !super::unrecorded::is_marked(entry)
             && moving != Some(entry.id.as_str())
             && leaving != Some(entry.id.as_str())

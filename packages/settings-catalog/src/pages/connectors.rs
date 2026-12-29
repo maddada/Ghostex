@@ -10,6 +10,7 @@ pub(crate) fn page() -> Page {
         sections: vec![
             map(),
             services(),
+            start(),
             composio(),
             executor(),
             cli_sign_ins(),
@@ -56,6 +57,25 @@ pub(crate) fn services() -> Section {
                 "executorApps",
                 "Executor apps",
                 "The apps the Executor CLI reaches, under Sign-ins; add apps and their accounts in Executor itself.",
+            ),
+        ],
+    )
+}
+
+pub(crate) fn start() -> Section {
+    section(
+        "start",
+        "When connectors start",
+        vec![
+            row(
+                "connectorsStartWhenUsed",
+                "Start connectors only when used",
+                "Many connectors are programs that start with every chat and stay in memory until it closes. With this on, each one starts the first time an agent uses it and stops after 10 minutes without use, so many open chats take much less memory. Agents see all their tools from the start.\n\nFor Claude and Codex chats on this computer, from the next time each one starts. Connectors on the web don't take memory here and stay as they are.",
+            ),
+            row(
+                "connectorsStartWithEveryChat",
+                "Start this one when used or with every chat",
+                "With every chat suits a connector that has to be ready before it is used, or that should keep something open while nobody uses it, like a browser window.",
             ),
         ],
     )
