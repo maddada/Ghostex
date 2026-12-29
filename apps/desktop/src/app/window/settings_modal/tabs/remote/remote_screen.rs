@@ -24,6 +24,7 @@ use super::super::super::search::{SectionSearch, should_show_setting};
 use super::super::mac_permissions::{mac_permissions_listed, open_mac_permission};
 use super::RemoteTab;
 use super::style::*;
+use super::your_devices::Answer;
 use ghostex_gx_protocol::mac_permissions::MacPermissionId;
 use ghostex_gx_protocol::remote_screen::RemoteScreenStatus;
 use gpui::prelude::FluentBuilder as _;
@@ -141,11 +142,15 @@ impl RemoteTab {
             cx,
             |this, answer, cx| {
                 this.remote_screen.answered = true;
+                let status: Result<RemoteScreenStatus, String> = answer
+                    .and_then(|value| serde_json::from_value(value).map_err(|e| e.to_string()));
+                if let Err(error) = &status {
+                    this.say_it_is_old(Answer::Screen, error, cx);
+                }
                 // An older gxserver has no Remote screen: the row then shows its switch only.
-                if let Ok(status) = answer
-                    .and_then(|value| serde_json::from_value(value).map_err(|e| e.to_string()))
-                {
+                if let Ok(status) = status {
                     this.remote_screen.status = Some(status);
+                    this.answered(Answer::Screen);
                     this.refresh_remote_screen_mic_if_shown(cx);
                     // The preview binary's Remote screen states scroll to the row once its rows
                     // are laid out (mod.rs `apply_preview_state`).
@@ -653,7 +658,7 @@ fn capture_row(
                 "remote-screen-reset-permission",
                 "Reset permission",
                 tab.remote_screen.resetting,
-                false,
+                !tab.is_fresh(Answer::Screen),
                 None,
                 |tab: &mut RemoteTab, _window, cx| tab.reset_remote_screen_permission(cx),
                 cx,
@@ -806,7 +811,7 @@ fn approved_device_rows(
                 format!("remote-screen-remove-{}", device.device_id),
                 "Remove",
                 removing,
-                false,
+                !tab.is_fresh(Answer::Screen),
                 None,
                 move |tab: &mut RemoteTab, _window, cx| {
                     tab.remove_remote_screen_device(device_id.clone(), cx)

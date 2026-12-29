@@ -10,6 +10,7 @@ use super::super::super::fields::steady::{keep_answer, last_answer};
 use super::super::super::fields::{
     ButtonSize, ButtonVariant, card_inset, settings_button_sized, settings_dialog_surface,
 };
+use super::super::super::model::SettingsTabId;
 use super::machine_dialog_list::{dialog_header, list_group, list_row, list_switch_row};
 use super::model::{PairedDevice, is_phone_platform};
 use super::server_links::{LinkRow, rows_to_keep};
@@ -45,6 +46,15 @@ pub(crate) struct EasyFallback {
     pub(crate) locked: bool,
     /// What went wrong with the last change.
     pub(crate) error: String,
+}
+
+/// What the page asks this computer for, and draws from the last time until it answers.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Answer {
+    Paired,
+    Access,
+    Screen,
+    Links,
 }
 
 type SetAgents = Rc<dyn Fn(String, bool, &mut App)>;
@@ -102,6 +112,50 @@ impl RemoteTab {
         self.from_app = from_app;
     }
 
+    /// Whether this computer answered it since the page opened. Until then nothing that is drawn of
+    /// it can be pressed.
+    pub(super) fn is_fresh(&self, answer: Answer) -> bool {
+        self.fresh.contains(&answer)
+    }
+
+    pub(super) fn answered(&mut self, answer: Answer) {
+        self.fresh.insert(answer);
+    }
+
+    pub(super) fn set_paired_devices(&mut self, devices: Vec<PairedDevice>) {
+        self.paired_devices = Some(devices);
+        self.answered(Answer::Paired);
+    }
+
+    /// A read failed while the page draws `answer` from the last time: says so once, over the
+    /// window. Without anything to draw, or under Ways to connect, the page says it in its place.
+    pub(super) fn say_it_is_old(&mut self, answer: Answer, error: &str, cx: &mut Context<Self>) {
+        let drawn = match answer {
+            Answer::Paired => self.paired_devices.is_some(),
+            Answer::Screen => {
+                self.page == SettingsTabId::DevicesScreen && self.remote_screen.status.is_some()
+            }
+            _ => false,
+        };
+        if !drawn
+            || self.is_fresh(answer)
+            || self.page == SettingsTabId::DevicesPairing
+            || std::mem::replace(&mut self.said_old, true)
+        {
+            return;
+        }
+        let title = ghostex_i18n::tr("Can’t check right now");
+        self.store
+            .update(cx, |store, cx| store.toast("error", title, error, cx));
+    }
+
+    /// [`Self::computers_let_in`] as this computer said it since the page opened, for a question
+    /// about what stops.
+    pub(crate) fn computers_let_in_now(&self) -> Option<Vec<LetIn>> {
+        self.computers_let_in()
+            .filter(|_| self.is_fresh(Answer::Paired))
+    }
+
     /// The computers that can open this one, for the app's list. `None` until they are known.
     pub(crate) fn computers_let_in(&self) -> Option<Vec<LetIn>> {
         let devices = self.paired_devices.as_ref()?;
@@ -133,7 +187,7 @@ impl RemoteTab {
         cx: &mut Context<Self>,
     ) {
         if let Ok(devices) = super::model::read_paired_devices_result(answer) {
-            self.paired_devices = Some(devices);
+            self.set_paired_devices(devices);
             cx.notify();
         }
     }

@@ -12,6 +12,7 @@ use super::super::super::model::SettingsTabId;
 use super::super::super::page::PageBlock;
 use super::model::TailcatStatus;
 use super::style::*;
+use super::your_devices::Answer;
 use super::{CURRENT_MACHINE_SSH, RemoteTab, search_page_sections};
 use gpui::{AnyElement, Context, IntoElement, ParentElement as _, Styled as _, Window, div, px};
 use gpui_component::{h_flex, v_flex};
@@ -121,7 +122,7 @@ fn helper_missing_block(
                         28.0,
                         14.0,
                         None,
-                        !rpc,
+                        !rpc || tab.easy_connect.is_none(),
                         None,
                         |tab: &mut RemoteTab, _window, cx| tab.install_easy_connect_helper(cx),
                         cx,
@@ -205,7 +206,7 @@ pub(super) fn ssh_off_line(
                         28.0,
                         14.0,
                         None,
-                        !rpc || enabling,
+                        !rpc || enabling || !tab.is_fresh(Answer::Access),
                         None,
                         |tab: &mut RemoteTab, _window, cx| tab.enable_ssh_access(cx),
                         cx,
@@ -299,7 +300,7 @@ fn easy_connect_rows(
         "Easy Connect",
         is_on,
         // A switch left on without the helper can still be turned off.
-        !rpc || status.is_none() || (!binary_found && !is_on),
+        !rpc || tab.easy_connect.is_none() || (!binary_found && !is_on),
         None,
         |tab: &mut RemoteTab, checked, _window, cx| {
             tab.set_easy_connect_state(json!({ "enabled": checked, "kind": "setEnabled" }), cx);

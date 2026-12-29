@@ -73,8 +73,9 @@ pub(super) struct Panel {
     pub(super) notice: String,
     /// The notices said since the last press: a round that fails the same way again is quiet.
     pub(super) told: Vec<String>,
-    /// `shown` is from the last time Devices was open: only for drawing, a press asks again.
-    old: bool,
+    /// `shown` is from the last time Devices was open: only for drawing, a press asks again and no
+    /// question is asked from it.
+    pub(super) old: bool,
     /// The question on the screen (mesh_dialog.rs).
     pub(super) ask: Option<Ask>,
     pub(super) focus: Option<gpui::FocusHandle>,
