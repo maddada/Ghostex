@@ -256,8 +256,21 @@ fn read_computer(computer: &ConnectedComputer) -> Option<PresentationSnapshot> {
         }
         ask(LIST, wanted).ok()?
     };
-    let mut snapshot: PresentationSnapshot =
-        serde_json::from_value(answer.get_mut("snapshot")?.take()).ok()?;
+    mains_of(answer.get_mut("snapshot")?.take())
+}
+
+/// A computer's answer with only its main coordinators. A slim one has no `groups`, which a whole
+/// list always has.
+fn mains_of(mut answer: Value) -> Option<PresentationSnapshot> {
+    let answered = answer.as_object_mut()?;
+    answered.entry("groups").or_insert_with(|| json!([]));
+    let mut snapshot: PresentationSnapshot = match serde_json::from_value(answer) {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            eprintln!("[gxserver] could not read a computer's main coordinators: {error}");
+            return None;
+        }
+    };
     snapshot
         .sessions
         .rows
@@ -334,7 +347,10 @@ mod tests {
                 "2026-12-01T00:00:00.000Z",
                 Some("2026-12-20T10:00:00.000Z"),
             );
-            let others = vec![("S2b".to_string(), there, in_reach)];
+            // As another computer answers a slim question.
+            let mut answer = serde_json::to_value(there).unwrap();
+            answer.as_object_mut().unwrap().remove("groups");
+            let others = vec![("S2b".to_string(), mains_of(answer).unwrap(), in_reach)];
             work_out("S1a", here, others, ProjectJoining::default(), Some("P1"))
                 .pop()
                 .unwrap()
