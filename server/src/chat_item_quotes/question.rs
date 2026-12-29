@@ -2,13 +2,16 @@
 //! work item's ask, a Needs you to-do, a ```questions form (or one-click question) in the chat, a
 //! Live page's question. The quote under a message and `ghostex question show` both read it.
 
-use ghostex_gx_chat_core::transcript::item_references::{quoted_lines, QuotedItem};
+use ghostex_gx_chat_core::transcript::item_references::{
+    parse_question_href, quoted_lines, QuotedItem, QUESTION_LINK_SCHEME,
+};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
 use super::quote::{answer_words, local_time, local_time_ms, Scope, QUOTED_CHARS};
 use crate::coordinators::{list_work_items, parse_answers, SessionKey, WorkAsk, WorkItem};
 use crate::server::AppState;
+use crate::visual_pages::page_from_thread;
 
 /// Where a question lives.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -48,6 +51,8 @@ pub(super) struct FoundQuestion {
     command: String,
     choices: Vec<(String, bool)>,
     answer: Option<String>,
+    /// The thread that put a work item's ask on its coordinator's board.
+    asked_by: Option<SessionKey>,
 }
 
 impl FoundQuestion {
@@ -187,6 +192,50 @@ pub(super) fn find_question(
         .or_else(|| chat_question(state, db, scope, &tag))
 }
 
+/// Whether the chat itself asked every question `tags` names (`Q12`, `Q12.Q13`): one it holds, or,
+/// for a coordinator's thread, one it put on the coordinator's board or Live pages itself. Not the
+/// coordinator's own questions, which `question show` finds for its threads too. A tag nobody has
+/// counts, as there is nothing to print. Blocking.
+///
+/// CDXC:AgentSandbox 2026-12-29 DECISION:
+/// User (issue #2856): "`question show` works without asking only for the chat's own questions."
+pub(crate) fn asked_by_this_chat(
+    state: &AppState,
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    tags: &str,
+) -> bool {
+    let Some(reference) = parse_question_href(&format!(
+        "{QUESTION_LINK_SCHEME}{}",
+        tags.trim_start_matches('#')
+    )) else {
+        return false;
+    };
+    if reference
+        .session_id
+        .is_some_and(|named| named != session_id)
+    {
+        return false;
+    }
+    let scope = Scope::of(db, project_id, session_id);
+    reference.tags.iter().all(|tag| {
+        find_question(state, db, &scope, tag).is_none_or(|found| {
+            found.key == scope.own
+                || match found.source {
+                    Source::WorkItem => found.asked_by.as_ref() == Some(&scope.own),
+                    Source::Page => found.page.is_some_and(|(id, _)| {
+                        page_from_thread(&state.paths.root_dir, &id).is_some_and(|from| {
+                            from["projectId"] == scope.own.0.as_str()
+                                && from["sessionId"] == scope.own.1.as_str()
+                        })
+                    }),
+                    Source::NeedsYou | Source::Form => false,
+                }
+        })
+    })
+}
+
 /// The latest ask tagged `tag` among the work items of `key`.
 fn work_ask(db: &Connection, key: &SessionKey, tag: &str) -> Option<FoundQuestion> {
     let items = list_work_items(db, key).ok()?;
@@ -225,6 +274,10 @@ fn work_ask(db: &Connection, key: &SessionKey, tag: &str) -> Option<FoundQuestio
             })
             .collect(),
         answer: (!ask.answered.is_empty()).then(|| ask.answered.clone()),
+        asked_by: ask
+            .from_thread
+            .as_ref()
+            .map(|thread| (thread.project_id.clone(), thread.session_id.clone())),
     })
 }
 
@@ -251,6 +304,7 @@ fn todo(db: &Connection, key: &SessionKey, tag: &str) -> Option<FoundQuestion> {
             })
             .collect(),
         answer: (!todo.answer.is_empty()).then_some(todo.answer),
+        asked_by: None,
     })
 }
 
@@ -298,6 +352,7 @@ fn chat_question(
             command: String::new(),
             choices: found.choices,
             answer: answer.filter(|words| words != "skipped"),
+            asked_by: None,
         })
     })
 }

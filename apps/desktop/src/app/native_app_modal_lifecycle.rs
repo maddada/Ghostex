@@ -510,6 +510,9 @@ impl GhostexGpuiApp {
             GpuiAppModalKind::Feedback => {
                 self.open_gpui_feedback_modal(true, cx);
             }
+            GpuiAppModalKind::FlowHello => {
+                self.open_flow_hello_from_classic(cx);
+            }
             GpuiAppModalKind::ImportChats => {
                 self.open_gpui_import_chats_modal(cx);
             }
