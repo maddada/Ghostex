@@ -28,6 +28,8 @@ mod hub_setup;
 mod hub_wizard;
 mod hubs;
 mod hubs_intro;
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+mod kept_tests;
 mod list;
 mod long_token;
 mod manager;
@@ -575,6 +577,7 @@ impl AccountsTab {
         self.load_helper_tools(false, false, cx);
         // With the accounts, not once they are drawn: its card stands above them.
         if !self.sign_ins_denied(cx) && !self.store.read(cx).request().air {
+            self.year.visit();
             self.read_year(cx);
         }
     }

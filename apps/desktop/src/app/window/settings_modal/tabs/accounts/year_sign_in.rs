@@ -94,7 +94,7 @@ impl AccountsTab {
                 SizedButtonVariant::Outline
             },
             SizedButtonSize::Sm,
-            self.year.changing,
+            self.year.held(),
             None,
             move |page: &mut Self, window, cx| press(page, window, cx),
             cx,
@@ -282,6 +282,7 @@ impl AccountsTab {
                     Self::year_step(Step::Choose),
                 )
         };
+        let detail = self.year.unread_reason().unwrap_or(detail);
         let offered = action == "Set up…";
         let open = settings_sized_button(
             p,
@@ -295,7 +296,7 @@ impl AccountsTab {
                 SizedButtonVariant::Outline
             },
             SizedButtonSize::Sm,
-            false,
+            self.year.held(),
             None,
             move |page: &mut Self, window, cx| press(page, window, cx),
             cx,
@@ -750,7 +751,7 @@ impl AccountsTab {
             None,
             SizedButtonVariant::Primary,
             SizedButtonSize::Sm,
-            self.year.changing || picked.is_empty(),
+            self.year.held() || picked.is_empty(),
             picked
                 .is_empty()
                 .then(|| "Pick at least one computer.".into()),
@@ -1599,7 +1600,7 @@ impl AccountsTab {
             None,
             SizedButtonVariant::Primary,
             SizedButtonSize::Sm,
-            chosen.is_empty() || self.year.changing,
+            chosen.is_empty() || self.year.held(),
             None,
             {
                 let params = json!({ "operation": "longTokenBack", "accounts": chosen });
@@ -1775,7 +1776,7 @@ impl AccountsTab {
                     SizedButtonVariant::Primary
                 },
                 SizedButtonSize::Sm,
-                id.is_none(),
+                id.is_none() || self.year.held(),
                 id.is_none().then(|| "Pick the computer first.".into()),
                 move |page: &mut Self, window, cx| {
                     let Some(id) = id.clone() else {
