@@ -202,6 +202,9 @@ pub(crate) fn build_command(args: &[String]) -> CliResult<()> {
     fs::write(&out, html)
         .map_err(|error| CliError::Other(format!("Could not write {}: {error}", out.display())))?;
     println!("Wrote {}", out.display());
+    if let Some(note) = context_picture_note(&spec) {
+        println!("{note}");
+    }
     println!(
         "Next: ghostex visual check {0}, then ghostex show {0}",
         shell_word(&out.display().to_string())
@@ -448,6 +451,11 @@ fn build_section(
             "Section {number} needs at least two options or choices to pick from."
         ));
     }
+    if cards && section_is_verdict(section) {
+        return Err(format!(
+            "Section {number} asks a yes/change question (\"{question}\"): use \"choices\", not \"options\", and put any pictures in plain sections above it."
+        ));
+    }
     let mut values: Vec<String> = Vec::new();
     let mut choices = String::new();
     let mut row = String::new();
@@ -592,6 +600,11 @@ fn check_picks(sections: &[Value]) -> Result<(), String> {
                 "The \"pick\" of section {number} names the choice \"{choice}\", which the question \"{question}\" does not list: use that choice's \"value\"."
             ));
         }
+        if section_is_verdict(asked) {
+            return Err(format!(
+                "The \"pick\" of section {number} targets \"{question}\", which is a yes/change question rather than designs to choose between: remove \"pick\" and leave it as a plain section."
+            ));
+        }
         if let Some((_, choices)) = picks_per_question
             .iter_mut()
             .find(|(asked_name, _)| *asked_name == question)
@@ -611,6 +624,317 @@ fn check_picks(sections: &[Value]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Whether `section`'s question is a yes/change verdict or single-choice acknowledgement
+/// (mirroring `isVerdictLabels` in `server/src/visual_pages/kit.rs`).
+fn section_is_verdict(section: &Value) -> bool {
+    if section.get("multiple").and_then(Value::as_bool) == Some(true) {
+        return false;
+    }
+    let labels: Vec<String> = ["options", "choices"]
+        .iter()
+        .filter_map(|key| section.get(*key).and_then(Value::as_array))
+        .flatten()
+        .filter_map(|item| text(item, "title").or_else(|| text(item, "value")))
+        .map(str::to_string)
+        .collect();
+    if labels.is_empty() || labels.len() > 4 {
+        return false;
+    }
+    if labels.len() == 1 {
+        return true;
+    }
+    let mut yes = 0usize;
+    let mut no = 0usize;
+    for label in &labels {
+        let plain = strip_choice_letter(label);
+        if plain.is_empty() {
+            return false;
+        }
+        let is_no = is_verdict_no(&plain);
+        let is_yes = is_verdict_yes(&plain);
+        if !is_no && !is_yes {
+            return false;
+        }
+        if is_no {
+            no += 1;
+        } else {
+            yes += 1;
+        }
+    }
+    yes == 1 && no >= 1
+}
+
+fn strip_choice_letter(label: &str) -> String {
+    let trimmed = label.trim();
+    let rest = match trimmed.split_once(char::is_whitespace) {
+        Some((word, tail))
+            if matches!(
+                word.to_ascii_lowercase().as_str(),
+                "option" | "variant" | "choice" | "design" | "idea" | "proposal"
+            ) =>
+        {
+            tail.trim_start()
+        }
+        _ => trimmed,
+    };
+    let mut chars = rest.chars();
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    if first.is_ascii_alphabetic() {
+        let after = chars.as_str();
+        if let Some(tail) = after
+            .strip_prefix('.')
+            .or_else(|| after.strip_prefix(')'))
+            .or_else(|| after.strip_prefix(':'))
+        {
+            let tail = tail.trim();
+            if !tail.is_empty() {
+                return tail.to_string();
+            }
+        } else if after.starts_with(char::is_whitespace) {
+            let after_ws = after.trim_start();
+            if let Some(tail) = after_ws
+                .strip_prefix('-')
+                .or_else(|| after_ws.strip_prefix('\u{2013}'))
+                .or_else(|| after_ws.strip_prefix('\u{2014}'))
+            {
+                if tail.is_empty() || tail.starts_with(char::is_whitespace) {
+                    let tail = tail.trim();
+                    if !tail.is_empty() {
+                        return tail.to_string();
+                    }
+                }
+            }
+        }
+    }
+    trimmed.to_string()
+}
+
+fn starts_with_word(lower: &str, prefix: &str) -> bool {
+    lower.strip_prefix(prefix).is_some_and(|rest| {
+        rest.is_empty() || !rest.chars().next().is_some_and(char::is_alphanumeric)
+    })
+}
+
+fn is_verdict_yes(plain: &str) -> bool {
+    let lower = plain
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase();
+    const WORDS: &[&str] = &[
+        "yes",
+        "yep",
+        "yeah",
+        "sure",
+        "ok",
+        "okay",
+        "lgtm",
+        "ready",
+        "seen",
+        "got it",
+        "understood",
+        "noted",
+        "done",
+        "looks good",
+        "look good",
+        "looks right",
+        "look right",
+        "good to go",
+        "approve",
+        "accept",
+        "merge",
+        "ship",
+        "land",
+        "build",
+        "repair",
+        "fix",
+        "apply",
+        "go ahead",
+        "proceed",
+        "continue",
+        "do it",
+        "start it",
+        "make it",
+        "add it",
+        "create it",
+        "push it",
+        "commit it",
+        "open it",
+        "send",
+        "publish",
+        "post",
+        "deploy",
+        "release",
+        "enable",
+        "turn on",
+        "install",
+        "update",
+        "upgrade",
+        "run it",
+        "delete it",
+        "remove it",
+        "close it",
+        "reopen",
+    ];
+    if WORDS.iter().any(|w| starts_with_word(&lower, w)) {
+        return true;
+    }
+    if lower.starts_with("approve") || lower.starts_with("accept") {
+        return true;
+    }
+    matches!(
+        lower.as_str(),
+        "keep"
+            | "keep it"
+            | "keep this"
+            | "keep them"
+            | "keep the fix"
+            | "keep the change"
+            | "keep the changes"
+    ) || starts_with_word(&lower, "keep the new")
+}
+
+fn is_verdict_no(plain: &str) -> bool {
+    let lower = plain
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase()
+        .replace('\u{2019}', "'");
+    const WORDS: &[&str] = &[
+        "no",
+        "nope",
+        "not yet",
+        "not now",
+        "not quite",
+        "not ready",
+        "not right",
+        "not good",
+        "wait",
+        "hold",
+        "pause",
+        "defer",
+        "later",
+        "skip",
+        "leave",
+        "keep as is",
+        "keep it as is",
+        "keep this as is",
+        "keep current",
+        "keep the current",
+        "keep existing",
+        "keep the existing",
+        "keep today",
+        "keep the today",
+        "keep old",
+        "keep the old",
+        "keep previous",
+        "keep the previous",
+        "keep original",
+        "keep the original",
+        "do nothing",
+        "do not",
+        "don't",
+        "dont",
+        "cancel",
+        "stop",
+        "abort",
+        "decline",
+        "reject",
+        "revert",
+        "undo",
+        "roll back",
+        "rollback",
+        "back out",
+        "back it out",
+        "changes",
+        "need change",
+        "need changes",
+        "needs change",
+        "needs changes",
+        "need work",
+        "needs work",
+        "need fix",
+        "need fixes",
+        "needs fix",
+        "needs fixes",
+        "ask for change",
+        "ask for changes",
+        "request change",
+        "request changes",
+        "something's off",
+        "somethings off",
+        "discuss",
+        "check first",
+        "test first",
+        "try first",
+    ];
+    if WORDS.iter().any(|w| starts_with_word(&lower, w)) {
+        return true;
+    }
+    const CHANGE_VERBS: &[&str] = &["change", "edit", "revise", "tweak", "adjust", "redo"];
+    for verb in CHANGE_VERBS {
+        if let Some(rest) = lower.strip_prefix(verb) {
+            let rest = rest.trim();
+            if matches!(
+                rest,
+                "" | "it"
+                    | "this"
+                    | "something"
+                    | "anything"
+                    | "a bit"
+                    | "a few things"
+                    | "first"
+                    | "it first"
+                    | "this first"
+                    | "something first"
+                    | "anything first"
+                    | "a bit first"
+                    | "a few things first"
+            ) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// One-line CLI note when `visual build` marked report-section pictures with `data-gx-no-pick`
+/// on a page that also asks a non-verdict question, reminding the author to add `"pick"` if the
+/// reader is choosing between those sections.
+fn context_picture_note(spec: &Value) -> Option<String> {
+    let sections = spec.get("sections").and_then(Value::as_array)?;
+    let has_non_verdict_question = sections
+        .iter()
+        .any(|section| text(section, "question").is_some() && !section_is_verdict(section));
+    if !has_non_verdict_question {
+        return None;
+    }
+    let marked: Vec<String> = sections
+        .iter()
+        .enumerate()
+        .filter(|(_, section)| {
+            text(section, "question").is_none()
+                && section_pick(section).is_none()
+                && (text(section, "picture").is_some() || text(section, "html").is_some())
+        })
+        .map(|(at, _)| (at + 1).to_string())
+        .collect();
+    if marked.is_empty() {
+        return None;
+    }
+    let which = if marked.len() == 1 {
+        format!("Section {} counts", marked[0])
+    } else {
+        format!("Sections {} count", marked.join(", "))
+    };
+    Some(format!(
+        "Note: {which} as context pictures; if the reader chooses between them, give each a \"pick\" or use \"options\"."
+    ))
 }
 
 /// A section's working example: `html` (the example's markup) in a `<gx-example>` with its named
@@ -994,5 +1318,50 @@ mod tests {
             2,
             "{html}"
         );
+        let note = context_picture_note(&report_spec).expect("context picture note");
+        assert!(note.contains("Sections 1, 2"), "{note}");
+
+        // Refuses `"pick"` even on both choices of a yes/change verdict question.
+        let verdict_pick_spec = json!({
+            "title": "Background notice",
+            "sections": [
+                {
+                    "heading": "Before",
+                    "picture": "before.png",
+                    "pick": { "question": "merge", "choice": "merge" }
+                },
+                {
+                    "heading": "After",
+                    "picture": "after.png",
+                    "pick": { "question": "merge", "choice": "change" }
+                },
+                {
+                    "question": "Merge it?",
+                    "name": "merge",
+                    "choices": [
+                        { "title": "Merge it", "value": "merge" },
+                        { "title": "Change something", "value": "change" }
+                    ]
+                }
+            ]
+        });
+        let err = build_page(&verdict_pick_spec, Path::new("/tmp")).unwrap_err();
+        assert!(err.contains("yes/change question"), "{err}");
+
+        // Refuses `"options"` on a yes/change verdict question so the builder never writes
+        // option cards that `visual check` would then refuse.
+        let verdict_options_spec = json!({
+            "title": "Merge approval",
+            "sections": [{
+                "question": "Merge it?",
+                "name": "merge",
+                "options": [
+                    { "title": "Merge it", "value": "merge", "picture": "after.png", "recommended": true },
+                    { "title": "Change something", "value": "change", "picture": "before.png" }
+                ]
+            }]
+        });
+        let err = build_page(&verdict_options_spec, Path::new("/tmp")).unwrap_err();
+        assert!(err.contains("use \"choices\", not \"options\""), "{err}");
     }
 }
