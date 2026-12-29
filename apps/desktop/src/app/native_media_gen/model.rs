@@ -169,7 +169,7 @@ impl GalleryItem {
 
     pub(super) fn cost_text(&self) -> String {
         if self.included_in_plan {
-            "Included".to_string()
+            tr("Included").to_string()
         } else {
             let c = self.actual_cost_usd.unwrap_or(self.est_cost_usd);
             format!("${c:.3}")
@@ -562,11 +562,12 @@ impl MediaGenPage {
                     match fb {
                         Some(why) => match val.get("costNote").and_then(Value::as_str) {
                             Some(note) => note.to_string(),
-                            None => format!(
-                                "The first model couldn't make it, so the second one did: {why}"
+                            None => tr_args(
+                                "The first model couldn't make it, so the second one did: {why}",
+                                &[("why", why)],
                             ),
                         },
-                        None => "Saved in your pictures, videos and sounds.".to_string(),
+                        None => tr("Saved in your pictures, videos and sounds.").to_string(),
                     },
                 ));
                 // In a narrow pane the details would cover the gallery.

@@ -236,11 +236,13 @@ impl MediaGenPage {
                 "~{}",
                 money(model.est_for_video(self.video_duration, self.video_resolution))
             ),
-            GenKind::Audio => self
-                .sound_price_text(model, cx)
-                .replace(" per 1,000 characters", " / 1,000 letters")
-                .replace("about ", "~")
-                .replace(" per ", " / "),
+            GenKind::Audio => {
+                let price = self.sound_price_text(model, cx).replace("about ", "~");
+                match price.strip_suffix(" per 1,000 characters") {
+                    Some(price) => tr_args("{price} / 1,000 letters", &[("price", price)]),
+                    None => price.replace(" per ", " / "),
+                }
+            }
             GenKind::Image | GenKind::Edit => match model.est_cost_usd {
                 Some(usd) => format!("~{}", money(usd * f64::from(count))),
                 None => model.price_label.clone(),
