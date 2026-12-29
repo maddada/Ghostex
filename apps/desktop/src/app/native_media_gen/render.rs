@@ -28,6 +28,10 @@ fn truncate_words(text: &str, max_chars: usize) -> String {
     format!("{}…", slice.trim_end())
 }
 
+const CARD_GAP: f32 = 12.0;
+/// The details' width beside the gallery.
+const DETAILS: f32 = 320.0;
+
 impl MediaGenPage {
     fn palette(&self, cx: &gpui::App) -> ModalPalette {
         match self.app.upgrade() {
@@ -79,10 +83,20 @@ impl MediaGenPage {
             .into_any_element()
     }
 
+    /// As many cards beside each other as fit, together as wide as their room.
+    fn card_width(&self, beside_details: bool) -> f32 {
+        const LEAST: f32 = 205.0;
+        let details = if beside_details { DETAILS + 16.0 } else { 0.0 };
+        let room = (self.bar.width.get() - 40.0 - details).max(LEAST);
+        let columns = ((room + CARD_GAP) / (LEAST + CARD_GAP)).floor();
+        ((room - CARD_GAP * (columns - 1.0)) / columns).floor()
+    }
+
     fn render_gallery_card(
         &self,
         p: &ModalPalette,
         item: &GalleryItem,
+        width: f32,
         selected: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -99,7 +113,7 @@ impl MediaGenPage {
 
         let media_box = div()
             .w_full()
-            .h(px(156.0))
+            .h(px((width - 22.0) * 0.73))
             .rounded(px(8.0))
             .overflow_hidden()
             .bg(hsla(p.raised))
@@ -145,7 +159,7 @@ impl MediaGenPage {
 
         v_flex()
             .id(SharedString::from(format!("mg-card-{}", item.id)))
-            .w(px(236.0))
+            .w(px(width))
             .gap(px(8.0))
             .p(px(10.0))
             .rounded(px(10.0))
@@ -218,8 +232,10 @@ impl MediaGenPage {
         let id_del = item.id.clone();
 
         v_flex()
-            .w(px(320.0))
-            .flex_shrink_0()
+            .map(|el| match self.narrow() {
+                true => el.w_full(),
+                false => el.w(px(DETAILS)).flex_shrink_0(),
+            })
             .gap(px(10.0))
             .p(px(14.0))
             .rounded(px(12.0))
@@ -422,10 +438,15 @@ impl Render for MediaGenPage {
         let grid: AnyElement = if items.is_empty() {
             self.render_empty(&p, cx)
         } else {
-            let mut wrap = h_flex().w_full().flex_wrap().gap(px(12.0)).items_start();
+            let card = self.card_width(selected_item.is_some());
+            let mut wrap = h_flex()
+                .w_full()
+                .flex_wrap()
+                .gap(px(CARD_GAP))
+                .items_start();
             for item in &items {
                 let is_sel = self.selected_id.as_deref() == Some(item.id.as_str());
-                wrap = wrap.child(self.render_gallery_card(&p, item, is_sel, cx));
+                wrap = wrap.child(self.render_gallery_card(&p, item, card, is_sel, cx));
             }
             wrap.into_any_element()
         };
@@ -434,11 +455,14 @@ impl Render for MediaGenPage {
             .as_ref()
             .map(|it| self.render_inspector(&p, it, cx));
 
+        // A narrow pane has room for one of the two.
+        let grid =
+            (inspector.is_none() || !self.narrow()).then(|| div().flex_1().min_w_0().child(grid));
         let gallery = h_flex()
             .w_full()
             .items_start()
             .gap(px(16.0))
-            .child(div().flex_1().min_w_0().child(grid))
+            .children(grid)
             .when_some(inspector, |el, panel| el.child(panel))
             .into_any_element();
         let body = self.page_body(&p, gallery, cx);
@@ -449,6 +473,11 @@ impl Render for MediaGenPage {
             .track_focus(&self.focus)
             .size_full()
             .bg(bg)
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if this.model_menu_key(&event.keystroke.key, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
                     if this.bar.menu.is_some() {

@@ -4,7 +4,7 @@
 use ghostex_i18n::{tr, tr_args};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnchoredPositionMode, AnyElement, Context, InteractiveElement as _, IntoElement as _,
+    AnchoredPositionMode, AnyElement, App, Context, InteractiveElement as _, IntoElement as _,
     MouseDownEvent, ObjectFit, ParentElement as _, SharedString, StatefulInteractiveElement as _,
     Styled as _, StyledImage as _, Window, anchored, deferred, div, img, point, px,
 };
@@ -157,11 +157,83 @@ impl MediaGenPage {
             .into_any_element()
     }
 
+    /// What the model menu lists: a typed provider:model that Ghostex doesn't know, then the models
+    /// that fit the search, in their groups. The last group needs a key first.
+    fn listed_models(&self, cx: &App) -> (Option<String>, [Vec<ModelOption>; 3]) {
+        let typed = self.bar.search.read(cx).value().trim().to_string();
+        let wanted = typed.to_lowercase();
+        let first = self.first_spec(cx);
+        let models = self.all_models().into_iter().filter(|model| {
+            (model.label.to_lowercase().contains(&wanted)
+                || model.spec.to_lowercase().contains(&wanted))
+                && (!self.bar.picks_fallback || Some(&model.spec) != first.as_ref())
+        });
+        let cost = |model: &ModelOption| {
+            model
+                .est_cost_usd
+                .or(model.est_cost_per_sec_usd)
+                .unwrap_or(f64::MAX)
+        };
+        let (ready, locked): (Vec<_>, Vec<_>) = models.partition(|model| model.ready);
+        let (plan, mut paid): (Vec<_>, Vec<_>) =
+            ready.into_iter().partition(|model| model.included_in_plan);
+        paid.sort_by(|a, b| cost(a).total_cmp(&cost(b)));
+        let is_new = typed.contains(':') && self.model_of(&typed).is_none();
+        (is_new.then_some(typed), [plan, paid, locked])
+    }
+
+    /// Up and Down move through the listed models and stop at both ends, Enter picks, as in the
+    /// chat's model picker. Before an arrow, Enter picks what a search found first.
+    pub(super) fn model_menu_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        if self.bar.menu != Some(BarMenu::Model) || !matches!(key, "up" | "down" | "enter") {
+            return false;
+        }
+        let (typed, [plan, paid, locked]) = self.listed_models(cx);
+        let stops: Vec<(String, bool)> = typed
+            .into_iter()
+            .map(|spec| (spec, true))
+            .chain(plan.into_iter().chain(paid).map(|model| (model.spec, true)))
+            .chain(locked.into_iter().map(|model| (model.spec, false)))
+            .collect();
+        if key == "enter" {
+            let searched = !self.bar.search.read(cx).value().trim().is_empty();
+            let at = self.bar.key_at.or(searched.then_some(0));
+            if let Some((spec, usable)) = at.and_then(|at| stops.get(at)).cloned() {
+                self.press_model(spec, usable, cx);
+            }
+            return true;
+        }
+        let on = if self.bar.picks_fallback {
+            self.fallback_spec()
+        } else {
+            self.first_spec(cx)
+        };
+        let from = self
+            .bar
+            .key_at
+            .or_else(|| stops.iter().position(|(spec, _)| Some(spec) == on.as_ref()));
+        self.bar.key_at = match (from, key) {
+            (None, _) => (!stops.is_empty()).then_some(0),
+            (Some(at), "up") => Some(at.saturating_sub(1)),
+            (Some(at), _) => Some((at + 1).min(stops.len().saturating_sub(1))),
+        };
+        self.bar.finds_chosen.set(true);
+        cx.notify();
+        true
+    }
+
+    fn press_model(&mut self, spec: String, usable: bool, cx: &mut Context<Self>) {
+        if usable {
+            self.choose_model(spec, cx);
+        } else {
+            self.close_menu(cx);
+            self.open_media_settings(cx);
+        }
+    }
+
     /// Name, where it comes from and price in columns; the search field takes any provider:model.
     fn model_menu(&self, p: &ModalPalette, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let picks_fallback = self.bar.picks_fallback;
-        let typed = self.bar.search.read(cx).value().trim().to_string();
-        let wanted = typed.to_lowercase();
         let count = self.count_now();
         let first = self.first_spec(cx);
         let fallback = self.fallback_spec();
@@ -170,34 +242,31 @@ impl MediaGenPage {
         } else {
             first.clone()
         };
-        let models: Vec<ModelOption> = self
-            .all_models()
-            .into_iter()
-            .filter(|model| {
-                wanted.is_empty()
-                    || model.label.to_lowercase().contains(&wanted)
-                    || model.spec.to_lowercase().contains(&wanted)
-            })
-            .filter(|model| !picks_fallback || Some(&model.spec) != first.as_ref())
-            .collect();
-        let cost = |model: &ModelOption| {
-            model
-                .est_cost_usd
-                .or(model.est_cost_per_sec_usd)
-                .unwrap_or(f64::MAX)
-        };
-        let (ready, locked): (Vec<_>, Vec<_>) = models.into_iter().partition(|model| model.ready);
-        let (plan, mut paid): (Vec<_>, Vec<_>) =
-            ready.into_iter().partition(|model| model.included_in_plan);
-        paid.sort_by(|a, b| cost(a).total_cmp(&cost(b)));
+        let (typed, groups) = self.listed_models(cx);
         let source_width = if width < 400.0 { 96.0 } else { 118.0 };
         let price_width = if self.kind == GenKind::Audio {
             122.0
         } else {
             72.0
         };
-        let mut chosen_row = None;
+        let mut shown_row = None;
         let mut rows = Vec::new();
+        let mut stop = 0;
+        if let Some(spec) = typed {
+            let words = tr_args("Use {model}", &[("model", &spec)]);
+            rows.push(self.row(
+                p,
+                "mg-model-typed",
+                Some(modal_icon("titlebar/plus.svg", 14.0, p.muted).into_any_element()),
+                words,
+                Some(tr("Price unknown").to_string()),
+                self.bar.key_at == Some(0),
+                act(move |this, _, cx| this.choose_model(spec.clone(), cx)),
+                cx,
+            ));
+            stop = 1;
+        }
+        let [plan, paid, locked] = groups;
         for (title, group, usable) in [
             (tr("In your plan"), plan, true),
             (tr("Paid each time"), paid, true),
@@ -217,8 +286,10 @@ impl MediaGenPage {
                 let chosen = on.as_ref() == Some(&model.spec);
                 let spec = model.spec.clone();
                 let hover = hsla(p.raised_hover);
-                if chosen {
-                    chosen_row = Some(rows.len());
+                let reached = self.bar.key_at == Some(stop);
+                stop += 1;
+                if reached || (chosen && self.bar.key_at.is_none()) {
+                    shown_row = Some(rows.len());
                 }
                 rows.push(
                     h_flex()
@@ -233,14 +304,11 @@ impl MediaGenPage {
                         .cursor_pointer()
                         .text_size(px(13.0))
                         .hover(move |style| style.bg(hover))
-                        .when(chosen, |el| el.bg(hsla(p.menu_selected_background())))
+                        .when(reached || (chosen && self.bar.key_at.is_none()), |el| {
+                            el.bg(hsla(p.menu_selected_background()))
+                        })
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            if usable {
-                                this.choose_model(spec.clone(), cx);
-                            } else {
-                                this.close_menu(cx);
-                                this.open_media_settings(cx);
-                            }
+                            this.press_model(spec.clone(), usable, cx)
                         }))
                         .child(
                             div()
@@ -280,22 +348,7 @@ impl MediaGenPage {
                 );
             }
         }
-        if typed.contains(':') && self.model_of(&typed).is_none() {
-            let spec = typed.clone();
-            rows.insert(
-                0,
-                self.row(
-                    p,
-                    "mg-model-typed",
-                    Some(modal_icon("titlebar/plus.svg", 14.0, p.muted).into_any_element()),
-                    tr_args("Use {model}", &[("model", &typed)]),
-                    Some(tr("Price unknown").to_string()),
-                    false,
-                    act(move |this, _, cx| this.choose_model(spec.clone(), cx)),
-                    cx,
-                ),
-            );
-        } else if rows.is_empty() {
+        if rows.is_empty() {
             rows.push(self.heading(
                 p,
                 tr("No model by that name. Type it as provider:model to use it."),
@@ -303,7 +356,7 @@ impl MediaGenPage {
         }
 
         if self.bar.finds_chosen.replace(false)
-            && let Some(row) = chosen_row
+            && let Some(row) = shown_row
         {
             self.bar.list.scroll_to_item(row);
         }
@@ -406,6 +459,7 @@ impl MediaGenPage {
             false,
             act(|this, _, cx| {
                 this.bar.picks_fallback = true;
+                this.bar.key_at = None;
                 cx.notify();
             }),
             cx,

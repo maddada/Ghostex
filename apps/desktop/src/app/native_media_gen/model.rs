@@ -520,6 +520,15 @@ impl MediaGenPage {
                         if last {
                             page.generation_finished(answer, cx);
                         }
+                        if failed && made > 0 {
+                            let so_far = tr_args(
+                                "{made} of {count} were made.",
+                                &[("made", &made.to_string()), ("count", &count.to_string())],
+                            );
+                            if let Some((_, why)) = &mut page.banner {
+                                *why = format!("{so_far} {why}");
+                            }
+                        }
                         // The ones already made stay, also when a later one fails.
                         if !last || (failed && made > 0) {
                             page.reload(cx);
@@ -560,7 +569,8 @@ impl MediaGenPage {
                         None => "Saved in your pictures, videos and sounds.".to_string(),
                     },
                 ));
-                if let Some(id) = new_id {
+                // In a narrow pane the details would cover the gallery.
+                if let Some(id) = new_id.filter(|_| !page.narrow()) {
                     page.selected_id = Some(id);
                 }
                 page.reload(cx);

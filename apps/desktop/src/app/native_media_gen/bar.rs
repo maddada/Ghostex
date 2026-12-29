@@ -64,6 +64,8 @@ pub(super) struct BarState {
     /// The model list, and whether it still has to show the chosen model.
     pub(super) list: ScrollHandle,
     pub(super) finds_chosen: Cell<bool>,
+    /// Which of the listed models the arrow keys are on.
+    pub(super) key_at: Option<usize>,
     /// What the text field was last set up for.
     set_for: Option<GenKind>,
     /// The pictures to start from.
@@ -81,7 +83,16 @@ impl BarState {
         let search = cx.new(|cx| {
             InputState::new(window, cx).placeholder(tr("Search, or type any provider:model"))
         });
-        cx.observe(&search, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(
+            &search,
+            |this: &mut MediaGenPage, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.bar.key_at = None;
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
         Self {
             text,
             search,
@@ -94,6 +105,7 @@ impl BarState {
             width: Rc::new(Cell::new(0.0)),
             list: ScrollHandle::new(),
             finds_chosen: Cell::new(false),
+            key_at: None,
             set_for: None,
             sources: Vec::new(),
         }
@@ -266,6 +278,7 @@ impl MediaGenPage {
         let opens = self.bar.menu != Some(menu);
         self.bar.menu = opens.then_some(menu);
         self.bar.picks_fallback = false;
+        self.bar.key_at = None;
         if opens && menu == BarMenu::Source {
             self.load_sources(cx);
         }
