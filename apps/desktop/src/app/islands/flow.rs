@@ -526,7 +526,12 @@ impl GhostexGpuiApp {
             // Nor does it take the window to another workspace, whose chats without a project it
             // would be among.
             let project = self.gx_store_flow_project_to_start_in();
-            let here = |project: &ProjectKey| self.foreign_workspace_of_project(project).is_none();
+            // Nor among the panes of a project the Space doesn't have: Home of a workspace without
+            // such chats got a new one there with every click.
+            let here = |project: &ProjectKey| {
+                self.foreign_workspace_of_project(project).is_none()
+                    && self.gx_store_flow_space_shows(project)
+            };
             if any && project.as_ref().is_none_or(here) {
                 self.gx_store_start_flow_chat_for(false, cx);
             }

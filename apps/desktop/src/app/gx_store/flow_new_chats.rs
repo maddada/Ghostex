@@ -248,14 +248,7 @@ impl GhostexGpuiApp {
             return classics;
         };
         let scope = self.gx_store_flow_scope();
-        let shows = |project: &ProjectKey| {
-            let lane = self.gx_store_flow_lane_of_project(project);
-            lane.is_none_or(|lane| match lane.as_str() {
-                GHOSTEX_AI_STRIP | NO_PROJECT_STRIP => scope.has_home(),
-                // Also one the user hid, as in Classic.
-                lane => scope.holds(&list, lane),
-            })
-        };
+        let shows = |project: &ProjectKey| self.gx_store_flow_space_shows(project);
         let last = || {
             let lanes = scope.lanes(&list, now_ms()).into_iter();
             let lane = lanes.max_by_key(|lane| lane.last_used_ms)?;
@@ -277,6 +270,20 @@ impl GhostexGpuiApp {
             .or_else(no_project)
             .or_else(unused)
             .or(classics)
+    }
+
+    /// Whether the picked Space has the project's strip.
+    pub(crate) fn gx_store_flow_space_shows(&self, project: &ProjectKey) -> bool {
+        let Some(list) = self.gx_store_flow_list() else {
+            return true;
+        };
+        let scope = self.gx_store_flow_scope();
+        let lane = self.gx_store_flow_lane_of_project(project);
+        lane.is_none_or(|lane| match lane.as_str() {
+            GHOSTEX_AI_STRIP | NO_PROJECT_STRIP => scope.has_home(),
+            // Also one the user hid, as in Classic.
+            lane => scope.holds(&list, lane),
+        })
     }
 
     /// Whether New session has what it needs: the strips, the agents and a project to start in,
