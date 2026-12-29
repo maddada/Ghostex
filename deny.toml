@@ -48,6 +48,9 @@ ignore = [
   # lockfiles of the desktop app, web build, screen helper, tray helper and server, and remove this entry
   # and RUSTSEC-2026-0724.
   { id = "RUSTSEC-2026-0740", reason = "accepted until 2027-01-08: Linux only, local denial of service; zbus 5.19.2 and 6.10.0 are not 10 days old yet" },
+  # The part of the same fix that is in zvariant, which zbus 5 uses. zvariant 5.15.2 is of the same day and
+  # comes in with zbus 5.19.2: remove this entry together with the one above.
+  { id = "RUSTSEC-2026-0741", reason = "accepted until 2027-01-08: Linux only, local denial of service; zvariant 5.15.2 is not 10 days old yet" },
   # field-offset 0.3.6, through gtk: the editor window compiles it on Linux, the tray helper only has it in
   # its lockfile. Its author withdrew every version below 0.3.8 on 2026-12-27 because `apply_mut` lets
   # safe code keep a reference longer than its value. gtk only reads the byte offset from it and nothing
