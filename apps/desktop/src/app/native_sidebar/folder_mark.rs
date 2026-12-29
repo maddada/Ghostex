@@ -195,12 +195,13 @@ impl GhostexGpuiApp {
             window.request_animation_frame();
             cx.notify();
         }
-        let grew = card.size.height - sidebar.folder_card_room.height.replace(card.size.height);
-        if grew <= px(0.5) {
+        let was = sidebar.folder_card_room.height.replace(card.size.height);
+        if card.size.height - was <= px(0.5) {
             return;
         }
-        // The mark on a header pinned to the list's top opens it above what shows.
-        let by = if header_top < list.top() {
+        // The mark on a header pinned to the list's top opens it above what shows. One that only
+        // grew stays where the user scrolled it.
+        let by = if was <= px(0.0) && header_top < list.top() {
             header_top - list.top()
         } else {
             px(reveal_distance(
