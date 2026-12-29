@@ -619,6 +619,24 @@ pub(super) async fn route_agents_http(
                 }
             }
             let mut body_json = body_json;
+            // `ghostex attach`.
+            if body_json.pointer("/params/showsTerminal") == Some(&Value::Bool(true)) {
+                let id = |name: &str| {
+                    let id = body_json["params"][name].as_str();
+                    id.unwrap_or_default().to_string()
+                };
+                let (state, chat) = (state.clone(), (id("projectId"), id("sessionId")));
+                crate::server::blocking_section(move || {
+                    crate::new_chat_openers::note_in(
+                        &state.paths,
+                        &state.metadata.server_id,
+                        &chat.0,
+                        &chat.1,
+                        crate::new_chat_openers::TERMINAL,
+                    );
+                })
+                .await;
+            }
             if matches!(
                 endpoint.path.as_str(),
                 "/api/killSession" | "/api/transitionSession"

@@ -18,11 +18,13 @@ agent switch itself. Everything else in the daemon asks here rather than
 testing the key.
 
 CDXC:Drafts 2026-08-29 (drafts are durable):
-A draft is never thrown away on its own. It survives navigating to another
-session, sleeping, and daemon restarts, whether or not anything has been typed
-into it, and leaves the sidebar by exactly two routes: the user deletes it, or
-it is promoted. There is no navigate-away discard and no boot-time sweep of
-empty drafts any more — an empty draft is a session the user made on purpose.
+gxserver never throws a draft away on its own. It survives sleeping and daemon
+restarts, whether or not anything has been typed into it, and leaves the sidebar
+when the user deletes it or it is promoted. There is no boot-time sweep of empty
+drafts any more. One that is completely empty also goes when the user leaves it:
+the client that opened it asks for that (`unused` of `/api/draftWorktree`), and
+gxserver refuses while anything may be in it and once anyone else ever opened it
+(`draft_is_unused` in empty_session_cleanup.rs).
 Since 2026-10-04 one more route exists, off by default since 2026-10-09: with the
 advanced `closeEmptySessionsOnNew` setting on and a Chat agent, the user's next new
 session in the same project closes it while it is still fully empty (CDXC:Sessions

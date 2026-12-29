@@ -304,6 +304,9 @@ impl<'a> DomainRepository<'a> {
                             &candidate_id,
                             &timestamp,
                         )?;
+                        if crate::agents::session_is_draft(&candidate) {
+                            crate::new_chat_openers::begin(db, &project_id, &candidate_id)?;
+                        }
                         return Ok((candidate_id, candidate));
                     }
                     Err(error) if crate::coordinators::is_unique_constraint_error(&error) => {
