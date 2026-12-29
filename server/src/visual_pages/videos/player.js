@@ -200,7 +200,7 @@
       broken = true;
       const attempt = ++last;
       const stale = () => {
-        if (state !== 'playing' || last !== attempt) return true;
+        if ((state !== 'playing' && state !== 'preparing') || last !== attempt) return true;
         // Code 0 is a stall: the reader may press pause meanwhile. An error pauses by itself.
         if (code || !video.paused) return false;
         broken = false;
@@ -219,14 +219,16 @@
         tries--;
         return load();
       }
-      if (answer === 'gone' || answer === 'preparing') {
+      if (answer === 'gone') {
         copy = 0;
         return show('offline', 'Video unavailable', [button('Try again', start, '', 'start')]);
       }
       if (answer === 'preparing' && ++preparing < 80) {
+        if (state !== 'preparing') show('preparing', 'Getting the video ready…');
         tries--;
         return recover(code);
       }
+      if (state === 'preparing') show('playing');
       if (answer === 'ok' && code > 2) {
         copy = 0;
         if (++confirmed > 2) return choices(false);
