@@ -139,8 +139,12 @@ microphone() {
 			{ line[NR] = $2; text[NR] = $0 }
 			END {
 				for (i = 1; i <= NR; i++)
-					if (row && line[i] > row - 25 && line[i] < row + 25 && match(text[i], /(Not allowed|Allowed|Needs restart|Out of date|Can.t check)/))
-						print substr(text[i], RSTART, RLENGTH)
+					if (row && line[i] > row - 25 && line[i] < row + 25 && match(text[i], /(Not allowe?d|Allowe?d|Needs restart|Out of date|Can.t check)/)) {
+						said = substr(text[i], RSTART, RLENGTH)
+						sub(/allowd/, "allowed", said) # "Allowd" on macOS 27, 2026-12-29
+						sub(/Allowd/, "Allowed", said)
+						print said
+					}
 			}' | head -1 || true)"
 		[[ "$state" != "$1" ]] || break
 		sleep 1
