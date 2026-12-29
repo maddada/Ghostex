@@ -185,6 +185,7 @@ fn serve(key: &str) -> i32 {
     let mut empty_since = Instant::now();
     let mut ending = None;
     let mut looked_at_kernel: Option<Instant> = None;
+    let mut looked_at_codex = Instant::now();
     loop {
         // Not every time: what Linux ended a moment before Codex's output ends would count as old.
         if looked_at_kernel.is_none_or(|at| at.elapsed() >= Duration::from_secs(10)) {
@@ -192,6 +193,12 @@ fn serve(key: &str) -> i32 {
             looked_at_kernel = Some(Instant::now());
         }
         if ending.is_none() && !ended.load(Ordering::Acquire) {
+            let passed = std::mem::replace(&mut looked_at_codex, Instant::now()).elapsed();
+            if router.look_whether_alive(passed) {
+                // Not here: a Codex that reads nothing would hold up this loop, which has to end it.
+                let router = router.clone();
+                thread::spawn(move || router.ask_if_there());
+            }
             let asked = ASKED_TO_END.load(Ordering::Acquire);
             ending = router
                 .must_end()
@@ -200,7 +207,9 @@ fn serve(key: &str) -> i32 {
                 // In this order: nobody joins any more, every chat knows why before its connection
                 // ends, and Codex is gone before any of them opens its conversation elsewhere.
                 remove_own_socket(&files.socket, socket);
-                router.say_goodbye(why);
+                if why != EndReason::Frozen {
+                    router.say_goodbye(why);
+                }
                 force_kill_child(&mut codex.child);
                 ended.store(true, Ordering::Release);
                 router.codex_ended();

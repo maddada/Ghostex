@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::playbook::{read_metadata, write_metadata};
-use super::records::{now_iso, SessionKey};
+use super::records::{now_iso, sql_error, SessionKey};
 use crate::domain::DomainStateError as Error;
 
 const STANDING_RULES_KEY_PREFIX: &str = "coordinatorStandingRules/v1";
@@ -346,7 +346,8 @@ pub fn active_rules_for_trigger(
         .collect()
 }
 
-/// Carries standing rules onto a restored coordinator session (`restore.rs`).
+/// Moves standing rules onto a restored or handed-over coordinator session (`restore.rs`,
+/// `chief/session.rs`), replacing any stale row at `to` and removing `from`'s row.
 /// Never promotes pending rules to confirmed, and clears stale confirmation card tags on any
 /// unconfirmed rule so a closed session's `Q<n>` tag can never collide with a new card on the
 /// restored session.
@@ -355,20 +356,50 @@ pub fn carry_standing_rules(
     from: &SessionKey,
     to: &SessionKey,
 ) -> Result<(), Error> {
+    carry_standing_rules_inner(db, from, to, false)
+}
+
+/// Moves standing rules with an in-place chat move (`agents/drafts.rs`, `no_project/upgrade.rs`),
+/// replacing any stale row at `to` and removing `from`'s row while keeping active `confirm_tag`
+/// pointers so open confirmation cards that moved with the chat stay clickable.
+pub fn move_standing_rules(
+    db: &Connection,
+    from: &SessionKey,
+    to: &SessionKey,
+) -> Result<(), Error> {
+    carry_standing_rules_inner(db, from, to, true)
+}
+
+fn carry_standing_rules_inner(
+    db: &Connection,
+    from: &SessionKey,
+    to: &SessionKey,
+    keep_confirm_tags: bool,
+) -> Result<(), Error> {
+    if from == to {
+        return Ok(());
+    }
     let mut existing = read_store(db, from);
+    db.execute("DELETE FROM metadata WHERE key = ?1", [storage_key(to)])
+        .map_err(sql_error)?;
+    db.execute("DELETE FROM metadata WHERE key = ?1", [storage_key(from)])
+        .map_err(sql_error)?;
     if existing.rules.is_empty() {
         return Ok(());
     }
     for rule in &mut existing.rules {
         if !rule.confirmed {
-            rule.confirm_tag.clear();
-            rule.confirmed_at.clear();
+            if keep_confirm_tags {
+                if !rule.confirm_session_id.is_empty() && rule.confirm_session_id == from.1 {
+                    rule.confirm_session_id = to.1.clone();
+                }
+            } else {
+                rule.confirm_tag.clear();
+                rule.confirmed_at.clear();
+            }
         }
     }
-    let target = read_store(db, to);
-    if target.rules.is_empty() {
-        write_store(db, to, &existing)?;
-    }
+    write_store(db, to, &existing)?;
     Ok(())
 }
 
@@ -769,6 +800,19 @@ pub fn restore_rejected_rule(
     write_store(db, coord, &store).is_ok()
 }
 
+/// Whether an answer on a rule's card saves the rule. A `note` beside Confirm that is no yes itself
+/// asks for another rule, so this one is not saved and the coordinator reads the note.
+pub(super) fn confirms_rule(outcome: &str, answer: &str, note: &str) -> bool {
+    let answer = answer.trim().to_ascii_lowercase();
+    outcome == "answered"
+        && (answer.starts_with("confirm")
+            || answer.starts_with("approve")
+            || answer.starts_with("yes")
+            || answer == "ok"
+            || answer == "done")
+        && super::note_agrees(note)
+}
+
 /// Handles a 1-click Confirm / Reject / Dismiss answer on a standing-rule confirmation card.
 /// Activating (`confirmed = true`) is strictly limited to `owner_caller == true` (W218 review B1);
 /// non-owner callers can only dismiss/reject a pending rule.
@@ -779,6 +823,7 @@ pub fn handle_confirm_answer(
     tag: &str,
     outcome: &str,
     answer: &str,
+    note: &str,
     owner_caller: bool,
 ) -> Option<(String, bool)> {
     let tag_upper = tag.trim().to_ascii_uppercase();
@@ -798,16 +843,11 @@ pub fn handle_confirm_answer(
             &tag_upper,
             outcome,
             answer,
+            note,
             owner_caller,
         );
     };
-    let ans_lower = answer.trim().to_ascii_lowercase();
-    let wants_confirm = outcome == "answered"
-        && (ans_lower.starts_with("confirm")
-            || ans_lower.starts_with("approve")
-            || ans_lower.starts_with("yes")
-            || ans_lower == "ok"
-            || ans_lower == "done");
+    let wants_confirm = confirms_rule(outcome, answer, note);
     if wants_confirm && !owner_caller {
         return None;
     }

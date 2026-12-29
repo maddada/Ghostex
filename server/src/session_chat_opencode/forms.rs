@@ -308,10 +308,20 @@ fn field_answer(
     if field["type"] == "multiselect" {
         return Ok(Some(json!(values)));
     }
-    let [value] = values.as_slice() else {
-        return Err("Provide one answer for each question.".to_string());
-    };
     let (number, whole) = (field["type"] == "number", field["type"] == "integer");
+    let joined;
+    let value = match values.as_slice() {
+        [value] => value,
+        [_, words] if selection.indices.len() == 1 && !number && !whole => {
+            let choice = &field["options"][selection.indices[0]];
+            let label = choice["label"]
+                .as_str()
+                .or_else(|| choice["value"].as_str());
+            joined = crate::session_chat_send::one_value(label.unwrap_or_default(), words);
+            &joined
+        }
+        _ => return Err("Provide one answer for each question.".to_string()),
+    };
     if !number && !whole {
         return Ok(Some(json!(value)));
     }

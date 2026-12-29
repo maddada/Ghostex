@@ -1,38 +1,27 @@
-//! Every gxserver lib test runs with Ghostex's folders in a fresh temporary home.
+//! Every gxserver lib test runs with Ghostex's folders, `HOME`/`USERPROFILE`, and all
+//! XDG/AppData/agent folder overrides isolated in a fresh temporary directory.
 //!
 //! CDXC:Tests 2026-11-09 WHY: about sixty places resolve Ghostex's folders on their own
 //! (`get_gxserver_paths(None)`, `GhostexPaths::resolve()`), so a test that reached one read or
 //! wrote this Mac's real state: the user's saved Autopilot (answering approvals) wrote every
 //! approval row already read and failed the OMP wait and push tests, and test runs left files in
-//! the real `gxserver/open-questions` folder. Before any test starts, this points `GHOSTEX_HOME`
-//! (the isolated-profile variable `GhostexPaths::resolve` reads first) at a new folder of its own,
-//! so none of them can reach the real one. Folders under the real home directory that are not
-//! Ghostex's (an agent's own `~/.claude`, `~/.codex`) are not covered.
+//! the real `gxserver/open-questions` folder. Before any test starts, this now delegates to
+//! `ghostex_paths::test_isolation::activate`, which strips all user-folder environment variables
+//! (`XDG_*`, `APPDATA`, `LOCALAPPDATA`, `XSWAP_HOME`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, etc.),
+//! points `HOME` and `USERPROFILE` at a fresh temporary home, points `GHOSTEX_HOME` at a sibling
+//! directory inside the same temporary root, registers exit cleanup, and arms the loud path guard.
 
-use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::path::Path;
 
-static HOME: OnceLock<PathBuf> = OnceLock::new();
-
-/// This test process's temporary Ghostex home, removed when the process exits.
+/// This test process's temporary Ghostex home (`GHOSTEX_HOME`), removed when the process exits.
 pub(crate) fn path() -> &'static Path {
-    HOME.get_or_init(|| {
-        std::env::temp_dir().join(format!("gxserver-lib-tests-{}", std::process::id()))
-    })
+    let _ = ghostex_paths::test_isolation::activate("gxserver-lib", true);
+    ghostex_paths::test_isolation::ghostex_home_dir().expect("gxserver test GHOSTEX_HOME")
 }
 
 extern "C" fn isolate_ghostex_home() {
-    let home = path();
-    if std::fs::create_dir_all(home).is_ok() {
-        // Runs before main, while the process has one thread.
-        std::env::set_var("GHOSTEX_HOME", home);
-        // CDXC:Tests 2026-11-26 WHY: the home was never removed, and a runner that starts one process per test left one folder per test (4,328 of them, 36 MB, in the user's temp folder; leak audit row 13). A static never drops, so the folder goes when the process exits instead, whether its tests passed or failed.
-        // SAFETY: `remove_home` is a plain `extern "C" fn` with no arguments, as `atexit` requires.
-        unsafe {
-            libc::atexit(remove_home);
-        }
-        install_pretend_tailcat();
-    }
+    let _ = path();
+    install_pretend_tailcat();
 }
 
 /// What the pretend Easy Connect helper answers to `tailcat version`.
@@ -79,16 +68,15 @@ done
 #[cfg(not(unix))]
 fn install_pretend_tailcat() {}
 
-extern "C" fn remove_home() {
-    let _ = std::fs::remove_dir_all(path());
-}
-
 /// Run by the loader before main, as a C++ static constructor would be.
 #[used]
-#[cfg_attr(target_vendor = "apple", link_section = "__DATA,__mod_init_func")]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__DATA,__mod_init_func")
+)]
 #[cfg_attr(
     any(target_os = "linux", target_os = "android", target_os = "freebsd"),
-    link_section = ".init_array"
+    unsafe(link_section = ".init_array")
 )]
-#[cfg_attr(windows, link_section = ".CRT$XCU")]
+#[cfg_attr(windows, unsafe(link_section = ".CRT$XCU"))]
 static ISOLATE_GHOSTEX_HOME: extern "C" fn() = isolate_ghostex_home;

@@ -339,6 +339,11 @@ export interface GxserverPresentationCapabilities {
    * now (not written yet, or already dismissed, cleared or pruned).
    */
   attentionNotificationId?: boolean;
+  /**
+   * This daemon looks into a draft before it closes one that was left as unused
+   * (`/api/draftWorktree`). An older one closes it at once.
+   */
+  unusedDrafts?: boolean;
 }
 
 /** What a session in a work-mode project is linked to (`PresentationSessionWork` in gx-protocol). */

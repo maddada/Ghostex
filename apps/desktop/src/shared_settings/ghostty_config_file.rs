@@ -216,11 +216,7 @@ fn ghostty_config_candidate_paths_from_home(home: &Path) -> Vec<PathBuf> {
 }
 
 fn ghostty_xdg_config_directory(home: &Path) -> PathBuf {
-    env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .unwrap_or_else(|| home.join(".config"))
-        .join("ghostty")
+    ghostex_paths::xdg_dir_for_home(home, "XDG_CONFIG_HOME", ".config").join("ghostty")
 }
 
 fn merge_ghostty_config_lines(config: &str, managed_lines: &[&str]) -> String {

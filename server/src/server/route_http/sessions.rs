@@ -563,8 +563,31 @@ pub(super) async fn route_sessions_http(
                     .get("includeStopped")
                     .and_then(Value::as_bool)
                     .unwrap_or(true);
+                // CDXC:StateSync 2026-12-29 WHY:
+                // Every `ghostex` command an agent runs first reads its own row, and asking for one
+                // row listed them all: 1.4 MB and about 0.3 s of processor time with 400 open
+                // sessions, about once a second with 40 agents (an estimated third of its steady use).
+                // `onlySessions` names the rows wanted, as on `/api/readPresentationSnapshot`; a
+                // gxserver from before it ignores it and lists every row, which the caller filters.
+                let only_sessions = parse_only_sessions_param(params);
                 let list_sessions = |project_id: Option<&str>| {
-                    if include_stopped {
+                    if let Some(keys) = only_sessions.as_deref() {
+                        let mut sessions = Vec::with_capacity(keys.len());
+                        for (key_project_id, key_session_id) in keys {
+                            if project_id.is_some_and(|wanted| wanted != key_project_id) {
+                                continue;
+                            }
+                            sessions.extend(
+                                repository
+                                    .get_session(key_project_id, key_session_id)?
+                                    .filter(|session| {
+                                        include_stopped
+                                            || session["lifecycleState"].as_str() != Some("stopped")
+                                    }),
+                            );
+                        }
+                        Ok(sessions)
+                    } else if include_stopped {
                         repository.list_sessions(project_id)
                     } else {
                         repository.list_sessions_excluding_stopped(project_id)
@@ -576,6 +599,9 @@ pub(super) async fn route_sessions_http(
                 response. The passes can mutate rows, so re-read only when one
                 of them reports an actual change.
                 */
+                if only_sessions.is_some() {
+                    repair_all_sometimes(&state, db, repository, "list-named-sessions");
+                }
                 let sessions = list_sessions(project_id.as_deref())?;
                 // The three repair passes run on this list's rows that are due, at most every 5
                 // seconds per session (server/session_repair_gate.rs). Every write gxserver makes
@@ -2062,7 +2088,7 @@ pub(super) async fn route_sessions_http(
             endpoint.path,
             request_id,
             body_json,
-            move |repository, _db, params, _| hold_sessions_awake(repository, params),
+            move |repository, db, params, _| hold_sessions_awake(db, repository, params),
         ).await,
         "/api/holdSessionChatGrid" => handle_domain_http(
             state.clone(),
