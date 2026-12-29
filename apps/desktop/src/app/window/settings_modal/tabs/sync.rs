@@ -9,9 +9,9 @@
 use super::super::fields::notice::{greyed_out, is_service_unreachable, service_unreachable_state};
 use super::super::fields::primary_line::remember_followed_settings;
 use super::super::fields::{
-    ButtonVariant, FieldStates, ListItemStatus, RowSpec, SettingsPage, reset_key, setting_row,
-    settings_button, settings_list_item, settings_section, short_id, static_note, switch_control,
-    toggle_field_with,
+    ButtonVariant, FieldStates, ListItemStatus, RowSpec, SettingsPage, keep_answer, last_answer,
+    reset_key, setting_row, settings_button, settings_list_item, settings_section, short_id,
+    static_note, switch_control, toggle_field_with,
 };
 use super::super::fields::{ComputerDropdownLook, ComputerOption, computer_dropdown};
 use super::super::model::SettingsTabId;
@@ -33,6 +33,8 @@ mod transfer;
 mod turn_on;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
+/// The page's name for the answers it keeps while the app runs (fields/steady.rs).
+const PAGE: &str = "sync";
 
 pub(crate) fn sync_tab_view(store: &Entity<SettingsStore>, cx: &mut App) -> AnyView {
     cx.new(|cx| SyncTab::new(store.clone(), cx)).into()
@@ -41,8 +43,10 @@ pub(crate) fn sync_tab_view(store: &Entity<SettingsStore>, cx: &mut App) -> AnyV
 pub(crate) struct SyncTab {
     store: Entity<SettingsStore>,
     fields: FieldStates,
-    /// The last `/api/readSettingsSync` answer.
+    /// The last `/api/readSettingsSync` answer, an earlier visit's until this one's comes.
     status: Option<Value>,
+    /// `status` was read since the page opened. What a click saves goes by that one only.
+    fresh: bool,
     /// Switches the user turned on before that answer: they wait for it ([`Self::turn_on_switches`]).
     turn_on_once_read: Vec<&'static str>,
     error: Option<String>,
@@ -95,7 +99,8 @@ impl SyncTab {
         Self {
             store,
             fields: FieldStates::default(),
-            status: None,
+            status: last_answer(PAGE, None, "status"),
+            fresh: false,
             turn_on_once_read: Vec::new(),
             error: None,
             loading: false,
@@ -140,7 +145,9 @@ impl SyncTab {
                     match result {
                         Ok(result) if result.get("computers").is_some() => {
                             remember_followed_settings(&result, cx);
+                            keep_answer(PAGE, None, "status", result.clone());
                             page.status = Some(result);
+                            page.fresh = true;
                             page.error = None;
                             let waiting = std::mem::take(&mut page.turn_on_once_read);
                             if !waiting.is_empty() {
@@ -166,7 +173,7 @@ impl SyncTab {
     /// CDXC:SettingsSync 2026-12-29 FIX:
     /// Before the page's first read answered it took "not read yet" for "no main computer": a switch turned on in that moment was saved without the confirm and replaced that group of settings on every computer. Now nothing is saved until the read says whether there is a main computer; when it fails, the switch stays off and the page says why.
     fn turn_on_switches(&mut self, keys: Vec<&'static str>, cx: &mut Context<Self>) {
-        if self.status.is_none() {
+        if !self.fresh {
             for key in keys {
                 if !self.turn_on_once_read.contains(&key) {
                     self.turn_on_once_read.push(key);
@@ -192,7 +199,7 @@ impl SyncTab {
         let values = self.store.read(cx).values();
         let has_main = self.has_main();
         // A reset can turn a switch on too, so it waits for the same answer.
-        let resets = self.status.is_some() && !has_main;
+        let resets = self.fresh && !has_main;
         let rows: Vec<AnyElement> = SYNC_CATEGORIES
             .iter()
             // The main computer's settings only (gx-core settings_sync everything_else.rs).
@@ -583,6 +590,11 @@ impl Render for SyncTab {
                 .child(div().flex_1())
                 .child(refresh),
         ));
+        // What the page has, and in which order, depends on the first answer: nothing stands here
+        // that it would push down (CDXC:Settings 2026-12-29 in fields/steady.rs).
+        if self.status.is_none() && self.error.is_none() && !search.tab.is_searching {
+            return settings_page(&self.store, SettingsTabId::Sync, &p, blocks, cx);
+        }
         let unreachable = self.error.as_deref().is_some_and(is_service_unreachable);
         if unreachable {
             blocks.push(PageBlock::plain(service_unreachable_state(
@@ -853,6 +865,25 @@ mod tests {
 
         answer(&host, Ok(json!({ "computers": [], "primary": null })), cx);
         assert_eq!(host.borrow().saved, [json!({ "syncAppearance": true })]);
+    }
+
+    #[gpui::test]
+    fn the_last_visits_answer_is_only_drawn(cx: &mut TestAppContext) {
+        // It said there is no main computer; one was picked since.
+        keep_answer(
+            PAGE,
+            None,
+            "status",
+            json!({ "computers": [], "primary": null }),
+        );
+        let (page, host) = open(cx);
+        turn_on(&page, &["syncAppearance"], cx);
+        assert_eq!(host.borrow().saved, Vec::<Value>::new());
+
+        let main = json!({ "computers": [], "primary": { "serverId": "a", "name": "Atlas" } });
+        answer(&host, Ok(main), cx);
+        assert_eq!(host.borrow().saved, Vec::<Value>::new());
+        assert_eq!(host.borrow().asked[0].0, "/api/previewSettingsSync");
     }
 
     #[gpui::test]
