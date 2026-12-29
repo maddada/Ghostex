@@ -498,6 +498,9 @@ impl GhostexGpuiApp {
                 }
                 None => {
                     self.gx_store.remote.clients.remove(&machine_id);
+                    if enabled.contains_key(machine_id.as_str()) {
+                        self.gx_store_flush_machine_last_seen(&machine_id, cx);
+                    }
                 }
             }
         }
@@ -683,6 +686,7 @@ impl GhostexGpuiApp {
             self.gx_store.diagnostics.remote_last_seen_failed("parse");
             return;
         };
+        self.gx_store_note_seeded_last_seen(machine_id, &raw);
         let machine = MachineId::Remote(machine_id.to_string());
         let bytes = raw.len();
         let output = self
