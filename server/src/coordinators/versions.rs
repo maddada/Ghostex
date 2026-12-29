@@ -333,6 +333,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "1baf048ac1122e7e",
         changes: "- **Project-shared memory & Standing Rules (`--shared`), stable note IDs (`M<n>`/`PM<n>`), and facts vs rules:** stop dumping recurring habits or event-triggered workflows into plain memory notes or copy-pasting shared project rules across sibling coordinators. Save facts/context with `remember [--shared] [--replaces M<n>|PM<n>] [--until YYYY-MM-DD] [--for-release <ver>]` (notes keep stable IDs; `--until YYYY-MM-DD` stays kept through that local date and expires the next day). Save recurring habits and triggers (`after-merge`, `after-done`, `after-approval`, `before-done`, `when-unowned`) with `ghostex coordinator rule add [--shared] --when <trigger> \"<rule>\"` so Ghostex triggers and pins them automatically across all coordinators in the project.\n- **Stop setting fake `--until tomorrow` waits for cloud builds or PR checks:** active cloud runs keep items in progress and clear `--on cloud[:<runId>]` automatically when the run ends. Ghostex does not poll GitHub PRs automatically, so `--on pr[:<num>]` holds cleanly until the worker watching the PR reports back and you clear it with `item delivered pr <num>`.",
     },
+    CoordinatorRelease {
+        version: "2.53",
+        instructions: "2943c781c75d8d28",
+        changes: "- **v2-to-v2 handoff carries everything except finished work:** moving a v2 coordinator to a fresh v2 successor on the same computer now carries its goal, standing instructions, memory notes, standing rules (unconfirmed rules stay unconfirmed), Control panel settings, item targets, open work keeping its `W<n>` numbers, and automations on `commit`, while finished work stays in the old chat; from v1 stays open-work only. `handoff cancel` before `commit` undoes a fresh-successor transfer cleanly, and receipts and summary pages list everything left behind.",
+    },
 ];
 
 /// A `major.minor` coordinator version.
