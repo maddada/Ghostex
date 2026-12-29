@@ -46,13 +46,13 @@ pub(crate) enum FollowerDrainOutcome {
 }
 
 type DrainedWindow = (FollowerFileState, FollowerDrainOutcome);
+/// Project, chat, transcript and how many rows.
+type WindowKey = (String, String, PathBuf, usize);
+type WindowReads = OneRead<WindowKey, std::sync::Mutex<Option<DrainedWindow>>>;
 
-/// The window reads that run now, by chat, transcript and window.
-fn window_reads(
-) -> &'static OneRead<(String, String, PathBuf, usize), std::sync::Mutex<Option<DrainedWindow>>> {
-    static READS: std::sync::OnceLock<
-        OneRead<(String, String, PathBuf, usize), std::sync::Mutex<Option<DrainedWindow>>>,
-    > = std::sync::OnceLock::new();
+/// The window reads that run now.
+fn window_reads() -> &'static WindowReads {
+    static READS: std::sync::OnceLock<WindowReads> = std::sync::OnceLock::new();
     READS.get_or_init(OneRead::new)
 }
 
