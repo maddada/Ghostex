@@ -283,9 +283,12 @@ pub(super) fn chat_settings() -> ChatSettings {
         // as one quiet line. The Tool call cards switch is retired (Q2775, settings catalog
         // `migrate_retired_chat_looks`).
         tool_cards: object.get("chatToolCallLines").and_then(Value::as_bool),
-        detailed_default: object
-            .get("sessionChatDetailedView")
-            .and_then(Value::as_bool),
+        // As for the look below, a web page whose settings have not arrived says nothing.
+        default_view: (!object.is_empty()).then(|| {
+            use ghostex_settings_catalog::new_chats_open_in::{SETTING_KEY, from_setting};
+            from_setting(object.get(SETTING_KEY)).to_string()
+        }),
+        detailed_default: None,
         // An empty object is a web page whose settings have not arrived yet, which says nothing
         // and leaves the look to gxserver's `chatLook` on the chat read; otherwise an unset key is
         // its default, so switching a setting back to Default reaches an open chat.

@@ -69,7 +69,7 @@ pub(super) fn read_open(
         };
         Some((unpasted_open, newly))
     };
-    let Some((agent, path, version)) = transcript_of(session) else {
+    let Some((agent, path, version)) = transcript_of(session, true) else {
         return published_only(notify_turn, flags);
     };
     // Read before the ledger is taken: none of it needs the ledger.
@@ -223,20 +223,29 @@ pub(super) fn read_open(
     Some((open, newly))
 }
 
-/// The session's transcript as it is now, when it has one Ghostex reads.
+/// The session's transcript as it is now, when it has one Ghostex reads. When `refresh_remote` is
+/// false, OpenCode reads only the mirror file already on disk instead of asking OpenCode over
+/// HTTP (callers that hold a database write lock refresh ahead of it via [`index_only`]).
 pub(super) fn transcript_of(
     session: &Value,
+    refresh_remote: bool,
 ) -> Option<(SessionChatTranscriptAgent, PathBuf, TranscriptFileVersion)> {
     let agent =
         resolve_session_chat_transcript_agent(session_chat_agent_for_session(session).as_deref())?;
-    let path = resolve_session_chat_transcript_path(
-        agent,
-        read_runtime_text(session, "agentSessionId").as_deref(),
-        read_runtime_text(session, "agentSessionPath").as_deref(),
-    )?;
-    if agent == SessionChatTranscriptAgent::OpenCode {
-        crate::session_chat_opencode::refresh_for_path(&path);
-    }
+    let session_id = read_runtime_text(session, "agentSessionId");
+    let session_path = read_runtime_text(session, "agentSessionPath");
+    // For OpenCode, `resolve_session_chat_transcript_path` already fetches a fresh snapshot into
+    // the mirror file when `refresh_remote` is true, and `resolve_session_chat_transcript_path_local`
+    // checks only existing mirror files on disk with no HTTP calls.
+    let path = if refresh_remote {
+        resolve_session_chat_transcript_path(agent, session_id.as_deref(), session_path.as_deref())?
+    } else {
+        crate::session_chat_paths::resolve_session_chat_transcript_path_local(
+            agent,
+            session_id.as_deref(),
+            session_path.as_deref(),
+        )?
+    };
     let version = read_transcript_file_version(&path).ok()?;
     Some((agent, path, version))
 }

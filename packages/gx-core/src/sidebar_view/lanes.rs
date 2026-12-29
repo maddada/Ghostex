@@ -104,13 +104,15 @@ impl LanePlan {
 /// The dots of a folded lane, one at most: what waits for the user first, then what runs.
 pub(super) fn status_of<'a>(rows: impl Iterator<Item = &'a SessionView>) -> FoldedStatus {
     let mut all = FoldedStatus::default();
-    for row in rows.map(|session| &session.row) {
+    for session in rows {
+        let row = &session.row;
         let mut own = FoldedStatus::default();
         if row.is_worker() {
             own.approval = row.worker_needs_you();
             own.working = row.worker_is_working();
         } else {
             own.add(row);
+            own.working |= session.counted_working();
         }
         all.approval |= own.approval;
         all.question |= own.question;

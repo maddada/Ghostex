@@ -1046,6 +1046,9 @@ impl SidebarViewModel {
                 .flat_map(|plan| plan.rows.iter().map(|row| &row.row)),
             now_ms,
         );
+        // Before anything reads the rows' states. `group_key` holds the tallies, so a group whose
+        // last worker stopped is built again.
+        super::threads::hold_finished_turns(&mut plans, &thread_tallies);
         // The coordinators a thread drawn apart from its tree names (`thread_drawn_apart`).
         let coordinator_titles = coordinator_titles(
             plans
