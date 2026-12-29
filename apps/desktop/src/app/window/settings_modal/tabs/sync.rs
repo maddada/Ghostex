@@ -159,12 +159,15 @@ impl SyncTab {
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
                     if call != page.calls {
-                        // The newest answer says how things are; only a save that failed counts.
-                        if path != READ_PATH
-                            && let Err(error) = result
-                        {
-                            page.error = Some(error);
-                            cx.notify();
+                        // The newest answer says how things are, unless it was given before this
+                        // call saved something.
+                        match result {
+                            _ if path == READ_PATH => {}
+                            Ok(_) => page.reload(cx),
+                            Err(error) => {
+                                page.error = Some(error);
+                                cx.notify();
+                            }
                         }
                         return;
                     }
@@ -974,6 +977,33 @@ pub(crate) mod tests {
         answer(&host, Err("no answer".to_string()), cx);
         answer(&host, Ok(no_main()), cx);
         assert_eq!(host.borrow().saved, [json!({ "syncAppearance": true })]);
+    }
+
+    #[gpui::test]
+    fn a_save_that_answers_after_a_newer_read_is_read_again(cx: &mut TestAppContext) {
+        let (page, host) = open(cx);
+        answer(&host, Ok(no_main()), cx);
+        page.update(cx, |page, cx| {
+            page.call(
+                "/api/setSettingsSyncPrimary",
+                json!({ "serverId": "a" }),
+                cx,
+            );
+            page.reload(cx);
+        });
+        // The read was answered just before the pick was saved.
+        host.borrow_mut().asked.swap(0, 1);
+        answer(&host, Ok(no_main()), cx);
+        let (path, saved) = host.borrow_mut().asked.remove(0);
+        assert_eq!(path, "/api/setSettingsSyncPrimary");
+        cx.update(|cx| saved(Ok(main()), cx));
+        cx.run_until_parked();
+        turn_on(&page, &["syncAppearance"], cx);
+        assert_eq!(host.borrow().saved, Vec::<Value>::new());
+
+        answer(&host, Ok(main()), cx);
+        assert_eq!(host.borrow().saved, Vec::<Value>::new());
+        assert_eq!(host.borrow().asked[0].0, "/api/previewSettingsSync");
     }
 
     #[gpui::test]

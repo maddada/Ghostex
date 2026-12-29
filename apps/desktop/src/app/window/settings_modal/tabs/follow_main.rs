@@ -284,6 +284,7 @@ pub(crate) fn refuses_while_main_offline(
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::model::SettingsTabId;
     use super::super::sync::tests::{Host, settings};
     use super::*;
     use gpui::TestAppContext;
@@ -339,6 +340,18 @@ mod tests {
         question.update(cx, |question, cx| question.do_what_was_asked(cx));
         cx.run_until_parked();
         assert_eq!(asked(&host), ["/api/turnOnSettingsSync"]);
+    }
+
+    #[gpui::test]
+    fn leaving_the_page_takes_the_question_away(cx: &mut TestAppContext) {
+        let changes = json!([{ "title": "Codex", "from": "off", "to": "on" }]);
+        let (store, host) = press(Ok(preview(changes)), cx);
+        store.update(cx, |store, cx| {
+            store.set_active_tab(SettingsTabId::Agents, cx);
+            store.set_active_tab(SettingsTabId::About, cx);
+        });
+        assert!(store.read_with(cx, |store, _| store.follow_question.is_none()));
+        assert_eq!(asked(&host), Vec::<String>::new());
     }
 
     #[gpui::test]
