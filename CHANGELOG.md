@@ -10,6 +10,10 @@
 
 - **Empty new chats close by themselves after a restart too.** One that was open when you quit stayed under Drafts for good. Now it goes once you go to another project or close its pane, if there is still nothing in it and you never opened it on your phone, on another computer or as a terminal.
 
+### 🎨 Themes
+
+- **Orchid Dusk, the second built-in theme, shows more of its artwork.** If you have it already, your look stays as it is; press Reset to Orchid Dusk in the Themes pop-up to get the new one.
+
 ### 🩹 Fixes
 
 - **Dropping files into Ghostex works on KDE Plasma.** Files dragged from Dolphin or other file managers now drop onto the chat box and sidebar rows instead of doing nothing ([#3073](https://github.com/maddada/Ghostex/issues/3073)).
