@@ -281,6 +281,8 @@ action_kinds! {
     AsyncQuestionSend => "asyncQuestionSend",
     AsyncQuestionSkip => "asyncQuestionSkip",
     DismissNotice => "dismissNotice",
+    // An approval card's "Stop asking in this chat" and its notice (`questions/approval_why.rs`).
+    StopAsking => "stopAsking",
     SignInCode => "signInCode",
     NoticePrimary => "noticePrimary",
     NoticeSecondary => "noticeSecondary",

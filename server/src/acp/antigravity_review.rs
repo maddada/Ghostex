@@ -11,6 +11,9 @@ use super::AcpApprovalLevel;
 
 const FAMILY: &str = "antigravity";
 
+/// How every note of [`person_only_reason`] starts.
+pub(crate) const PERSON_ONLY_START: &str = "Antigravity asked because ";
+
 /// The `clientCapabilities._meta` that makes agy tag its reviewer's escalations.
 pub(crate) fn client_capabilities_meta(family: &str) -> Option<Value> {
     (family == FAMILY).then(|| json!({ "antigravity": { "autoReview": true } }))

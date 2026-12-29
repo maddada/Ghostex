@@ -664,6 +664,9 @@ pub fn apply_draft_agent_carriage(state: &mut ChatState, result: &ReadSessionCha
             state.core.compact_before_sending_choice = Some(choice.clone());
         }
     }
+    if let Some(checked) = result.deletes_checked {
+        state.session.deletes_checked = Some(checked);
+    }
     if let Some(capable) = result.native_mode_switch_capable {
         state.session.native_mode_switch_capable = capable;
     }

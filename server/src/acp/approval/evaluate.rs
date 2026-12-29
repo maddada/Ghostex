@@ -32,6 +32,9 @@ pub fn select_allow_once_option(options: &[AcpPermissionOption]) -> Option<Strin
         .map(|opt| opt.option_id.clone())
 }
 
+/// How [`no_allow_once_reason`] starts below Full permissions.
+pub(crate) const NO_ALLOW_ONCE_START: &str = "This agent ";
+
 fn no_allow_once_reason(options: &[AcpPermissionOption], level: AcpApprovalLevel) -> String {
     let has_allow_always = options.iter().any(|opt| opt.kind == "allow_always");
     if has_allow_always {

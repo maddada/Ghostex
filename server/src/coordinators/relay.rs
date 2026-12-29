@@ -191,11 +191,24 @@ pub fn relay_card(session: &Value) -> Option<Value> {
     // notice alone, as the thread's own card draws it.
     let screen_wait = matches!(kind, "account" | "signIn" | "dialog" | "screen");
     if kind != "trust" && !terminal_only_omp && !screen_wait {
-        if let Some(prompt) = stored_text
+        if let Some(mut prompt) = stored_text
             .as_deref()
             .and_then(|text| serde_json::from_str::<Value>(text).ok())
         {
+            // Never the stored copy's own: it is worked out below (stop_asking/why.rs).
+            if let Some(prompt) = prompt.as_object_mut() {
+                prompt.remove("why");
+            }
             card["prompt"] = prompt;
+            // Which level asked, for the card's reason line and "Stop asking in that chat".
+            if !cfg!(test) {
+                if let Some(why) = stored.as_ref().and_then(|stored| {
+                    let paths = crate::paths::get_gxserver_paths(None);
+                    crate::stop_asking::why_of(&paths, session, stored)
+                }) {
+                    card["prompt"]["why"] = json!(why);
+                }
+            }
         }
     }
     // A Connectors card is the stored prompt alone; the others draw the screen's rows when it

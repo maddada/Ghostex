@@ -140,6 +140,7 @@ pub enum ChatRpcMethod {
     ReloadSessionConnectors,
     /// The Mode menu's "Restart in Bypass when idle" switch (server/src/session_chat_mode_restart.rs).
     RestartSessionInMode,
+    StopAskingInChat,
     /// The Mode menu's retired "Claude in Chrome" switch, answered only by a gxserver older than
     /// the Claude in Chrome setting (menus/chrome_switch.rs).
     SetSessionClaudeChrome,
@@ -239,6 +240,7 @@ impl ChatRpcMethod {
             Self::StopSessionBackgroundTask => "stopSessionBackgroundTask",
             Self::ReloadSessionConnectors => "reloadSessionConnectors",
             Self::RestartSessionInMode => "restartSessionInMode",
+            Self::StopAskingInChat => "stopAskingInChat",
             Self::SetSessionClaudeChrome => "setSessionClaudeChrome",
             Self::SetAutomaticCompaction => "setAutomaticCompaction",
             Self::HoldSessionChatSend => "holdSessionChatSend",
@@ -324,6 +326,7 @@ impl ChatRpcMethod {
             "stopSessionBackgroundTask" => Self::StopSessionBackgroundTask,
             "reloadSessionConnectors" => Self::ReloadSessionConnectors,
             "restartSessionInMode" => Self::RestartSessionInMode,
+            "stopAskingInChat" => Self::StopAskingInChat,
             "setSessionClaudeChrome" => Self::SetSessionClaudeChrome,
             "setAutomaticCompaction" => Self::SetAutomaticCompaction,
             "holdSessionChatSend" => Self::HoldSessionChatSend,

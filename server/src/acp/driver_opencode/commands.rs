@@ -431,7 +431,10 @@ pub(super) fn dispatch_command(
                 );
                 return false;
             };
-            if let Err(err) = apply_approval_level(&proc.http, &state, &activity, level) {
+            let keep_waiting = params.get("keepWaiting") == Some(&Value::Bool(true));
+            if let Err(err) =
+                apply_approval_level(&proc.http, &state, &activity, level, keep_waiting)
+            {
                 ep.ack(id, false, Value::Null, Some(&err));
                 return false;
             }

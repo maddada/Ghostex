@@ -159,6 +159,7 @@ pub fn document_with(
             ),
             _ => String::new(),
         },
+        approval_why: crate::questions::approval_why::project(state),
         approval_reason: match prompt.as_ref() {
             Some(InteractivePrompt::Approval { reason, .. }) => reason
                 .as_deref()

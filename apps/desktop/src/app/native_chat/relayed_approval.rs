@@ -351,6 +351,12 @@ impl NativeChatView {
                     .into_any_element(),
             );
         }
+        body.extend(self.approval_why(
+            &card["approvalWhy"],
+            &format!("{place}:{key}"),
+            p,
+            cx,
+        ));
         if let Some(line) = card["autoBlockAt"]
             .as_str()
             .and_then(|at| super::tone_card::auto_block_line(at, p))

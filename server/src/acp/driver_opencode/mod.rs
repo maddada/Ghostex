@@ -319,7 +319,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     if Some(desired) != current {
                         if let Some(proc) = proc_opt.as_ref() {
                             if let Err(err) =
-                                apply_approval_level(&proc.http, &state, &activity, desired)
+                                apply_approval_level(&proc.http, &state, &activity, desired, true)
                             {
                                 eprintln!(
                                     "[OpenCode Native] Warning: could not sync approval level: {err}"

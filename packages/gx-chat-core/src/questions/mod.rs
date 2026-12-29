@@ -8,6 +8,7 @@ pub mod account_wait;
 pub mod actions;
 pub mod answer_pills;
 pub mod approval_text;
+pub mod approval_why;
 pub mod async_answers;
 pub mod async_controller;
 pub mod content;

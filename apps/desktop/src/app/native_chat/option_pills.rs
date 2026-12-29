@@ -380,6 +380,12 @@ impl NativeChatView {
         if values["showOptions"] == true && !merged {
             width += measure("options") + 2.0 * scale;
         }
+        if super::mode_section::has_button(&self.snapshot) {
+            let note = values["modeNote"]
+                .as_str()
+                .map_or(0.0, |note| text_width(note) + 4.0 * scale);
+            width += super::mode_button::WIDTH * scale + note + 2.0 * scale;
+        }
         width - self.option_pills_lead_in(values) * scale
     }
 
@@ -439,6 +445,14 @@ impl NativeChatView {
                     appearance,
                     cx,
                     Some(self.model_pill_bounds.clone()),
+                ))
+            })
+            .when(super::mode_section::has_button(&self.snapshot), |item| {
+                item.child(super::mode_button::mode_button(
+                    values,
+                    open("mode"),
+                    appearance,
+                    cx,
                 ))
             })
             .when(

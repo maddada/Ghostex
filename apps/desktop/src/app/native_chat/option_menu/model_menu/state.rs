@@ -1,4 +1,4 @@
-use super::super::super::{mode_section::mode_view, state::NativeChatView};
+use super::super::super::{mode_section::mode_row_view, state::NativeChatView};
 use super::super::window::{ChatOptionMenu, ChatOptionMenuPanel};
 use super::mode_row::{mode_row_height, mode_row_lines};
 use super::style::{
@@ -65,12 +65,12 @@ pub(in crate::app::native_chat::option_menu) struct ModelMenuState {
     _search_subscription: Subscription,
 }
 
-/// The core's `modelMenu` with the chat's mode (`mode_section::mode_view`) under `mode`, so the
+/// The core's `modelMenu` with the chat's mode (`mode_section::mode_row_view`) under `mode`, so the
 /// open pop-up follows a mode the agent changes itself.
 fn menu_view(snapshot: &Value) -> Value {
     let mut view = snapshot["modelMenu"].clone();
     if view.is_object() {
-        view["mode"] = mode_view(snapshot);
+        view["mode"] = mode_row_view(snapshot);
     }
     view
 }

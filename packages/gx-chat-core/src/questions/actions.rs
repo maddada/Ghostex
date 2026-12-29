@@ -47,6 +47,9 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         ActionKind::SignInCode => {
             effects.extend(crate::questions::sign_in::send_code(state, action));
         }
+        ActionKind::StopAsking => {
+            effects.extend(crate::questions::approval_why::act(state, action));
+        }
         ActionKind::NoticePrimary | ActionKind::NoticeSecondary => {
             let primary = action.kind == ActionKind::NoticePrimary;
             if let Some(answer) = notice_answer(state, notice.as_ref(), primary) {
@@ -583,6 +586,50 @@ pub(super) fn answer_prompt(state: &mut ChatState, answer: &Value) -> Vec<Effect
         params: Box::new(with_identity(state, answer.clone())),
     }]
 }
+
+/// Allows the request on the card and stops the asking in this chat, once its notice was
+/// confirmed (`questions/approval_why.rs`). The card waits dimmed, as for Allow.
+pub(crate) fn send_stop_asking(state: &mut ChatState, tool_use_id: &str) -> Vec<Effect> {
+    if state.questions.answer_request.is_some() {
+        return Vec::new();
+    }
+    state.questions.settled_approval = None;
+    state.questions.pending_approval = state.questions.prompt_key.clone().map(|key| {
+        crate::questions::pending_approval::PendingApproval {
+            card: crate::questions::pending_approval::PendingCard::Prompt(key),
+            label: "Allow and stop asking".to_string(),
+            denied: false,
+            applied: false,
+            command: crate::extras::dock_approvals::open_command(state),
+        }
+    });
+    let restore_dismissed = Some(dismiss_answered_prompt(state));
+    let request_id = allocate(state);
+    state.questions.answer_request = Some(AnswerRequest {
+        request_id,
+        prompt_key: state.questions.prompt_key.clone(),
+        notice_key: None,
+        answer_kind: STOP_ASKING.to_string(),
+        submitted: AnswerDrafts::new(),
+        content_key: None,
+        restore_dismissed,
+        params: Value::Null,
+        retry: Default::default(),
+    });
+    vec![Effect::SendRpc {
+        request_id,
+        method: ChatRpcMethod::StopAskingInChat,
+        params: Box::new(json!({
+            "projectId": state.identity.project_id,
+            "sessionId": state.identity.session_id,
+            "toolUseId": tool_use_id,
+            "confirmed": true,
+        })),
+    }]
+}
+
+/// [`send_stop_asking`]'s `AnswerRequest::answer_kind`.
+pub(crate) const STOP_ASKING: &str = "stopAsking";
 
 /// CDXC:SessionChat 2026-10-06 DECISION: User: "I don't want to see the question asking component which I already answered appear again after I sent the answer needlessly. It looks wrong." The question or approval card hides the moment its answer goes out, not when gxserver's reply lands (on Windows it reads the terminal first, so the busy card stayed up for half a second), and the answered prompt stays hidden while gxserver keeps reporting it or a stale read re-reports it. Only a different prompt, or the same question from a new asking call (another `toolUseId`), shows the card again; a refused answer brings this card back with its error.
 ///

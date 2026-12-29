@@ -1303,10 +1303,12 @@ impl ChatOptionMenuPanel {
     ) {
         let snapshot = chat.read(cx).snapshot.clone();
         let next = if mode_section::is_mode_list(&self.rows) {
-            mode_section::mode_view(&snapshot)["rows"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
+            // The list under the mode's own button closes on a pick (`show_option_menu`).
+            let rows = match self.rows.iter().any(|row| row["keepOpen"] == true) {
+                true => mode_section::mode_view(&snapshot)["rows"].clone(),
+                false => snapshot["optionMenus"]["mode"].clone(),
+            };
+            rows.as_array().cloned().unwrap_or_default()
         } else {
             mode_section::model_rows_with_mode(&snapshot)
         };
@@ -1367,6 +1369,12 @@ impl NativeChatView {
     ) {
         let rows = if kind == "model" {
             mode_section::model_rows_with_mode(&self.snapshot)
+        } else if kind == "mode" {
+            // One pick closes this list, unlike the one beside the model list (`keepOpen`).
+            self.snapshot["optionMenus"]["mode"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
         } else {
             self.snapshot["optionMenus"][kind]
                 .as_array()
@@ -1381,10 +1389,15 @@ impl NativeChatView {
             return;
         }
         self.menu_side = Some(MenuSide::Left);
+        let width = match kind {
+            "model" => 256.0,
+            "mode" => mode_section::mode_list_width(&rows),
+            _ => 240.0,
+        };
         self.show_chat_menu(
             rows,
             trigger,
-            if kind == "model" { 256.0 } else { 240.0 },
+            width,
             window,
             cx,
         );

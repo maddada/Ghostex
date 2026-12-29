@@ -1039,6 +1039,9 @@ pub struct ReadSessionChatResult {
     /// Absent on older daemons, which hides the offer quietly on remote computers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_mode_switch_capable: Option<bool>,
+    /// Whether Skip permissions still checks delete commands first on this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deletes_checked: Option<bool>,
     /// True when this computer's `agentSessionMode` already enables Native for this session's agent (`Q4770`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_default_for_agent: Option<bool>,

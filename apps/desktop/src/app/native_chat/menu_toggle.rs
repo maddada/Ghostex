@@ -9,6 +9,7 @@ use serde_json::Value;
 pub(in crate::app::native_chat) fn option_pill_trigger_id(kind: &str) -> &'static str {
     match kind {
         "model" => "chat-model-pill",
+        "mode" => "chat-mode-pill",
         _ => "chat-options-pill",
     }
 }

@@ -411,6 +411,7 @@ pub(crate) mod shared_settings_file;
 pub(crate) mod sharing;
 pub(crate) mod shown_commands;
 pub mod side_chats;
+mod stop_asking;
 pub mod sidebar_hud;
 pub mod sidebar_project_collections;
 pub mod sidebar_spaces;

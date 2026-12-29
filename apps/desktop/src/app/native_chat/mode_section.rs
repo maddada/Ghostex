@@ -1,4 +1,5 @@
-//! The permission mode, which lives in the model list and not in the chat box: its glyph, the words
+//! The permission mode, which lives in the model list, or behind its own button after the model pill
+//! while the chat asks (`has_button`; mode_button.rs): its glyph, the words
 //! its row says and the rows it opens. The merged model pop-up draws it as its Mode row
 //! (option_menu/model_menu/mode_row.rs); an agent with a plain model menu gets it as that menu's
 //! first row (`model_rows_with_mode`). The rows are the core's `optionMenus.mode`.
@@ -69,13 +70,28 @@ pub(super) fn mode_view(snapshot: &Value) -> Value {
         .iter()
         .cloned()
         .map(|mut row| {
-            if row["command"].is_object() {
+            // "For all chats…" goes to Settings, so it closes the lists.
+            if row["command"].is_object() && row["id"] != "mode-for-all" {
                 row["keepOpen"] = true.into();
             }
             row
         })
         .collect();
     json!({"label": label, "value": labels["modeValue"], "note": note, "rows": rows})
+}
+
+/// Whether the mode has its own button after the model pill, which its row then leaves (the core
+/// decides: `shows_mode_button` in gx-chat-core menus/options.rs).
+pub(super) fn has_button(snapshot: &Value) -> bool {
+    snapshot["optionLabels"]["modeButton"] == true
+}
+
+/// [`mode_view`] for the model list: null while the mode has its own button.
+pub(super) fn mode_row_view(snapshot: &Value) -> Value {
+    if has_button(snapshot) {
+        return Value::Null;
+    }
+    mode_view(snapshot)
 }
 
 /// Whether `rows` are a mode list.
@@ -107,7 +123,7 @@ pub(super) fn model_rows_with_mode(snapshot: &Value) -> Vec<Value> {
         .as_array()
         .cloned()
         .unwrap_or_default();
-    let mode = mode_view(snapshot);
+    let mode = mode_row_view(snapshot);
     if !mode.is_object() {
         return rows;
     }

@@ -806,6 +806,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/setAutomaticCompaction"
         // CDXC:SessionChat 2026-11-14 WHY: remote-allowed like reloadSessionAgent: the Mode menu's "Restart in Bypass when idle" restarts the agent on the machine that runs it; it carries only ids, the mode and on or off (session_chat_mode_restart.rs).
         | "/api/restartSessionInMode"
+        // CDXC:Permissions 2026-12-30 WHY: remote-allowed like restartSessionInMode: "Stop asking in this chat" on an approval card changes the chat on the computer that runs it. Its handler takes it only from the user's own devices, never from an agent or another computer (stop_asking/endpoint.rs).
+        | "/api/stopAskingInChat"
         // CDXC:Connectors 2026-12-11 WHY: remote-allowed like restartSessionInMode: Session details' Reload connectors restarts the agent on the machine that runs it; it carries only ids (connectors/reload/api.rs).
         | "/api/reloadSessionConnectors"
         | "/api/readSessionChatSkills"

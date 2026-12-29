@@ -24,12 +24,18 @@ pub(crate) struct CachedLiveSession {
 }
 
 impl CachedLiveSession {
-    fn from_session(write_gen: u64, session: Option<Value>) -> Self {
+    fn from_session(
+        paths: &crate::paths::GxserverPaths,
+        write_gen: u64,
+        session: Option<Value>,
+    ) -> Self {
         let prompt = session
             .as_ref()
             .and_then(crate::agents::session_chat_prompt_setting)
             .as_deref()
-            .and_then(crate::session_chat::parse_stored_session_chat_prompt);
+            .and_then(crate::session_chat::parse_stored_session_chat_prompt)
+            .zip(session.as_ref())
+            .map(|(prompt, session)| crate::stop_asking::with_why(paths, session, prompt));
         let agent_session_id = session
             .as_ref()
             .and_then(|session| read_runtime_text(session, "agentSessionId"));
@@ -351,7 +357,7 @@ pub(crate) fn sync_session_chat_follower_for_session(
             });
             match fetched {
                 Some(session) => {
-                    let entry = CachedLiveSession::from_session(read_gen, session);
+                    let entry = CachedLiveSession::from_session(&paths, read_gen, session);
                     let live = entry.to_live_state();
                     if active_before == 0
                         && crate::domain::sessions_active_writers() == 0

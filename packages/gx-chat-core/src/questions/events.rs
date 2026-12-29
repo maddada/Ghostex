@@ -138,7 +138,10 @@ fn answer_settled(state: &mut ChatState, outcome: &RpcOutcome) -> Vec<Effect> {
     let Some(mut request) = state.questions.answer_request.take() else {
         return Vec::new();
     };
-    if crate::questions::unreachable_retry::Retry::wait_out(&mut request.retry, outcome) {
+    // "Stop asking" is not sent again by itself: the user presses it again when no answer came.
+    if request.answer_kind != crate::questions::actions::STOP_ASKING
+        && crate::questions::unreachable_retry::Retry::wait_out(&mut request.retry, outcome)
+    {
         // gxserver never answered: the card comes back, held, saying it is reconnecting, and the
         // answer goes again once gxserver is back (`unreachable_retry`). Its later success hides it.
         if let Some((key, tool_use_id)) = request.restore_dismissed.take() {
@@ -163,6 +166,17 @@ fn answer_settled(state: &mut ChatState, outcome: &RpcOutcome) -> Vec<Effect> {
                 if let Some(card) = state.session.terminal_notice.as_mut() {
                     crate::questions::notice_checkboxes::compact_saved(card, &request.params);
                 }
+            }
+        }
+        RpcOutcome::Ok { result, .. }
+            if request.answer_kind == crate::questions::actions::STOP_ASKING =>
+        {
+            // The request was allowed, but the chat still asks: say so.
+            if let Some(toast) = crate::questions::approval_why::still_asks(result) {
+                if let Some(pending) = state.questions.pending_approval.as_mut() {
+                    pending.label = "Allow".to_string();
+                }
+                effects.push(toast);
             }
         }
         RpcOutcome::Ok { .. } => {

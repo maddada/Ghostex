@@ -90,6 +90,11 @@ pub enum SessionChatInteractivePrompt {
             skip_serializing_if = "Option::is_none"
         )]
         summary_omitted_chars: Option<usize>,
+        /// Which level asked and whether the card offers "Stop asking in this chat"
+        /// (server/src/stop_asking/). Worked out for each frame, never read back from the stored
+        /// card.
+        #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+        why: Option<Box<crate::stop_asking::ApprovalWhy>>,
     },
 }
 
@@ -111,6 +116,13 @@ impl SessionChatInteractivePrompt {
             .filter(|value| !value.is_empty());
         if let SessionChatInteractivePrompt::Approval { reason, .. } = &mut self {
             *reason = approval_reason;
+        }
+        self
+    }
+
+    pub(crate) fn with_why(mut self, found: Option<Box<crate::stop_asking::ApprovalWhy>>) -> Self {
+        if let SessionChatInteractivePrompt::Approval { why, .. } = &mut self {
+            *why = found;
         }
         self
     }
@@ -549,6 +561,7 @@ pub fn derive_session_chat_prompt(
             reason: None,
             summary_cut_at: cut.map(|cut| cut.at),
             summary_omitted_chars: cut.map(|cut| cut.omitted),
+            why: None,
         });
     }
     None
@@ -1073,7 +1086,8 @@ pub(crate) fn emit_session_chat_prompt_state_frame(state: &AppState, session: &V
     };
     let prompt = crate::agents::session_chat_prompt_setting(session)
         .as_deref()
-        .and_then(crate::session_chat::parse_stored_session_chat_prompt);
+        .and_then(crate::session_chat::parse_stored_session_chat_prompt)
+        .map(|prompt| crate::stop_asking::with_why(&state.paths, session, prompt));
     let working = session_chat_hook_working(session);
     let status = if working {
         crate::session_chat::SessionChatStatus::Working

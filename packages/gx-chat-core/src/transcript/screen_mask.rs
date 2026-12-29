@@ -939,7 +939,10 @@ fn holds_objects(entry: &Value) -> bool {
 fn is_action_payload(name: &str, entry: &Value) -> bool {
     match name {
         "action" | "payload" => entry.is_object(),
-        "command" => entry.get("type").is_some_and(Value::is_string),
+        // An approval card's `approvalWhy` names its presses (questions/approval_why.rs).
+        "command" | "stopCommand" | "confirmCommand" | "cancelCommand" | "settingsCommand" => {
+            entry.get("type").is_some_and(Value::is_string)
+        }
         _ => false,
     }
 }

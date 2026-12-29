@@ -605,6 +605,7 @@ async fn each_omp_approval_is_a_claude_permission_request() {
                         reason: None,
                         summary_cut_at: None,
                         summary_omitted_chars: None,
+                        why: None,
                     }),
                     "{label}"
                 );

@@ -436,6 +436,7 @@ pub(crate) mod tests {
             compact_before_sending_choice: None,
             automatic_compactions: None,
             native_mode_switch_capable: Some(true),
+            deletes_checked: Some(true),
             native_default_for_agent: Some(flag),
             native_switch_dismissed: Some(!flag),
             preferred_chat_first: Some(true),

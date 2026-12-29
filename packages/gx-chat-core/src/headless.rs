@@ -105,6 +105,8 @@ impl HeadlessChat {
             items::with_note(command)
         };
         match serde_json::from_value::<UserAction>(command) {
+            // Only a press in the user's own app may loosen a chat, never a call gxserver makes.
+            Ok(action) if action.kind == crate::action::ActionKind::StopAsking => Vec::new(),
             Ok(action) => {
                 self.refusal = crate::extras::relayed_approvals::only_in_the_chat(
                     self.chat.state(),

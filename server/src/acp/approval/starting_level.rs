@@ -68,11 +68,43 @@ pub fn resolve_explicit_starting_level_in(
     global_settings: &Map<String, Value>,
     project: Option<&Value>,
 ) -> Option<AcpApprovalLevel> {
+    starting_level_and_source(
+        family,
+        runtime_settings,
+        agent_config,
+        launch_settings,
+        global_settings,
+        project,
+    )
+    .0
+}
+
+/// What named a chat's level, in the order they count. An approval card names it, so the user
+/// knows where to change it (server/src/stop_asking/).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LevelSource {
+    Chat,
+    Launch,
+    Agent,
+    AgentCommand,
+    Project,
+    Computer,
+}
+
+/// [`resolve_explicit_starting_level_in`]'s level and what named it.
+pub fn starting_level_and_source(
+    family: &str,
+    runtime_settings: &Map<String, Value>,
+    agent_config: &Map<String, Value>,
+    launch_settings: &Map<String, Value>,
+    global_settings: &Map<String, Value>,
+    project: Option<&Value>,
+) -> (Option<AcpApprovalLevel>, LevelSource) {
     if let Some(remembered) = read_trimmed_str(runtime_settings, SESSION_ACP_APPROVAL_LEVEL_KEY)
         .and_then(AcpApprovalLevel::parse)
         .filter(|_| saved_level_counts(runtime_settings))
     {
-        return Some(remembered);
+        return (Some(remembered), LevelSource::Chat);
     }
     let explicit_override = |val: Option<&str>| match val {
         Some("enabled" | "acceptAll") => Some(Some(AcpApprovalLevel::FullAccess)),
@@ -82,27 +114,46 @@ pub fn resolve_explicit_starting_level_in(
     };
     // Explicit per-launch `acceptAllMode` (`"enabled"` / `"auto"` / `"disabled"`) takes precedence
     // over per-agent config, which in turn takes precedence over global `agentAcceptAllEnabled`.
-    explicit_override(read_trimmed_str(launch_settings, "acceptAllMode"))
-        .or_else(|| explicit_override(read_trimmed_str(agent_config, "acceptAllMode")))
-        .unwrap_or_else(|| {
-            if crate::acp::spec::owner_command_requests_full_access(
-                family,
-                read_trimmed_str(agent_config, "command"),
-            ) {
-                return Some(AcpApprovalLevel::FullAccess);
-            }
-            let project_id = project
-                .and_then(|project| project.get("projectId"))
-                .and_then(Value::as_str);
-            let main_project = project.and_then(crate::autopilot::main_project_of);
-            starting_level_of(
-                ghostex_settings_catalog::permission_level::level_for_project(
-                    global_settings,
-                    project_id,
-                    main_project.as_deref(),
-                ),
-            )
-        })
+    if let Some(level) = explicit_override(read_trimmed_str(launch_settings, "acceptAllMode")) {
+        return (level, LevelSource::Launch);
+    }
+    if let Some(level) = explicit_override(read_trimmed_str(agent_config, "acceptAllMode")) {
+        return (level, LevelSource::Agent);
+    }
+    if crate::acp::spec::owner_command_requests_full_access(
+        family,
+        read_trimmed_str(agent_config, "command"),
+    ) {
+        return (
+            Some(AcpApprovalLevel::FullAccess),
+            LevelSource::AgentCommand,
+        );
+    }
+    let project_id = project
+        .and_then(|project| project.get("projectId"))
+        .and_then(Value::as_str);
+    let main_project = project.and_then(crate::autopilot::main_project_of);
+    let own = [project_id, main_project.as_deref()]
+        .into_iter()
+        .flatten()
+        .any(|id| {
+            ghostex_settings_catalog::permission_level::project_override(global_settings, id)
+                .is_some()
+        });
+    (
+        starting_level_of(
+            ghostex_settings_catalog::permission_level::level_for_project(
+                global_settings,
+                project_id,
+                main_project.as_deref(),
+            ),
+        ),
+        if own {
+            LevelSource::Project
+        } else {
+            LevelSource::Computer
+        },
+    )
 }
 
 /// Resolve a concrete starting approval level for an ACP session, falling back to `Ask` when

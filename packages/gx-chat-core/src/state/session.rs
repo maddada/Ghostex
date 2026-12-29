@@ -62,6 +62,8 @@ pub struct SessionState {
     pub switch_to_native_wait: Option<String>,
     /// True when this session's gxserver supports Terminal -> Native switching (`Q4772`).
     pub native_mode_switch_capable: bool,
+    /// Skip permissions still checks delete commands on the chat's computer (`deletesChecked`).
+    pub deletes_checked: Option<bool>,
     /// Whether this computer's `agentSessionMode` already enables Native for this session's agent.
     pub native_default_for_agent: Option<bool>,
     /// Whether the user dismissed the "Switch to Native" strip chip for this session's agent.
@@ -293,6 +295,7 @@ impl Default for SessionState {
             switch_to_native_queued: false,
             switch_to_native_wait: None,
             native_mode_switch_capable: false,
+            deletes_checked: None,
             native_default_for_agent: None,
             native_switch_dismissed: None,
             preferred_chat_first: None,

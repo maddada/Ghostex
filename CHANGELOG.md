@@ -8,6 +8,8 @@
 
 ### 🌊 Ghostex Flow
 
+- **An approval says why it came, and how to stop them.** The card names what set the chat to ask: the chat itself, its agent, its project or the computer. **Stop asking in this chat** allows that request and turns on Skip permissions for that one chat, after a short notice. The arrow beside it opens the setting for all chats. If one of your own Claude rules asked, the card opens your rules instead. Works on the phone too.
+- **The permission button is back beside the model.** It shows in every chat that still asks you before it acts, on the computer and the phone. Chats on Skip permissions stay without it.
 - **Empty new chats close by themselves after a restart too.** One that was open when you quit stayed under Drafts for good. Now it goes once you go to another project or close its pane, if there is still nothing in it and you never opened it on your phone, on another computer or as a terminal.
 
 ### 🩹 Fixes

@@ -89,6 +89,8 @@ pub struct QuestionsState {
     /// The approval answer on its way, which keeps its card drawn dimmed until the prompt is gone
     /// (`crate::questions::pending_approval`).
     pub pending_approval: Option<crate::questions::pending_approval::PendingApproval>,
+    /// The request whose card shows the Skip permissions notice (`crate::questions::approval_why`).
+    pub stop_asking_open: Option<String>,
     /// The "Approved" / "Denied" row an answered approval left in the dock, until
     /// `settled_until` (`extras::dock_approvals`).
     pub settled_approval: Option<serde_json::Value>,

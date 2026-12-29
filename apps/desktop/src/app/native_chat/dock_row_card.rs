@@ -264,6 +264,13 @@ impl NativeChatView {
             column = column.child(div().w_full().min_w_0().mt(px(body_lead * s)).child(block));
             first_body = false;
         }
+        // Which level asked, and "Stop asking in this chat" (approval_why.rs).
+        let why = self.approval_why(&row["approvalWhy"], &format!("dock-ask:{key}"), p, cx);
+        if let Some(why) = why {
+            let lead = if has_approval_command { 8.0 } else { body_lead };
+            column = column.child(div().w_full().min_w_0().mt(px(lead * s)).child(why));
+            first_body = false;
+        }
         if !detail.is_empty() {
             let body_lead = if has_approval_command { 8.0 } else { body_lead };
             first_body = false;

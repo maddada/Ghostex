@@ -1393,6 +1393,12 @@ pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value 
                 "askedAt": text(card, "askedAt"),
                 "anchorId": anchors.get(text(card, "sessionId")).cloned().unwrap_or_default(),
             });
+            // Which level asked, and "Stop asking in that chat" (questions/approval_why.rs).
+            if status == "open" && !busy {
+                if let Some(why) = crate::questions::approval_why::relayed(state, card) {
+                    shown["approvalWhy"] = why;
+                }
+            }
             // The ×, and the way back on the quiet line it leaves ([`dismiss_command`]).
             if status == "open" && card["canDismiss"] == true && !busy {
                 shown["dismiss"] = dismiss_command(key, true);
@@ -1677,6 +1683,39 @@ pub(crate) fn open_card_of(state: &ChatState, session_id: &str) -> String {
         .unwrap_or_default()
 }
 
+/// "Stop asking in that chat" on a worker's card, once its notice was confirmed
+/// (questions/approval_why.rs): allows that request and stops the asking in the worker's chat,
+/// never in this one. The worker rides in `thread`, because hosts stamp this chat's own session on
+/// every call.
+pub(crate) fn send_stop_asking(state: &mut ChatState, card: &Value) -> Vec<Effect> {
+    let key = text(card, "key").to_string();
+    let local = &mut state.extras.relayed_approvals;
+    if local.sent.contains_key(&key) || local.calls.values().any(|(pending, _)| *pending == key) {
+        return Vec::new();
+    }
+    let label = "Allow".to_string();
+    local.errors.remove(&key);
+    local.sent.insert(key.clone(), label.clone());
+    let request_id = state.core.allocate_request_id();
+    state
+        .extras
+        .relayed_approvals
+        .calls
+        .insert(request_id, (key, label));
+    state.core.request_publish();
+    vec![Effect::SendRpc {
+        request_id,
+        method: ChatRpcMethod::StopAskingInChat,
+        params: Box::new(json!({
+            "projectId": state.identity.project_id,
+            "sessionId": state.identity.session_id,
+            "thread": { "projectId": text(card, "projectId"), "sessionId": text(card, "sessionId") },
+            "toolUseId": text(&card["prompt"], "toolUseId"),
+            "confirmed": true,
+        })),
+    }]
+}
+
 /// Takes the answer to [`answer`]: applied, keeps "answered here" until gxserver's frame says the
 /// card ended; refused, rolls back the optimistic answer so the card returns open with its error,
 /// or takes the card away when its approval is over. `None` when `request_id` is not one.
@@ -1705,8 +1744,9 @@ pub fn settle(
     match answer {
         // A non-final answer (an empty label, [`answer`]) keeps the card open.
         Ok(_) if label.is_empty() => {}
-        Ok(_) => {
+        Ok(result) => {
             local.sent.insert(key, label);
+            effects.extend(crate::questions::approval_why::still_asks(result));
         }
         Err(message) => {
             local.sent.remove(&key);

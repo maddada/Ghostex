@@ -1465,6 +1465,30 @@ pub(crate) async fn set_approval_level(
     set_approval_level_locked(state, project_id, session_id, level, is_user_device).await
 }
 
+/// Turns on Skip permissions for one chat after the user allowed one request on its card
+/// (server/src/stop_asking/). Other requests that already wait keep their cards. The caller has
+/// checked that the user's own device asked.
+pub(crate) async fn skip_permissions_from_card(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+) -> Result<Value, DomainStateError> {
+    let lock = approval_lock(project_id, session_id);
+    let _guard = lock.lock().await;
+    let level = super::AcpApprovalLevel::FullAccess;
+    FROM_ONE_CARD
+        .scope(
+            (),
+            set_approval_level_locked(state, project_id, session_id, level, true),
+        )
+        .await
+}
+
+tokio::task_local! {
+    /// Set while [`skip_permissions_from_card`] changes a level.
+    static FROM_ONE_CARD: ();
+}
+
 async fn set_approval_level_locked(
     state: &AppState,
     project_id: &str,
@@ -1509,7 +1533,11 @@ async fn set_approval_level_locked(
             project_id,
             session_id,
             "mode",
-            json!({ "mode": level.as_str() }),
+            // From one request's card, the others that wait keep theirs.
+            json!({
+                "mode": level.as_str(),
+                "keepWaiting": FROM_ONE_CARD.try_with(|_| ()).is_ok(),
+            }),
             // Strictly above `ACP_RPC_TIMEOUT` (30s) in `acp/host/` so slow `session/set_mode`
             // answers are not prematurely dropped as `NoAnswer`.
             Duration::from_secs(35),

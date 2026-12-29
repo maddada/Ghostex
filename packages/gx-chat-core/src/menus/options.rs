@@ -76,6 +76,23 @@ pub struct OptionLabels {
     /// `menus/mode_restart.rs`); the desktop's button is otherwise a glyph alone.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode_note: Option<String>,
+    /// The mode has its own button after the model pill ([`shows_mode_button`]), and the model
+    /// list then has no Mode row.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mode_button: bool,
+}
+
+/// Whether the chat box shows the mode as a button of its own: only while the chat runs in a mode
+/// that can ask. A mode not read yet stays in the model list, so the button never names a guess.
+///
+/// CDXC:Permissions 2026-12-30 DECISION:
+/// User: "if a session doesn't have skip permissions enabled then show the button for configuring this please next to the model picker in the chat (like we used to show it before)", then Q3669 "icon only": the glyph and its colour stand for the mode, and its name is in the tooltip. The button and the model list's Mode row never show together. Supersedes "it has no permission mode button" of 2026-12-23 (composer/layout.rs) for these chats only; on Skip permissions the row stays as decided there.
+/// SEE-ALSO: apps/desktop/src/app/native_chat/option_pills.rs, apps/mobile/app/src/chat/native/composer/OptionPills.tsx.
+fn shows_mode_button(mode_value: Option<&str>, has_modes: bool) -> bool {
+    has_modes
+        && mode_value.is_some_and(|value| {
+            !matches!(value, "" | "full-access" | "bypass" | "always-approve")
+        })
 }
 
 /// The bot a Hermes session talks to (`Harry`, `session_chat_hermes_status.rs`), drawn as a chip
@@ -215,6 +232,12 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
         selection_error: selection_error.clone(),
         unavailable_modes: state.session.unavailable_modes.clone(),
         non_cli_mode: state.session.is_native(),
+        deletes_checked: state.session.deletes_checked,
+        asks_agent: state.session.is_native().then(|| {
+            crate::extras::welcome::chat_agent_name(state, state.session.agent.as_deref())
+                .unwrap_or_else(|| "the agent".to_string())
+        }),
+        level_settings_open: !crate::questions::approval_why::by_link(state),
         claude_chrome: state.session.claude_chrome.clone(),
         switch_to_terminal_hidden: state.session.is_native(),
     };
@@ -307,6 +330,10 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
                     .as_ref()
                     .is_some_and(|catalog| options_may_resolve(catalog, can_send_key))),
         mode_note: None,
+        mode_button: shows_mode_button(
+            pill_values.mode_value.as_deref(),
+            !option_menus.mode.is_empty(),
+        ),
     };
     let waiting_note = if crate::menus::mode_restart::restart_pending(state) {
         Some(crate::menus::mode_restart::restart_pill_note(state))
@@ -483,4 +510,20 @@ pub fn accounts_state(state: &ChatState) -> Option<AccountsState> {
 /// `chat.selectedOptions` as the option store folds it.
 pub fn selected_options(state: &ChatState) -> Option<&Value> {
     state.session.selected_options.as_ref()
+}
+
+#[cfg(test)]
+mod mode_button_tests {
+    use super::shows_mode_button;
+
+    #[test]
+    fn the_mode_has_its_button_only_in_a_chat_that_asks() {
+        for asks in ["ask", "auto-edits", "auto", "plan", "manual"] {
+            assert!(shows_mode_button(Some(asks), true), "{asks}");
+        }
+        for quiet in [Some("full-access"), Some("bypass"), Some(""), None] {
+            assert!(!shows_mode_button(quiet, true), "{quiet:?}");
+        }
+        assert!(!shows_mode_button(Some("ask"), false));
+    }
 }

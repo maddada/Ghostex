@@ -294,6 +294,18 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
     if let (Some(held), true) = (held, allows.is_object()) {
         allows["why"] = json!(held);
     }
+    // Which level asked. The window-wide Inbox has no "Stop asking" of its own: gxserver runs its
+    // rows, and only the user's own press may loosen a chat (questions/approval_why.rs).
+    let level = [&approval["approvalWhy"], &row["approvalWhy"]]
+        .into_iter()
+        .find_map(|why| why["text"].as_str().map(|line| (line, why)));
+    if let (Some((line, why)), true) = (level, allows.is_object() && text(&allows, "why").is_empty())
+    {
+        allows["why"] = json!(match why["stopLabel"].is_string() {
+            true => format!("{line} Open the chat to stop the asking."),
+            false => line.to_string(),
+        });
+    }
     let urgent = is_approval || is_urgent(state, row);
     let (asked, rest) = title_and_rest(text(row, "title"));
     // One ticked in a menu: its choices, sent together through its Reply.

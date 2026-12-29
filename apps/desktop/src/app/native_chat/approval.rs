@@ -131,6 +131,7 @@ impl NativeChatView {
                     .into_any_element(),
             );
         }
+        body.extend(self.approval_why(&card["approvalWhy"], "card", p, cx));
         if card["reconnecting"] == true {
             body.push(super::question::reconnecting_note(p));
         }
