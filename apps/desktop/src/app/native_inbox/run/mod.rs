@@ -831,6 +831,19 @@ impl InboxPage {
         if let Some(place) = place {
             return self.pick_run_answer(on, &row, place, window, cx);
         }
+        // Last: a key someone gave one of the others before this one came keeps its job.
+        let open = super::sender::open_of(&row);
+        if bound("inboxOpenChat", keys)
+            && open.is_object()
+            && let Some(entry) = run.step().map(|step| step.entry)
+            && let Some(session) = run.session(entry)
+        {
+            let key = entry.key.clone();
+            self.with_app(cx, move |app, cx| {
+                app.open_inbox_sender(session, open, Some(key), false, cx)
+            });
+            return true;
+        }
         if keys.key == "enter" && on_page && !self.run_view.ticks.is_empty() {
             self.send_run_ticks(&row, cx);
             return true;
