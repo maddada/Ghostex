@@ -804,7 +804,7 @@ On macOS and Linux, Ghostex stores settings, sessions, chat history, pasted imag
 
 ## Disk space and automatic cleanup
 
-Once a day (no setting needed), Ghostex cleans old generated files: agent screenshots >60d (keeps `release-*`, `youtube-*`, and user-pasted chat/board images), Live pages >90d (7 days once the agent replaced or withdrew one), idle logs >14d, crash reports & migration backups >30d, cached Codex copies >30d, and idle closed sessions >90d (keeps pinned/favorites and never touches agents' own conversation files).
+Screenshots returned by agent tools are only saved to disk when you open that chat (chats you never open do not save copies, and pictures already saved stay where they are). Once a day (no setting needed), Ghostex cleans old generated files: agent screenshots >60d (keeps `release-*`, `youtube-*`, and user-pasted chat/board images), Live pages >90d (7 days once the agent replaced or withdrew one), idle logs >14d, crash reports & migration backups >30d, cached Codex copies >30d, and idle closed sessions >90d (keeps pinned/favorites and never touches agents' own conversation files).
 
 The card of a deleted Live page no longer waits in the Inbox. Opening it brings up its newer version; if there is none, it says why the page is gone and, while its agent can be reached, has **Ask for it again**.
 
