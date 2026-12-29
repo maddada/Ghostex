@@ -103,6 +103,7 @@ pub const PAGES: &[PageFlags] = &[
             "chatComposerMatchesTranscriptWidth",
             "chatStatusLineFontSize",
             "sessionChatConfirmEscapeInterrupt",
+            "chatTabIndents",
             "chatTabQueues",
             "chatAutoList",
             "chatComposerTerminalButton",

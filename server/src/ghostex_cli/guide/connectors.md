@@ -106,7 +106,7 @@ on claude.ai.
 
 Many connectors are programs on this computer, and every chat starts its own copy
 (Resources lists them with the memory they take). **Settings > Connectors > Start
-connectors only when used** (`connectorsStartWhenUsed`, off by default) starts each
+connectors only when used** (`connectorsStartWhenUsed`, on by default) starts each
 one the first time an agent uses it and stops it after 10 minutes without use. The
 agents still see all their tools from the start. It is for Claude and Codex chats on
 this computer, from the next time each chat starts. Set a connector to **With every

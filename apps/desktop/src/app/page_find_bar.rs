@@ -14,6 +14,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -393,6 +394,10 @@ impl PageFind {
                     return;
                 };
                 cx.update(|cx| found(query, count, at, cx));
+                // A page with a `__gxFind` of its own could answer without end.
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
                 let known = serde_json::Value::from(answer);
                 let script = format!("window.__gxFind?.changed({known}) ?? ''");
                 asked = surface
