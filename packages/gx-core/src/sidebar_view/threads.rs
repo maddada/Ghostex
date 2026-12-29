@@ -35,6 +35,7 @@ pub(crate) fn is_finished_thread(row: &SessionRow) -> bool {
     }
     !is_busy_thread(row)
         && row.needs_you().is_none()
+        && !row.finished_turn_held
         && row
             .work
             .as_ref()

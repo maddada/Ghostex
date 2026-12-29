@@ -1048,6 +1048,7 @@ impl SessionRow {
     pub(crate) fn hold_finished_turn(&mut self) {
         if self.has_unseen_finished_turn() {
             self.activity = "idle".to_string();
+            self.finished_turn_held = true;
         }
     }
 
@@ -1249,6 +1250,9 @@ pub struct SessionRow {
     /// gxserver's `attention.kind == "needsInput"`: the attention waits on the user (e.g. a
     /// terminal bell or prompt) rather than being a finished turn.
     pub attention_needs_input: bool,
+    /// The user has not seen its finished turn, which no dot says while a worker under it works
+    /// (`hold_finished_turn`): what leaves sessions with news alone leaves this one alone too.
+    pub finished_turn_held: bool,
     /// A background shell or monitor is still running after the agent's turn; drawn as a grey dot
     /// when the row is otherwise idle.
     pub has_background_work: bool,
