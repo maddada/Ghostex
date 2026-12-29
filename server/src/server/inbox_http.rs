@@ -496,7 +496,7 @@ async fn answer(
         tokio::spawn(let_go(state.clone(), answer, mark));
         return inbox_list::refresh(state).await;
     }
-    // Sent before a restart, or long ago: a Recent item can always be answered, and would be again.
+    // Sent before a restart, or long ago: an item that is open again would take it a second time.
     let entry = entry_of(&answer.project_id, &answer.session_id, &answer_id);
     if let Some(Some(_)) = on_disk(state, entry).await? {
         return Err("This is already answered.".to_string());
@@ -670,9 +670,10 @@ async fn still_offered(state: &Arc<AppState>, answer: &Answer) -> Result<(), Str
 /// The ids of the calls the answer `answer_id` makes.
 ///
 /// CDXC:Inbox 2026-12-29 WHY: an app that does not hear what became of an answer gives it again, and
-/// by then this gxserver may have forgotten it (a restart, or `REMEMBERED_FOR`). A Recent item can
-/// always be answered, so its reply would reach the agent twice. Under the same ids the send ledger
-/// (session_chat_send_requests.rs), which is on disk, sends it once.
+/// by then this gxserver may have forgotten it (a restart, or `REMEMBERED_FOR`). An item
+/// that is open again by then (Mark as unread) would take it, and the reply would reach the agent
+/// twice. Under the same ids the send ledger (session_chat_send_requests.rs), which is on disk,
+/// sends it once.
 fn ids_of(answer_id: &str) -> [u128; 2] {
     use sha2::{Digest, Sha256};
     let hash = Sha256::digest(answer_id.as_bytes());
