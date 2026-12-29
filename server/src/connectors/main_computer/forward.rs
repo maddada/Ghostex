@@ -49,12 +49,20 @@ pub(crate) fn local_workspace_tools(paths: &GxserverPaths, workspace: &str) -> V
     let executor_within = RETRIES.patience(EXECUTOR_SOURCE, SERVICES_WITHIN);
     let from_composio = {
         let (paths, workspace) = (paths.clone(), workspace.to_string());
-        in_background(move || composio::mcp_tools(&paths, &workspace))
+        // A late list announces itself.
+        in_background(move || composio::mcp_tools(&paths, &workspace), |_| ())
     };
-    let from_executor = in_background(|| match executor::enabled() {
-        true => executor::agent_tools(),
-        false => Ok(Vec::new()),
-    });
+    let from_executor = in_background(
+        || match executor::enabled() {
+            true => executor::agent_tools(),
+            false => Ok(Vec::new()),
+        },
+        |late| {
+            if late.is_ok() {
+                RETRIES.answered_late(EXECUTOR_SOURCE);
+            }
+        },
+    );
     let left = |within: Duration| within.saturating_sub(asked.elapsed());
     let mut tools = from_composio
         .recv_timeout(left(composio_within))
@@ -77,13 +85,19 @@ pub(crate) fn local_workspace_tools(paths: &GxserverPaths, workspace: &str) -> V
     tools
 }
 
-/// Runs `read` on a thread of its own. Without a thread the receiver ends at once.
-fn in_background<T: Send + 'static>(read: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
+/// Runs `read` on a thread of its own, and `late` when nobody waited for its answer any more.
+/// Without a thread the receiver ends at once.
+fn in_background<T: Send + 'static>(
+    read: impl FnOnce() -> T + Send + 'static,
+    late: impl FnOnce(T) + Send + 'static,
+) -> Receiver<T> {
     let (done, finished) = mpsc::channel();
     let _ = std::thread::Builder::new()
         .name("connector-tools".into())
         .spawn(move || {
-            let _ = done.send(read());
+            if let Err(mpsc::SendError(answer)) = done.send(read()) {
+                late(answer);
+            }
         });
     finished
 }
