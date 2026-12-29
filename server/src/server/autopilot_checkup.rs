@@ -5,7 +5,10 @@
 //! `ghostex autopilot decide`; with none, nothing wakes and no tokens are spent.
 //!
 //! CDXC:Autopilot 2026-11-18 DECISION:
-//! User: "I wanna wake it up programmatically only when it needs to actually review something, not just all the time. also maybe we can actually run it every 10 mins or something based on a setting so it can nudge threads that need nudging that code doesn't catch or heal them". What counts, all read from what Ghostex already has (no agent call): the rules left it for the user (still silent after an interrupt and a reload, or at a rule's hourly cap); Autopilot told it to carry on and it wrote nothing since; Autopilot's log shows two or more failures for it in the last hour; it said the same thing three times in a row (looping on one error); or it ended its turn saying it waits on something while nothing runs, for longer than a check-up. A session is handed at most twice an hour (`Kind::Checkup`'s cap in autopilot_runtime.rs), and one the supervisor already decided on is not handed again until it writes something new; only failures after that decision count. Nothing found is not logged: the log keeps only what Autopilot did.
+//! User: "I wanna wake it up programmatically only when it needs to actually review something, not just all the time. also maybe we can actually run it every 10 mins or something based on a setting so it can nudge threads that need nudging that code doesn't catch or heal them". What counts, all read from what Ghostex already has (no agent call): the rules left it for the user (still silent after an interrupt and a reload, or at a rule's hourly cap); Autopilot told it to carry on and it wrote nothing since; Autopilot's log shows two or more failures for it in the last hour; it said the same thing three times in a row (looping on one error); or it ended its turn saying it waits on something while nothing runs, for longer than a check-up. A session is handed at most twice an hour (`Kind::Checkup`'s cap in autopilot_runtime.rs); only failures after the supervisor's last decision count. Nothing found is not logged: the log keeps only what Autopilot did.
+//!
+//! CDXC:Autopilot 2026-12-29 DECISION:
+//! User, picking "All three, in phases" for the supervisor's redesign, whose first phase says "Remember every look. The supervisor gets a new "it's fine" answer. A session it has looked at stays quiet until something about it changes": a session it called fine or left for the user is not handed again until the session writes something or Autopilot carries it on, however long that takes. Before, a look was forgotten after an hour, just when the supervisor's prompt cache runs out too, so an unchanged session kept causing the most expensive kind of wake. A message, an answer or a reload should move a session, so one that stays silent after it may still come back after the hour.
 //! SEE-ALSO: server/src/autopilot/config.rs (`checkup_minutes`), server/src/autopilot/notes.rs (the playbook's check-up section).
 
 use super::*;
@@ -40,31 +43,44 @@ pub(super) struct Look<'a> {
 pub(super) struct History {
     /// Failed tries since the supervisor last looked at it.
     pub failures: usize,
-    /// When the supervisor last decided on it.
+    /// When the supervisor last decided on it, in the last hour.
     pub judged_at: Option<i64>,
+    /// When it last called it fine or left it for the user, with nothing decided since.
+    pub settled_at: Option<i64>,
 }
 
-/// Autopilot's log of the last hour, by session.
+/// What Autopilot's log says by session: tries and decisions of the last hour, and the supervisor's
+/// newest look while that settled it.
 pub(super) fn recent_history(state: &AppState, now: i64) -> HashMap<SessionKey, History> {
+    use crate::autopilot::Outcome;
     let mut history: HashMap<SessionKey, History> = HashMap::new();
+    let mut looked: HashSet<SessionKey> = HashSet::new();
     // Newest first: failures count until the supervisor's newest decision.
-    for entry in crate::autopilot::read_log(&state.paths, 400) {
+    for entry in crate::autopilot::read_log(&state.paths, usize::MAX) {
+        let supervisor = entry.rule == "supervisor";
+        if entry.session_id.is_empty() || !(supervisor || entry.outcome == Outcome::Failed) {
+            continue;
+        }
         let Some(at) = chrono::DateTime::parse_from_rfc3339(&entry.at)
             .ok()
             .map(|at| at.timestamp_millis())
-            .filter(|at| now - at < HOUR_MS)
         else {
             continue;
         };
-        if entry.session_id.is_empty() {
+        let recent = now - at < HOUR_MS;
+        let key = (entry.project_id.clone(), entry.session_id.clone());
+        let newest_look = supervisor && looked.insert(key.clone());
+        let settled = newest_look && matches!(entry.outcome, Outcome::Fine | Outcome::Parked);
+        if !recent && !settled {
             continue;
         }
-        let seen = history
-            .entry((entry.project_id.clone(), entry.session_id.clone()))
-            .or_default();
-        if entry.rule == "supervisor" {
+        let seen = history.entry(key).or_default();
+        if settled {
+            seen.settled_at = Some(at);
+        }
+        if recent && supervisor {
             seen.judged_at = seen.judged_at.or(Some(at));
-        } else if entry.outcome == crate::autopilot::Outcome::Failed && seen.judged_at.is_none() {
+        } else if recent && seen.judged_at.is_none() {
             seen.failures += 1;
         }
     }
@@ -81,18 +97,26 @@ pub(super) fn look(
     now_iso: &str,
 ) -> Option<(String, String)> {
     let working = crate::presentation::presentation_activity(look.session, now_iso) == "working";
-    // The supervisor already looked at it: again only once it wrote something since.
-    if let Some(judged_at) = history.judged_at {
-        let wrote_since = look
+    // The supervisor already looked at it: again only once something changed since.
+    if let Some(looked_at) = history.settled_at.max(history.judged_at) {
+        let newest = look
             .gate
             .tail(look.session, TAIL_MESSAGES)
-            .is_some_and(|tail| {
-                tail.messages.iter().any(|message| {
-                    message.role == SessionChatRole::Assistant
-                        && message.timestamp.is_some_and(|at| at > judged_at)
-                })
+            .and_then(|tail| {
+                tail.messages
+                    .iter()
+                    .filter(|message| message.role == SessionChatRole::Assistant)
+                    .filter_map(|message| message.timestamp)
+                    .max()
             });
-        if !wrote_since {
+        let changed = match newest {
+            Some(newest) => {
+                newest > looked_at || look.carried_on_at.is_some_and(|at| at > looked_at)
+            }
+            // Its words can't be dated, so a change can't be seen: the look holds for the hour.
+            None => history.judged_at.is_none(),
+        };
+        if !changed {
             return None;
         }
     }

@@ -234,7 +234,11 @@ fn actions() -> &'static Mutex<Option<HashMap<Key, Vec<LogEntry>>>> {
 }
 
 fn counts(entry: &LogEntry) -> bool {
-    !entry.session_id.is_empty() && !matches!(entry.outcome, Outcome::Waited | Outcome::Stale)
+    !entry.session_id.is_empty()
+        && !matches!(
+            entry.outcome,
+            Outcome::Waited | Outcome::Stale | Outcome::Fine
+        )
 }
 
 fn keep(map: &mut HashMap<Key, Vec<LogEntry>>, entry: &LogEntry) {

@@ -40,6 +40,10 @@ const COMPACT_CHECK_MS: i64 = 60_000;
 const COMPACT_SETTLE_MS: i64 = 10 * 60_000;
 /// A wake this recent may still be starting its turn: no compaction yet.
 const COMPACT_AFTER_WAKE_MS: i64 = 2 * 60_000;
+/// How long a wake waits for the supervisor's conversation to be cleared before it goes anyway.
+const CLEAR_WAIT_MS: i64 = 2 * 60_000;
+/// How long a look without a decision counts, for the check-up.
+const HANDED_COUNTS_MS: i64 = 60 * 60_000;
 /// How long Autopilot waits before trying again after the 1st, 2nd, … failed start or wake; the
 /// last one repeats.
 const RETRY_AFTER_MS: &[i64] = &[10_000, 30_000, 60_000, 5 * 60_000, 15 * 60_000];
@@ -73,6 +77,8 @@ pub(super) enum CheckKind {
 }
 
 impl CheckKind {
+    const ALL: [Self; 3] = [Self::Removal, Self::Github, Self::Delete];
+
     /// Why the card goes to the supervisor, in the wake file: also what names its wake item.
     pub(super) fn why(self) -> &'static str {
         match self {
@@ -131,6 +137,8 @@ struct Judge {
     checks: HashMap<SessionKey, FlaggedCheck>,
     /// Items already handed to a wake, by session and reason, so each goes once.
     handed: HashSet<(SessionKey, String)>,
+    /// When each session was last handed to a wake for a look (not for a card to check).
+    handed_at: HashMap<SessionKey, i64>,
     last_wake_ms: i64,
     wakes: u64,
     waking: bool,
@@ -146,6 +154,8 @@ struct Judge {
     compacted_ms: i64,
     /// Its context is too big and its agent can't compact: the next wake starts a new session.
     start_fresh: bool,
+    /// When the clear before the wake that waits now was first tried, and whether it is done.
+    clearing: Option<(i64, bool)>,
     /// Already logged once that every supervisor account pool is at its usage limit.
     parked_no_usage: bool,
 }
@@ -170,6 +180,23 @@ pub(super) fn queue_judgment(item: JudgmentItem) {
         return;
     }
     judge.queue.push(item);
+}
+
+/// The sessions that wait for the next wake.
+pub(super) fn waiting_sessions() -> HashSet<SessionKey> {
+    judge()
+        .lock()
+        .map(|judge| judge.queue.iter().map(|item| item.key.clone()).collect())
+        .unwrap_or_default()
+}
+
+/// When a wake was last given each session to look at, in the past hour.
+pub(super) fn handed_sessions(now: i64) -> HashMap<SessionKey, i64> {
+    let Ok(mut judge) = judge().lock() else {
+        return HashMap::new();
+    };
+    judge.handed_at.retain(|_, at| now - *at < HANDED_COUNTS_MS);
+    judge.handed_at.clone()
 }
 
 /// Hands a flagged removal to the supervisor: the item goes to the next wake and the card waits
@@ -682,8 +709,12 @@ pub(super) async fn maybe_wake(state: Arc<AppState>) {
             judge.failures = 0;
             judge.retry_at_ms = 0;
             judge.parked_no_usage = false;
+            judge.clearing = None;
             for item in &items {
                 judge.handed.insert((item.key.clone(), item.why.clone()));
+                if !CheckKind::ALL.iter().any(|kind| kind.why() == item.why) {
+                    judge.handed_at.insert(item.key.clone(), now);
+                }
             }
         }
         // Every supervisor agent's eligible account pool is full: park quietly until an account
@@ -797,6 +828,9 @@ async fn wake(
                 if busy && now - last < WAKE_STALE_MS {
                     return Err(BUSY.to_string());
                 }
+                if clears_first(state, &record, &session, now).await {
+                    return Err(BUSY.to_string());
+                }
                 record
             } else {
                 // CDXC:Autopilot 2026-11-22 DECISION (Q4471):
@@ -887,6 +921,57 @@ async fn wake(
         return Err(format!("Couldn't wake the supervisor: {error}"));
     }
     Ok(n)
+}
+
+/// Clears the supervisor's conversation before a wake that comes after its prompt cache ran out.
+/// `true` while the wake has to wait for it; the next tick asks again.
+///
+/// CDXC:Autopilot 2026-12-29 DECISION:
+/// User, after asking whether the supervisor should be reset every X wakes, picked "All three, in phases", whose first phase says "Start fresh after an idle hour. The notes carry over to the new session." A wake after the cache's life pays for the whole old conversation again (such wakes were 84% of what the supervisor cost on one computer), and its notes already hold what it needs. The clear keeps the same session, so the supervisor stays one row. Within the hour the conversation is kept, and `maybe_compact` still keeps it small.
+async fn clears_first(
+    state: &Arc<AppState>,
+    record: &SupervisorRecord,
+    session: &Value,
+    now: i64,
+) -> bool {
+    let clearing = judge()
+        .lock()
+        .ok()
+        .and_then(|judge| judge.clearing)
+        // Left by a wake whose items went away before it was sent.
+        .filter(|(since, _)| now - since < HANDED_COUNTS_MS);
+    match clearing {
+        Some((_, true)) => return false,
+        // It couldn't be cleared in time: the wake matters more than its price.
+        Some((since, false)) if now - since >= CLEAR_WAIT_MS => return false,
+        Some(_) => {}
+        None => {
+            let cold = crate::chat_message_numbers::off_worker(|| {
+                let db = open_gxserver_database(&state.paths).ok()?;
+                let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+                let life = crate::carry_on_compaction::cache_life_ms(&repository, session)?;
+                let idle_since = crate::carry_on_compaction::idle_since_ms(session)?;
+                Some(now - idle_since >= crate::coordinators::test_scaled(life))
+            })
+            .unwrap_or(false);
+            if !cold {
+                return false;
+            }
+        }
+    }
+    let answer = internal_rpc(
+        state,
+        super::session_clear_http::CLEAR_SESSION_ENDPOINT,
+        json!({ "projectId": record.project_id, "sessionId": record.session_id }),
+    )
+    .await;
+    // A sleeping supervisor is only woken by the first try.
+    let cleared = answer.is_ok_and(|answer| answer["delivery"] != "waking");
+    if let Ok(mut judge) = judge().lock() {
+        let since = clearing.map_or(now, |(since, _)| since);
+        judge.clearing = Some((since, cleared));
+    }
+    true
 }
 
 /// Sends the supervisor its wake. A new supervisor first shows its agent's "Trust this folder?"
@@ -1213,7 +1298,7 @@ fn wake_body(config: &AutopilotConfig, items: &[JudgmentItem], n: u64) -> String
         body.push_str(super::delete_check::WAKE_NOTE);
     }
     if items.iter().any(|item| item.why.starts_with("Check-up:")) {
-        body.push_str("\nCheck-up: these sessions look like they need a nudge that Autopilot's rules didn't give. For each, decide whether to tell it how to carry on (`--message`), reload it (`--reload`), or leave it for the user (`--leave`).\n");
+        body.push_str("\nCheck-up: these sessions look like they need a nudge that Autopilot's rules didn't give. For each, decide whether to tell it how to carry on (`--message`), reload it (`--reload`), leave it for the user (`--leave`), or say it needs nothing (`--fine`).\n");
     }
     // The title and project name are the session's own text, so they sit in a code block, not in
     // the heading.

@@ -179,7 +179,7 @@ impl AutopilotTab {
                 }
                 let entry = &log[index];
                 let status = match entry["outcome"].as_str() {
-                    Some("done") => ListItemStatus::Success,
+                    Some("done" | "fine") => ListItemStatus::Success,
                     _ => ListItemStatus::Warning,
                 };
                 let detail = v_flex()

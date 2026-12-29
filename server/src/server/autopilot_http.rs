@@ -650,6 +650,7 @@ async fn decide(
         .unwrap_or_default();
     let message = text(params, "message");
     let leave = text(params, "leave");
+    let fine = text(params, "fine");
     let reload = params.get("reload").and_then(Value::as_bool) == Some(true);
     let approve = params.get("approve").and_then(Value::as_bool) == Some(true);
     let decline = text(params, "decline");
@@ -715,6 +716,13 @@ async fn decide(
         code: "invalidState",
         message,
     };
+    let outcome = if !answers.is_empty() || message.is_some() || reload {
+        autopilot::Outcome::Done
+    } else if leave.is_some() {
+        autopilot::Outcome::Parked
+    } else {
+        autopilot::Outcome::Fine
+    };
     let did = if !answers.is_empty() {
         super::autopilot_runtime::answer_with_picks(state, &key, &answers)
             .await
@@ -734,9 +742,11 @@ async fn decide(
             .map_err(failed)?
     } else if let Some(note) = leave.clone() {
         format!("Left it for you: {note}")
+    } else if let Some(note) = &fine {
+        format!("Nothing needed: {note}")
     } else {
         return Err(DomainStateError::bad_request(
-            "Give --answer (once per question), --message, --reload, --leave, or for a card handed to you to check --approve or --decline.",
+            "Give --answer (once per question), --message, --reload, --leave, --fine, or for a card handed to you to check --approve or --decline.",
         ));
     };
     autopilot::append_log(
@@ -751,14 +761,13 @@ async fn decide(
             did: did.clone(),
             rule: "supervisor".to_string(),
             why: String::new(),
-            outcome: if leave.is_some() && answers.is_empty() {
-                autopilot::Outcome::Parked
-            } else {
-                autopilot::Outcome::Done
-            },
+            outcome,
         },
     );
-    if let Some(note) = leave.as_deref().filter(|_| answers.is_empty()) {
+    if let Some(note) = leave
+        .as_deref()
+        .filter(|_| outcome == autopilot::Outcome::Parked)
+    {
         autopilot::card::supervisor_left(&key.0, &key.1, &autopilot::card::wont_run_reason(note));
     }
     crate::server::republish_session_chat(state, &key.0, &key.1);

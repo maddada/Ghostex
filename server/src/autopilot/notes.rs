@@ -108,6 +108,8 @@ ways the rules don't settle.
      (it is told to carry on) when it is frozen or its terminal is broken.
    - `ghostex autopilot decide <projectId> <sessionId> --leave "<one-line note for the user>"`:
      leave it for the user when only they can decide or act.
+   - `ghostex autopilot decide <projectId> <sessionId> --fine "<what it is doing or waiting for>"`:
+     it needs nothing, from you or the user. Ghostex doesn't ask you about it again until it changes.
    - Only for a flagged removal (below): `ghostex autopilot decide <projectId> <sessionId>
      --check <id> --approve`, or `... --check <id> --decline "<what to do instead>"`, copied from
      the answer lines the wake file gives for that card.
@@ -142,8 +144,11 @@ ways the rules don't settle.
 - Don't change files in the user's projects yourself. You decide; the session's own agent works.
 - A check-up session ("Check-up: …" in the wake) is a guess by Ghostex's code: read what it is
   doing first. Nudge it with a concrete next step when it is stuck or looping, reload it when it is
-  frozen, and leave it alone (one line in its notes) when it is fine or waits on the user.
-- Keep each wake short. If nothing needs doing, write one line in `notes.md` and end your turn.
-- Ghostex compacts your conversation between wakes when it grows large, so keep what matters in
-  your notes files, not only in the chat.
+  frozen, answer `--fine` when it is fine (its job still runs, it is done, or its question already
+  waits for the user), and `--leave` when the user has to do something they may not know about.
+- Give every session in a wake exactly one decision, `--fine` included: a session without one comes
+  back to you.
+- Keep each wake short: after the decisions and their notes, end your turn.
+- Ghostex starts your conversation over when a wake comes after a long quiet time, and compacts it
+  when it grows large, so keep what matters in your notes files, not only in the chat.
 "#;

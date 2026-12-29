@@ -93,8 +93,10 @@ struct Pilot {
     acted: Vec<(Kind, i64)>,
     /// The idle stretch (its last turn's end) already carried on.
     carried_on: Option<i64>,
-    /// When Autopilot last told it to carry on, for the check-up.
+    /// When a "carry on" last reached it, for the check-up.
     carried_on_at: Option<i64>,
+    /// When the background job it waits on was last seen running, in this idle stretch or before.
+    job_ran_at: Option<i64>,
     /// The quiet stretch acted on, what was done and when.
     quiet: Option<(i64, Kind, i64)>,
     /// The quiet stretch already left for the user.
@@ -569,6 +571,8 @@ fn checkup(
     now_iso: &str,
 ) {
     let history = super::autopilot_checkup::recent_history(state, now);
+    let waiting = super::autopilot_judge::waiting_sessions();
+    let handed = super::autopilot_judge::handed_sessions(now);
     for session in sessions {
         let key = (
             text_field(session, "projectId"),
@@ -581,11 +585,15 @@ fn checkup(
             continue;
         };
         if pilot.busy
+            || waiting.contains(&key)
             || pilot.count(Kind::Checkup, now) >= Kind::Checkup.cap()
             || crate::accounts::reset_used::waits_at_usage_limit(state, session)
         {
             continue;
         }
+        let mut seen = history.get(&key).copied().unwrap_or_default();
+        // A wake that ended without a decision on it was a look too.
+        seen.judged_at = seen.judged_at.max(handed.get(&key).copied());
         let found = super::autopilot_checkup::look(
             super::autopilot_checkup::Look {
                 session,
@@ -595,7 +603,7 @@ fn checkup(
                 capped: pilot.capped.map(Kind::words),
                 carried_on_at: pilot.carried_on_at,
             },
-            history.get(&key).copied().unwrap_or_default(),
+            seen,
             period_ms,
             now,
             now_iso,
@@ -1091,6 +1099,20 @@ fn decide(
     if !running && reason != IdleWaitReason::TurnCutOff {
         return None;
     }
+    // CDXC:Autopilot 2026-12-29 WHY:
+    // A running job must leave this idle stretch open. It used to be marked as carried on although nothing was sent, so the check-up woke the supervisor for a session that waited as it should (92 of 94 such wakes on one computer had no message behind them), and the reminder never came when the job later died.
+    if reason == IdleWaitReason::JobRunning {
+        pilot.job_ran_at = Some(now);
+        return None;
+    }
+    // Its agent takes a finished job's result by itself: the waits below count from the job's end.
+    let waits_since = ended_at.max(pilot.job_ran_at.unwrap_or(ended_at));
+    if matches!(reason, IdleWaitReason::Queued(_))
+        && now - waits_since < coordinators::test_scaled(SETTLE_MS)
+    {
+        pilot.recheck = true;
+        return None;
+    }
     let about_a_job = matches!(
         reason,
         IdleWaitReason::SaidWaiting | IdleWaitReason::Queued(_)
@@ -1103,7 +1125,7 @@ fn decide(
     // "I wait on a background job" with no running job in sight: the job may be one Ghostex can't
     // see (started detached), so it gets the coordinator's idle round before it counts as done.
     // Queued results prove it ended and go at once.
-    if reason == IdleWaitReason::SaidWaiting && now - ended_at < coordinators::idle_round_ms() {
+    if reason == IdleWaitReason::SaidWaiting && now - waits_since < coordinators::idle_round_ms() {
         pilot.nudge_due = true;
         return None;
     }
@@ -1123,7 +1145,6 @@ fn decide(
         }
     }
     pilot.carried_on = Some(ended_at);
-    pilot.carried_on_at = Some(now);
     let (rule, saw, text) = match reason {
         IdleWaitReason::Queued(count) => (
             "parked-job-finished",
@@ -1469,7 +1490,17 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
         Ok(did) => {
             log(&state, &plan, &did, Outcome::Done);
             let quiet = plan.quiet_since;
+            let told = matches!(
+                plan.act,
+                Act::Send {
+                    interrupt: false,
+                    ..
+                }
+            );
             finish(&memory, &key, kind, now, |pilot| {
+                if told {
+                    pilot.carried_on_at = Some(now);
+                }
                 if let (Some(since), Some(kind @ (Kind::Interrupt | Kind::Reload))) = (quiet, kind)
                 {
                     pilot.quiet = Some((since, kind, now));
