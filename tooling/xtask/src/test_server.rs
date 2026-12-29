@@ -702,6 +702,9 @@ fn start(args: &[String]) -> Res<i32> {
                 println!("Its online check now sees: {state}.");
                 warn_if_other_build(existing);
             }
+            if !existing.openers().is_dir() {
+                eprintln!("Warning: it was started before test servers kept off your screen, so it and its env.sh can still open windows there. Run `cargo xtask test-server stop {}` and start it again.", existing.name);
+            }
             if display.is_some() && display != existing.display() {
                 bail!("A running test server keeps the display it started with. Run `cargo xtask test-server stop {}` and start it with --display again.", existing.name);
             }
@@ -2203,12 +2206,14 @@ fn kill_leftover_daemons(zmx_names: &[String]) -> Vec<(i32, String)> {
 /// session on the user's real gxserver (17 agents' terminals ended at 05:14:52 and were restarted), the tailcat
 /// helpers, app shims and system extensions. A process is matched here by the real path of its executable, which
 /// lies inside this server's own `gxserver/` folder, never by its command line, so nothing of the user's or of
-/// another server is ever signalled.
+/// another server is ever signalled. The one exception is the browser of a `--display` server: its executable
+/// must be a Chromium one and its profile the folder inside this server's own.
 fn kill_own_programs(server: &Server, signalled: &[i32]) -> Vec<(i32, String)> {
     let Ok(package) = fs::canonicalize(server.folder.join("gxserver")) else {
         return Vec::new();
     };
     let me = std::process::id() as i32;
+    let browser = server.browser_argument();
     let processes =
         stdout_if_ok(Command::new("ps").args(["-axwwo", "pid=,command="])).unwrap_or_default();
     processes
@@ -2219,7 +2224,13 @@ fn kill_own_programs(server: &Server, signalled: &[i32]) -> Vec<(i32, String)> {
                 .parse::<i32>()
                 .ok()
                 .filter(|pid| *pid != me && !signalled.contains(pid))?;
-            executable_path(pid).filter(|path| path.starts_with(&package))?;
+            executable_path(pid).filter(|path| {
+                path.starts_with(&package)
+                    || (command.contains(&browser)
+                        && path
+                            .file_name()
+                            .is_some_and(|name| name.to_string_lossy().starts_with("chrom")))
+            })?;
             kill_pid(pid, false);
             let command: String = command.trim().chars().take(80).collect();
             Some((pid, format!("{command} (pid {pid})")))

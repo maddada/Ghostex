@@ -19,21 +19,45 @@ real() {
   exit 127
 }
 
+# macOS: whether `open` only starts a test copy of an app, which is one bundle named by its path,
+# outside every Applications folder, and nothing to open in it.
+starts_test_copy() {
+  bundle=
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --args) break ;;
+      --env | --arch | --stdin | --stdout | --stderr | -i | -o) [ $# -gt 1 ] && shift ;;
+      --new | --background | --hide | --fresh | --wait-apps | -a) ;;
+      --*) return 1 ;;
+      -*) case "${1#-}" in *[!ngjFW]*) return 1 ;; esac ;;
+      *)
+        [ -z "$bundle" ] || return 1
+        bundle=${1%/}
+        ;;
+    esac
+    shift
+  done
+  case "$bundle" in
+    */*.app) ;;
+    *) return 1 ;;
+  esac
+  [ ! -L "$bundle" ] || return 1
+  case "$(cd "$(dirname "$bundle")" 2>/dev/null && pwd -P)/" in
+    / | */[Aa]pplications/* | /System/*) return 1 ;;
+  esac
+}
+
 page=
-app=
 for word; do
   case "$word" in
     http://* | https://*) page=$word ;;
-    *://*) app= ; break ;;
-    *.app | *.app/) app=$word ;;
   esac
 done
 
 case "$name" in
   # Only `gio open` opens something.
   gio) [ "$1" = open ] || real "$@" ;;
-  # macOS starts a test copy of the app with it.
-  open) [ -z "$app" ] || [ -n "$page" ] || real "$@" ;;
+  open) starts_test_copy "$@" && real "$@" ;;
   notify-send | *-notification-send) page= ;;
 esac
 
@@ -46,7 +70,8 @@ export DISPLAY
 for browser in chromium chromium-browser google-chrome-stable google-chrome; do
   command -v "$browser" >/dev/null || continue
   # A profile of its own: with the user's, the page would open in their running browser.
-  "$browser" "--user-data-dir=$folder/browser" --no-first-run --no-default-browser-check \
+  # No extensions: a computer can add some to every new profile, and one opened a sign-in page.
+  "$browser" "--user-data-dir=$folder/browser" --no-first-run --no-default-browser-check --disable-extensions \
     --password-store=basic --ozone-platform=x11 "$page" >/dev/null 2>&1 </dev/null &
   break
 done

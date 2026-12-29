@@ -2,7 +2,8 @@
 //!
 //! CDXC:Build 2026-12-29 WHY: a connector test asked a test server's CLI to sign in, and Chrome's first-start window came up on the user's real screen again and again ("i keep getting this"). Three ways led there. The server and `env.sh` kept the caller's display. Without a display `xdg-open` runs `$BROWSER`, and Omarchy's (`omarchy-launch-browser`) starts the browser through `systemd-run --user`, which needs no display variable. And gxserver looks the desktop up in the systemd user manager when it has no display (server/src/platform/linux_desktop_env.rs, which skips that for a test server). So the display variables go, and the programs that open something are stand-ins first on PATH (opener.sh), which write the address down in the server's `opened.log`.
 //! A test with a display of its own names it (`start --display :150`) and is not guessed from DISPLAY: a guess that is wrong once is a window on the user's screen.
-//! Not covered: a program called by its full path (`/usr/bin/open`, which the macOS app uses), macOS's own `openURL`, and with `--real-home` anything sent over the real session bus.
+//! Not covered: a program called by its full path (`/usr/bin/open`, which the macOS app uses), macOS's own `openURL`, a plain `open` in a session on macOS (gxserver leaves its PATH out there, server/src/zmx/launch.rs, so only BROWSER helps), programs that try the socket `wayland-0` without `WAYLAND_DISPLAY`, and with `--real-home` anything sent over the real session bus.
+//! SEE-ALSO: tooling/xtask/src/linux_desktop.rs and server/src/ghostex_cli/app_restart.rs (a test copy of the app keeps its own environment).
 
 use std::fs;
 use std::path::Path;
@@ -71,6 +72,11 @@ pub(super) fn check_display(display: &str) -> Res {
 impl Server {
     pub(super) fn openers(&self) -> std::path::PathBuf {
         self.folder.join("openers")
+    }
+
+    /// What the browser on the test's own display is started with, and nothing else is.
+    pub(super) fn browser_argument(&self) -> String {
+        format!("--user-data-dir={} ", self.folder.join("browser").display())
     }
 
     /// The test's own display, `None` when everything is only written down.
@@ -211,12 +217,54 @@ mod tests {
     fn what_opens_nothing_reaches_the_real_program() {
         let folder = Folder::new("passed");
         folder.run("gio", &["trash", "/some/file"]);
-        folder.run("open", &["-n", "/tmp/Ghostex Test.app"]);
-        assert_eq!(
-            folder.text("ran.log"),
-            "gio [] trash /some/file\nopen [] -n /tmp/Ghostex Test.app\n"
-        );
+        assert_eq!(folder.text("ran.log"), "gio [] trash /some/file\n");
         assert_eq!(folder.text("opened.log"), "");
+    }
+
+    #[test]
+    fn macos_open_starts_a_test_copy_and_nothing_else() {
+        let folder = Folder::new("macos");
+        let installed = folder.0.join("Applications");
+        fs::create_dir_all(&installed).unwrap();
+        let installed = installed.join("Ghostex.app").display().to_string();
+        std::os::unix::fs::symlink(&installed, folder.0.join("Link.app")).unwrap();
+        let link = folder.0.join("Link.app").display().to_string();
+        let started: &[&[&str]] = &[
+            &["/tmp/Test.app"],
+            &["-n", "/tmp/Ghostex Test.app/"],
+            &["-ng", "-a", "/tmp/Test.app"],
+            &[
+                "-n",
+                "/tmp/Test.app",
+                "--args",
+                "--server",
+                "http://127.0.0.1:58901",
+            ],
+            &["-n", "--env", "X=http://127.0.0.1:58901", "/tmp/Test.app"],
+        ];
+        for args in started {
+            folder.run("open", args);
+        }
+        assert_eq!(folder.text("ran.log").lines().count(), started.len());
+        assert_eq!(folder.text("opened.log"), "");
+        let written: &[&[&str]] = &[
+            &["-a", "/tmp/Safari.app", "/tmp/x.html"],
+            &["-a", "/tmp/Safari.app", "http://example.test/"],
+            &["-a", "Preview.app"],
+            &["-b", "com.example.test"],
+            &["-R", "/tmp/Test.app"],
+            &["--reveal", "/tmp/Test.app"],
+            &["/Applications/Ghostex.app"],
+            &[&installed],
+            &[&link],
+            &["/no/such/folder/Test.app"],
+            &["/tmp"],
+        ];
+        for args in written {
+            folder.run("open", args);
+        }
+        assert_eq!(folder.text("ran.log").lines().count(), started.len());
+        assert_eq!(folder.text("opened.log").lines().count(), written.len());
     }
 
     #[test]
