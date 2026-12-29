@@ -62,6 +62,20 @@ pub struct Start {
 
 const USAGE: &str = "cargo xtask start [--verbose|-v] [--profile] [--optimized] [--debug-info[=line-tables-only|limited|full]] [--build-only] [--install-only (Linux, Windows)] [--install-only=<staged app folder> (Linux)] [--isolated[=<variant>]] [--prepare-only (Windows)] [--machine (Windows)]";
 
+/// Refuses to replace the installed app from a shell that has a test server's `env.sh` loaded, before
+/// anything is built or closed.
+///
+/// CDXC:Build 2026-12-29 WHY: it closed the user's own Ghostex and opened it again with the test's
+/// home (test_server/screen.rs).
+pub fn refuse_test_shell() -> Res {
+    if env_trimmed("GHOSTEX_OWNER_KEYS_STORE").as_deref() == Some("file")
+        && env_trimmed("GHOSTEX_HOME").is_some()
+    {
+        bail!("This shell has a test server's env.sh loaded, and this start would close your own Ghostex and open it again with the test's home. Use a shell without env.sh, or build a test copy with --build-only and start that.");
+    }
+    Ok(())
+}
+
 pub fn run(args: &[String]) -> Res<i32> {
     if !(cfg!(target_os = "macos") || cfg!(target_os = "linux") || cfg!(windows)) {
         bail!("The GPUI local app currently runs on macOS, Linux, and Windows.");
@@ -75,6 +89,9 @@ pub fn run(args: &[String]) -> Res<i32> {
         .map(|variant| isolated::configuration(&variant))
         .transpose()?;
     let opts = parse_options(args, targets_windows)?;
+    if isolated.is_none() && !opts.build_only && !opts.prepare_only {
+        refuse_test_shell()?;
+    }
     let rerun_hint = match &isolated {
         Some(config) => isolated::start_command(&config.variant),
         None => "cargo xtask start".to_string(),

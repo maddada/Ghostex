@@ -49,6 +49,17 @@ fn list_marker(line: &str) -> Option<(usize, String)> {
     ))
 }
 
+/// Whether the line at byte `caret` of `text` is a list item. Where Tab indents (`chatTabIndents`)
+/// it moves the whole item there, wherever the caret stands in it.
+pub fn caret_in_list_item(text: &str, caret: usize) -> bool {
+    let Some(before) = text.get(..caret) else {
+        return false;
+    };
+    let line_start = before.rfind('\n').map_or(0, |at| at + 1);
+    let line = text[line_start..].lines().next().unwrap_or_default();
+    list_marker(line).is_some()
+}
+
 /// What the new-line key does at byte `caret` of `text` while Auto List is on, or `None` for a
 /// plain new line: the caret's line is not a list item, or the caret is inside its marker.
 pub fn auto_list_newline(text: &str, caret: usize) -> Option<ListEdit> {
