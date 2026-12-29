@@ -1,9 +1,9 @@
 //! The window's workspace goes along with the strip: whoever swipes, or walks with the keys, to a
 //! project of another workspace that is open here has that workspace in the sidebar from then on.
 //!
-//! CDXC:Islands 2026-12-28 DECISION:
-//! The user, whose swipe to the next project came to rest there and went back by itself each time: it goes through and stays, and the sidebar changes with it, as after a click on the workspace's button.
-//! WHY: the strip had that project because it is open in this window, and the rule that a window never shows a project outside its workspace (workspace_windows/workspace_landing.rs) took the window back. The rule still holds, for the window changes its workspace now. The opposite swipe has to lead back, so what the user came from stays in the strip while they only go along it. That narrows the decision of 2026-12-24 (flow.rs `islands_rows`). Nothing else changes the workspace: a Space with nothing open is an empty strip.
+//! CDXC:Islands 2026-12-29 DECISION:
+//! User, on a swipe to a project of another workspace that is open here, picked "The window goes along": it goes through and stays, and the sidebar changes with it, as after a click on the workspace's button. Before, it came to rest there and went back by itself.
+//! WHY: the strip had that project because it is open in this window, and the rule that a window never shows a project outside its workspace (workspace_windows/workspace_landing.rs) took the window back. The rule still holds, for the window changes its workspace now. The opposite swipe has to lead back, so what the user came from stays in the strip while they only go along it. The decision of 2026-12-24 (flow.rs `islands_rows`) stands between the Spaces of one workspace. Nothing else changes the workspace: a Space with nothing open is an empty strip.
 
 use ghostex_gx_core::{HOME_SPACE_ID, OTHER_SPACE_ID, ProjectKey};
 use ghostex_islands_core::{ContentId, Lane, LaneId};
