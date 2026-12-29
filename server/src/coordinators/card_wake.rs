@@ -22,8 +22,11 @@ pub(crate) fn thread_card_changed() {
 /// follows now, before the pass has run (`with_current_cards` in panel.rs).
 pub(crate) fn session_card_changed(state: &AppState, session: &Value) {
     let text = |key: &str| session[key].as_str().unwrap_or_default().to_string();
-    let thread = local_key(&(text("projectId"), text("sessionId")));
-    show(state, &thread, relay_card(session).as_ref());
+    let thread = (text("projectId"), text("sessionId"));
+    if crate::agents::session_chat_prompt_setting(session).is_none() {
+        super::state::forget_screen_approval(&thread);
+    }
+    show(state, &local_key(&thread), relay_card(session).as_ref());
     thread_card_changed();
 }
 

@@ -470,7 +470,7 @@ impl ThreadRelay {
     /// The thread says that it shows the card `current` now, or none: the one it showed ends and
     /// `current` takes its place, so a second approval is never out of the lists or unguarded
     /// ([`thread_card_waits_on_user`]) while it waits for a pass. A card with none to replace waits
-    /// for the pass, which knows whose coordinator lists it. `false` when nothing changed.
+    /// for the pass, which knows whose coordinator lists it. `false` when no list has to follow.
     fn show(&mut self, current: Option<&Value>, now: i64) -> bool {
         let key = key_of(current);
         let said = self.shown.as_ref().map(|(_, said)| said.as_deref());
@@ -483,6 +483,7 @@ impl ThreadRelay {
             Some(live) => Some(live.card.clone()),
             None => self.settled.last().and_then(since_listed),
         };
+        let ends = self.live.is_some();
         self.end_unless(key, now);
         if let (Some(mut card), Some(key), Some(last)) = (current.cloned(), key, last) {
             for field in WHOSE {
@@ -492,7 +493,7 @@ impl ThreadRelay {
             }
             self.open(key.to_string(), card, now);
         }
-        true
+        ends || self.live.is_some()
     }
 
     /// Whether the thread shows a card, also one that no list has yet.
@@ -662,8 +663,8 @@ pub fn track_approvals(rows: &mut [Value], read_from: i64) -> Value {
     )
 }
 
-/// `thread` shows the card `current` now, or none; `false` when that is nothing new. The lists
-/// built before follow it from then on ([`since`]).
+/// `thread` shows the card `current` now, or none. The lists built before follow it from then on
+/// ([`since`]); `false` when it is nothing to them.
 pub(super) fn show_card(thread: &RelayKey, current: Option<&Value>) -> bool {
     relays()
         .lock()

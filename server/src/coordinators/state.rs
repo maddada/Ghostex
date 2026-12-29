@@ -1133,6 +1133,18 @@ pub fn replace_thread_screen_waits(waits: HashMap<SessionKey, ThreadScreenWait>)
     }
 }
 
+/// Forgets the approval the thread's screen showed at the last reading, once its stored card is over:
+/// the reading is from before the answer, and would ask the same thing again as a new card. The next
+/// tick reads the screen anew.
+pub(super) fn forget_screen_approval(thread: &SessionKey) {
+    if let Ok(mut waits) = thread_screen_waits().lock() {
+        if waits.get(thread).is_some_and(|wait| wait.approval) {
+            waits.remove(thread);
+            THREAD_SCREEN_WAITS_GEN.fetch_add(1, Ordering::Release);
+        }
+    }
+}
+
 fn recorded_screen_wait(session: &Value) -> Option<ThreadScreenWait> {
     let text = |key: &str| {
         session
