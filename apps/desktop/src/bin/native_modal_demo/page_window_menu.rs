@@ -233,7 +233,7 @@ impl Render for PageWindowMenuDemo {
                         sub_lines,
                         None,
                         Some("\u{2303}F".to_string()),
-                        std::rc::Rc::new(|_, _| {}),
+                        std::rc::Rc::new(|_, _, _| {}),
                     )),
             )
     }
