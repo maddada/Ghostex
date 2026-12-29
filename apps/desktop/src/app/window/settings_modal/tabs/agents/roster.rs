@@ -65,7 +65,7 @@ const ROW_NAME_ROOM: f32 = 74.0;
 const NOTE_LINE: f32 = 18.5714;
 const ROW_HEIGHT: f32 = 67.0;
 /// About "Version 2.1.267".
-const WAITING_NOTE: f32 = 92.0;
+pub(super) const WAITING_NOTE: f32 = 92.0;
 /// The logo tile of a row and what is left of it, which the second line starts under.
 const NARROW_INDENT: f32 = 94.0;
 

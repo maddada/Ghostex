@@ -1154,6 +1154,7 @@ impl AgentsTab {
         let open = self.program_details;
         let mut menu = vec![
             MenuRow::action("Check again", move |page: &mut Self, cx| {
+                page.free_program_line();
                 page.cli_list_refresh(cx);
                 if page.program_details {
                     page.cli_refresh(CliSlot::Panel, &refresh_agent, cx);
@@ -1179,12 +1180,13 @@ impl AgentsTab {
             ));
         }
         let more = self.render_more_menu(p, &format!("program-{agent_id}"), "More", menu, cx);
+        let note = self.hold_program_line(p, note, state.is_some(), cx);
         let row = settings_list_item(
             p,
             None,
             None,
             title,
-            note.map(|note| div().child(tr_text(note)).into_any_element()),
+            note,
             Some(
                 h_flex()
                     .gap(px(10.0))
