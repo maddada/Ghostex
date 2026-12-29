@@ -98,8 +98,6 @@ pub struct MenuHost {
     pub agentbox_locations: Vec<crate::agentbox::AgentboxLocation>,
     /// The window can switch to Gx Air: the desktop app with that beta turned on.
     pub gx_air_offered: bool,
-    /// The app has Ghostex Flow on this system, so Classic's menu can lead there.
-    pub flow_offered: bool,
     /// True when the Browser view tab is hidden in Settings, so menus omit Browser rows.
     pub browser_view_tab_hidden: bool,
 }
@@ -142,7 +140,7 @@ impl MenuHost {
     /// Whether every field that affects shared project menus and header actions matches `other`.
     /// Excludes `remote_launchers` (checked per-group via [`Self::remote_launcher_for_group`]) and
     /// fields read only by the sidebar's More / section menus (`keep_awake_*`,
-    /// `machine_connected`, `app_lifecycle`, `menu_panels`, `gx_air_offered`, `flow_offered`).
+    /// `machine_connected`, `app_lifecycle`, `menu_panels`, `gx_air_offered`).
     ///
     /// Exhaustive destructuring ensures any new field added to [`MenuHost`] must be classified.
     pub fn eq_group_shared(&self, other: &Self) -> bool {
@@ -161,7 +159,6 @@ impl MenuHost {
             menu_panels: _,
             agentbox_locations,
             gx_air_offered: _,
-            flow_offered: _,
             browser_view_tab_hidden,
         } = self;
         *agents == other.agents
@@ -193,7 +190,6 @@ impl MenuHost {
             menu_panels,
             agentbox_locations: _,
             gx_air_offered,
-            flow_offered,
             browser_view_tab_hidden: _,
         } = self;
         *keep_awake_supported == other.keep_awake_supported
@@ -202,7 +198,6 @@ impl MenuHost {
             && *app_lifecycle == other.app_lifecycle
             && *menu_panels == other.menu_panels
             && *gx_air_offered == other.gx_air_offered
-            && *flow_offered == other.flow_offered
     }
 
     /// The agent a launch at `place` starts: its remembered agent while that agent is still offered,

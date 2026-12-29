@@ -454,30 +454,11 @@ impl GhostexGpuiApp {
             && open.is_some_and(|open| open.joins.iter().any(|join| join.new.server == server))
     }
 
-    /// Whether every computer `found` would bring in is still saved and not on its way out: one
-    /// removed since it was looked up must not be offered again.
-    fn main_card_still_true(&self, found: &Found) -> bool {
-        let saved = self.saved_for_card();
-        let mut joins = found.joins.iter().map(|join| &join.new.machine);
-        joins.all(|machine| saved.iter().any(|one| one.machine == *machine))
-    }
-
-    /// A computer is being removed: the open card asks again without it.
-    pub(super) fn main_card_without_removed(&mut self, cx: &mut Context<Self>) {
-        let open = self.main_card.open.as_ref();
-        if open.is_some_and(|open| !self.main_card_still_true(open)) {
-            self.redraw_main_card(cx);
-        }
-    }
-
     /// Whether the card may open by itself now: it takes the keyboard, and its button must not be
     /// in reach of whoever looks at this screen from another device.
     fn main_card_may_open(&self, cx: &mut Context<Self>) -> bool {
-        let checks = &self.native_sidebar.checks;
         self.native_app_modal_kind().is_none()
             && !self.has_open_app_modal()
-            // Nor over the question about removing one.
-            && !(checks.open && checks.removal.is_some())
             // An Approve waiting for an answer comes first: the card would cover it.
             && self.app_notices.window.is_none()
             && crate::app::window_activation::may_take_keyboard(cx)
@@ -544,8 +525,8 @@ impl GhostexGpuiApp {
                     if app.main_card.round != round {
                         return true;
                     }
-                    // Somebody may have started to type, or removed one, while the others were asked.
-                    let free = app.main_card_may_open(cx) && app.main_card_still_true(&found);
+                    // Somebody may have started to type while the others were asked.
+                    let free = app.main_card_may_open(cx);
                     if free {
                         app.main_card.due = false;
                         app.show_main_card(found, cx);
@@ -579,9 +560,6 @@ impl GhostexGpuiApp {
                     }
                     return;
                 };
-                if !app.main_card_still_true(&found) {
-                    return app.redraw_main_card(cx);
-                }
                 let state = found.state.clone();
                 let clicks = app.next_click();
                 app.main_card.open = Some(Found { clicks, ..found });
@@ -675,10 +653,6 @@ impl GhostexGpuiApp {
         easy: EasyPick,
         cx: &mut Context<Self>,
     ) {
-        let open = self.main_card.open.as_ref();
-        if open.is_some_and(|open| !self.main_card_still_true(open)) {
-            return self.redraw_main_card(cx);
-        }
         let click = self.next_click();
         let Some(found) = self.main_card.open.as_mut() else {
             return;

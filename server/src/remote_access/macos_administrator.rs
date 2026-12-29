@@ -56,11 +56,6 @@ pub(crate) fn run_as_administrator_or_osascript(
     command: &str,
     prompt: &str,
 ) -> AdministratorFallbackOutcome {
-    if crate::config::is_test_server() {
-        return AdministratorFallbackOutcome::FailedDirect(Some(
-            "A test server never asks for a password.".to_string(),
-        ));
-    }
     match run_as_administrator_detailed(command, prompt, true) {
         DetailedRun::Succeeded => return AdministratorFallbackOutcome::Succeeded,
         DetailedRun::Cancelled => return AdministratorFallbackOutcome::Cancelled,

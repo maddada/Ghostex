@@ -1,8 +1,6 @@
 //! When "Say hello to Ghostex Flow" opens and what its buttons do. The window itself is
 //! `app/window/flow_hello_modal/`, and who sees it `shared_settings/flow_hello.rs`.
 
-mod reason;
-
 use std::cell::Cell;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -136,19 +134,8 @@ impl GhostexGpuiApp {
             && crate::app::window_activation::may_take_keyboard(cx)
     }
 
-    /// Someone in Classic asked for it: the sidebar's row, the ☰ menu or the search. It counts as
-    /// shown, so it does not open by itself afterwards.
-    pub(crate) fn open_flow_hello_from_classic(&mut self, cx: &mut Context<Self>) {
-        if !self.may_check_out_flow() {
-            return;
-        }
-        SETTLED.store(true, Ordering::Relaxed);
-        flow_hello::mark_seen();
-        self.open_flow_hello(FlowHelloKind::Offer, false, cx);
-    }
-
     /// `ghostex debug show-modal flow-hello`: as it looks for this user, with buttons that only
-    /// close it, and nowhere to send anything.
+    /// close it.
     #[cfg_attr(ghostex_web, allow(dead_code))]
     pub(crate) fn open_flow_hello_preview(&mut self, cx: &mut Context<Self>) {
         let kind = match self.islands_on() {
@@ -167,16 +154,12 @@ impl GhostexGpuiApp {
             ),
             motion: !cx.reduce_motion()
                 && !crate::app::panel_motion::panel_motion_duration().is_zero(),
-            post: (kind == FlowHelloKind::Offer && !preview).then(reason::reason_post),
         };
         let host: FlowHelloHost = self.native_app_modal_host(cx, move |app, command, cx| {
             app.release_native_app_modal_window(GpuiAppModalKind::FlowHello, cx);
             cx.notify();
             if matches!(command, FlowHelloCommand::Flow) && !preview {
-                // With Flow on already, only this window changes, as from the rail.
-                if !app.islands_offered() {
-                    app.turn_flow_on_for_install(cx);
-                }
+                app.turn_flow_on_for_install(cx);
                 // Says once how to get back to Classic.
                 app.choose_window_kind(true, cx);
             }

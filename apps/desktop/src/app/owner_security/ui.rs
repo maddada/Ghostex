@@ -1015,7 +1015,6 @@ impl GhostexGpuiApp {
                 done.map(|()| !UNLOCKED).map_err(Decided::Failed)
             })
         } else {
-            let pressed = std::time::Instant::now();
             cx.background_executor().spawn(async move {
                 // The unlock card ("Let this Mac in on …?"): a click after a lost answer finds its
                 // request approved, and the key already in there; it still finishes (third review,
@@ -1037,7 +1036,7 @@ impl GhostexGpuiApp {
                 } else if deny {
                     super::deny_request(&transport, &request.id)
                 } else {
-                    super::approve_request(&transport, &request, pressed).map(|()| {
+                    super::approve_request(&transport, &request).map(|()| {
                         // One approval links both ways where this app owns the asking computer too.
                         super::server_link_back::approve_link_back_too_in_background(
                             transport.clone(),

@@ -6,14 +6,10 @@
 //!
 //! CDXC:Islands 2026-12-28 DECISION:
 //! User: "if u have 2 projects in the same space u can swipe on the titlebar of a pane to scroll between those 2 / also if u swipe on the sidebar you scroll through the spaces / please show this same intro to new users but without saying how to switch back to classic / also the part about click on a session it replaces it is not good, instead say option + click or drag a session out to the flow canvas to open in a new pane and click on the new pane button to see a view". The Spaces step is told only while Spaces is on (new users start without them).
-//!
-//! CDXC:Islands 2026-12-29 DECISION:
-//! User, on the button that leads from Classic to Flow: "when clicking this button, it doesn't migrate right away, needs to show the pop-up that shows you the video, what is flow mode", and "I want a button there in this. So they can type in whatever they want. And we send that as an issue to GitHub" (reason.rs). So whoever is in Classic reads here that it goes away, without a date, what stays when they switch and how to get back, and has three buttons: say what keeps them, stay, or switch.
 //! SEE-ALSO: apps/desktop/src/app/flow_hello.rs (when it opens, what the buttons do), apps/desktop/src/shared_settings/flow_hello.rs (who sees it), apps/desktop/src/bin/native_modal_demo/flow_hello.rs (preview).
 
 use super::super::native_modal_kit::*;
 use super::picture::{Colors, picture};
-use super::reason::{Reason, ReasonPost, says, title};
 use super::story::{Step, Story};
 use gpui::{
     AnyElement, App, Context, Div, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
@@ -41,24 +37,14 @@ pub(crate) enum FlowHelloKind {
 }
 
 impl FlowHelloKind {
-    /// What stands under the title, and whether it is the line to notice.
-    fn says(self) -> &'static [(&'static str, bool)] {
+    fn says(self) -> &'static str {
         match self {
-            Self::Offer => &[
-                (
-                    "Your chats sit side by side instead of behind tabs, with files, changes and web pages next to them.",
-                    false,
-                ),
-                ("Classic goes away in a coming version.", true),
-                (
-                    "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.",
-                    false,
-                ),
-            ],
-            Self::NewUser => &[(
-                "Your chats, terminals and web pages sit side by side. This is how you get around.",
-                false,
-            )],
+            Self::Offer => {
+                "Your chats sit side by side instead of behind tabs. Once you try it, click the Flow button on the rail to change between Flow and Classic. You can also turn Flow on later in Settings > Flow."
+            }
+            Self::NewUser => {
+                "Your chats, terminals and web pages sit side by side. This is how you get around."
+            }
         }
     }
 }
@@ -107,7 +93,7 @@ fn words_of(step: Step, kind: FlowHelloKind) -> (SharedString, SharedString) {
 }
 
 pub(crate) enum FlowHelloCommand {
-    /// Switch to Flow.
+    /// Try Flow.
     Flow,
     /// Stay in Classic, a new user's Got it, Escape or the corner X: nothing changes.
     Close,
@@ -121,16 +107,6 @@ pub(crate) struct FlowHelloModalConfig {
     /// Spaces is on, so the way between them is told, too.
     pub(crate) spaces: bool,
     pub(crate) motion: bool,
-    /// Where "Something keeps me on Classic" sends what is written; without it there is no such
-    /// button.
-    pub(crate) post: Option<ReasonPost>,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Page {
-    Film,
-    /// What keeps them on Classic (reason.rs).
-    Reason,
 }
 
 enum Clock {
@@ -146,15 +122,11 @@ enum Clock {
 
 pub(crate) struct GpuiFlowHelloModalWindow {
     host: FlowHelloHost,
-    pub(super) config: FlowHelloModalConfig,
+    config: FlowHelloModalConfig,
     colors: Colors,
     story: Story,
     fit: ModalFit,
-    pub(super) focus_handle: FocusHandle,
-    /// The buttons of the page, for the Tab key.
-    pub(super) button_focus: [FocusHandle; 3],
-    pub(super) page: Page,
-    pub(super) reason: Option<Reason>,
+    focus_handle: FocusHandle,
     clock: Clock,
     /// Draws again when the next movement is due.
     due: Option<Task<()>>,
@@ -174,9 +146,6 @@ impl GpuiFlowHelloModalWindow {
             colors: Colors::new(&config.palette),
             fit: ModalFit::new(),
             focus_handle,
-            button_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
-            page: Page::Film,
-            reason: None,
             clock: match config.motion {
                 true => Clock::Waiting,
                 false => Clock::Still(Step::SideBySide),
@@ -201,38 +170,16 @@ impl GpuiFlowHelloModalWindow {
         self.show(step.unwrap_or(Step::SideBySide), cx);
     }
 
-    pub(super) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.answer(FlowHelloCommand::Close, window, cx);
-    }
-
     fn answer(&mut self, command: FlowHelloCommand, window: &mut Window, cx: &mut Context<Self>) {
         window.remove_window();
         (self.host)(command, cx);
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.page == Page::Reason {
-            match event.keystroke.key.as_str() {
-                "escape" => self.leave_reason(window, cx),
-                "tab" => self.go_to_stop(event.keystroke.modifiers.shift, window, cx),
-                _ => return,
-            }
-            cx.stop_propagation();
-            return;
-        }
-        // Enter answers only a button the Tab key went to: this opens by itself, and could catch
-        // the send of a message.
+        // No button answers Enter: this opens by itself, and could catch the send of a message.
         let by = match event.keystroke.key.as_str() {
             "escape" => {
-                self.close(window, cx);
-                cx.stop_propagation();
-                return;
-            }
-            "tab" => {
-                match event.keystroke.modifiers.shift {
-                    true => window.focus_prev(cx),
-                    false => window.focus_next(cx),
-                }
+                self.answer(FlowHelloCommand::Close, window, cx);
                 cx.stop_propagation();
                 return;
             }
@@ -358,70 +305,44 @@ impl GpuiFlowHelloModalWindow {
     }
 }
 
-impl GpuiFlowHelloModalWindow {
-    /// The picture, what it is about, and the buttons.
-    fn render_film(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> (AnyElement, Vec<AnyElement>) {
+impl Render for GpuiFlowHelloModalWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let picture = self.render_picture(window, cx);
         let p = self.config.palette;
         let kind = self.config.kind;
-        let [to_reason, to_stay, to_flow] = &self.button_focus;
         let mut button =
-            |id: &'static str, label: &'static str, tone, focus, natural_width, press: Press| {
-                modal_focusable_action_button(
+            |id: &'static str, label: &'static str, tone, says: fn() -> FlowHelloCommand| {
+                modal_action_button(
                     &p,
                     id,
                     label,
+                    None,
                     tone,
-                    focus,
-                    true,
-                    natural_width,
-                    press,
+                    false,
+                    move |this: &mut Self, window, cx| this.answer(says(), window, cx),
                     cx,
                 )
             };
-        use ModalButtonTone::{Neutral, Primary};
         let buttons = match kind {
-            FlowHelloKind::Offer => {
-                let reason = self.config.post.is_some().then(|| {
-                    button(
-                        "flow-hello-reason",
-                        "Something keeps me on Classic",
-                        Neutral,
-                        to_reason,
-                        true,
-                        Self::open_reason,
-                    )
-                });
-                let stay = button(
+            FlowHelloKind::Offer => vec![
+                button(
                     "flow-hello-classic",
                     "Stay in Classic",
-                    Neutral,
-                    to_stay,
-                    // As wide as its words, which are long in Polish, French and Russian.
-                    self.config.post.is_some(),
-                    Self::close,
-                );
-                let flow = button(
+                    ModalButtonTone::Neutral,
+                    || FlowHelloCommand::Close,
+                ),
+                button(
                     "flow-hello-flow",
-                    "Switch to Flow",
-                    Primary,
-                    to_flow,
-                    false,
-                    |this, window, cx| this.answer(FlowHelloCommand::Flow, window, cx),
-                );
-                reason.into_iter().chain([stay, flow]).collect()
-            }
+                    "Try Flow",
+                    ModalButtonTone::Primary,
+                    || FlowHelloCommand::Flow,
+                ),
+            ],
             FlowHelloKind::NewUser => vec![button(
                 "flow-hello-got-it",
                 "Got it",
-                Primary,
-                to_flow,
-                false,
-                Self::close,
+                ModalButtonTone::Primary,
+                || FlowHelloCommand::Close,
             )],
         };
         let content = v_flex()
@@ -435,18 +356,30 @@ impl GpuiFlowHelloModalWindow {
                     .children(picture),
             )
             .child(
-                title(TITLE)
+                v_flex()
+                    .w_full()
+                    .items_center()
                     .pt(px(20.0))
                     .pb(px(20.0))
-                    .children(kind.says().iter().map(|(text, noticed)| {
-                        let line = says(&p, *text);
-                        match noticed {
-                            true => line
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(hsla(p.foreground)),
-                            false => line,
-                        }
-                    })),
+                    .gap(px(7.0))
+                    .child(
+                        div()
+                            .w_full()
+                            .text_center()
+                            .text_size(px(21.0))
+                            .line_height(px(27.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(words::tr_text(TITLE)),
+                    )
+                    .child(
+                        div()
+                            .max_w(px(580.0))
+                            .text_center()
+                            .text_size(px(14.0))
+                            .line_height(px(21.0))
+                            .text_color(hsla(p.muted))
+                            .child(words::tr_text(kind.says())),
+                    ),
             );
         // On a very low screen the picture and the words scroll, and the buttons stay.
         let content = match self.fit.scrolls() {
@@ -460,24 +393,6 @@ impl GpuiFlowHelloModalWindow {
                 .into_any_element(),
             false => content.into_any_element(),
         };
-        (content, buttons)
-    }
-}
-
-type Press = fn(&mut GpuiFlowHelloModalWindow, &mut Window, &mut Context<GpuiFlowHelloModalWindow>);
-
-impl Render for GpuiFlowHelloModalWindow {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (content, buttons) = match self.page {
-            Page::Film => self.render_film(window, cx),
-            Page::Reason => {
-                let (page, buttons) = self.render_reason(window, cx);
-                // In the window as the picture left it, so nothing jumps.
-                let page = div().w_full().flex_1().min_h_0().pb(px(16.0)).child(page);
-                (page.into_any_element(), buttons)
-            }
-        };
-        let p = self.config.palette;
         div()
             .id("ghostex-gpui-flow-hello")
             .size_full()
@@ -487,10 +402,6 @@ impl Render for GpuiFlowHelloModalWindow {
             .text_color(hsla(p.foreground))
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
-            .capture_action(cx.listener(Self::on_enter_action))
-            .capture_action(cx.listener(Self::on_escape_action))
-            .capture_action(cx.listener(Self::on_tab_action))
-            .capture_action(cx.listener(Self::on_shift_tab_action))
             .child(
                 v_flex().size_full().p(px(PAD)).child(content).child(
                     div()
@@ -505,6 +416,6 @@ impl Render for GpuiFlowHelloModalWindow {
 
 impl ModalCornerClose for GpuiFlowHelloModalWindow {
     fn close_from_corner(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close(window, cx);
+        self.answer(FlowHelloCommand::Close, window, cx);
     }
 }

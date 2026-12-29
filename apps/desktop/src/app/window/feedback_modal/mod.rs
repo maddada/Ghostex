@@ -9,8 +9,7 @@ mod state;
 
 pub(crate) use agent_pill::{FEEDBACK_AGENT_PICK_STORAGE_KEY, FeedbackAgentPick};
 pub(crate) use offline_issue::FeedbackScrubContext;
-// The crash report window cleans its report with the same rules (crash_report/report.rs), and what
-// keeps someone on Classic opens in the browser the same way (app/flow_hello/reason.rs).
+// The crash report window cleans its report with the same rules (crash_report/report.rs).
 #[cfg_attr(ghostex_web, allow(unused_imports))]
-pub(crate) use offline_issue::{issue_with_note, scrub_personal_data};
+pub(crate) use offline_issue::scrub_personal_data;
 pub(crate) use state::*;

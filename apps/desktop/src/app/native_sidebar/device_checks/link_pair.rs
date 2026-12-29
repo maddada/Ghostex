@@ -124,8 +124,6 @@ impl GhostexGpuiApp {
         // The web build reaches no computer for pairing (`connected_for_pairing`), so it never
         // gets here; it has no owner keys to approve with either.
         #[cfg(not(ghostex_web))]
-        let clicked = std::time::Instant::now();
-        #[cfg(not(ghostex_web))]
         cx.spawn(async move |this, cx| {
             use crate::app::link_computers::{self as link, LinkEnd, pending_id_of};
             let background = cx.background_executor().clone();
@@ -192,7 +190,7 @@ impl GhostexGpuiApp {
             let _ = this.update(cx, |app, cx| {
                 for end in [a, b] {
                     if let Some(target) = end.target {
-                        app.join_after_connecting(&target.machine_id, clicked, cx);
+                        app.join_after_connecting(&target.machine_id, cx);
                     }
                 }
             });

@@ -17,7 +17,6 @@ use super::argv::{command_of, Command};
 use super::card::{question, title, CARD};
 use super::decide::{decide, send_goes_to, Ask, Decision};
 use super::rules;
-use super::scope::Here;
 
 /// How much of a chat's title a card shows.
 const TITLE_SHOWN: usize = 80;
@@ -104,11 +103,6 @@ pub(crate) async fn call_ghostex_tool(
                     &command,
                     state.metadata.server_id.as_str(),
                     &caller.project_path,
-                    &Here {
-                        state: &state,
-                        project_id: &caller.project_id,
-                        session_id: &caller.session_id,
-                    },
                 );
                 (caller, command, decision)
             }))
@@ -217,15 +211,15 @@ async fn permitted(
         // Its card offers no whole app.
         Answer::Approve | Answer::AlwaysApp => Ok(()),
         Answer::Always => {
-            let (paths, project, ask, command) = (
+            let (paths, project, rule, command) = (
                 state.paths.clone(),
                 caller.rules_project.clone(),
-                ask.clone(),
+                ask.rule.clone(),
                 command.clone(),
             );
             // The user said yes to this one either way.
             if let Err(error) = blocking(move || {
-                rules::allow(&paths, &project, &ask, &command)
+                rules::allow(&paths, &project, &rule, &command)
                     .map_err(DomainStateError::bad_request)
             })
             .await
