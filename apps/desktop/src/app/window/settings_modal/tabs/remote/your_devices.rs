@@ -59,6 +59,8 @@ pub(crate) struct FromApp {
     /// `None` while there is only one computer.
     pub(crate) fallback: Option<EasyFallback>,
     pub(crate) set_fallback: Option<SetFallback>,
+    /// The app still reads the group of computers, so it may bring `fallback` in a moment.
+    pub(crate) waits: bool,
 }
 
 /// The parts of Your devices this view draws for the app.

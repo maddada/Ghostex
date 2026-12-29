@@ -486,8 +486,10 @@ impl GhostexGpuiApp {
         let c = &self.native_sidebar.checks;
         let connected = self.remote_gxserver_connections.keys().cloned().collect();
         let Some(shown) = c.mesh.shown.as_ref().filter(|shown| shown.mesh.is_some()) else {
+            let since = c.waits_since.filter(|_| c.mesh.shown.is_none());
             return FromApp {
                 connected,
+                waits: since.is_some_and(|since| since.elapsed() < super::WAITS_FOR),
                 ..Default::default()
             };
         };
@@ -546,6 +548,7 @@ impl GhostexGpuiApp {
             set_fallback: Some(std::rc::Rc::new(move |on, cx| {
                 let _ = for_easy.update(cx, |app, cx| app.mesh_action(Operation::Easy(on), cx));
             })),
+            waits: false,
         }
     }
 

@@ -246,7 +246,7 @@ pub(super) fn ways_to_connect(
     let section = tab.targeted_section.as_deref();
     let at_once = found.is_some() || section.is_some_and(|name| name != "easyConnect");
     let failed = tab.request_error.is_some();
-    let known = shown_status(tab).is_some() || failed;
+    let known = (shown_status(tab).is_some() || failed) && !tab.from_app.waits;
     if !tab.stands("easy connect", known) && !at_once {
         return;
     }
