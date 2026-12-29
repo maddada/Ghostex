@@ -96,8 +96,9 @@ impl GhostexGpuiApp {
                 let steps =
                     "A browser can’t show the screen. Use the desktop app or a paired phone.";
                 #[cfg(not(ghostex_web))]
-                let steps = format!(
-                    "On {name}, open Settings › Devices and turn on “Show this screen on my other devices”. Then choose Open screen here again."
+                let steps = ghostex_i18n::tr_args(
+                    "On {name}, open Settings › Devices and turn on “Show this screen on my other devices”. Then choose Open screen here again.",
+                    &[("name", name)],
                 );
                 panel = panel.child(card_line(muted(steps)));
             }

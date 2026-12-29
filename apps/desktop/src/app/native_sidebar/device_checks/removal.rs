@@ -237,7 +237,10 @@ fn place_in_group(
 
 #[cfg(not(ghostex_web))]
 fn cant_tell(why: String) -> String {
-    format!("Ghostex can’t tell whether it is one of your computers: {why}")
+    ghostex_i18n::tr_args(
+        "Ghostex can’t tell whether it is one of your computers: {why}",
+        &[("why", ghostex_i18n::tr(&why))],
+    )
 }
 
 /// The server of the computer saved as `id`, or why it isn't certain.
@@ -257,11 +260,13 @@ fn may_still_get_in(names: &[String]) -> Option<String> {
     let all = super::mesh_card::names(names);
     match names {
         [] => None,
-        [_] => Some(format!(
-            "The list also has {all}, which can still open this computer. Ghostex can’t tell whether it is the same one, so it has its own Remove."
+        [_] => Some(ghostex_i18n::tr_args(
+            "The list also has {name}, which can still open this computer. Ghostex can’t tell whether it is the same one, so it has its own Remove.",
+            &[("name", &all)],
         )),
-        _ => Some(format!(
-            "The list also has {all}, which can still open this computer. Ghostex can’t tell whether one of them is the same one, so each has its own Remove."
+        _ => Some(ghostex_i18n::tr_args(
+            "The list also has {names}, which can still open this computer. Ghostex can’t tell whether one of them is the same one, so each has its own Remove.",
+            &[("names", &all)],
         )),
     }
 }
@@ -364,17 +369,16 @@ impl GhostexGpuiApp {
                     }
                     shared = other.is_some();
                     kept = other.map(|other| {
-                        format!(
-                            "{other} is saved here with the same Ghostex id, so the saved entries stay, and so does what they can open here. Remove each one you don’t want."
-                        )
+                        ghostex_i18n::tr_args("{name} is saved here with the same Ghostex id, so the saved entries stay, and so does what they can open here. Remove each one you don’t want.", &[("name", &other)])
                     });
                     Some(server.clone())
                 }
                 (None, Some(id), _) => match sure_server(c, id) {
                     Ok(server) => match twin(&server, id) {
                         Some(other) => {
-                            kept = Some(format!(
-                                "{other} is saved here with the same Ghostex id, so this only removes this entry. Everything {other} can do stays."
+                            kept = Some(ghostex_i18n::tr_args(
+                                "{name} is saved here with the same Ghostex id, so this only removes this entry. Everything {name} can do stays.",
+                                &[("name", &other)],
                             ));
                             None
                         }
@@ -473,16 +477,17 @@ impl GhostexGpuiApp {
             // A computer says its own id, so the name shows which place in the group goes.
             let place = shown.and_then(|shown| shown.mesh.as_ref()?.member(member));
             if let Some(place) = place.filter(|one| one.member.end.name != remove.name) {
-                lines.push(format!(
-                    "In your group of computers it’s called {}. It’s taken out there.",
-                    place.member.end.name
+                lines.push(ghostex_i18n::tr_args(
+                    "In your group of computers it’s called {name}. It’s taken out there.",
+                    &[("name", &place.member.end.name)],
                 ));
             }
             let who = shown.and_then(|shown| super::mesh_dialog::who_cuts_it_off(shown, member));
-            lines.push(format!(
-                "Its agents and yours can’t reach each other any more. {}",
-                who.unwrap_or_default()
-            ));
+            let cut_off = ghostex_i18n::tr("Its agents and yours can’t reach each other any more.");
+            lines.push(match who {
+                Some(who) => format!("{cut_off} {who}"),
+                None => cut_off.to_owned(),
+            });
         } else if let Some(why) = remove.stays {
             lines.push(why.to_owned());
         }
@@ -641,7 +646,8 @@ impl GhostexGpuiApp {
         #[cfg(not(ghostex_web))]
         {
             remove.step += 1;
-            let title = format!("Removing {} didn’t finish", remove.name);
+            let title =
+                ghostex_i18n::tr_args("Removing {name} didn’t finish", &[("name", &remove.name)]);
             self.say_if_unseen(
                 "warning",
                 title,
@@ -797,8 +803,9 @@ impl GhostexGpuiApp {
             let now = match end_bringing_in(&executor, no, before).await {
                 Ok(()) if known => look(&executor, false).await.map(Some).map_err(cant_tell),
                 Ok(()) => Ok(None),
-                Err(why) => Err(format!(
-                    "A connect to it is still running and couldn’t be ended: {why}"
+                Err(why) => Err(ghostex_i18n::tr_args(
+                    "A connect to it is still running and couldn’t be ended: {why}",
+                    &[("why", ghostex_i18n::tr(&why))],
                 )),
             };
             let _ = app.update(cx, |app, cx| {
@@ -964,7 +971,10 @@ impl GhostexGpuiApp {
                     }
                 }
                 Err(why) => app.removal_stopped(
-                    format!("It may still be able to open this computer: {why}"),
+                    ghostex_i18n::tr_args(
+                        "It may still be able to open this computer: {why}",
+                        &[("why", ghostex_i18n::tr(&why))],
+                    ),
                     cx,
                 ),
             });
@@ -1003,9 +1013,9 @@ impl GhostexGpuiApp {
         // The user connected it again while this still ran.
         let anew = |id: &str| connected_since(id, remove.pressed);
         if remove.saved_as().is_some_and(anew) {
-            let stays = format!(
-                "{} was connected again meanwhile, so it stays.",
-                remove.name
+            let stays = ghostex_i18n::tr_args(
+                "{name} was connected again meanwhile, so it stays.",
+                &[("name", &remove.name)],
             );
             self.say_if_unseen("info", stays.clone(), "", String::new(), cx);
             let checks = &mut self.native_sidebar.checks;
@@ -1095,10 +1105,7 @@ impl GhostexGpuiApp {
                 if answer.is_ok_and(|v| v["ok"] == true || v["accepted"] == true) {
                     let checks = &mut app.native_sidebar.checks;
                     if let Some(remove) = checks.removal.take() {
-                        checks.notice = Some(format!(
-                            "{} is open in Settings on that computer. Press Remove… there.",
-                            remove.name
-                        ));
+                        checks.notice = Some(ghostex_i18n::tr_args("{name} is open in Settings on that computer. Press Remove… there.", &[("name", &remove.name)]));
                     }
                     cx.notify();
                 } else {

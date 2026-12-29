@@ -33,17 +33,24 @@ fn words(ask: &Ask, shown: Option<&Shown>, busy: bool) -> Option<Words> {
         Ask::Add(new, on, leaves, _) => {
             let others: Vec<String> = members().map(|m| m.member.end.name.clone()).collect();
             let mut line = if new.target.is_none() {
-                "It’s offline. It comes in when it’s back.".to_owned()
+                ghostex_i18n::tr("It’s offline. It comes in when it’s back.").to_owned()
             } else {
                 match others.as_slice() {
-                    [] => "It reaches this computer, and this computer reaches it.".to_owned(),
-                    [one] => format!("It reaches {one}, and {one} reaches it."),
-                    [_, _] | [_, _, _] => {
-                        format!("It reaches {}, and they reach it.", names(&others))
+                    [] => {
+                        ghostex_i18n::tr("It reaches this computer, and this computer reaches it.")
+                            .to_owned()
                     }
-                    more => format!(
-                        "It reaches your other {} computers, and they reach it.",
-                        more.len()
+                    [one] => ghostex_i18n::tr_args(
+                        "It reaches {name}, and {name} reaches it.",
+                        &[("name", one)],
+                    ),
+                    [_, _] | [_, _, _] => ghostex_i18n::tr_args(
+                        "It reaches {names}, and they reach it.",
+                        &[("names", &names(&others))],
+                    ),
+                    more => ghostex_i18n::tr_args(
+                        "It reaches your other {count} computers, and they reach it.",
+                        &[("count", &more.len().to_string())],
                     ),
                 }
             };
@@ -51,7 +58,7 @@ fn words(ask: &Ask, shown: Option<&Shown>, busy: bool) -> Option<Words> {
                 line += " ";
                 let left: Vec<String> = left.iter().map(|one| one.name.clone()).collect();
                 line += &if left.is_empty() {
-                    "It leaves its own group for that.".to_owned()
+                    ghostex_i18n::tr("It leaves its own group for that.").to_owned()
                 } else {
                     ghostex_i18n::tr_args(
                         "It leaves {names} behind for that.",
@@ -127,23 +134,41 @@ pub(super) fn who_cuts_it_off(shown: &Shown, id: &str) -> Option<String> {
         .map(|m| m.member.end.name.clone())
         .collect();
     let mut line = match away.as_slice() {
-        [] => "All your computers cut it off.".to_owned(),
-        [one] => format!("{one} is offline and cuts it off when it’s back."),
-        more => format!(
-            "{} are offline and cut it off when they’re back.",
-            names(more)
+        [] => ghostex_i18n::tr("All your computers cut it off.").to_owned(),
+        [one] => ghostex_i18n::tr_args(
+            "{name} is offline and cuts it off when it’s back.",
+            &[("name", one)],
+        ),
+        more => ghostex_i18n::tr_args(
+            "{names} are offline and cut it off when they’re back.",
+            &[("names", &names(more))],
         ),
     };
     let (stay, along) = removal_effects(mesh, &me.id, id);
     match along.as_slice() {
         [] => {}
-        [one] => line += &format!(" {one} goes too."),
-        more => line += &format!(" {} go too.", names(more)),
+        [one] => {
+            line += " ";
+            line += &ghostex_i18n::tr_args("{name} goes too.", &[("name", one)]);
+        }
+        more => {
+            line += " ";
+            line += &ghostex_i18n::tr_args("{names} go too.", &[("names", &names(more))]);
+        }
     }
     match stay.as_slice() {
         [] => {}
-        [one] => line += &format!(" {one}, which it added, stays."),
-        more => line += &format!(" {}, which it added, stay.", names(more)),
+        [one] => {
+            line += " ";
+            line += &ghostex_i18n::tr_args("{name}, which it added, stays.", &[("name", one)]);
+        }
+        more => {
+            line += " ";
+            line += &ghostex_i18n::tr_args(
+                "{names}, which it added, stay.",
+                &[("names", &names(more))],
+            );
+        }
     }
     let phones = shown.phones_let_in_by(id);
     if !phones.is_empty() {

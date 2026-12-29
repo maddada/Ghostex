@@ -26,6 +26,7 @@ use crate::app::window::settings_modal::tabs::remote::YOUR_COMPUTERS;
 use crate::app::window::settings_modal::tabs::remote::your_devices::{
     AgentsSwitch, EasyFallback, FromApp, LetIn,
 };
+use ghostex_gx_chat_core::transcript::message_time::age_label;
 use ghostex_pair_route::mesh::{Access, Listed, NEW_MEMBER_ACCESS_ON};
 
 /// Everything about safety that the list itself doesn't say.
@@ -107,16 +108,7 @@ fn status_of(member: &Listed, about: &Value, my_name: &str, added_by: &[String])
                 word,
                 ghostex_i18n::tr("gets your changes when it’s back").into(),
             ),
-            Some(at) => says(
-                word,
-                format!(
-                    "last seen {}",
-                    crate::app::gx_store::security_notice::ago(
-                        at,
-                        crate::app::native_storage::format::now_ms()
-                    )
-                ),
-            ),
+            Some(at) => says(word, last_seen(at)),
         };
     }
     if off {
@@ -141,12 +133,23 @@ fn and_also(line: &str, more: &str) -> String {
     format!("{} · {more}", ghostex_i18n::tr(line))
 }
 
+/// "last seen 5m ago", as a chat says it of its computer.
+fn last_seen(at: i64) -> String {
+    let now = crate::app::native_storage::format::now_ms();
+    ghostex_i18n::tr_sent(&match age_label(now, at).as_str() {
+        "now" => "last seen just now".to_owned(),
+        age => format!("last seen {age} ago"),
+    })
+}
+
 /// "A", "A and B", "A, B and C".
 pub(super) fn names(list: &[String]) -> String {
     match list {
         [] => String::new(),
         [one] => one.clone(),
-        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+        [first @ .., last] => {
+            ghostex_i18n::tr_args("{a} and {b}", &[("a", &first.join(", ")), ("b", last)])
+        }
     }
 }
 
@@ -154,11 +157,18 @@ pub(super) fn names(list: &[String]) -> String {
 fn removed_line(behind: &[String]) -> String {
     match behind {
         [] => "Removed".into(),
-        [one] => format!("Removed · {one} doesn’t know yet"),
-        [a, b, rest @ ..] if rest.len() > 1 => {
-            format!("Removed · {a}, {b} and {} more don’t know yet", rest.len())
-        }
-        few => format!("Removed · {} don’t know yet", names(few)),
+        [one] => ghostex_i18n::tr_args("Removed · {name} doesn’t know yet", &[("name", one)]),
+        [a, b, rest @ ..] if rest.len() > 1 => ghostex_i18n::tr_args(
+            "Removed · {names} and {count} more don’t know yet",
+            &[
+                ("names", &format!("{a}, {b}")),
+                ("count", &rest.len().to_string()),
+            ],
+        ),
+        few => ghostex_i18n::tr_args(
+            "Removed · {names} don’t know yet",
+            &[("names", &names(few))],
+        ),
     }
 }
 
@@ -919,7 +929,7 @@ impl GhostexGpuiApp {
             let mut line = if this {
                 "This computer".to_owned()
             } else if let Some(twin) = &twin {
-                format!("Has the same Ghostex id as {twin}")
+                ghostex_i18n::tr_args("Has the same Ghostex id as {name}", &[("name", twin)])
             } else if wish {
                 menu.insert(0, dont_add(server.as_deref().unwrap_or_default()));
                 joins_line(old)
