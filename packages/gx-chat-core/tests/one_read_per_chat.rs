@@ -43,7 +43,7 @@ impl Host {
             now_ms: T0 + self.now,
             ..Default::default()
         };
-        let mut pending = self.core.handle(event, context);
+        let mut pending = self.core.handle(event, context.clone());
         while let Some(effect) = pending.pop() {
             let keys = match effect {
                 Effect::ReadStorage { key } => vec![key],
@@ -63,7 +63,7 @@ impl Host {
             for key in keys {
                 pending.extend(
                     self.core
-                        .handle(Event::StorageLoaded { key, value: None }, context),
+                        .handle(Event::StorageLoaded { key, value: None }, context.clone()),
                 );
             }
         }
