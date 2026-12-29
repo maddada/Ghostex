@@ -104,7 +104,7 @@ for line in sys.stdin:
         if s=='interrupt': log('interrupt',''); stop.set()
         if s=='initialize': r={"commands":[],"agents":[],"models":[{"value":"opus","displayName":"Opus 5.6","description":""}],"account":{"email":"baker@example.com","subscriptionType":"max"},"output_style":"default","available_output_styles":["default"]}
         out({"type":"control_response","response":{"subtype":"success","request_id":m['request_id'],"response":r}})
-    elif m.get('type')=='control_response': log('answer',m.get('response'))
+    elif m.get('type')=='control_response': log('answer',m.get('response')); stop.set()
     elif m.get('type')=='user':
         c=m['message']['content']; t=c if isinstance(c,str) else ' '.join(p.get('text','<'+p.get('type','?')+'>') for p in c)
         log('user',t); out(dict(m,session_id=sid)) if False else None; q.put(t)

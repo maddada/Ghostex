@@ -13,7 +13,7 @@ cat /etc/ssl/cert.pem "$W/tls/ca.crt" >"$W/tls/all.crt"; echo "cacert = \"$W/tls
 nohup /usr/bin/python3 -I "$HERE/parts-tls.py" 58991 "$W/got" "$W/mode" "$OUT/asked-for.txt" "$W/tls/both.pem" >"$W/parts.log" 2>&1 </dev/null &
 for i in $(seq 40); do /usr/bin/curl -sSI -o /dev/null https://localhost:58991/none 2>/dev/null && break; sleep .25; done
 for x in GHOSTEX_TELEMETRY_DISABLED=1 GHOSTEX_AGENT_SKILLS_REMOTE=off GHOSTEX_CRASH_REPORT_DRY_RUN=1 GHOSTEX_ON_DEMAND_BASE_URL=https://localhost:58991; do export "$x"; launchctl setenv "${x%%=*}" "${x#*=}"; done
-echo seen >"$S/State/flow-hello-v1"; cp "$HERE/onb.json" "$S/State/gpui-first-run-onboarding-state.json"; ( cd "$PROJ"; git init -q; echo '# Bakery' >README.md )
+mkdir -p "$S/Config"; cp "$HERE/seed.json" "$S/Config/native-sidebar-settings.json"; echo seen >"$S/State/flow-hello-v1"; cp "$HERE/onb.json" "$S/State/gpui-first-run-onboarding-state.json"; ( cd "$PROJ"; git init -q; echo '# Bakery' >README.md )
 open "$APP"; for i in $(seq 80); do cli projects >/dev/null 2>&1 && break; sleep .5; done; sleep 4; cli add-project "$PROJ" >/dev/null 2>&1; P=$(cli projects | grep -oE '\bP[0-9a-z]{3,5}\b' | head -1)
 newterm() { cli create-session "$1" --project-id "$P" --start --json | grep -oE '"globalRef": *"[^"]*"' | tail -1 | cut -d'"' -f4; }
 for i in $(seq 90); do grep -qh 'cefRuntime.ready' "$LG"/*host-lifecycle*.log* 2>/dev/null && break; sleep 1; done; grep -qh 'cefRuntime.ready' "$LG"/*host-lifecycle*.log*; ok $? "the app runs and its Browser part is ready"; front
