@@ -363,7 +363,7 @@ fn prepend_real_mise_install_bins_to_path() {
     }
 
     let mut promoted: Vec<PathBuf> = Vec::new();
-    let mut push_unique = |dir: PathBuf| {
+    let push_unique = |promoted: &mut Vec<PathBuf>, dir: PathBuf| {
         if dir.is_dir() && !promoted.contains(&dir) {
             promoted.push(dir);
         }
@@ -373,7 +373,7 @@ fn prepend_real_mise_install_bins_to_path() {
     for dir in &entries {
         let s = dir.to_string_lossy();
         if s.contains("/mise/installs/") || s.contains("\\mise\\installs\\") {
-            push_unique(dir.clone());
+            push_unique(&mut promoted, dir.clone());
         }
     }
 
@@ -409,13 +409,13 @@ fn prepend_real_mise_install_bins_to_path() {
             if let Some(pinned) = env::var_os(version_env).filter(|v| !v.is_empty()) {
                 let pinned_bin = tool_dir.join(pinned).join("bin");
                 if pinned_bin.is_dir() {
-                    push_unique(pinned_bin);
+                    push_unique(&mut promoted, pinned_bin);
                     continue;
                 }
             }
             let latest = tool_dir.join("latest").join("bin");
             if latest.is_dir() {
-                push_unique(latest);
+                push_unique(&mut promoted, latest);
                 continue;
             }
             if let Ok(read) = fs::read_dir(&tool_dir) {
@@ -426,7 +426,7 @@ fn prepend_real_mise_install_bins_to_path() {
                     .collect();
                 bins.sort();
                 if let Some(newest) = bins.pop() {
-                    push_unique(newest);
+                    push_unique(&mut promoted, newest);
                 }
             }
         }
