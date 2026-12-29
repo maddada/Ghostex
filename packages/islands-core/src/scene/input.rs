@@ -628,7 +628,7 @@ impl Scene {
     fn swipe_to_lane(&mut self, to: i32) {
         // One with nothing open on the way has no focus either, and takes it from none of the others.
         let nothing = self.unfocused;
-        if self.go_lane(to) && nothing {
+        if self.walk_to_lane(to) && nothing {
             self.blur();
         }
     }

@@ -306,9 +306,15 @@ impl Contents {
     }
 }
 
+/// One that was not in the strip, as those of a Space that is not picked.
+const ASIDE: &str = "aside";
+/// One the user went along the strip from, which stays for the way back.
+const CAME_FROM: &str = "cameFrom";
 /// A lane the user emptied, which stays. A Ghostex from before leaves one without islands out.
 const EMPTY: &str = "empty";
-/// The projects of such a strip, so that it goes when they were deleted while Ghostex was closed.
+/// The projects of a strip, so that an empty one goes when they were deleted while Ghostex was closed,
+/// and that one of another workspace is known when its last chat goes. A Ghostex from before reads
+/// it for the empty ones only.
 const EMPTY_OF: &str = "emptyProjects";
 
 /// How a session open as a terminal is marked, and a page or view pane. A chat has no mark, as in
@@ -537,6 +543,7 @@ pub(super) fn lanes_from(saved: &Value, contents: &mut Contents, book: &mut Lane
     contents.view_seq = contents.view_seq.max(last_pane(saved)).max(now);
     let mut open = Vec::new();
     let mut lanes = Vec::<Lane>::new();
+    let (mut aside, mut came_from) = (Vec::new(), Vec::new());
     for from in list(saved, "lanes") {
         let id = from.get("id").and_then(Value::as_u64).map(LaneId);
         let Some(id) = id.filter(|id| lanes.iter().all(|lane| lane.id != *id)) else {
@@ -547,7 +554,7 @@ pub(super) fn lanes_from(saved: &Value, contents: &mut Contents, book: &mut Lane
         if let Some(flow) = from.get("lane").and_then(Value::as_str) {
             book.is(id, flow);
         }
-        if lane.kept {
+        if lane.kept || !lane.is_empty() {
             let of = list(from, EMPTY_OF).iter().filter_map(Value::as_str);
             let of: Vec<_> = of
                 .filter_map(ProjectKey::parse_workspace_project_id)
@@ -555,15 +562,18 @@ pub(super) fn lanes_from(saved: &Value, contents: &mut Contents, book: &mut Lane
             if !of.is_empty() {
                 book.of.insert(id, of);
             }
-        }
-        if !lane.is_empty() || lane.kept {
+            let is = |name: &str| from.get(name).and_then(Value::as_bool) == Some(true);
+            aside.extend(Some(id).filter(|_| is(ASIDE)));
+            came_from.extend(Some(id).filter(|_| is(CAME_FROM)));
             lanes.push(lane);
         }
     }
     open.extend(before);
     contents.keep(&open);
     let in_view = saved.get("inView").and_then(Value::as_u64).map(LaneId);
-    Lanes::new(lanes, in_view, now)
+    let mut lanes = Lanes::new(lanes, in_view, now);
+    lanes.stood(aside, came_from);
+    lanes
 }
 
 /// `open` is everything the lanes before it hold: one is open once.
@@ -648,7 +658,10 @@ pub(super) struct Strip<'a> {
 
 pub(super) fn to_json(now: &Strip) -> Value {
     let lanes = now.lanes;
-    let there = lanes.all().filter(|lane| !lane.is_empty() || lane.kept);
+    // In their places, or those of another Space would come back behind the lanes of another
+    // workspace and push them aside.
+    let there = lanes.in_order().into_iter();
+    let there = there.filter(|lane| !lane.is_empty() || lane.kept);
     let saved = there.map(|lane| lane_to(lane, now)).collect::<Vec<_>>();
     json!({
         "on": now.on,
@@ -694,12 +707,18 @@ fn lane_to(lane: &Lane, now: &Strip) -> Value {
         "scroll": lane.scroll,
         "columns": columns,
     });
+    let (aside, came_from) = now.lanes.stands(lane.id);
+    for (name, is) in [(ASIDE, aside), (CAME_FROM, came_from)] {
+        if is {
+            saved[name] = true.into();
+        }
+    }
     if lane.is_empty() {
         saved[EMPTY] = true.into();
-        if let Some(of) = now.book.of.get(&lane.id) {
-            let of = of.iter().map(ProjectKey::to_workspace_project_id);
-            saved[EMPTY_OF] = of.collect::<Vec<_>>().into();
-        }
+    }
+    if let Some(of) = now.book.of.get(&lane.id) {
+        let of = of.iter().map(ProjectKey::to_workspace_project_id);
+        saved[EMPTY_OF] = of.collect::<Vec<_>>().into();
     }
     saved
 }

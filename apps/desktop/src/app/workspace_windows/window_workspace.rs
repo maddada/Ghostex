@@ -121,7 +121,10 @@ fn remember_workspace_session(slot: u32, workspace_id: &str, sidebar_session_id:
 
 /// The Space and project the slot's window had in `workspace_id` when it last left it
 /// (`placeByWorkspace`), with its remembered sessions.
-fn remembered_workspace_place(slot: u32, workspace_id: &str) -> (Option<String>, Option<String>) {
+pub(super) fn remembered_workspace_place(
+    slot: u32,
+    workspace_id: &str,
+) -> (Option<String>, Option<String>) {
     let state = read_window_workspace_state(slot);
     let place = state
         .get("placeByWorkspace")
@@ -234,9 +237,19 @@ impl GhostexGpuiApp {
         workspace_id: &str,
         cx: &mut gpui::Context<Self>,
     ) {
+        let place = self.gx_store_window_workspace_place();
+        self.leave_window_workspace_for(workspace_id, place, cx);
+    }
+
+    /// The same when the focus is in `workspace_id` already: `place` is where the window was before.
+    pub(super) fn leave_window_workspace_for(
+        &mut self,
+        workspace_id: &str,
+        place: WorkspacePlace,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let slot = self.workspace_window_slot;
         if let Some(outgoing) = self.gx_store_resolved_window_workspace_id() {
-            let place = self.gx_store_window_workspace_place();
             if let Some(focused) = &place.sidebar_session_id {
                 remember_workspace_session(slot, &outgoing, focused);
             }
@@ -276,9 +289,11 @@ impl GhostexGpuiApp {
                     json!({ "type": "focusGroup", "groupId": group_id }),
                     cx,
                 );
+                self.islands_land(cx);
             }
             None => {
                 self.swap_agents_workspace_to_project_id(None, cx);
+                self.islands_land(cx);
             }
         }
         self.sleep_views_outside_window_workspace(cx);

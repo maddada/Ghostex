@@ -104,6 +104,8 @@ pub(crate) struct Islands {
     pub(super) last_focused: Option<ContentId>,
     /// The chats that left the strip and are kept out of sight.
     pub(super) finishing: super::finishing::FinishingChats,
+    /// The strip the window last came to rest at.
+    pub(super) rested_at: Option<LaneId>,
     /// The islands in the order they had the focus, the last one last.
     pub(super) by_use: Vec<ContentId>,
     /// The panes that wait for what was picked in them.
@@ -177,6 +179,7 @@ impl Islands {
             last_focused: None,
             seen_at_rest: None,
             finishing: Default::default(),
+            rested_at: None,
             by_use: Vec::new(),
             picked: Vec::new(),
             left_popup: None,
@@ -536,6 +539,7 @@ impl GhostexGpuiApp {
         cx.subscribe(&stage, |this, _, _: &CameToRest, cx| {
             this.flush_asked_of_chats_on_screen(cx);
             this.islands_see_at_rest(cx);
+            this.islands_take_workspace_along(cx);
             if this.islands.asked_slot.is_some() {
                 // Drawing the strip runs it.
                 cx.notify();
