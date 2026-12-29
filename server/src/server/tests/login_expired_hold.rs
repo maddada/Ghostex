@@ -411,3 +411,148 @@ async fn other_triggers_stop_active_switch_and_removed_account_are_not_cleared()
 
     crate::session_chat_own_login::set_claude_signed_in_for_test(None);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unbound_default_claude_chat_gets_own_login_card_and_never_marks_saved_account() {
+    use crate::session_chat_notice::{
+        SessionChatTerminalNotice, SessionChatTerminalNoticeSeverity,
+        SessionChatTerminalNoticeSource, SESSION_CHAT_NOTICE_ACTION_RECONNECT,
+        SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
+    };
+
+    let chat = Chat::new("claude", json!({}));
+    let home = chat.state.paths.home_dir.clone();
+    std::fs::write(
+        home.join(".claude.json"),
+        r#"{"oauthAccount":{"emailAddress":"user-1@example.com","organizationUuid":"org-1"}}"#,
+    )
+    .unwrap();
+    let default_transcript = home.join(".claude/projects/demo/own-login.jsonl");
+    std::fs::create_dir_all(default_transcript.parent().unwrap()).unwrap();
+    let expired_row = json!({
+        "type": "assistant",
+        "timestamp": Utc::now().to_rfc3339(),
+        "isApiErrorMessage": true,
+        "error": "authentication_failed",
+        "message": {
+            "model": "<synthetic>",
+            "role": "assistant",
+            "content": [{"type": "text", "text": "Login expired · Please run /login"}],
+        }
+    });
+    std::fs::write(&default_transcript, format!("{expired_row}\n")).unwrap();
+    chat.set(
+        "agentSessionPath",
+        json!(default_transcript.to_string_lossy()),
+    );
+    write_registry(
+        &chat.state,
+        vec![saved_claude_account("claude:1", "1", None, None)],
+        true,
+    );
+
+    let db = open_gxserver_database(&chat.state.paths).unwrap();
+    let repo = DomainRepository::new(&db, chat.state.metadata.server_id.as_str());
+    let registry = store::read(&db).unwrap();
+    let stored = chat.stored();
+
+    // Usage display still associates with account 1; execution identity treats ~/.claude as own login.
+    assert_eq!(
+        crate::accounts::session_identity::display_account_id(
+            &registry,
+            Provider::Claude,
+            &stored,
+            &home,
+        ),
+        Some("claude:1")
+    );
+    assert_eq!(
+        crate::accounts::session_identity::running_account_id(
+            &registry,
+            Provider::Claude,
+            &stored,
+            &home,
+        ),
+        None
+    );
+
+    // Enriching a loginExpired notice on this chat produces the own-login Sign in card.
+    let mut notice = SessionChatTerminalNotice::new(
+        SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
+        SessionChatTerminalNoticeSeverity::Error,
+        SessionChatTerminalNoticeSource::Watchdog,
+        "Claude Code is signed out",
+    )
+    .with_input_blocking(false);
+    crate::session_chat_account_sign_in::enrich_notice_in(
+        &repo,
+        &home,
+        &chat.project,
+        &chat.session,
+        &mut notice,
+    );
+    assert!(notice.sign_in.is_some(), "{notice:?}");
+    assert_eq!(
+        notice.actions.first().map(|action| action.id.as_str()),
+        Some(crate::session_chat_agent_sign_in::ACTION_SIGN_IN)
+    );
+
+    // Caching the notice and running recovery must neither mark account 1 nor set an account hold.
+    chat.state.session_chat_option_cache.lock().unwrap().insert(
+        crate::server::session_observer_key(&chat.project, &chat.session),
+        crate::session_chat_options::SessionChatOptionCacheEntry {
+            fetched_at: std::time::Instant::now(),
+            projected_compacting: None,
+            projected_fleet: None,
+            projected_monitor: None,
+            projected_screen_approval: None,
+            unpublished_screen_approval: None,
+            model_grace_started: None,
+            retired_notice: None,
+            value: crate::session_chat_options::SessionChatTerminalDetection {
+                notice: Some(notice),
+                captured: true,
+                attempted: true,
+                ..Default::default()
+            },
+        },
+    );
+    drop(db);
+    recovery::collect(&chat.state, false, None).unwrap();
+    let db = open_gxserver_database(&chat.state.paths).unwrap();
+    let registry_after = store::read(&db).unwrap();
+    assert!(
+        registry_after.accounts[0].login_expired_at.is_none(),
+        "saved account 1 must not be marked expired by an own-login chat"
+    );
+    assert!(
+        chat.runtime("/accountRecovery").is_null(),
+        "own-login chat must not get a saved-account hold"
+    );
+
+    // By contrast, a chat bound to accountId "claude:1" gets account 1's Reconnect card.
+    chat.set("accountId", json!("claude:1"));
+    let repo = DomainRepository::new(&db, chat.state.metadata.server_id.as_str());
+    let mut bound_notice = SessionChatTerminalNotice::new(
+        SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
+        SessionChatTerminalNoticeSeverity::Error,
+        SessionChatTerminalNoticeSource::Watchdog,
+        "Claude Code is signed out",
+    )
+    .with_input_blocking(false);
+    crate::session_chat_account_sign_in::enrich_notice_in(
+        &repo,
+        &home,
+        &chat.project,
+        &chat.session,
+        &mut bound_notice,
+    );
+    assert!(bound_notice.sign_in.is_none(), "{bound_notice:?}");
+    assert_eq!(
+        bound_notice
+            .actions
+            .first()
+            .map(|action| action.id.as_str()),
+        Some(SESSION_CHAT_NOTICE_ACTION_RECONNECT)
+    );
+}

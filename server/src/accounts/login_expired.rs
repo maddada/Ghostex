@@ -284,7 +284,13 @@ fn observe(
     let (registry, id, started_epoch, pre_marked_raw, pre_confirmed_raw) = {
         let _gate = state.accounts.mutation_gate();
         let registry = store::read(db)?;
-        let Some(id) = disabled::current_account(state, &registry, old) else {
+        let Some(id) = super::session_identity::running_account_id(
+            &registry,
+            provider,
+            old,
+            &state.paths.home_dir,
+        )
+        .map(str::to_string) else {
             return Ok(());
         };
         let Some(account) = registry.accounts.iter().find(|a| a.id == id) else {
@@ -660,7 +666,13 @@ pub(crate) fn recover(
         return Ok(true);
     }
     let registry = store::read(db)?;
-    let Some(current) = disabled::current_account(state, &registry, &session) else {
+    let Some(current) = super::session_identity::running_account_id(
+        &registry,
+        provider,
+        &session,
+        &state.paths.home_dir,
+    )
+    .map(str::to_string) else {
         return Ok(false);
     };
     let Some(account) = registry.accounts.iter().find(|a| a.id == current) else {
@@ -933,8 +945,12 @@ pub(crate) fn release_hold_if_proven(
         return Ok(false);
     };
     let proven_working = if let Some(account) =
-        crate::session_chat_account_sign_in::session_account(db, provider, &row)
-    {
+        crate::session_chat_account_sign_in::session_account_in(
+            db,
+            provider,
+            &row,
+            &state.paths.home_dir,
+        ) {
         account.login_expired_at.is_none()
             && account.disabled.is_none()
             && !super::long_token::night_cover::moves_chats(&account.id)
@@ -947,7 +963,11 @@ pub(crate) fn release_hold_if_proven(
             .is_some_and(|id| !id.is_empty());
         !has_account_id
             && provider == Provider::Claude
-            && crate::session_chat_own_login::runs_default_claude_login(repo, &row)
+            && crate::session_chat_own_login::runs_default_claude_login_in(
+                repo,
+                &state.paths.home_dir,
+                &row,
+            )
             && crate::session_chat_own_login::claude_signed_in_since()
                 .is_some_and(|since| since > hold_at)
     };

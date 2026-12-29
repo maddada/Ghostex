@@ -46,6 +46,22 @@ static OWN_LOGIN: Mutex<OwnLogin> = Mutex::new(OwnLogin {
 /// computer's login, or a command with its own profile), the chats whose sign-in card offers
 /// Sign in rather than an account's Sign in again (session_chat_account_sign_in.rs).
 pub(crate) fn uses_own_claude_login(repository: &DomainRepository<'_>, session: &Value) -> bool {
+    let home = crate::resume_lookup::home_dir();
+    uses_own_claude_login_in(repository, &home, session)
+}
+
+pub(crate) fn uses_own_claude_login_in(
+    repository: &DomainRepository<'_>,
+    home: &std::path::Path,
+    session: &Value,
+) -> bool {
+    let has_account_id = session
+        .pointer("/runtimeSettings/accountId")
+        .and_then(Value::as_str)
+        .is_some_and(|id| !id.is_empty());
+    if has_account_id {
+        return false;
+    }
     let Some(project_id) = session["projectId"].as_str() else {
         return false;
     };
@@ -53,10 +69,11 @@ pub(crate) fn uses_own_claude_login(repository: &DomainRepository<'_>, session: 
         return false;
     };
     crate::accounts::launch::provider(&project, session) == Some(Provider::Claude)
-        && crate::session_chat_account_sign_in::session_account(
+        && crate::session_chat_account_sign_in::session_account_in(
             repository.db,
             Provider::Claude,
             session,
+            home,
         )
         .is_none()
 }
@@ -102,7 +119,16 @@ pub(crate) fn runs_default_claude_login(
     repository: &DomainRepository<'_>,
     session: &Value,
 ) -> bool {
-    uses_own_claude_login(repository, session)
+    let home = crate::resume_lookup::home_dir();
+    runs_default_claude_login_in(repository, &home, session)
+}
+
+pub(crate) fn runs_default_claude_login_in(
+    repository: &DomainRepository<'_>,
+    home: &std::path::Path,
+    session: &Value,
+) -> bool {
+    uses_own_claude_login_in(repository, home, session)
         && !crate::accounts::launch::session_uses_own_login(Provider::Claude, session)
 }
 
