@@ -13,6 +13,6 @@ mod provider;
 mod proxy;
 mod restore;
 
-pub(crate) use http::{handle_sharing_http, SHARING_ENDPOINTS};
+pub(crate) use http::{handle_sharing_http, SHARING_ENDPOINT, SHARING_ENDPOINTS};
 pub(crate) use links::shared_pages;
 pub(crate) use manager::ShareManager;
