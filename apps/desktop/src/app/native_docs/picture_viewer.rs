@@ -39,6 +39,8 @@ pub(crate) struct DocsPictureViewer {
     picture: Arc<gpui::Image>,
     /// The file's full path, for Copy path.
     path: String,
+    /// The file as Files names it, for Download.
+    file: String,
     /// The other computer the picture is on.
     computer: Option<String>,
     natural: Option<Size<Pixels>>,
@@ -103,6 +105,7 @@ impl GhostexGpuiApp {
                 reference.remote_machine_id,
             ))
         });
+        let file = path.to_string();
         let parent = self.parent_ns_view;
         let glass = crate::app::helpers::window_glass_active();
         let app = cx.weak_entity();
@@ -171,6 +174,7 @@ impl GhostexGpuiApp {
                                     app,
                                     picture,
                                     path: full_path,
+                                    file,
                                     computer,
                                     natural,
                                     zoom: 0,
@@ -457,6 +461,22 @@ impl Render for DocsPictureViewer {
                         cx,
                     );
                     this.completed = Some("Path copied");
+                    cx.notify();
+                },
+            ))
+            .child(self.action_button(
+                "docs-picture-download",
+                ghostex_i18n::tr("Download"),
+                "titlebar/download.svg",
+                completed == Some("Downloading"),
+                &p,
+                cx,
+                |this, cx| {
+                    let file = this.file.clone();
+                    let _ = this
+                        .app
+                        .update(cx, |app, cx| app.native_docs_download(&file, cx));
+                    this.completed = Some("Downloading");
                     cx.notify();
                 },
             ))

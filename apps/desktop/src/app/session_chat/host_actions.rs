@@ -811,9 +811,6 @@ impl GhostexGpuiApp {
             );
             return;
         }
-        if self.receive_session_chat_image_save_action(session_id, action, &message, cx) {
-            return;
-        }
         /*
         CDXC:SessionChat 2026-08-03:
         Conversation links open in the app's own surfaces: a web URL goes to

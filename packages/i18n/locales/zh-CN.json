@@ -10811,5 +10811,10 @@
  "Ask the agent for the file's full path, then download that.": "请向智能体询问文件的完整路径，然后再下载。",
  "Ghostex can't play this kind of file": "Ghostex 无法播放此类文件",
  "Download it to play it on this computer.": "下载后即可在此电脑上播放。",
- "Open it on {computer}.": "请在 {computer} 上打开。"
+ "Open it on {computer}.": "请在 {computer} 上打开。",
+ "Document": "文档",
+ "Video": "视频",
+ "Only files can be downloaded.": "只能下载文件。",
+ "The file was moved or deleted.": "文件已被移动或删除。",
+ "The picture couldn't be read.": "无法读取图片。"
 }

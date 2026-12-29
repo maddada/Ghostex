@@ -217,6 +217,7 @@ pub(crate) mod marked_sections;
 mod math;
 mod math_render;
 mod maximized;
+mod media_files;
 mod mermaid;
 mod mermaid_render;
 mod message_actions;

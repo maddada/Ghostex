@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **A Download button on every file.** Pictures, films, sounds, PDFs, documents and archives in a chat, the picture viewers, Files and Media Gen all have one. The file lands in your Downloads folder, wherever it was: copied from this computer, or fetched from the other one. Then Show in Folder takes you to it. Nothing is overwritten: a name that is there already gets a number.
+- **Films, PDFs, documents and archives a message links have a card.** It shows the name and the kind; click it to open the file. The phone has the same cards and the same button.
+
 ## 15.0.0 - 2026-12-29
 
 **Ghostex 15.0.0 is out.** It is a much smaller download, Ghostex Flow is easier to find your way around in, every answer you send from the Inbox has Undo, MP4 videos play in the Browser, Claude needs one sign-in a year on all your computers, and Hey Ghostex sends when you stop talking.

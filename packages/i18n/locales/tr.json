@@ -10806,5 +10806,10 @@
  "Ask the agent for the file's full path, then download that.": "Ajandan dosyanın tam yolunu isteyin, sonra onu indirin.",
  "Ghostex can't play this kind of file": "Ghostex bu tür dosyayı oynatamıyor",
  "Download it to play it on this computer.": "Bu bilgisayarda oynatmak için indirin.",
- "Open it on {computer}.": "{computer} üzerinde açın."
+ "Open it on {computer}.": "{computer} üzerinde açın.",
+ "Document": "Belge",
+ "Video": "Video",
+ "Only files can be downloaded.": "Yalnızca dosyalar indirilebilir.",
+ "The file was moved or deleted.": "Dosya taşınmış veya silinmiş.",
+ "The picture couldn't be read.": "Resim okunamadı."
 }

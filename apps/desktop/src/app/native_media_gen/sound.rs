@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use super::model::{GalleryItem, GenKind, MediaGenPage, ModelOption};
 use crate::app::gx_store::{gx_rpc, gx_rpc_with_timeout};
+use crate::app::helpers::download_button::DownloadPress;
 use crate::app::sound_player::{
     SoundData, SoundFailure, SoundLoad, SoundLook, SoundSource, sound_player,
 };
@@ -621,6 +622,7 @@ impl MediaGenPage {
         p: &ModalPalette,
         item: &GalleryItem,
         shows_name: bool,
+        download: Option<DownloadPress>,
     ) -> AnyElement {
         let mut look = SoundLook::of_palette(p);
         look.shows_name = shows_name;
@@ -628,11 +630,19 @@ impl MediaGenPage {
         div()
             .w_full()
             .block_mouse_except_scroll()
-            .child(sound_player(self.sound_source(item), look))
+            .child(sound_player(
+                self.sound_source(item).download(download),
+                look,
+            ))
             .into_any_element()
     }
 
-    pub(super) fn render_sound_card(&self, p: &ModalPalette, item: &GalleryItem) -> AnyElement {
+    pub(super) fn render_sound_card(
+        &self,
+        p: &ModalPalette,
+        item: &GalleryItem,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         v_flex()
             .w_full()
             .px(px(8.0))
@@ -644,7 +654,7 @@ impl MediaGenPage {
                     .text_color(hsla(p.muted))
                     .child(sound_kind_words(item)),
             )
-            .child(self.render_sound_item(p, item, false))
+            .child(self.render_sound_item(p, item, false, self.item_download_press(item, cx)))
             .into_any_element()
     }
 

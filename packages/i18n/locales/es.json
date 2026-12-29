@@ -10806,5 +10806,10 @@
  "Ask the agent for the file's full path, then download that.": "Pide al agente la ruta completa del archivo y descárgalo desde ahí.",
  "Ghostex can't play this kind of file": "Ghostex no puede reproducir este tipo de archivo",
  "Download it to play it on this computer.": "Descárgalo para reproducirlo en este ordenador.",
- "Open it on {computer}.": "Ábrelo en {computer}."
+ "Open it on {computer}.": "Ábrelo en {computer}.",
+ "Document": "Documento",
+ "Video": "Vídeo",
+ "Only files can be downloaded.": "Solo se pueden descargar archivos.",
+ "The file was moved or deleted.": "El archivo se movió o se eliminó.",
+ "The picture couldn't be read.": "No se pudo leer la imagen."
 }

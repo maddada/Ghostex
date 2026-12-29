@@ -409,7 +409,6 @@ impl GhostexGpuiApp {
                 pending_session_chat_draft_handoffs: HashSet::new(),
                 session_chat_draft_capture_in_flight: HashSet::new(),
                 pending_session_chat_received_drafts: HashMap::new(),
-                pending_session_chat_image_saves: HashMap::new(),
                 local_workspace_lifecycle_requests: HashMap::new(),
                 next_local_workspace_lifecycle_request_id: 1,
                 sidebar_command_pane_sessions_snapshot: String::new(),

@@ -532,7 +532,14 @@ impl MediaGenPage {
             _ => item.kind.clone(),
         };
 
+        // A sound's button is in its player, a picture's and a film's on their corner.
+        let group = format!("mg-media-{}", item.id);
+        let download = (item.status == "completed" && item.kind != "audio")
+            .then(|| self.item_download_press(item, cx))
+            .flatten();
         let media_box = div()
+            .group(group.clone())
+            .relative()
             .w_full()
             .h(px(156.0))
             .rounded(px(8.0))
@@ -550,7 +557,7 @@ impl MediaGenPage {
                     .object_fit(ObjectFit::Cover)
                     .into_any_element()
             } else if item.kind == "audio" && item.status == "completed" {
-                self.render_sound_card(p, item)
+                self.render_sound_card(p, item, cx)
             } else if item.kind == "video" {
                 v_flex()
                     .items_center()
@@ -576,7 +583,17 @@ impl MediaGenPage {
                     .text_color(hsla(p.muted))
                     .child("Loading preview...")
                     .into_any_element()
-            });
+            })
+            .children(download.map(|press| {
+                crate::app::helpers::download_button::picture_download_button(
+                    format!("mg-card-download-{}", item.id),
+                    &prompt_short,
+                    group,
+                    1.0,
+                    crate::app::helpers::window_glass_active(),
+                    press,
+                )
+            }));
 
         v_flex()
             .id(SharedString::from(format!("mg-card-{}", item.id)))
@@ -698,7 +715,7 @@ impl MediaGenPage {
                 )
             })
             .when(is_sound, |el| {
-                el.child(self.render_sound_item(p, item, true))
+                el.child(self.render_sound_item(p, item, true, None))
             })
             .child(
                 div()

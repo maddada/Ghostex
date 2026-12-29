@@ -10809,5 +10809,10 @@
  "Ask the agent for the file's full path, then download that.": "エージェントにファイルのフルパスを聞いて、そこからダウンロードしてください。",
  "Ghostex can't play this kind of file": "Ghostex はこの種類のファイルを再生できません",
  "Download it to play it on this computer.": "ダウンロードすると、このコンピューターで再生できます。",
- "Open it on {computer}.": "{computer} で開いてください。"
+ "Open it on {computer}.": "{computer} で開いてください。",
+ "Document": "書類",
+ "Video": "動画",
+ "Only files can be downloaded.": "ダウンロードできるのはファイルだけです。",
+ "The file was moved or deleted.": "ファイルは移動または削除されました。",
+ "The picture couldn't be read.": "画像を読み込めませんでした。"
 }

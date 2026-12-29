@@ -10805,5 +10805,10 @@
  "Ask the agent for the file's full path, then download that.": "Demande à l’agent le chemin complet du fichier, puis télécharge-le.",
  "Ghostex can't play this kind of file": "Ghostex ne peut pas lire ce type de fichier",
  "Download it to play it on this computer.": "Télécharge-le pour le lire sur cet ordinateur.",
- "Open it on {computer}.": "Ouvre-le sur {computer}."
+ "Open it on {computer}.": "Ouvre-le sur {computer}.",
+ "Document": "Document",
+ "Video": "Vidéo",
+ "Only files can be downloaded.": "Seuls les fichiers peuvent être téléchargés.",
+ "The file was moved or deleted.": "Le fichier a été déplacé ou supprimé.",
+ "The picture couldn't be read.": "Impossible de lire l’image."
 }

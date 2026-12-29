@@ -10808,5 +10808,10 @@
  "Ask the agent for the file's full path, then download that.": "Попросите у агента полный путь к файлу и скачайте по нему.",
  "Ghostex can't play this kind of file": "Ghostex не может воспроизвести файл этого типа",
  "Download it to play it on this computer.": "Скачайте его, чтобы воспроизвести на этом компьютере.",
- "Open it on {computer}.": "Откройте его на {computer}."
+ "Open it on {computer}.": "Откройте его на {computer}.",
+ "Document": "Документ",
+ "Video": "Видео",
+ "Only files can be downloaded.": "Скачивать можно только файлы.",
+ "The file was moved or deleted.": "Файл перемещён или удалён.",
+ "The picture couldn't be read.": "Не удалось прочитать изображение."
 }
