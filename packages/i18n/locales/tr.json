@@ -10807,5 +10807,7 @@
  "Ask the agent for the file's full path, then download that.": "Ajandan dosyanın tam yolunu isteyin, sonra onu indirin.",
  "Ghostex can't play this kind of file": "Ghostex bu tür dosyayı oynatamıyor",
  "Download it to play it on this computer.": "Bu bilgisayarda oynatmak için indirin.",
- "Open it on {computer}.": "{computer} üzerinde açın."
+ "Open it on {computer}.": "{computer} üzerinde açın.",
+ "Suggested {count} times": "{count} kez önerildi",
+ "Belongs with it: {count}": "Bununla ilgili: {count}"
 }

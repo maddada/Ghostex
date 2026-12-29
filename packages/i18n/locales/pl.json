@@ -10807,5 +10807,7 @@
  "Ask the agent for the file's full path, then download that.": "Poproś agenta o pełną ścieżkę pliku, a potem go pobierz.",
  "Ghostex can't play this kind of file": "Ghostex nie może odtworzyć tego rodzaju pliku",
  "Download it to play it on this computer.": "Pobierz go, aby odtworzyć go na tym komputerze.",
- "Open it on {computer}.": "Otwórz go na komputerze {computer}."
+ "Open it on {computer}.": "Otwórz go na komputerze {computer}.",
+ "Suggested {count} times": "Zaproponowano {count} razy",
+ "Belongs with it: {count}": "Powiązane: {count}"
 }

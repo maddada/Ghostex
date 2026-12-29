@@ -22,13 +22,12 @@ use serde_json::Value;
 
 use super::menus::{MenuItems, MenuPlace, item_menu};
 use super::page::{InboxPage, ListedRow, session_of};
-use super::parts::{
-    COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, icon_button, small_button,
-};
+use super::parts::{COMMAND_TEXT, ROW_TEXT, age, at, icon_at, icon_button, small_button};
 use crate::app::gx_store::{InboxWrite, done_words};
 use crate::app::native_chat::fonts::label_width;
 use crate::app::native_chat::{
-    AGE_WIDTH, COMMENT_ICON, DISMISS_ICON, QUEUE_ICON, mark_text, rating_mark, rating_of, rest_mark,
+    AGE_WIDTH, COMMENT_ICON, DISMISS_ICON, QUEUE_ICON, mark_text, rating_mark, rating_of,
+    repeat_mark, rest_mark,
 };
 use crate::app::native_sidebar::status::{APPROVAL_COLOR, QUESTION_COLOR};
 use crate::app::screenshot_mode::{masked_command, masked_string};
@@ -131,6 +130,16 @@ pub(super) fn row_rating(
     )
 }
 
+/// How often a suggestion came up ("x3"), left of its rating.
+pub(super) fn row_repeats(
+    place: &str,
+    key: &str,
+    row: &Value,
+    p: &ModalPalette,
+) -> Option<gpui::AnyElement> {
+    repeat_mark(format!("{place}-{key}"), row, at(ROW_TEXT), hsla(p.muted))
+}
+
 /// The word in front of a suggestion's title ("Save time"), as in its chat.
 pub(super) fn suggestion_word(row: &Value, p: &ModalPalette) -> Option<gpui::Div> {
     let word = crate::app::native_chat::suggestion_word(row);
@@ -205,8 +214,6 @@ impl InboxPage {
         } else {
             row["kind"] != "savedAnswer" && row["unread"] == false
         };
-        // How often a suggestion came up, and how many belong with it.
-        let pill = text(row, "count").to_string();
         let from = masked_string(text(row, "from"));
         let detail = match text(review, "what") {
             "" => text(row, "detail"),
@@ -356,19 +363,6 @@ impl InboxPage {
                             .min_h(at(ROW))
                             .gap_x(at(10.0))
                             .gap_y(at(4.0))
-                            .when(!at_rest && !pill.is_empty(), |line| {
-                                line.child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .px(at(8.0))
-                                        .rounded_full()
-                                        .bg(hsla(p.raised))
-                                        .text_size(at(PILL_TEXT))
-                                        .line_height(at(20.0))
-                                        .text_color(hsla(p.muted))
-                                        .child(pill),
-                                )
-                            })
                             .when(!at_rest && named, |line| {
                                 line.child(
                                     div()
@@ -398,7 +392,8 @@ impl InboxPage {
                                 ))
                             })
                             .when(time_stays || (at_rest && !busy), |line| {
-                                line.children(row_rating("inbox-rating", &key, row, p))
+                                line.children(row_repeats("inbox-repeats", &key, row, p))
+                                    .children(row_rating("inbox-rating", &key, row, p))
                                     .child(
                                         div()
                                             .flex_shrink_0()

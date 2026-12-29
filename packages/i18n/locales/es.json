@@ -10807,5 +10807,7 @@
  "Ask the agent for the file's full path, then download that.": "Pide al agente la ruta completa del archivo y descárgalo desde ahí.",
  "Ghostex can't play this kind of file": "Ghostex no puede reproducir este tipo de archivo",
  "Download it to play it on this computer.": "Descárgalo para reproducirlo en este ordenador.",
- "Open it on {computer}.": "Ábrelo en {computer}."
+ "Open it on {computer}.": "Ábrelo en {computer}.",
+ "Suggested {count} times": "Sugerido {count} veces",
+ "Belongs with it: {count}": "Relacionadas: {count}"
 }

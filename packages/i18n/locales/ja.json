@@ -10810,5 +10810,7 @@
  "Ask the agent for the file's full path, then download that.": "エージェントにファイルのフルパスを聞いて、そこからダウンロードしてください。",
  "Ghostex can't play this kind of file": "Ghostex はこの種類のファイルを再生できません",
  "Download it to play it on this computer.": "ダウンロードすると、このコンピューターで再生できます。",
- "Open it on {computer}.": "{computer} で開いてください。"
+ "Open it on {computer}.": "{computer} で開いてください。",
+ "Suggested {count} times": "{count}回提案されました",
+ "Belongs with it: {count}": "関連する提案: {count}"
 }

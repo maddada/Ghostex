@@ -701,9 +701,7 @@ pub fn note_rows(
             // CDXC:Coordinators 2026-12-21 DECISION: Finished shows the same elapsed
             // time as Pings (Q2169). Page rows already carry it. Keep sent for Catch up.
             "age": if note_kind == "suggestion" {
-                Some(super::suggestion_reports::count_label(&note))
-                    .filter(|label| !label.is_empty())
-                    .unwrap_or_else(|| sent_label(sent_at, context))
+                sent_label(sent_at, context)
             } else {
                 crate::transcript::message_time::age_label(now_ms, sent_at)
             },

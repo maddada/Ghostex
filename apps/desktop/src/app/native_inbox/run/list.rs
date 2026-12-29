@@ -31,7 +31,7 @@ use crate::app::native_inbox::page::InboxPage;
 use crate::app::native_inbox::parts::{
     ROW_TEXT, age, at, icon_at, icon_button_saying, suggestions_tile, urgent_tile,
 };
-use crate::app::native_inbox::rows::{mark, row_rating, suggestion_word, text};
+use crate::app::native_inbox::rows::{mark, row_rating, row_repeats, suggestion_word, text};
 use crate::app::native_sidebar::status::QUESTION_COLOR;
 use crate::app::screenshot_mode::masked_string;
 use crate::app::window::native_modal_kit::{
@@ -667,6 +667,10 @@ impl InboxPage {
                         rest_mark(&entry.row)
                             .filter(|_| !done)
                             .map(|words| mark_text(words, at(ROW_TEXT), hsla(p.foreground))),
+                    )
+                    .children(
+                        row_repeats("inbox-run-repeats", &entry.key, &entry.row, p)
+                            .filter(|_| !done),
                     )
                     .children(
                         row_rating("inbox-run-rating", &entry.key, &entry.row, p).filter(|_| !done),

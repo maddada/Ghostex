@@ -417,7 +417,9 @@ impl NativeChatView {
         let word_room = word_room
             + rating.map_or(0.0, |_| {
                 f32::from(super::row_rest::rating_width(px(14.0))) + DOCK_GAP
-            });
+            })
+            + super::row_rest::repeats(&text(row, "count"))
+                .map_or(0.0, |words| dock_text_width(&words, 14.0, p, cx) + DOCK_GAP);
         let whole =
             dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - 13.0 - DOCK_GAP - end_room - word_room;
         // With a suggestion's Queue it and Dismiss, its time has no Seen check to give way to
@@ -569,6 +571,12 @@ impl NativeChatView {
             .child(label)
             // Before the rating and the time, which stay (`rating_mark`).
             .children(buttons)
+            .children(super::row_rest::repeat_mark(
+                format!("dock-status-repeats:{key}"),
+                row,
+                px(14.0 * s),
+                p.muted,
+            ))
             .children(super::row_rest::rating_mark(
                 format!("dock-status-rating:{key}"),
                 row,

@@ -10812,5 +10812,7 @@
  "Ask the agent for the file's full path, then download that.": "请向智能体询问文件的完整路径，然后再下载。",
  "Ghostex can't play this kind of file": "Ghostex 无法播放此类文件",
  "Download it to play it on this computer.": "下载后即可在此电脑上播放。",
- "Open it on {computer}.": "请在 {computer} 上打开。"
+ "Open it on {computer}.": "请在 {computer} 上打开。",
+ "Suggested {count} times": "已建议 {count} 次",
+ "Belongs with it: {count}": "相关建议：{count}"
 }

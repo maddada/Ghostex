@@ -6,7 +6,7 @@ use super::state::NativeChatView;
 use super::tool_card::mix;
 use ghostex_gx_chat_core::extras::row_asks::{Asks, asks};
 use ghostex_gx_protocol::suggestion_ratings::{self, SuggestionRating};
-use ghostex_i18n::tr;
+use ghostex_i18n::{tr, tr_args};
 use gpui::{
     AnyElement, Context, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, div, px, rgb,
@@ -94,6 +94,55 @@ pub(crate) fn rating_mark(
     )
 }
 
+/// How often a suggestion came up ("x3") and how many belong with it ("+1"), left of its rating:
+/// quiet like its time and as tall as the rating's mark, with the whole words on hover. `None` for one
+/// that came up once. The user's words are on gx-chat-core's `suggestion_reports::count_label`.
+pub(crate) fn repeat_mark(
+    id: impl Into<SharedString>,
+    row: &Value,
+    size: gpui::Pixels,
+    muted: Hsla,
+) -> Option<AnyElement> {
+    let words = repeats(row["count"].as_str()?)?;
+    let tip = words
+        .split(' ')
+        .map(|part| match part.strip_prefix('+') {
+            Some(related) => tr_args("Belongs with it: {count}", &[("count", related)]),
+            None => tr_args(
+                "Suggested {count} times",
+                &[("count", part.trim_start_matches('x'))],
+            ),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    Some(
+        div()
+            .id(id.into())
+            .flex_shrink_0()
+            .whitespace_nowrap()
+            .text_size(size * 0.88)
+            .line_height(size * 1.36)
+            .text_color(muted)
+            .child(words)
+            .tooltip(move |window, cx| {
+                crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
+            })
+            .into_any_element(),
+    )
+}
+
+/// `count` as a row says it; one from a computer with an older Ghostex reads "3 times +1".
+pub(crate) fn repeats(count: &str) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    for part in count.split_whitespace() {
+        match (part, parts.last_mut()) {
+            ("times", Some(last)) => *last = format!("x{last}"),
+            _ => parts.push(part.to_string()),
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join(" "))
+}
+
 /// A suggestion's rating; `None` for one without.
 pub(crate) fn rating_of(row: &Value) -> Option<&'static SuggestionRating> {
     suggestion_ratings::parse(row["priority"].as_str()?)
@@ -175,5 +224,23 @@ impl NativeChatView {
                 this.notify_composer(cx);
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod repeat_tests {
+    use super::repeats;
+
+    #[test]
+    fn a_count_is_short_whatever_ghostex_sent_it() {
+        for (sent, said) in [
+            ("", None),
+            ("x2", Some("x2")),
+            ("2 times", Some("x2")),
+            ("3 times +1", Some("x3 +1")),
+            ("+1", Some("+1")),
+        ] {
+            assert_eq!(repeats(sent).as_deref(), said, "{sent}");
+        }
     }
 }
