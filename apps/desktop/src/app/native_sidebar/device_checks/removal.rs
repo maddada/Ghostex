@@ -7,17 +7,24 @@ use super::mesh_answer::No;
 use super::mesh_saved::connected_since;
 use super::*;
 #[cfg(not(ghostex_web))]
-use crate::app::owner_security::re_added::{another_saved_with, first_server_id};
+use crate::app::owner_security::re_added::{first_server_id, others_saved};
 #[cfg(not(ghostex_web))]
-use std::time::Instant;
+use futures::future::{Either, select};
+#[cfg(not(ghostex_web))]
+use std::time::{Duration, Instant};
 
 /// What a removal can't say for certain ended, or knows didn't.
 #[cfg(not(ghostex_web))]
 #[derive(Clone, Copy)]
 enum StillIn {
     Yes,
-    Maybe,
+    Unknown,
 }
+
+/// How long the look at whether it is still one of the user's computers may take. The key store may
+/// never answer, and the computer has to be forgotten all the same.
+#[cfg(not(ghostex_web))]
+const LOOKS_WITHIN: Duration = Duration::from_secs(20);
 
 pub(super) struct Remove {
     machine: Value,
@@ -232,23 +239,25 @@ impl GhostexGpuiApp {
         let says = server_id(checks, &id).or_else(|| direct_row(checks, &id)?["serverId"].as_str());
         // Only while it is certain which computer this is.
         let server = first_server_id(&id).filter(|first| says.is_none_or(|says| says == first));
-        // Saved twice, the other entry may still be wanted.
-        let its_own = server.clone();
-        let its_own = its_own.filter(|server| another_saved_with(server, &id).is_none());
-        No::to_removed(its_own.as_deref(), Some(&id)).say(cx);
+        let no = No::to_removed(server.as_deref(), Some(&id), others_saved(&id));
+        no.clone().say(cx);
         self.main_card_without_removed(cx);
         let (pressed, before) = (Instant::now(), now_ms());
         let executor = cx.background_executor().clone();
         cx.spawn(async move |app, cx| {
-            let ended = end_bringing_in(&executor, Some(id.clone()), its_own, before).await;
+            let ended = end_bringing_in(&executor, no, before).await;
             let still_in = match (&server, ended) {
                 (_, Err(why)) => {
                     log::warn!("a connect still runs while its computer is removed: {why}");
-                    Some(StillIn::Maybe)
+                    Some(StillIn::Unknown)
                 }
                 (Some(server), Ok(())) => {
-                    let now = look(&executor, true).await;
-                    now.is_ok_and(|now| now.has(server)).then_some(StillIn::Yes)
+                    let limit = Box::pin(executor.timer(LOOKS_WITHIN));
+                    let now = select(Box::pin(look(&executor, true)), limit).await;
+                    match now {
+                        Either::Left((Ok(now), _)) => now.has(server).then_some(StillIn::Yes),
+                        Either::Left((Err(_), _)) | Either::Right(_) => Some(StillIn::Unknown),
+                    }
                 }
                 (None, Ok(())) => None,
             };
@@ -311,8 +320,8 @@ impl GhostexGpuiApp {
                 Some(StillIn::Yes) => {
                     " It is still one of your connected computers. To take it out, choose Remove… in its ⋯ menu."
                 }
-                Some(StillIn::Maybe) => {
-                    " It was still connecting, so it may show up among your connected computers. To take it out, choose Remove… in its ⋯ menu."
+                Some(StillIn::Unknown) => {
+                    " Ghostex couldn’t check whether it is still one of your connected computers. If it shows up in the list, choose Remove… in its ⋯ menu."
                 }
                 None => "",
             };

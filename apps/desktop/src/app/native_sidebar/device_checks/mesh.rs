@@ -18,7 +18,7 @@
 //! that a program that took over gxserver could then get its own computer approved. Which mesh is
 //! the user's is theirs to say too, with its computers in view: the next version took the first
 //! one gxserver showed when a computer was paired, and added that computer to it.
-use super::mesh_answer::{note_main, note_wish, said_no_since};
+use super::mesh_answer::{No, note_main, note_wish, said_no_since};
 use super::mesh_easy::{EasyParts, off_differs, off_there, say_off};
 use super::mesh_saved::{DIFFERENT, shut_there};
 use super::*;
@@ -579,18 +579,14 @@ pub(super) struct Change {
     pub(super) began: Instant,
 }
 
-/// Before a computer is removed: ends what was wished for it up to `before`, and waits for one that
+/// Before a computer is removed: ends the wishes up to `before` that `no` is for, and waits for one that
 /// is just being signed in, so a look after this shows it in the group.
 pub(super) async fn end_bringing_in(
     executor: &gpui::BackgroundExecutor,
-    machine: Option<String>,
-    server: Option<String>,
+    no: No,
     before: u64,
 ) -> Result<(), String> {
-    let gone = move |w: &Wanted| {
-        let its = (machine.is_some() && w.machine == machine) || server.as_ref() == Some(&w.server);
-        its && w.at <= before
-    };
+    let gone = move |w: &Wanted| no.ends(w, before);
     let limit = executor.timer(ENDS_WITHIN);
     let adding = match select(Box::pin(ADDING.lock()), Box::pin(limit)).await {
         Either::Left((adding, _)) => adding,

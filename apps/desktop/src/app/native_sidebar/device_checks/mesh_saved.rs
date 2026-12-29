@@ -63,13 +63,22 @@ pub(crate) fn connected_here(machine: &str, cx: &gpui::App) {
 
 /// As [`connected_here`], with a click at `clicked`.
 pub(super) fn connected_at(machine: &str, clicked: Instant, cx: &gpui::App) {
-    run().clicked.insert(machine.to_owned(), clicked);
+    {
+        let mut run = run();
+        let last = run.clicked.entry(machine.to_owned()).or_insert(clicked);
+        *last = clicked.max(*last);
+    }
     known_here(machine, cx);
+}
+
+/// When the user last connected `machine` here.
+pub(super) fn last_clicked(machine: &str) -> Option<Instant> {
+    run().clicked.get(machine).copied()
 }
 
 /// Whether the user connected `machine` here after `since`.
 pub(super) fn connected_since(machine: &str, since: Instant) -> bool {
-    run().clicked.get(machine).is_some_and(|at| *at > since)
+    last_clicked(machine).is_some_and(|at| at > since)
 }
 
 /// `machine` is one the user added, whenever that was.

@@ -10,7 +10,7 @@
 use super::mesh::{Came, Candidate, Change, NOT_OWNER, Target, UNCONFIRMED, access_off, look};
 use super::mesh_easy::is_setting_up;
 use super::mesh_saved::{
-    DIFFERENT, Others, TOOK_OUT, came_by_itself, connected_at, connected_here, known_here,
+    DIFFERENT, Others, TOOK_OUT, came_by_itself, connected_at, known_here, last_clicked,
 };
 use super::*;
 use crate::app::{
@@ -308,10 +308,21 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// The user connected `machine_id` with its code or its SSH details here.
-    pub(crate) fn join_after_connecting(&mut self, machine_id: &str, cx: &mut Context<Self>) {
-        connected_here(machine_id, cx);
-        self.join_once_registered(machine_id, None, cx);
+    /// The user connected `machine_id` here, with a click at `clicked`.
+    pub(crate) fn join_after_connecting(
+        &mut self,
+        machine_id: &str,
+        clicked: Instant,
+        cx: &mut Context<Self>,
+    ) {
+        connected_at(machine_id, clicked, cx);
+        self.join_once_registered(machine_id, clicked, false, cx);
+    }
+
+    /// `machine_id`, saved with its code, signed in now. The user's click was when it was saved.
+    pub(crate) fn join_after_signing_in(&mut self, machine_id: &str, cx: &mut Context<Self>) {
+        let clicked = last_clicked(machine_id).unwrap_or_else(Instant::now);
+        self.join_after_connecting(machine_id, clicked, cx);
     }
 
     /// Connect a computer opened: its "Fall back to Easy Connect" starts as it is now.
@@ -399,25 +410,25 @@ impl GhostexGpuiApp {
         self.main_card.connecting(machine_id);
         if let Some(pressed) = asking_key.and_then(take_approved) {
             connected_at(machine_id, pressed, cx);
-            self.join_once_registered(machine_id, Some(pressed), cx);
+            self.join_once_registered(machine_id, pressed, true, cx);
         } else {
             came_by_itself(machine_id, cx);
         }
     }
 
-    /// `approved`: when its Approve here was pressed, if that is how it came.
+    /// The user asked for it at `asked`: a removal since then counts more, however long the computer
+    /// took to come. `approved`: with an Approve here.
     fn join_once_registered(
         &mut self,
         machine_id: &str,
-        approved: Option<Instant>,
+        asked: Instant,
+        approved: bool,
         cx: &mut Context<Self>,
     ) {
         self.main_card.connecting(machine_id);
         let machine_id = machine_id.to_owned();
         let name = crate::app::connect_computer_lifecycle::saved_machine_name(&machine_id);
         let started = Instant::now();
-        // A removal since then counts more, however long the computer took to come back.
-        let asked = approved.unwrap_or(started);
         cx.spawn(async move |this, cx| {
             // Its server id comes with its first registration, moments after it connects.
             let (server, target) = loop {
@@ -451,7 +462,7 @@ impl GhostexGpuiApp {
                 // back with it off. A computer that is still in keeps its switch.
                 let like = Wanted {
                     on: others.starts_on(&shown, &server),
-                    approved: approved.is_some(),
+                    approved,
                     saw_easy: easy.is_some_and(|easy| easy.chosen_on()),
                     saw_off: easy.and_then(|easy| easy.seen),
                     ..Default::default()

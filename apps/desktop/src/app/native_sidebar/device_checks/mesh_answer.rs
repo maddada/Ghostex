@@ -13,8 +13,8 @@ use std::{
 /// it took to get there.
 #[derive(Default)]
 struct Noes {
-    /// By server id.
-    computers: HashMap<String, Instant>,
+    /// By server id, with the saved entries it doesn't go for.
+    computers: HashMap<String, (Instant, Vec<String>)>,
     /// By the id of its saved entry: one that was never reached has no server id yet.
     machines: HashMap<String, Instant>,
     /// To a main computer, with the whole card.
@@ -24,7 +24,8 @@ struct Noes {
 impl Noes {
     fn say(&mut self, no: &No, at: Instant) {
         for server in &no.computers {
-            self.computers.insert(server.clone(), at);
+            self.computers
+                .insert(server.clone(), (at, no.spared.clone()));
         }
         for machine in &no.machines {
             self.machines.insert(machine.clone(), at);
@@ -36,9 +37,11 @@ impl Noes {
 
     /// Whether the user said no to this computer after `asked`.
     fn since(&self, server: &str, machine: Option<&str>, asked: Instant) -> bool {
-        let no = self.computers.get(server).into_iter();
-        let mut no = no.chain(machine.and_then(|machine| self.machines.get(machine)));
-        no.any(|no| *no >= asked)
+        let spared = |spared: &[String]| machine.is_some_and(|m| spared.iter().any(|one| one == m));
+        let no = self.computers.get(server);
+        let no = no.filter(|(_, others)| !spared(others)).map(|(at, _)| at);
+        let own = machine.and_then(|machine| self.machines.get(machine));
+        no.into_iter().chain(own).any(|no| *no >= asked)
     }
 }
 
@@ -49,12 +52,14 @@ fn noes() -> std::sync::MutexGuard<'static, Noes> {
 }
 
 /// What one answer on the card says no to.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct No {
     /// By server id.
     computers: Vec<String>,
     /// By the id of the saved entry.
     machines: Vec<String>,
+    /// Entries that `computers` doesn't go for: one computer can be saved twice.
+    spared: Vec<String>,
     main: bool,
 }
 
@@ -65,15 +70,22 @@ impl No {
         Self {
             computers: rows.map(str::to_owned).collect(),
             machines: vec![],
+            spared: vec![],
             main,
         }
     }
 
-    /// The computer behind `server`, saved as `machine`, is being removed.
-    pub(super) fn to_removed(server: Option<&str>, machine: Option<&str>) -> Self {
+    /// The computer behind `server`, saved as `machine`, is being removed. `others` are saved, too,
+    /// and stay: any of them may be the same computer, also one that never said its server yet.
+    pub(super) fn to_removed(
+        server: Option<&str>,
+        machine: Option<&str>,
+        others: Vec<String>,
+    ) -> Self {
         Self {
             computers: server.into_iter().map(str::to_owned).collect(),
             machines: machine.into_iter().map(str::to_owned).collect(),
+            spared: others,
             main: false,
         }
     }
@@ -87,6 +99,7 @@ impl No {
         Self {
             computers: unticked.map(str::to_owned).collect(),
             machines: vec![],
+            spared: vec![],
             main: false,
         }
     }
@@ -104,14 +117,15 @@ impl No {
             .detach();
     }
 
-    /// Ends what was wished up to `before`; a later wish is a new click.
+    /// Whether it says no to `want`, wished up to `before`; a later wish is a new click.
+    pub(super) fn ends(&self, want: &Wanted, before: u64) -> bool {
+        let is_in = |all: &[String]| want.machine.as_ref().is_some_and(|m| all.contains(m));
+        let by_server = self.computers.contains(&want.server) && !is_in(&self.spared);
+        want.at <= before && (by_server || is_in(&self.machines))
+    }
+
     fn end(&self, note: &mut MeshNote, before: u64) {
-        let named = |want: &Wanted| {
-            let machine = want.machine.as_ref();
-            self.computers.contains(&want.server)
-                || machine.is_some_and(|machine| self.machines.contains(machine))
-        };
-        note.wanted.retain(|want| want.at > before || !named(want));
+        note.wanted.retain(|want| !self.ends(want, before));
         if self.main {
             note.set_main(None, None);
         }
@@ -202,22 +216,26 @@ mod tests {
         };
         let (before, no_at) = (Instant::now(), Instant::now() + Duration::from_secs(1));
         let after = no_at + Duration::from_secs(1);
-        // Removed before its server was known: its saved entry says which one it is.
-        let no = No::to_removed(None, Some("a"));
-        let mut noes = Noes::default();
-        noes.say(&no, no_at);
-        let mut note = MeshNote::default();
-        wish_in(&mut note, saved_as("a", 4), before, &noes);
-        assert!(note.wanted.is_empty());
-        wish_in(&mut note, saved_as("b", 4), before, &noes);
-        // Saved twice, only the removed entry's wish ends.
-        no.end(&mut note, 5);
-        assert_eq!(servers(&note), ["Sa"]);
-        // A click after the removal counts, also when the removal gets to its note later.
-        wish_in(&mut note, saved_as("a", 6), after, &noes);
-        no.end(&mut note, 5);
-        assert_eq!(servers(&note), ["Sa"]);
-        no.end(&mut note, 6);
-        assert!(note.wanted.is_empty());
+        let wished = |no: &No, machine: &str, asked| {
+            let (mut note, mut noes) = (MeshNote::default(), Noes::default());
+            noes.say(no, no_at);
+            wish_in(&mut note, saved_as(machine, 4), asked, &noes);
+            !note.wanted.is_empty()
+        };
+        // Its server wasn't known yet: its saved entry says which one it is.
+        let unknown = No::to_removed(None, Some("a"), vec![]);
+        assert!(!wished(&unknown, "a", before));
+        assert!(wished(&unknown, "a", after));
+        // Saved twice, the other entry stays wanted. One that is only saved after this doesn't.
+        let known = No::to_removed(Some("Sa"), Some("a"), vec!["b".into()]);
+        assert!(!wished(&known, "a", before));
+        assert!(wished(&known, "b", before));
+        assert!(!wished(&known, "new", before));
+        assert!(wished(&known, "new", after));
+        // The same for what was wished already, and a later click counts.
+        assert!(known.ends(&saved_as("a", 5), 5));
+        assert!(known.ends(&saved_as("new", 5), 5));
+        assert!(!known.ends(&saved_as("b", 5), 5));
+        assert!(!known.ends(&saved_as("a", 6), 5));
     }
 }
