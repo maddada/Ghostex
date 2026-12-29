@@ -714,8 +714,9 @@ function boxText(ed,stop,offset){
   return stop?{text:out,at:at<0?out.length:at}:out;
 }
 function caretIn(ed){var sel=getSelection(),r=sel&&sel.rangeCount?sel.getRangeAt(0):null;if(!r||!ed.contains(r.startContainer))return null;return{start:boxText(ed,r.startContainer,r.startOffset).at,end:boxText(ed,r.endContainer,r.endOffset).at};}
-function setCaret(ed,pos){
-  var sel=getSelection(),r=document.createRange(),kids=ed.childNodes,placed=false;if(!sel)return;
+/* Puts the caret at `pos` of the box's text, or selects from there to `end`. */
+function setCaret(ed,pos,end){
+  var from=pos,sel=getSelection(),r=document.createRange(),kids=ed.childNodes,placed=false;if(!sel)return;
   for(var i=0;i<kids.length&&!placed;i++){var c=kids[i];
     if(c.nodeType===3){var s=c.nodeValue,real=s.replace(ZW,"").length;
       if(pos<=real){var k=0,j=0;while(j<s.length&&(k<pos||s.charAt(j)==="\u200b")){if(s.charAt(j)!=="\u200b")k++;j++;}r.setStart(c,j);placed=true;}else pos-=real;}
@@ -723,21 +724,29 @@ function setCaret(ed,pos){
     else if(c.tagName==="BR"&&!isTail(c)){if(pos<1){r.setStartBefore(c);placed=true;}else pos-=1;}
   }
   if(!placed){r.selectNodeContents(ed);if(isTail(ed.lastChild))r.setEndBefore(ed.lastChild);}
-  r.collapse(!placed?false:true);sel.removeAllRanges();sel.addRange(r);
+  r.collapse(!placed?false:true);
+  if(end>from){setCaret(ed,end);if(sel.rangeCount)r.setEnd(sel.focusNode,sel.focusOffset);}
+  sel.removeAllRanges();sel.addRange(r);
 }
 function refPill(ref){
   var image=ref.kind==="image",p=el("span","gx-ref"+(image?"":" gx-ref-tag gx-ref-"+ref.kind));p.contentEditable="false";p.setAttribute("data-ref",ref.source);p.setAttribute("data-path",ref.path);p.setAttribute("data-label",ref.label);p.setAttribute("role","img");
   p.setAttribute("aria-label",ref.kind==="boost"?"Boost: "+ref.label:ref.kind==="session"?"Agent: "+ref.label:ref.kind==="skill"?"Skill: "+ref.label:ref.label);
   p.innerHTML=ref.kind==="boost"?REF_VISUAL.boostIcon:ref.kind==="session"?AGENT_ICON:ref.kind==="skill"?(REF_VISUAL.skillIcon||""):IMAGE_ICON;p.append(ref.label);return p;
 }
-/* Draws the box from its textarea. Every pill has text on both sides (a zero-width space where there is none), so the caret can stand before and after it. */
+/* Whether an input method is still writing a word in the box (Japanese, Chinese, most Android keyboards): its text is not in the textarea yet, and any change to the box would end the word. `run` waits for it to be finished. */
+function composing(ed){return ed.__gxWas!=null;}
+function whenWritten(area,run){var ed=area.__gxBox;if(ed&&composing(ed))ed.addEventListener("compositionend",function(){setTimeout(function(){whenWritten(area,run);},0);},{once:true});else run();}
+/* Draws the box from its textarea. CDXC:LivePages 2026-12-29 WHY: the page draws all its boxes again on every update ("Send this one", then each look at how the agent gets on), and new text nodes put the caret at the start of the box and empty its undo history. So a box that shows its text already is left alone, and one whose text did change under the reader keeps their caret. Every pill has text on both sides (a zero-width space where there is none), so the caret can stand before and after it. */
 function renderBox(area){
-  var ed=area.__gxBox;if(!ed)return;var v=area.value,at=0;ed.textContent="";
+  var ed=area.__gxBox;if(!ed)return;var v=area.value,at=0;
+  if(composing(ed)||(boxText(ed)===v&&!stale(ed,v))){boxState(area);return;}
+  var caret=document.activeElement===ed?caretIn(ed):null,top=ed.scrollTop;ed.textContent="";
   refs(v).forEach(function(r){if(r.start>at)ed.append(v.slice(at,r.start));ed.append(refPill(r));at=r.end;});
   if(at<v.length)ed.append(v.slice(at));
   Array.prototype.forEach.call(ed.querySelectorAll(".gx-ref"),function(p){if(!p.previousSibling||p.previousSibling.nodeType!==3)p.before("\u200b");if(!p.nextSibling||p.nextSibling.nodeType!==3)p.after("\u200b");});
   if(/\n$/.test(v))ed.append(document.createElement("br"));
   boxState(area);
+  if(caret){setCaret(ed,caret.start,caret.end);ed.scrollTop=top;}
 }
 function boxState(area){
   var ed=area.__gxBox;[area.__gxMic,area.__gxAttach].forEach(function(b){if(b)b.hidden=area.readOnly||area.hidden;});ed.classList.toggle("gx-empty",!area.value);ed.hidden=area.hidden;ed.setAttribute("data-placeholder",area.placeholder||"");ed.setAttribute("aria-readonly",area.readOnly?"true":"false");
@@ -756,7 +765,7 @@ function stale(ed,v){
 function syncBox(area,e){
   var ed=area.__gxBox;if(e&&e.isComposing)return;var v=boxText(ed);
   if(v!==area.value){area.value=v;area.__gxQuiet=true;try{fire(area);}finally{area.__gxQuiet=false;}}
-  if(stale(ed,v)){var c=document.activeElement===ed?caretIn(ed):null;renderBox(area);if(c)setCaret(ed,c.start);}else boxState(area);
+  if(stale(ed,v))renderBox(area);else boxState(area);
 }
 /* Takes reference `pill` out of its box's text (with one space beside it when `spaced`), and leaves the caret where it was. */
 function removeRef(area,pill,spaced){
@@ -782,7 +791,9 @@ function richBox(area){
   ed.__gxArea=area;area.__gxBox=ed;area.after(ed);
   area.focus=function(){ed.focus();setCaret(ed,area.value.length);};
   ed.addEventListener("input",function(e){syncBox(area,e);});
-  ed.addEventListener("compositionend",function(){syncBox(area);});
+  ed.addEventListener("compositionstart",function(){ed.__gxWas=area.value;});
+  /* A textarea that changed meanwhile was filled by the page (the card was sent on another device): that text shows now. */
+  ed.addEventListener("compositionend",function(){var was=ed.__gxWas;ed.__gxWas=null;if(was!=null&&was!==area.value)renderBox(area);else syncBox(area);});
   ["keyup","keypress"].forEach(function(type){ed.addEventListener(type,function(e){if(e.key!=="Escape")e.stopPropagation();});});
   ed.addEventListener("keydown",function(e){
     /* The box keeps its keys from the page's own key handlers (see the SessionChat 2026-12-01 WHY on KIT_SCRIPT); Escape and Ctrl or Cmd+Enter (without Shift/Alt) still reach the kit and the window. */

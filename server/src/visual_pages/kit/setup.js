@@ -143,14 +143,16 @@ function setup(root){
     });
     return picked;
   }
-  function openChangeBox(pressed){
+  function typingElsewhere(){var a=document.activeElement;return !!a&&a!==changeInput&&a.matches(".gx-box:not([contenteditable=false]),textarea:not([readonly]),input:not([type=checkbox],[type=radio],[type=button],[type=submit])");}
+  function openChangeBox(pressed,byItself){
     if(button.disabled||exported||(window.ghostex&&(ghostex.shared||ghostex.answered||ghostex.withdrawn))||window.__gxReadOnly)return false;
     changeHint.classList.remove("gx-error");
     if(hostBox("askChanges",{toggle:!!pressed})){hideChangeDrawer();return false;}
     syncChangeDrawer();
     if(window.ghostex&&ghostex.__refresh)ghostex.__refresh();
     changeDrawer.hidden=false;syncAsking();
-    changeInput.focus({preventScroll:true});
+    /* A request that failed opens the box by itself, which must not take the keyboard from someone typing. */
+    if(!byItself||!typingElsewhere())changeInput.focus({preventScroll:true});
     return true;
   }
   window.__ghostexKit.openChangeBox=function(){return openChangeBox(false);};
@@ -177,7 +179,7 @@ function setup(root){
   function showUnsent(note,why){
     asked=false;changeInput.disabled=changeCancel.disabled=button.disabled=askChanges.disabled=false;syncAnswerButton();say("");
     if(note&&!changeInput.value.trim())changeInput.value=note;
-    if(openChangeBox()&&why){changeHint.classList.add("gx-error");changeHint.textContent="Not sent: "+why;}
+    if(openChangeBox(false,true)&&why){changeHint.classList.add("gx-error");changeHint.textContent="Not sent: "+why;}
   }
   function submitChangeRequest(){
     var text=changeInput.value.trim();
@@ -572,11 +574,12 @@ function setup(root){
     var original=area.value,ed=area.__gxBox,start=at?at.start:original.length,paths=[],holds=files.map(hold);
     var batch={area:area,original:original,start:start,end:at?at.end:start,pictures:exported?[]:holds.map(carried)};
     savingImages.push(batch);pendingImages++;tellHost();hint(area,files.length>1?"Saving the images…":"Saving the image…");
-    return holds.reduce(function(chain,held,i){return chain.then(function(){return held;}).then(function(f){return upload(f).then(function(p){paths.push(p);if(batch.pictures[i])batch.pictures[i].path=p;knownImage(p,f);if(area.__gxThumbs)keepThumb(p,f);});});},Promise.resolve()).then(function(){hint(area,"");},function(error){hint(area,error&&error.message||"The image could not be saved.",true);}).then(function(){
+    return holds.reduce(function(chain,held,i){return chain.then(function(){return held;}).then(function(f){return upload(f).then(function(p){paths.push(p);if(batch.pictures[i])batch.pictures[i].path=p;knownImage(p,f);if(area.__gxThumbs)keepThumb(p,f);});});},Promise.resolve()).then(function(){hint(area,"");},function(error){hint(area,error&&error.message||"The image could not be saved.",true);}).then(function(){return new Promise(function(go){whenWritten(area,go);});}).then(function(){
       pendingImages--;savingImages.splice(savingImages.indexOf(batch),1);if(!paths.length)return;
-      var s=placeImages(batch,paths);
+      var caret=ed&&document.activeElement===ed?caretIn(ed):null,fresh=area.value===original,s=placeImages(batch,paths);
       edited(area);
-      if(ed&&document.activeElement===ed)setCaret(ed,s);
+      /* The caret goes on behind the picture, unless the reader has moved it or typed on meanwhile. */
+      if(caret&&fresh)setCaret(ed,caret.start===batch.start?s:caret.start>batch.start?caret.start+area.value.length-original.length:caret.start);
     });
   }
   root.addEventListener("input",function(e){if(e.target&&e.target.matches&&e.target.matches("textarea.gx-note,textarea.gx-text"))pills(e.target);},true);
@@ -645,11 +648,11 @@ function setup(root){
           /* A cancel kept the recording (`restorable`, CDXC:Dictate 2026-11-21 in apps/desktop/src/app/voice_agent/dictation.rs): say so, with Restore, which types it into this box. */
           else if(d.restorable&&!a.readOnly&&!button.disabled){dictHint(a,"Dictation cancelled. Your recording is kept.");var r=el("button","gx-dict-restore","Restore");r.type="button";r.setAttribute("data-gx-tip","Transcribe the cancelled recording into this box");r.addEventListener("mousedown",function(e){e.preventDefault();});r.addEventListener("click",function(){dictateHost("restore");});a.__gxHint.append(r);}
           else if(a.__gxDictHint)dictHint(a,"");}}
-      if(typeof d.text==="string"&&d.text.trim()&&a){
+      if(typeof d.text==="string"&&d.text.trim()&&a)whenWritten(a,function(){
         if(a.readOnly||button.disabled)dictHint(a,"Your answers were already sent, so the dictated words were not added.",true);
         else{var v=a.value,s,en;if(v===t.value){s=t.start;en=t.end;}else{var c=a.__gxBox&&document.activeElement===a.__gxBox?caretIn(a.__gxBox):null;s=c?c.start:v.length;en=c?c.end:v.length;}
           var lead=s>0&&!/\s/.test(v.charAt(s-1))?" ":"",tail=en<v.length&&!/\s/.test(v.charAt(en))?" ":"",ins=lead+d.text.trim()+tail;
-          a.value=v.slice(0,s)+ins+v.slice(en);edited(a);s+=ins.length;if(a.__gxBox&&document.activeElement===a.__gxBox)setCaret(a.__gxBox,s);t.value=a.value;t.start=t.end=s;}}
+          a.value=v.slice(0,s)+ins+v.slice(en);edited(a);s+=ins.length;if(a.__gxBox&&document.activeElement===a.__gxBox)setCaret(a.__gxBox,s);t.value=a.value;t.start=t.end=s;}});
       if(d.error&&a)dictHint(a,d.message||d.error,true);
       micLook();
     });
