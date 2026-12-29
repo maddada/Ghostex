@@ -118,11 +118,15 @@ enum RefusingPortGuard {
 
 impl Drop for RefusingPortGuard {
     fn drop(&mut self) {
-        if let Self::UnephemeralPort(port) = self {
-            let mut reserved = reserved_unephemeral_ports()
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            reserved.remove(port);
+        match self {
+            #[cfg(target_os = "linux")]
+            Self::HeldSocket { .. } => {}
+            Self::UnephemeralPort(port) => {
+                let mut reserved = reserved_unephemeral_ports()
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                reserved.remove(port);
+            }
         }
     }
 }
@@ -175,20 +179,44 @@ impl RefusingPort {
 
         for _ in 0..REFUSING_PORT_SPAN {
             let port = REFUSING_PORT_MIN + next_unephemeral_offset();
+            {
+                let mut reserved = reserved_unephemeral_ports()
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if !reserved.insert(port) {
+                    continue;
+                }
+            }
+            let addr = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
+            let usable = if let Ok(probe) = TcpListener::bind(addr) {
+                drop(probe);
+                #[cfg(not(windows))]
+                {
+                    matches!(
+                        std::net::TcpStream::connect_timeout(
+                            &std::net::SocketAddr::V4(addr),
+                            std::time::Duration::from_millis(50),
+                        ),
+                        Err(err) if err.kind() == std::io::ErrorKind::ConnectionRefused
+                    )
+                }
+                #[cfg(windows)]
+                {
+                    true
+                }
+            } else {
+                false
+            };
+            if usable {
+                return Self {
+                    _guard: RefusingPortGuard::UnephemeralPort(port),
+                    addr,
+                };
+            }
             let mut reserved = reserved_unephemeral_ports()
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if reserved.contains(&port) {
-                continue;
-            }
-            if let Ok(probe) = TcpListener::bind((Ipv4Addr::LOCALHOST, port)) {
-                drop(probe);
-                reserved.insert(port);
-                return Self {
-                    _guard: RefusingPortGuard::UnephemeralPort(port),
-                    addr: SocketAddrV4::new(Ipv4Addr::LOCALHOST, port),
-                };
-            }
+            reserved.remove(&port);
         }
         panic!(
             "could not find an unused loopback port in {REFUSING_PORT_MIN}..{}",
