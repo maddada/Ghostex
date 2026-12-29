@@ -69,25 +69,31 @@ impl CefSurface {
     }
 
     fn look_at_blank_page(&mut self, blank: &mut u32, cx: &mut Context<Self>) -> bool {
-        let view = self.browser.offscreen_view();
+        if crate::cef::gpu_pages_paused() {
+            return false;
+        }
+        let Some(browser) = self.browser.as_ref() else {
+            return false;
+        };
+        let view = browser.offscreen_view();
         if !view.frames().picture_missing() {
             return false;
         }
         let could_draw =
-            self.visible && view.frame_rate().asked_within(2 * LOOK) && !self.browser.is_loading();
+            self.visible && view.frame_rate().asked_within(2 * LOOK) && !browser.is_loading();
         if !could_draw {
             return true;
         }
         *blank += 1;
         if *blank == DRAW_AGAIN {
-            self.browser.draw_again();
+            browser.draw_again();
         }
         if *blank < GIVE_UP {
             return true;
         }
         if view.takes_gpu_frames() {
             // Only a fresh answer counts: the user may have typed since an older one.
-            match self.browser.page_kept_awake_within(ANSWER_STANDS) {
+            match browser.page_kept_awake_within(ANSWER_STANDS) {
                 Some(false) => cx.emit(PageStaysBlank),
                 Some(true) => return true,
                 None => {

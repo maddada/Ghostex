@@ -547,6 +547,17 @@ impl GhostexGpuiApp {
             }
             return;
         }
+        if cef::windowless_pages() && cef::gpu_pages_paused() {
+            if let Some(state) = self
+                .titlebar_extension_popup
+                .as_mut()
+                .filter(|state| state.generation == generation && state.id == id)
+            {
+                state.panel = Some(GpuiTitlebarExtensionPanel::paused(id, cx));
+                cx.notify();
+            }
+            return;
+        }
         let parent_ns_view = self.parent_ns_view;
         let event_handler = self.titlebar_extension_bridge_event_handler(generation, id, cx);
         let app = cx.entity().downgrade();

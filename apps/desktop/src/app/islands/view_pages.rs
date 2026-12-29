@@ -559,7 +559,7 @@ impl GhostexGpuiApp {
             return;
         };
         hide(&page, cx);
-        if page.surface.read(cx).browser().is_windowless() {
+        if page.surface.read(cx).is_windowless() {
             let pages = self.islands.view_pages.pages.entry(project).or_default();
             pages.insert(slot, page);
             // An extension's page was told of Classic's project, or of another strip's.

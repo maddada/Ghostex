@@ -26,7 +26,9 @@ mod render_handler;
 
 pub(crate) use frame_rate::*;
 pub(crate) use frame_slot::*;
-pub(crate) use gpu_loss::{note_child_process_launch, watch_for_repeated_losses};
+pub(crate) use gpu_loss::{
+    gpu_pages_paused, note_child_process_launch, pause_gpu_pages, watch_for_repeated_losses,
+};
 pub(crate) use input::*;
 pub(crate) use key_routing::*;
 pub(crate) use keys::*;
@@ -306,6 +308,9 @@ impl OffscreenBrowser {
     ) -> std::result::Result<Self, String> {
         if !context_initialized() {
             return Err("The browser component is not running yet.".to_string());
+        }
+        if gpu_pages_paused() {
+            return Err("Web pages are paused until Ghostex restarts.".to_string());
         }
         let view = OffscreenView::new(width, height, scale, crate::cef::windowless_pages());
         let frame_sink = sink.clone();

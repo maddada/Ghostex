@@ -268,7 +268,7 @@ pub(crate) fn arm_blank_page_watchdog(
     }
     cx.spawn(async move |cx| {
         cx.background_executor().timer(FIRST_FRAME_DEADLINE).await;
-        if ANY_FRAME.load(Ordering::Relaxed) || first_page_drew() {
+        if ANY_FRAME.load(Ordering::Relaxed) || first_page_drew() || super::gpu_pages_paused() {
             return;
         }
         eprintln!(

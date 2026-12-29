@@ -196,7 +196,7 @@ impl GhostexGpuiApp {
         let in_pane = self.view_scope().is_some();
         if let Some(owned) = self
             .take_parked_project_workarea_runtime_cef_surface(&runtime_url, slot_key)
-            .filter(|owned| !in_pane || owned.surface.read(cx).browser().is_windowless())
+            .filter(|owned| !in_pane || owned.surface.read(cx).is_windowless())
         {
             let surface = owned.surface.clone();
             self.project_workarea_runtime_cef_surfaces

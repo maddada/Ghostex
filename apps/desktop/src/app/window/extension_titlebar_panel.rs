@@ -33,6 +33,10 @@ impl GpuiTitlebarExtensionPanel {
                 let _ = gpui_open_external_http_url(&requested_url);
             })
         });
+        let windowless = cef::windowless_pages();
+        if windowless && cef::gpu_pages_paused() {
+            return Err("Web pages come back after a restart".to_string());
+        }
         let browser = Rc::new(CefBrowser::new(
             parent_ns_view,
             url,
@@ -51,10 +55,29 @@ impl GpuiTitlebarExtensionPanel {
             None,
             None,
             None,
-            cef::windowless_pages(),
+            windowless,
         )?);
         browser.set_visible(false);
         Ok(browser)
+    }
+
+    pub(crate) fn paused(
+        extension_id: ExtensionId,
+        cx: &mut gpui::Context<GhostexGpuiApp>,
+    ) -> Entity<Self> {
+        let surface = cx.new(move |cx| {
+            CefSurface::paused(
+                format!("ghostex-gpui-titlebar-extension-{}", extension_id.as_str()),
+                titlebar_popup_menu_background(),
+                true,
+                true,
+                cx,
+            )
+        });
+        cx.new(move |_| Self {
+            surface,
+            extension_id,
+        })
     }
 
     pub(crate) fn from_browser(

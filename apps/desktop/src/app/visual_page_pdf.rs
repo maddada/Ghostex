@@ -76,7 +76,11 @@ impl GhostexGpuiApp {
             };
             let same_page = (loaded_page(&surface, cx).await).is_some_and(|(now, _)| now == url);
             let printing = match same_page {
-                true => surface.update(cx, |surface, _| surface.browser().print_page_to_pdf(&path)),
+                true => surface.update(cx, |surface, _| {
+                    surface
+                        .browser()
+                        .and_then(|browser| browser.print_page_to_pdf(&path))
+                }),
                 false => None,
             };
             let printed = match printing {

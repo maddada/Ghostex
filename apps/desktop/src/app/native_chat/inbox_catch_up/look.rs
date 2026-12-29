@@ -1608,7 +1608,7 @@ pub(crate) trait CardDeck: Sized + 'static {
         }
         let picture = self.page_surface().and_then(|surface| {
             let surface = surface.read(cx);
-            (!surface.browser().is_windowless())
+            (!surface.is_windowless())
                 .then(|| surface.current_picture())
                 .flatten()
         });
@@ -1625,7 +1625,11 @@ pub(crate) trait CardDeck: Sized + 'static {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Task<Option<Arc<RenderImage>>>> {
-        let shot = self.page_surface()?.read(cx).browser().capture_viewport()?;
+        let shot = self
+            .page_surface()?
+            .read(cx)
+            .browser()?
+            .capture_viewport()?;
         Some(cx.spawn(async move |_, cx| {
             // Moved in whole: dropping the rest of it would stop listening for its answer.
             let mut shot = shot;

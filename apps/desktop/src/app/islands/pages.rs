@@ -359,6 +359,11 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> Option<Entity<CefSurface>> {
         let tab = self.island_page_tab(page)?.clone();
+        if cef::gpu_pages_paused() {
+            let name = format!("island-page-{}", id.0);
+            let background = cef::browser_pane_background();
+            return Some(cx.new(|cx| CefSurface::paused(name, background, true, true, cx)));
+        }
         if !cef::context_initialized() {
             self.request_cef_runtime(cx);
             return None;

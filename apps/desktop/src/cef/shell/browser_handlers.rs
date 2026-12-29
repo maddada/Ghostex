@@ -896,8 +896,11 @@ wrap_life_span_handler! {
                 && is_sign_in_popup(target_disposition, target_url)
                 && let (Some(window_info), Some(client)) = (window_info, client)
             {
-                prepare_sign_in_popup(window_info, client, popup_features);
-                return 0;
+                return if prepare_sign_in_popup(window_info, client, popup_features) {
+                    0
+                } else {
+                    1
+                };
             }
             if let Some(no_javascript_access) = no_javascript_access {
                 *no_javascript_access = 1;

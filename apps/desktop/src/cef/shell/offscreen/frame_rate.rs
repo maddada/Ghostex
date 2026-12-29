@@ -206,7 +206,11 @@ impl PageFrameRate {
     }
 
     fn send_begin_frame(&self, browser: &cef::Browser, now: Instant) {
+        if super::gpu_loss::gpu_pages_paused() {
+            return;
+        }
         if let Some(host) = cef::ImplBrowser::host(browser) {
+            super::gpu_loss::note_any_ask();
             super::gpu_loss::check(&self.gpu_loss, browser, &host, now);
             cef::ImplBrowserHost::send_external_begin_frame(&host);
             if trace() {
@@ -273,6 +277,9 @@ impl PageFrameRate {
         gpu: bool,
         awaiting_frame: bool,
     ) -> bool {
+        if super::gpu_loss::gpu_pages_paused() {
+            return false;
+        }
         let display_hz = raw_display_hz(refresh);
         let rate = self.display_frame_rate(refresh, gpu || awaiting_frame);
         let prev = self.asked.swap(rate, Ordering::Relaxed);
@@ -323,7 +330,7 @@ impl PageFrameRate {
     /// if a caret blinked or an animation/video started, Chromium paints and wakes GPUI back to
     /// full display rate.
     pub(crate) fn idle_probe(&self, browser: &cef::Browser) {
-        if !self.external_begin_frame() {
+        if !self.external_begin_frame() || super::gpu_loss::gpu_pages_paused() {
             return;
         }
         let now = Instant::now();
@@ -343,6 +350,10 @@ impl PageFrameRate {
 
     /// Asks `browser` for `rate` when it is not what it was last asked for (internal-timer path).
     pub(crate) fn follow(&self, browser: &cef::Browser, rate: c_int) {
+        if super::gpu_loss::gpu_pages_paused() {
+            return;
+        }
+        super::gpu_loss::note_any_ask();
         if self.asked.swap(rate, Ordering::Relaxed) == rate {
             return;
         }

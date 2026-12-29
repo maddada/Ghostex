@@ -505,6 +505,7 @@ wrap_render_handler! {
             // SAFETY: CEF hands a `width * height * 4` BGRA buffer that lives for this call.
             let source =
                 unsafe { std::slice::from_raw_parts(buffer, width as usize * height as usize * 4) };
+            super::gpu_loss::note_any_paint();
             self.view.rate.note_cef_paint(false);
             self.view.note_painted(&type_, width, height);
             self.view
@@ -520,6 +521,7 @@ wrap_render_handler! {
             info: Option<&AcceleratedPaintInfo>,
         ) {
             if let (Some(hook), Some(info)) = (accelerated_paint_hook(), info) {
+                super::gpu_loss::note_any_paint();
                 self.view.rate.note_cef_paint(true);
                 let painted = &info.extra.coded_size;
                 self.view.note_painted(&type_, painted.width, painted.height);

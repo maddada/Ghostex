@@ -4,10 +4,19 @@
 //! which holds the user's picks on the "Windowless web views on by default?" page). They wait in
 //! the notice modal (CDXC:AppModal 2026-11-08 in window/notice_modal.rs), so they cannot be missed.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use gpui::{
+    InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, div, px,
+};
+
+use crate::app::helpers::{chrome_ink, glass_clear, workspace_background_color};
 use crate::app::window::toast::{GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel};
 use crate::*;
 
-const SWITCHED_BACK_TITLE: &str = "Web pages switched back";
+/// Ensures the "Web pages switched back" notice modal is shown at most once per run.
+static SWITCHED_BACK_CARD_SHOWN: AtomicBool = AtomicBool::new(false);
 
 fn notice(
     id: &str,
@@ -43,21 +52,108 @@ pub(crate) fn web_pages_stayed_blank(cx: &mut gpui::App) {
         return;
     };
     let _ = app.update(cx, |app, cx| {
+        if SWITCHED_BACK_CARD_SHOWN.swap(true, Ordering::AcqRel) {
+            return;
+        }
         // When the save fails, Restart Now says so instead of restarting.
         let _ = app.save_windowless(false, cx);
         app.app_notice_push(
             notice(
                 "windowless-web-views-blank",
                 GpuiAppToastLevel::Warning,
-                SWITCHED_BACK_TITLE,
-                "Ghostex had trouble drawing web pages, so it uses the older way after a restart.",
-                "Restart Now",
-                "Later",
+                ghostex_i18n::tr("Web pages switched back"),
+                ghostex_i18n::tr(
+                    "Ghostex had trouble drawing web pages, so it uses the older way after a restart.",
+                ),
+                ghostex_i18n::tr("Restart Now"),
+                ghostex_i18n::tr("Later"),
                 None,
             ),
             cx,
         );
     });
+}
+
+/// Chromium's GPU process kept crashing with Windowless web views on: pauses every windowless web
+/// page for the rest of this run (stopping reloads and closing their live browsers so Chromium
+/// stops respawning the crashing helper, even after Later), saves the setting off, and shows the
+/// existing "Web pages switched back" notice card.
+pub(crate) fn web_pages_paused_after_gpu_loss(cx: &mut gpui::App) {
+    cef::pause_gpu_pages();
+    crate::app::element::cef_surface::pause_all_windowless_surfaces(cx);
+    crate::app::element::sign_in_window::pause_all_sign_in_windows(cx);
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    crate::app::element::offscreen_page::pause_all_offscreen_pages(cx);
+    web_pages_stayed_blank(cx);
+    cx.refresh_windows();
+}
+
+/// Restarts Ghostex from a paused web page's Restart button; saves `windowlessWebViews = false`
+/// first if the earlier switch-back save did not land.
+pub(crate) fn restart_after_gpu_pause(cx: &mut gpui::App) {
+    if !cef::windowless_setting_saved_as(false)
+        && let Some((_, app)) = crate::app::workspace_windows::active_workspace_window(cx)
+    {
+        let _ = app.update(cx, |app, cx| {
+            app.windowless_save_and_restart(Some(false), cx);
+        });
+        return;
+    }
+    cx.defer(|cx| cx.dispatch_action(&RestartGhostexGpui));
+}
+
+/// Quiet one-line replacement shown where a paused web page stood after repeated GPU helper
+/// crashes, with a Restart button and no second modal card.
+pub(crate) fn render_paused_web_page(
+    id: impl Into<gpui::ElementId>,
+    button_id: impl Into<gpui::ElementId>,
+) -> gpui::AnyElement {
+    let ink = chrome_ink();
+    div()
+        .id(id)
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .flex_1()
+        .size_full()
+        .min_w_0()
+        .min_h_0()
+        .items_center()
+        .justify_center()
+        .gap(px(10.0))
+        .p(px(16.0))
+        .bg(glass_clear(workspace_background_color()))
+        .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+        })
+        .child(
+            div()
+                .text_size(px(13.0))
+                .text_color(ink.opacity(0.65))
+                .child(ghostex_i18n::tr("Web pages come back after a restart")),
+        )
+        .child(
+            div()
+                .id(button_id)
+                .flex_shrink_0()
+                .child(
+                    crate::app::render::sleeping_card::view_card_button(ghostex_i18n::tr(
+                        "Restart",
+                    ))
+                    .h(px(28.0))
+                    .px(px(12.0)),
+                )
+                .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                })
+                .on_click(|_, _, cx| {
+                    cx.stop_propagation();
+                    restart_after_gpu_pause(cx);
+                }),
+        )
+        .into_any_element()
 }
 
 impl GhostexGpuiApp {
@@ -119,7 +215,7 @@ impl GhostexGpuiApp {
             notice(
                 "windowless-web-views-switched-back",
                 GpuiAppToastLevel::Warning,
-                SWITCHED_BACK_TITLE,
+                ghostex_i18n::tr("Web pages switched back"),
                 "Ghostex had trouble drawing web pages, so it uses the older way now.",
                 "Try Again",
                 "OK",

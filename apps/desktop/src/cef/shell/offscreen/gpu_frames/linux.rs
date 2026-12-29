@@ -21,6 +21,8 @@ const ENABLED: u8 = 2;
 const DISABLED: u8 = 3;
 
 static STATE: AtomicU8 = AtomicU8::new(UNTESTED);
+/// True when `--disable-gpu-process-crash-limit` was added to Chromium's command line this run.
+static CRASH_LIMIT_DISABLED: AtomicBool = AtomicBool::new(false);
 /// Frames need no second draw: each ring slot carries an explicit GPU fence and is promoted before
 /// GPUI samples it (and the fallback path finishes its copy before `OnAcceleratedPaint` returns).
 pub(super) const SETTLE: Option<std::time::Duration> = None;
@@ -39,6 +41,11 @@ const MODIFIER_LINEAR: u64 = 0;
 /// Returns whether GPU frames were on until now (so the caller logs the change once).
 pub(super) fn disable_for_new_pages() -> bool {
     STATE.swap(DISABLED, Ordering::AcqRel) != DISABLED
+}
+
+/// Whether `--disable-gpu-process-crash-limit` was passed to Chromium this run.
+pub(super) fn crash_limit_disabled() -> bool {
+    CRASH_LIMIT_DISABLED.load(Ordering::Acquire)
 }
 
 pub(super) fn append_command_line_switches(command_line: &mut cef::CommandLine) {
@@ -77,6 +84,7 @@ pub(super) fn append_command_line_switches(command_line: &mut cef::CommandLine) 
     command_line.append_switch(Some(&cef::CefString::from(
         "disable-gpu-process-crash-limit",
     )));
+    CRASH_LIMIT_DISABLED.store(true, Ordering::Release);
 }
 
 /// Before CEF starts: an X server with DRI3 (Chromium's Ozone X11 is the only backend whose

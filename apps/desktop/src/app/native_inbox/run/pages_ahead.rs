@@ -764,7 +764,11 @@ async fn lay_out(
         let wait = Duration::from_millis(40);
         cx.background_executor().timer(wait).await;
     }
-    let shot = surface.read_with(&cx, |surface, _| surface.browser().capture_viewport());
+    let shot = surface.read_with(&cx, |surface, _| {
+        surface
+            .browser()
+            .and_then(|browser| browser.capture_viewport())
+    });
     let Some(mut shot) = shot else {
         return Some(None);
     };

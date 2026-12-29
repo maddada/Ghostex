@@ -43,6 +43,9 @@ impl GhostexGpuiApp {
         tab: uuid::Uuid,
         cx: &mut Context<Self>,
     ) {
+        if cef::gpu_pages_paused() {
+            return;
+        }
         // One try for each tab: a page made with CPU frames never asks again.
         if !self.cpu_frame_tabs.0.insert(tab) {
             return;

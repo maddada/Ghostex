@@ -77,6 +77,27 @@ pub(crate) fn shutdown() {
     gpui_wgpu::shutdown_dmabuf_teardown();
 }
 
+/// Whether Chromium's own GPU-process crash limit was turned off this run (Linux GPU frames).
+pub(crate) fn crash_limit_disabled() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        linux::crash_limit_disabled()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+/// Stops new windowless pages from asking Chromium for shared GPU textures for the rest of this
+/// run.
+pub(crate) fn disable_for_new_pages() {
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    {
+        let _ = platform::disable_for_new_pages();
+    }
+}
+
 /// Chromium switches the GPU frame path needs, added before CEF starts (Linux only: ANGLE on EGL).
 /// Nothing is added when the path cannot work here.
 pub(crate) fn append_command_line_switches(command_line: &mut cef::CommandLine) {

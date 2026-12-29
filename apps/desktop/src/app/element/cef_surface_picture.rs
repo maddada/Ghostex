@@ -201,9 +201,12 @@ impl CefSurface {
     /// Pictures the page when its view is on screen and uncovered and its last picture is `every`
     /// old.
     pub(crate) fn take_picture_if_due(&mut self, every: Duration, cx: &mut Context<Self>) {
+        let Some(browser) = self.browser.as_ref() else {
+            return;
+        };
         if !self.visible
-            || !self.browser.is_shown()
-            || self.browser.is_covered()
+            || !browser.is_shown()
+            || browser.is_covered()
             || !self.picture.borrow().due(every)
         {
             return;
@@ -212,7 +215,7 @@ impl CefSurface {
         if idle::paused() {
             return;
         }
-        let Some(shot) = self.browser.capture_viewport() else {
+        let Some(shot) = browser.capture_viewport() else {
             return;
         };
         let prev_hash = {
@@ -226,7 +229,7 @@ impl CefSurface {
             fits_now.then_some(picture.last_capture_hash).flatten()
         };
         let picture = self.picture.clone();
-        let browser_id = self.browser.identifier();
+        let browser_id = browser.identifier();
         cx.spawn(async move |surface, cx| {
             // CDXC:CefRuntime 2026-11-30 WHY:
             // The whole screenshot is moved in, not only its answer: an `async move` closure that names only `shot.picture` captures that one field and drops the rest at once, the DevTools observer's registration with it, so CEF released the observer, its answer slot went, and every capture ended cancelled with no picture (Mac check of #887 at e4754d3c). Same trap as CDXC:SessionChat 2026-10-23 in cef_surface.rs.

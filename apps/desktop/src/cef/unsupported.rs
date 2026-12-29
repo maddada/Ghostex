@@ -21,6 +21,14 @@ pub fn context_initialized() -> bool {
     false
 }
 
+pub fn gpu_pages_paused() -> bool {
+    false
+}
+
+pub fn pause_gpu_pages() {}
+
+pub fn watch_for_repeated_losses(_cx: &mut gpui::App, _on_repeated: fn(&mut gpui::App)) {}
+
 pub fn runtime_start_error() -> Option<String> {
     None
 }
