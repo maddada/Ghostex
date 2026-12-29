@@ -246,7 +246,7 @@ pub(crate) struct GpuiVisualPageModalWindow {
     /// Who sent the page: the agent, the chat's name and when (`sender` and `createdAtMs` of
     /// `readVisualPageSource`; an older gxserver leaves them out).
     sender: Option<PageSender>,
-    /// When the sender's name and the page's count came in (`bar_group.rs`).
+    /// When the page's count came in (`bar_group.rs`).
     bar_group: bar_group::BarGroup,
     /// gxserver says the user can ask the agent for changes to this page (`source.rs`).
     can_ask_for_changes: bool,
@@ -1290,8 +1290,8 @@ impl GpuiVisualPageModalWindow {
     }
 
     /// The band over the page's top edge: nothing but the page's own backdrop, the round glass
-    /// controls in one corner, the sender's name and the page's send bar across from them
-    /// (`bar_group.rs`), and the loading spinner beside them. The rest of the band moves the window.
+    /// controls in one corner, the page's send bar across from them (`bar_group.rs`), and the
+    /// loading spinner beside them. The rest of the band moves the window.
     fn top_band(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let glass = ControlGlass::for_theme(self.glass.light);
         let light = self.glass.light;
@@ -1304,7 +1304,7 @@ impl GpuiVisualPageModalWindow {
             + buttons * CONTROL_SIZE
             + (buttons - 1.0) * 6.0
             + if refresh { REFRESH_ROOM } else { 0.0 };
-        let group = self.bar_group(taken, on_left, glass, window, cx);
+        let group = self.bar_group(taken, glass, window, cx);
         let focused = self.send_bar.focused_button.clone();
         let ringed = |name: &str, button: gpui::Stateful<gpui::Div>| {
             let ring = gpui::rgba(if light { 0x71717bff } else { 0x8b919aff });
