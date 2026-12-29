@@ -10,10 +10,11 @@ use crate::sidebar_view::ordering::session_is_snoozed;
 use crate::sidebar_view::projects::build_project_meta;
 use crate::sidebar_view::{
     owner_project_group_id, GroupView, SessionRow, SidebarInputs, SidebarView, SpacesState,
-    OTHER_SPACE_ID,
+    TileStatus, OTHER_SPACE_ID,
 };
 use crate::unified_sidebar::{
-    came_back_ms, unified_machine_spaces, unified_shows_machine, UnifiedMachineInput,
+    came_back_ms, unified_machine_spaces, unified_row_status, unified_shows_machine,
+    UnifiedMachineInput, UnifiedStatus,
 };
 
 use super::build::build_flow_list;
@@ -260,7 +261,13 @@ pub fn flow_input(
                     parent: row.coordinator_parent.as_ref().and_then(chat_ref),
                     linked: row.is_only_linked(),
                     title: row.display_title.clone(),
-                    status: crate::unified_sidebar::unified_row_status(&row).filter(|_| !is_stale),
+                    status: match row.elsewhere_dot() {
+                        Some(TileStatus::Approval) => Some(UnifiedStatus::Approval),
+                        Some(TileStatus::Failed) => Some(UnifiedStatus::Failed),
+                        Some(TileStatus::Question) => Some(UnifiedStatus::Question),
+                        Some(_) => Some(UnifiedStatus::Done),
+                        None => unified_row_status(&row).filter(|_| !is_stale),
+                    },
                     // Ghostex AI and Autopilot's supervisor lead the whole computer, not a lane.
                     coordinator: row.is_coordinator
                         && !row.is_chief

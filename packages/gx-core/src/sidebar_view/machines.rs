@@ -23,7 +23,7 @@ use super::inputs::{SidebarHostInputs, SidebarUiState, LOCAL_MACHINE_ID};
 use super::membership::project_members;
 use super::rows::side_chat_needs;
 use super::threads::with_ancestors;
-use super::view::{tile_status, with_crew, MachineSummary};
+use super::view::{tile_status, with_crew, MachineSummary, TileStatus};
 
 /// Whether `machine`'s rows are held while its stream is not live, so they draw faded. Never this
 /// computer.
@@ -32,6 +32,45 @@ pub(super) fn is_out_of_reach(store: &PresentationStore, machine: &MachineId) ->
         && store.machine(machine).is_some_and(|entry| {
             entry.loaded().is_some() && entry.connection().phase != crate::ConnectionPhase::Live
         })
+}
+
+/// What `machine`'s Ghostex AI wants the user for: an approval (or it failed), a question, or a
+/// finished answer nobody has seen. `None` while it wants nothing, works, is muted, or its computer
+/// is not connected, so an old dot never stays.
+///
+/// CDXC:Chief 2026-12-29 DECISION:
+/// User (Q3581, picked "Also when it's finished", issue #3225): Ghostex AI's one row shows the most urgent dot of the Ghostex AIs on the other computers: red, pink, and blue when it has finished. The pill above the chat box and that computer in its list show the same dot, and opening the chat clears it. It keeps the one row of 2026-12-28 (`one_ghostex_ai_row` in chief.rs), which had dropped the other computers' status with their rows.
+/// SEE-ALSO: apps/desktop/src/app/native_chat/where_pill.rs (the pill), apps/mobile/app/src/contract/chief.ts (the phone's twin).
+pub fn ghostex_ai_status(store: &PresentationStore, machine: &MachineId) -> Option<TileStatus> {
+    if is_out_of_reach(store, machine) {
+        return None;
+    }
+    let entry = store.machine(machine)?;
+    let loaded = entry.loaded()?;
+    let chief = loaded.server_sessions().find(|session| session.is_chief)?;
+    if entry.project_is_muted(&chief.project_id) {
+        return None;
+    }
+    let session = entry.effective_session(&chief.project_id, &chief.session_id)?;
+    let session = session.quieted();
+    // What its side chats wait on counts as its own, as on a row (`side_chat_needs`).
+    let (mut approval, mut question) = (session.awaiting_approval, session.has_question());
+    for side in loaded.server_sessions().filter(|side| {
+        side.project_id == chief.project_id
+            && side.side_chat_parent_session_id.as_deref() == Some(chief.session_id.as_str())
+    }) {
+        let side = side.quieted();
+        approval |= side.awaiting_approval;
+        question |= side.has_question();
+    }
+    tile_status(
+        approval,
+        super::rows::session_failed(&session),
+        question,
+        session.activity.as_str(),
+        false,
+    )
+    .filter(|status| *status != TileStatus::Working)
 }
 
 /// Marks each row whose computer can be reached while its group's can't, or the other way round

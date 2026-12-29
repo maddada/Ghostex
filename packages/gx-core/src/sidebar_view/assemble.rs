@@ -430,7 +430,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
                     if !session_ids.insert(session.row.sidebar_session_id.as_str()) {
                         continue;
                     }
-                    counts.count(session.counted_tile_status());
+                    counts.count_row(session);
                     row.muted_waiting += usize::from(session.row.waits_muted());
                 }
             }
@@ -810,7 +810,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
             .iter()
             .filter(|session| !session.row.is_borrowed_thread())
         {
-            machine_summary.count(session.counted_tile_status());
+            machine_summary.count_row(session);
         }
     }
     // The selected machine's tab draws the counts of the list just built; every other tab draws the

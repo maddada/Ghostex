@@ -189,6 +189,14 @@ impl MachineSummary {
             None => {}
         }
     }
+
+    /// Counts a row, and what the Ghostex AI of the other computers wants, which has no row of its own.
+    pub(crate) fn count_row(&mut self, session: &SessionView) {
+        self.count(session.counted_tile_status());
+        for status in session.row.elsewhere() {
+            self.count(Some(*status));
+        }
+    }
 }
 
 /// The one count a session falls in on a Space or computer tile, the most urgent first: what blocks
@@ -204,7 +212,7 @@ impl MachineSummary {
 /// shell dot. Each session counts once, under its most urgent state, so the hover counts add up to
 /// the sessions behind the dot. This supersedes the overlapping stack of 2026-10-20 on these tiles
 /// only; a folded coordinator row and the chat's pills keep their stacks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum TileStatus {
     Approval,
     Failed,
@@ -806,6 +814,13 @@ impl FoldedStatus {
             self.attention = false;
         }
         self.background_work |= row.shows_background_work();
+        for status in row.elsewhere() {
+            match status {
+                TileStatus::Approval | TileStatus::Failed => self.approval = true,
+                TileStatus::Question => self.question = true,
+                _ => self.attention = true,
+            }
+        }
     }
 
     /// The one dot of both.
@@ -1055,6 +1070,24 @@ impl SessionRow {
             });
         }
         self.tile_status()
+    }
+
+    /// [`Self::ghostex_ai_elsewhere`], which a muted row leaves out like its own dot.
+    pub fn elsewhere(&self) -> &[TileStatus] {
+        if self.muted {
+            &[]
+        } else {
+            &self.ghostex_ai_elsewhere
+        }
+    }
+
+    /// The dot the row draws in place of its own: what the Ghostex AI of another computer wants,
+    /// while that is more urgent than anything on this row.
+    pub fn elsewhere_dot(&self) -> Option<TileStatus> {
+        let most = *self.elsewhere().first()?;
+        self.tile_status()
+            .is_none_or(|own| most < own)
+            .then_some(most)
     }
 
     /// Whether a header counts this row as working; never a worker.
@@ -1344,6 +1377,9 @@ pub struct SessionRow {
     /// project on several computers (`merged.rs`), a row the user put in another project's group
     /// (`placed_chats.rs`). `None` when the group's `is_stale` says it.
     pub is_out_of_reach: Option<bool>,
+    /// On Ghostex AI's one row: what the Ghostex AI of each other computer wants, the most urgent
+    /// first (chief.rs `one_ghostex_ai_row`).
+    pub ghostex_ai_elsewhere: Vec<TileStatus>,
     /// The worktree the session runs in, when its parent project's group lists it
     /// (`worktree_fold.rs`); `None` everywhere else, a worktree's own group included.
     pub worktree: Option<RowWorktree>,
