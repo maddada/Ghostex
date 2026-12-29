@@ -1193,6 +1193,8 @@ pub struct SessionRow {
     pub agent_icon: Option<String>,
     /// `terminal`, `browser`, or whatever else a newer daemon publishes.
     pub session_kind: Option<String>,
+    /// A terminal with no agent in it (`ordering.rs` `section_of`).
+    pub is_plain_terminal: bool,
     /// The sidebar's own lifecycle vocabulary: `running`, `sleeping`, `error`, `done`.
     pub lifecycle_state: String,
     /// A Native chat (gxserver's `nonCliMode`). Ghostex stops its idle agent by itself
