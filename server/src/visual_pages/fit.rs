@@ -77,8 +77,8 @@ gx-question{padding:12px 12px 12px}
 .gx-choice{gap:10px;padding:10px 32px 10px 10px}
 .gx-send{gap:8px;padding:10px 12px}
 .gx-ask-changes,.gx-send-button{padding:0 10px}
-[data-question][data-choice]:not(h1,h2,h3,h4,h5,h6){padding:10px}
-:where([data-question][data-choice]:not(h1,h2,h3,h4,h5,h6)){max-width:calc(100% - 24px)}
+[data-question][data-choice]:not(h1,h2,h3,h4,h5,h6,[data-gx-solo]){padding:10px}
+:where([data-question][data-choice]:not(h1,h2,h3,h4,h5,h6,[data-gx-solo])){max-width:calc(100% - 24px)}
 }
 </style>"#;
 

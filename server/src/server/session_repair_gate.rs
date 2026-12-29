@@ -24,6 +24,9 @@ use super::*;
 
 const REPAIR_EVERY: Duration = Duration::from_secs(5);
 
+/// How often a read of named sessions repairs all the others too.
+const REPAIR_ALL_EVERY: Duration = Duration::from_secs(30);
+
 type RepairedByDb = HashMap<String, HashMap<String, HashMap<String, Instant>>>;
 
 fn repaired_at() -> &'static Mutex<RepairedByDb> {
@@ -283,6 +286,35 @@ pub(crate) fn run_due_repair_passes(
 ) -> std::result::Result<bool, DomainStateError> {
     let (changed, _) = run_due_repair_passes_inner(state, db, repository, sessions, reason)?;
     Ok(changed)
+}
+
+/// Repairs every open session, at most every `REPAIR_ALL_EVERY`, for a read that names its rows.
+///
+/// CDXC:StateSync 2026-12-29 WHY:
+/// Only reads run the repairs. With no app or phone open, the `ghostex` commands of the agents were
+/// the reads that listed every session; since they name their own row, a terminal whose process had
+/// ended stayed "running" (seen on a test server until the next full list).
+pub(crate) fn repair_all_sometimes(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    reason: &str,
+) {
+    static LAST: OnceLock<Mutex<HashMap<PathBuf, Instant>>> = OnceLock::new();
+    let Ok(mut last) = LAST.get_or_init(Default::default).lock() else {
+        return;
+    };
+    let now = Instant::now();
+    last.retain(|_, at| now.duration_since(*at) < REPAIR_ALL_EVERY);
+    if last.contains_key(&state.paths.state_db_file) {
+        return;
+    }
+    last.insert(state.paths.state_db_file.clone(), now);
+    drop(last);
+    // The named read answers from its own rows, so a failure here is not its failure.
+    if let Ok(sessions) = repository.list_sessions_excluding_stopped(None) {
+        let _ = run_due_repair_passes(state, db, repository, &sessions, reason);
+    }
 }
 
 /// Runs `run_due_repair_passes` over the full presentation session list of `db` and records the

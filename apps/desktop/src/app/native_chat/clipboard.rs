@@ -161,7 +161,7 @@ impl NativeChatView {
                 cx.notify();
             }
             PasteInto::Form { key, modal, .. } => self.form_paste_started(key, *modal, cx),
-            PasteInto::Reply(_) => self.reply_paste_started(cx),
+            PasteInto::Reply(input) => self.reply_paste_started(input, cx),
             PasteInto::Composer => {
                 self.attach_to_composer(images, external_paths, cx);
                 return true;
