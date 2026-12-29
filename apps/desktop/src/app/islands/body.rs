@@ -1,15 +1,16 @@
 //! What an island shows: its session's chat or terminal, or a web page, each a view of its own.
 
-use gpui::{AnyElement, AnyView, App, Context, Entity, EntityId, FocusHandle, Subscription};
+#[cfg(target_os = "macos")]
+use gpui::AnyElement;
+use gpui::{AnyView, App, Context, Entity, EntityId, FocusHandle, Subscription};
 
 use super::page_pane::PagePane;
 use super::stage::IslandsStage;
 use super::terminal_pane::TerminalPane;
 use super::view_pane::ViewPane;
 use crate::app::element::cef_surface::CefSurface;
-use crate::app::native_chat::indicator_overlay::hosted_chat;
 #[cfg(target_os = "macos")]
-use crate::app::native_chat::indicator_overlay::hosted_picture;
+use crate::app::native_chat::indicator_overlay::{hosted_chat, hosted_picture};
 use crate::app::native_chat::start_failure_card::StartFailureCard;
 use crate::app::native_chat::state::NativeChatView;
 
@@ -144,6 +145,7 @@ impl Body {
     }
 
     /// Around the live view: a chat's moving parts are drawn over it.
+    #[cfg(target_os = "macos")]
     pub(super) fn host(&self, view: AnyElement) -> AnyElement {
         match self {
             Self::Chat(chat) => hosted_chat(chat.entity_id(), view),

@@ -22,12 +22,13 @@ use std::time::{Duration, Instant};
 use ghostex_islands_core::{ContentId, TileId};
 use gpui::{
     AnyElement, App, Bounds, Context, EntityId, GroupPicture, Hsla, IntoElement as _, Pixels, Size,
-    Styled as _, Subscription, Task, Window, canvas, div, pictured,
+    StyleRefinement, Styled as _, Subscription, Task, Window, canvas, div, px,
 };
 
 use super::bar::BarLook;
 use super::body::Body;
 use super::stage::IslandsStage;
+use crate::GhostexGpuiApp;
 use crate::app::helpers::{chrome_ink, workspace_column_background};
 use crate::app::screenshot_mode::screenshot_mode_on;
 
@@ -35,6 +36,8 @@ use crate::app::screenshot_mode::screenshot_mode_on;
 const FRESH: Duration = Duration::from_millis(250);
 /// How far out the zoom is when the chats that were not on screen get their pictures.
 const ALL_BUT_OUT: f32 = 0.97;
+/// How much of a view its card's border covers, which its picture can do without.
+const UNDER_THE_BORDER: Pixels = px(2.0);
 /// How big the islands are on the way back when those still in view, but not focused, get sharp ones.
 const NEAR: f32 = 0.4;
 
@@ -141,10 +144,15 @@ fn same_size(a: Size<Pixels>, b: Size<Pixels>) -> bool {
     off.width.as_f32().abs() < 0.5 && off.height.as_f32().abs() < 0.5
 }
 
-/// The view itself, as the strip has it at rest. Its card's border covers the edge of it, and a view
-/// that is cut off can only be pictured off the screen if it was drawn by `pictured`.
+/// The view itself, as the strip has it at rest.
 fn live(body: &Body) -> AnyElement {
-    body.host(pictured(body.view()).into_any_element())
+    match body {
+        Body::Chat(chat) => GhostexGpuiApp::cached_native_chat(chat.clone()).into_any_element(),
+        body => body
+            .view()
+            .cached(StyleRefinement::default().size_full())
+            .into_any_element(),
+    }
 }
 
 /// Whether laying it out would show something. A terminal is laid out once before it is attached,
@@ -328,7 +336,7 @@ impl Pictures {
                     return false;
                 }
                 let wait = FRESH.saturating_sub(picture.taken.elapsed());
-                if !wait.is_zero() {
+                if !wait.is_zero() && !self.owed.contains(&id) {
                     self.due_in(wait);
                     return false;
                 }
@@ -341,11 +349,16 @@ impl Pictures {
             self.owed.insert(id);
         }
         if self.live.get(&id).is_some_and(|had| same_size(*had, size))
-            && let Some(group) = window.capture_view(id.0, &look.body.view())
+            && let Some((group, missing)) = window.capture_shown(id.0, &look.body.view())
         {
             let drawn = window.draw_group(&group, workspace_column_background());
-            self.owed.remove(&id);
+            // What the window cut off comes into view now, so that one is drawn whole right after.
+            let part = missing > UNDER_THE_BORDER;
+            if !part {
+                self.owed.remove(&id);
+            }
             let picture = self.take(id, size);
+            picture.stale = part;
             match drawn {
                 Ok(drawn) => *picture.drawn.borrow_mut() = Some(drawn),
                 Err(error) => {
@@ -369,7 +382,7 @@ impl Pictures {
     }
 
     /// A picture of it is taken now. What it showed before stays until there is a new one.
-    fn take(&mut self, id: ContentId, size: Size<Pixels>) -> &Picture {
+    fn take(&mut self, id: ContentId, size: Size<Pixels>) -> &mut Picture {
         let drawn = self.kept.remove(&id).map(|picture| picture.drawn);
         self.kept.entry(id).or_insert(Picture {
             drawn: drawn.unwrap_or_default(),
