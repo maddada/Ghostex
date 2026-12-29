@@ -52,10 +52,17 @@ fn whole_like(length: f32, like: f32) -> f32 {
 impl Middle {
     /// `scale` is the zoom the bars are drawn at.
     pub(super) fn new(scale: f32, window: &Window) -> Self {
-        let factor = window.scale_factor();
+        Self::at(
+            scale,
+            window.scale_factor(),
+            app_draws_window_caption(window),
+        )
+    }
+
+    fn at(scale: f32, factor: f32, beside_buttons: bool) -> Self {
         let height = HEADER_H * scale;
         let bar = whole(height * factor);
-        let band = match app_draws_window_caption(window) {
+        let band = match beside_buttons {
             true => {
                 whole((WORK_AREA_FRAME_MARGIN + height) * factor)
                     - whole(WORK_AREA_FRAME_MARGIN * factor)
@@ -105,6 +112,12 @@ impl Middle {
     /// Of a line with these measures: its height, whole pixels above and below the line's own
     /// middle, and how far down it goes to have its capitals there.
     fn line_of(&self, size: f32, ascent: f32, descent: f32, capitals: f32) -> (f32, f32) {
+        // Linux draws small capitals on whole pixels and taller than the font says: 11 pixels
+        // for 9.8 in a title at 100%, which would stand a pixel too high.
+        let capitals = match cfg!(target_os = "linux") && size < 16.0 {
+            true => capitals + 0.2,
+            false => capitals,
+        };
         let height = whole_like(size * 1.5, self.band);
         let base = whole((height + ascent - descent) * 0.5);
         // The window's icons have the line's middle, or half a pixel above it.
@@ -116,5 +129,34 @@ impl Middle {
 impl LineOnMiddle {
     pub(crate) fn of(self, text: Div) -> Div {
         text.relative().line_height(self.height).top(self.down)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Where a box of `size` begins that is centred in `room`, as GPUI places it.
+    fn centred(room: f32, size: f32) -> f32 {
+        whole((room - size) * 0.5)
+    }
+
+    #[test]
+    fn a_bars_icons_have_the_middle_of_the_windows_buttons_at_every_scale() {
+        for screen in [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0] {
+            for zoom in 70..=200 {
+                let factor = screen * zoom as f32 / 100.0;
+                let middle = Middle::at(1.0, factor, true);
+                let theirs = centred(middle.band, middle.icon) + middle.icon * 0.5;
+                for size in [13.0, 14.0, 15.0, 16.0] {
+                    let icon = whole(middle.icon(size) * factor);
+                    // Room above moves what is in the bar down, room below moves it up.
+                    let above = middle.more.max(0.0);
+                    let bar = middle.band - middle.more;
+                    let ours = above + centred(bar - middle.more.abs(), icon) + icon * 0.5;
+                    assert_eq!(ours, theirs, "{size} at {factor}");
+                }
+            }
+        }
     }
 }
