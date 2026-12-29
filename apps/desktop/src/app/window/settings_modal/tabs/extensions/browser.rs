@@ -95,9 +95,9 @@ impl BrowserState {
         keep_answer("extensions", None, "lists", lists);
     }
 
-    /// Neither list was ever read, and nothing says yet that they can't be.
+    /// Neither list was ever read: they are on their way, or they can't be read.
     pub(crate) fn unread(&self) -> bool {
-        self.loading && self.catalog.is_none()
+        self.catalog.is_none() && (self.loading || self.error.is_some())
     }
 
     pub(crate) fn catalog_entries(&self) -> &[CatalogEntry] {

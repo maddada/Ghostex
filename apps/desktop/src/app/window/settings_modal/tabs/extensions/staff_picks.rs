@@ -29,6 +29,7 @@
 //! User: "make delayed actions (delayed send and close after done) both staff pick extensions
 //! disabled by default for new users pls". Delayed Send and Close After Done join Talk to your
 //! agents as Feature cards whose switches are `delayedSendEnabled` and `closeAfterDoneEnabled`.
+use super::super::super::super::native_modal_kit::hsla;
 use super::super::super::fields::small_switch_control;
 use super::super::super::fields::waiting_card;
 use super::super::super::model::SettingsTabId;
@@ -43,6 +44,7 @@ use super::data::{
     CatalogEntry, ExtensionFilter, FilterSubject, SourceFilter, extension_view_scope_key,
     official_category, official_extensions,
 };
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
     px,
@@ -320,7 +322,22 @@ impl ExtensionsTab {
                 "From the Community",
                 None,
                 true,
-                waiting_card(p, likely_card(p)).into_any_element(),
+                waiting_card(p, likely_card(p))
+                    .when(!self.browser.loading, |card| {
+                        // The list can't be read: the card stays, so nothing below it moves.
+                        card.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .px(px(16.0))
+                                .flex()
+                                .items_center()
+                                .text_size(px(13.0))
+                                .text_color(hsla(p.muted))
+                                .child(ghostex_i18n::tr("Extensions could not be loaded.")),
+                        )
+                    })
+                    .into_any_element(),
             ));
         }
         for (label, picks) in GROUPS {
