@@ -3,7 +3,7 @@
 //! Ask/Allow/Never rules.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
@@ -12,6 +12,7 @@ use crate::domain::DomainStateError;
 use crate::server::AppState;
 
 use super::super::api::{failed, workspace_param};
+use super::calls::blocking;
 use super::rules::{self, Rule};
 use super::rules_by_app;
 
@@ -20,50 +21,106 @@ const TOOLS_FRESH_FOR: Duration = Duration::from_secs(60);
 /// How long `waitConnectorAgentTools` holds a request before answering anyway.
 const WAIT_AT_MOST: Duration = Duration::from_secs(4 * 60);
 
-/// A workspace's tools, with the revision and time they were read.
-static TOOLS: Mutex<Option<HashMap<String, (u64, Instant, Vec<Value>)>>> = Mutex::new(None);
+/// Each workspace's tools, with the revision and time they were read.
+#[derive(Default)]
+struct ToolLists {
+    kept: Mutex<HashMap<String, (u64, Instant, Vec<Value>)>>,
+    /// Held while a workspace's tools are read.
+    reading: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+}
 
-fn workspace_tools(state: &AppState, workspace: &str) -> Vec<Value> {
-    let revision = super::revision::tools_revision();
-    let cached = TOOLS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get_or_insert_with(HashMap::new)
-        .get(workspace)
-        .filter(|(read_at_revision, at, _)| {
-            *read_at_revision == revision && at.elapsed() < TOOLS_FRESH_FOR
-        })
-        .map(|(_, _, tools)| tools.clone());
-    if let Some(tools) = cached {
-        return tools;
+impl ToolLists {
+    /// The kept tools, unless a connector changed after they were read and before `asked_at`.
+    fn fresh(&self, workspace: &str, asked_at: u64) -> Option<Vec<Value>> {
+        self.kept
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(workspace)
+            .filter(|(read_at, at, _)| *read_at >= asked_at && at.elapsed() < TOOLS_FRESH_FOR)
+            .map(|(_, _, tools)| tools.clone())
     }
-    // This computer's own connectors, or the main computer's (connectors/main_computer/), and
-    // this computer's own connections to services' MCP servers (connectors/servers/).
-    let mut tools = super::super::main_computer::workspace_tools(state, workspace);
-    tools.extend(super::super::servers::hub_tools(&state.paths, workspace));
-    TOOLS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get_or_insert_with(HashMap::new)
-        .insert(
-            workspace.to_string(),
-            (revision, Instant::now(), tools.clone()),
+
+    /// The tools kept for `workspace`, or what the blocking `read` finds. `None` when it panicked.
+    ///
+    /// CDXC:Connectors 2026-12-30 WHY:
+    /// Every chat's helper asks at once after a start and after each change (about 140 here on
+    /// 2026-12-29), and each asked Executor or the main computer itself, holding a blocking thread
+    /// until it answered. One reads, the others wait for its answer without a thread. The read
+    /// keeps the turn even when the helper that started it gives up, so no second one starts.
+    async fn get(
+        &'static self,
+        workspace: &str,
+        revision: fn() -> u64,
+        read: impl FnOnce() -> Vec<Value> + Send + 'static,
+    ) -> Option<Vec<Value>> {
+        let asked_at = revision();
+        if let Some(tools) = self.fresh(workspace, asked_at) {
+            return Some(tools);
+        }
+        let turn = Arc::clone(
+            self.reading
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(workspace.to_string())
+                .or_default(),
         );
-    tools
+        let turn = turn.lock_owned().await;
+        if let Some(tools) = self.fresh(workspace, asked_at) {
+            return Some(tools);
+        }
+        let workspace = workspace.to_string();
+        blocking(move || {
+            let _turn = turn;
+            let read_at = revision();
+            let tools = read();
+            self.kept
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(workspace, (read_at, Instant::now(), tools.clone()));
+            tools
+        })
+        .await
+    }
 }
 
 /// `/api/listConnectorAgentTools`: the tools a session's agents get from its workspace's
 /// connectors (`{ name, description, inputSchema }` each), and the revision to wait past for the
-/// next change. Blocking.
-pub(crate) fn list_connector_agent_tools(
-    state: &AppState,
-    params: &Map<String, Value>,
+/// next change.
+pub(crate) async fn list_connector_agent_tools(
+    state: Arc<AppState>,
+    params: Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
-    let session = super::session::resolve_cached(state, params)?;
+    static TOOLS: LazyLock<ToolLists> = LazyLock::new(ToolLists::default);
+    let stopped = || DomainStateError::corrupt_state("Connectors stopped unexpectedly.");
+    let for_session = Arc::clone(&state);
+    let session = blocking(move || super::session::resolve_cached(&for_session, &params))
+        .await
+        .ok_or_else(stopped)??;
     let revision = super::revision::tools_revision();
-    let tools = workspace_tools(state, &session.workspace);
-    let tools = super::super::space_apps::listed(state, &session, tools)?;
-    Ok(json!({ "workspaceId": session.workspace, "tools": tools, "revision": revision }))
+    let (for_read, workspace) = (Arc::clone(&state), session.workspace.clone());
+    let tools = TOOLS
+        .get(
+            &session.workspace,
+            super::revision::tools_revision,
+            move || {
+                // This computer's own connectors, or the main computer's (connectors/main_computer/),
+                // and this computer's own connections to services' MCP servers (connectors/servers/).
+                let mut tools = super::super::main_computer::workspace_tools(&for_read, &workspace);
+                tools.extend(super::super::servers::hub_tools(
+                    &for_read.paths,
+                    &workspace,
+                ));
+                tools
+            },
+        )
+        .await
+        .ok_or_else(stopped)?;
+    blocking(move || {
+        let tools = super::super::space_apps::listed(&state, &session, tools)?;
+        Ok(json!({ "workspaceId": session.workspace, "tools": tools, "revision": revision }))
+    })
+    .await
+    .ok_or_else(stopped)?
 }
 
 /// `/api/waitConnectorAgentTools`: answers once any workspace's connectors changed since
@@ -195,4 +252,80 @@ pub(crate) fn set_connector_app_rule(
     }
     .map_err(failed)?;
     Ok(rules_view(state, &workspace, &rules))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+    use std::sync::mpsc;
+
+    fn lists() -> &'static ToolLists {
+        Box::leak(Box::default())
+    }
+
+    fn named(name: &str) -> Vec<Value> {
+        vec![json!({ "name": name })]
+    }
+
+    #[tokio::test]
+    async fn helpers_that_ask_at_once_share_one_lookup() {
+        static REVISION: AtomicU64 = AtomicU64::new(1);
+        static READS: AtomicU64 = AtomicU64::new(0);
+        let lists = lists();
+        let ask = |workspace: &'static str| {
+            lists.get(
+                workspace,
+                || REVISION.load(SeqCst),
+                move || {
+                    READS.fetch_add(1, SeqCst);
+                    std::thread::sleep(Duration::from_millis(100));
+                    // Reading can announce a change itself; who asked before it takes this answer.
+                    REVISION.fetch_add(1, SeqCst);
+                    named(workspace)
+                },
+            )
+        };
+        for reads in 1..=2 {
+            let all: Vec<_> = (0..140).map(|_| tokio::spawn(ask("home"))).collect();
+            for one in all {
+                assert_eq!(one.await.unwrap(), Some(named("home")));
+            }
+            assert_eq!(READS.load(SeqCst), reads, "one lookup after each change");
+        }
+        assert_eq!(ask("work").await, Some(named("work")));
+        assert_eq!(READS.load(SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn a_helper_that_gives_up_starts_no_second_lookup() {
+        static READS: AtomicU64 = AtomicU64::new(0);
+        let lists = lists();
+        let (answer, answered) = mpsc::channel::<()>();
+        let slow = lists.get(
+            "home",
+            || 1,
+            move || {
+                READS.fetch_add(1, SeqCst);
+                let _ = answered.recv();
+                named("home")
+            },
+        );
+        assert!(tokio::time::timeout(Duration::from_millis(50), slow)
+            .await
+            .is_err());
+        let next = tokio::spawn(lists.get(
+            "home",
+            || 1,
+            || {
+                READS.fetch_add(1, SeqCst);
+                named("again")
+            },
+        ));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(READS.load(SeqCst), 1);
+        answer.send(()).unwrap();
+        assert_eq!(next.await.unwrap(), Some(named("home")));
+        assert_eq!(READS.load(SeqCst), 1);
+    }
 }
