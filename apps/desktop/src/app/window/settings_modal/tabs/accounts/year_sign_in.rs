@@ -42,26 +42,17 @@ use std::collections::HashMap;
 
 type Press = Box<dyn Fn(&mut AccountsTab, &mut Window, &mut Context<AccountsTab>)>;
 
-/// "1 account", "4 accounts".
-fn counted(count: usize, one: &str) -> String {
-    if count == 1 {
-        format!("1 {one}")
-    } else {
-        format!("{count} {one}s")
-    }
-}
-
 /// "Work", "Work and Personal", "Work, Personal and Agency".
 fn joined(names: &[String]) -> String {
     match names {
         [] => String::new(),
         [one] => one.clone(),
-        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+        [first @ .., last] => tr_args("{a} and {b}", &[("a", &first.join(", ")), ("b", last)]),
     }
 }
 
 /// What a computer waits for that needs a newer Ghostex, in the notes of `year_computer_notes`.
-const AFTER_UPDATE: &str = "gets them after its Ghostex update";
+const AFTER_UPDATE: &str = "Gets them after its Ghostex update";
 
 /// The day most of the accounts end on, so only the others have to say theirs.
 fn shared_day(accounts: &[&YearAccount]) -> Option<String> {
@@ -435,13 +426,13 @@ impl AccountsTab {
                 match computer.reach {
                     YearReach::Older => Some(AFTER_UPDATE.to_string()),
                     YearReach::NoAccess => all.then(|| computer.detail.clone()).flatten(),
-                    YearReach::On => all.then(|| "gets them now".to_string()),
-                    _ => Some("gets them when it's on again".to_string()),
+                    YearReach::On => all.then(|| "Gets them now".to_string()),
+                    _ => Some("Gets them when it's on again".to_string()),
                 }
             } else if any(YearUseState::Removing) {
                 all.then(|| match computer.reach {
-                    YearReach::On => "gives them back now".to_string(),
-                    _ => "gives them back when it's on again".to_string(),
+                    YearReach::On => "Gives them back now".to_string(),
+                    _ => "Gives them back when it's on again".to_string(),
                 })
             } else {
                 None
@@ -655,7 +646,9 @@ impl AccountsTab {
                 .and_then(|account| day(account.ends_at.as_deref()));
             let note = if has {
                 Some((
-                    until.map_or("Done already".into(), |day| format!("Until {day}")),
+                    until.map_or("Done already".into(), |day| {
+                        tr_args("Until {day}", &[("day", &day)])
+                    }),
                     false,
                 ))
             } else if account.needs_sign_in() {
@@ -739,11 +732,11 @@ impl AccountsTab {
             cx,
         );
         let keep_detail = match kept {
-            Some(computer) => format!(
-                "claude.ai's connectors, Remote Control and exact usage keep working on {}. When a normal sign-in ends there, the one-year one takes over.",
-                computer.name
+            Some(computer) => tr_args(
+                "claude.ai's connectors, Remote Control and exact usage keep working on {computer}. When a normal sign-in ends there, the one-year one takes over.",
+                &[("computer", &computer.name)],
             ),
-            None => "claude.ai's connectors and Remote Control stop everywhere. Usage shows only the 5-hour and weekly limits.".to_string(),
+            None => tr("claude.ai's connectors and Remote Control stop everywhere. Usage shows only the 5-hour and weekly limits.").to_string(),
         };
         let stops = settings_list_item_wrapped_with_status(
             p,
@@ -754,7 +747,7 @@ impl AccountsTab {
                 "What stops with a one-year sign-in"
             }),
             div()
-                .child("claude.ai's own connectors (Slack, Gmail, Drive and others) and Remote Control. Connectors you set up in Ghostex keep working, and so do your chats, models and limits.")
+                .child(tr("claude.ai's own connectors (Slack, Gmail, Drive and others) and Remote Control. Connectors you set up in Ghostex keep working, and so do your chats, models and limits."))
                 .into_any_element(),
             None,
         );
@@ -764,7 +757,11 @@ impl AccountsTab {
             match to_approve.len() {
                 _ if self.year.changing => "Starting…".to_string(),
                 0 => "Save".to_string(),
-                count => format!("Start with {}", counted(count, "approval")),
+                1 => tr("Start with 1 approval").to_string(),
+                count => tr_args(
+                    "Start with {count} approvals",
+                    &[("count", &count.to_string())],
+                ),
             },
             None,
             None,
@@ -923,7 +920,7 @@ impl AccountsTab {
             YearAccountState::Checking => {
                 warning = false;
                 (
-                    format!("Checking {name}"),
+                    tr_args("Checking {name}", &[("name", &name)]),
                     "Ghostex sends Claude one tiny message to see that it works and belongs to this account.".into(),
                     Vec::new(),
                 )
@@ -933,15 +930,16 @@ impl AccountsTab {
                     let other_name = account_text(&other.shown_name(), hide);
                     (
                         "That was another account".into(),
-                        format!(
-                            "You approved {other_name} instead of {name}. Nothing has changed yet."
+                        tr_args(
+                            "You approved {other} instead of {name}. Nothing has changed yet.",
+                            &[("other", &other_name), ("name", &name)],
                         ),
                         vec![
-                            again(self, format!("Try {name} again"), false, cx),
+                            again(self, tr_args("Try {name} again", &[("name", &name)]), false, cx),
                             self.year_button(
                                 p,
                                 "accounts-year-use",
-                                format!("Use it for {other_name}"),
+                                tr_args("Use it for {name}", &[("name", &other_name)]),
                                 true,
                                 use_for(other.id()),
                                 cx,
@@ -951,23 +949,25 @@ impl AccountsTab {
                 }
                 None => (
                     "That was another account".into(),
-                    format!(
-                        "Your browser is signed in to an account that isn't in Ghostex. Nothing has changed. Switch to {email} on Claude's page, then try again."
+                    tr_args(
+                        "Your browser is signed in to an account that isn't in Ghostex. Nothing has changed. Switch to {email} on Claude's page, then try again.",
+                        &[("email", &email)],
                     ),
                     vec![skip(self, cx), again(self, "Try again".into(), true, cx)],
                 ),
             },
             YearAccountState::Confirm => (
-                format!("Did you approve {name}?"),
-                format!(
-                    "Ghostex can't tell which account it was. Say yes only if Claude's page showed {email}."
+                tr_args("Did you approve {name}?", &[("name", &name)]),
+                tr_args(
+                    "Ghostex can't tell which account it was. Say yes only if Claude's page showed {email}.",
+                    &[("email", &email)],
                 ),
                 vec![
                     again(self, "No, try again".into(), false, cx),
                     self.year_button(
                         p,
                         "accounts-year-use",
-                        format!("Yes, it was {name}"),
+                        tr_args("Yes, it was {name}", &[("name", &name)]),
                         true,
                         use_for(id.clone()),
                         cx,
@@ -976,12 +976,13 @@ impl AccountsTab {
             ),
             YearAccountState::Failed => (
                 match &row.detail {
-                    Some(_) => format!("{name} isn't done"),
+                    Some(_) => tr_args("{name} isn't done", &[("name", &name)]),
                     None => "Claude didn't accept it".into(),
                 },
                 row.detail.clone().unwrap_or_else(|| {
-                    format!(
-                        "Nothing has changed for {name}. Try again, or skip it and come back later."
+                    tr_args(
+                        "Nothing has changed for {name}. Try again, or skip it and come back later.",
+                        &[("name", &name)],
                     )
                 }),
                 vec![skip(self, cx), again(self, "Try again".into(), true, cx)],
@@ -999,19 +1000,20 @@ impl AccountsTab {
                             Self::year_open_url(url),
                             cx,
                         ));
-                        format!(
-                            "Claude's page is open in your browser. Check that it shows {email}, then approve. If it shows another account, switch there first."
+                        tr_args(
+                            "Claude's page is open in your browser. Check that it shows {email}, then approve. If it shows another account, switch there first.",
+                            &[("email", &email)],
                         )
                     }
                     None => "Claude's page opens in your browser in a moment.".into(),
                 };
-                (format!("Approve {name}"), detail, buttons)
+                (tr_args("Approve {name}", &[("name", &name)]), detail, buttons)
             }
             // Its turn, but nothing runs: stopped, or Ghostex was restarted.
             _ => {
                 warning = false;
                 (
-                    format!("Approve {name}"),
+                    tr_args("Approve {name}", &[("name", &name)]),
                     "Claude's page opens in your browser.".into(),
                     vec![
                         skip(self, cx),
@@ -1095,8 +1097,9 @@ impl AccountsTab {
                 } else if is_ready(&state.state) {
                     (
                         ListItemStatus::Success,
-                        day(state.ends_at.as_deref())
-                            .map_or("Done".into(), |day| format!("Done, until {day}")),
+                        day(state.ends_at.as_deref()).map_or("Done".into(), |day| {
+                            tr_args("Done, until {day}", &[("day", &day)])
+                        }),
                     )
                 } else {
                     (ListItemStatus::Neutral, "Next".to_string())
@@ -1133,7 +1136,13 @@ impl AccountsTab {
         let mut parts = vec![self.year_heading(
             p,
             if many {
-                format!("Account {} of {}", at + 1, answer.round.len())
+                tr_args(
+                    "Account {number} of {count}",
+                    &[
+                        ("number", &(at + 1).to_string()),
+                        ("count", &answer.round.len().to_string()),
+                    ],
+                )
             } else {
                 "Approve in your browser".to_string()
             },
@@ -1233,7 +1242,7 @@ impl AccountsTab {
         let note = match &row.state {
             YearAccountState::Ready if until.is_none() => Some("End day not known".to_string()),
             YearAccountState::Ready if until.as_deref() != everyone || row.ends_soon => {
-                until.map(|day| format!("Until {day}"))
+                until.map(|day| tr_args("Until {day}", &[("day", &day)]))
             }
             YearAccountState::Ready => None,
             YearAccountState::Ended => Some("No longer works".to_string()),
@@ -1335,7 +1344,10 @@ impl AccountsTab {
                 )
             });
             let email = email_beside_name(account).map(|email| account_text(&email, hide));
-            let from = row.from.as_ref().map(|from| format!("Approved on {from}"));
+            let from = row
+                .from
+                .as_ref()
+                .map(|from| tr_args("Approved on {computer}", &[("computer", from)]));
             let about: Vec<String> = email.into_iter().chain(from).collect();
             v_flex()
                 .w_full()
@@ -1449,13 +1461,17 @@ impl AccountsTab {
             .collect();
         let (all, done) = (accounts.len(), ready.len());
         let everyone = shared_day(&ready);
-        let title = if done == all {
-            format!("{}, signed in for a year", counted(all, "account"))
-        } else {
-            format!(
-                "{done} of {}, signed in for a year",
-                counted(all, "account")
-            )
+        let count = all.to_string();
+        let title = match (done == all, all) {
+            (true, 1) => tr("1 account, signed in for a year").to_string(),
+            (true, _) => tr_args(
+                "{count} accounts, signed in for a year",
+                &[("count", &count)],
+            ),
+            _ => tr_args(
+                "{done} of {count}, signed in for a year",
+                &[("done", &done.to_string()), ("count", &count)],
+            ),
         };
         let account_rows: Vec<AnyElement> = accounts
             .iter()
@@ -1517,7 +1533,10 @@ impl AccountsTab {
             title,
             None,
             match everyone {
-                Some(day) => format!("Until {day}. Ghostex reminds you a month before."),
+                Some(day) => tr_args(
+                    "Until {day}. Ghostex reminds you a month before.",
+                    &[("day", &day)],
+                ),
                 None => "Approve an account and it stays signed in for a year.".to_string(),
             },
         )];
@@ -1614,7 +1633,14 @@ impl AccountsTab {
         let go = settings_sized_button(
             p,
             "accounts-year-go-back",
-            format!("Go back for {}", counted(chosen.len(), "account")),
+            if chosen.len() == 1 {
+                tr("Go back for 1 account").to_string()
+            } else {
+                tr_args(
+                    "Go back for {count} accounts",
+                    &[("count", &chosen.len().to_string())],
+                )
+            },
             None,
             None,
             SizedButtonVariant::Primary,
@@ -1672,10 +1698,9 @@ impl AccountsTab {
                 "Its normal sign-in has ended, so you sign in again on each computer".to_string()
             }
             (true, _) => "Its normal sign-in has ended, so you sign in again".to_string(),
-            _ => format!(
-                "Its normal sign-in comes back at once on {}. You sign in again on {}",
-                joined(&back),
-                joined(&over)
+            _ => tr_args(
+                "Its normal sign-in comes back at once on {computers}. You sign in again on {others}",
+                &[("computers", &joined(&back)), ("others", &joined(&over))],
             ),
         }
     }
@@ -1721,7 +1746,7 @@ impl AccountsTab {
         );
         let name = lost
             .as_ref()
-            .map_or("that computer", |lost| lost.name.as_str());
+            .map_or(tr("that computer"), |lost| lost.name.as_str());
         let opened = lost
             .as_ref()
             .is_some_and(|lost| self.year.taken_out.contains(&lost.server_id));
@@ -1746,40 +1771,51 @@ impl AccountsTab {
         );
         let mut said: Vec<String> = Vec::new();
         if !works.is_empty() {
-            said.push(format!(
-                "{} still {}. Delete it at Claude, then check again.",
-                joined(&works),
-                if works.len() == 1 { "works" } else { "work" }
-            ));
+            let names = joined(&works);
+            let names = [("names", names.as_str())];
+            said.push(if works.len() == 1 {
+                tr_args(
+                    "{names} still works. Delete it at Claude, then check again.",
+                    &names,
+                )
+            } else {
+                tr_args(
+                    "{names} still work. Delete them at Claude, then check again.",
+                    &names,
+                )
+            });
         }
         if !unknown.is_empty() {
-            said.push(format!(
-                "Claude couldn't be asked about {}.",
-                joined(&unknown)
+            said.push(tr_args(
+                "Claude couldn't be asked about {names}.",
+                &[("names", &joined(&unknown))],
             ));
         }
         if !stopped.is_empty() {
             said.push(if stopped.len() == has.len() {
-                "All of them stopped working.".to_string()
+                tr("All of them stopped working.").to_string()
             } else {
-                format!("{} stopped working.", joined(&stopped))
+                tr_args("{names} stopped working.", &[("names", &joined(&stopped))])
             });
         }
         let ids: Vec<String> = has.iter().map(|(account, _)| account.id()).collect();
         let count = has.len();
         let delete_detail = if !asking.is_empty() {
-            "Asking Claude whether the old ones stopped working…".to_string()
+            tr("Asking Claude whether the old ones stopped working…").to_string()
         } else if !said.is_empty() {
             said.join(" ")
         } else {
-            let had = lost
-                .as_ref()
-                .map(|lost| format!("{} had {}. ", lost.name, counted(count, "account")));
-            format!(
-                "{}Delete the Claude Code sign-ins of each {} on Claude's page. Ghostex then checks that the old ones really stopped working.",
-                had.as_deref().unwrap_or_default(),
-                if had.is_some() { "one" } else { "account" },
-            )
+            match (&lost, count) {
+                (None, _) => tr("Delete the Claude Code sign-ins of each account on Claude's page. Ghostex then checks that the old ones really stopped working.").to_string(),
+                (Some(lost), 1) => tr_args(
+                    "{computer} had 1 account. Delete its Claude Code sign-ins on Claude's page. Ghostex then checks that the old ones really stopped working.",
+                    &[("computer", &lost.name)],
+                ),
+                (Some(lost), _) => tr_args(
+                    "{computer} had {count} accounts. Delete the Claude Code sign-ins of each one on Claude's page. Ghostex then checks that the old ones really stopped working.",
+                    &[("computer", &lost.name), ("count", &count.to_string())],
+                ),
+            }
         };
         let open = {
             let id = lost.as_ref().map(|lost| lost.server_id.clone());
@@ -1850,8 +1886,9 @@ impl AccountsTab {
                 vec![
                     step(
                         "Which computer is gone?",
-                        format!(
-                            "Ghostex stops sending anything to {name} and tells it to drop them if it ever comes back."
+                        tr_args(
+                            "Ghostex stops sending anything to {computer} and tells it to drop them if it ever comes back.",
+                            &[("computer", name)],
                         ),
                         picker,
                     ),
@@ -1867,10 +1904,14 @@ impl AccountsTab {
                     ),
                     step(
                         "Approve your accounts again",
-                        format!(
-                            "Deleting stops your other computers too. After {} they get new sign-ins by themselves.",
-                            counted(count, "approval")
-                        ),
+                        if count == 1 {
+                            tr("Deleting stops your other computers too. After 1 approval they get new sign-ins by themselves.").to_string()
+                        } else {
+                            tr_args(
+                                "Deleting stops your other computers too. After {count} approvals they get new sign-ins by themselves.",
+                                &[("count", &count.to_string())],
+                            )
+                        },
                         again,
                     ),
                 ],
