@@ -298,6 +298,26 @@ pub(super) fn has_custom_config(db: &Connection, k: &SessionKey) -> bool {
         .is_some_and(|row| row.get("config").is_some())
 }
 
+/// Computes a content fingerprint of `from`'s Control panel config and direct change history
+/// without mutating `to`, returning `None` when `from` has no custom Control panel state.
+pub(super) fn handoff_fingerprint(db: &Connection, from: &SessionKey) -> Result<Option<String>> {
+    let row = read_metadata(db, &storage(from))?;
+    let changes_raw = read_metadata(db, &format!("{}/changes", storage(from)))?;
+    let has_config = row.get("config").is_some();
+    let has_changes = changes_raw
+        .get("changes")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| !arr.is_empty());
+    if !has_config && !has_changes {
+        return Ok(None);
+    }
+    Ok(Some(super::handoff::handoff_item_fingerprint(&[
+        "control",
+        &row.to_string(),
+        &changes_raw.to_string(),
+    ])))
+}
+
 /// Copies a coordinator's Control panel settings and direct change history onto a handoff
 /// successor while keeping `from` intact until commit so cancel/resume remain lossless.
 /// Returns `(had_config, content_fingerprint)`.

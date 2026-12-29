@@ -5,11 +5,11 @@ use crate::acp::approval::{
     AcpApprovalLevel, SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY, SESSION_ACP_APPROVAL_LEVEL_KEY,
 };
 use crate::coordinators::{
-    archive_work_item, insert_coordinator, list_work_items, next_item_number, now_iso,
-    read_coordinator, read_handoff, read_item_outcome, run_coordinator_import,
+    archive_work_item, insert_coordinator, is_v1_silenced, list_work_items, next_item_number,
+    now_iso, read_coordinator, read_handoff, read_item_outcome, run_coordinator_import,
     session_in_active_handoff, stamp_coordinator, standing_rules, upsert_item_outcome,
     write_coordinator, write_work_item, CoordinatorMemoryNote, CoordinatorVersion, ImportOptions,
-    WorkItem, WorkRequest,
+    WorkAsk, WorkEvent, WorkItem, WorkRequest, WorkWait,
 };
 use crate::security::SessionRole;
 use crate::session_needs_you::{NeedsYouItem, NeedsYouRecord};
@@ -189,6 +189,19 @@ impl V2HandoffFixture {
                 id: "R1".to_string(),
                 text: "Close all v1 coordinator gaps".to_string(),
                 at: now.clone(),
+            }],
+            asks: vec![WorkAsk {
+                tag: "Q2".to_string(),
+                text: "Approve release notes?".to_string(),
+                asked_at: now.clone(),
+                ..WorkAsk::default()
+            }],
+            waits: vec![WorkWait {
+                on: "Q2".to_string(),
+                until: String::new(),
+                since: now.clone(),
+                every: String::new(),
+                over: String::new(),
             }],
             created_at: now.clone(),
             updated_at: now.clone(),
@@ -499,6 +512,14 @@ async fn v2_handoff_cancel_after_transfer_restores_everything_atomically() {
     assert_eq!(status, StatusCode::OK, "cancel failed: {cancelled}");
     assert_eq!(cancelled["result"]["state"], "cancelled");
     assert_eq!(cancelled["result"]["restoredWorkItems"], 1);
+    assert_eq!(cancelled["result"]["successorSilenced"], true);
+    assert_eq!(cancelled["result"]["successorEditsNotCarriedBack"], true);
+    assert!(
+        cancelled["result"]["note"]
+            .as_str()
+            .is_some_and(|n| n.contains("was not brought back")),
+        "cancel response must explain successor edits are not brought back: {cancelled}"
+    );
 
     let db = crate::storage::open_gxserver_database(&fixture.state.paths).expect("db");
     let src_key = fixture.source_key();
@@ -510,8 +531,12 @@ async fn v2_handoff_cancel_after_transfer_restores_everything_atomically() {
         "cancelled"
     );
     assert!(session_in_active_handoff(&db, &src_key).is_none());
+    assert!(
+        is_v1_silenced(&db, &target_key),
+        "cancelled fresh successor must be silenced so it stops acting on copied rules"
+    );
 
-    // Open work item W3 restored with original number & R1 request; no duplicate Later items.
+    // Open work item W3 restored with original number, R1 request, Q2 ask, and Q2 wait.
     let src_open: Vec<_> = list_work_items(&db, &src_key)
         .expect("src items")
         .into_iter()
@@ -531,20 +556,29 @@ async fn v2_handoff_cancel_after_transfer_restores_everything_atomically() {
         .expect("dst items")
         .is_empty());
 
-    // Open ask Q2 is back on source.
+    // Open ask card's tag MUST match both W3's open ask tag and W3's wait on Q2!
     let repo = DomainRepository::new(&db, fixture.state.metadata.server_id.as_str());
     let src_sess = repo
         .get_session(&src_key.0, &src_key.1)
         .expect("sess")
         .expect("exists");
     let src_ny = NeedsYouRecord::of(&src_sess);
-    assert!(
-        src_ny
-            .open
-            .iter()
-            .any(|item| item.title == "Approve release notes?"),
-        "expected Q2 restored on source: {:?}",
-        src_ny.open
+    let restored_card = src_ny
+        .open
+        .iter()
+        .find(|item| item.title == "Approve release notes?")
+        .expect("expected Q2 card restored on source");
+    assert_eq!(restored_card.tag, "Q2", "card tag must stay Q2 on cancel");
+    let item_ask_tag = src_open[0]
+        .asks
+        .iter()
+        .find(|a| a.is_open())
+        .map(|a| a.tag.as_str());
+    assert_eq!(item_ask_tag, Some("Q2"), "item ask tag must match card tag");
+    assert_eq!(
+        src_open[0].waits.first().map(|w| w.on.as_str()),
+        Some("Q2"),
+        "item wait must still point to Q2"
     );
 
     // Source goal, instructions, memory, and standing rules stayed completely intact.
@@ -719,4 +753,358 @@ async fn successor_approval_level_carries_stricter_and_never_raises() {
         .unwrap_or(AcpApprovalLevel::Ask);
     assert_eq!(carried_level, AcpApprovalLevel::Ask);
     assert!(out_strict.approval_not_raised.is_none());
+}
+
+#[tokio::test]
+async fn v1_handoff_cancel_maps_parent_and_waits_back_even_after_history_eviction() {
+    let fixture = V2HandoffFixture::new(false); // v1 source: numbers renumber on transfer (W7->W1, W9->W2)
+    let src_key = fixture.source_key();
+    let now = now_iso();
+    {
+        let db = crate::storage::open_gxserver_database(&fixture.state.paths).expect("db");
+        let parent = WorkItem {
+            number: 7,
+            title: "Parent epic".to_string(),
+            status: "now".to_string(),
+            created_at: now.clone(),
+            updated_at: now.clone(),
+            ..WorkItem::default()
+        };
+        let child = WorkItem {
+            number: 9,
+            title: "Child waiting on parent".to_string(),
+            status: "waiting".to_string(),
+            parent_number: Some(7),
+            waits: vec![WorkWait {
+                on: "W7".to_string(),
+                until: String::new(),
+                since: now.clone(),
+                every: String::new(),
+                over: String::new(),
+            }],
+            created_at: now.clone(),
+            updated_at: now.clone(),
+            ..WorkItem::default()
+        };
+        write_work_item(&db, &src_key, &parent).expect("write W7");
+        write_work_item(&db, &src_key, &child).expect("write W9");
+    }
+
+    let owner_token = fixture.state.auth_token.clone();
+    let (status, prepared) = fixture
+        .call_handoff(
+            &owner_token,
+            json!({
+                "op": "prepare",
+                "fromProjectId": fixture.project,
+                "fromSessionId": fixture.source,
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "prepare failed: {prepared}");
+    let handoff_id = prepared["result"]["handoffId"]
+        .as_str()
+        .expect("handoffId")
+        .to_string();
+    let target_sid = prepared["result"]["target"]["sessionId"]
+        .as_str()
+        .expect("target sessionId")
+        .to_string();
+    let target_key = (fixture.project.clone(), target_sid);
+
+    let (status, transferred) = fixture
+        .call_handoff(
+            &owner_token,
+            json!({ "op": "transfer", "handoffId": handoff_id, "noPage": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "transfer failed: {transferred}");
+
+    // Verify transfer renumbered W7->W1 and W9->W2, then evict the transfer marker from history
+    // (simulating >40 HISTORY_KEEP edits in the successor) so cancel must rely on itemNumberMap.
+    {
+        let db = crate::storage::open_gxserver_database(&fixture.state.paths).expect("db");
+        let mut target_items = list_work_items(&db, &target_key).expect("target items");
+        assert_eq!(target_items.len(), 2);
+        assert_eq!(target_items[0].number, 1);
+        assert_eq!(target_items[1].number, 2);
+        assert_eq!(target_items[1].parent_number, Some(1));
+        assert_eq!(target_items[1].waits[0].on, "W1");
+        for item in &mut target_items {
+            item.history = (0..45)
+                .map(|i| WorkEvent {
+                    at: now.clone(),
+                    kind: "now".to_string(),
+                    text: format!("Busy update {i}"),
+                    status: item.status.clone(),
+                })
+                .collect();
+            write_work_item(&db, &target_key, item).expect("overwrite history");
+        }
+    }
+
+    let (status, cancelled) = fixture
+        .call_handoff(
+            &owner_token,
+            json!({ "op": "cancel", "handoffId": handoff_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "cancel failed: {cancelled}");
+    assert_eq!(cancelled["result"]["restoredWorkItems"], 2);
+
+    let db = crate::storage::open_gxserver_database(&fixture.state.paths).expect("db");
+    let src_open: Vec<_> = list_work_items(&db, &src_key)
+        .expect("src items")
+        .into_iter()
+        .filter(|it| it.dropped_at.is_none())
+        .collect();
+    assert_eq!(
+        src_open.len(),
+        2,
+        "expected W7 and W9 restored: {src_open:?}"
+    );
+    let restored_parent = src_open
+        .iter()
+        .find(|it| it.number == 7)
+        .expect("W7 restored");
+    let restored_child = src_open
+        .iter()
+        .find(|it| it.number == 9)
+        .expect("W9 restored");
+    assert_eq!(restored_parent.title, "Parent epic");
+    assert_eq!(
+        restored_child.parent_number,
+        Some(7),
+        "parent_number must map back from W1 to W7"
+    );
+    assert_eq!(
+        restored_child.waits.first().map(|w| w.on.as_str()),
+        Some("W7"),
+        "W1 wait must map back to W7"
+    );
+}
+
+#[tokio::test]
+async fn handoff_to_existing_target_keeps_its_words_and_resume_keeps_control_edits() {
+    // Part A: Owner prepares handoff into a pre-existing v2 coordinator that already has its own
+    // goal, standing instructions, and Control panel settings -> target keeps its own words &
+    // switches, and source's are listed under skippedPolicy.
+    let fixture = V2HandoffFixture::new(true);
+    fixture.seed_rich_state();
+    let existing_sid = fixture.add_session("Existing PM", true);
+    let existing_key = (fixture.project.clone(), existing_sid.clone());
+    {
+        let db = crate::storage::open_gxserver_database(&fixture.state.paths).expect("db");
+        let mut dst = read_coordinator(&db, &existing_key.0, &existing_key.1)
+            .expect("read")
+            .expect("exists");
+        dst.goal = "Keep existing target goal".to_string();
+        dst.instructions = "Keep existing target instructions".to_string();
+        write_coordinator(&db, &dst).expect("write");
+        let control_key = format!(
+            "coordinatorControl/v1/{}/{}",
+            existing_key.0, existing_key.1
+        );
+        db.execute(
+            "INSERT INTO metadata (key, value, updatedAt) VALUES (?1, ?2, ?3)",
+            rusqlite::params![
+                control_key,
+                json!({ "config": { "reminders": true } }).to_string(),
+                now_iso()
+            ],
+        )
+        .expect("seed existing control");
+    }
+
+    let owner_token = fixture.state.auth_token.clone();
+    let (status, prepared) = fixture
+        .call_handoff(
+            &owner_token,
+            json!({
+                "op": "prepare",
+                "fromProjectId": fixture.project,
+                "fromSessionId": fixture.source,
+                "toProjectId": fixture.project,
+                "toSessionId": existing_sid,
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "prepare failed: {prepared}");
+    let hid = prepared["result"]["handoffId"]
+        .as_str()
+        .expect("handoffId")
+        .to_string();
+    let (status, transferred) = fixture
+        .call_handoff(
+            &owner_token,
+            json!({ "op": "transfer", "handoffId": hid, "noPage": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "transfer failed: {transferred}");
+    let sp = &transferred["result"]["import"]["skippedPolicy"];
+    assert_eq!(sp["goalSkipped"], true);
+    assert!(sp["instructionsCharsSkipped"].as_u64().unwrap_or(0) > 0);
+    assert_eq!(sp["controlSettingsSkipped"], true);
+    {
+        let db = crate::storage::open_gxserver_database(&fixture.state.paths).expect("db");
+        let dst = read_coordinator(&db, &existing_key.0, &existing_key.1)
+            .expect("read")
+            .expect("exists");
+        assert_eq!(dst.goal, "Keep existing target goal");
+        assert_eq!(dst.instructions, "Keep existing target instructions");
+        let cfg = crate::coordinators::control::config(&db, &existing_key).expect("cfg");
+        assert_eq!(cfg.reminders, Some(true));
+    }
+
+    // Part B: On a fresh successor, editing Control panel after transfer is NOT overwritten by resume.
+    let fixture2 = V2HandoffFixture::new(true);
+    fixture2.seed_rich_state();
+    let owner2 = fixture2.state.auth_token.clone();
+    let (status, prep2) = fixture2
+        .call_handoff(
+            &owner2,
+            json!({
+                "op": "prepare",
+                "fromProjectId": fixture2.project,
+                "fromSessionId": fixture2.source,
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "prep2 failed: {prep2}");
+    let hid2 = prep2["result"]["handoffId"]
+        .as_str()
+        .expect("hid2")
+        .to_string();
+    let succ2 = (
+        fixture2.project.clone(),
+        prep2["result"]["target"]["sessionId"]
+            .as_str()
+            .expect("succ2")
+            .to_string(),
+    );
+    let (status, tr2) = fixture2
+        .call_handoff(
+            &owner2,
+            json!({ "op": "transfer", "handoffId": hid2, "noPage": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "tr2 failed: {tr2}");
+    {
+        let db = crate::storage::open_gxserver_database(&fixture2.state.paths).expect("db");
+        let cfg = crate::coordinators::control::config(&db, &succ2).expect("cfg");
+        assert_eq!(cfg.reminders, Some(false));
+        let control_key = format!("coordinatorControl/v1/{}/{}", succ2.0, succ2.1);
+        db.execute(
+            "UPDATE metadata SET value = ?2 WHERE key = ?1",
+            rusqlite::params![
+                control_key,
+                json!({ "config": { "reminders": true, "autoHeal": true } }).to_string()
+            ],
+        )
+        .expect("user edits successor control");
+    }
+    let (status, resumed) = fixture2
+        .call_handoff(
+            &owner2,
+            json!({ "op": "resume", "handoffId": hid2, "noPage": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "resume failed: {resumed}");
+    {
+        let db = crate::storage::open_gxserver_database(&fixture2.state.paths).expect("db");
+        let cfg = crate::coordinators::control::config(&db, &succ2).expect("cfg after resume");
+        assert_eq!(
+            cfg.reminders,
+            Some(true),
+            "resume must not overwrite user's Control panel edits in successor"
+        );
+    }
+}
+
+#[tokio::test]
+async fn successor_approval_level_never_raises_for_terminal_and_native_commands() {
+    let fixture = V2HandoffFixture::new(true);
+    // Configure the computer/project default level to Skip permissions so default launches get
+    // `--dangerously-skip-permissions` (Terminal) / `--approval-level full-access` (Native).
+    let settings_path = crate::shared_settings_file::shared_settings_path(&fixture.state.paths);
+    std::fs::write(
+        &settings_path,
+        json!({
+            "agentPermissionLevel": "skip-permissions",
+            "agentPermissionLevelConfirmedAt": "2026-12-29T00:00:00Z",
+        })
+        .to_string(),
+    )
+    .expect("write skip-permissions settings");
+
+    let db = crate::storage::open_gxserver_database(&fixture.state.paths).expect("db");
+    let repo = DomainRepository::new(&db, fixture.state.metadata.server_id.as_str());
+    let project = repo
+        .get_project(&fixture.project)
+        .expect("get project")
+        .expect("project");
+
+    let strict_source = json!({
+        "agentId": "claude",
+        "launchSettings": {
+            "acceptAllMode": "disabled",
+        }
+    });
+
+    // 1. Terminal launch (`acpActive: false`): command must NOT contain `--dangerously-skip-permissions`.
+    let mut term_req = Map::new();
+    term_req.insert("projectId".into(), json!(fixture.project));
+    term_req.insert("title".into(), json!("Terminal Successor"));
+    term_req.insert("agentId".into(), json!("claude"));
+    term_req.insert(crate::acp::SESSION_ACP_ACTIVE_KEY.into(), json!(false));
+    term_req.insert(
+        "coordinator".into(),
+        json!({ "goal": "", "instructions": "", "firstRequest": "" }),
+    );
+    let term_prepared = crate::server::prepare_coordinator_create_params(&term_req).expect("prep");
+    let term_out = crate::coordinators::create_successor_session_params(
+        &db,
+        &project,
+        &strict_source,
+        &term_prepared,
+    )
+    .expect("terminal successor params");
+    let term_cmd = term_out
+        .create_params
+        .pointer("/launchSettings/agentLaunchPlan/command")
+        .and_then(Value::as_str)
+        .expect("terminal command");
+    assert!(
+        !term_cmd.contains("--dangerously-skip-permissions"),
+        "Terminal successor must not widen to skip-permissions when source had acceptAllMode=disabled: {term_cmd}"
+    );
+
+    // 2. Native launch (`acpActive: true`): command must NOT contain `--approval-level full-access`.
+    let mut native_req = Map::new();
+    native_req.insert("projectId".into(), json!(fixture.project));
+    native_req.insert("title".into(), json!("Native Successor"));
+    native_req.insert("agentId".into(), json!("claude"));
+    native_req.insert(crate::acp::SESSION_ACP_ACTIVE_KEY.into(), json!(true));
+    native_req.insert(
+        "coordinator".into(),
+        json!({ "goal": "", "instructions": "", "firstRequest": "" }),
+    );
+    let native_prepared =
+        crate::server::prepare_coordinator_create_params(&native_req).expect("prep");
+    let native_out = crate::coordinators::create_successor_session_params(
+        &db,
+        &project,
+        &strict_source,
+        &native_prepared,
+    )
+    .expect("native successor params");
+    let native_cmd = native_out
+        .create_params
+        .pointer("/launchSettings/agentLaunchPlan/command")
+        .and_then(Value::as_str)
+        .expect("native command");
+    assert!(
+        !native_cmd.contains("full-access"),
+        "Native successor must not widen to full-access when source had acceptAllMode=disabled: {native_cmd}"
+    );
 }

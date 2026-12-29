@@ -53,6 +53,7 @@ pub(super) fn build_dest_tag_state(
     root_dir: &Path,
     db: &Connection,
     dest_key: &SessionKey,
+    cancel_restore: bool,
 ) -> Result<TransferTagState, DomainStateError> {
     let mut state = TransferTagState::default();
     let mut add = |raw: &str| {
@@ -62,7 +63,13 @@ pub(super) fn build_dest_tag_state(
         }
     };
     for item in list_work_items(db, dest_key)? {
+        if cancel_restore && item.dropped_at.is_some() {
+            continue;
+        }
         for ask in &item.asks {
+            if cancel_restore && !ask.is_open() {
+                continue;
+            }
             add(&ask.tag);
         }
     }
@@ -71,12 +78,17 @@ pub(super) fn build_dest_tag_state(
     }
     // The chat's own reading below is in memory only: gone after a start, until its first sweep.
     for entry in crate::session_chat_resources::read_entries(db, &dest_key.0, &dest_key.1) {
+        if cancel_restore && entry.status != "waiting" {
+            continue;
+        }
         entry.tags.iter().for_each(|tag| add(tag));
     }
-    for tag in crate::session_chat_open_questions::asked_question_tags(&dest_key.0, &dest_key.1)
-        .into_keys()
-    {
-        add(&tag);
+    if !cancel_restore {
+        for tag in crate::session_chat_open_questions::asked_question_tags(&dest_key.0, &dest_key.1)
+            .into_keys()
+        {
+            add(&tag);
+        }
     }
     for tag in
         crate::session_chat_open_questions::published_page_tags(root_dir, db, dest_key).into_keys()
