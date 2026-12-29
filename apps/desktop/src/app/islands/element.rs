@@ -216,7 +216,10 @@ impl IslandsStage {
         #[cfg(not(target_os = "macos"))]
         {
             let held = self.held.is_some() || self.scene.dragging();
-            self.pictures.borrow_mut().zoomed(frame.overview, held);
+            let back = !self.scene.in_overview();
+            self.pictures
+                .borrow_mut()
+                .zoomed(frame.overview, held, back, focused);
         }
         for island in &frame.islands {
             strip = strip.children(self.island(island, &frame, window, cx));

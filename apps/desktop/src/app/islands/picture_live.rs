@@ -10,6 +10,9 @@
 //! where a picture fails, an island has its card (card.rs). What a chat says in the overview shows
 //! in a new picture a moment later, so it costs nothing while all is quiet, and all pictures go with
 //! the first frame at full size.
+//!
+//! In the overview a picture is about as big as it is shown. So on the way back the focused chat
+//! gets a whole one at once, and then, one a frame, the others that stay in view.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -32,6 +35,8 @@ use crate::app::helpers::workspace_column_background;
 const FRESH: Duration = Duration::from_millis(250);
 /// How far out the zoom is when the chats that were not on screen get their pictures.
 const ALL_BUT_OUT: f32 = 0.97;
+/// How big the islands are on the way back when those still in view, but not focused, get sharp ones.
+const NEAR: f32 = 0.4;
 
 /// One chat, terminal or page to draw.
 pub(super) struct Look<'a> {
@@ -95,6 +100,10 @@ pub(super) struct Pictures {
     shown: HashSet<ContentId>,
     /// The zoom is all but over and nothing is held.
     still: bool,
+    /// The zoom goes back in.
+    back: bool,
+    /// Whose sharp picture comes before the others' on the way back.
+    first: Option<ContentId>,
     /// This frame has laid out the one chat it may for the sake of its picture.
     spent: bool,
     /// The chats are drawn small.
@@ -148,9 +157,29 @@ impl Pictures {
         self.due = None;
     }
 
-    /// How far out this frame is, and whether something is held or pinched in it.
-    pub(super) fn zoomed(&mut self, out: f32, held: bool) {
-        self.still = out >= ALL_BUT_OUT && !held;
+    /// How far out this frame is, whether something is held or pinched in it, and whether it is on
+    /// the way back to `focused`.
+    pub(super) fn zoomed(&mut self, out: f32, held: bool, back: bool, focused: Option<ContentId>) {
+        self.still = out >= ALL_BUT_OUT && !held && !back;
+        self.back = back;
+        self.first = focused.filter(|_| back);
+    }
+
+    /// Whether a picture that is too small for this frame is worth drawing again on the way back.
+    fn is_wanted_sharp(&self, look: &Look, window: &Window) -> bool {
+        if !self.back {
+            return false;
+        }
+        let blurs = |id| {
+            let picture = self.kept.get(&id);
+            picture.is_some_and(|picture| !picture.failed.get() && !picture.is_sharp_at(1.0))
+        };
+        if self.first.is_some_and(blurs) {
+            return self.first == Some(look.id);
+        }
+        let shown = Bounds::new(look.place.origin, look.place.size * look.scale);
+        let view = Bounds::new(Default::default(), window.viewport_size());
+        look.scale >= NEAR && view.intersects(&shown) && blurs(look.id)
     }
 
     /// Returns how soon another frame is due.
@@ -202,7 +231,7 @@ impl Pictures {
         }
         let record = self.wants_recording(&look, window, cx);
         // Taken while the zoom is on its way, so it was on screen before.
-        let owed = record && !self.still;
+        let owed = record && !self.still && !self.back;
         let nothing = || div().size_full().into_any_element();
         let Some(picture) = self.kept.get(&look.id) else {
             return nothing();
@@ -269,7 +298,8 @@ impl Pictures {
             }
             // At rest it is as big as it is shown, which can be more than when it was taken.
             let sharp = !self.still || picture.is_sharp_at(look.scale);
-            if picture.is_there() && same_size(picture.size, size) {
+            let wanted = self.is_wanted_sharp(look, window);
+            if picture.is_there() && same_size(picture.size, size) && !wanted {
                 if !picture.stale && sharp {
                     return false;
                 }
@@ -301,7 +331,7 @@ impl Pictures {
             }
             return false;
         }
-        if !self.still && !self.owed.contains(&id) {
+        if !self.still && !self.owed.contains(&id) && !self.is_wanted_sharp(look, window) {
             // The strip is drawn again anyway while it moves.
             return false;
         }
