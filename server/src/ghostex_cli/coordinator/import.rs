@@ -255,13 +255,22 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
     }
 
     let policy = &result["skippedPolicy"];
-    println!(
-        "Not copied: {} chars standing instructions, {} memory rule(s), {} chars playbook overrides, {} section override(s).",
-        policy["instructionsCharsSkipped"].as_u64().unwrap_or(0),
-        policy["memoryRulesSkipped"].as_u64().unwrap_or(0),
-        policy["playbookOverridesCharsSkipped"].as_u64().unwrap_or(0),
-        policy["sectionOverridesSkipped"].as_u64().unwrap_or(0),
-    );
+    if let Some(lines) = policy["lines"].as_array().filter(|arr| !arr.is_empty()) {
+        println!("Left behind:");
+        for line in lines {
+            if let Some(text) = line.as_str() {
+                println!("  - {text}");
+            }
+        }
+    } else {
+        println!(
+            "Not copied: {} chars standing instructions, {} memory rule(s), {} chars playbook overrides, {} section override(s).",
+            policy["instructionsCharsSkipped"].as_u64().unwrap_or(0),
+            policy["memoryRulesSkipped"].as_u64().unwrap_or(0),
+            policy["playbookOverridesCharsSkipped"].as_u64().unwrap_or(0),
+            policy["sectionOverridesSkipped"].as_u64().unwrap_or(0),
+        );
+    }
 
     if let Some(page) = result["summaryPage"].as_object() {
         let title = page

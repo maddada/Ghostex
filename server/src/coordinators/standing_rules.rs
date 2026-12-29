@@ -372,9 +372,9 @@ pub fn copy_standing_rules_for_handoff(
         if already {
             continue;
         }
+        rule.confirm_tag.clear();
+        rule.confirm_session_id.clear();
         if !rule.confirmed {
-            rule.confirm_tag.clear();
-            rule.confirm_session_id.clear();
             rule.confirmed_at.clear();
         }
         target.next_id += 1;

@@ -216,7 +216,7 @@ pub(super) fn rekey_rows(
     moves: &[(String, String)],
 ) -> Result<(), DomainStateError> {
     let mut moved_coordinators: Vec<(String, String)> = Vec::new();
-    let write = || -> rusqlite::Result<()> {
+    let mut write = || -> rusqlite::Result<()> {
         let pairs = session_key_columns(db)?;
         db.execute_batch("PRAGMA defer_foreign_keys = ON;")?;
         let now = crate::coordinators::now_iso();

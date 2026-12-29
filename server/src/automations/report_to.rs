@@ -106,7 +106,7 @@ pub(crate) fn list_automations_reporting_to_session(
     session_id: &str,
 ) -> Result<Vec<(String, String)>, DomainStateError> {
     let mut stmt = db
-        .prepare("SELECT id, name, reportToJson FROM automations WHERE reportToJson IS NOT NULL ORDER BY name, id")
+        .prepare("SELECT automationId, name, reportToJson FROM automations WHERE reportToJson IS NOT NULL ORDER BY name, automationId")
         .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;
     let rows = stmt
         .query_map([], |row| {
@@ -153,7 +153,7 @@ pub(crate) fn repoint_automations_reporting_to_session(
         return Ok(Vec::new());
     }
     let mut stmt = db
-        .prepare("SELECT id, name, reportToJson FROM automations WHERE reportToJson IS NOT NULL ORDER BY name, id")
+        .prepare("SELECT automationId, name, reportToJson FROM automations WHERE reportToJson IS NOT NULL ORDER BY name, automationId")
         .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;
     let rows: Vec<(String, String, Option<String>)> = stmt
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
@@ -190,7 +190,7 @@ pub(crate) fn repoint_automations_reporting_to_session(
         let payload = serde_json::to_string(&updated)
             .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;
         db.execute(
-            "UPDATE automations SET reportToJson = ?2, updatedAt = ?3 WHERE id = ?1",
+            "UPDATE automations SET reportToJson = ?2, updatedAt = ?3 WHERE automationId = ?1",
             params![id, payload, now],
         )
         .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;

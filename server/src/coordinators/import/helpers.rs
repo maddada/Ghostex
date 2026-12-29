@@ -474,12 +474,25 @@ pub(super) fn parse_bold_bullet(line: &str) -> Option<(String, String)> {
     Some((head.to_string(), tail.to_string()))
 }
 
-pub(super) fn build_skipped_policy(
-    db: &Connection,
-    source: &CoordinatorRecord,
-    source_key: &SessionKey,
-    memory_rules_skipped: usize,
-) -> Value {
+pub(super) struct SkippedPolicyContext<'a> {
+    pub(super) source: &'a CoordinatorRecord,
+    pub(super) source_key: &'a SessionKey,
+    pub(super) memory_rules_skipped: usize,
+    pub(super) goal_moved: bool,
+    pub(super) instructions_moved: bool,
+    pub(super) standing_rules_moved: bool,
+    pub(super) control_settings_moved: bool,
+    pub(super) item_outcomes_skipped: usize,
+    pub(super) work_numbers_reset: bool,
+    pub(super) finished_work_left_behind: usize,
+    pub(super) automations_on_source: &'a [(String, String)],
+    pub(super) automations_move_on_commit: bool,
+    pub(super) model_fallback: Option<&'a super::super::v2_rollout::ModelFallbackInfo>,
+    pub(super) approval_not_raised: Option<&'a str>,
+    pub(super) v2_full_handoff: bool,
+}
+
+pub(super) fn build_skipped_policy(db: &Connection, ctx: &SkippedPolicyContext<'_>) -> Value {
     let raw_playbooks: Option<String> = db
         .query_row(
             "SELECT value FROM metadata WHERE key = ?1",
@@ -493,38 +506,160 @@ pub(super) fn build_skipped_policy(
         .as_deref()
         .and_then(|s| serde_json::from_str(s).ok())
         .unwrap_or_else(|| json!({}));
-    let global_overrides_chars = parsed_pb
-        .pointer("/overrides/text")
-        .and_then(Value::as_str)
-        .map(|s| s.trim().chars().count())
-        .unwrap_or(0);
-    let global_section_overrides = parsed_pb
-        .get("sectionOverrides")
-        .and_then(Value::as_object)
-        .map(Map::len)
-        .unwrap_or(0);
-    let project_section_overrides = parsed_pb
-        .pointer(&format!("/projectSectionOverrides/{}", source_key.0))
-        .and_then(Value::as_object)
-        .map(Map::len)
-        .unwrap_or(0);
-    let legacy_copy_present = parsed_pb
-        .pointer(&format!("/projects/{}/text", source_key.0))
-        .and_then(Value::as_str)
-        .is_some_and(|s| !s.trim().is_empty())
-        || parsed_pb
-            .pointer("/all/text")
+    let global_overrides_chars = if ctx.v2_full_handoff {
+        0
+    } else {
+        parsed_pb
+            .pointer("/overrides/text")
             .and_then(Value::as_str)
-            .is_some_and(|s| !s.trim().is_empty());
+            .map(|s| s.trim().chars().count())
+            .unwrap_or(0)
+    };
+    let global_section_overrides = if ctx.v2_full_handoff {
+        0
+    } else {
+        parsed_pb
+            .get("sectionOverrides")
+            .and_then(Value::as_object)
+            .map(Map::len)
+            .unwrap_or(0)
+    };
+    let project_section_overrides = if ctx.v2_full_handoff {
+        0
+    } else {
+        parsed_pb
+            .pointer(&format!("/projectSectionOverrides/{}", ctx.source_key.0))
+            .and_then(Value::as_object)
+            .map(Map::len)
+            .unwrap_or(0)
+    };
+    let legacy_copy_present = !ctx.v2_full_handoff
+        && (parsed_pb
+            .pointer(&format!("/projects/{}/text", ctx.source_key.0))
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty())
+            || parsed_pb
+                .pointer("/all/text")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty()));
 
-    json!({
-        "goalSkipped": !source.goal.trim().is_empty(),
-        "instructionsCharsSkipped": source.instructions.trim().chars().count(),
-        "memoryRulesSkipped": memory_rules_skipped,
+    let goal_skipped = !ctx.goal_moved && !ctx.source.goal.trim().is_empty();
+    let instructions_chars_skipped = if ctx.instructions_moved {
+        0
+    } else {
+        ctx.source.instructions.trim().chars().count()
+    };
+    let standing_rules_skipped = if ctx.standing_rules_moved {
+        0
+    } else {
+        super::super::standing_rules::read_standing_rules(db, ctx.source_key).len()
+    };
+    let control_settings_skipped =
+        !ctx.control_settings_moved && super::super::control::has_custom_config(db, ctx.source_key);
+    let automations_left_behind: Vec<Value> = if ctx.automations_move_on_commit {
+        Vec::new()
+    } else {
+        ctx.automations_on_source
+            .iter()
+            .map(|(id, name)| json!({ "id": id, "name": name }))
+            .collect()
+    };
+    let automations_moving_on_commit: Vec<Value> = if ctx.automations_move_on_commit {
+        ctx.automations_on_source
+            .iter()
+            .map(|(id, name)| json!({ "id": id, "name": name }))
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let mut lines: Vec<String> = Vec::new();
+    if goal_skipped {
+        lines.push("Coordinator goal".to_string());
+    }
+    if instructions_chars_skipped > 0 {
+        lines.push(format!(
+            "Standing instructions ({instructions_chars_skipped} chars)"
+        ));
+    }
+    if ctx.memory_rules_skipped > 0 {
+        lines.push(format!(
+            "Memory notes/rules ({})",
+            plural(ctx.memory_rules_skipped, "note")
+        ));
+    }
+    if standing_rules_skipped > 0 {
+        lines.push(format!(
+            "Coordinator standing rules ({})",
+            plural(standing_rules_skipped, "rule")
+        ));
+    }
+    if control_settings_skipped {
+        lines.push("Control panel settings".to_string());
+    }
+    if ctx.item_outcomes_skipped > 0 {
+        lines.push(format!(
+            "Work item targets and \"done when\" criteria ({})",
+            plural(ctx.item_outcomes_skipped, "item")
+        ));
+    }
+    if ctx.work_numbers_reset {
+        lines.push("Work item numbers start again at W1".to_string());
+    }
+    if ctx.finished_work_left_behind > 0 {
+        lines.push(format!(
+            "Finished work stays in the old chat ({})",
+            plural(ctx.finished_work_left_behind, "item")
+        ));
+    }
+    let section_overrides = global_section_overrides + project_section_overrides;
+    if global_overrides_chars > 0 || section_overrides > 0 || legacy_copy_present {
+        lines.push(format!(
+            "Playbook overrides ({global_overrides_chars} chars, {section_overrides} section overrides)"
+        ));
+    }
+    if !automations_left_behind.is_empty() {
+        let names: Vec<&str> = ctx
+            .automations_on_source
+            .iter()
+            .map(|(_, name)| name.as_str())
+            .collect();
+        lines.push(format!(
+            "Automations reporting to the old chat ({}): {}",
+            names.len(),
+            names.join(", ")
+        ));
+    }
+    if let Some(desc) = ctx.model_fallback.and_then(|fb| fb.describe()) {
+        lines.push(desc);
+    }
+    if let Some(notice) = ctx.approval_not_raised {
+        lines.push(notice.to_string());
+    }
+
+    let mut out = json!({
+        "goalSkipped": goal_skipped,
+        "instructionsCharsSkipped": instructions_chars_skipped,
+        "memoryRulesSkipped": ctx.memory_rules_skipped,
         "playbookOverridesCharsSkipped": global_overrides_chars,
-        "sectionOverridesSkipped": global_section_overrides + project_section_overrides,
+        "sectionOverridesSkipped": section_overrides,
         "legacyPlaybookCopySkipped": legacy_copy_present,
-    })
+        "standingRulesSkipped": standing_rules_skipped,
+        "controlSettingsSkipped": control_settings_skipped,
+        "itemOutcomesSkipped": ctx.item_outcomes_skipped,
+        "workNumbersReset": ctx.work_numbers_reset,
+        "finishedWorkLeftBehind": ctx.finished_work_left_behind,
+        "automationsLeftBehind": automations_left_behind,
+        "automationsMovingOnCommit": automations_moving_on_commit,
+        "lines": lines,
+    });
+    if let Some(fb) = ctx.model_fallback {
+        out["modelFallback"] = json!(fb);
+    }
+    if let Some(notice) = ctx.approval_not_raised {
+        out["approvalNotRaised"] = json!(notice);
+    }
+    out
 }
 
 /// Fallback for ancient v1 databases that still contain open `coordinator_board_items` rows not
@@ -735,6 +870,7 @@ pub(super) fn render_import_summary_html(
     skipped_sleeping: &[Value],
     left_resolved_or_closed: usize,
     skipped_policy: &Value,
+    v2_state_moved: Option<&Value>,
     warnings: &[String],
 ) -> String {
     let mut chips = Vec::new();
@@ -766,9 +902,66 @@ pub(super) fn render_import_summary_html(
     if !scheduled_reminders.is_empty() {
         chips.push(plural(scheduled_reminders.len(), "scheduled reminder"));
     }
-    chips.push("0 rules copied".to_string());
+    if v2_state_moved.is_some() {
+        chips.push("v2 settings moved".to_string());
+    } else {
+        chips.push("0 rules copied".to_string());
+    }
 
     let mut sections = String::new();
+
+    if let Some(moved_v2) = v2_state_moved {
+        let mut items = Vec::new();
+        if moved_v2["goal"] == true {
+            items.push("Coordinator goal".to_string());
+        }
+        if moved_v2["instructions"] == true {
+            items.push("Standing instructions".to_string());
+        }
+        let notes = moved_v2["memoryNotes"].as_u64().unwrap_or(0) as usize;
+        if notes > 0 {
+            items.push(format!("Memory notes ({})", plural(notes, "note")));
+        }
+        let rules = moved_v2["standingRules"].as_u64().unwrap_or(0) as usize;
+        if rules > 0 {
+            items.push(format!("Standing rules ({})", plural(rules, "rule")));
+        }
+        if moved_v2["controlSettings"] == true {
+            items.push("Control panel settings".to_string());
+        }
+        let outcomes = moved_v2["itemOutcomes"].as_u64().unwrap_or(0) as usize;
+        if outcomes > 0 {
+            items.push(format!(
+                "Item targets and \"done when\" criteria ({})",
+                plural(outcomes, "item")
+            ));
+        }
+        if moved_v2["numbersPreserved"] == true && !work_items.is_empty() {
+            items.push("Work item numbers preserved".to_string());
+        }
+        if let Some(autos) = skipped_policy["automationsMovingOnCommit"]
+            .as_array()
+            .filter(|a| !a.is_empty())
+        {
+            let names: Vec<&str> = autos.iter().filter_map(|a| a["name"].as_str()).collect();
+            if !names.is_empty() {
+                items.push(format!(
+                    "Automations moving on commit ({}): {}",
+                    names.len(),
+                    names.join(", ")
+                ));
+            }
+        }
+        if !items.is_empty() {
+            sections.push_str(
+                "  <section class=\"imp-sec\">\n    <h2>Coordinator state moved</h2>\n    <ul class=\"imp-list\">\n",
+            );
+            for line in &items {
+                sections.push_str(&format!("      <li>{}</li>\n", esc_html(line)));
+            }
+            sections.push_str("    </ul>\n  </section>\n");
+        }
+    }
 
     if !work_items.is_empty() {
         sections.push_str(&format!(
@@ -1034,28 +1227,16 @@ pub(super) fn render_import_summary_html(
         sections.push_str("    </ul>\n  </section>\n");
     }
 
-    // Left behind (never copied)
-    let instr_chars = skipped_policy["instructionsCharsSkipped"]
-        .as_u64()
-        .unwrap_or(0);
-    let rules_skipped = skipped_policy["memoryRulesSkipped"].as_u64().unwrap_or(0);
-    let pb_chars = skipped_policy["playbookOverridesCharsSkipped"]
-        .as_u64()
-        .unwrap_or(0);
-    let sec_overrides = skipped_policy["sectionOverridesSkipped"]
-        .as_u64()
-        .unwrap_or(0);
-    let goal_skipped = skipped_policy["goalSkipped"].as_bool().unwrap_or(false);
-    let mut left_lines = vec![
-        format!("Standing instructions: skipped ({instr_chars} chars)"),
-        format!("Memory rules: skipped ({rules_skipped} notes)"),
-        format!(
-            "Playbook overrides: skipped ({pb_chars} chars, {sec_overrides} section overrides)"
-        ),
-    ];
-    if goal_skipped {
-        left_lines.push("Coordinator goal: skipped".to_string());
-    }
+    // Left behind
+    let mut left_lines: Vec<String> = skipped_policy["lines"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
     if left_resolved_or_closed > 0 {
         left_lines.push(format!(
             "Resolved or closed threads left on {}: {}",
@@ -1069,11 +1250,13 @@ pub(super) fn render_import_summary_html(
             skipped_sleeping.len()
         ));
     }
-    sections.push_str("  <section class=\"imp-sec imp-muted-sec\">\n    <h2>Not copied</h2>\n    <ul class=\"imp-list\">\n");
-    for line in &left_lines {
-        sections.push_str(&format!("      <li>{}</li>\n", esc_html(line)));
+    if !left_lines.is_empty() {
+        sections.push_str("  <section class=\"imp-sec imp-muted-sec\">\n    <h2>Left behind</h2>\n    <ul class=\"imp-list\">\n");
+        for line in &left_lines {
+            sections.push_str(&format!("      <li>{}</li>\n", esc_html(line)));
+        }
+        sections.push_str("    </ul>\n  </section>\n");
     }
-    sections.push_str("    </ul>\n  </section>\n");
 
     if !warnings.is_empty() {
         sections.push_str(
@@ -1089,6 +1272,15 @@ pub(super) fn render_import_summary_html(
         .iter()
         .map(|c| format!("<span class=\"gx-chip\">{}</span>", esc_html(c)))
         .collect();
+    let lede = if v2_state_moved.is_some() {
+        format!(
+            "Moved coordinator settings and open work from {source_title} ({source_ref}, Coordinator {source_version}). Finished work stays in the old chat."
+        )
+    } else {
+        format!(
+            "Moved open work from {source_title} ({source_ref}, Coordinator {source_version}). See Left behind below for everything that stayed in the old chat."
+        )
+    };
 
     format!(
         "<!doctype html>
@@ -1114,7 +1306,7 @@ pub(super) fn render_import_summary_html(
   <header>
     <span class=\"gx-eyebrow\">Coordinator import</span>
     <h1>{title}</h1>
-    <p class=\"gx-lede\">Moved open work from {src_title} ({src_ref}, Coordinator {src_ver}). Instructions, memory rules and playbook overrides were left behind.</p>
+    <p class=\"gx-lede\">{lede}</p>
     <div class=\"gx-chips\">{chips_html}</div>
   </header>
 {sections}</gx-page>
@@ -1122,8 +1314,6 @@ pub(super) fn render_import_summary_html(
 </html>
 ",
         title = esc_html(page_title),
-        src_title = esc_html(source_title),
-        src_ref = esc_html(source_ref),
-        src_ver = esc_html(source_version),
+        lede = esc_html(&lede),
     )
 }

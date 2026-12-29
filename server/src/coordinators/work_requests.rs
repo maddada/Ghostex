@@ -1934,30 +1934,28 @@ pub(crate) fn restore_transferred_items_on_cancel(
 ) -> Result<usize, DomainStateError> {
     let dest_items = list_work_items(db, dest_key)?;
     let source_items = list_work_items(db, source_key)?;
-    let source_by_num: HashMap<i64, WorkItem> = source_items
-        .into_iter()
-        .map(|it| (it.number, it))
-        .collect();
+    let source_by_num: HashMap<i64, WorkItem> =
+        source_items.into_iter().map(|it| (it.number, it)).collect();
     let mut restored = 0usize;
     let marker = format!("Transferred from {} (", source_key.1);
     for mut item in dest_items {
         if item.dropped_at.is_some() {
             continue;
         }
-        let orig_num = item
-            .history
-            .iter()
-            .rev()
-            .find_map(|ev| {
-                let rest = ev.text.strip_prefix(&marker)?;
-                let old_ref = rest.strip_suffix(')')?;
-                item_number_of(old_ref)
-            })
-            .unwrap_or(item.number);
+        let Some(orig_num) = item.history.iter().rev().find_map(|ev| {
+            let rest = ev.text.strip_prefix(&marker)?;
+            let old_ref = rest.strip_suffix(')')?;
+            item_number_of(old_ref)
+        }) else {
+            continue;
+        };
         let dest_num = item.number;
         item.number = orig_num;
         item.dropped_at = None;
         item.updated_at = now.to_string();
+        if let Some(orig_src) = source_by_num.get(&orig_num) {
+            item.requests = orig_src.requests.clone();
+        }
         push_bounded_history(
             &mut item.history,
             WorkEvent {
@@ -1979,6 +1977,16 @@ pub(crate) fn restore_transferred_items_on_cancel(
         .map_err(sql_error)?;
         restored += 1;
     }
+    db.execute(
+        "UPDATE coordinator_user_requests SET skippedReason = '', skippedAt = NULL \
+         WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 AND skippedReason = ?3",
+        params![
+            source_key.0,
+            source_key.1,
+            format!("Transferred to {}", dest_key.1)
+        ],
+    )
+    .map_err(sql_error)?;
     Ok(restored)
 }
 

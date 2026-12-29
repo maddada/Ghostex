@@ -1,6 +1,9 @@
 //! Coordinators v2 rollout state, v1/v2 version pinning, one-time notice tracking, queued
 //! idle conversion, and one-step v1 -> v2 coordinator upgrade.
 //!
+//! CDXC:Coordinators 2026-12-29 DECISION:
+//! User, on moving a v2 coordinator to a new v2 on the same computer (Q3584 "Everything but the finished work"): "i want v2 copy to another v2 to please migrate almost everything because this case there's no reason to do this". For a v2 source, `handoff` moves goal, instructions, memory notes, standing rules (keeping unconfirmed rules unconfirmed), Control panel settings, item targets/"done when", automations targeting the old chat, and open work keeping its numbers (counting above the old chat's highest number including archive); finished work stays in the old chat and the move says all it leaves behind. Supersedes the 2026-12-09 data-only rule for v2 sources only; from a v1 source (`upgrade`, `import`, or `handoff` from v1), goal, standing instructions, memory rules, and playbook overrides still stay behind.
+//!
 //! CDXC:Coordinators 2026-12-09 DECISION:
 //! User moved from a v1 coordinator to v2 by starting v2, importing v1's open work (data only,
 //! never v1 instructions/playbook), telling v1 to stop taking new work and forward anything new to
@@ -1244,15 +1247,111 @@ pub(super) fn populate_successor_session_create_params(
     }
 }
 
-/// Builds `create_agent_session_params_for_project` for a successor coordinator, falling back
-/// cleanly if a carried model or effort is no longer accepted by the agent launch validator.
-pub(super) fn create_successor_session_params(
+/// Describes a model or effort that could not be carried onto a successor coordinator session
+/// because the target agent's launch validator rejected it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ModelFallbackInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dropped_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dropped_effort: Option<String>,
+}
+
+impl ModelFallbackInfo {
+    pub fn is_empty(&self) -> bool {
+        self.dropped_model.is_none() && self.dropped_effort.is_none()
+    }
+
+    pub fn describe(&self) -> Option<String> {
+        match (&self.dropped_model, &self.dropped_effort) {
+            (Some(model), Some(effort)) => Some(format!(
+                "Model and effort fell back to default ({model} / {effort} could not be carried)."
+            )),
+            (Some(model), None) => Some(format!(
+                "Model fell back to default ({model} could not be carried)."
+            )),
+            (None, Some(effort)) => Some(format!(
+                "Effort fell back to default ({effort} could not be carried)."
+            )),
+            (None, None) => None,
+        }
+    }
+}
+
+/// Result of resolving a successor coordinator's launch parameters, including any model/effort
+/// fallback and approval-level carry notice.
+pub(crate) struct SuccessorSessionParams {
+    pub(crate) create_params: Map<String, Value>,
+    pub(crate) model_fallback: Option<ModelFallbackInfo>,
+    pub(crate) approval_not_raised: Option<String>,
+}
+
+fn source_saved_approval_level(source_session: &Value) -> Option<crate::acp::AcpApprovalLevel> {
+    use crate::acp::approval::{
+        is_accept_all_auto_value, is_accept_all_disabled_value, saved_level_counts,
+        AcpApprovalLevel, SESSION_ACP_APPROVAL_LEVEL_KEY,
+    };
+    let runtime = source_session
+        .get("runtimeSettings")
+        .and_then(Value::as_object);
+    if let Some(rt) = runtime {
+        if saved_level_counts(rt) {
+            if let Some(level) = rt
+                .get(SESSION_ACP_APPROVAL_LEVEL_KEY)
+                .and_then(Value::as_str)
+                .and_then(AcpApprovalLevel::parse)
+            {
+                return Some(level);
+            }
+        }
+    }
+    let launch_accept_all = source_session
+        .pointer("/launchSettings/acceptAllMode")
+        .and_then(Value::as_str);
+    if is_accept_all_disabled_value(launch_accept_all) {
+        return Some(AcpApprovalLevel::Ask);
+    }
+    if is_accept_all_auto_value(launch_accept_all) {
+        return Some(AcpApprovalLevel::Auto);
+    }
+    None
+}
+
+fn resolved_approval_level(create_params: &Map<String, Value>) -> crate::acp::AcpApprovalLevel {
+    use crate::acp::approval::{AcpApprovalLevel, SESSION_ACP_APPROVAL_LEVEL_KEY};
+    create_params
+        .get("runtimeSettings")
+        .and_then(Value::as_object)
+        .and_then(|rt| rt.get(SESSION_ACP_APPROVAL_LEVEL_KEY))
+        .and_then(Value::as_str)
+        .and_then(AcpApprovalLevel::parse)
+        .unwrap_or(AcpApprovalLevel::Ask)
+}
+
+fn resolve_create_with_fallback(
     db: &Connection,
     project: &Value,
     prepared_req: &Map<String, Value>,
-) -> Result<Map<String, Value>, DomainStateError> {
+) -> Result<(Map<String, Value>, Option<ModelFallbackInfo>), DomainStateError> {
+    let requested_model = prepared_req
+        .get("agentModel")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let requested_effort = prepared_req
+        .get("agentEffort")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     match create_agent_session_params_for_project(db, project, prepared_req) {
-        Ok(params) => Ok(params),
+        Ok(params) => Ok((params, None)),
         Err(first_err) => {
             if prepared_req.contains_key("agentEffort") {
                 let mut without_effort = prepared_req.clone();
@@ -1260,7 +1359,13 @@ pub(super) fn create_successor_session_params(
                 if let Ok(params) =
                     create_agent_session_params_for_project(db, project, &without_effort)
                 {
-                    return Ok(params);
+                    let info = ModelFallbackInfo {
+                        requested_model: requested_model.clone(),
+                        requested_effort: requested_effort.clone(),
+                        dropped_model: None,
+                        dropped_effort: requested_effort,
+                    };
+                    return Ok((params, (!info.is_empty()).then_some(info)));
                 }
             }
             if prepared_req.contains_key("agentModel") || prepared_req.contains_key("agentEffort") {
@@ -1270,12 +1375,84 @@ pub(super) fn create_successor_session_params(
                 if let Ok(params) =
                     create_agent_session_params_for_project(db, project, &without_model)
                 {
-                    return Ok(params);
+                    let info = ModelFallbackInfo {
+                        requested_model: requested_model.clone(),
+                        requested_effort: requested_effort.clone(),
+                        dropped_model: requested_model,
+                        dropped_effort: requested_effort,
+                    };
+                    return Ok((params, (!info.is_empty()).then_some(info)));
                 }
             }
             Err(first_err)
         }
     }
+}
+
+/// Builds `create_agent_session_params_for_project` for a successor coordinator, recording any
+/// model/effort fallback and carrying the source chat's approval level only when it does not
+/// raise permissions above the target project's resolved level.
+pub(crate) fn create_successor_session_params(
+    db: &Connection,
+    project: &Value,
+    source_session: &Value,
+    prepared_req: &Map<String, Value>,
+) -> Result<SuccessorSessionParams, DomainStateError> {
+    use crate::acp::approval::{
+        AcpApprovalLevel, SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY, SESSION_ACP_APPROVAL_LEVEL_KEY,
+    };
+    let (mut create_params, mut model_fallback) =
+        resolve_create_with_fallback(db, project, prepared_req)?;
+    let mut approval_not_raised = None;
+
+    if let Some(source_level) = source_saved_approval_level(source_session) {
+        let default_level = resolved_approval_level(&create_params);
+        if source_level != default_level {
+            if AcpApprovalLevel::may_transition_without_owner(default_level, source_level) {
+                // Source is strictly more restrictive than default: re-resolve with restrictive
+                // launch flag so CLI/ACP launch arguments match, and stamp the kept level.
+                let mut restricted_req = prepared_req.clone();
+                let launch = restricted_req
+                    .entry("launchSettings".to_string())
+                    .or_insert_with(|| Value::Object(Map::new()));
+                if let Some(launch_obj) = launch.as_object_mut() {
+                    let mode = match source_level {
+                        AcpApprovalLevel::Auto => "auto",
+                        _ => "disabled",
+                    };
+                    launch_obj.insert("acceptAllMode".to_string(), json!(mode));
+                }
+                if let Ok((restricted_params, fb)) =
+                    resolve_create_with_fallback(db, project, &restricted_req)
+                {
+                    create_params = restricted_params;
+                    model_fallback = fb;
+                }
+                let rt = create_params
+                    .entry("runtimeSettings".to_string())
+                    .or_insert_with(|| Value::Object(Map::new()));
+                if let Some(rt_obj) = rt.as_object_mut() {
+                    rt_obj.insert(
+                        SESSION_ACP_APPROVAL_LEVEL_KEY.to_string(),
+                        json!(source_level.as_str()),
+                    );
+                    rt_obj.insert(SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY.to_string(), json!(true));
+                }
+            } else {
+                approval_not_raised = Some(format!(
+                    "Approval level stayed at {} (source was {}; handoff never raises permissions).",
+                    default_level.label(),
+                    source_level.label()
+                ));
+            }
+        }
+    }
+
+    Ok(SuccessorSessionParams {
+        create_params,
+        model_fallback,
+        approval_not_raised,
+    })
 }
 
 /// Executes a v1 -> v2 coordinator upgrade:
@@ -1329,8 +1506,11 @@ pub(crate) fn execute_v1_to_v2_conversion(
 
     let mut prepared_req = crate::server::prepare_coordinator_create_params(&req)?;
     crate::no_project::place_home_cwd(&project, &mut prepared_req);
-    let create_params = create_successor_session_params(db, &project, &prepared_req)?;
-    let created_session = repository.create_session(&create_params, false)?;
+    let successor_params =
+        create_successor_session_params(db, &project, &old_session, &prepared_req)?;
+    let model_fallback = successor_params.model_fallback;
+    let approval_not_raised = successor_params.approval_not_raised;
+    let created_session = repository.create_session(&successor_params.create_params, false)?;
     let new_project_id = created_session
         .get("projectId")
         .and_then(Value::as_str)
@@ -1436,6 +1616,8 @@ pub(crate) fn execute_v1_to_v2_conversion(
             no_note: true,
             include_parked: options.include_sleeping,
             transfer_pending: true,
+            model_fallback: model_fallback.clone(),
+            approval_not_raised: approval_not_raised.clone(),
             ..ImportOptions::default()
         };
         match run_coordinator_import(state, db, repository, old_key, &new_key, &import_opts) {
@@ -1579,6 +1761,12 @@ pub(crate) fn execute_v1_to_v2_conversion(
     });
     if let Some(imp) = import_result {
         result["import"] = imp;
+    }
+    if let Some(ref fb) = model_fallback {
+        result["modelFallback"] = json!(fb);
+    }
+    if let Some(ref notice) = approval_not_raised {
+        result["approvalNotRaised"] = json!(notice);
     }
     if let Some(err) = import_error {
         result["importError"] = json!(err);
