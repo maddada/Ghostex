@@ -22,6 +22,7 @@ mod rules;
 mod servers;
 mod signin_panel;
 mod view;
+mod when_used;
 mod widgets;
 
 use super::super::fields::notice::{greyed_out, is_service_unreachable, service_unreachable_state};
@@ -74,6 +75,9 @@ pub(crate) struct ConnectorsTab {
     /// The last `/api/readConnectorsMap` answer, and why the last read failed.
     map: Option<Value>,
     map_error: Option<String>,
+    /// Whether the last read asked for the connectors this computer runs, and whether `map` has them.
+    programs_asked: bool,
+    programs_known: bool,
     /// The page was the active one at the last store change, to read again when it comes back.
     was_active: bool,
     /// The next read while the Executor CLI installs.
@@ -139,6 +143,8 @@ impl ConnectorsTab {
             view: view::View::Home,
             map: None,
             map_error: None,
+            programs_asked: false,
+            programs_known: false,
             was_active: true,
             pending_reread: None,
             connect: None,
@@ -286,6 +292,11 @@ impl Render for ConnectorsTab {
             for (key, section) in self.home_sections(&p, cx) {
                 blocks.push(PageBlock::section(key, section));
             }
+        }
+        if section_shown("start")
+            && let Some(section) = self.when_used_section(&p, cx)
+        {
+            blocks.push(PageBlock::section("start".to_string(), section));
         }
         let workspaces = data::workspaces(self.connectors.as_ref());
         let executor = self

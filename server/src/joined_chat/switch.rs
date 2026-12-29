@@ -859,6 +859,7 @@ async fn switch(
     let _sends_wait = crate::acp::channel::session_switch_lock(&project_id, &session_id)
         .lock_owned()
         .await;
+    crate::session_chat_send_wake::wake_is_over(&project_id, &session_id).await?;
     let _guard = crate::agents::DraftAgentSwitch::begin(&project_id, &session_id)?;
     let (worker, wanted) = (state.clone(), params.clone());
     let mut plan = blocking(move || plan(&worker, &wanted)).await?;

@@ -447,6 +447,10 @@ impl CefBrowser {
 
     pub fn stop_finding(&self, _clear_selection: bool) {}
 
+    pub fn page_url(&self) -> String {
+        String::new()
+    }
+
     pub fn set_find_callbacks(&self, _callbacks: Option<BrowserFindCallbacks>) {}
 
     pub fn zoom_level(&self) -> f64 {

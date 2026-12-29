@@ -1859,6 +1859,10 @@ impl NativeChatView {
             self.catch_up_pop_out(cx);
             return;
         }
+        if action.get("type").and_then(Value::as_str) == Some(super::inbox_catch_up::FIND) {
+            self.open_catch_up_page_find(cx);
+            return;
+        }
         // A row's or card's ⋯ menu For agents (dock_row_card.rs): only what the card shows.
         if action.get("type").and_then(Value::as_str) == Some(super::work_cards::FOR_AGENTS) {
             self.toggle_for_agents(action["key"].as_str().unwrap_or_default(), cx);

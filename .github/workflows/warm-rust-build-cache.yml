@@ -146,7 +146,7 @@ jobs:
       # macos.sh requires `bun` on PATH in its prologue.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - name: Resolve dependency cache keys
         id: cache_keys
         run: |
@@ -249,7 +249,7 @@ jobs:
           submodules: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - name: Resolve dependency cache keys
         id: cache_keys
         shell: bash
@@ -352,7 +352,7 @@ jobs:
           submodules: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - name: Resolve dependency cache keys
         id: cache_keys
         shell: bash
@@ -452,7 +452,7 @@ jobs:
           submodules: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       # The kache store this job compiles through: the newest one warm-rust-build-cache.yml saved for this set.
       - name: Restore the kache store
         uses: actions/cache/restore@v6
@@ -591,7 +591,7 @@ jobs:
           restore-keys: zig-gxserver-${{ runner.os }}-x64-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       # The kache store this job compiles through: the newest one warm-rust-build-cache.yml saved for this set.
       - name: Restore the kache store
         uses: actions/cache/restore@v6
@@ -707,7 +707,7 @@ jobs:
           restore-keys: zig-gxserver-${{ runner.os }}-arm64-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       # The kache store this job compiles through: the newest one warm-rust-build-cache.yml saved for this set.
       - name: Restore the kache store
         uses: actions/cache/restore@v6

@@ -10,6 +10,7 @@
 const std = @import("std");
 const testing = std.testing;
 const ComptimeIntSet = @import("../datastruct/main.zig").ComptimeIntSet;
+const checkGhosttyVtHMacroExists = @import("../lib/enum.zig").checkGhosttyVtHMacroExists;
 
 /// A struct that maintains the state of all the settable modes.
 pub const ModeState = struct {
@@ -182,6 +183,10 @@ pub const Mode = mode_enum: {
 
     break :mode_enum @Enum(ModeTag.Backing, .exhaustive, &names, &values);
 };
+
+test "ghostty/vt.h Mode" {
+    try checkGhosttyVtHMacroExists(Mode, "GHOSTTY_MODE_");
+}
 
 /// The tag type for our enum is a u16 but we use a packed struct
 /// in order to pack the ansi bit into the tag.
@@ -414,6 +419,11 @@ const entries: []const ModeEntry = &.{
     // one-time password instead of pasting the text.
     // See https://sw.kovidgoyal.net/kitty/clipboard/
     .{ .name = "kitty_paste_events", .value = 5522 },
+    // Win32 input mode. The Windows console host (conhost or OpenConsole)
+    // sets this when it starts, to ask for every key as a full Windows key
+    // event, and resets it when it exits.
+    // See https://github.com/microsoft/terminal/blob/main/doc/specs/%234999%20-%20Improved%20keyboard%20handling%20in%20Conpty.md
+    .{ .name = "win32_input", .value = 9001 },
 };
 
 test {

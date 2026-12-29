@@ -127,7 +127,11 @@ pub fn init(b: *std.Build, versions: Versions) !Config {
         if (result.result.os.tag == .macos and
             builtin.target.os.tag.isDarwin())
         {
-            result = genericMacOSTarget(b, result.query.cpu_arch);
+            result = genericMacOSTarget(
+                b,
+                result.query.cpu_arch,
+                result.query.os_version_min,
+            );
         }
 
         // On Windows, default to the MSVC ABI so that produced COFF
@@ -465,6 +469,15 @@ pub fn init(b: *std.Build, versions: Versions) !Config {
                 PatchElf.setRpath(&config, ld_library_path);
             }
         }
+
+        // The dev shell also exports the library path with every
+        // propagated library, which the test binaries need (see
+        // addLoaderArgs and nix/devShell.nix).
+        if (env.get("GHOSTTY_TEST_LIBRARY_PATH")) |path| {
+            if (path.len > 0) {
+                PatchElf.setTestLibraryPath(&config, path);
+            }
+        }
     }
 
     config.pie = b.option(
@@ -571,10 +584,12 @@ pub fn init(b: *std.Build, versions: Versions) !Config {
         "Build and install auto-generated documentation (requires pandoc)",
     ) orelse emit_docs: {
         // If we are emitting any other artifacts then we default to false.
+        // libghostty-vt with an explicit -Demit-exe still gets the app's
+        // docs, so one build installs what the two separate builds would.
         if (config.emit_bench or
             config.emit_test_exe or
             config.emit_helpgen or
-            config.emit_lib_vt) break :emit_docs false;
+            (config.emit_lib_vt and !config.emit_exe)) break :emit_docs false;
 
         // We always emit docs in system package mode.
         if (system_package) break :emit_docs true;
@@ -611,7 +626,16 @@ pub fn init(b: *std.Build, versions: Versions) !Config {
         bool,
         "emit-themes",
         "Install bundled iTerm2-Color-Schemes Ghostty themes",
-    ) orelse true;
+    ) orelse switch (target.result.os.tag) {
+        // There is no Windows app to install themes for, and asking for the
+        // themes package downloads and unpacks it on every build, whichever
+        // steps were requested. Some theme names (e.g. ones with a colon)
+        // aren't valid Windows file names, so unpacking it there fails and
+        // takes builds that never use the themes, such as
+        // `zig build test-lib-vt`, down with it.
+        .windows => false,
+        else => true,
+    };
 
     config.emit_webdata = b.option(
         bool,
@@ -654,26 +678,45 @@ pub fn init(b: *std.Build, versions: Versions) !Config {
     // show up properly in `--help`.
 
     {
-        // These dependencies we want to default false if we're on macOS.
-        // On macOS we don't want to use system libraries because we
-        // generally want a fat binary. This can be overridden with the
-        // `-fsys` flag.
-        for (&[_][]const u8{
-            "freetype",
-            "harfbuzz",
-            "fontconfig",
-            "libpng",
-            "zlib",
-            "oniguruma",
-        }) |dep| {
-            _ = b.systemIntegrationOption(
-                dep,
-                .{
-                    // If we're not on darwin we want to use whatever the
-                    // default is via the system package mode
-                    .default = if (target.result.os.tag.isDarwin()) false else null,
-                },
-            );
+        // GTK's own libraries load the system freetype, harfbuzz,
+        // fontconfig, zlib and libpng (Pango alone uses the first three).
+        // If we also statically linked our own copies, the process would
+        // have two of each: the executable exports the functions of our
+        // copies that the system libraries call, so those calls would go
+        // to our copies and the rest to the system ones, with objects and
+        // global state passed between the two. So with GTK we always use
+        // the system libraries for any of these we link at all.
+        const is_gtk = config.app_runtime == .gtk;
+        for ([_]struct { []const u8, bool }{
+            .{ "freetype", is_gtk },
+            .{ "harfbuzz", is_gtk and config.font_backend.hasHarfbuzz() },
+            .{ "fontconfig", is_gtk and config.font_backend.hasFontconfig() },
+            .{ "zlib", is_gtk },
+            .{ "libpng", is_gtk },
+            .{ "oniguruma", false },
+        }) |entry| {
+            const dep, const gtk_requires_system = entry;
+            const system = b.systemIntegrationOption(dep, .{
+                .default = if (gtk_requires_system)
+                    true
+                else if (target.result.os.tag.isDarwin())
+                    // On macOS we don't want to use system libraries
+                    // because we generally want a fat binary. This can
+                    // be overridden with the `-fsys` flag.
+                    false
+                else
+                    // Otherwise use whatever the default is via the
+                    // system package mode.
+                    null,
+            });
+            if (gtk_requires_system and !system) {
+                std.log.err(
+                    "the GTK application runtime requires the system {s} " ++
+                        "library, which GTK itself uses; remove -fno-sys={s}",
+                    .{ dep, dep },
+                );
+                return error.GtkRequiresSystemLibrary;
+            }
         }
 
         // These default to false because they're rarely available as
@@ -702,6 +745,7 @@ pub fn init(b: *std.Build, versions: Versions) !Config {
 const PatchElf = struct {
     interp: ?[]const u8 = null,
     rpath: ?[]const u8 = null,
+    test_library_path: ?[]const u8 = null,
 
     fn setInterp(config: *Config, interp: []const u8) void {
         if (config.patchelf) |*patchelf| {
@@ -720,22 +764,78 @@ const PatchElf = struct {
 
         config.patchelf = .{ .rpath = rpath };
     }
+
+    fn setTestLibraryPath(config: *Config, path: []const u8) void {
+        if (config.patchelf) |*patchelf| {
+            patchelf.test_library_path = path;
+            return;
+        }
+
+        config.patchelf = .{ .test_library_path = path };
+    }
 };
 
 /// Add a patchelf step for the supplied `artifact`, depending on the supplied
-/// `step`, if `patchelf` is present in the config.
-pub fn addPatchElf(self: *const Config, artifact: *std.Build.Step.Compile, step: *std.Build.Step) void {
+/// `step`, if `patchelf` is present in the config. Returns the patchelf step
+/// so that other steps can depend on it too. patchelf rewrites the artifact
+/// in place, so patch each artifact once and share the step.
+pub fn addPatchElf(self: *const Config, artifact: *std.Build.Step.Compile, step: *std.Build.Step) ?*std.Build.Step.Run {
     const b = artifact.step.owner;
     std.debug.assert(b == step.owner);
 
-    if (self.patchelf) |patchelf| {
-        const run = std.Build.Step.Run.create(b, "patchelf");
-        run.addArgs(&.{"patchelf"});
-        if (patchelf.interp) |interp| run.addArgs(&.{ "--set-interpreter", interp });
-        if (patchelf.rpath) |rpath| run.addArgs(&.{ "--set-rpath", rpath });
-        run.addArtifactArg(artifact);
-        step.dependOn(&run.step);
-    }
+    const patchelf = self.patchelf orelse return null;
+    const run = std.Build.Step.Run.create(b, "patchelf");
+    run.addArgs(&.{"patchelf"});
+    if (patchelf.interp) |interp| run.addArgs(&.{ "--set-interpreter", interp });
+    if (patchelf.rpath) |rpath| run.addArgs(&.{ "--set-rpath", rpath });
+    run.addArtifactArg(artifact);
+    step.dependOn(&run.step);
+    return run;
+}
+
+/// Starts `run`'s command with the Nix dev shell's dynamic linker and
+/// library path, so the program finds its libraries in the Nix store
+/// the way a binary patched by addPatchElf would. Call this before
+/// adding the program itself. For example, a run of ghostty-test
+/// becomes:
+///
+///     /nix/store/...-glibc/lib/ld-linux-x86-64.so.2 \
+///         --inhibit-rpath "" \
+///         --library-path /nix/store/...-glibc/lib:/nix/store/...-freetype/lib:... \
+///         ghostty-test
+///
+/// Zig records every library directory it searched as the binary's
+/// RUNPATH, and on a host with a system glibc (any non-NixOS Linux,
+/// including the CI runners) that includes the system library
+/// directory. Followed, it hands the program the system libc.so.6, or a
+/// system libpango with dependencies that aren't there, and the program
+/// dies at startup. `--inhibit-rpath ""` makes ld.so ignore the
+/// program's own RUNPATH, so its libraries all come from the library
+/// path: the loader's directory for glibc, then the dev shell's
+/// GHOSTTY_TEST_LIBRARY_PATH, which unlike LD_LIBRARY_PATH also has the
+/// libraries that the inputs propagate (gtk4 propagates pango, cairo
+/// and more, and the self-hosted linker records every one of them as a
+/// direct dependency). The libraries' own RUNPATHs still apply, which
+/// is how their dependencies are found. patchelf got the same effect by
+/// replacing the RUNPATH outright.
+///
+/// Use this for binaries that patchelf can't rewrite, such as test
+/// binaries built by Zig's self-hosted x86_64 backend. They can't be
+/// built with the right dynamic linker either, because Zig 0.17 ignores
+/// one set on the target query. Outside the Nix dev shell there is no
+/// dynamic linker to add, so this does nothing and the program runs
+/// as is.
+pub fn addLoaderArgs(self: *const Config, run: *std.Build.Step.Run) void {
+    const patchelf = self.patchelf orelse return;
+    const interp = patchelf.interp orelse return;
+    run.addArgs(&.{ interp, "--inhibit-rpath", "" });
+    const glibc_lib = std.fs.path.dirname(interp) orelse return;
+    const b = run.step.owner;
+    const libs = patchelf.test_library_path orelse patchelf.rpath;
+    run.addArgs(&.{ "--library-path", if (libs) |path|
+        b.fmt("{s}:{s}", .{ glibc_lib, path })
+    else
+        glibc_lib });
 }
 
 /// Configure the build options with our values.
@@ -963,6 +1063,8 @@ pub fn osVersionMinLibVt(tag: std.Target.Os.Tag) ?std.Target.Query.OsVersion {
     // lib-vt is the only thing we still build for iOS, so its deployment
     // target lives here rather than in osVersionMin.
     if (tag == .ios) return .{ .semver = .{ .major = 13, .minor = 0, .patch = 0 } };
+    // The oldest macOS that libc++ supports since LLVM 22.
+    if (tag == .macos) return .{ .semver = .{ .major = 11, .minor = 0, .patch = 0 } };
     return osVersionMin(tag);
 }
 
@@ -974,11 +1076,12 @@ pub fn osVersionMinLibVt(tag: std.Target.Os.Tag) ?std.Target.Query.OsVersion {
 pub fn genericMacOSTarget(
     b: *std.Build,
     arch: ?std.Target.Cpu.Arch,
+    os_version_min: ?std.Target.Query.OsVersion,
 ) std.Build.ResolvedTarget {
     return b.resolveTargetQuery(.{
         .cpu_arch = arch orelse builtin.target.cpu.arch,
         .os_tag = .macos,
-        .os_version_min = osVersionMin(.macos),
+        .os_version_min = os_version_min,
     });
 }
 

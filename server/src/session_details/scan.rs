@@ -99,6 +99,8 @@ pub(super) struct TranscriptFacts {
     /// TaskStop calls waiting for their result: a stopped shell gets no task notification
     /// (CDXC:SessionDetails 2026-11-29 at `stopped_task` in session_chat_claude_background.rs).
     pending_stops: HashSet<String>,
+    /// The timers the chat set for itself.
+    timers: super::timers::Timers,
     last_at: i64,
     /// How far the process starts Ghostex recorded for this conversation are applied.
     starts: crate::hookless_activity::ProcessStartCursor,
@@ -117,6 +119,11 @@ impl TranscriptFacts {
                 .background
                 .values()
                 .any(|run| run.ended_at_ms.is_none() && !ended.contains(&run.id))
+    }
+
+    /// A timer the chat set for itself is still to fire.
+    pub(super) fn has_timer_ahead(&self, now_ms: i64) -> bool {
+        self.timers.any_ahead(now_ms)
     }
 
     /// Finished background commands, newest first.
@@ -377,9 +384,15 @@ impl TranscriptFacts {
         let Some(blocks) = record.pointer("/message/content").and_then(Value::as_array) else {
             return;
         };
+        if let Some(result) = record.get("toolUseResult") {
+            self.timers.result(result, self.last_at);
+        }
         for block in blocks {
             match block.get("type").and_then(Value::as_str) {
                 Some("tool_use") => {
+                    if let Some(name) = block.get("name").and_then(Value::as_str) {
+                        self.timers.call(name, block.get("input"), self.last_at);
+                    }
                     if block.get("name").and_then(Value::as_str) == Some("TaskStop") {
                         if let Some(id) = block.get("id").and_then(Value::as_str) {
                             self.pending_stops.insert(id.to_string());
@@ -580,7 +593,14 @@ impl TranscriptFacts {
             "\"TaskStop\"",
             "\"task_id\"",
         ];
-        if !wanted.iter().any(|marker| text.contains(marker)) {
+        let timers = super::timers::MARKERS
+            .iter()
+            .chain(&super::timers::RESULT_MARKERS);
+        if !wanted
+            .iter()
+            .chain(timers)
+            .any(|marker| text.contains(marker))
+        {
             return;
         }
         let Ok(record) = serde_json::from_slice::<Value>(line) else {

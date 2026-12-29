@@ -3,8 +3,8 @@
 //! so every chat here is checked to stand in exactly one place.
 
 use ghostex_gx_core::{
-    Core, Event, Intent, MachineId, MachineTabInput, SessionKey, SidebarInputs, SidebarView,
-    SidebarViewModel, MACHINE_STATE_CONNECTED,
+    ConnectionUpdate, Core, Event, Intent, MachineId, MachineTabInput, SessionKey, SidebarInputs,
+    SidebarView, SidebarViewModel, MACHINE_STATE_CONNECTED,
 };
 use serde_json::{json, Value};
 
@@ -306,4 +306,37 @@ fn another_computers_ghostex_ai_is_the_row_while_it_is_open() {
     assert_eq!(listed(&view, "Ghostex AI"), ["AI2"]);
     // The header has it too, so a main computer without one doesn't add its "Ask anything" row.
     assert_eq!(view.home_headers[0].machine_id, "m2");
+}
+
+/// Hide disconnected computers takes that computer's rows out of the list, so the row is this
+/// computer's again, although the other one's chat is still open or that one is the main computer.
+#[test]
+fn a_hidden_computer_that_dropped_out_does_not_take_the_row_along() {
+    for main in ["S1", "S2"] {
+        let mut core = two_computers(Some(main));
+        let session = SessionKey::remote("m2", "HOME2", "AI2");
+        core.handle(
+            Event::Intent(Intent::FocusSession {
+                session,
+                visible: None,
+            }),
+            NOW_MS + 1_000,
+        );
+        let mut inputs = inputs(Some(MACHINE_STATE_CONNECTED));
+        inputs.settings.hide_disconnected_machines = true;
+        assert_eq!(listed(&build(&core, &inputs), "Ghostex AI"), ["AI2"]);
+        core.handle(
+            Event::Connection {
+                machine: MachineId::Remote("m2".to_string()),
+                update: ConnectionUpdate::Lost { error: None },
+            },
+            NOW_MS + 2_000,
+        );
+        let view = build(&core, &inputs);
+        assert_eq!(listed(&view, "Ghostex AI"), ["AI1"], "main {main}");
+        assert_eq!(view.home_headers[0].machine_id, "local");
+        // Without the setting its faded row stays.
+        inputs.settings.hide_disconnected_machines = false;
+        assert_eq!(listed(&build(&core, &inputs), "Ghostex AI"), ["AI2"]);
+    }
 }

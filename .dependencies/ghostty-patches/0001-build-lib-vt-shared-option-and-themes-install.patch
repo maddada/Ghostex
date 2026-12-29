@@ -1,6 +1,6 @@
 --- a/build.zig
 +++ b/build.zig
-@@ -96,6 +96,11 @@
+@@ -124,6 +124,11 @@
          null
      else
          try buildpkg.GhosttyResources.init(b, &config, &deps);
@@ -12,7 +12,7 @@
      const i18n = if (config.i18n) try buildpkg.GhosttyI18n.init(b, &config) else null;
  
      // Ghostty executable, the actual runnable Ghostty program.
-@@ -154,6 +159,10 @@
+@@ -182,6 +187,10 @@
      const native_freestanding = config.target.result.os.tag == .freestanding and
          !config.target.result.cpu.arch.isWasm();
      const libghostty_vt_shared: ?buildpkg.GhosttyLibVt = shared: {
@@ -23,7 +23,7 @@
          if (config.target.result.cpu.arch.isWasm()) {
              break :shared try buildpkg.GhosttyLibVt.initWasm(
                  b,
-@@ -178,7 +187,7 @@
+@@ -215,7 +224,7 @@
          test_lib_vt_schema_step.dependOn(&type_schema_test.step);
  
          shared.addAbiCheck(b, config.target.result, test_lib_vt_abi_step, update_lib_vt_abi_step);
@@ -42,7 +42,7 @@
  emit_macos_app: bool = false,
  emit_terminfo: bool = false,
  emit_termcap: bool = false,
-@@ -193,10 +194,14 @@
+@@ -197,10 +198,14 @@
      // one exists so this is hardcoded.
      const wasm_target: WasmTarget = .browser;
  
@@ -61,7 +61,7 @@
  
      // Grab the environment from build state
      const env = &b.graph.environ_map;
-@@ -518,6 +523,18 @@
+@@ -531,6 +536,18 @@
          };
      };
  
@@ -80,7 +80,7 @@
      config.emit_exe = b.option(
          bool,
          "emit-exe",
-@@ -791,6 +808,11 @@
+@@ -891,6 +908,11 @@
              .ghostty => self.version,
              .lib => self.lib_version,
          },
@@ -92,7 +92,7 @@
          .slow_runtime_safety = switch (optimize) {
              .debug => true,
              .safe,
-@@ -923,7 +945,7 @@
+@@ -1023,7 +1045,7 @@
          // We support back to the earliest officially supported version
          // of macOS by Apple. EOL versions are not supported.
          .macos => .{ .semver = .{
@@ -103,7 +103,7 @@
          } },
 --- a/src/build/GhosttyResources.zig
 +++ b/src/build/GhosttyResources.zig
-@@ -427,6 +427,22 @@
+@@ -437,6 +437,22 @@
      self.addStepDependencies(b.getInstallStep());
  }
  

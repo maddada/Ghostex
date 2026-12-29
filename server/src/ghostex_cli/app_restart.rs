@@ -324,6 +324,7 @@ mod linux {
         (key.starts_with("GHOSTEX_") && key != "GHOSTEX_HOME")
             || key.starts_with("ZMX_")
             || key == "CLAUDECODE"
+            || key == "CLAUDE_JOB_DIR"
             || key.starts_with("CLAUDE_CODE_")
     }
 }

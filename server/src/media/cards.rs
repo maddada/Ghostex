@@ -7,7 +7,8 @@
 //! Reuses `SessionChatInteractivePrompt::Question`, so Desktop, Web, and all existing phones
 //! (11.2.1+) render and answer these cards with zero new card types. Answering is intercepted in
 //! `server/src/session_chat_send/answer_http.rs` and never types into the agent's terminal.
-//! Autopilot leaves them all to the user: they spend money.
+//! Autopilot leaves them all to the user: they spend money. An agent never agrees to a price for
+//! its own request (`agrees_to_price`).
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -31,6 +32,9 @@ pub(crate) const CARD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const RESHOW_EVERY: Duration = Duration::from_secs(10);
 pub(crate) const TOOL_USE_PREFIX: &str = "mediacard:";
 const CARD_TOOL_NAME: &str = "ghostex_media_gen";
+/// What the id of a card that asks about a price starts with (2 to 4 above).
+const PRICE_ID: &str = "price-";
+const CANCEL: &str = "Cancel";
 
 /// Raw answer returned from a waiting media card.
 #[derive(Clone, Debug)]
@@ -65,6 +69,30 @@ fn card_id_of(prompt: &SessionChatInteractivePrompt) -> Option<&str> {
 
 pub(crate) fn is_media_card(prompt: &SessionChatInteractivePrompt) -> bool {
     card_id_of(prompt).is_some()
+}
+
+/// Whether this answer lets the price on `card` be spent: each one but a plain Cancel.
+fn agrees_to_price(
+    card: &SessionChatInteractivePrompt,
+    selections: &[SessionChatQuestionSelection],
+) -> bool {
+    let SessionChatInteractivePrompt::Question { questions, .. } = card else {
+        return false;
+    };
+    if !card_id_of(card).is_some_and(|id| id.starts_with(PRICE_ID)) {
+        return false;
+    }
+    let picked = selections
+        .first()
+        .filter(|first| {
+            first
+                .other
+                .as_deref()
+                .is_none_or(|typed| typed.trim().is_empty())
+        })
+        .and_then(|first| first.indices.first())
+        .and_then(|index| questions.first()?.options.get(*index));
+    picked.is_none_or(|option| option.label != CANCEL)
 }
 
 pub(crate) fn waiting_card(session: &Value) -> Option<String> {
@@ -211,9 +239,14 @@ async fn ask_questions(
     project_id: &str,
     session_id: &str,
     questions: Vec<SessionChatQuestion>,
+    asks_about_price: bool,
 ) -> CardReply {
     let mut shutdown = state.shutdown_tx.subscribe();
-    let id = uuid::Uuid::new_v4().to_string();
+    let id = format!(
+        "{}{}",
+        if asks_about_price { PRICE_ID } else { "" },
+        uuid::Uuid::new_v4()
+    );
     let prompt = SessionChatInteractivePrompt::Question {
         questions,
         tool_use_id: Some(format!("{TOOL_USE_PREFIX}{id}")),
@@ -269,10 +302,12 @@ async fn ask_questions(
 }
 
 /// Intercepts `answerSessionChatPrompt` when the session is showing a `mediacard:<id>` card.
+/// `own_call`: the session whose request waits on the card sent this answer itself.
 pub(crate) fn answer_from_chat(
     state: &AppState,
     session: &Value,
     params: &Map<String, Value>,
+    own_call: bool,
 ) -> Option<Result<Value, DomainStateError>> {
     if params.get("kind").and_then(Value::as_str) != Some("question") {
         return None;
@@ -304,6 +339,12 @@ pub(crate) fn answer_from_chat(
         .cloned()
         .and_then(|v| serde_json::from_value(v).ok())
         .unwrap_or_default();
+    if own_call && agrees_to_price(&stored, &selections) {
+        return Some(Err(DomainStateError {
+            code: "forbidden",
+            message: "Only the user can agree to this price. You may cancel it or wait. Tell the user the card is there; never agree for them.".to_string(),
+        }));
+    }
     finish(state, &card_id, CardReply::Answered(selections));
     Some(Ok(json!({ "answered": true })))
 }
@@ -440,7 +481,7 @@ pub(crate) async fn ask_default_models(
         },
     ];
 
-    match ask_questions(state, project_id, session_id, questions).await {
+    match ask_questions(state, project_id, session_id, questions, false).await {
         CardReply::Answered(selections) => {
             let primary = resolve_picked_model(selections.first(), &capped, None)
                 .ok_or_else(|| "Media generation cancelled (no model picked).".to_string())?;
@@ -510,7 +551,7 @@ pub(crate) async fn ask_video_model(
         })
         .collect();
     model_opts.push(SessionChatQuestionOption {
-        label: "Cancel".to_string(),
+        label: CANCEL.to_string(),
         description: Some("No video is made and nothing is spent.".to_string()),
         preview: None,
     });
@@ -560,7 +601,7 @@ pub(crate) async fn ask_video_model(
         },
     ];
 
-    match ask_questions(state, project_id, session_id, questions).await {
+    match ask_questions(state, project_id, session_id, questions, true).await {
         CardReply::Answered(selections) => {
             if selections
                 .first()
@@ -646,7 +687,7 @@ pub(crate) async fn ask_spend_approval(
         options,
     }];
 
-    match ask_questions(state, project_id, session_id, questions).await {
+    match ask_questions(state, project_id, session_id, questions, true).await {
         CardReply::Answered(selections) => {
             match selections.first().and_then(|s| s.indices.first().copied()) {
                 Some(0) => Ok(SpendDecision::Approve),
@@ -674,7 +715,7 @@ pub(crate) async fn ask_spend_approval(
 
 fn cancel_option(kind: MediaKind) -> SessionChatQuestionOption {
     SessionChatQuestionOption {
-        label: "Cancel".to_string(),
+        label: CANCEL.to_string(),
         description: Some(format!("No {} is made and nothing is spent.", kind.noun())),
         preview: None,
     }
@@ -712,13 +753,13 @@ pub(crate) async fn ask_second_model(
                 preview: None,
             },
             SessionChatQuestionOption {
-                label: "Cancel".to_string(),
+                label: CANCEL.to_string(),
                 description: Some(format!("No {} is made.", kind.noun())),
                 preview: None,
             },
         ],
     }];
-    match ask_questions(state, project_id, session_id, questions).await {
+    match ask_questions(state, project_id, session_id, questions, true).await {
         CardReply::Answered(selections) => Ok(selections
             .first()
             .and_then(|s| s.indices.first().copied())
@@ -727,5 +768,168 @@ pub(crate) async fn ask_second_model(
             "{failed} couldn't make it, and the user didn't answer whether {} may, so it wasn't used.",
             second.maker()
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audit::{with_caller, Caller};
+    use crate::security::{Principal, SessionRole};
+    use crate::server::tests::helpers::test_app_state;
+
+    /// A chat whose request waits on the second model's price.
+    struct Asked {
+        state: Arc<AppState>,
+        project: String,
+        session: String,
+        answer: tokio::task::JoinHandle<Result<bool, String>>,
+        _temp: tempfile::TempDir,
+    }
+
+    impl Asked {
+        async fn new() -> Self {
+            let temp = tempfile::tempdir().expect("temp dir");
+            let state = test_app_state(crate::paths::get_gxserver_paths(Some(
+                temp.path().to_path_buf(),
+            )));
+            let (project, session) = {
+                let db = open_gxserver_database(&state.paths).expect("db");
+                let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+                let project = repository
+                    .create_project(
+                        json!({ "name": "Pictures", "path": temp.path() })
+                            .as_object()
+                            .expect("params"),
+                    )
+                    .expect("project")["projectId"]
+                    .as_str()
+                    .expect("id")
+                    .to_string();
+                let session = repository
+                    .create_session(
+                        json!({
+                            "projectId": project, "kind": "agent", "agentId": "claude",
+                            "title": "Draw", "lifecycleState": "running",
+                            "runtimeSettings": { "agentName": "claude" },
+                        })
+                        .as_object()
+                        .expect("params"),
+                        false,
+                    )
+                    .expect("session")["sessionId"]
+                    .as_str()
+                    .expect("id")
+                    .to_string();
+                (project, session)
+            };
+            let answer = tokio::spawn({
+                let (state, project, session) = (state.clone(), project.clone(), session.clone());
+                async move {
+                    let spec = "openrouter:google/gemini-3.1-flash-image-preview";
+                    let second = crate::media::catalog::lookup_or_synthesize(
+                        &ModelRef::parse(spec, None).expect("a known service"),
+                        MediaKind::Image,
+                    );
+                    let limits = Limits {
+                        ask_above: 0.25,
+                        a_day: 5.0,
+                        spent_today: Some(0.0),
+                        running: 0.0,
+                    };
+                    ask_second_model(
+                        &state,
+                        &project,
+                        &session,
+                        MediaKind::Image,
+                        "Codex",
+                        &second,
+                        0.4,
+                        &limits,
+                    )
+                    .await
+                }
+            });
+            let asked = Self {
+                state,
+                project,
+                session,
+                answer,
+                _temp: temp,
+            };
+            for _ in 0..100 {
+                if asked.waits() {
+                    return asked;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            panic!("the card never showed");
+        }
+
+        fn row(&self) -> Value {
+            let db = open_gxserver_database(&self.state.paths).expect("db");
+            DomainRepository::new(&db, self.state.metadata.server_id.as_str())
+                .get_session(&self.project, &self.session)
+                .expect("read")
+                .expect("session")
+        }
+
+        fn waits(&self) -> bool {
+            waiting_card(&self.row()).is_some()
+        }
+
+        /// Presses the button at `position`; whether the press was taken.
+        async fn press(&self, caller: Option<&Principal>, position: usize) -> bool {
+            crate::session_chat_send::handle_answer_session_chat_prompt_http(
+                &self.state,
+                caller,
+                "/api/answerSessionChatPrompt".to_string(),
+                uuid::Uuid::new_v4().to_string(),
+                &json!({ "params": {
+                    "projectId": self.project, "sessionId": self.session, "kind": "question",
+                    "selections": [{ "indices": [position] }],
+                } }),
+            )
+            .await
+            .response
+            .status()
+            .is_success()
+        }
+
+        fn agent(&self) -> Principal {
+            Principal::Session {
+                project_id: self.project.clone(),
+                session_id: self.session.clone(),
+                role: SessionRole::Agent,
+            }
+        }
+    }
+
+    fn user() -> Principal {
+        Principal::Owner {
+            device_id: "desk".to_string(),
+        }
+    }
+
+    /// It would spend the user's money without their yes.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_agents_yes_to_its_own_price_is_refused_and_the_users_is_taken() {
+        let asked = Asked::new().await;
+        assert!(!asked.press(Some(&asked.agent()), 0).await);
+        let from_inside = Caller::SharedToken {
+            claimed_session: Some(format!("S7k:{}:{}", asked.project, asked.session)),
+        };
+        assert!(!with_caller(from_inside, asked.press(Some(&Principal::LocalAgent), 0)).await);
+        assert!(asked.waits(), "the card still asks the user");
+
+        assert!(asked.press(Some(&user()), 0).await);
+        assert_eq!(asked.answer.await.expect("asked"), Ok(true));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_agent_may_cancel_its_own_price() {
+        let asked = Asked::new().await;
+        assert!(asked.press(Some(&asked.agent()), 1).await);
+        assert_eq!(asked.answer.await.expect("asked"), Ok(false));
     }
 }

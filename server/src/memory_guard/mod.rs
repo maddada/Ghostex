@@ -6,8 +6,10 @@
 //!   MemAvailable).
 //! - `processes.rs` (+ `processes_macos.rs`, `processes_linux.rs`): this user's processes, each
 //!   session's process tree, how much memory each process uses, and the signals that stop them.
-//! - `usage.rs`: one session's usage (the agent, each command it started) and the step to take.
+//! - `usage.rs`: one session's usage (the agent, each command it started) and the step to take, and
+//!   the usage of a Codex several chats share.
 //! - `words.rs`: what the chat card, the notification and the agent are told.
+//! - `kernel_order.rs`: Linux ends an agent before the desktop when memory is gone anyway.
 //! - `card.rs`: the chat card, and the record a stopped session keeps (its red dot and card).
 //!
 //! CDXC:MemoryGuard 2026-11-14 DECISION:
@@ -15,6 +17,7 @@
 //! SEE-ALSO: packages/settings-catalog/src/general/system.rs (the switches), apps/desktop/src/app/window/settings_modal/tabs/general/memory_guard.rs (their rows), server/src/session_chat_notice/watchdog_store.rs (the card's lifetime and priority), server/src/push/message.rs (`AlertKind::OutOfMemory`).
 
 mod card;
+mod kernel_order;
 mod pressure;
 mod processes;
 #[cfg(target_os = "linux")]
@@ -28,12 +31,19 @@ pub(crate) use card::{
     blocked_by_memory_guard, card, card_from_record, stop_record, stopped_parts,
     BLOCKED_ALERTED_BY, STOP_RECORD,
 };
+#[cfg(not(windows))]
+pub(crate) use kernel_order::raise_shell_line;
+#[cfg(target_os = "linux")]
+pub(crate) use kernel_order::{kernel_kills, raise_this_process};
 pub(crate) use pressure::{read_pressure_level, PressureLevel};
 pub(crate) use processes::{
     alive_members, signal_processes, snapshot_user_processes, snapshot_user_processes_fresh,
     supported, Member, StopSignal,
 };
-pub(crate) use usage::{min_session_bytes, session_usage, ChildGroup, SessionUsage, Step};
+pub(crate) use usage::{
+    min_session_bytes, session_usage, shared_codex_usage, ChildGroup, SessionUsage,
+    SharedCodexUsage, Step,
+};
 pub(crate) use words::*;
 
 /// The settings switch (on by default): the guard acts only while it is on.

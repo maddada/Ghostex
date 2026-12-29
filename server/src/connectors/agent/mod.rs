@@ -7,12 +7,16 @@ mod api;
 mod calls;
 mod cards;
 mod launch;
+mod managed;
+mod own_connectors;
 mod revision;
 mod rules;
 mod rules_by_app;
 mod server_calls;
 mod session;
+mod sign_in_row;
 mod titles;
+mod when_used;
 mod whole_app;
 
 pub(crate) use api::*;
@@ -46,5 +50,10 @@ pub(crate) use rules::forget_with_prefix as forget_rules_with_prefix;
 pub(crate) use session::bind_caller as bind_connector_agent_caller;
 pub(crate) use session::resolve_cached as resolve_connector_session;
 pub(super) use session::AgentSession;
+pub(super) use sign_in_row::finish_signed_in as finish_signed_in_rows;
+pub(crate) use when_used::{
+    connectors_a_program_provides, run_relay as run_connector_relay, when_used_args,
+    with_connectors_when_used, EVERY_CHAT_SETTING as CONNECTORS_WITH_EVERY_CHAT_SETTING,
+};
 // What a call's tools are, from the provider that has them.
 pub(super) use whole_app::{asks_on_its_own, AppRef, ToolFacts};

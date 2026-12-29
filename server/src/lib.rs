@@ -383,6 +383,7 @@ pub mod session_chat_zcode;
 pub mod session_chat_zcode_question;
 pub mod session_close_log;
 pub(crate) mod session_details;
+pub(crate) mod session_draft_start;
 pub(crate) mod session_files_links;
 pub mod session_git_status;
 pub mod session_handovers;

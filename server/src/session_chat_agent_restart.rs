@@ -548,12 +548,13 @@ pub(crate) async fn heal_failed_start(
         if crate::acp::channel::live(project_id, session_id, "send").is_some() {
             return None;
         }
-        let zmx_name = target.zmx_name.clone();
-        let host_running =
-            tokio::task::spawn_blocking(move || crate::acp::host_process_running(&zmx_name))
-                .await
-                .unwrap_or(true);
-        if host_running {
+        if crate::session_chat_send_wake::host_runs_or_comes(
+            project_id,
+            session_id,
+            &target.zmx_name,
+        )
+        .await
+        {
             return None;
         }
         // CDXC:AgentProviders 2026-11-30 WHY:

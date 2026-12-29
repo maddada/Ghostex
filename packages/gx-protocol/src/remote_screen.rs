@@ -303,9 +303,13 @@ impl RemoteScreenHelperDownload {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RemoteScreenStatus {
-    /// The computer's `remoteScreenEnabled` switch (off by default).
+    /// The computer's `remoteScreenEnabled` switch.
     #[serde(deserialize_with = "crate::de::null_as_default")]
     pub enabled: bool,
+    /// Nobody has turned that switch on or off there yet, so the desktop that connects turns it on
+    /// (server/src/remote_screen/switch.rs, `byDefault`). `false` from an older gxserver.
+    #[serde(deserialize_with = "crate::de::null_as_default")]
+    pub never_chosen: bool,
     /// Monotonic sharing epoch from the host (`switch_offs` generation), fencing stale approval
     /// answers and retry buffers across off/on cycles. `None` from an older gxserver.
     #[serde(default, skip_serializing_if = "Option::is_none")]

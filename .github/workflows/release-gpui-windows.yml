@@ -192,7 +192,7 @@ jobs:
           submodules: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       # signer: none when signing was not requested; else certum (both
       # CERTUM_SIMPLYSIGN_* secrets set), else signpath (SIGNPATH_API_TOKEN
       # set), else the job fails rather than ship unsigned. The SignPath steps
@@ -877,7 +877,7 @@ jobs:
           submodules: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       # Same Node.js as jobs.build, which pins it from the code-server checkout.
       - name: Restore code-server source identity input
         run: git submodule update --init --depth=1 -- .dependencies/code-server

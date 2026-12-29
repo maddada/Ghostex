@@ -123,6 +123,7 @@ impl Render for PageWindowMenuDemo {
             copy_reference: true,
             starred: Some(false),
             light: Some(light),
+            find: true,
             reload: true,
             ..PageOffers::default()
         };
@@ -141,6 +142,7 @@ impl Render for PageWindowMenuDemo {
             ink,
             lines,
             Some(more),
+            None,
             std::rc::Rc::new(|_, _| {}),
         );
         if self.hover {
@@ -230,6 +232,7 @@ impl Render for PageWindowMenuDemo {
                         ink,
                         sub_lines,
                         None,
+                        Some("\u{2303}F".to_string()),
                         std::rc::Rc::new(|_, _| {}),
                     )),
             )

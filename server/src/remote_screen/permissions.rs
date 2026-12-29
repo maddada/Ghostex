@@ -169,9 +169,10 @@ fn on_off(on: bool) -> &'static str {
     }
 }
 
-/// Remote screen just turned on: on a Mac with a permission off, show the floating guide and leave a
-/// bell row saying what to turn on. Runs off the async threads.
-pub(crate) fn note_turned_on(state: &AppState) {
+/// Remote screen just turned on: on a Mac with a permission off, show the floating guide (`guide`:
+/// not when it turned on by default, switch.rs) and leave a bell row saying what to turn on. Runs
+/// off the async threads.
+pub(crate) fn note_turned_on(state: &AppState, guide: bool) {
     // Only GhostexScreen can say, and turning Remote screen on is what downloads it.
     if cfg!(target_os = "macos")
         && !super::helper::wait_for_helper(std::time::Duration::from_secs(10 * 60))
@@ -184,7 +185,9 @@ pub(crate) fn note_turned_on(state: &AppState) {
     if !super::gate::remote_screen_enabled(&state.paths) {
         return;
     }
-    super::endpoint::broadcast_screen(state, true);
+    if guide {
+        super::endpoint::broadcast_screen(state, true);
+    }
     let name = crate::connected_computers::this_computer_name();
     let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
         return;
