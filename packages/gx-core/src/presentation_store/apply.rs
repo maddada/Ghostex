@@ -15,6 +15,7 @@ use super::store::{PresentationState, PresentationStore, SideStateUpdate};
 use crate::change::{ChangeSummary, IgnoredReason};
 use crate::connection::{ConnectionPhase, ConnectionUpdate};
 use crate::keys::{MachineId, ProjectKey};
+use crate::overlay::DocumentEdit;
 
 /// Where a snapshot came from, which decides whether it may be older than what is held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +66,8 @@ impl PresentationStore {
             side.workspace_groups = Some(groups);
         }
         if let Some(collections) = snapshot.sidebar_project_collections.take() {
+            let edit = &mut entry.overlays.project_collections;
+            let collections = DocumentEdit::arriving(edit, collections);
             summary.side_state.project_collections =
                 side.project_collections.as_ref() != Some(&collections);
             side.project_collections = Some(collections);
@@ -85,6 +88,7 @@ impl PresentationStore {
             side.workspaces = None;
         }
         if let Some(spaces) = snapshot.sidebar_spaces.take() {
+            let spaces = DocumentEdit::arriving(&mut entry.overlays.spaces, spaces);
             summary.side_state.spaces |= side.spaces.as_ref() != Some(&spaces);
             side.spaces = Some(spaces);
         }
@@ -384,11 +388,14 @@ impl PresentationStore {
                 side.workspace_groups = Some(state);
             }
             SideStateUpdate::ProjectCollections(state) => {
+                let edit = &mut entry.overlays.project_collections;
+                let state = DocumentEdit::arriving(edit, state);
                 summary.side_state.project_collections =
                     side.project_collections.as_ref() != Some(&state);
                 side.project_collections = Some(state);
             }
             SideStateUpdate::Spaces(state) => {
+                let state = DocumentEdit::arriving(&mut entry.overlays.spaces, state);
                 summary.side_state.spaces |= side.spaces.as_ref() != Some(&state);
                 side.spaces = Some(state);
             }
