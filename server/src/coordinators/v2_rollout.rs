@@ -1,6 +1,9 @@
 //! Coordinators v2 rollout state, v1/v2 version pinning, one-time notice tracking, queued
 //! idle conversion, and one-step v1 -> v2 coordinator upgrade.
 //!
+//! CDXC:Coordinators 2026-12-29 DECISION:
+//! User, on moving a v2 coordinator to a new v2 on the same computer (Q3584 "Everything but the finished work"): "i want v2 copy to another v2 to please migrate almost everything because this case there's no reason to do this". For a v2 source, `handoff` moves goal, instructions, memory notes, standing rules (keeping unconfirmed rules unconfirmed), Control panel settings, item targets/"done when", automations targeting the old chat, and open work keeping its numbers (counting above the old chat's highest number including archive); finished work stays in the old chat and the move says all it leaves behind. Supersedes the 2026-12-09 data-only rule for v2 sources only; from a v1 source (`upgrade`, `import`, or `handoff` from v1), goal, standing instructions, memory rules, and playbook overrides still stay behind.
+//!
 //! CDXC:Coordinators 2026-12-09 DECISION:
 //! User moved from a v1 coordinator to v2 by starting v2, importing v1's open work (data only,
 //! never v1 instructions/playbook), telling v1 to stop taking new work and forward anything new to
@@ -36,12 +39,13 @@ use super::records::{
 use super::remote_threads::{list_remote_threads_for, MovedRemoteThread};
 use super::state::{ThreadProgress, ThreadState};
 use super::versions::{first_release, latest_release, Release};
+use crate::acp::AcpApprovalLevel;
 use crate::agents::launch_plan::create_agent_session_params_for_project;
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::presentation::{
     effective_lifecycle_state, presentation_activity, working_only_in_background,
 };
-use crate::server::AppState;
+use crate::server::{read_session_text, AppState};
 
 const ROLLOUT_METADATA_KEY: &str = "coordinatorV2Rollout";
 
@@ -1244,15 +1248,363 @@ pub(super) fn populate_successor_session_create_params(
     }
 }
 
-/// Builds `create_agent_session_params_for_project` for a successor coordinator, falling back
-/// cleanly if a carried model or effort is no longer accepted by the agent launch validator.
-pub(super) fn create_successor_session_params(
+/// Describes a model or effort that could not be carried onto a successor coordinator session
+/// because the target agent's launch validator rejected it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ModelFallbackInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dropped_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dropped_effort: Option<String>,
+}
+
+impl ModelFallbackInfo {
+    pub fn is_empty(&self) -> bool {
+        self.dropped_model.is_none() && self.dropped_effort.is_none()
+    }
+
+    pub fn describe(&self) -> Option<String> {
+        match (&self.dropped_model, &self.dropped_effort) {
+            (Some(model), Some(effort)) => Some(format!(
+                "Model and effort fell back to default ({model} / {effort} could not be carried)."
+            )),
+            (Some(model), None) => Some(format!(
+                "Model fell back to default ({model} could not be carried)."
+            )),
+            (None, Some(effort)) => Some(format!(
+                "Effort fell back to default ({effort} could not be carried)."
+            )),
+            (None, None) => None,
+        }
+    }
+}
+
+/// Result of resolving a successor coordinator's launch parameters, including any model/effort
+/// fallback and approval-level carry notice.
+#[derive(Debug)]
+pub(crate) struct SuccessorSessionParams {
+    pub(crate) create_params: Map<String, Value>,
+    pub(crate) model_fallback: Option<ModelFallbackInfo>,
+    pub(crate) approval_not_raised: Option<String>,
+}
+
+fn approval_level_from_terminal_command(
+    family: &str,
+    command: &str,
+) -> crate::acp::AcpApprovalLevel {
+    use crate::acp::approval::AcpApprovalLevel;
+    // Explicit full-access CLI flags win even if an auto flag also appears on the same command
+    // line (e.g. `--permission-mode auto --dangerously-skip-permissions`).
+    if crate::acp::spec::owner_command_requests_full_access(family, Some(command)) {
+        return AcpApprovalLevel::FullAccess;
+    }
+    // Check explicit Auto / AutoEdits flags next (some such as `--approve-for-me` or
+    // `--auto-review` are also flagged by `command_has_accept_all_flag` as above Ask).
+    let tokens = crate::acp::spec::tokenize_cli_command(command);
+    for idx in 0..tokens.len() {
+        let tok = tokens[idx].as_str();
+        let next = tokens.get(idx + 1).map(String::as_str);
+        if tok == "--approve-for-me"
+            || tok == "--auto-review"
+            || tok == "--permission-mode=auto"
+            || tok == "--mode=auto"
+            || (matches!(tok, "--permission-mode" | "--mode") && next == Some("auto"))
+        {
+            return AcpApprovalLevel::Auto;
+        }
+        if tok == "--permission-mode=acceptEdits"
+            || (tok == "--permission-mode" && next == Some("acceptEdits"))
+        {
+            return AcpApprovalLevel::AutoEdits;
+        }
+    }
+    // Check Ghostex's comprehensive cross-agent accept-all detector (covers antigravity, copilot,
+    // cursor, codex `-c approval_policy=never`/`--full-auto`/`danger-full-access`, zcode, pi,
+    // omp, dsh, claude, kiro, grok, etc.).
+    if crate::acp::approval::command_has_accept_all_flag(command) {
+        return AcpApprovalLevel::FullAccess;
+    }
+    AcpApprovalLevel::Ask
+}
+
+/// The level a chat runs at, when its row says so.
+fn source_saved_approval_level(
+    project: &Value,
+    source_session: &Value,
+) -> Option<crate::acp::AcpApprovalLevel> {
+    use crate::acp::approval::{
+        is_accept_all_auto_value, is_accept_all_disabled_value, is_accept_all_enabled_value,
+        saved_level_counts, AcpApprovalLevel, SESSION_ACP_APPROVAL_LEVEL_KEY,
+    };
+    let runtime = source_session
+        .get("runtimeSettings")
+        .and_then(Value::as_object);
+    if let Some(rt) = runtime {
+        if saved_level_counts(rt) {
+            if let Some(level) = rt
+                .get(SESSION_ACP_APPROVAL_LEVEL_KEY)
+                .and_then(Value::as_str)
+                .and_then(AcpApprovalLevel::parse)
+            {
+                return Some(level);
+            }
+        }
+    }
+    let launch_accept_all = source_session
+        .pointer("/launchSettings/acceptAllMode")
+        .and_then(Value::as_str);
+    if is_accept_all_disabled_value(launch_accept_all) {
+        return Some(AcpApprovalLevel::Ask);
+    }
+    if is_accept_all_auto_value(launch_accept_all) {
+        return Some(AcpApprovalLevel::Auto);
+    }
+    if is_accept_all_enabled_value(launch_accept_all) {
+        return Some(AcpApprovalLevel::FullAccess);
+    }
+    // Also inspect the actual launch command recorded on a Terminal or Native source session so
+    // a Terminal coordinator that started without skip-permissions cannot silently widen on handoff.
+    if let Some(cmd) = source_session
+        .pointer("/launchSettings/agentLaunchPlan/command")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let is_acp = runtime
+            .and_then(|rt| rt.get(crate::acp::SESSION_ACP_ACTIVE_KEY))
+            .and_then(Value::as_bool)
+            == Some(true);
+        if is_acp {
+            return Some(
+                crate::acp::acp_approval_level_from_launch_command(cmd)
+                    .unwrap_or(AcpApprovalLevel::Ask),
+            );
+        }
+        let family = crate::agents::session_agent_family_id(project, source_session)
+            .or_else(|| {
+                source_session
+                    .get("agentId")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+            .unwrap_or_default();
+        return Some(approval_level_from_terminal_command(&family, cmd));
+    }
+    None
+}
+
+/// The level a chat made from `create_params` starts at.
+fn resolved_approval_level(
+    project: &Value,
+    create_params: &Map<String, Value>,
+) -> crate::acp::AcpApprovalLevel {
+    use crate::acp::approval::{AcpApprovalLevel, SESSION_ACP_APPROVAL_LEVEL_KEY};
+    let runtime = create_params
+        .get("runtimeSettings")
+        .and_then(Value::as_object);
+    let is_acp = runtime
+        .and_then(|rt| rt.get(crate::acp::SESSION_ACP_ACTIVE_KEY))
+        .and_then(Value::as_bool)
+        == Some(true);
+    if is_acp {
+        if let Some(level) = runtime
+            .and_then(|rt| rt.get(SESSION_ACP_APPROVAL_LEVEL_KEY))
+            .and_then(Value::as_str)
+            .and_then(AcpApprovalLevel::parse)
+        {
+            return level;
+        }
+        if let Some(cmd) = create_params
+            .get("launchSettings")
+            .and_then(|ls| ls.pointer("/agentLaunchPlan/command"))
+            .and_then(Value::as_str)
+        {
+            return crate::acp::acp_approval_level_from_launch_command(cmd)
+                .unwrap_or(AcpApprovalLevel::Ask);
+        }
+        return AcpApprovalLevel::Ask;
+    }
+    // Terminal launch: inspect the actual CLI command produced by `launch_plan.rs`.
+    let cmd = create_params
+        .get("launchSettings")
+        .and_then(|ls| ls.pointer("/agentLaunchPlan/command"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let create_value = Value::Object(create_params.clone());
+    let family = crate::agents::session_agent_family_id(project, &create_value)
+        .or_else(|| {
+            create_params
+                .get("agentId")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
+    approval_level_from_terminal_command(&family, cmd)
+}
+
+/// How much an agent does without asking.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Allowed {
+    /// The level of its chat.
+    pub(crate) chat: AcpApprovalLevel,
+    /// What the agent's own saved Command turns off, whatever level the chat has.
+    pub(crate) command: AcpApprovalLevel,
+}
+
+impl Allowed {
+    /// What the agent of the chat `session` does now. Its row's launch was written when the chat
+    /// was made and a later wake goes by the settings of that day, so the lower of both counts.
+    pub(crate) fn of_chat(
+        db: &Connection,
+        project: &Value,
+        session: &Value,
+    ) -> Result<Self, DomainStateError> {
+        let with_agents = crate::agents::project_with_global_agent_list(db, project);
+        let project = with_agents.as_ref().unwrap_or(project);
+        let settings = crate::agents::read_agent_settings(db)?;
+        let agent_id = read_session_text(session, "agentId").unwrap_or_default();
+        let launch = crate::agents::object_field(session, "launchSettings");
+        let config = crate::agents::resolve_project_agent_config(project, &agent_id, Some(&launch));
+        let family =
+            crate::agents::resume_agent_family_id(Some(agent_id.clone()), &config, &launch)
+                .unwrap_or_else(|| agent_id.clone());
+        let today = crate::acp::approval::resolve_explicit_starting_level_in(
+            &family,
+            &crate::agents::object_field(session, "runtimeSettings"),
+            &config,
+            &launch,
+            &settings,
+            Some(project),
+        )
+        .unwrap_or_default();
+        let by_row = source_saved_approval_level(project, session);
+        let not_above_row = |level| by_row.map_or(level, |by_row| lower(by_row, level));
+        let command = if crate::acp::session_is_acp(session) {
+            native_command_level(project, session)
+        } else {
+            let level = crate::agents::permission_level::launch_level(&settings, project);
+            not_above_row(typed_command_level(
+                &agent_id, &family, &config, &launch, level,
+            ))
+        };
+        Ok(Self {
+            chat: not_above_row(today),
+            command,
+        })
+    }
+
+    /// What a chat made from `create_params` starts with.
+    pub(crate) fn at_start(
+        db: &Connection,
+        project: &Value,
+        create_params: &Map<String, Value>,
+    ) -> Self {
+        let with_agents = crate::agents::project_with_global_agent_list(db, project);
+        let project = with_agents.as_ref().unwrap_or(project);
+        Self {
+            chat: resolved_approval_level(project, create_params),
+            command: native_command_level(project, &Value::Object(create_params.clone())),
+        }
+    }
+
+    /// Whether a chat made from `create_params` does nothing unasked that one with this asked for.
+    #[allow(dead_code)]
+    pub(crate) fn lets_start(
+        self,
+        db: &Connection,
+        project: &Value,
+        create_params: &Map<String, Value>,
+    ) -> bool {
+        let start = Self::at_start(db, project, create_params);
+        let all = higher(self.chat, self.command);
+        // A Terminal's launch line says everything, the agent's Command included.
+        let in_native = crate::acp::session_is_acp(&Value::Object(create_params.clone()));
+        let chat = if in_native { self.chat } else { all };
+        lower(start.chat, chat) == start.chat && lower(start.command, all) == start.command
+    }
+}
+
+fn lower(one: AcpApprovalLevel, other: AcpApprovalLevel) -> AcpApprovalLevel {
+    let at = |level: AcpApprovalLevel| AcpApprovalLevel::ALL.iter().position(|it| *it == level);
+    if at(one) <= at(other) {
+        one
+    } else {
+        other
+    }
+}
+
+fn higher(one: AcpApprovalLevel, other: AcpApprovalLevel) -> AcpApprovalLevel {
+    if lower(one, other) == one {
+        other
+    } else {
+        one
+    }
+}
+
+/// [`Allowed::command`] of a Native chat, a session's row or what one is made of: its host starts
+/// the agent's own Command as it is (acp/spec.rs `build_acp_server_argv`), and the launch only
+/// names it. Ask for an agent without one and for a Terminal.
+fn native_command_level(project: &Value, chat: &Value) -> AcpApprovalLevel {
+    let agent_id = chat.get("agentId").and_then(Value::as_str);
+    crate::acp::session_acp_family(chat)
+        .and_then(|family| {
+            let command =
+                crate::agents::native_own_command(project, agent_id.unwrap_or_default(), &family)?;
+            Some(approval_level_from_terminal_command(&family, &command))
+        })
+        .unwrap_or_default()
+}
+
+/// [`Allowed::command`] of a Terminal chat that woke now: the switches typed into the agent's
+/// Command in Settings, without those a start takes out because its chat or the computer asks.
+fn typed_command_level(
+    agent_id: &str,
+    family: &str,
+    config: &Map<String, Value>,
+    launch: &Map<String, Value>,
+    level: ghostex_settings_catalog::permission_level::PermissionLevel,
+) -> AcpApprovalLevel {
+    use crate::agents::read_text_from_map;
+    let Some(command) = read_text_from_map(config, "command") else {
+        return AcpApprovalLevel::Ask;
+    };
+    let takes_out = [config, launch].into_iter().any(|settings| {
+        let mode = crate::agents::permission_level::mode_or_level(
+            read_text_from_map(settings, "acceptAllMode"),
+            level,
+        );
+        matches!(mode.as_deref(), Some("disabled" | "auto"))
+    });
+    let icon = read_text_from_map(config, "icon").or_else(|| read_text_from_map(launch, "icon"));
+    let command =
+        crate::agents::apply_accept_all_spec(&command, agent_id, false, icon.as_deref(), takes_out);
+    approval_level_from_terminal_command(family, &command)
+}
+
+fn resolve_create_with_fallback(
     db: &Connection,
     project: &Value,
     prepared_req: &Map<String, Value>,
-) -> Result<Map<String, Value>, DomainStateError> {
+) -> Result<(Map<String, Value>, Option<ModelFallbackInfo>), DomainStateError> {
+    let requested_model = prepared_req
+        .get("agentModel")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let requested_effort = prepared_req
+        .get("agentEffort")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     match create_agent_session_params_for_project(db, project, prepared_req) {
-        Ok(params) => Ok(params),
+        Ok(params) => Ok((params, None)),
         Err(first_err) => {
             if prepared_req.contains_key("agentEffort") {
                 let mut without_effort = prepared_req.clone();
@@ -1260,7 +1612,13 @@ pub(super) fn create_successor_session_params(
                 if let Ok(params) =
                     create_agent_session_params_for_project(db, project, &without_effort)
                 {
-                    return Ok(params);
+                    let info = ModelFallbackInfo {
+                        requested_model: requested_model.clone(),
+                        requested_effort: requested_effort.clone(),
+                        dropped_model: None,
+                        dropped_effort: requested_effort,
+                    };
+                    return Ok((params, (!info.is_empty()).then_some(info)));
                 }
             }
             if prepared_req.contains_key("agentModel") || prepared_req.contains_key("agentEffort") {
@@ -1270,12 +1628,120 @@ pub(super) fn create_successor_session_params(
                 if let Ok(params) =
                     create_agent_session_params_for_project(db, project, &without_model)
                 {
-                    return Ok(params);
+                    let info = ModelFallbackInfo {
+                        requested_model: requested_model.clone(),
+                        requested_effort: requested_effort.clone(),
+                        dropped_model: requested_model,
+                        dropped_effort: requested_effort,
+                    };
+                    return Ok((params, (!info.is_empty()).then_some(info)));
                 }
             }
             Err(first_err)
         }
     }
+}
+
+/// Builds `create_agent_session_params_for_project` for a successor coordinator, recording any
+/// model/effort fallback and carrying the source chat's approval level only when it does not
+/// raise permissions above the target project's resolved level (for both Terminal and Native).
+pub(crate) fn create_successor_session_params(
+    db: &Connection,
+    project: &Value,
+    source_session: &Value,
+    prepared_req: &Map<String, Value>,
+) -> Result<SuccessorSessionParams, DomainStateError> {
+    use crate::acp::approval::{
+        AcpApprovalLevel, SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY, SESSION_ACP_APPROVAL_LEVEL_KEY,
+    };
+    let (mut create_params, mut model_fallback) =
+        resolve_create_with_fallback(db, project, prepared_req)?;
+    let mut approval_not_raised = None;
+
+    if let Some(source_level) = source_saved_approval_level(project, source_session) {
+        let default_level = resolved_approval_level(project, &create_params);
+        if source_level != default_level {
+            if AcpApprovalLevel::may_transition_without_owner(default_level, source_level) {
+                // Source is strictly more restrictive than default: re-resolve with restrictive
+                // launch flag so CLI/ACP launch arguments match, propagating any failure rather
+                // than falling back to the wider launch.
+                let mut restricted_req = prepared_req.clone();
+                let launch = restricted_req
+                    .entry("launchSettings".to_string())
+                    .or_insert_with(|| Value::Object(Map::new()));
+                if let Some(launch_obj) = launch.as_object_mut() {
+                    let mode = match source_level {
+                        AcpApprovalLevel::Auto => "auto",
+                        _ => "disabled",
+                    };
+                    launch_obj.insert("acceptAllMode".to_string(), json!(mode));
+                }
+                let (restricted_params, fb) =
+                    resolve_create_with_fallback(db, project, &restricted_req)?;
+                let actual_level = resolved_approval_level(project, &restricted_params);
+                if !AcpApprovalLevel::may_transition_without_owner(source_level, actual_level) {
+                    return Err(DomainStateError {
+                        code: "forbidden",
+                        message: format!(
+                            "Cannot prepare successor without raising permissions above the source coordinator's {} level (launch resolved to {}).",
+                            source_level.label(),
+                            actual_level.label()
+                        ),
+                    });
+                }
+                create_params = restricted_params;
+                model_fallback = fb;
+                let is_acp = create_params
+                    .get("runtimeSettings")
+                    .and_then(Value::as_object)
+                    .and_then(|rt| rt.get(crate::acp::SESSION_ACP_ACTIVE_KEY))
+                    .and_then(Value::as_bool)
+                    == Some(true);
+                if is_acp {
+                    let rt = create_params
+                        .entry("runtimeSettings".to_string())
+                        .or_insert_with(|| Value::Object(Map::new()));
+                    if let Some(rt_obj) = rt.as_object_mut() {
+                        rt_obj.insert(
+                            SESSION_ACP_APPROVAL_LEVEL_KEY.to_string(),
+                            json!(actual_level.as_str()),
+                        );
+                        rt_obj.insert(SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY.to_string(), json!(true));
+                    }
+                }
+            } else {
+                approval_not_raised = Some(format!(
+                    "Approval level stayed at {} (source was {}; handoff never raises permissions).",
+                    default_level.label(),
+                    source_level.label()
+                ));
+            }
+        }
+        // No launch flag takes a switch out of the agent's own Command, and a Terminal's launch
+        // line says it with the rest. `source_level` can come from a launch before the user
+        // lowered the level.
+        let before = Allowed::of_chat(db, project, source_session)?;
+        let before = higher(before.chat, before.command);
+        let start = Allowed::at_start(db, project, &create_params);
+        let in_native = crate::acp::session_is_acp(&Value::Object(create_params.clone()));
+        let after = if in_native { start.command } else { start.chat };
+        if lower(after, before) != after {
+            return Err(DomainStateError {
+                code: "forbidden",
+                message: format!(
+                    "The agent's command in Settings > Agents asks less than the source coordinator does ({}, the source is at {}). Take that option out of the command first.",
+                    after.label(),
+                    before.label()
+                ),
+            });
+        }
+    }
+
+    Ok(SuccessorSessionParams {
+        create_params,
+        model_fallback,
+        approval_not_raised,
+    })
 }
 
 /// Executes a v1 -> v2 coordinator upgrade:
@@ -1329,8 +1795,11 @@ pub(crate) fn execute_v1_to_v2_conversion(
 
     let mut prepared_req = crate::server::prepare_coordinator_create_params(&req)?;
     crate::no_project::place_home_cwd(&project, &mut prepared_req);
-    let create_params = create_successor_session_params(db, &project, &prepared_req)?;
-    let created_session = repository.create_session(&create_params, false)?;
+    let successor_params =
+        create_successor_session_params(db, &project, &old_session, &prepared_req)?;
+    let model_fallback = successor_params.model_fallback;
+    let approval_not_raised = successor_params.approval_not_raised;
+    let created_session = repository.create_session(&successor_params.create_params, false)?;
     let new_project_id = created_session
         .get("projectId")
         .and_then(Value::as_str)
@@ -1436,6 +1905,8 @@ pub(crate) fn execute_v1_to_v2_conversion(
             no_note: true,
             include_parked: options.include_sleeping,
             transfer_pending: true,
+            model_fallback: model_fallback.clone(),
+            approval_not_raised: approval_not_raised.clone(),
             ..ImportOptions::default()
         };
         match run_coordinator_import(state, db, repository, old_key, &new_key, &import_opts) {
@@ -1579,6 +2050,12 @@ pub(crate) fn execute_v1_to_v2_conversion(
     });
     if let Some(imp) = import_result {
         result["import"] = imp;
+    }
+    if let Some(ref fb) = model_fallback {
+        result["modelFallback"] = json!(fb);
+    }
+    if let Some(ref notice) = approval_not_raised {
+        result["approvalNotRaised"] = json!(notice);
     }
     if let Some(err) = import_error {
         result["importError"] = json!(err);

@@ -291,6 +291,11 @@ pub const PAGES: &[PageFlags] = &[
             "autoSleepViews",
         ],
     },
+    // On each project's own page, not on the list (settings_modal/tabs/projects/leads.rs).
+    PageFlags {
+        page: "projects",
+        keys: &["projectLeads"],
+    },
     PageFlags {
         page: "hotkeys",
         keys: &[

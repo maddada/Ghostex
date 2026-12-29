@@ -16403,6 +16403,18 @@
       "agentWritable": false
     },
     {
+      "key": "projectLeads",
+      "title": "Enable leads for this project",
+      "subtitle": "Any chat in this project and its worktrees may start leads, without you asking for it in each chat. Off at first, because leads use far more tokens than coordinators.",
+      "tab": "projects",
+      "tabTitle": "Projects",
+      "section": "projectPowerUserFlags",
+      "sectionTitle": "Power User Flags",
+      "type": "ui",
+      "powerUserFlag": true,
+      "agentWritable": false
+    },
+    {
       "key": "globalWorktreeCommand",
       "title": "Run in new worktrees",
       "subtitle": "Runs in the folder of every new worktree before an agent starts in it, for example to install what the project needs. A project with its own command, or its own setup file you trusted, runs that one.",
