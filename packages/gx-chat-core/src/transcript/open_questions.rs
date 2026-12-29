@@ -533,8 +533,10 @@ pub fn said_in(message: &ChatMessage) -> Vec<String> {
             .collect();
         let mut tags = tags_answered_in_envelopes(&user_envelopes);
         // Answers collected in the chat box go with a card's in one message, as pills under it
-        // (`questions/box_answers.rs`).
-        if user_envelopes.len() == all {
+        // (`questions/box_answers.rs`). Not when another agent passes such a message on.
+        if user_envelopes.len() == all
+            && crate::transcript::agent_message::parse_inter_agent_message(&text).is_none()
+        {
             tags.extend(crate::questions::answer_pills::answered_tags(&around));
             tags.sort();
             tags.dedup();
