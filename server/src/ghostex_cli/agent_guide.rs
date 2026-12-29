@@ -47,7 +47,7 @@ Other agents
 Secrets & steps only the user can do
 - Passwords, API keys, tokens: `ghostex secret request --label <what> --reason <why>`, never in chat. Saved ones: `ghostex secret list`.
 - Never bounce a `ghostex` command you can run (setup, connect, sign-in, `settings open`): run it, ask only for their hands (Touch ID, Approve, browser sign-in, QR). Never approve prompts, Keychain, pairing or sign-ins, or type passwords/2FA.
-- User-only steps (owner-only command, phone tap, eye check): unasked, run `ghostex needs-you add \"<what>\" --detail \"<why>\" [--command \"…\"]` and list under Needs you. Decisions: `--answer \"<label>\"` per choice, `--recommended <label>`, no choices in `--detail`. Close: `needs-you done|drop Q<n>`. On macOS, add `--window <app|id>` for another window. Link local files in `--detail` as `[Report](</abs/path/report.html>)` (bare absolute paths link too).
+- User-only steps (owner-only command, phone tap, eye check): unasked, run `ghostex needs-you add \"<what>\" --detail \"<why>\" [--command \"…\"]` (longer than 2,000 characters: save a script file and give the line that runs it) and list under Needs you. Decisions: `--answer \"<label>\"` per choice, `--recommended <label>`, no choices in `--detail`. Close: `needs-you done|drop Q<n>`. On macOS, add `--window <app|id>` for another window. Link local files in `--detail` as `[Report](</abs/path/report.html>)` (bare absolute paths link too).
 
 Guides, docs & reminders
 - Focused guides: `ghostex agents guide`, `coordinator guide`, `help guide` (full settings/theme/hotkeys workflow), `board guide`, `secret guide`, `media guide`, `connectors guide`, `cloud guide` (cloud boxes, when asked). Desktop apps/Chrome/Edge/Electron: `cua-driver` skill.

@@ -278,8 +278,14 @@ impl NativeChatView {
         let can_run = run_action.is_object();
         let s = p.scale;
 
-        // Non-allowlisted commands stay as the quiet Copy-only chip.
+        // Non-allowlisted commands stay as the quiet Copy-only chip; on the opened card one of
+        // several lines is a block that shows all of it (gx-chat-core `add_command_block`).
         if !can_run && run_state.is_empty() {
+            if !compact && row["commandPreview"].is_string() {
+                return self
+                    .approval_command_column(key, row, animate, p, cx)
+                    .map(IntoElement::into_any_element);
+            }
             return self.dock_command_chip(key, trimmed, &command_to_copy(row), p, cx);
         }
 

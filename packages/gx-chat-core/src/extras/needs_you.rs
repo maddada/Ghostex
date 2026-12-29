@@ -192,6 +192,7 @@ pub fn rows_split(
             "needs": true,
             "holds": item["holds"] == true,
         });
+        super::needs_you_command::add_command_block(&mut row, command);
         row["showInChat"] = show_in_chat(turns, at, &key);
         // If a to-do (e.g. from an older server) links a Live page that is not already open in
         // Pings, expose the floating card's native "Open Live page" button in its footer
