@@ -9,6 +9,8 @@ build/
 !.dependencies/ghostty/src/apprt/gtk/build/
 !.dependencies/ghostty/src/apprt/gtk/build/**
 dist/
+!.dependencies/ghostty/dist/
+!.dependencies/ghostty/dist/**
 out/
 artifacts/
 release/*.dmg

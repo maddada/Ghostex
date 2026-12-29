@@ -10,6 +10,7 @@ const Config = @import("Config.zig");
 const GhosttyZig = @import("GhosttyZig.zig");
 const LipoStep = @import("LipoStep.zig");
 const SharedDeps = @import("SharedDeps.zig");
+const WindowsCrt = @import("WindowsCrt.zig");
 const XCFrameworkStep = @import("XCFrameworkStep.zig");
 const GhosttyPkgConfig = @import("GhosttyPkgConfig.zig");
 const InstallDirs = @import("InstallDirs.zig");
@@ -175,13 +176,13 @@ pub fn initStaticAppleUniversal(
         b,
         cfg,
         deps,
-        Config.genericMacOSTarget(b, .aarch64),
+        Config.genericMacOSTarget(b, .aarch64, Config.osVersionMinLibVt(.macos)),
     );
     const x86_64_zig = try zig.retarget(
         b,
         cfg,
         deps,
-        Config.genericMacOSTarget(b, .x86_64),
+        Config.genericMacOSTarget(b, .x86_64, Config.osVersionMinLibVt(.macos)),
     );
     const aarch64 = try initStatic(b, &aarch64_zig);
     const x86_64 = try initStatic(b, &x86_64_zig);
@@ -303,6 +304,11 @@ fn initLib(
             // The Zig standard library uses NT and kernel32 symbols.
             lib.root_module.linkSystemLibrary("ntdll", .{});
             lib.root_module.linkSystemLibrary("kernel32", .{});
+        }
+
+        // Building an MSVC DLL requires the full CRT library chain.
+        if (kind == .shared and target.result.abi == .msvc) {
+            WindowsCrt.link(b, lib);
         }
     }
 
@@ -548,7 +554,8 @@ fn initLibApple(
 /// The version metadata of the libghostty-vt shared library. All of it is
 /// derived from `lib_version` here, so every link path agrees.
 /// CMakeLists.txt, nix/libghostty-vt.nix and the CI checks compute the same
-/// values, so update them together with this.
+/// values, so update them together with this. The version string in
+/// nix/libghostty-vt.nix must move with `lib_version`.
 ///
 /// The file names are Zig's usual ones. For version 0.1.0:
 ///
@@ -561,6 +568,9 @@ fn initLibApple(
 /// Except on Windows, the runtime name and the unversioned name
 /// (libghostty-vt.so or libghostty-vt.dylib) are installed as symlinks to
 /// the real file.
+///
+/// The Windows DLL and import library names carry no major version, so
+/// side-by-side installs are not supported on Windows.
 ///
 /// The runtime name only carries the major version. Before 1.0 there is no
 /// ABI promise: any minor release may break the ABI, even though 0.1 and
@@ -648,10 +658,19 @@ fn pkgConfigFiles(
         .description = "Ghostty VT library",
         .description_static = "Ghostty VT library (static)",
         .version = zig.version,
+        // GHOSTTY_STATIC tells the headers that the library is linked
+        // statically. Without it, on Windows every declaration is
+        // __declspec(dllimport) and the link fails.
+        .cflags_static = &.{ "-I${includedir}", "-DGHOSTTY_STATIC" },
         .libs = &.{ "-L${libdir}", "-lghostty-vt" },
         .libs_static = &.{b.fmt("${{libdir}}/{s}", .{staticLibraryName(os_tag)})},
         .libs_private = &.{libsPrivate(zig)},
         .reqs_private = &.{requiresPrivate(b)},
+        // We publish prebuilt Windows zips, and users unzip them
+        // anywhere. On other platforms the library is installed by a
+        // package manager or from source, which expect the absolute
+        // prefix.
+        .relocatable = os_tag == .windows,
     });
 
     return .{
@@ -786,7 +805,7 @@ const CMakeFiles = struct {
         // release may break the ABI, and from 1.0 on only a new major
         // release does. So an install of 0.1.2 satisfies a request for
         // 0.1 or 0.1.1, but not 0.2, and an install of 1.4.2 satisfies
-        // 1.0 or 1.3, but not 2.0.
+        // 1.0 or 1.3.
         //
         // These are the same rules as CMake's
         // write_basic_package_version_file() with COMPATIBILITY

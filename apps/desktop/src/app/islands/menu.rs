@@ -2,6 +2,7 @@
 //! all of it: what its page or session has for it, the header's controls that are not in its bar
 //! (`bar_buttons`) and where it goes in its strip. Drawn by the sidebar's menu builder.
 
+use ghostex_gx_chat_core::extras::page_menu::{FIND_HOTKEY, PageAction};
 use ghostex_islands_core::{Action, ContentId, ContentKind, DragSource, TileId};
 use gpui::{App, Bounds, ClickEvent, Context, Pixels, Point, Window};
 use serde_json::{Value, json};
@@ -186,7 +187,18 @@ impl IslandsStage {
                 Some(_) => face.is_some_and(|page| !page.empty).then_some(DUPLICATE),
                 None => Some(HISTORY),
             };
-            groups.push(page_rows(page.id, first, muted, web && !button, row));
+            let mut rows = page_rows(page.id, first, muted, web && !button, row);
+            // The page on screen, from its pane's own three dots.
+            if tab.is_none() && !bare && face.is_some_and(|page| page.live_page) {
+                let find = PageAction::Find;
+                let does = json!({ "do": find.name(), "content": page.id.0 });
+                let mut find = row(find.label(), "search", does);
+                find["keyLabel"] = json!(crate::app::hotkeys::gpui_configured_hotkey_label(
+                    FIND_HOTKEY
+                ));
+                rows.insert(0, find);
+            }
+            groups.push(rows);
         }
         if let Some(content) = content
             && let Some(face) = self.face(content.id)

@@ -19,6 +19,7 @@ use tokio::sync::Notify;
 
 use crate::{
     domain::read_domain_rpc_params,
+    paths::GxserverPaths,
     protocol::{rpc_error, rpc_success},
     server::{routed_json, AppState, RoutedResponse},
 };
@@ -360,7 +361,7 @@ pub(crate) fn handle_held_sends_http(
         }
     };
     let result = match endpoint_path.as_str() {
-        "/api/holdSessionChatSend" => hold(&state.paths.app_state_dir, &params),
+        "/api/holdSessionChatSend" => hold(&state.paths, &params),
         "/api/cancelHeldSessionChatSend" => cancel(&state.paths.app_state_dir, &params),
         _ => Ok(list(&state.paths.app_state_dir, &params)),
     };
@@ -389,7 +390,10 @@ fn text_param(params: &Map<String, Value>, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-fn hold(state_dir: &Path, params: &Map<String, Value>) -> Result<Value, (&'static str, String)> {
+fn hold(
+    paths: &GxserverPaths,
+    params: &Map<String, Value>,
+) -> Result<Value, (&'static str, String)> {
     let bad = |message: &str| ("badRequest", message.to_string());
     let project_id =
         text_param(params, "projectId").ok_or_else(|| bad("projectId is required."))?;
@@ -430,7 +434,7 @@ fn hold(state_dir: &Path, params: &Map<String, Value>) -> Result<Value, (&'stati
         }
     });
     let send_request_id = text_param(params, "sendRequestId");
-    let mut store = opened(state_dir);
+    let mut store = opened(&paths.app_state_dir);
     // The chat asks again with the same send id after a retry: it is the same message.
     if let Some(existing) = send_request_id.as_deref().and_then(|wanted| {
         store.file.sends.iter().find(|send| {
@@ -468,6 +472,7 @@ fn hold(state_dir: &Path, params: &Map<String, Value>) -> Result<Value, (&'stati
     } else {
         registry::find_by_server_or_machine("", send.machine_id.as_deref())
             .map(|computer| computer.server_id)
+            .or_else(|| saved_server_id(paths, send.machine_id.as_deref()))
     };
     if let Some(sid) = reset_server_id.as_deref() {
         store.clear_backoff(sid);
@@ -534,7 +539,7 @@ pub(crate) fn start_held_send_delivery(state: Arc<AppState>) {
                 _ = tick.tick() => {}
                 () = wake().notified() => {}
             }
-            for (computer, sends) in due() {
+            for (computer, sends) in due(&state.paths) {
                 tokio::task::spawn_blocking(move || deliver_in_order(&computer, sends));
             }
         }
@@ -559,12 +564,28 @@ enum Reach {
     Off(String),
 }
 
-fn reach(send: &HeldSend, links: &[ConnectedComputer]) -> Reach {
+/// The server id this computer's settings keep for a saved computer.
+///
+/// CDXC:RemoteMachines 2026-12-29 WHY: the desktop app forgets a computer's server id with its own connection, so it holds a message under its own id for that computer alone. A link is known only by the server id, and without this the message still waited for the own connection while the chat beside it worked over the link.
+fn saved_server_id(paths: &GxserverPaths, machine_id: Option<&str>) -> Option<String> {
+    super::pairs::saved_server_id(paths, machine_id?)
+}
+
+fn reach(
+    send: &HeldSend,
+    links: &[ConnectedComputer],
+    saved: impl Fn(&str) -> Option<String>,
+) -> Reach {
     let own = registry::find_by_server_or_machine(&send.server_id, send.machine_id.as_deref());
-    let server_id = own
-        .as_ref()
-        .map_or(&send.server_id, |own| &own.server_id)
-        .clone();
+    let server_id = match &own {
+        Some(own) => own.server_id.clone(),
+        None if send.server_id.is_empty() => send
+            .machine_id
+            .as_deref()
+            .and_then(saved)
+            .unwrap_or_default(),
+        None => send.server_id.clone(),
+    };
     let link = links.iter().find(|link| link.server_id == server_id);
     choose(server_id, own, link, |server_id| {
         super::mesh::checking(server_id) && !super::mesh::off(server_id)
@@ -600,7 +621,7 @@ fn choose(
 
 /// The messages that can go now, grouped per computer and chat in the order they were held, and
 /// marked as sending. Ends the holds that are past their day.
-fn due() -> Vec<(Ways, Vec<HeldSend>)> {
+fn due(paths: &GxserverPaths) -> Vec<(Ways, Vec<HeldSend>)> {
     // The links have locks of their own, so they are read before the store's.
     let links = registry::approved_links();
     let mut store = store();
@@ -639,7 +660,9 @@ fn due() -> Vec<(Ways, Vec<HeldSend>)> {
         if busy.contains(&(send.project_id.clone(), send.session_id.clone())) {
             continue;
         }
-        let computer = match reach(send, &links) {
+        let computer = match reach(send, &links, |machine_id| {
+            saved_server_id(paths, Some(machine_id))
+        }) {
             Reach::Now(ways) => ways,
             Reach::NotYet => continue,
             Reach::Off(why) => {
@@ -1093,6 +1116,113 @@ mod tests {
         assert!(matches!(
             choose(Some(off.clone()), Some(&on), false),
             Reach::Off(_)
+        ));
+    }
+
+    /// As the desktop app holds one while the computer is away: under its own id for it alone.
+    fn held_by_app(machine_id: &str) -> HeldSend {
+        let mut send = held(Some("send-1"));
+        send.server_id = String::new();
+        send.machine_id = Some(machine_id.to_string());
+        send
+    }
+
+    /// This computer's settings with these saved computers: `(id, name, server id)`.
+    fn settings_with(
+        computers: &[(&str, &str, Option<&str>)],
+    ) -> (tempfile::TempDir, GxserverPaths) {
+        let home = tempfile::tempdir().unwrap();
+        let paths = crate::paths::get_gxserver_paths(Some(home.path().to_path_buf()));
+        let machines: Vec<Value> = computers
+            .iter()
+            .map(|(id, name, server_id)| {
+                json!({ "id": id, "name": name, "computerServerId": server_id })
+            })
+            .collect();
+        let file = crate::shared_settings_file::shared_settings_path(&paths);
+        assert!(file.starts_with(home.path()));
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, json!({ "remoteMachines": machines }).to_string()).unwrap();
+        (home, paths)
+    }
+
+    #[test]
+    fn a_message_held_under_the_apps_own_id_finds_only_its_computers_link() {
+        let (_home, paths) = settings_with(&[
+            ("remote-held-a", "Work Mac", Some("S2")),
+            ("remote-held-b", "Work Mac", Some("S3")),
+            ("remote-held-new", "Work Mac", None),
+        ]);
+        let links = ["S2", "S3", "S4"].map(|id| ConnectedComputer::pair(id, "Work Mac", true));
+        let to = |machine_id: &str| match reach(&held_by_app(machine_id), &links, |id| {
+            saved_server_id(&paths, Some(id))
+        }) {
+            Reach::Now(ways) => {
+                assert!(ways.link && ways.own.is_none());
+                Some(ways.server_id)
+            }
+            Reach::NotYet => None,
+            Reach::Off(why) => panic!("{why}"),
+        };
+        // Two computers of one name: each message goes to its own.
+        assert_eq!(to("remote-held-a").as_deref(), Some("S2"));
+        assert_eq!(to("remote-held-b").as_deref(), Some("S3"));
+        // Not connected there yet, or not saved here: it waits, and no other computer gets it.
+        assert_eq!(to("remote-held-new"), None);
+        assert_eq!(to("remote-held-gone"), None);
+        let mut nameless = held_by_app("");
+        assert!(matches!(
+            reach(&nameless, &links, |id| saved_server_id(&paths, Some(id))),
+            Reach::NotYet
+        ));
+        nameless.machine_id = None;
+        assert!(matches!(
+            reach(&nameless, &links, |id| saved_server_id(&paths, Some(id))),
+            Reach::NotYet
+        ));
+    }
+
+    #[test]
+    fn a_message_held_under_the_apps_own_id_goes_once_when_both_ways_are_back() {
+        let _turn = super::super::tests::serial();
+        const TOOK: &str =
+            "HTTP/1.1 200 OK\r\ncontent-length: 11\r\nconnection: close\r\n\r\n{\"ok\":true}";
+        let (_home, paths) =
+            settings_with(&[("remote-held-both", "Work Mac", Some("S-held-both"))]);
+        let send = held_by_app("remote-held-both");
+        let links = [ConnectedComputer::pair("S-held-both", "Work Mac", true)];
+        let try_with = |answers: Vec<&'static str>| {
+            registry::register(registry::Registration {
+                server_id: "S-held-both".to_string(),
+                name: "Work Mac".to_string(),
+                base_url: computer_that_answers(answers),
+                token: "token".to_string(),
+                direction: registry::Direction::Outbound,
+                agent_access: true,
+                ttl: Duration::from_secs(60),
+                owner: false,
+                off_on_other_computer: false,
+                machine_id: Some("remote-held-both".to_string()),
+                waiting: None,
+                platform: None,
+            });
+            let Reach::Now(ways) = reach(&send, &links, |id| saved_server_id(&paths, Some(id)))
+            else {
+                panic!("both ways are there");
+            };
+            assert!(ways.link && ways.own.is_some() && ways.server_id == "S-held-both");
+            let asked = std::cell::Cell::new(0);
+            let outcome = deliver(&ways, &send, |_, _| {
+                asked.set(asked.get() + 1);
+                Ok((200, None, json!({ "ok": true }).to_string().into_bytes()))
+            });
+            (outcome, asked.get())
+        };
+        // The own connection took it, or took it and its answer got lost: the link sends nothing.
+        assert!(matches!(try_with(vec![HEALTHY, TOOK]), (Delivery::Sent, 0)));
+        assert!(matches!(
+            try_with(vec![HEALTHY, ""]),
+            (Delivery::Backoff, 0)
         ));
     }
 

@@ -13015,6 +13015,19 @@
       "agentWritable": true
     },
     {
+      "key": "codexSharedByNativeChats",
+      "title": "Share one Codex between Native chats",
+      "subtitle": "Every open Native Codex chat runs a Codex of its own. With this on, they run in one together, which takes much less memory: ten chats took 132 MB instead of 414 MB. If that Codex stops, all of these chats stop with it and come back by themselves.\n\nNew, and off until you turn it on. A chat changes over the next time it starts, also when you turn this off again. Terminal-based chats and chats in your home folder always keep their own.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentList",
+      "sectionTitle": "Your agents",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true,
+      "availability": "Only on Linux."
+    },
+    {
       "key": "agentDefaultModels",
       "title": "Default model",
       "subtitle": "Choose the model and effort new chats and threads of this agent start on, in the same picker as a new chat. Overrides the last model you picked in chat.",
@@ -16712,7 +16725,7 @@
     {
       "key": "remoteScreenEnabled",
       "title": "Allow remote screen",
-      "subtitle": "Let your other computers and phone view and control this screen. Off by default; each new device asks first.",
+      "subtitle": "Let your other computers and phone view and control this screen. Turns on by itself when one of your computers connects to this one, unless you turned it off. A new phone asks first.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteScreen",
@@ -17688,6 +17701,30 @@
       "section": "services",
       "sectionTitle": "Connect app",
       "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "connectorsStartWhenUsed",
+      "title": "Start connectors only when used",
+      "subtitle": "Many connectors are programs that start with every chat and stay in memory until it closes. With this on, each one starts the first time an agent uses it and stops after 10 minutes without use, so many open chats take much less memory. Agents see all their tools from the start.\n\nFor Claude and Codex chats on this computer, from the next time each one starts. Connectors on the web don't take memory here and stay as they are.",
+      "tab": "connectors",
+      "tabTitle": "Connectors",
+      "section": "start",
+      "sectionTitle": "When connectors start",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "connectorsStartWithEveryChat",
+      "title": "Start this one when used or with every chat",
+      "subtitle": "With every chat suits a connector that has to be ready before it is used, or that should keep something open while nobody uses it, like a browser window.",
+      "tab": "connectors",
+      "tabTitle": "Connectors",
+      "section": "start",
+      "sectionTitle": "When connectors start",
+      "type": "json",
+      "default": [],
       "agentWritable": false
     },
     {
@@ -20587,7 +20624,7 @@
     {
       "id": "findInFocusedView",
       "title": "Find",
-      "description": "Find text in the focused terminal, browser page, chat or file. On Windows and Linux, Ctrl+F also finds anywhere but in a terminal.",
+      "description": "Find text in the focused terminal, browser page, chat or file, or find in page on a Live page. On Windows and Linux, Ctrl+F also finds anywhere but in a terminal.",
       "defaultKey": "cmd+f",
       "terminalDefaultKey": "cmd+f",
       "windowsLinuxTerminalDefaultKey": "cmd+shift+f"

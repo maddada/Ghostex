@@ -56,8 +56,7 @@ impl GhostexGpuiApp {
     /// New session goes to `chat`, which is open with nothing typed yet: now, and not at the end of
     /// the frame as after a click on its row, for the next letter is meant for it.
     pub(crate) fn islands_go_to_unused(&mut self, chat: &SessionKey, cx: &mut Context<Self>) {
-        let pane = self.islands.contents.id_of(chat);
-        if let Some(pane) = pane.filter(|pane| !self.is_popped_out(*pane)) {
+        if let Some(pane) = self.islands.contents.id_of(chat) {
             self.islands_user_opened(chat);
             self.islands_go_to(pane, cx);
         }

@@ -29,7 +29,7 @@ pub(super) fn configured_home(process_id: i64, key: &str) -> Option<PathBuf> {
 }
 
 /// `None` when the environment cannot be read, `Some(None)` when the variable is unset or empty.
-fn environment_value(process_id: i64, key: &str) -> Option<Option<String>> {
+pub(super) fn environment_value(process_id: i64, key: &str) -> Option<Option<String>> {
     let environment = process_environment(process_id)?;
     let value = environment.split(|byte| *byte == 0).find_map(|entry| {
         let split = entry.iter().position(|byte| *byte == b'=')?;

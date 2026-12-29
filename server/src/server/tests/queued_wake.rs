@@ -105,6 +105,19 @@ async fn a_chat_the_user_closed_stays_closed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_change_of_agent_under_way_is_left_alone() {
+    let chat = cut_off(&["queued"], Daemon::default());
+    // What a change of agent, a move and Retry hold while the old agent is gone.
+    let lock = crate::acp::channel::session_switch_lock(&chat.project, &chat.session);
+    let change = lock.lock().await;
+    wake_check(&chat);
+    left_alone(&chat).await;
+    drop(change);
+    wake_check(&chat);
+    chat.until("woken after it", |chat| wakes(chat) == 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_message_from_days_ago_wakes_nothing() {
     let chat = cut_off(&[], Daemon::default());
     queue(&chat, 0, "old", chrono::Duration::days(3));

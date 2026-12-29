@@ -176,15 +176,17 @@ function sendBar(root,bar,send,label,count,status,panels){
   /* CDXC:SessionChat 2026-12-24 DECISION: User, of a phone: "When I type in that thing, then it hides the bottom bar for the submit. So I need to click outside that text box in order to get it back so I can click submit. So please fix this." The phone's bar never steps aside for typing: it sits right above the keyboard, and the box being typed in scrolls clear of it. Supersedes hiding it while a box has the focus (#2150).
      A web view that shrinks for its keyboard needs nothing here. One that only shows less of the page (iPhone, a phone's browser) leaves a bar on the bottom edge behind the keyboard, so it is lifted by what the visual viewport lost. The focus is never asked: a press on Submit takes it from the box, and a bar that moved then would lose the press. An iPhone also zooms into a small box and stays zoomed when the keyboard goes, so until it zooms out the bar takes the part of the page that shows; a zoom the reader makes on their own leaves the bar alone. */
   function typing(e){return !!(e&&e.matches&&e.matches("textarea,[contenteditable]:not([contenteditable=false]),input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=range],[type=color],[type=file])"));}
+  /* Where what shows of the page begins, as places in it are measured. With its keyboard up an iPhone measures from there, whatever offsetTop says; a page zoomed in was never seen to. */
+  function viewTop(){return!view?0:view.scale>1.01?view.offsetTop:view.pageTop-scrollY;}
   function liftBar(){
-    var up=0,room=0,zoomed=false;
+    var up=0,room=0,zoomed=false,from=viewTop(),keys=false;
     if(view&&place==="bottom"&&bar.offsetHeight){
       var rest=bar.getBoundingClientRect().bottom+lift;room=Math.round(rest-view.height*view.scale);
-      /* Less than any keyboard: rounding. */
-      if(room<20)room=0;
-      zoomed=view.scale>1.01&&(room>0||zoomKept);if(room||zoomed)up=Math.max(0,Math.round(rest-view.offsetTop-view.height));
+      /* Less than any keyboard: rounding. Near its end an iPhone's page goes up by itself, and only the rest is left to make room for. */
+      keys=room+view.offsetTop-from>=20;if(!keys||room<0)room=0;
+      zoomed=view.scale>1.01&&(keys||zoomKept);if(keys||zoomed)up=Math.max(0,Math.round(rest-from-view.height));
     }
-    lift=up;zoomKept=zoomed;set("data-gx-keyboard",room?"":null);
+    lift=up;zoomKept=zoomed;set("data-gx-keyboard",keys?"":null);
     /* A phone on its side: the keyboard leaves a line or two, so the bar gets slim and leaves one to the text. */
     set("data-gx-tight",view&&place==="bottom"&&view.height*view.scale<180?"":null);
     var shows={"--gx-keyboard":up,"--gx-keyboard-room":room,"--gx-view-left":zoomed?view.offsetLeft:0,"--gx-view-right":zoomed?Math.max(0,html.clientWidth-view.offsetLeft-view.width):0};
@@ -209,7 +211,7 @@ function sendBar(root,bar,send,label,count,status,panels){
   }
   function clearOfBar(){
     var box=document.activeElement;if(place!=="bottom"||!typing(box)||panels.contains(box)||!bar.offsetHeight)return;
-    var gap=html.hasAttribute("data-gx-tight")?3:8,top=(view?view.offsetTop:0)+gap,floor=bar.getBoundingClientRect().top-gap,r=box.getBoundingClientRect();
+    var gap=html.hasAttribute("data-gx-tight")?3:8,top=viewTop()+gap,floor=bar.getBoundingClientRect().top-gap,r=box.getBoundingClientRect();
     if(r.height>floor-top)r=caretRect(box);if(!r)return;
     var by=r.bottom>floor?r.bottom-floor:r.top<top?r.top-top:0;
     if(Math.abs(by)>1)scrollBy({left:0,top:by,behavior:"instant"});

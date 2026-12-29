@@ -1,0 +1,199 @@
+--- a/src/terminal/PageList.zig
++++ b/src/terminal/PageList.zig
+@@ -5131,7 +5131,20 @@
+                     // Our final doubling would overflow since maxInt is
+                     // 2^N - 1 for an unsignged int of N bits. So, if we overflow
+                     // and we haven't used all the bits, use all the bits.
+-                    if (old < std.math.maxInt(Int)) break :overflow std.math.maxInt(Int);
++                    //
++                    // Page.layout rounds some dimensions up, such as the
++                    // sets and maps to a power of two, so the largest
++                    // value can round to the same storage as `old`. Then
++                    // using all the bits adds no room, and a caller that
++                    // retries its write after growing fails again. Report
++                    // OutOfSpace instead so the caller moves to a new page.
++                    if (old < std.math.maxInt(Int)) {
++                        var max_cap = cap;
++                        @field(max_cap, field_name) = std.math.maxInt(Int);
++                        if (layoutCapacity(max_cap, tag) > layoutCapacity(cap, tag)) {
++                            break :overflow std.math.maxInt(Int);
++                        }
++                    }
+                     return error.OutOfSpace;
+                 };
+             };
+@@ -5247,6 +5260,20 @@
+     return cap;
+ }
+ 
++/// Returns how much storage a page with `cap` has for `dim` once
++/// `Page.layout` has rounded the requested value. Only useful to compare
++/// two capacities: the unit depends on the dimension.
++fn layoutCapacity(cap: Capacity, comptime dim: IncreaseCapacity) usize {
++    const layout = Page.layout(cap);
++    return switch (dim) {
++        .styles => layout.styles_layout.cap,
++        .grapheme_bytes => layout.grapheme_alloc_layout.total_size,
++        .string_bytes => layout.string_alloc_layout.total_size,
++        .hyperlink_bytes => layout.hyperlink_set_layout.cap,
++        .hyperlink_cells => layout.hyperlink_map_layout.capacity,
++    };
++}
++
+ /// Returns `cap` with more rows, enough to fill the memory a pooled page
+ /// takes up anyway. If a page with `cap` is too large for the pool, this
+ /// returns `cap` unchanged.
+@@ -13645,6 +13672,62 @@
+     }
+ }
+ 
++test "PageList increaseCapacity returns OutOfSpace when max capacity adds no room" {
++    const testing = std.testing;
++    const alloc = testing.allocator;
++
++    var s = try init(alloc, .{ .cols = 2, .rows = 2, .max_size = 0 });
++    defer s.deinit();
++    const page = s.pages.first.?.page();
++    const max = std.math.maxInt(size.CellCountInt);
++
++    // Doubling each of these overflows, and the largest value rounds
++    // to the same storage as the current one, so there is no room
++    // to gain.
++    {
++        var cap = page.capacity;
++        cap.styles = 40_000;
++        try testing.expectError(
++            error.OutOfSpace,
++            grownCapacity(page, cap, .styles),
++        );
++    }
++
++    // The hyperlink set's field is in bytes. Find the item count whose
++    // table is half the size of the largest one; one more item than that
++    // already rounds up to the largest table.
++    const link_item = @sizeOf(hyperlink.Set.Item);
++    const link_table_max = std.math.ceilPowerOfTwoAssert(usize, max / link_item);
++    const link_half: u16 = @intCast(link_table_max / 2 * link_item);
++    {
++        var cap = page.capacity;
++        cap.hyperlink_bytes = link_half + link_item;
++        try testing.expectError(
++            error.OutOfSpace,
++            grownCapacity(page, cap, .hyperlink_bytes),
++        );
++    }
++    {
++        var cap = page.capacity;
++        cap.hyperlink_cells = 60_000;
++        try testing.expectError(
++            error.OutOfSpace,
++            grownCapacity(page, cap, .hyperlink_cells),
++        );
++    }
++
++    // When the largest value does add room, the last doubling still
++    // takes it.
++    {
++        var cap = page.capacity;
++        cap.hyperlink_bytes = link_half;
++        const grown = try grownCapacity(page, cap, .hyperlink_bytes);
++        try testing.expectEqual(max, grown.hyperlink_bytes);
++        try testing.expect(layoutCapacity(grown, .hyperlink_bytes) >
++            layoutCapacity(cap, .hyperlink_bytes));
++    }
++}
++
+ test "PageList increaseCapacity after col shrink" {
+     const testing = std.testing;
+     const alloc = testing.allocator;
+--- a/src/terminal/Screen.zig
++++ b/src/terminal/Screen.zig
+@@ -12290,10 +12290,16 @@
+         try s.setAttribute(.bold);
+ 
+         // Grow the style set as far as it goes, then use up every id.
+-        while (s.cursor.page_pin.node.page().capacity.styles <
+-            std.math.maxInt(size.StyleCountInt))
+-        {
+-            _ = try s.increaseCapacity(s.cursor.page_pin.node, .styles);
++        // The capacity field can stop short of its largest value when
++        // that value would round to the same set.
++        while (true) {
++            _ = s.increaseCapacity(
++                s.cursor.page_pin.node,
++                .styles,
++            ) catch |err| switch (err) {
++                error.OutOfSpace => break,
++                else => return err,
++            };
+         }
+         const node = s.cursor.page_pin.node;
+         {
+--- a/src/terminal/Terminal.zig
++++ b/src/terminal/Terminal.zig
+@@ -20589,3 +20589,65 @@
+         try testing.expectEqual(link_cells_before, link_cells);
+     }
+ }
++
++test "Terminal: reflow after a hyperlink capacity step that adds no room" {
++    const alloc = testing.allocator;
++    var t: Terminal = try .init(testing.io, alloc, .{
++        .cols = 80,
++        .rows = 24,
++        .max_scrollback_bytes = null,
++        .max_scrollback_lines = 100_000,
++    });
++    defer t.deinit(alloc);
++
++    var stream = t.vtStream();
++    defer stream.deinit();
++    const pages = &t.screens.active.pages;
++
++    // One cell per link. After 51 links, move down 80 rows: the next
++    // capacity step is sized from links per row, and with 81 rows in
++    // the page it lands on a value that isn't a power of two.
++    var buf: [64]u8 = undefined;
++    for (0..1663) |i| {
++        stream.nextSlice(try std.fmt.bufPrint(&buf, "\x1b]8;;https://e/{d}\x07a\x1b]8;;\x07", .{i}));
++        if (i == 50) for (0..80) |_| stream.nextSlice("\r\n");
++    }
++
++    // The set is full, and its capacity is below the largest value but
++    // rounds to the same set, so growing to the largest value adds no
++    // room.
++    {
++        const page = pages.pages.first.?.page();
++        const set = page.usage().hyperlink_set;
++        try testing.expectEqual(set.capacity - 1, set.used);
++        const max = std.math.maxInt(size.HyperlinkCountInt);
++        try testing.expect(page.capacity.hyperlink_bytes < max);
++        var max_cap = page.capacity;
++        max_cap.hyperlink_bytes = max;
++        try testing.expectEqual(
++            set.capacity,
++            Page.layout(max_cap).hyperlink_set_layout.cap,
++        );
++    }
++
++    // More links on a second page.
++    while (pages.pages.first == pages.pages.last) stream.nextSlice("\r\n");
++    for (1663..1763) |i| {
++        stream.nextSlice(try std.fmt.bufPrint(&buf, "\x1b]8;;https://e/{d}\x07a\x1b]8;;\x07", .{i}));
++    }
++
++    // At one column both pages reflow into one page, which starts with
++    // the first page's capacity. Its set fills, and growing it can't
++    // add room, so the reflow must move on to a new page.
++    try t.resize(alloc, .{ .cols = 1, .rows = 24 });
++
++    // Every link survived the reflow.
++    var link_cells: usize = 0;
++    var node_ = pages.pages.first;
++    while (node_) |node| : (node_ = node.next) {
++        const page = node.page();
++        try page.verifyIntegrity(alloc);
++        link_cells += page.hyperlinkCount();
++    }
++    try testing.expectEqual(1763, link_cells);
++}

@@ -69,6 +69,8 @@ pub(super) fn off_note(name: &str) -> String {
 const INPUT_WIDTH: f32 = 300.0;
 /// Whether the user's own Codex chats show in the Codex app (server/src/codex_workers/launch.rs).
 pub(super) const CODEX_SHOW_GHOSTEX_CHATS: &str = "codexShowGhostexChats";
+/// Whether Native Codex chats run in one Codex (server/src/acp/codex_share/identity.rs).
+pub(super) const CODEX_SHARED_BY_NATIVE_CHATS: &str = "codexSharedByNativeChats";
 
 /// The warning dot's tooltip on an Antigravity command that runs a custom agent.
 const ANTIGRAVITY_AGENT_FLAG_WARNING: &str = "Antigravity bills custom agents (--agent) at about 4x the usual quota. Put your instructions in AGENTS.md, GEMINI.md or a skill instead.";
@@ -564,6 +566,19 @@ impl AgentsTab {
                         cx,
                     );
                     groups.push(Group::Flags, row);
+                    if !self.panel_flag_hidden(CODEX_SHARED_BY_NATIVE_CHATS, cx) {
+                        let row = toggle_field(
+                            self,
+                            p,
+                            CODEX_SHARED_BY_NATIVE_CHATS,
+                            RowSpec::new("Share one Codex between Native chats")
+                                .description("Every open Native Codex chat runs a Codex of its own. With this on, they run in one together, which takes much less memory: ten chats took 132 MB instead of 414 MB. If that Codex stops, all of these chats stop with it and come back by themselves.\n\nNew, and off until you turn it on. A chat changes over the next time it starts, also when you turn this off again. Terminal-based chats and chats in your home folder always keep their own.")
+                                .keyed(&values, CODEX_SHARED_BY_NATIVE_CHATS),
+                            values.bool(CODEX_SHARED_BY_NATIVE_CHATS),
+                            cx,
+                        );
+                        groups.push(Group::Program, row);
+                    }
                 }
             }
             match self.model_control(p, agent, SELECT_WIDTH, true, window, cx) {

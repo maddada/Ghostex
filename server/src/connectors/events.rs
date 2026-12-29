@@ -31,9 +31,20 @@ pub(crate) fn start_connectors(state: Arc<AppState>) {
             broadcast_connectors_changed(&state, workspace);
         }
     });
+    let weak: Weak<AppState> = Arc::downgrade(&state);
+    let tell = listener.clone();
+    // A sign-in ends on a thread of its own, outside the runtime.
+    let runtime = tokio::runtime::Handle::current();
+    let servers_listener: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |workspace: &str| {
+        tell(workspace);
+        if let Some(state) = weak.upgrade() {
+            let _inside = runtime.enter();
+            super::agent::finish_signed_in_rows(state, workspace.to_string());
+        }
+    });
     super::composio::set_changed_listener(listener.clone());
     super::cli::set_changed_listener(listener.clone());
-    super::servers::set_changed_listener(listener.clone());
+    super::servers::set_changed_listener(servers_listener);
     super::executor::set_changed_listener(listener);
     super::remember_connectors_state(&state);
     super::start_main_computer_watch(state.clone());

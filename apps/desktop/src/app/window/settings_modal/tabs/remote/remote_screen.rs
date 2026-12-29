@@ -264,7 +264,7 @@ pub(super) fn remote_screen_sections(
     let enabled = tab.remote_screen_switch(ENABLED, cx);
     // Always there, also when a search finds a row that hides while this is off.
     let mut main = RowSpec::new("Allow remote screen").description(
-        "Your other computers and phone can view and control this screen. Each new device asks first.",
+        "Your other computers and phone can view and control this screen. It turns on by itself when one of your computers connects to this one, unless you turned it off. A new phone asks first.",
     );
     if let Some(line) = in_use_line(tab).filter(|_| enabled) {
         main = main.hint(on_screen(line));
