@@ -231,7 +231,7 @@ pub(crate) fn watch_for_repeated_losses(cx: &mut gpui::App, on_repeated: fn(&mut
                     eprintln!(
                         "Ghostex: Chromium's GPU process keeps crashing; switching web pages back"
                     );
-                    let _ = cx.update(on_repeated);
+                    cx.update(on_repeated);
                     return;
                 }
                 LossDecision::Idle => {
