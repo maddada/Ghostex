@@ -728,6 +728,30 @@ fn what_an_agent_got_in_its_last_moment_waits_in_the_queue_again() {
     let waiting = new.queued(&there);
     assert_eq!(waiting.len(), before + 1);
     assert_eq!(waiting[0], "The door is in");
+
+    // One whose turn the user stopped, as its row says it: it waits there until they send it.
+    let repository = |on: &Computer, change: Value| {
+        DomainRepository::new(&on.db(), on.id())
+            .update_session(&params(change))
+            .expect("changed");
+    };
+    let (_, session) = parcel::row(&new.db(), new.id(), &there).expect("row");
+    assert!(!leaving::was_stopped_by_user(&session));
+    let mut runtime = session["runtimeSettings"].clone();
+    runtime["agentActivity"] = json!({ "activity": "idle", "userInterrupted": true });
+    let change = json!({
+        "projectId": there.0, "sessionId": there.1, "runtimeSettings": runtime,
+    });
+    repository(&new, change);
+    let session = gives(&new, &there, "The lamp is up");
+    assert!(leaving::was_stopped_by_user(&session));
+    afterwards::put_back(&new.state, &new.db(), &parcel.move_id, &session).expect("put back");
+    let queue = crate::session_chat_queue::read_snapshot(&new.db(), &there.0, &there.1);
+    let queue = queue.expect("queue").queue;
+    let lamp = queue.iter().find(|row| row.text == "The lamp is up");
+    assert!(lamp.expect("back").paused);
+    let door = queue.iter().find(|row| row.text == "The door is in");
+    assert!(!door.expect("still there").paused);
 }
 
 #[test]

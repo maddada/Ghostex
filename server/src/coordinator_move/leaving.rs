@@ -164,7 +164,7 @@ async fn wrap(
 /// Whether the user pressed Stop and nothing was sent since. A move that stops the turn leaves the
 /// same mark, so this is for the row as it was before.
 pub(super) fn was_stopped_by_user(session: &Value) -> bool {
-    session.pointer("/activity/userInterrupted") == Some(&Value::Bool(true))
+    session.pointer("/runtimeSettings/agentActivity/userInterrupted") == Some(&Value::Bool(true))
 }
 
 /// What the open workers here of the coordinator `key` show.
