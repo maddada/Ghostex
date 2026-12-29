@@ -436,16 +436,12 @@ impl UpdatesTab {
         {
             let id = item["id"].as_str().unwrap_or_default().to_string();
             let detail = if item["state"] == "checking" {
-                item["note"]
-                    .as_str()
-                    .unwrap_or("Checking for an update…")
-                    .to_string()
+                let note = item["note"].as_str();
+                ghostex_i18n::tr(note.unwrap_or("Checking for an update…")).to_string()
             } else {
-                item["error"]
-                    .as_str()
-                    .or(item["note"].as_str())
-                    .unwrap_or("Ghostex can't tell its version from outside.")
-                    .to_string()
+                let why = item["error"].as_str().or(item["note"].as_str());
+                let why = why.unwrap_or("Ghostex can't tell its version from outside.");
+                ghostex_i18n::tr(why).to_string()
             };
             let control = (item["state"] == "unknown"
                 && item["kind"] == "agent"
@@ -609,7 +605,7 @@ fn plain_line(p: &SettingsPalette, message: &str) -> AnyElement {
         .text_size(px(13.0))
         .line_height(px(18.85))
         .text_color(hsla(p.muted))
-        .child(message.to_string())
+        .child(ghostex_i18n::tr(message).to_string())
         .into_any_element()
 }
 
@@ -629,8 +625,10 @@ fn pill_row(pills: Vec<AnyElement>) -> AnyElement {
 /// while it runs (with the line), `Some(false)` when something failed, `Some(true)` when done.
 fn run_line(computer: Option<&Value>, sent: &[String], items: &[Value]) -> (String, Option<bool>) {
     let skipped = match computer.and_then(|computer| computer["state"].as_str()) {
-        Some("offline") => Some("Skipped: not connected".to_string()),
-        Some("tooOld") => Some("Skipped: its Ghostex is too old to list updates".to_string()),
+        Some("offline") => Some(ghostex_i18n::tr("Skipped: not connected").to_string()),
+        Some("tooOld") => {
+            Some(ghostex_i18n::tr("Skipped: its Ghostex is too old to list updates").to_string())
+        }
         Some("failed") => computer
             .and_then(|computer| computer["line"].as_str())
             .map(|line| format!("Skipped. {line}")),
@@ -643,12 +641,15 @@ fn run_line(computer: Option<&Value>, sent: &[String], items: &[Value]) -> (Stri
         }
         // It dropped while its updates ran: this page can't see how they end.
         return (
-            "Lost the connection; its updates may still finish there".to_string(),
+            ghostex_i18n::tr("Lost the connection; its updates may still finish there").to_string(),
             Some(false),
         );
     }
     if sent.is_empty() {
-        return ("Nothing to update".to_string(), Some(true));
+        return (
+            ghostex_i18n::tr("Nothing to update").to_string(),
+            Some(true),
+        );
     }
     let sent_items: Vec<&Value> = items
         .iter()
@@ -676,7 +677,7 @@ fn run_line(computer: Option<&Value>, sent: &[String], items: &[Value]) -> (Stri
     match failed.as_slice() {
         [] => (
             if done == 1 {
-                "Updated 1".to_string()
+                ghostex_i18n::tr("Updated 1").to_string()
             } else {
                 format!("Updated {done}")
             },
@@ -944,9 +945,9 @@ impl Render for UpdatesTab {
                 .text_size(px(12.0))
                 .line_height(px(17.14))
                 .text_color(hsla(p.muted))
-                .child(
+                .child(ghostex_i18n::tr(
                     "Kept current with Ghostex, not listed here: agent hooks and plugins, bundled skills and connectors.",
-                ),
+                )),
         ));
         settings_page(&self.store, SettingsTabId::Updates, &p, blocks, cx)
     }

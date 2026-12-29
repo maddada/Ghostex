@@ -208,11 +208,9 @@ pub(crate) fn switch_confirmation<V: 'static>(
                 .text_color(hsla(p.foreground_alpha(0.78)))
                 .children(points.into_iter().map(line)),
         )
-        .child(
-            div()
-                .text_color(hsla(p.muted))
-                .child("Your sessions, settings and sign-in stay as they are."),
-        )
+        .child(div().text_color(hsla(p.muted)).child(ghostex_i18n::tr(
+            "Your sessions, settings and sign-in stay as they are.",
+        )))
         .child(
             h_flex()
                 .mt(px(4.0))

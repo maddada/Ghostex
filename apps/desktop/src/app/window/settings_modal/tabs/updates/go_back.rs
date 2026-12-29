@@ -254,6 +254,6 @@ pub(super) fn muted(p: &SettingsPalette, text: impl Into<SharedString>) -> AnyEl
     div()
         .whitespace_normal()
         .text_color(hsla(p.muted))
-        .child(text.into())
+        .child(tr_text(text))
         .into_any_element()
 }

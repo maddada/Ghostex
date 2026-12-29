@@ -181,7 +181,7 @@ pub(super) fn install_pill(
                 .child(name.clone()),
         );
     if installing {
-        let step = text(item, "progress").unwrap_or("Installing…").to_string();
+        let step = ghostex_i18n::tr(text(item, "progress").unwrap_or("Installing…")).to_string();
         return full_value_tooltip(
             pill.child(spinner(p, &format!("updates-installing-{id}"), 12.0)),
             format!("{name}: {step}"),
@@ -498,9 +498,8 @@ impl UpdatesTab {
                 .into_any_element();
         }
         let line = if updating {
-            text(item, "progress")
-                .map(str::to_string)
-                .or(Some("Updating…".to_string()))
+            let step = text(item, "progress").unwrap_or("Updating…");
+            Some(ghostex_i18n::tr(step).to_string())
         } else if let Some(linux) = linux
             .as_ref()
             .filter(|linux| !(linux.password && linux.failed))
