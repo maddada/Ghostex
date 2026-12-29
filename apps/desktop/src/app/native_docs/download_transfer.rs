@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
+use ghostex_gx_chat_core::composer::links::private_secret_file;
 use ghostex_i18n::{tr, tr_args};
 use serde_json::{Value, json};
 
@@ -287,6 +288,11 @@ pub(crate) fn copy_here(
     let metadata = std::fs::metadata(source).map_err(not_read)?;
     if !metadata.is_file() {
         return Err(tr("Only files can be downloaded.").into());
+    }
+    // Asked of the real path: a link or a `..` may lead to one.
+    let real = source.canonicalize().map_err(not_read)?;
+    if private_secret_file(&real.to_string_lossy()) {
+        return Err(tr("Private files can't be downloaded.").into());
     }
     let same_folder = source
         .parent()
@@ -665,6 +671,37 @@ mod tests {
             }
         });
         origin
+    }
+
+    /// A private lock-link file is copied by no way in, and a plain file is numbered.
+    #[test]
+    fn a_private_file_is_never_copied() {
+        let root = std::env::temp_dir().join(format!("ghostex-copy-{}", uuid::Uuid::new_v4()));
+        let (secrets, out) = (root.join("secret-requests"), root.join("out"));
+        std::fs::create_dir_all(&secrets).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        let private = secrets.join("0123456789abcdef0123456789abcdef");
+        std::fs::write(&private, "made up").unwrap();
+        let climbing = out.join("..").join("secret-requests");
+        let mut ways = vec![private.clone(), climbing.join(private.file_name().unwrap())];
+        #[cfg(unix)]
+        {
+            let link = root.join("notes.txt");
+            std::os::unix::fs::symlink(&private, &link).unwrap();
+            ways.push(link);
+        }
+        for way in ways {
+            assert!(copy_here(&way, &out, &DownloadProgress::default()).is_err());
+        }
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
+
+        let plain = root.join("plan.txt");
+        std::fs::write(&plain, "plan").unwrap();
+        for name in ["plan.txt", "plan (1).txt"] {
+            let saved = copy_here(&plain, &out, &DownloadProgress::default());
+            assert_eq!(saved.ok(), Some(out.join(name)));
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// A download that goes on after a drop has every byte once, keeps the file that had its name,

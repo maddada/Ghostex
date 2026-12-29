@@ -288,7 +288,19 @@ impl NativeChatView {
     /// Download: the host puts the file in this computer's Downloads folder, or cancels that while
     /// it runs.
     pub(super) fn download_file(&mut self, path: &str, cx: &mut Context<Self>) {
-        self.host("downloadFile", json!({ "path": path }), cx);
+        let mut fields = json!({ "path": path });
+        let near = self
+            .runtime
+            .as_ref()
+            .filter(|_| self.config.machine_id == "local")
+            .and_then(|runtime| {
+                let wait = std::time::Duration::from_millis(200);
+                runtime.query_for_gesture("nearFolders", vec![json!(path)], wait)
+            });
+        if let Some(near) = near {
+            fields["near"] = near;
+        }
+        self.host("downloadFile", fields, cx);
         cx.notify();
     }
 

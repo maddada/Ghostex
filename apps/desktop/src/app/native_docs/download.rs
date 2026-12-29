@@ -14,6 +14,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ghostex_gx_chat_core::composer::links::private_secret_file;
 use ghostex_i18n::{tr, tr_args};
 use gpui::{Context, WeakEntity};
 use serde_json::{Value, json};
@@ -78,6 +79,25 @@ struct FileDownload {
     machine_id: String,
     project_id: String,
     place: DownloadPlace,
+}
+
+/// A file as Files shows it, with where it was then: Files may show another project by the time
+/// Download is pressed (the large picture view stays open over it).
+#[derive(Clone)]
+pub(crate) struct DocsDownload {
+    key: String,
+    /// As Files names it.
+    path: String,
+    place: DocsPlace,
+}
+
+#[derive(Clone)]
+enum DocsPlace {
+    Here(PathBuf),
+    There {
+        machine_id: String,
+        project_id: String,
+    },
 }
 
 pub(crate) enum DownloadPlace {
@@ -186,10 +206,15 @@ fn toast(
 
 impl GhostexGpuiApp {
     /// Whether Files offers Download for the file at `path`: any file of this computer, and one
-    /// inside a project on another computer.
+    /// inside a project on another computer. A private lock-link file never has it.
     pub(crate) fn native_docs_can_download(&self, path: &str) -> bool {
         let outside_project = path.starts_with(['/', '~', '\\']) || path.get(1..2) == Some(":");
-        !is_review_path(path)
+        let private = self.native_docs.project.as_ref().is_some_and(|project| {
+            private_secret_file(&project.absolute_path(Path::new(path)).to_string_lossy())
+        });
+        !private
+            && !private_secret_file(path)
+            && !is_review_path(path)
             && !super::published_page::is_page_path(path)
             && (!outside_project || !self.native_docs_on_another_computer())
     }
@@ -215,49 +240,84 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Downloads `path`, or cancels its download when one is running. Unsaved edits are saved
-    /// first, so the copy has what the editor shows.
-    pub(crate) fn native_docs_download(&mut self, path: &str, cx: &mut Context<Self>) {
-        let key = self.native_docs_download_key(path);
-        if cancel_running(&key) {
-            return;
+    /// The download of `path` as Files shows it now, when it offers one.
+    pub(crate) fn native_docs_download_of(&self, path: &str) -> Option<DocsDownload> {
+        if !self.native_docs_can_download(path) {
+            return None;
         }
-        let dirty = self
-            .native_docs
-            .document(path)
-            .is_some_and(|document| document.dirty);
-        if dirty {
-            let saved = path.to_string();
-            self.native_docs_save(path, cx, move |this, cx| {
-                this.native_docs_start_download(saved, key, cx)
-            });
-        } else {
-            self.native_docs_start_download(path.to_string(), key, cx);
+        let place = match self.native_docs_remote_target() {
+            Some((reference, _)) => DocsPlace::There {
+                machine_id: reference.remote_machine_id,
+                project_id: reference.project_id,
+            },
+            None => {
+                let project = self.native_docs.project.as_ref()?;
+                DocsPlace::Here(project.absolute_path(Path::new(path)))
+            }
+        };
+        Some(DocsDownload {
+            key: self.native_docs_download_key(path),
+            path: path.to_string(),
+            place,
+        })
+    }
+
+    pub(crate) fn native_docs_download(&mut self, path: &str, cx: &mut Context<Self>) {
+        if let Some(file) = self.native_docs_download_of(path) {
+            self.native_docs_start_download(file, cx);
         }
     }
 
-    fn native_docs_start_download(&mut self, path: String, key: String, cx: &mut Context<Self>) {
-        let Some((reference, _)) = self.native_docs_remote_target() else {
-            if let Some(project) = &self.native_docs.project {
-                let file = project.absolute_path(Path::new(&path));
-                self.start_local_copy(key, file, cx);
-            }
+    /// Downloads `file`, or cancels its download when one is running. Unsaved edits are saved
+    /// first, so the copy has what the editor shows.
+    pub(crate) fn native_docs_start_download(
+        &mut self,
+        file: DocsDownload,
+        cx: &mut Context<Self>,
+    ) {
+        if cancel_running(&file.key) {
             return;
-        };
-        let file = FileDownload {
-            key,
-            machine_id: reference.remote_machine_id,
-            project_id: reference.project_id,
-            place: DownloadPlace::Files(path),
-        };
-        self.start_file_download(file, cx);
+        }
+        // Only while Files still shows that project is a document of this name the same file.
+        let dirty = self.native_docs_download_key(&file.path) == file.key
+            && self
+                .native_docs
+                .document(&file.path)
+                .is_some_and(|document| document.dirty);
+        if dirty {
+            let path = file.path.clone();
+            self.native_docs_save(&path, cx, move |this, cx| this.bring_docs_file(file, cx));
+        } else {
+            self.bring_docs_file(file, cx);
+        }
+    }
+
+    fn bring_docs_file(&mut self, file: DocsDownload, cx: &mut Context<Self>) {
+        let DocsDownload { key, path, place } = file;
+        match place {
+            DocsPlace::Here(file) => self.start_local_copy(key, file, cx),
+            DocsPlace::There {
+                machine_id,
+                project_id,
+            } => self.start_file_download(
+                FileDownload {
+                    key,
+                    machine_id,
+                    project_id,
+                    place: DownloadPlace::Files(path),
+                },
+                cx,
+            ),
+        }
     }
 
     /// Download on a file of a chat (native_chat/file_actions.rs), or its cancel while it runs.
+    /// `near` are the folders a click on it looks in too (`open_session_chat_file_near`).
     pub(crate) fn download_session_chat_file(
         &mut self,
         session_id: TerminalSessionId,
         path: &str,
+        near: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) {
         if let Some(session) = self.remote_chat_file_key(session_id) {
@@ -265,7 +325,7 @@ impl GhostexGpuiApp {
             return;
         }
         let context = match self.session_chat_file_resolution_context(session_id) {
-            Ok(context) => context,
+            Ok(context) => context.with_near_folders(near),
             Err(error) => {
                 self.download_failed_toast(session_chat_file_resolution_error_message(error), cx);
                 return;

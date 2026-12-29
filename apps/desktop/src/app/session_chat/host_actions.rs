@@ -982,7 +982,7 @@ impl GhostexGpuiApp {
         }
         if action == "downloadFile" {
             if let Some(path) = message.get("path").and_then(serde_json::Value::as_str) {
-                self.download_session_chat_file(session_id, path, cx);
+                self.download_session_chat_file(session_id, path, near_folders(&message), cx);
             }
             return;
         }
@@ -1028,19 +1028,7 @@ impl GhostexGpuiApp {
                 Some(_) => return,
                 None => None,
             };
-            // Folders of files the chat's tool calls named (GitHub #1583,
-            // `transcript::touched_folders` in gx-chat-core).
-            let near: Vec<std::path::PathBuf> = message
-                .get("near")
-                .and_then(serde_json::Value::as_array)
-                .map(|folders| {
-                    folders
-                        .iter()
-                        .filter_map(serde_json::Value::as_str)
-                        .map(std::path::PathBuf::from)
-                        .collect()
-                })
-                .unwrap_or_default();
+            let near = near_folders(&message);
             self.open_session_chat_file_near(
                 session_id, path, line, column, view, near, window, cx,
             );
@@ -1295,4 +1283,16 @@ fn session_links_anchor(message: &serde_json::Value) -> Option<gpui::Bounds<gpui
         gpui::point(number("x")?, number("y")?),
         gpui::size(number("width")?, number("height")?),
     ))
+}
+
+/// Folders of files the chat's tool calls named (GitHub #1583, `transcript::touched_folders` in
+/// gx-chat-core), where a relative path is looked for too.
+fn near_folders(message: &serde_json::Value) -> Vec<std::path::PathBuf> {
+    let folders = message.get("near").and_then(serde_json::Value::as_array);
+    folders
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .map(std::path::PathBuf::from)
+        .collect()
 }
