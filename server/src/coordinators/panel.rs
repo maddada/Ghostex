@@ -132,7 +132,7 @@ pub fn cached_thread_rows(key: &SessionKey) -> Vec<Value> {
 
 /// What of a coordinator's panel its Inbox is made of, as a digest that a thread's own progress
 /// does not move (inbox_list/read.rs); 0 when the session has no panel. A card that ended since the
-/// panel was built moves it too ([`with_ended_cards`]).
+/// panel was built moves it too ([`with_current_cards`]).
 pub fn inbox_digest(key: &SessionKey) -> u64 {
     let Ok(panels) = panels().lock() else {
         return 0;
@@ -140,15 +140,20 @@ pub fn inbox_digest(key: &SessionKey) -> u64 {
     let Some(panel) = panels.get(key) else {
         return 0;
     };
-    let ended: Vec<&str> = open_cards(&panel.summary)
-        .filter(|card| super::relay::ended_card(card).is_some())
-        .filter_map(|card| card["key"].as_str())
-        .collect();
-    if ended.is_empty() {
+    let mut hasher = DefaultHasher::new();
+    let mut moved = false;
+    for card in open_cards(&panel.summary) {
+        if let Some(since) = super::relay::since(card) {
+            moved = true;
+            hash_json_value(&card["key"], &mut hasher);
+            hash_json_value(&since.next.unwrap_or_default(), &mut hasher);
+            since.waits.hash(&mut hasher);
+        }
+    }
+    if !moved {
         return panel.inbox_digest;
     }
-    let mut hasher = DefaultHasher::new();
-    (panel.inbox_digest, ended).hash(&mut hasher);
+    panel.inbox_digest.hash(&mut hasher);
     hasher.finish()
 }
 
@@ -272,15 +277,17 @@ SEE-ALSO: packages/gx-chat-core/src/extras/relayed_approvals.rs (`relayed_cards`
 /// permission, folder trust) and the screen waits relayed since 2026-12-05.
 fn split_relayed_waits(cards: Value) -> (Value, Value) {
     let (known, waits): (Vec<Value>, Vec<Value>) = match cards {
-        Value::Array(cards) => cards.into_iter().partition(|card| {
-            matches!(
-                card["kind"].as_str(),
-                Some("connector" | "permission" | "trust")
-            )
-        }),
+        Value::Array(cards) => cards.into_iter().partition(every_client_knows),
         _ => (Vec::new(), Vec::new()),
     };
     (Value::Array(known), Value::Array(waits))
+}
+
+fn every_client_knows(card: &Value) -> bool {
+    matches!(
+        card["kind"].as_str(),
+        Some("connector" | "permission" | "trust")
+    )
 }
 
 /// The dedupe digest of a coordinator's thread list as a chat frame carries it, when it is the
@@ -362,41 +369,75 @@ fn with_current_autopilot_lines(value: &mut Value) {
     }
 }
 
-/// The relayed cards that ended since the panel was built, as they ended, and their threads as no
-/// longer waiting on the user.
+/// The relayed cards that ended since the panel was built, as they ended, with the card their thread
+/// asks instead; a thread that asks nothing any more goes on, and its line of work with it.
 ///
 /// CDXC:Coordinators 2026-12-29 WHY:
-/// User: "I keep allowing it and it still shows". The panel is built by the supervisor's pass, which takes over a minute on a busy computer with a thousand threads, and until then every list offered Allow for a command that had already run; each further press was refused. So a card's end is read here, as Autopilot's line is, and never waits for the pass.
-fn with_ended_cards(value: &mut Value) {
+/// User: "I keep allowing it and it still shows". The panel is built by the supervisor's pass, which can take over a minute on a busy computer, and until then every list offered Allow for a command that had already run; each further press was refused. So what became of a card is read here, as Autopilot's line is, and never waits for the pass.
+fn with_current_cards(value: &mut Value) {
     fn rows<'a>(value: &'a mut Value, list: &str) -> impl Iterator<Item = &'a mut Value> {
         let rows = value.pointer_mut(list).and_then(Value::as_array_mut);
         rows.into_iter().flatten()
     }
-    let thread_of = |row: &Value| {
-        ["serverId", "projectId", "sessionId"]
-            .map(|key| row[key].as_str().unwrap_or_default().to_string())
-    };
-    let mut over: Vec<[String; 3]> = Vec::new();
+    let mut go_on = Vec::new();
+    let mut asked = Vec::new();
     for list in ["/approvals", "/relayedWaits"] {
         for card in rows(value, list).filter(|card| card["status"] == "open") {
-            if let Some(ended) = super::relay::ended_card(card) {
-                over.push(thread_of(card));
-                *card = ended;
+            let Some(since) = super::relay::since(card) else {
+                continue;
+            };
+            if !since.waits {
+                go_on.push(super::relay::thread_key(card));
             }
+            asked.extend(since.next);
+            *card = since.ended;
         }
     }
-    if over.is_empty() {
+    for card in asked {
+        let list = if every_client_knows(&card) {
+            "approvals"
+        } else {
+            "relayedWaits"
+        };
+        if let Some(cards) = value.get_mut(list).and_then(Value::as_array_mut) {
+            cards.push(card);
+        }
+    }
+    if go_on.is_empty() {
         return;
     }
     let goes_on = |thread: &mut Value| {
-        if over.contains(&thread_of(thread)) {
-            thread["waitNeedsUser"] = json!(false);
-            thread["needsApproval"] = json!(false);
+        let goes_on = go_on.contains(&super::relay::thread_key(thread));
+        if let Some(thread) = thread.as_object_mut().filter(|_| goes_on) {
+            super::relay::goes_on(thread);
         }
+        goes_on
     };
-    rows(value, "/threads").for_each(goes_on);
+    for thread in rows(value, "/threads") {
+        goes_on(thread);
+    }
+    // As `derive` in work.rs has it once the pass has run: left as Needs you with nobody waiting,
+    // the line of work would offer Done for what still runs.
     for item in rows(value, "/work/items") {
-        rows(item, "/threads").for_each(goes_on);
+        let mut owner = None;
+        for thread in rows(item, "/threads") {
+            if goes_on(thread) {
+                owner = Some(json!({
+                    "kind": "thread", "label": thread["title"], "ref": thread["sessionId"],
+                }));
+            }
+        }
+        let asks = |list: &str, open: fn(&Value) -> bool| {
+            item[list]
+                .as_array()
+                .is_some_and(|rows| rows.iter().any(open))
+        };
+        let waits_on_user = asks("asks", |ask| ask["open"] == true)
+            || asks("threads", super::work::thread_wait_needs_user);
+        if let Some(owner) = owner.filter(|_| item["status"] == "needs" && !waits_on_user) {
+            item["status"] = json!("moving");
+            item["owner"] = owner;
+        }
     }
 }
 
@@ -433,7 +474,7 @@ fn insert_coordinator_threads_inner(
             .map(|panel| panel.summary.clone())
     });
     if let Some(mut value) = value {
-        with_ended_cards(&mut value);
+        with_current_cards(&mut value);
         with_current_autopilot_lines(&mut value);
         // Chief of Staff's chat says what it is for (gx-chat-core extras/document.rs).
         let paths = crate::paths::get_gxserver_paths(None);
@@ -538,6 +579,9 @@ struct PanelInputs {
     v2_upgrade: Value,
     /// The threads' cards the user dismissed (dismissed_cards.rs).
     dismissed: Vec<super::dismissed_cards::DismissedCard>,
+    /// A thread said something new about its card while this was built, which counted before the
+    /// row that was read: the same rows can give other cards next time.
+    cards_moved: bool,
 }
 
 fn next_snooze_expiry(
@@ -1870,6 +1914,7 @@ fn rebuild_coordinator_panels(
         let dismissed = super::dismissed_cards::stored(coord_session.as_deref());
         if let Some(last) = inputs.remove(&key).filter(|last| {
             panels.contains_key(&key)
+                && !last.cards_moved
                 && last.topic == topic
                 && last.coming == coming
                 && last.v2_upgrade == v2_upgrade
@@ -1902,6 +1947,7 @@ fn rebuild_coordinator_panels(
         let listed = panel_rows.len();
         panel_rows.extend(subworker_rows.0.iter().cloned());
         let mut approvals = super::relay::track_approvals(&mut panel_rows, read_from);
+        let cards_moved = super::relay::any_shown_since(&panel_rows, read_from);
         if let Some(left) = super::dismissed_cards::mark(&dismissed, &mut approvals, &panel_rows) {
             super::dismissed_cards::save_pruned(db, &key, &dismissed, &left);
         }
@@ -2083,6 +2129,7 @@ fn rebuild_coordinator_panels(
                 coming,
                 v2_upgrade,
                 dismissed,
+                cards_moved,
             },
         );
     }

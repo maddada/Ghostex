@@ -359,6 +359,19 @@ pub(crate) fn dispatch_agent_http_blocking(
             // A turn that ended, or a card the hooks just stored: Autopilot looks at once instead
             // of at its next sweep (CDXC:Autopilot 2026-12-05 in autopilot_answers.rs).
             let card_stored = flag("sessionChatPromptChanged");
+            if card_stored {
+                let session = params
+                    .get("projectId")
+                    .and_then(Value::as_str)
+                    .zip(params.get("sessionId").and_then(Value::as_str))
+                    .and_then(|(project, session)| {
+                        repository.get_session(project, session).ok()?
+                    });
+                match session {
+                    Some(session) => crate::coordinators::session_card_changed(state, &session),
+                    None => crate::coordinators::thread_card_changed(),
+                }
+            }
             if endpoint_path == "/api/ingestAgentHookEvent"
                 && (flag("sessionChatActivityChanged") || card_stored)
             {
@@ -367,12 +380,6 @@ pub(crate) fn dispatch_agent_http_blocking(
                     params.get("sessionId").and_then(Value::as_str),
                 ) {
                     if card_stored {
-                        match repository.get_session(project_id, session_id) {
-                            Ok(Some(session)) => {
-                                crate::coordinators::session_card_changed(state, &session);
-                            }
-                            _ => crate::coordinators::thread_card_changed(),
-                        }
                         crate::autopilot::card::card_stored(project_id, session_id);
                         crate::model_switch_question::take_back::card_stored(
                             state, project_id, session_id,

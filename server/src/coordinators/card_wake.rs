@@ -6,7 +6,7 @@
 use serde_json::Value;
 use tokio::sync::Notify;
 
-use super::relay::{end_card, local_key, relay_card, RelayKey};
+use super::relay::{local_key, relay_card, show_card, RelayKey};
 use crate::server::AppState;
 
 static CARD_CHANGED: Notify = Notify::const_new();
@@ -18,28 +18,36 @@ pub(crate) fn thread_card_changed() {
     CARD_CHANGED.notify_one();
 }
 
-/// [`thread_card_changed`] for a thread here, by its session's row as just stored: the card it no
-/// longer asks leaves every list now, before the pass has run.
+/// [`thread_card_changed`] for a thread here, by its session's row as just stored: every list
+/// follows now, before the pass has run (`with_current_cards` in panel.rs).
 pub(crate) fn session_card_changed(state: &AppState, session: &Value) {
     let text = |key: &str| session[key].as_str().unwrap_or_default().to_string();
     let thread = local_key(&(text("projectId"), text("sessionId")));
-    end_replaced_card(state, &thread, relay_card(session).as_ref());
+    show(state, &thread, relay_card(session).as_ref());
     thread_card_changed();
 }
 
-/// The same for a thread on another computer, by what that computer just answered about it.
-pub(crate) fn remote_thread_read_arrived(state: &AppState, thread: &RelayKey, read: Value) {
-    let card = read["card"].clone();
-    // First: a pass that starts after the end must not find the ended card in the last read.
-    super::note_remote_thread_read(thread, Some(read));
-    end_replaced_card(state, thread, Some(&card));
+/// The same for a thread on another computer, by what that computer just answered about it, or by
+/// `None` once it is known to wait on nothing.
+pub(crate) fn remote_thread_read_arrived(state: &AppState, thread: &RelayKey, read: Option<Value>) {
+    let card = (read.as_ref()).and_then(|read| read.get("card").filter(|card| card.is_object()));
+    let card = card.cloned();
+    // First: a pass that starts after this must not find the old card in the last read.
+    super::note_remote_thread_read(thread, read);
+    show(state, thread, card.as_ref());
 }
 
-/// Ends the card `thread` showed when `card` is the one it shows now, and tells the lists.
-fn end_replaced_card(state: &AppState, thread: &RelayKey, card: Option<&Value>) {
-    if end_card(thread, card.and_then(|card| card["key"].as_str())) {
-        super::republish_relaying_coordinators(state, &thread.1, &thread.2);
-        crate::inbox_list::hurry();
+fn show(state: &AppState, thread: &RelayKey, card: Option<&Value>) {
+    if !show_card(thread, card) {
+        return;
+    }
+    crate::inbox_list::hurry();
+    let (state, project, session) = (state.clone(), thread.1.clone(), thread.2.clone());
+    let publish = move || super::republish_relaying_coordinators(&state, &project, &session);
+    // A pass can hold the lists for a while, and the caller may be a hook the agent waits for.
+    match tokio::runtime::Handle::try_current() {
+        Ok(runtime) => drop(runtime.spawn_blocking(publish)),
+        Err(_) => publish(),
     }
 }
 
