@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **P0 to P3 have their own light colors.** Every rating stands in the same place, right before the time. Point at it to read how high it is; on the phone, hold the row.
+- **x2 instead of 2 times.** A suggestion that several agents came across says x2 or x3 left of its rating, and keeps its time.
+- **Short times.** How long ago something came is never longer than three characters: 45m, 6h, 1d, 7w.
+
+### 🌊 Ghostex Flow
+
+- **Empty new chats close by themselves after a restart too.** One that was open when you quit stayed under Drafts for good. Now it goes once you go to another project or close its pane, if there is still nothing in it and you never opened it on your phone, on another computer or as a terminal.
+
+### 🩹 Fixes
+
+- **Dropping files into Ghostex works on KDE Plasma.** Files dragged from Dolphin or other file managers now drop onto the chat box and sidebar rows instead of doing nothing ([#3073](https://github.com/maddada/Ghostex/issues/3073)).
+
 ## 15.0.2 - 2026-12-29
 
 **Ghostex 15.0.2 is out.** It stops a Claude sign-in check that could repeat over and over, and Live pages can be kept online or sent to Claude with a phone paired.

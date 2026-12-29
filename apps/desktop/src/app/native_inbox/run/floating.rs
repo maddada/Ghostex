@@ -6,7 +6,7 @@
 
 use super::bar::{queue_icon, run_dismiss, run_item_answers, run_seen};
 use super::deck::deck_colors;
-use super::item::{answer_key, answer_words, run_title, small};
+use super::item::{answer_key, answer_words, from_line, run_title, small};
 use super::parts::key_of;
 use super::*;
 use crate::app::native_chat::floating_card::{
@@ -92,7 +92,7 @@ impl InboxPage {
         let mut body = Vec::new();
         let from = text(row, "from");
         if !from.is_empty() {
-            body.push(small(masked_string(from), p).into_any_element());
+            body.push(from_line(row, &entry.key, from, p).into_any_element());
         }
         body.extend(self.run_text(run, entry, p, cx));
         let mut lead = Vec::new();
@@ -365,8 +365,7 @@ impl InboxPage {
                 "Send",
                 0.0,
             );
-            let row = row.clone();
-            presses.push(Box::new(move |this, _, cx| this.send_run_ticks(&row, cx)));
+            presses.push(Box::new(|this, _, cx| this.run_send_reply(cx)));
         } else if row["multiple"] != true {
             for (place, answer) in run_item_answers(&row).iter().enumerate() {
                 let label = short_label(&answer_words(answer).0);

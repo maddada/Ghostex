@@ -14,7 +14,9 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::keys::{MachineId, ProjectKey};
+use ghostex_gx_protocol::PresentationSession;
+
+use crate::keys::{MachineId, ProjectKey, SessionKey};
 use crate::presentation_store::{MachinePresentation, PresentationStore};
 
 use super::collections::CollectionsState;
@@ -310,8 +312,15 @@ pub(crate) fn machine_tab_summary(
                 }
                 continue;
             }
+            // A coordinator counts as working for its workers (`SessionView::counted_tile_status`).
+            let crew_working = !is_autopilot
+                && super::rows::session_counts_its_crew(&session)
+                && working_crews
+                    .contains(&(session.project_id.as_str(), session.session_id.as_str()));
             // `SessionRow::tile_status`, after the same side-chat rollup as the row. The Autopilot
-            // supervisor counts only its red and pink dots (`SessionRow::mark_autopilot_supervisor`).
+            // supervisor counts only its red and pink dots (`SessionRow::mark_autopilot_supervisor`),
+            // a coordinator no finished turn while a worker works (`SessionRow::hold_finished_turn`).
+            let held = crew_working && super::rows::session_has_unseen_finished_turn(&session);
             let own = tile_status(
                 session.awaiting_approval || side_chats.approval,
                 super::rows::session_failed(&session),
@@ -319,25 +328,32 @@ pub(crate) fn machine_tab_summary(
                     session.pending_question_count + side_chats.questions,
                     session.awaiting_answer || side_chats.awaiting_answer,
                 ),
-                if is_autopilot {
+                if is_autopilot || held {
                     "idle"
                 } else {
                     session.activity.as_str()
                 },
                 !is_autopilot && session.background_work_detected_at.is_some(),
             );
-            // A coordinator counts as working for its workers (`SessionView::counted_tile_status`).
-            let counts_its_crew = !is_autopilot
-                && (session.is_chief
-                    || session.is_lead
-                    || session.coordinator_role.as_deref() == Some("coordinator"));
-            let crew_working = counts_its_crew
-                && working_crews
-                    .contains(&(session.project_id.as_str(), session.session_id.as_str()));
             summary.count(with_crew(own, crew_working));
         }
     }
     summary
+}
+
+/// Whether `session` is a coordinator whose finished turn waits for a worker under it that works
+/// (`SessionRow::hold_finished_turn`), for what draws a session's dot off the store.
+pub fn finished_turn_waits_for_crew(
+    store: &PresentationStore,
+    key: &SessionKey,
+    session: &PresentationSession,
+) -> bool {
+    super::rows::session_has_unseen_finished_turn(session)
+        && super::rows::session_counts_its_crew(session)
+        && store.machine(&key.machine).is_some_and(|machine| {
+            sessions_with_working_crew(store, machine, &key.machine)
+                .contains(&(key.project_id.as_str(), key.session_id.as_str()))
+        })
 }
 
 /// The collection each of a machine's drawn projects is filed in (a worktree by its parent's), as

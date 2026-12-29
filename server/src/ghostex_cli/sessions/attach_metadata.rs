@@ -26,6 +26,8 @@ fn fetch_attach_metadata_for_session(session: &Value, flags: &Flags) -> CliResul
         params.insert("promptEditor".to_string(), json!(editor));
     }
     insert_js(&mut params, "sessionId", &[session.get("sessionId")]);
+    // The apps ask for this too, without showing the terminal.
+    params.insert("showsTerminal".to_string(), json!(true));
     let result = call_gxserver_rpc("/api/attachSessionMetadata", &Value::Object(params), flags)?;
     Ok(result.get("attach").cloned())
 }

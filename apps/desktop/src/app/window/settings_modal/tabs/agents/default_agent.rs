@@ -9,6 +9,7 @@ use super::super::super::palette::SettingsPalette;
 use super::super::super::store::SettingsValues;
 use super::AgentsTab;
 use super::model::AgentButton;
+use super::roster::lower_first;
 use super::select::DropdownOption;
 use gpui::{AnyElement, Context, Window};
 use serde_json::json;
@@ -57,6 +58,38 @@ impl AgentsTab {
         }
     }
 
+    /// The saved agent only runs in a terminal while those are hidden.
+    pub(super) fn terminal_agent_hidden(&self, agent_id: &str, cx: &Context<Self>) -> bool {
+        !self.terminal_agents_shown(cx)
+            && self
+                .roster
+                .iter()
+                .flatten()
+                .any(|agent| agent.agent_id == agent_id && agent.terminal_only)
+    }
+
+    /// How a saved agent reads that the launcher's list left out: that list has no agent that is
+    /// off and, while those are hidden, none that only runs in a terminal
+    /// (server/src/agents/terminal_only.rs). The page's own list still knows both by name.
+    pub(super) fn unlisted_agent_label(&self, agent_id: &str, cx: &Context<Self>) -> String {
+        let roster = self.roster.as_deref().unwrap_or_default();
+        let name = agent_name(roster, agent_id);
+        if self.terminal_agent_hidden(agent_id, cx) {
+            return format!(
+                "{name} ({})",
+                lower_first(ghostex_i18n::tr("Terminal only"))
+            );
+        }
+        let turned_off = roster
+            .iter()
+            .any(|agent| agent.agent_id == agent_id && !agent.enabled);
+        if turned_off {
+            ghostex_i18n::tr_args("{name} (turned off)", &[("name", &name)])
+        } else {
+            ghostex_i18n::tr_args("Unavailable ({name})", &[("name", &name)])
+        }
+    }
+
     fn default_agent_action(&mut self, action: DefaultAgentAction, cx: &mut Context<Self>) {
         let page = cx.weak_entity();
         let host = self.store.read(cx).host();
@@ -93,13 +126,11 @@ impl AgentsTab {
         // chats start with the last one picked. The choice stays saved for Daily (CDXC:Settings
         // 2026-12-28 in packages/settings-catalog/src/agents_in_terminal.rs).
         let terminal_shown = self.terminal_agents_shown(cx);
-        let hidden_default = !terminal_shown
-            && self
-                .roster
-                .iter()
-                .flatten()
-                .any(|agent| agent.agent_id == saved && agent.terminal_only);
-        let saved = if hidden_default { String::new() } else { saved };
+        let saved = if self.terminal_agent_hidden(&saved, cx) {
+            String::new()
+        } else {
+            saved
+        };
         let shown = match &current {
             Some(current) if everywhere && !saved.is_empty() => current.clone(),
             _ => saved.clone(),
@@ -135,7 +166,13 @@ impl AgentsTab {
                 0,
                 DropdownOption {
                     value: shown.clone(),
-                    label: format!("{} (turned off)", agent_name(agents, &shown)),
+                    label: ghostex_i18n::tr_args(
+                        "{name} (turned off)",
+                        &[(
+                            "name",
+                            &agent_name(self.roster.as_deref().unwrap_or(agents), &shown),
+                        )],
+                    ),
                     icon: Some(icon.unwrap_or_else(|| "custom".to_string())),
                 },
             );

@@ -173,7 +173,7 @@ impl AgentsTab {
             &agent.name,
             agent.icon.as_deref(),
             None,
-            Some(note),
+            Some(note.into()),
             !installed,
             cx,
         );

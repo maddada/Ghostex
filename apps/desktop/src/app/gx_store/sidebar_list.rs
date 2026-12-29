@@ -514,6 +514,13 @@ impl GhostexGpuiApp {
 
         let settings = self.gx_store.sidebar_list.settings();
         let settings = self.gx_store_manual_order_seed(settings, loaded, cx);
+        let joined = self
+            .gx_store
+            .core
+            .set_project_joining(ghostex_gx_core::ProjectJoining::of(&settings));
+        if !joined.is_empty() {
+            self.gx_store.sidebar_list.note_changes(&joined);
+        }
         let opened_last = self.islands_opened_last();
         // Nothing the list reads moved: the burst carried no change it draws, no click or channel
         // post marked it, focus stands where it did, no row's own clock has run out, and the settings

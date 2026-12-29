@@ -48,7 +48,7 @@ mod project_tooltip;
 pub(crate) mod projects;
 mod reveal;
 pub(crate) mod rows;
-mod same_project;
+pub(crate) mod same_project;
 mod sections;
 #[cfg(test)]
 mod session_notes_tests;
@@ -135,7 +135,7 @@ pub use machine_switch::{
 pub use machine_tab_layout::{
     machine_tab_layout, machine_tab_reveal_offset, machine_tabs_out_of_view, MachineTabLayout,
 };
-pub use machines::ghostex_ai_status;
+pub use machines::{finished_turn_waits_for_crew, ghostex_ai_status};
 pub use merged_order::MergedProjectRow;
 pub use model::{RetiredSidebarCache, SidebarUpdateWork, SidebarViewModel};
 pub use narrow_column::{

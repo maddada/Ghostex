@@ -651,7 +651,8 @@ impl SessionView {
     /// worker under it works.
     ///
     /// CDXC:Coordinators 2026-12-28 DECISION:
-    /// User, on issue #3128 (a coordinator had handed out the work and waited, so its row showed the working dot and its Space showed none): one working dot per coordinator on Spaces, computer tabs and folded projects. A coordinator counts as working while any thread under it works, once however many do; its workers still count nothing themselves. What needs the user keeps coming first: red, pink and blue win over it.
+    /// User, on issue #3128 (a coordinator had handed out the work and waited, so its row showed the working dot and its Space showed none): one working dot per coordinator on Spaces, computer tabs and folded projects. A coordinator counts as working while any thread under it works, once however many do; its workers still count nothing themselves. What needs the user keeps coming first: red and pink win over it.
+    /// User, on the page that showed it with blue first too (2026-12-30): "when coordinator finishes it's own turn and it has workers working then no need for blue dot on it's space or session blue on coordinator only when it's turn finished AND all it's workers become not working after finishing their work", "ALWAYS no blue on coordinator except as i said above". So its finished turn waits (`SessionRow::hold_finished_turn`) and shows once no worker under it works.
     /// SEE-ALSO: machines.rs `machine_tab_summary` (the same count for the computers whose list is not built), apps/mobile/app/src/contract/grouping.ts (the phone's twin).
     pub fn counted_tile_status(&self) -> Option<TileStatus> {
         with_crew(self.row.counted_tile_status(), self.crew_working)
@@ -1041,6 +1042,19 @@ impl SessionRow {
             && !self.is_autopilot_supervisor
     }
 
+    /// Leaves out the blue of the row's finished turn, on the row and in every count, while a worker
+    /// under it works (CDXC:Coordinators 2026-12-28 at `SessionView::counted_tile_status`). A turn
+    /// that stopped to ask the user something keeps its mark.
+    pub(crate) fn hold_finished_turn(&mut self) {
+        if self.has_unseen_finished_turn() {
+            self.activity = "idle".to_string();
+        }
+    }
+
+    pub(crate) fn has_unseen_finished_turn(&self) -> bool {
+        self.activity == "attention" && !self.attention_needs_input
+    }
+
     /// Whether the row draws its own status dot: every row but a worker's (`is_worker`), which
     /// draws only the yellow working dot (`shows_worker_working_dot`).
     pub fn shows_status_dot(&self) -> bool {
@@ -1276,6 +1290,8 @@ pub struct SessionRow {
     pub agent_icon: Option<String>,
     /// `terminal`, `browser`, or whatever else a newer daemon publishes.
     pub session_kind: Option<String>,
+    /// A terminal with no agent in it (`ordering.rs` `section_of`).
+    pub is_plain_terminal: bool,
     /// The sidebar's own lifecycle vocabulary: `running`, `sleeping`, `error`, `done`.
     pub lifecycle_state: String,
     /// A Native chat (gxserver's `nonCliMode`). Ghostex stops its idle agent by itself
@@ -1344,6 +1360,9 @@ pub struct SessionRow {
     /// `isMainCoordinator`): its row shows the quiet "Main" tag, and its menu offers no
     /// "Make main coordinator".
     pub is_main_coordinator: bool,
+    /// The main coordinator its own computer picked, also when the project it is drawn in has its
+    /// one main coordinator elsewhere: for a list that draws each computer's projects apart.
+    pub is_computers_main: bool,
     /// What this coordinator said last (`lastMessage`), and when if known; Gx Air's sidebar shows it.
     pub last_message: Option<(String, Option<i64>)>,
     /// The coordinator this session is a thread of: on the same machine, or (for a thread a
