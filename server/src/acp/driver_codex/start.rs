@@ -355,12 +355,15 @@ done
         );
         std::fs::write(&own_codex, stand_in).unwrap();
         std::fs::set_permissions(&own_codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // A login of its own: without a login file the chat would not share at all.
+        std::fs::write(dir.join("auth.json"), r#"{"OPENAI_API_KEY":"made-up"}"#).unwrap();
+        let envs = vec![("CODEX_HOME".to_string(), dir.to_string_lossy().to_string())];
         let argv = vec!["app-server".to_string(), "--stdio".to_string()];
         let spool_session_id = format!("test-codex-start-{}", std::process::id());
         let cfg = CodexSpawnConfig {
             prog: own_codex.to_string_lossy().to_string(),
             argv: argv.clone(),
-            acp_envs: Vec::new(),
+            acp_envs: envs.clone(),
             cwd: dir.to_string_lossy().to_string(),
             spool_session_id: spool_session_id.clone(),
             record_target: None,
@@ -371,7 +374,7 @@ done
             turned_on: true,
             prog: &cfg.prog,
             argv: &argv,
-            envs: &[],
+            envs: &envs,
             deny_profile: false,
             gbot_api_chat: false,
         });
