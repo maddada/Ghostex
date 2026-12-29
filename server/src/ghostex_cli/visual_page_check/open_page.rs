@@ -907,6 +907,9 @@ mod tests {
             pick_findings(&json!({ "kit": single_tie_verdict["kit"] })).is_empty(),
             "{single_tie_verdict}"
         );
+        let bad = card_findings(&json!({ "kit": single_tie_verdict["kit"] }));
+        assert_eq!(bad.len(), 1, "{single_tie_verdict}");
+        assert!(bad[0].contains("yes/change question"), "{bad:?}");
 
         let single_tie_designs = eval_in_page(
             r#"<gx-questions>
@@ -931,10 +934,15 @@ mod tests {
         let findings = pick_findings(&json!({ "kit": single_tie_designs["kit"] }));
         assert_eq!(findings.len(), 1, "{single_tie_designs}");
         assert!(findings[0].contains("sits under mockups"), "{findings:?}");
+        let bad_single = card_findings(&json!({ "kit": single_tie_designs["kit"] }));
+        assert_eq!(bad_single.len(), 1, "{single_tie_designs}");
+        assert!(
+            bad_single[0].contains("tied to only one choice"),
+            "{bad_single:?}"
+        );
 
-        // 9. Competing designs whose labels happen to start with "Keep" or "Fix" (e.g.
-        // "Keep A" vs "Keep B", "Fix in sidebar" vs "Fix in header") are NOT verdict questions
-        // and are still refused.
+        // 9. Competing designs whose labels happen to start with "Keep", "Fix", "Ship", "Update"
+        // or "Change <noun>" are NOT verdict questions and are still refused.
         let competing_report = check_html(
             "competing-designs",
             r#"<!doctype html><html><head><meta name="ghostex-page" content="v2"><title>Choose an approach</title></head><body>
@@ -952,10 +960,108 @@ mod tests {
     <gx-choice value="a">Keep A</gx-choice>
     <gx-choice value="b">Keep B</gx-choice>
   </gx-question>
+  <figure class="gx-figure"><img src="before.png" alt="Ship A"></figure>
+  <figure class="gx-figure"><img src="after.png" alt="Ship B"></figure>
+  <gx-question tag="Q3" title="Which to ship?">
+    <gx-choice value="a">Ship A</gx-choice>
+    <gx-choice value="b">Ship B</gx-choice>
+    <gx-choice value="wait">Wait</gx-choice>
+  </gx-question>
+  <figure class="gx-figure"><img src="before.png" alt="Header"></figure>
+  <figure class="gx-figure"><img src="after.png" alt="Footer"></figure>
+  <gx-question tag="Q4" title="Which part?">
+    <gx-choice value="header">Update the header</gx-choice>
+    <gx-choice value="footer">Change the footer</gx-choice>
+  </gx-question>
 </gx-questions></body></html>"#,
         );
         let findings = pick_findings(&competing_report);
-        assert_eq!(findings.len(), 2, "{competing_report}");
+        assert_eq!(findings.len(), 4, "{competing_report}");
+
+        // 10. Verdict questions never show Pick/Picked/star/frame/ribbon however the agent wrote
+        // them: several pictures tied to the same choice, a tie on "change", ties on BOTH
+        // "Approve" and "Change it", "Build it?", and single-choice "Seen".
+        let verdict_ties = eval_in_page(
+            r#"<gx-questions>
+              <header><h1>Verdict edge cases</h1></header>
+              <section data-question="merge" data-choice="merge">
+                <span class="gx-ribbon">Recommended</span>
+                <h2>Picture 1</h2>
+                <div class="gx-frame"><div style="width:300px;height:120px">p1</div></div>
+              </section>
+              <section data-question="merge" data-choice="merge">
+                <h2>Picture 2</h2>
+                <div class="gx-frame"><div style="width:300px;height:120px">p2</div></div>
+              </section>
+              <gx-question name="merge" title="Merge it?">
+                <gx-choice value="merge" recommended>A. Merge it</gx-choice>
+                <gx-choice value="change">B. Change something</gx-choice>
+              </gx-question>
+              <section data-question="build" data-choice="build">
+                <h2>Built view</h2>
+                <div class="gx-frame"><div style="width:300px;height:120px">b1</div></div>
+              </section>
+              <section data-question="build" data-choice="change">
+                <h2>Change note</h2>
+                <div class="gx-frame"><div style="width:300px;height:120px">b2</div></div>
+              </section>
+              <gx-question name="build" title="Build it?">
+                <gx-choice value="build" recommended>Build it</gx-choice>
+                <gx-choice value="change">Change it</gx-choice>
+              </gx-question>
+              <section data-question="seen" data-choice="seen">
+                <h2>Result</h2>
+                <div class="gx-frame"><div style="width:300px;height:120px">s1</div></div>
+              </section>
+              <gx-question name="seen" title="Seen?">
+                <gx-choice value="seen" recommended>Seen</gx-choice>
+              </gx-question>
+            </gx-questions>"#,
+            r#"JSON.stringify({kit:window.__ghostexKit,picks:document.querySelectorAll(".gx-pick").length,cardStars:document.querySelectorAll("section[data-question] .gx-star").length,pickedCard:document.querySelectorAll("section.gx-picked").length,soloCount:document.querySelectorAll("section[data-gx-solo]").length,ribbonDisplay:getComputedStyle(document.querySelector("section .gx-ribbon")).display,borders:Array.from(document.querySelectorAll("section[data-question]")).map(s=>getComputedStyle(s).borderTopWidth)})"#,
+        )
+        .expect("eval verdict ties");
+        assert_eq!(verdict_ties["picks"], 0, "{verdict_ties}");
+        assert_eq!(verdict_ties["cardStars"], 0, "{verdict_ties}");
+        assert_eq!(verdict_ties["pickedCard"], 0, "{verdict_ties}");
+        assert_eq!(verdict_ties["soloCount"], 5, "{verdict_ties}");
+        assert_eq!(verdict_ties["ribbonDisplay"], "none", "{verdict_ties}");
+        assert_eq!(
+            verdict_ties["borders"],
+            json!(["0px", "0px", "0px", "0px", "0px"]),
+            "{verdict_ties}"
+        );
+        let bad = card_findings(&json!({ "kit": verdict_ties["kit"] }));
+        assert_eq!(bad.len(), 3, "{verdict_ties}");
+        assert!(
+            bad.iter().all(|f| f.contains("yes/change question")),
+            "{bad:?}"
+        );
+
+        // 11. Unmarked before/after pairs pass without `data-gx-no-pick`, and a single stray
+        // lettered heading with no picture does not trigger "sits under mockups".
+        let ba_and_stray = check_html(
+            "ba-unmarked-and-stray",
+            r#"<!doctype html><html><head><meta name="ghostex-page" content="v2"><title>Before and after</title></head><body>
+<gx-questions>
+  <header><h1>Before and after</h1></header>
+  <h2>Before</h2>
+  <figure class="gx-figure"><img src="before.png" alt="Before"><figcaption>Before</figcaption></figure>
+  <h2>After</h2>
+  <figure class="gx-figure"><img src="after.png" alt="After"><figcaption>After</figcaption></figure>
+  <gx-question tag="Q1" title="How many pixels of margin?">
+    <gx-choice value="1">1 px</gx-choice>
+    <gx-choice value="2">2 px</gx-choice>
+  </gx-question>
+  <h2>A. What happened</h2>
+  <p>Only text here, no picture.</p>
+  <gx-question tag="Q2" title="Which next?">
+    <gx-choice value="one">One</gx-choice>
+    <gx-choice value="two">Two</gx-choice>
+  </gx-question>
+</gx-questions></body></html>"#,
+        );
+        assert!(pick_findings(&ba_and_stray).is_empty(), "{ba_and_stray}");
+        assert!(card_findings(&ba_and_stray).is_empty(), "{ba_and_stray}");
     }
 
     /// The agy page (Q5147): two tied cards over a question that listed no `<gx-choice>`. The kit

@@ -12,7 +12,10 @@ use crate::server::RoutedResponse;
 
 use super::{
     assets::{self, ASSETS_QUERY},
-    builtin::{block_len_hint, published_block, push_block, with_current_block},
+    builtin::{
+        block_kit_rev, block_len_hint, published_block, push_block, relayed_block,
+        with_current_block, KIT_REV,
+    },
     file_page::opened_from_file,
     prepare::PAGE_CONTENT_SECURITY_POLICY,
     serve_lane,
@@ -362,6 +365,50 @@ pub(super) fn with_page_state(
     policy: &str,
 ) -> Vec<u8> {
     render(page, record.as_ref(), page_script, policy, None)
+}
+
+/// Upgrades a Live page relayed from an older connected computer (`computer.rs`) to this server's
+/// built-in block when the peer's block carries an older [`KIT_REV`], keeping the peer's
+/// `<script>window.ghostex&&ghostex.__state(...);</script>` state and adding [`PAGE_SCRIPT`] when
+/// asked. Never downgrades a page from a peer at the same or newer revision, and leaves any page
+/// whose block or state script cannot be placed intact.
+///
+/// CDXC:LivePages 2026-12-30 DECISION:
+/// User, opening a page hosted on an older connected computer (15.0.0) from an updated Mac: still saw a stray Picked button on a Merge-it page even though the Mac already had the kit fix, because `computer::relay` passed the older server's built-in block through verbatim. Upgrading older peer blocks here makes connected-computer views immediately benefit from the viewing computer's newest kit.
+pub(super) fn upgrade_relayed_page(page: Vec<u8>, policy: &str, page_script: bool) -> Vec<u8> {
+    let html = match String::from_utf8(page) {
+        Ok(html) => html,
+        Err(error) => return error.into_bytes(),
+    };
+    let Some(upgraded) = upgrade_relayed_html(&html, policy, page_script) else {
+        return html.into_bytes();
+    };
+    upgraded.into_bytes()
+}
+
+fn upgrade_relayed_html(html: &str, policy: &str, page_script: bool) -> Option<String> {
+    let block = relayed_block(html)?;
+    let old = &html[block.clone()];
+    if block_kit_rev(old) >= KIT_REV {
+        return None;
+    }
+    const STATE_OPEN: &str = "<script>window.ghostex&&ghostex.__state(";
+    const STATE_CLOSE: &str = ");</script>";
+    let state_start = old.find(STATE_OPEN)?;
+    let state_end = old[state_start..].find(STATE_CLOSE)? + state_start + STATE_CLOSE.len();
+    let mut at_state = String::with_capacity(state_end - state_start + 64);
+    at_state.push_str(&old[state_start..state_end]);
+    at_state.push_str(&page_script_element(page_script));
+
+    let prefix = &html[..block.start];
+    let suffix = &html[block.end..];
+    let mut out = String::with_capacity(
+        prefix.len() + block_len_hint(policy) + at_state.len() + suffix.len(),
+    );
+    out.push_str(prefix);
+    push_block(&mut out, policy, &at_state);
+    out.push_str(suffix);
+    Some(out)
 }
 
 /// The page as it is served: [`with_page_state`], then [`with_read_only`] when `note` is given,
@@ -808,5 +855,52 @@ mod tests {
         ));
         assert!(state.get("oldLayout").is_none());
         assert_eq!(state["answered"], false);
+    }
+
+    #[test]
+    fn relayed_page_from_older_peer_gets_upgraded_kit_and_keeps_state() {
+        // Simulates a Live page served by an older connected computer (15.0.0, no `<!--gx-kit:N-->`
+        // stamp) carrying its own older kit and a saved draft in `ghostex.__state(...)`.
+        let older_peer_html = "<!doctype html><html><head><script>window.__gxReadOnly=true;</script><!--gx-builtin--><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'\"><style id=\"ghostex-kit\">/* old 15.0.0 kit */</style><script>window.ghostex&&ghostex.__state({\"answered\":false,\"draft\":{\"kit\":{\"merge\":\"merge\"}}});</script><!--/gx-builtin--><meta name=\"ghostex-page\" content=\"v2\"><title>Leads</title></head><body><gx-questions></gx-questions></body></html>";
+        let local_policy = served_policy(
+            "8df59b601187e7dfa18868f1c37c16e3",
+            Some("127.0.0.1:58744/linked/S1u"),
+            true,
+        );
+        let upgraded = String::from_utf8(upgrade_relayed_page(
+            older_peer_html.as_bytes().to_vec(),
+            &local_policy,
+            true,
+        ))
+        .unwrap();
+        assert!(upgraded.contains("<!--gx-kit:1-->"), "{upgraded}");
+        assert!(
+            upgraded.contains("data-gx-solo"),
+            "newest kit CSS/JS swapped in"
+        );
+        assert!(
+            !upgraded.contains("/* old 15.0.0 kit */"),
+            "old peer kit removed"
+        );
+        assert!(
+            upgraded.contains("window.__gxReadOnly=true;"),
+            "prefix scripts preserved"
+        );
+        assert!(
+            upgraded.contains(&local_policy),
+            "CSP meta updated to local relayed policy"
+        );
+        let state = state_of(upgraded.as_bytes().to_vec());
+        assert_eq!(state["draft"]["kit"]["merge"], "merge");
+
+        // A peer at a newer kit revision is never downgraded.
+        let newer_peer_html = "<!doctype html><html><head><!--gx-builtin--><!--gx-kit:999--><style id=\"ghostex-kit\">/* future kit */</style><script>window.ghostex&&ghostex.__state({\"answered\":false});</script><!--/gx-builtin--><title>Future</title></head><body></body></html>";
+        let kept = String::from_utf8(upgrade_relayed_page(
+            newer_peer_html.as_bytes().to_vec(),
+            &local_policy,
+            false,
+        ))
+        .unwrap();
+        assert_eq!(kept, newer_peer_html);
     }
 }

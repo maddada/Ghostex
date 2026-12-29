@@ -298,7 +298,7 @@ var pressedAt=-1e9;
 function sawPress(e){
   var t=e.target&&e.target.closest?e.target:null;if(!e.isTrusted)return;
   if(e.type==="keydown"){if(e.key!=="Enter"||e.isComposing)return;if(e.ctrlKey||e.metaKey){pressedAt=performance.now();return;}if(t&&t.closest("textarea,[contenteditable]"))return;}
-  if(t&&t.closest("gx-question,.gx-pick,.gx-row,.gx-row-group,[data-question][data-choice]")&&!t.closest(".gx-one-foot,.gx-one-line"))return;
+  if(t&&t.closest("gx-question,.gx-pick,.gx-row,.gx-row-group,[data-question][data-choice]:not([data-gx-solo])")&&!t.closest(".gx-one-foot,.gx-one-line"))return;
   pressedAt=performance.now();
 }
 addEventListener("click",sawPress,true);addEventListener("keydown",sawPress,true);
