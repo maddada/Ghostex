@@ -30,6 +30,7 @@ use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
 use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::window::settings_modal::fields::primary_line;
 use crate::app::window::settings_modal::store as settings_store;
 
 const ENDPOINT: &str = "/api/updates";
@@ -125,11 +126,12 @@ fn without_dismissed_failure(mut item: Value, dismissed: &HashMap<String, String
     item
 }
 
-/// Asks once, as soon as gxserver answers, which pages Settings lists on this computer, so its
-/// first window opens with the rail complete (settings_modal/page_listing.rs).
+/// Asks once, as soon as gxserver answers, which pages Settings lists on this computer and which
+/// computer is the main one, so its first window opens with the rail (settings_modal/page_listing.rs)
+/// and the main computer's lines (settings_modal/fields/primary_line.rs) complete.
 async fn read_settings_rail(cx: &mut gpui::AsyncApp) {
     let background = cx.background_executor().clone();
-    let (components, pages) = background
+    let (components, pages, sync) = background
         .spawn(async move {
             let ask = |path, params| {
                 gpui_gxserver_rpc_result(path, &params, Duration::from_secs(10)).ok()
@@ -137,10 +139,14 @@ async fn read_settings_rail(cx: &mut gpui::AsyncApp) {
             (
                 ask("/api/extensionComponents", json!({ "op": "list" })),
                 ask("/api/readSettingsPagesInUse", json!({})),
+                ask("/api/readSettingsSync", json!({})),
             )
         })
         .await;
     settings_store::keep_rail_answers(components.as_ref(), pages);
+    if let Some(status) = sync {
+        cx.update(|cx| primary_line::know_main_computer(&status, cx));
+    }
 }
 
 impl GhostexGpuiApp {

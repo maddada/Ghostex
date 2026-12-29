@@ -71,6 +71,8 @@ pub(crate) struct DictateState {
     devices_requested: bool,
     /// What Remove Hex would free, when the shown computer's Hex is Ghostex's to remove (`hex.rs`).
     hex_removable: Option<u64>,
+    /// `hex_removable` is this visit's own answer; until then Remove waits.
+    hex_checked: bool,
     hex_remove_confirm: bool,
     hex_remove_focus: gpui::FocusHandle,
     hex_removing: Option<Task<()>>,
@@ -88,6 +90,7 @@ impl DictateState {
             action_error: None,
             devices_requested: false,
             hex_removable: None,
+            hex_checked: false,
             hex_remove_confirm: false,
             hex_remove_focus: cx.focus_handle(),
             hex_removing: None,
@@ -129,8 +132,12 @@ impl VoiceAgentTab {
                         return;
                     }
                     match result {
-                        Ok(answer) => page.take_dictate_answer(answer, cx),
-                        Err(error) => page.dictate.read_error = Some(error),
+                        Ok(answer) => page.take_dictate_answer(asked, answer, cx),
+                        // Known values make way for the error: they may be old.
+                        Err(error) => {
+                            page.dictate.answer = None;
+                            page.dictate.read_error = Some(error);
+                        }
                     }
                     cx.notify();
                 });
@@ -141,6 +148,7 @@ impl VoiceAgentTab {
         self.dictate.answer = last_answer("dictation", machine.as_deref(), "settings");
         self.dictate.hex_removable =
             last_answer::<Option<u64>>("dictation", machine.as_deref(), "hexRemovable").flatten();
+        self.dictate.hex_checked = false;
         self.dictate.held = None;
         self.dictate.machine = machine;
         self.dictate.read_error = None;
@@ -157,7 +165,16 @@ impl VoiceAgentTab {
         }
     }
 
-    fn take_dictate_answer(&mut self, answer: Value, cx: &mut Context<Self>) {
+    /// Takes the settings of the computer `asked`, if it is still the one shown.
+    fn take_dictate_answer(
+        &mut self,
+        asked: Option<String>,
+        answer: Value,
+        cx: &mut Context<Self>,
+    ) {
+        if self.dictate.machine != asked {
+            return;
+        }
         self.dictate.read_error = None;
         let installed = matches!(
             answer["hex"]["state"].as_str(),
@@ -186,6 +203,7 @@ impl VoiceAgentTab {
     fn take_hex_removable(&mut self, bytes: Option<u64>) {
         keep_answer("dictation", self.dictate.machine(), "hexRemovable", bytes);
         self.dictate.hex_removable = bytes;
+        self.dictate.hex_checked = true;
         if let Some(answer) = self.dictate.held.take() {
             self.show_dictate_answer(answer);
         }
@@ -202,6 +220,7 @@ impl VoiceAgentTab {
         self.dictate.action_error = None;
         let machine = self.picked_machine(cx);
         let page = cx.entity().downgrade();
+        let asked = machine.clone();
         store_machine_gxserver_rpc(
             &self.store,
             machine.as_deref(),
@@ -211,7 +230,9 @@ impl VoiceAgentTab {
             move |result, cx| {
                 let _ = page.update(cx, |page, cx| {
                     match result {
-                        Ok(answer) => page.take_dictate_answer(answer, cx),
+                        Ok(answer) => page.take_dictate_answer(asked, answer, cx),
+                        // Another computer is shown: its own rows have nothing to do with it.
+                        Err(_) if page.dictate.machine != asked => {}
                         Err(error) => {
                             page.dictate.action_error = Some(error);
                             page.read_dictate(cx);
@@ -241,7 +262,7 @@ impl VoiceAgentTab {
                     if page.picked_machine(cx) == asked
                         && let Ok(answer) = result
                     {
-                        page.take_dictate_answer(answer, cx);
+                        page.take_dictate_answer(asked, answer, cx);
                         cx.notify();
                     }
                 });
@@ -687,4 +708,33 @@ pub(crate) fn input_source_conflict(store: &Entity<SettingsStore>, cx: &gpui::Ap
         .host_payload("dictateDevices")
         .and_then(|devices| devices["inputSourceConflict"].as_bool())
         .unwrap_or(false)
+}
+
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+mod tests {
+    use super::super::sync::tests::settings;
+    use super::super::voice_agent::dictation_tab_view;
+    use super::*;
+    use gpui::TestAppContext;
+
+    #[gpui::test]
+    fn settings_of_another_computer_are_neither_shown_nor_kept(cx: &mut TestAppContext) {
+        let (store, _host) = settings(cx);
+        cx.update(gpui_component::init);
+        let cx = cx.add_empty_window();
+        let page = cx.update(|window, cx| dictation_tab_view(&store, window, cx));
+        let Ok(page) = page.downcast::<VoiceAgentTab>() else {
+            panic!("the Dictation page");
+        };
+        let answer = |engine: &str| json!({ "settings": { "engine": engine }, "hex": {} });
+        page.update(cx, |page, cx| {
+            page.dictate.machine = Some("B".to_string());
+            page.take_dictate_answer(Some("A".to_string()), answer("openai"), cx);
+            assert!(page.dictate.answer.is_none());
+            assert!(last_answer::<Value>("dictation", Some("B"), "settings").is_none());
+
+            page.take_dictate_answer(Some("B".to_string()), answer("xai"), cx);
+            assert_eq!(page.dictate.answer, Some(answer("xai")));
+        });
+    }
 }
