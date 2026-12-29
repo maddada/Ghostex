@@ -8,6 +8,58 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <link>https://github.com/maddada/Ghostex/releases</link>
         <description>Sparkle appcast for Ghostex macOS releases.</description>
         <item>
+            <title>15.0.2</title>
+            <pubDate>Tue, 29 Dec 2026 16:29:23 +0000</pubDate>
+            <sparkle:fullReleaseNotesLink>https://github.com/maddada/Ghostex/releases/tag/v15.0.2</sparkle:fullReleaseNotesLink>
+            <sparkle:version>150002</sparkle:version>
+            <sparkle:shortVersionString>15.0.2</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[# Ghostex 15.0.2
+
+## 15.0.2 - 2026-12-29
+
+**Ghostex 15.0.2 is out.** It stops a Claude sign-in check that could repeat over and over, and Live pages can be kept online or sent to Claude with a phone paired.
+
+Coming from 14.3.0 or older? Everything new in 15.0.0 is included: [see what 15.0.0 brought](https://github.com/maddada/Ghostex/releases/tag/v15.0.0).
+
+### 🩹 Fixes
+
+- **The one-year Claude sign-in no longer checks itself over and over.** On a computer that was already signed in to the same Claude account, Ghostex could ask Claude every few seconds whether that sign-in still works. Each check used a little of your Claude usage, and an open chat on that account went to sleep and woke up again each time.
+- **Keep a copy online and Send to Claude also work when a phone is paired.** The desktop app refused both.
+- **Safety fixes.**
+
+On Windows, the update ends running terminals and what runs in them. Your projects, chats and settings stay, so update when nothing important is running.
+
+If anything goes wrong after updating, you can go back to the version you have now in Settings › Updates, or download any older version from [GitHub](https://github.com/maddada/Ghostex/releases).
+]]></description>
+            <enclosure url="https://github.com/maddada/Ghostex/releases/download/v15.0.2/ghostex-15.0.2-arm64.dmg" length="81023622" type="application/octet-stream" sparkle:edSignature="RA8+Jhjpdmag1rqf2J4ugXpis5uveQOq3cNHxpeU4cSlb62Wi6BIBpDIErXa4+zSUuglU4Nezc2e1fOfHjAvCA=="/>
+        </item>
+        <item>
+            <title>15.0.1</title>
+            <pubDate>Tue, 29 Dec 2026 14:27:41 +0000</pubDate>
+            <sparkle:fullReleaseNotesLink>https://github.com/maddada/Ghostex/releases/tag/v15.0.1</sparkle:fullReleaseNotesLink>
+            <sparkle:version>150001</sparkle:version>
+            <sparkle:shortVersionString>15.0.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[# Ghostex 15.0.1
+
+## 15.0.1 - 2026-12-29
+
+**Ghostex 15.0.1 is out.** On Hyprland with more than one screen, Live pages and Settings open where you can see them again.
+
+### 🩹 Fixes
+
+- **On Hyprland with more than one screen, a Live page or the Settings window you left on another screen no longer opens out of sight.** It opens on the screen you left it on. If that isn't possible, for example because the screen is gone, it opens over the main window ([#3243](https://github.com/maddada/Ghostex/issues/3243)). A page larger than the screen is made to fit it.
+
+On Windows, the update ends running terminals and what runs in them. Your projects, chats and settings stay, so update when nothing important is running.
+
+If anything goes wrong after updating, you can go back to the version you have now in Settings › Updates, or download any older version from [GitHub](https://github.com/maddada/Ghostex/releases).
+]]></description>
+            <enclosure url="https://github.com/maddada/Ghostex/releases/download/v15.0.1/ghostex-15.0.1-arm64.dmg" length="80905214" type="application/octet-stream" sparkle:edSignature="r1J+VP1Cdv0SFgfZkTPDvKTkhwvzSmzyfzDYsxKQsdtV7pd23YA1oUe/B+gHGN3eEBaebUSgM2Yfqktnh8VtDQ=="/>
+        </item>
+        <item>
             <title>15.0.0</title>
             <pubDate>Tue, 29 Dec 2026 08:37:48 +0000</pubDate>
             <sparkle:fullReleaseNotesLink>https://github.com/maddada/Ghostex/releases/tag/v15.0.0</sparkle:fullReleaseNotesLink>
@@ -634,139 +686,6 @@ If anything goes wrong after updating, you can go back to the version you have n
             <enclosure url="https://github.com/maddada/Ghostex/releases/download/v14.1.0/ghostex-14.1.0-arm64.dmg" length="89719353" type="application/octet-stream" sparkle:edSignature="vjHwO06qXhVBcyNTONN4KTsDOLvLC0hM3lcaLAGwDRwSKgw8SdIfx40JZb2YeFRBpehfUHtmnFEifmARpWhUCA=="/>
         </item>
         <item>
-            <title>14.0.0</title>
-            <pubDate>Tue, 22 Dec 2026 06:39:47 +0000</pubDate>
-            <sparkle:fullReleaseNotesLink>https://github.com/maddada/Ghostex/releases/tag/v14.0.0</sparkle:fullReleaseNotesLink>
-            <sparkle:version>140000</sparkle:version>
-            <sparkle:shortVersionString>14.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[# Ghostex 14.0.0
-
-## 14.0.0 - 2026-12-22
-
-**Ghostex 14.0.0 is out.** Connect two computers with an encrypted backup route, queue follow-ups while an agent works and ask for changes to a Live page.
-
-### 🖥️ Connected computers
-
-- **Let two computers connect directly.** On your main computer, open Settings > Devices > Overview, select the two computers and choose Allow both ways. If they can’t reach each other directly, they can use an encrypted connection through the main computer. Agent access starts off on both.
-- **Check the link in Devices.** See which route the pair is using and which computer needs attention. If a computer is offline when you remove a pair, Ghostex retries the removal when it reconnects.
-- **Phone pairing points you to a computer that can approve the request.** If the approval card doesn’t appear on Linux the first time, Ghostex tries again.
-
-### 💬 Chat and sessions
-
-- **Queue follow-ups automatically while an agent works.** In Advanced experience, turn on Queue while working under Settings > Chat > Power User Flags, or Settings > Advanced > Chat on your phone. Send becomes a clock. Right-click it or hold it on your phone to choose Send now.
-- **Project sessions now use Manual order by default.** Your first message moves a new session to the top of its project. It stays where you drag it after that. If you already picked a sort order, Ghostex keeps it.
-- **Snooze for an hour, a day or indefinitely.** Choose Custom to set a duration or pick the date and time you want the item back. Snoozed Inbox rows show when they’ll return or say “Indefinitely” beside the buttons.
-- **Copy the agent’s own session ID** from the chat or sidebar Copy menu. The menu now names each item, so you can tell the Ghostex session ID from the agent’s ID and the link to the chat.
-- **Switch to Terminal-based works before the first message** in a Claude chat and when the agent failed to start. Open Terminal View to see the agent’s terminal.
-- **Grok keeps what you’ve typed in the terminal** when a report arrives before you’ve sent your message.
-
-### 🧭 Coordinators and Inbox
-
-- **Answer a thread’s question in the coordinator’s Inbox.** The coordinator sees it straight away. If the thread is still waiting a minute later, you’ll find the question and its choices under Pings.
-- **Catch up starts with Pings, then moves to Finished.** On a wide screen, click any item in the list beside the card to jump to it. Expand Done to revisit items you’ve handled.
-- **See how long ago work finished** beside each title in Finished. On the phone, long Inbox titles leave room for the time and count.
-- **Ask for changes to a Live page** and send a note with the choices you’ve made so far. Chat shows your note and a link to the page. If you withdraw a page, you have 10 seconds to undo it.
-- **See your Live page answers as a checklist in Chat.** It starts collapsed. Expand it to see the original questions and the answers you chose or typed. In Quiet View, use the arrow to reopen the page.
-- **Coordinator chats hide Links by default** on the computer and phone, including linked work in sidebar rows and menus. To bring them back, choose Advanced in Settings > Experience and turn on Show links on coordinator sessions under Sidebar > Power User Flags.
-- **Answer a repeated request for a secret once.** If the same thread asks again, Ghostex reuses the open card or a valid answer saved within the last hour.
-- **Send a review from an extension panel.** If you allow Send to a coordinator on click, choose Send review to send the exact text shown to the project’s coordinator. Your draft stays untouched.
-
-### ⚙️ Models and agents
-
-- **New chats follow the latest stable version of your saved model by default.** If your agent offers Opus 5.6 and you saved Opus 5.5, your next chat starts on 5.6. Resumed chats keep their model. To opt out, turn off Follow new model versions under Settings > Agents > Defaults.
-- **Claude in Chrome is on by default** in supported local Claude Code chats. The browser tools work when Chrome is running with the extension. To turn them off on this computer, choose Advanced in Settings > Experience and open Settings > Agents > Claude Code.
-- **Choose Claude Opus 5.6 or Sonnet 5.6.** When you type `/model sonnet` or another shortcut, the chat box shows the version Claude confirms. You can use Fetch latest models even on short lists, including chats that run through a hub.
-- **See which version of Opus or Sonnet a hub uses.** The model list and the chat box show the version when Claude Code supplies it.
-- **Open custom ACP agents in Chat.** When two models share a name, their descriptions help you tell them apart.
-- **Move an Any ACP draft to another project with its model and effort.** If the move fails, your draft stays in the original project.
-- **Shared agent settings save faster** and keep your changes when you pin a project at the same time.
-- **Adding Antigravity on Ubuntu waits for the keyring** before telling you that you’re signed out.
-- **A long stream of notifications can no longer keep the Rovo Dev hook waiting indefinitely**, thanks to @sraizada42.
-
-### 📱 On the phone
-
-- **Scroll slowly through a chat on Android** without opening the message menu. Hold still on a word to select it.
-- **Edit image pills in a multiline draft on Android** without the chat box losing lines or crashing.
-
-### 🪟 Desktop controls and Docs
-
-- **Read Docs with the same summaries, numbered steps, tips and warnings as on ghostex.dev.** The “On this page” list follows you as you scroll. Bold text displays correctly on Linux.
-- **Find Undo beside the action you took.** Short notices now appear near the chat or sidebar item they refer to, with a coloured dot and a text button for Undo.
-- **Find updates under the down arrow in the top bar.** A dot marks a Ghostex update. The number beside it counts agent and tool updates.
-- **Click a rail or sidebar menu button again** to close its menu.
-- **Close an empty popped-out side panel** with the × in its title bar.
-- **The built-in browser now uses Chromium 158.0.8127.108.**
-
-### 🖱️ Linux and macOS
-
-- **On Linux, the pointer changes size with the display scale** while Ghostex runs on X11 or XWayland.
-- **Find Close buttons in Settings search on macOS** at every Experience level. Choose Left or Right to move the window controls.
-- **Pasting with Cmd+V in the Code view’s terminal on macOS** no longer inserts the text twice.
-
-If anything goes wrong after updating, you can go back to the version you have now in Settings › Updates, or download any older version from [GitHub](https://github.com/maddada/Ghostex/releases).
-]]></description>
-            <enclosure url="https://github.com/maddada/Ghostex/releases/download/v14.0.0/ghostex-14.0.0-arm64.dmg" length="88170047" type="application/octet-stream" sparkle:edSignature="b1jLo0uh8hSf8eHS2h6/lkAHBdYakHJ5uNtMI08O43LZw/wz/e1c8+vYWlXNjmQQB80T1qc/e1FLgXNR2R34Aw=="/>
-        </item>
-        <item>
-            <title>13.10.1</title>
-            <pubDate>Mon, 21 Dec 2026 07:29:38 +0000</pubDate>
-            <sparkle:fullReleaseNotesLink>https://github.com/maddada/Ghostex/releases/tag/v13.10.1</sparkle:fullReleaseNotesLink>
-            <sparkle:version>131001</sparkle:version>
-            <sparkle:shortVersionString>13.10.1</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[# Ghostex 13.10.1
-
-## 13.10.1 - 2026-12-21
-
-**Ghostex 13.10.1 is out.** Open Live pages from linked computers, manage skills in one library and search the guide offline.
-
-### 🖥️ Linked computers
-
-- **Open and answer Live pages from a linked computer.** Your answers and queued replies go back to the computer that shared the page.
-- **Reply to a coordinator or choose an answer on its card** even when the coordinator runs on another computer.
-- **See the project and computer in chat.** The monitor button opens setup, and the sidebar no longer shows a warning just because you’re using a link.
-- **Drag a linked chat into another chat** to mention it, or choose Copy Reference from its menu.
-- **Mac builds you run from source can install VS Code for Linux projects** on a linked computer.
-- **Keep Remote screen available with the Mac lid closed.** Enable Prevent lid-close sleep under Settings > Power & Sleep > Power User Flags and start Keep Awake before closing the lid. Keeping the display awake uses more battery and can delay automatic locking.
-
-### 📚 Skills and apps
-
-- **Find instructions and skills in one Agents Hub library.** Project skills come first. Open a skill to see which agents use it, compare copies or edit its files.
-- **Choose Manage skills from chat or the terminal.** Search skills.sh, paste a GitHub link or write a skill of your own. On your phone, open Settings > Agents Hub.
-- **Settings > Connectors shows what needs attention first.** Open an app to see which agents can use it, or open an agent to see its built-in and shared apps. Choose Connect app to add one from your computer or phone.
-- **Read and search Docs offline** after the first download. The guide opens inside Ghostex and checks for updates in the background.
-
-### 💬 Chat and Inbox
-
-- **Open Claude usage to refresh your limits** across linked computers. The popup shows how much you have left, just like the meter.
-- **GPT model names are shorter** in chat and the model picker.
-- **Native Codex workers wait for the final answer before reporting back.** A pause after a progress message no longer makes the lead miss a marked report.
-- **Ghostex can resume Rovo Dev chats** after you close them, thanks to @sraizada42.
-- **Inbox titles have more room.** Status labels stay clear of the title on desktop and web. On the phone, Inbox titles and Connections descriptions use the full card width.
-- **Undo stays clear of the chat controls** when you close a session, even with the chat box expanded.
-
-### 📱 On the phone
-
-- **Routine phone updates can install automatically** when you return after at least 30 minutes away. It waits if you have a draft, an open form or a reply in progress. Urgent updates still show an Update button.
-- **The bottom bar stays in place** while your phone connects to a computer.
-- **Type + to find agents in the current project.** Tap the project name beside Agents to switch projects, or choose All projects to see agents grouped by project.
-- **Switch computers in Choose a project** with a compact menu. You can still search projects while a computer is offline.
-- **Headers and buttons stay clear of camera cutouts and gesture bars** when you open a panel, preview or dialog.
-- **Find settings by section in the Control panel.** Open Thread rules to add, edit or remove a rule.
-- **Android keeps Changes visible when you retry a large branch comparison.** Browse large changes in smaller pieces without losing the navigation buttons.
-
-### 📁 Local files
-
-- **Ghostex uses your computer’s standard app folders** for new files such as drawings and saved searches. Existing files stay available without moving an open profile.
-
-If anything goes wrong after updating, you can go back to the version you have now in Settings › Updates, or download any older version from [GitHub](https://github.com/maddada/Ghostex/releases).
-]]></description>
-            <enclosure url="https://github.com/maddada/Ghostex/releases/download/v13.10.1/ghostex-13.10.1-arm64.dmg" length="87569505" type="application/octet-stream" sparkle:edSignature="m4FXqtg4BWPhgK3Rdioba5CPGNtKRd0CdG4ZTCjempx7MHTMjt2V69y7NuulXBYMCe6HXA47U36+rDX0r5a3DQ=="/>
-        </item>
-        <item>
             <title>12.4.0</title>
             <pubDate>Fri, 27 Nov 2026 00:32:14 +0000</pubDate>
             <sparkle:fullReleaseNotesLink>https://github.com/maddada/Ghostex/releases/tag/v12.4.0</sparkle:fullReleaseNotesLink>
@@ -1209,6 +1128,6 @@ If anything goes wrong after updating, you can go back to the version you have n
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: LzAc8L4IJ4apF2QYTyiC4CpO0BV4xCFZwYIhWhvhjLv8X0ovSaQnG/4VFRbRHfhXqbZrtd9nfSmp/3tN42IvAw==
-length: 132035
+edSignature: SLTC5wIVN6OfDyxxXIVPJyYcPJT4tXdtC98fJNxi3Zaz+TEr51MyUp/dNL/XmyFixRDqTh0CU7CFIw9wHotRBw==
+length: 123556
 -->

@@ -10,9 +10,9 @@ use crate::app::{
     },
 };
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     sync::{LazyLock, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// What a computer that was taken out reads.
@@ -44,6 +44,8 @@ pub(super) struct Saved {
 #[derive(Default)]
 struct Run {
     connected: HashSet<String>,
+    /// When the user last connected each.
+    clicked: HashMap<String, Instant>,
     uninvited: HashSet<String>,
 }
 
@@ -56,6 +58,31 @@ fn run() -> std::sync::MutexGuard<'static, Run> {
 /// The user added or connected `machine` here. Every way of adding one in this app says so: an
 /// entry nobody said it of came by itself.
 pub(crate) fn connected_here(machine: &str, cx: &gpui::App) {
+    connected_at(machine, Instant::now(), cx);
+}
+
+/// As [`connected_here`], with a click at `clicked`.
+pub(super) fn connected_at(machine: &str, clicked: Instant, cx: &gpui::App) {
+    {
+        let mut run = run();
+        let last = run.clicked.entry(machine.to_owned()).or_insert(clicked);
+        *last = clicked.max(*last);
+    }
+    known_here(machine, cx);
+}
+
+/// When the user last connected `machine` here.
+pub(super) fn last_clicked(machine: &str) -> Option<Instant> {
+    run().clicked.get(machine).copied()
+}
+
+/// Whether the user connected `machine` here after `since`.
+pub(super) fn connected_since(machine: &str, since: Instant) -> bool {
+    last_clicked(machine).is_some_and(|at| at > since)
+}
+
+/// `machine` is one the user added, whenever that was.
+pub(super) fn known_here(machine: &str, cx: &gpui::App) {
     {
         let mut run = run();
         run.uninvited.remove(machine);
@@ -246,10 +273,18 @@ impl GhostexGpuiApp {
         let targets = self.collect_pair_remote_targets();
         let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
         let saved = settings.object().get("remoteMachines");
+        // One whose removal runs or stopped halfway is saved still, but nobody wants it.
+        let removal = self.native_sidebar.checks.removal.as_ref();
+        let leaving = removal.filter(|remove| remove.unfinished());
+        let leaving = leaving.and_then(|remove| remove.saved_as());
         let mut out: Vec<Saved> = vec![];
         for machine in saved.and_then(Value::as_array).into_iter().flatten() {
             let id = machine["id"].as_str().unwrap_or_default();
-            if id.is_empty() || machine["disabled"] == true || self.is_this_computer(id) {
+            if id.is_empty()
+                || leaving == Some(id)
+                || machine["disabled"] == true
+                || self.is_this_computer(id)
+            {
                 continue;
             }
             let server =

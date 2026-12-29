@@ -10,6 +10,29 @@ use serde_json::{Value, json};
 /// Why this app can't make a code or approve on `transport`'s gxserver yet: its owner key waits
 /// for an Approve there, or that Approve was denied or lapsed. `None` when neither.
 pub(super) fn owner_refusal(transport: &Transport) -> Option<String> {
+    refusal(
+        transport,
+        "Open the pairing code again to retry.",
+        |computer| {
+            format!(
+                "Then you can show {computer}'s pairing code and approve its devices from here."
+            )
+        },
+    )
+}
+
+/// [`owner_refusal`] for a click on a page, which the user makes again once this app is approved.
+pub(super) fn page_click_refusal(transport: &Transport) -> Option<String> {
+    refusal(transport, "Try again to ask once more.", |_| {
+        "Then try again here.".to_string()
+    })
+}
+
+fn refusal(
+    transport: &Transport,
+    ask_again: &str,
+    then: impl Fn(&str) -> String,
+) -> Option<String> {
     let (waiting, gave_up, lapsed, words, is_pin, flooded, offered) =
         with_session(&transport.key(), |session| {
             if session.token.is_some() {
@@ -30,7 +53,7 @@ pub(super) fn owner_refusal(transport: &Transport) -> Option<String> {
             return flooded;
         }
         return Some(if lapsed {
-            "The approval request expired. Open the pairing code again to retry.".to_string()
+            format!("The approval request expired. {ask_again}")
         } else {
             "The request to manage devices was denied. Restart Ghostex to ask again.".to_string()
         });
@@ -39,7 +62,8 @@ pub(super) fn owner_refusal(transport: &Transport) -> Option<String> {
         let (computer, _) = machine_and_host(transport);
         let title = offered_unlock_title(transport);
         return Some(format!(
-            "First approve \"{title}\" on this Mac. Then you can show {computer}'s pairing code and approve its devices from here."
+            "First approve \"{title}\" on this Mac. {}",
+            then(&computer)
         ));
     }
 
@@ -70,7 +94,8 @@ pub(super) fn owner_refusal(transport: &Transport) -> Option<String> {
         Transport::Remote(_) => {
             let there = machine_and_host(transport).0;
             format!(
-                "In Ghostex on {place} approve \"Let {me} manage {there}?\" first, only if it shows {check_phrase}. Then you can show {there}'s pairing code and approve its devices from here."
+                "In Ghostex on {place} approve \"Let {me} manage {there}?\" first, only if it shows {check_phrase}. {}",
+                then(&there)
             )
         }
     })

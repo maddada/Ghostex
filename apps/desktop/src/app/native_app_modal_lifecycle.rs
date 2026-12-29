@@ -276,6 +276,13 @@ impl GhostexGpuiApp {
                         window,
                         main_window_native_view,
                     );
+                    // The page window sees to it itself (`open_with_window_fit`).
+                    #[cfg(target_os = "linux")]
+                    if settings {
+                        crate::app::window::visual_page_modal::window_fit::stand_where_left(
+                            window, cx,
+                        );
+                    }
                 } else {
                     attach_gpui_app_modal_window_to_main_window(window, main_window_native_view);
                 }
