@@ -558,7 +558,9 @@ pub(crate) fn start_session_provider_with_observed_state(
     };
     let was_stopped_before_start =
         string_field(&probed_session, "lifecycleState").as_deref() == Some("stopped");
-    let start = match run_zmx_start_command(&zmx_name, &zmx.executable_path, command) {
+    // Asked again inside the start gate: it may have been packed since this start began.
+    let still_here = || refuse_a_moving_coordinator(repository, &lifecycle);
+    let start = match run_zmx_start_command(&zmx_name, &zmx.executable_path, still_here, command) {
         Ok(start) => start,
         Err(error) => {
             crate::telemetry::reliability_error_for_session_at(

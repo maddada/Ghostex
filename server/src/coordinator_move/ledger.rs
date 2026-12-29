@@ -144,6 +144,12 @@ pub(crate) struct Move {
 }
 
 impl Move {
+    /// Packed, but nothing holds it any more: another run of gxserver did, or its time is up. Its
+    /// key can never leave again ([`may_release`]), so the coordinator goes on here.
+    pub(super) fn is_over(&self, now_ms: i64) -> bool {
+        self.state == State::Packed && (self.held_by != this_run() || self.hold_until_ms <= now_ms)
+    }
+
     fn and_itself(&self) -> Vec<String> {
         let mut line = self.line.clone();
         line.push(self.id.clone());
@@ -204,6 +210,22 @@ pub(crate) fn open_move(db: &Connection, key: &Key) -> Result<Option<Move>> {
         &format!(
             "SELECT {COLUMNS} FROM coordinator_moves WHERE projectId = ?1 AND sessionId = ?2 \
              AND state NOT IN ('closed', 'ended', 'takenBack', 'forced', 'opened', 'refused', 'overruled')"
+        ),
+        params![key.0, key.1],
+        read,
+    )
+    .optional()
+    .map_err(internal)
+}
+
+/// The move after which the coordinator isn't in the chat `key`: it left, it hasn't come yet, or it
+/// lost against another copy.
+pub(super) fn not_here(db: &Connection, key: &Key) -> Result<Option<Move>> {
+    db.query_row(
+        &format!(
+            "SELECT {COLUMNS} FROM coordinator_moves WHERE projectId = ?1 AND sessionId = ?2 \
+             AND state IN ('released', 'closed', 'received', 'refused', 'overruled') \
+             ORDER BY rowid DESC LIMIT 1"
         ),
         params![key.0, key.1],
         read,
@@ -278,13 +300,7 @@ impl Lineage {
 
     /// The chat `key` is still its coordinator's: it didn't leave and wasn't overruled.
     pub(super) fn is_live(db: &Connection, key: &Key) -> Result<bool> {
-        db.query_row(
-            "SELECT NOT EXISTS (SELECT 1 FROM coordinator_moves WHERE projectId = ?1 \
-             AND sessionId = ?2 AND state IN ('released', 'closed', 'received', 'refused', 'overruled'))",
-            params![key.0, key.1],
-            |row| row.get(0),
-        )
-        .map_err(internal)
+        Ok(not_here(db, key)?.is_none())
     }
 
     /// The line of what comes from this copy.
@@ -306,7 +322,7 @@ fn one_changed(changed: usize) -> bool {
 }
 
 /// The chat of `row` goes on as a copy with a name of its own.
-fn goes_on(db: &Connection, row: &Move, line: &[String]) -> Result<()> {
+fn goes_on(db: &Step<'_>, row: &Move, line: &[String]) -> Result<()> {
     db.execute(
         "INSERT INTO coordinator_moves (moveId, side, state, projectId, sessionId, otherJson, \
          lineJson, createdAt, updatedAt) VALUES (?1, 'copy', 'opened', ?2, ?3, ?4, ?5, ?6, ?6)",
@@ -324,11 +340,7 @@ fn goes_on(db: &Connection, row: &Move, line: &[String]) -> Result<()> {
 }
 
 /// Moves `move_id` from one state to a last one on `side`, without its key. True when it did.
-fn finish(db: &Connection, move_id: &str, side: &str, from: State, to: State) -> Result<bool> {
-    // What belongs to the change is written with it.
-    if db.is_autocommit() {
-        return Err(internal("a step needs its transaction"));
-    }
+fn finish(db: &Step<'_>, move_id: &str, side: &str, from: State, to: State) -> Result<bool> {
     db.execute(
         "UPDATE coordinator_moves SET state = ?4, keyText = NULL, updatedAt = ?5 \
          WHERE moveId = ?1 AND side = ?2 AND state = ?3",
@@ -340,12 +352,16 @@ fn finish(db: &Connection, move_id: &str, side: &str, from: State, to: State) ->
 
 /// Step 1: the coordinator is about to be copied, and stops here until `hold_until_ms`.
 pub(super) fn pack(
-    db: &Connection,
+    db: &Step<'_>,
     server_id: &str,
     key: &Key,
     computer: &str,
+    now_ms: i64,
     hold_until_ms: i64,
 ) -> Result<Move> {
+    if let Some(earlier) = open_move(db, key)?.filter(|row| row.is_over(now_ms)) {
+        end(db, &earlier.id)?;
+    }
     let id = uuid::Uuid::new_v4().simple().to_string();
     let line = Lineage::here(db, server_id, key)?.and_itself();
     let secret = new_secret();
@@ -380,12 +396,13 @@ pub(super) fn pack(
     }
 }
 
-/// What was read for the move, once it was read. The key is given away only for exactly this.
-pub(super) fn seal(db: &Connection, move_id: &str, seal: &str, counts: &Value) -> Result<()> {
+/// What was read for the move, once it was read. The key is given away only for exactly this, so
+/// it is written once: the other computer may have it already.
+pub(super) fn seal(db: &Step<'_>, move_id: &str, seal: &str, counts: &Value) -> Result<()> {
     let changed = db
         .execute(
             "UPDATE coordinator_moves SET seal = ?2, countsJson = ?3, updatedAt = ?4 \
-             WHERE moveId = ?1 AND state = 'packed' AND heldBy = ?5",
+             WHERE moveId = ?1 AND state = 'packed' AND heldBy = ?5 AND seal = ''",
             params![move_id, seal, counts.to_string(), now_iso(), this_run()],
         )
         .map_err(internal)?;
@@ -413,7 +430,7 @@ pub(super) fn renew(
 
 /// The coordinator goes on here: the move was cancelled, took too long or gxserver restarted. False
 /// when the key is out already, and then it may not. Its agent starts only after this.
-pub(super) fn end(db: &Connection, move_id: &str) -> Result<bool> {
+pub(super) fn end(db: &Step<'_>, move_id: &str) -> Result<bool> {
     let ended = finish(db, move_id, "old", State::Packed, State::Ended)?;
     let row = known(db, move_id)?;
     if ended {
@@ -423,7 +440,7 @@ pub(super) fn end(db: &Connection, move_id: &str) -> Result<bool> {
 }
 
 /// Ends what an earlier run of gxserver packed: nothing holds those chats any more.
-pub(super) fn end_of_earlier_runs(db: &Connection) -> Result<usize> {
+pub(super) fn end_of_earlier_runs(db: &Step<'_>) -> Result<usize> {
     let mut ended = 0;
     for row in open_moves(db)? {
         if row.state == State::Packed && row.held_by != this_run() && end(db, &row.id)? {
@@ -436,7 +453,7 @@ pub(super) fn end_of_earlier_runs(db: &Connection) -> Result<usize> {
 /// Whether the key may leave: asked before the coordinator is read again, in the same transaction
 /// as [`release`].
 pub(super) fn may_release(row: &Move, now_ms: i64) -> Result<()> {
-    if row.state != State::Packed || row.held_by != this_run() || row.hold_until_ms <= now_ms {
+    if row.state != State::Packed || row.is_over(now_ms) {
         return Err(refuse(
             "This move is over. The coordinator goes on where it was.",
         ));
@@ -447,7 +464,7 @@ pub(super) fn may_release(row: &Move, now_ms: i64) -> Result<()> {
 /// Step 3: from here on the coordinator is `to`'s. Answers the key. The caller writes `movedTo` on
 /// the chat in the same transaction, and that transaction waits for the disk (durable.rs).
 pub(super) fn release(
-    db: &Connection,
+    db: &Step<'_>,
     row: &Move,
     to: &Place,
     seal_there: &str,
@@ -505,13 +522,13 @@ fn changed_meanwhile() -> crate::domain::DomainStateError {
 }
 
 /// Step 5: it is open there. The key has done its work.
-pub(super) fn close(db: &Connection, move_id: &str) -> Result<bool> {
+pub(super) fn close(db: &Step<'_>, move_id: &str) -> Result<bool> {
     finish(db, move_id, "old", State::Released, State::Closed)
 }
 
 /// The other computer refused it for good, so it goes on here. Never without that answer: no
 /// answer, or [`NOT_KNOWN_CODE`], is not a no. The caller removes `movedTo` in the same transaction.
-pub(super) fn take_back(db: &Connection, move_id: &str) -> Result<bool> {
+pub(super) fn take_back(db: &Step<'_>, move_id: &str) -> Result<bool> {
     let taken = finish(db, move_id, "old", State::Released, State::TakenBack)?;
     if taken {
         let row = known(db, move_id)?;
@@ -523,7 +540,7 @@ pub(super) fn take_back(db: &Connection, move_id: &str) -> Result<bool> {
 /// The user starts the coordinator here though its key is out, because the other computer won't
 /// come back. This start follows from that move, so it wins over the copy there. The caller removes
 /// `movedTo` in the same transaction.
-pub(super) fn force(db: &Connection, move_id: &str) -> Result<bool> {
+pub(super) fn force(db: &Step<'_>, move_id: &str) -> Result<bool> {
     let forced = finish(db, move_id, "old", State::Released, State::Forced)?;
     if forced {
         let row = known(db, move_id)?;
@@ -543,10 +560,11 @@ pub(super) struct Incoming<'a> {
 }
 
 /// Step 2: claims the move for one chat before anything of it is made. The same move again is
-/// answered with the chat it has, whatever has become of it. This row has to be on the disk before
+/// answered with the chat it has, whatever has become of it: only while that says
+/// [`State::Received`] may anything be written into the chat's folder. This row has to be on the disk before
 /// the old computer hears of it (durable.rs): once that one lets go, it is what is left.
 pub(super) fn receive(
-    db: &Connection,
+    db: &Step<'_>,
     incoming: &Incoming<'_>,
     new_chat: impl FnOnce(&Connection) -> Result<Key>,
 ) -> Result<Move> {
@@ -598,7 +616,7 @@ pub(super) enum With<'a> {
 
 /// Step 4, in the transaction that makes the chat. True when it is this call that opens it, false
 /// when it was open already.
-pub(super) fn open(db: &Connection, row: &Move, with: &With<'_>, counts: &Value) -> Result<bool> {
+pub(super) fn open(db: &Step<'_>, row: &Move, with: &With<'_>, counts: &Value) -> Result<bool> {
     match row.state {
         State::Opened | State::Forced => return Ok(false),
         State::Received => {}
@@ -631,7 +649,7 @@ pub(super) fn open(db: &Connection, row: &Move, with: &With<'_>, counts: &Value)
 
 /// This computer will never open it. False when it did already. A move it never heard of is
 /// refused too, so that one still on its way here finds that when it comes.
-pub(super) fn refuse_for_good(db: &Connection, move_id: &str) -> Result<bool> {
+pub(super) fn refuse_for_good(db: &Step<'_>, move_id: &str) -> Result<bool> {
     let now = now_iso();
     db.execute(
         "INSERT INTO coordinator_moves (moveId, side, state, projectId, sessionId, createdAt, \
@@ -646,7 +664,7 @@ pub(super) fn refuse_for_good(db: &Connection, move_id: &str) -> Result<bool> {
 }
 
 /// The copy in the chat `key` lost against `winner`, which is at `place`: it stays here, asleep.
-pub(super) fn overrule(db: &Connection, key: &Key, winner: &Lineage, place: &Place) -> Result<()> {
+pub(super) fn overrule(db: &Step<'_>, key: &Key, winner: &Lineage, place: &Place) -> Result<()> {
     if !place.is_whole() {
         return Err(internal("the other computer didn't name its chat"));
     }

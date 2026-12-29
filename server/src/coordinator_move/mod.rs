@@ -25,6 +25,10 @@ fn internal(error: impl std::fmt::Display) -> DomainStateError {
     }
 }
 
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
 fn refuse(message: impl Into<String>) -> DomainStateError {
     DomainStateError {
         code: "invalidState",
@@ -43,13 +47,28 @@ pub(crate) fn on_its_way(db: &Connection, key: &Key) -> Option<String> {
 /// Why this chat's agent doesn't start now, whatever its provider says.
 ///
 /// CDXC:Coordinators 2026-12-29 WHY:
-/// The key may leave only while the agent is stopped, so every start asks here first, from the
-/// moment the chat is packed. `movedTo` alone comes too late, and is read only for a row whose
-/// provider is gone (joined_chat/moved_away.rs).
+/// The key may leave only while the agent is stopped, so every start asks here, from the moment the
+/// chat is packed: first of all, and once more inside the start gate of its terminal
+/// (zmx/launch.rs), because a start changes accounts and writes its command in between. The
+/// hand-over looks for a running agent under that same gate. `movedTo` alone comes too late, and is
+/// read only for a row whose provider is gone (joined_chat/moved_away.rs).
+/// A move that nothing holds any more can't give its key away, so the start ends it and goes on.
 pub(crate) fn start_refusal(db: &Connection, key: &Key) -> Result<Option<String>> {
-    Ok(ledger::open_move(db, key)?.map(|found| match found.state {
-        ledger::State::Received => "This coordinator hasn't arrived here yet.".to_string(),
-        _ => format!("This coordinator is moving to {}.", found.other.computer),
+    if let Some(found) = ledger::open_move(db, key)? {
+        if !found.is_over(now_ms()) {
+            return Ok(Some(match found.state {
+                ledger::State::Received => "This coordinator hasn't arrived here yet.".to_string(),
+                _ => format!("This coordinator is moving to {}.", found.other.computer),
+            }));
+        }
+        durable::write(db, |step| ledger::end(step, &found.id))?;
+    }
+    Ok(ledger::not_here(db, key)?.map(|found| {
+        let computer = &found.other.computer;
+        match found.state {
+            ledger::State::Refused => "This coordinator didn't come to this computer.".to_string(),
+            _ => format!("This coordinator is on {computer} now. Open it there."),
+        }
     }))
 }
 
@@ -60,8 +79,11 @@ pub(crate) fn check_removal(
     project_id: &str,
     session_id: Option<&str>,
 ) -> Result<()> {
+    let now = now_ms();
     let going = ledger::open_moves(db)?.into_iter().find(|found| {
-        found.key.0 == project_id && session_id.is_none_or(|session_id| found.key.1 == session_id)
+        found.key.0 == project_id
+            && session_id.is_none_or(|session_id| found.key.1 == session_id)
+            && !found.is_over(now)
     });
     match going {
         None => Ok(()),

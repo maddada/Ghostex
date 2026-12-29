@@ -57,12 +57,12 @@ fn count(db: &Connection, table: &str) -> i64 {
 
 #[test]
 fn workers_stay_and_report_to_the_coordinator_there() {
-    let (old, new) = (computer("S1old"), computer("S2new"));
+    let (old, new) = (computer("S1a"), computer("S2b"));
     let chief: Key = (old.project.clone(), "G1".into());
-    let (quiet, busy) = (worker(&old, "S1old"), worker(&old, "S1old"));
-    let theirs = worker(&new, "S2new");
+    let (quiet, busy) = (worker(&old, "S1a"), worker(&old, "S1a"));
+    let theirs = worker(&new, "S2b");
     for its in [&quiet, &busy] {
-        link_thread(&old.db, its, &chief, "Fix the door").expect("linked");
+        link_thread(&old.db, &its.0, &its.1, &chief.0, &chief.1, "Fix the door").expect("linked");
     }
     old.db
         .execute(
@@ -70,7 +70,7 @@ fn workers_stay_and_report_to_the_coordinator_there() {
             [&busy.1],
         )
         .expect("reported");
-    for (server, session) in [("S2new", &theirs), ("S3far", &("P3".into(), "G3".into()))] {
+    for (server, session) in [("S2b", &theirs), ("S3c", &("P3".into(), "G3".into()))] {
         link_remote_thread(
             &old.db,
             &(server.to_string(), session.0.clone(), session.1.clone()),
@@ -88,11 +88,11 @@ fn workers_stay_and_report_to_the_coordinator_there() {
         };
         (its.clone(), shown)
     });
-    let workers = read(&old.db, "S1old", &chief, &shown.collect()).expect("read");
+    let workers = read(&old.db, "S1a", &chief, &shown.collect()).expect("read");
     assert_eq!(workers.len(), 4);
 
     let there: Key = (new.project.clone(), "G9".into());
-    let linked = link_here(&new.db, "S2new", &there, &workers).expect("linked");
+    let linked = link_here(&new.db, "S2b", &there, &workers).expect("linked");
     assert_eq!(linked, 4);
     assert_eq!(count(&new.db, "coordinator_threads"), 1);
     assert_eq!(count(&new.db, "coordinator_remote_threads"), 3);
@@ -100,7 +100,7 @@ fn workers_stay_and_report_to_the_coordinator_there() {
     let kept = |its: &Key| {
         crate::coordinators::read_remote_thread(
             &new.db,
-            &("S1old".to_string(), its.0.clone(), its.1.clone()),
+            &("S1a".to_string(), its.0.clone(), its.1.clone()),
         )
         .expect("read")
         .expect("there")
@@ -111,41 +111,41 @@ fn workers_stay_and_report_to_the_coordinator_there() {
     assert_eq!(kept(&busy).reported_message_id, None);
     // Once more, as after a lost answer.
     assert_eq!(
-        link_here(&new.db, "S2new", &there, &workers).expect("again"),
+        link_here(&new.db, "S2b", &there, &workers).expect("again"),
         4
     );
 
     let to = Place {
-        server_id: "S2new".into(),
+        server_id: "S2b".into(),
         project_id: there.0.clone(),
         session_id: there.1.clone(),
         computer: "Server".into(),
     };
-    let_go(&old.db, "S1old", &chief, &to).expect("let go");
+    let_go(&old.db, "S1a", &chief, &to).expect("let go");
     assert_eq!(count(&old.db, "coordinator_threads"), 0);
     assert_eq!(count(&old.db, "coordinator_remote_threads"), 0);
-    let named = format!("S2new:{}:G9", there.0);
-    assert_eq!(coordinator_of(&old, "S1old", &quiet), Some(named.clone()));
+    let named = format!("S2b:{}:G9", there.0);
+    assert_eq!(coordinator_of(&old, "S1a", &quiet), Some(named.clone()));
 
     // And home again: the marks are gone, the links are its own.
-    let back = read(&new.db, "S2new", &there, &HashMap::new()).expect("read");
-    link_here(&old.db, "S1old", &chief, &back).expect("linked");
+    let back = read(&new.db, "S2b", &there, &HashMap::new()).expect("read");
+    link_here(&old.db, "S1a", &chief, &back).expect("linked");
     assert_eq!(count(&old.db, "coordinator_threads"), 2);
-    assert_eq!(coordinator_of(&old, "S1old", &quiet), None);
+    assert_eq!(coordinator_of(&old, "S1a", &quiet), None);
 }
 
 #[test]
 fn a_worker_on_a_third_computer_follows_only_from_its_own_coordinator() {
-    let third = computer("S3far");
-    let its = worker(&third, "S3far");
-    let repository = DomainRepository::new(&third.db, "S3far");
-    name_coordinator(&repository, &its, Some("S1old:P1:G1")).expect("named");
-    let told = |from: &str, to: &str| follow(&third.db, "S3far", &its, from, to).expect("told");
-    assert!(!told("S1old:P1:G2", "S2new:P9:G9"));
-    assert!(told("S1old:P1:G1", "S2new:P9:G9"));
-    assert!(!told("S1old:P1:G1", "S2new:P9:G9"));
+    let third = computer("S3c");
+    let its = worker(&third, "S3c");
+    let repository = DomainRepository::new(&third.db, "S3c");
+    name_coordinator(&repository, &its, Some("S1a:P1:G1")).expect("named");
+    let told = |from: &str, to: &str| follow(&third.db, "S3c", &its, from, to).expect("told");
+    assert!(!told("S1a:P1:G2", "S2b:P9:G9"));
+    assert!(told("S1a:P1:G1", "S2b:P9:G9"));
+    assert!(!told("S1a:P1:G1", "S2b:P9:G9"));
     assert_eq!(
-        coordinator_of(&third, "S3far", &its).as_deref(),
-        Some("S2new:P9:G9")
+        coordinator_of(&third, "S3c", &its).as_deref(),
+        Some("S2b:P9:G9")
     );
 }

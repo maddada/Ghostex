@@ -51,13 +51,37 @@ impl Drop for FullSync<'_> {
     }
 }
 
+/// The transaction of [`write`], which alone makes one: a step of the move that takes it can't be
+/// written any other way.
+pub(super) struct Step<'a>(&'a Connection);
+
+impl std::ops::Deref for Step<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        self.0
+    }
+}
+
+/// Gives the write turn on. SQLite tells nobody when a transaction changed no row, and the others
+/// would wait for it (coordinators/playbook/guide_reads.rs `in_write_transaction`).
+struct TurnOver;
+
+impl Drop for TurnOver {
+    fn drop(&mut self) {
+        crate::storage::release_fair_busy_turn();
+    }
+}
+
 /// Runs `work` as one transaction that is on the disk when this returns. Nothing else writes
 /// between what it reads and what it writes, and an error writes nothing.
-pub(super) fn write<T>(db: &Connection, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+pub(super) fn write<T>(db: &Connection, work: impl FnOnce(&Step<'_>) -> Result<T>) -> Result<T> {
     let sync = FullSync::begin(db)?;
+    // Dropped after the transaction.
+    let _turn_over = TurnOver;
     let transaction =
         Transaction::new_unchecked(db, TransactionBehavior::Immediate).map_err(internal)?;
-    let done = work(&transaction)?;
+    let done = work(&Step(&transaction))?;
     transaction.commit().map_err(internal)?;
     drop(sync);
     Ok(done)
