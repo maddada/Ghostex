@@ -1,0 +1,287 @@
+//! What keeps this page still while its answers come in (CDXC:Settings 2026-12-29 DECISION in
+//! fields/steady.rs): the last answers it starts with, and what one visit to it holds on to.
+//!
+//! The first drawing of a visit decides which agents stand under Needs you, the order of the tiles,
+//! the room for a row's button and how many lines its second line has. An answer that comes later
+//! changes words and buttons in place; what would move the page waits for the next visit. So an
+//! agent found broken only after the page was drawn says so in its row, with its button, and leads
+//! the page from the next visit on.
+use super::super::super::super::native_modal_kit::tr_text;
+use super::super::super::fields::{last_answer, settings_text_width};
+use super::AgentsTab;
+use super::cli::{cli_definition, update_button_width};
+use super::model::{AgentButton, HookStatus};
+use super::roster::RowNote;
+use gpui::{Context, FontWeight, Pixels, Window};
+use serde_json::Value;
+use std::collections::HashMap;
+
+/// This page's name among the last answers.
+pub(super) const PAGE: &str = "agents";
+/// The keys of its answers. A picked computer has programs, hooks and memory of its own.
+pub(super) const ROSTER: &str = "roster";
+pub(super) const PROGRAMS: &str = "programs";
+pub(super) const HOOKS: &str = "hooks";
+pub(super) const MEMORY: &str = "memory";
+pub(super) const SKILLS: &str = "skills";
+pub(super) const DEFAULT_AGENT: &str = "default agent";
+pub(super) const LIST_WIDTH: &str = "list width";
+
+/// The roster as gxserver told it last.
+#[derive(Clone)]
+pub(super) struct KnownRoster {
+    /// The `hud.agents` it was read against: with other agents since, it says nothing any more.
+    pub(super) hud: String,
+    pub(super) agents: Vec<AgentButton>,
+    pub(super) pins: HashMap<String, String>,
+}
+
+/// What this visit to the page was drawn with first.
+#[derive(Default)]
+pub(super) struct Held {
+    needs_you: Option<NeedsYou>,
+    /// Add an agent's tiles, or the picked computer's agents.
+    order: Vec<String>,
+    list: Option<HeldList>,
+    /// The Windows links notice was known already, so it leads the page; else it comes last.
+    notice_leads: Option<bool>,
+    /// Install in the hooks card keeps its room, because the card was drawn before its status came.
+    install_room: Option<bool>,
+    /// The open agent's page (own_page.rs).
+    pub(super) own_page: Option<HeldPage>,
+}
+
+/// Needs you: the agents that didn't work, and the ones turned on from another computer whose
+/// program isn't on this one.
+#[derive(Clone, Default)]
+pub(super) struct NeedsYou {
+    pub(super) agents: Vec<String>,
+    pub(super) from_sync: Vec<AgentButton>,
+}
+
+/// What the rows of Your agents go by, at one width of the list.
+struct HeldList {
+    width: Option<Pixels>,
+    /// The room of the widest button.
+    button: f32,
+    /// How many lines each second line has.
+    lines: HashMap<String, usize>,
+}
+
+/// What an agent's own page was drawn with first.
+pub(super) struct HeldPage {
+    pub(super) program_first: Option<bool>,
+    /// Known when it opened; a card or row that depends on it doesn't join later.
+    pub(super) skills: bool,
+    pub(super) memory: bool,
+    pub(super) memory_error: bool,
+    pub(super) hook: bool,
+}
+
+/// `items` in the order this visit drew them first; the ones that came since follow.
+fn in_held_order<T>(held: &mut Vec<String>, items: &mut Vec<T>, id: impl Fn(&T) -> &str) {
+    items.sort_by_key(|item| {
+        held.iter()
+            .position(|known| known == id(item))
+            .unwrap_or(usize::MAX)
+    });
+    for item in items.iter() {
+        if !held.iter().any(|known| known == id(item)) {
+            held.push(id(item).to_string());
+        }
+    }
+}
+
+impl AgentsTab {
+    /// Starts a visit to the page, or to another computer's: with the answers this app knows.
+    pub(super) fn recall(&mut self, cx: &Context<Self>) {
+        let computer = self.shown_machine.clone();
+        let computer = computer.as_deref();
+        self.held = Held::default();
+        self.cli_reset();
+        self.cli.list = last_answer(PAGE, computer, PROGRAMS).unwrap_or_default();
+        self.recall_memory();
+        self.recall_skill_agents();
+        self.remote_hooks = computer.and_then(|_| last_answer(PAGE, computer, HOOKS));
+        if computer.is_some() {
+            return;
+        }
+        if self.list_width.get().is_none() {
+            self.list_width.set(last_answer(PAGE, None, LIST_WIDTH));
+        }
+        if let Some(facts) = last_answer(PAGE, None, DEFAULT_AGENT) {
+            self.default_agent_facts = facts;
+        }
+        self.roster_answered = false;
+        self.roster = None;
+        if let Some(known) = last_answer::<KnownRoster>(PAGE, None, ROSTER)
+            .filter(|known| known.hud == self.hud_agents_signature(cx))
+        {
+            self.roster = Some(known.agents);
+            self.agent_model_pins = known.pins;
+        }
+    }
+
+    /// The agents' hooks as the app says them now, or as it said them last while it still looks.
+    pub(super) fn hook_payload(&self, cx: &gpui::App) -> Option<Value> {
+        let now = self.store.read(cx).host_payload("agentHookStatus");
+        if let Some(status) = now.filter(|status| status_complete(status)) {
+            return Some(status.clone());
+        }
+        last_answer(PAGE, None, HOOKS).or_else(|| now.cloned())
+    }
+
+    /// The list is not known yet and its answer is on its way. Its card stands empty meanwhile and
+    /// what follows it is not shown, since how many agents there are says where that stands.
+    pub(super) fn roster_pending(&self, cx: &gpui::App) -> bool {
+        self.active
+            && self.shown_machine.is_none()
+            && self.roster.is_none()
+            && !self.roster_answered
+            && self.cli_connected(cx)
+    }
+
+    /// Needs you as this visit drew it first.
+    pub(super) fn needs_you(&mut self, cx: &Context<Self>) -> NeedsYou {
+        if let Some(held) = &self.held.needs_you {
+            return held.clone();
+        }
+        let agents = self.ordered_agents(cx);
+        let status = self.local_hook_status(cx);
+        let loading = self.hook_status_loading;
+        let held = NeedsYou {
+            agents: self
+                .problems(&agents, status.as_ref(), loading)
+                .into_iter()
+                .map(|(agent, _)| agent.agent_id)
+                .collect(),
+            from_sync: self.missing_from_sync(&agents, status.as_ref(), loading),
+        };
+        self.held.needs_you = Some(held.clone());
+        held
+    }
+
+    /// The tiles of Add an agent, or the picked computer's agents, in this visit's order.
+    pub(super) fn hold_order<T>(&mut self, items: &mut Vec<T>, id: impl Fn(&T) -> &str) {
+        in_held_order(&mut self.held.order, items, id);
+    }
+
+    /// The room for a row's button at this width of the list.
+    pub(super) fn held_button_room(
+        &mut self,
+        agents: &[AgentButton],
+        status: Option<&HookStatus>,
+        loading: bool,
+        window: &Window,
+    ) -> f32 {
+        let width = self.list_width.get();
+        if let Some(held) = self.held.list.as_ref().filter(|held| held.width == width) {
+            return held.button;
+        }
+        let button = self.row_button_width(agents, status, loading, window);
+        self.held.list = Some(HeldList {
+            width,
+            button,
+            lines: HashMap::new(),
+        });
+        button
+    }
+
+    /// Whether the rows have room for the button that installs a hook in its long words.
+    pub(super) fn hook_button_fits(&self, window: &Window) -> bool {
+        self.held
+            .list
+            .as_ref()
+            .is_some_and(|held| held.button > update_button_width(window))
+    }
+
+    /// `note` with as many lines as `key` had when this visit drew it first, `room` being the
+    /// width it has. `None` where the row was drawn without a second line.
+    pub(super) fn hold_lines(
+        &mut self,
+        key: &str,
+        mut note: RowNote,
+        room: f32,
+        window: &Window,
+    ) -> Option<RowNote> {
+        let width = self.list_width.get();
+        let Some(held) = self
+            .held
+            .list
+            .as_mut()
+            .filter(|held| width.is_some() && held.width == width)
+        else {
+            return Some(note);
+        };
+        let lines = *held.lines.entry(key.to_string()).or_insert_with(|| {
+            let words = tr_text(note.line.clone());
+            if settings_text_width(&words, 13.0, FontWeight::NORMAL, window) <= room {
+                1
+            } else {
+                2
+            }
+        });
+        note.lines = Some(lines);
+        (lines > 0).then_some(note)
+    }
+
+    /// The row `key` has no second line on this visit.
+    pub(super) fn hold_no_lines(&mut self, key: &str) {
+        if let Some(held) = &mut self.held.list {
+            held.lines.entry(key.to_string()).or_insert(0);
+        }
+    }
+
+    /// A row's second line while the versions are being read, or couldn't be: `None` for an agent
+    /// that has none.
+    pub(super) fn note_to_come(
+        &self,
+        agent: &AgentButton,
+        cli_agent: &str,
+        cx: &gpui::App,
+    ) -> Option<RowNote> {
+        if !agent.is_default
+            || !self.cli.list.is_empty()
+            || !self.cli_connected(cx)
+            || cli_definition(cli_agent).is_none()
+        {
+            return None;
+        }
+        Some(match self.cli.list_error {
+            Some(_) => "Couldn't check".to_string().into(),
+            None => RowNote::waiting(),
+        })
+    }
+
+    /// Whether the Windows links notice leads the page on this visit.
+    pub(super) fn notice_leads(&mut self) -> bool {
+        let known = !self.cli.list.is_empty();
+        *self.held.notice_leads.get_or_insert(known)
+    }
+
+    /// Whether Install in the hooks card keeps its room on this visit; `unknown` while the card
+    /// can't say yet whether it is needed.
+    pub(super) fn install_keeps_room(&mut self, unknown: bool) -> bool {
+        *self.held.install_room.get_or_insert(unknown)
+    }
+
+    /// Notes what is known when an agent's own page is drawn first.
+    pub(super) fn hold_own_page(&mut self, hook_known: bool) {
+        if self.held.own_page.is_some() {
+            return;
+        }
+        let (memory, memory_error) = self.memory_known();
+        self.held.own_page = Some(HeldPage {
+            program_first: None,
+            skills: self.skill_agents_known(),
+            memory,
+            memory_error,
+            hook: hook_known,
+        });
+    }
+}
+
+/// The host's walk over every agent is done: a post on the way says `complete: false`.
+pub(super) fn status_complete(status: &Value) -> bool {
+    status.get("complete").and_then(Value::as_bool) != Some(false)
+}

@@ -1,12 +1,14 @@
 //! Where the Agents card's rows come from: gxserver's `agentRoster` (every agent, on and off,
 //! with when it was last used), the switches flipped here that have not come back yet, the
 //! dragged order, and the split between the list and Add an agent.
+use super::super::super::fields::keep_answer;
 use super::super::super::store::store_gxserver_rpc;
 use super::AgentsTab;
 use super::model::{
     AgentButton, agents_from_hud, merge_ids, reconcile_draft_ids, roster_from_hud_answer,
 };
 use super::row_controls::permission_mode;
+use super::still::{self, KnownRoster};
 use gpui::Context;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -30,7 +32,8 @@ impl AgentsTab {
         }
         self.roster_seq += 1;
         let seq = self.roster_seq;
-        self.roster_hud_signature = Some(self.hud_agents_signature(cx));
+        let hud = self.hud_agents_signature(cx);
+        self.roster_hud_signature = Some(hud.clone());
         let weak = cx.entity().downgrade();
         let store = self.store.clone();
         store_gxserver_rpc(
@@ -42,6 +45,10 @@ impl AgentsTab {
                 let _ = weak.update(cx, |page, cx| {
                     if page.roster_seq != seq {
                         return;
+                    }
+                    if !page.roster_answered {
+                        page.roster_answered = true;
+                        cx.notify();
                     }
                     if let Ok(answer) = result
                         && let Some(roster) = roster_from_hud_answer(&answer)
@@ -78,6 +85,12 @@ impl AgentsTab {
                                 })
                                 .collect();
                         }
+                        let known = KnownRoster {
+                            hud,
+                            agents: page.roster.clone().unwrap_or_default(),
+                            pins: page.agent_model_pins.clone(),
+                        };
+                        keep_answer(still::PAGE, None, still::ROSTER, known);
                         cx.notify();
                     }
                 });
@@ -86,7 +99,7 @@ impl AgentsTab {
         );
     }
 
-    fn hud_agents_signature(&self, cx: &Context<Self>) -> String {
+    pub(super) fn hud_agents_signature(&self, cx: &Context<Self>) -> String {
         self.store
             .read(cx)
             .hud()
@@ -161,14 +174,16 @@ impl AgentsTab {
     }
 
     /// The tiles of Add an agent: built-in agents that are off and were never used, the ones whose
-    /// CLI is already on this computer first.
-    pub(super) fn unlisted_agents(&self, cx: &Context<Self>) -> Vec<AgentButton> {
+    /// CLI was already known to be on this computer first (still.rs: they don't change places in
+    /// sight).
+    pub(super) fn unlisted_agents(&mut self, cx: &Context<Self>) -> Vec<AgentButton> {
         let mut agents: Vec<AgentButton> = self
             .all_agents(cx)
             .into_iter()
             .filter(|agent| !agent.listed())
             .collect();
         agents.sort_by_key(|agent| !self.cli_found(&self.cli_agent_id(agent)));
+        self.hold_order(&mut agents, |agent| &agent.agent_id);
         agents
     }
 

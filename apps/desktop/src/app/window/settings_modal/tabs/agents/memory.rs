@@ -10,12 +10,14 @@
 
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    RowCard, RowCardTone, RowSpec, row_card, row_card_reopen, toggle_field_with, with_row_card,
+    RowCard, RowCardTone, RowSpec, keep_answer, last_answer, row_card, row_card_reopen,
+    toggle_field_with, with_row_card,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::search::TabSearch;
 use super::super::super::store::store_machine_gxserver_rpc;
 use super::AgentsTab;
+use super::still;
 use gpui::{AnyElement, Context};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -27,6 +29,8 @@ const ENDPOINT: &str = "/api/agentMemory";
 pub(super) struct MemoryState {
     /// gxserver's last `agents` answer, and the machine it is for (`None` is this computer).
     status: Option<(Option<String>, Value)>,
+    /// It answered on this visit; until then `status` is what it said last.
+    fresh: bool,
     /// A call is on its way.
     asking: bool,
     /// The switch value just flipped, per agent, until gxserver answers.
@@ -77,12 +81,7 @@ impl AgentsTab {
 
     /// Reads the picked computer's memory settings once per visit and machine.
     pub(super) fn ensure_memory_status(&mut self, cx: &mut Context<Self>) {
-        let current = self
-            .memory
-            .status
-            .as_ref()
-            .is_some_and(|(machine, _)| *machine == self.shown_machine);
-        if !current && !self.memory.asking && self.memory.error.is_none() {
+        if !self.memory.fresh && !self.memory.asking && self.memory.error.is_none() {
             self.ask_memory(json!({ "action": "status" }), cx);
         }
     }
@@ -96,9 +95,19 @@ impl AgentsTab {
         }
     }
 
-    /// Forgets the answer, so the next visit or machine reads it again.
-    pub(super) fn reset_memory(&mut self) {
-        self.memory = MemoryState::default();
+    /// Starts with the last answer about the picked computer; this visit reads it again.
+    pub(super) fn recall_memory(&mut self) {
+        let machine = self.shown_machine.clone();
+        let known = last_answer(still::PAGE, machine.as_deref(), still::MEMORY);
+        self.memory = MemoryState {
+            status: known.map(|known| (machine, known)),
+            ..MemoryState::default()
+        };
+    }
+
+    /// Whether the picked computer's answer is known, and whether it failed.
+    pub(super) fn memory_known(&self) -> (bool, bool) {
+        (self.memory.status.is_some(), self.memory.error.is_some())
     }
 
     fn ask_memory(&mut self, params: Value, cx: &mut Context<Self>) {
@@ -115,6 +124,10 @@ impl AgentsTab {
             Duration::from_secs(20),
             move |answer, cx| {
                 let _ = this.update(cx, |page, cx| {
+                    // Another computer was picked meanwhile.
+                    if page.shown_machine != machine {
+                        return;
+                    }
                     let memory = &mut page.memory;
                     memory.asking = false;
                     memory.pending = None;
@@ -122,6 +135,13 @@ impl AgentsTab {
                         Ok(answer) => {
                             memory.error = None;
                             let agents = answer.get("agents").cloned().unwrap_or(Value::Null);
+                            keep_answer(
+                                still::PAGE,
+                                machine.as_deref(),
+                                still::MEMORY,
+                                agents.clone(),
+                            );
+                            memory.fresh = true;
                             memory.status = Some((machine, agents));
                         }
                         Err(error) => memory.error = Some(error),
@@ -200,8 +220,20 @@ impl AgentsTab {
         let dismissed = self
             .memory_status(agent)
             .is_some_and(|status| status.get("dismissed").and_then(Value::as_bool) == Some(true));
-        let folded = warning && dismissed && !self.store.read(cx).row_card_reopened(&key);
-        if folded {
+        let reopened = self.store.read(cx).row_card_reopened(&key);
+        // A card that comes after the agent's page was drawn waits behind the i too.
+        let late = |known: fn(&still::HeldPage) -> bool| {
+            self.held.own_page.as_ref().is_some_and(|page| !known(page))
+        };
+        let folded = warning && (dismissed || late(|page| page.memory)) && !reopened;
+        let error_folded =
+            self.memory.error.is_some() && late(|page| page.memory_error) && !reopened;
+        if error_folded {
+            spec = spec.issue_opens(
+                "Couldn't read memory settings",
+                row_card_reopen(&self.store, key.clone()),
+            );
+        } else if folded {
             spec = spec.issue_opens("Memory is on", row_card_reopen(&self.store, key.clone()));
         }
         let row = toggle_field_with(
@@ -219,7 +251,9 @@ impl AgentsTab {
             },
             cx,
         );
-        let card = if let Some(error) = self.memory.error.clone() {
+        let card = if error_folded {
+            None
+        } else if let Some(error) = self.memory.error.clone() {
             Some(
                 row_card(
                     format!("agents-memory-error-{agent}"),
