@@ -15,15 +15,15 @@ use std::time::Duration;
 
 use ghostex_gx_core::protocol::LifecycleState;
 use ghostex_gx_core::{
-    Event, Intent, LIFECYCLE_PATCH_TTL_MS, REMOTE_AWAITED_TIMEOUT_MS, RowWork, SessionKey,
-    SessionPatch, close_keeps_claude_cloud_row, close_source, open_remote_session_terminal,
+    Intent, LIFECYCLE_PATCH_TTL_MS, REMOTE_AWAITED_TIMEOUT_MS, RowWork, SessionKey, SessionPatch,
+    close_keeps_claude_cloud_row, close_source, open_remote_session_terminal,
     provider_transition_committed, session_is_restorable_on_close,
     terminal_lifecycle_fallback_focus,
 };
 use serde_json::{Value, json};
 
 use super::super::host::now_ms;
-use super::super::sidebar_lifecycle::close_local_session;
+use super::super::sidebar_lifecycle::{close_local_session, close_went_through};
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::gx_rpc;
 use crate::app::helpers::gpui_remote_project_reference_from_project_id;
@@ -160,6 +160,9 @@ impl GhostexGpuiApp {
         });
         cx.spawn(async move |this, cx| {
             let result = close_local_session(params).await;
+            if result.is_ok() {
+                close_went_through(&session);
+            }
             if result.is_ok() && restorable {
                 let _ = this.update(cx, |this, _| {
                     this.gx_store_record_closed_session(session);
@@ -171,32 +174,6 @@ impl GhostexGpuiApp {
             }
         })
         .detach();
-    }
-
-    /// A Close that did not happen: the row shows again as it was, and a notice says why.
-    /// `showed_asleep` is a Claude cloud row, which Close leaves in the list asleep.
-    pub(in crate::app::gx_store) fn gx_store_take_back_close(
-        &mut self,
-        session: &SessionKey,
-        showed_asleep: bool,
-        reached: bool,
-        error: &str,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let session_key = session.clone();
-        let intent = if showed_asleep {
-            // Its time is not compared: only the value it showed goes.
-            Intent::TakeBackSessionPatch {
-                session: session_key,
-                refused: SessionPatch::lifecycle(LifecycleState::Sleeping, 0),
-            }
-        } else {
-            Intent::UnhideSession {
-                session: session_key,
-            }
-        };
-        self.gx_store_tab_lifecycle_intent(intent, cx);
-        self.gx_store_say_close_failed(session, reached, error, cx);
     }
 
     fn gx_store_sleep_tab_session(
@@ -335,6 +312,9 @@ impl GhostexGpuiApp {
             );
             cx.spawn(async move |this, cx| {
                 let result = task.await;
+                if result.is_ok() {
+                    close_went_through(&closed_key);
+                }
                 if result.is_ok() && restorable {
                     let _ = this.update(cx, |this, _| {
                         this.gx_store_record_closed_session(closed_key);
@@ -422,18 +402,6 @@ impl GhostexGpuiApp {
             },
             cx,
         );
-    }
-
-    pub(crate) fn gx_store_tab_lifecycle_intent(
-        &mut self,
-        intent: Intent,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let output = self.gx_store.core.handle(Event::Intent(intent), now_ms());
-        if !output.changes.is_empty() {
-            self.gx_store.sidebar_list.note_changes(&output.changes);
-            self.gx_store_update_sidebar_list(cx);
-        }
     }
 
     fn gx_store_finish_tab_lifecycle(

@@ -18,11 +18,11 @@
 
 use std::time::Duration;
 
-use ghostex_gx_core::protocol::SessionKind;
+use ghostex_gx_core::protocol::{LifecycleState, SessionKind};
 use ghostex_gx_core::{
     ActiveGroup, CloseAnswer, CloseFollowUp, CloseRequest, Event, FocusOptions, ForkFollowUp,
     ForkRequest, Intent, LifecycleAnswer, LifecycleCall, LifecycleFollowUp, LifecycleRequest,
-    SessionKey, apply_close_answer, apply_fork_answer, apply_lifecycle_answer,
+    SessionKey, SessionPatch, apply_close_answer, apply_fork_answer, apply_lifecycle_answer,
     close_as_claude_cloud_sleep, close_optimistic_follow_ups, owns_close_message,
     owns_fork_message, owns_lifecycle_message, plan_close_request, plan_fork_request,
     plan_lifecycle_request, session_is_restorable_on_close,
@@ -126,6 +126,15 @@ const CLOSE_FAILURES_TOGETHER: Duration = Duration::from_millis(GPUI_APP_TOAST_D
 thread_local! {
     static CLOSE_FAILURES: std::cell::RefCell<Vec<CloseFailure>> =
         const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A Close that worked at the second try is no longer one that failed.
+pub(super) fn close_went_through(session: &SessionKey) {
+    CLOSE_FAILURES.with(|failures| {
+        failures
+            .borrow_mut()
+            .retain(|failure| failure.session != *session);
+    });
 }
 
 /// Closes a session of this computer. One it no longer has is closed.
@@ -311,6 +320,44 @@ impl GhostexGpuiApp {
             },
             cx,
         );
+    }
+
+    /// A Close that did not happen: the row shows again as it was, and a notice says why.
+    /// `showed_asleep` is a Claude cloud row, which Close leaves in the list asleep.
+    pub(crate) fn gx_store_take_back_close(
+        &mut self,
+        session: &SessionKey,
+        showed_asleep: bool,
+        reached: bool,
+        error: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let session_key = session.clone();
+        let intent = if showed_asleep {
+            // Its time is not compared: only the value it showed goes.
+            Intent::TakeBackSessionPatch {
+                session: session_key,
+                refused: SessionPatch::lifecycle(LifecycleState::Sleeping, 0),
+            }
+        } else {
+            Intent::UnhideSession {
+                session: session_key,
+            }
+        };
+        self.gx_store_tab_lifecycle_intent(intent, cx);
+        self.gx_store_say_close_failed(session, reached, error, cx);
+    }
+
+    pub(crate) fn gx_store_tab_lifecycle_intent(
+        &mut self,
+        intent: Intent,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let output = self.gx_store.core.handle(Event::Intent(intent), now_ms());
+        if !output.changes.is_empty() {
+            self.gx_store.sidebar_list.note_changes(&output.changes);
+            self.gx_store_update_sidebar_list(cx);
+        }
     }
 
     /// The same sleep or wake, as a task the caller can WAIT for, which resolves to the answer.
@@ -623,7 +670,10 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         match answer {
-            CloseAnswer::Accepted => self.gx_store.sidebar_lifecycle.closes_accepted += 1,
+            CloseAnswer::Accepted => {
+                self.gx_store.sidebar_lifecycle.closes_accepted += 1;
+                close_went_through(&request.session);
+            }
             _ => self.gx_store.sidebar_lifecycle.closes_restored += 1,
         }
         self.gx_store_run_close_follow_ups(apply_close_answer(request, answer), cx);

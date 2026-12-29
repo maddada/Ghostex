@@ -327,6 +327,9 @@ impl GhostexGpuiApp {
                 } else if !any_leg_failed && restorable_close {
                     this.gx_store_record_closed_session(plan.session.clone());
                 }
+                if is_close && close_error.is_none() {
+                    super::sidebar_lifecycle::close_went_through(&plan.session);
+                }
                 if let Some(error) = &close_error {
                     this.gx_store_say_close_failed(&plan.session, reached, error, cx);
                 }
