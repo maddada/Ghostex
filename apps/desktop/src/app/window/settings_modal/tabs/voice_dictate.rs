@@ -20,9 +20,9 @@
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::SettingOption;
 use super::super::fields::{
-    ButtonVariant, RowCard, RowCardTone, RowSpec, card_inset, format_hotkey_label, row_card,
-    setting_row, settings_button, settings_segmented, settings_select, toggle_field_with,
-    with_row_card,
+    ButtonVariant, RowCard, RowCardTone, RowSpec, card_inset, format_hotkey_label, keep_answer,
+    last_answer, row_card, setting_row, settings_button, settings_segmented, settings_select,
+    toggle_field_with, with_row_card,
 };
 use super::super::model::SettingsTabId;
 use super::super::palette::SettingsPalette;
@@ -97,6 +97,10 @@ impl DictateState {
     pub(crate) fn machine(&self) -> Option<&str> {
         self.machine.as_deref()
     }
+
+    pub(super) fn unread(&self) -> bool {
+        self.answer.is_none() && self.read_error.is_none()
+    }
 }
 
 impl VoiceAgentTab {
@@ -129,9 +133,12 @@ impl VoiceAgentTab {
             },
             cx,
         );
+        // What the last answer said shows until this one comes.
+        self.dictate.answer = last_answer("dictation", machine.as_deref(), "settings");
+        if self.dictate.machine != machine {
+            self.dictate.hex_removable = None;
+        }
         self.dictate.machine = machine;
-        self.dictate.answer = None;
-        self.dictate.hex_removable = None;
         self.dictate.read_error = None;
         if !self.dictate.devices_requested {
             self.dictate.devices_requested = true;
@@ -148,6 +155,12 @@ impl VoiceAgentTab {
 
     fn take_dictate_answer(&mut self, answer: Value, cx: &mut Context<Self>) {
         self.dictate.read_error = None;
+        keep_answer(
+            "dictation",
+            self.dictate.machine(),
+            "settings",
+            answer.clone(),
+        );
         self.dictate.answer = Some(answer);
         self.read_hex_removable(cx);
     }
@@ -251,6 +264,10 @@ impl VoiceAgentTab {
                     .child(text)
                     .into_any_element();
                 rows.push(with_row_card(line, action_card.take()));
+            }
+            // How many rows the engine needs decides where the others stand.
+            if self.dictate.unread() {
+                return rows;
             }
         } else {
             if visible(ENGINE) {
