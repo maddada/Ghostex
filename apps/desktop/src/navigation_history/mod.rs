@@ -247,6 +247,10 @@ impl GhostexGpuiApp {
                         }),
                     )
             })
+            // Not a press on the band it lies in either, where two of them zoom the window.
+            .when(!enabled, |this| {
+                this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            })
             .managed_tooltip_with_placement(ManagedTooltipPlacement::Right, move |window, cx| {
                 titlebar_tooltip(tooltip.clone(), window, cx)
             })
