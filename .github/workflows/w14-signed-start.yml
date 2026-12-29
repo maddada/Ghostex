@@ -1,0 +1,32 @@
+name: Signed Mac app, start and update
+# TEST ONLY, never merge. Published 14.3.0 and the signed app of the build-only run in tooling/w14-start/run.env on throwaway Macs. No secret, nothing published.
+on:
+  push:
+    branches: ['test/w14-signed-start']
+permissions:
+  contents: read
+  actions: read # fetches the other run's app
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix: { part: [start, update] }
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with: { submodules: false, persist-credentials: false }
+      - name: Fetch 14.3.0 and the run's app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          . tooling/w14-start/run.env
+          mkdir -p "$RUNNER_TEMP/w14/old" "$RUNNER_TEMP/w14/new"
+          gh release download v14.3.0 -R "$GITHUB_REPOSITORY" -p ghostex-14.3.0-arm64.dmg -D "$RUNNER_TEMP/w14/old"
+          gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n release-macos-arm64 -D "$RUNNER_TEMP/w14/new"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" -q '"new app: commit "+.head_sha' | tee "$RUNNER_TEMP/w14/commit.txt"
+      - run: /bin/bash tooling/w14-start/try.sh ${{ matrix.part }}
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with: { name: 'w14-${{ matrix.part }}', path: '${{ runner.temp }}/w14/out', retention-days: 3 }
