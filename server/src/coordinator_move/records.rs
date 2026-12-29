@@ -1,0 +1,491 @@
+//! What a coordinator keeps in the database, taken from one computer and put into another: its goal,
+//! notes, rules, settings, work items with their archive, and what still waits to be told to it.
+//!
+//! CDXC:Coordinators 2026-12-29 WHY:
+//! The coordinator's records are spread over tables and metadata rows, and one forgotten row is a
+//! coordinator that came without its rules, or on the old version. So both lists are written out
+//! here with what stays behind and why, and a test fails when a table names coordinators and is in
+//! neither. Rows go as they are, column by column, so a column added later goes along by itself.
+//! The computer they come to takes only what is on its own list: a pack can't write anything else.
+//!
+//! SEE-ALSO: coordinators/restore.rs, which moves the same records on one computer.
+
+use std::collections::BTreeMap;
+
+use rusqlite::types::{Value as Sql, ValueRef};
+use rusqlite::{params, params_from_iter, Connection};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+
+use super::{internal, refuse, Key, Result};
+use crate::coordinators::now_iso;
+
+/// A table whose rows go along.
+struct Table {
+    name: &'static str,
+    /// The columns that say whose row it is.
+    owner: [&'static str; 2],
+    /// Set anew where it goes.
+    left: &'static [&'static str],
+    /// Changes by itself, so it is no reason to say something changed ([`Records::seal`]).
+    clocks: &'static [&'static str],
+}
+
+const OWNER: [&str; 2] = ["coordinatorProjectId", "coordinatorSessionId"];
+
+const TABLES: [Table; 7] = [
+    Table {
+        name: "coordinators",
+        owner: ["projectId", "sessionId"],
+        left: &[],
+        clocks: &["updatedAt"],
+    },
+    Table {
+        name: "coordinator_work_items",
+        owner: OWNER,
+        left: &[],
+        clocks: &["userSeenAt", "updatedAt"],
+    },
+    Table {
+        name: "coordinator_work_archive",
+        owner: OWNER,
+        left: &[],
+        clocks: &[],
+    },
+    Table {
+        name: "coordinator_user_requests",
+        owner: OWNER,
+        left: &[],
+        clocks: &[],
+    },
+    Table {
+        name: "coordinator_board_items",
+        owner: OWNER,
+        left: &[],
+        clocks: &["updatedAt"],
+    },
+    Table {
+        name: "coordinator_coming_pages",
+        owner: OWNER,
+        left: &["id"],
+        clocks: &[],
+    },
+    Table {
+        name: "session_secret_lines",
+        owner: ["projectId", "sessionId"],
+        left: &[],
+        clocks: &[],
+    },
+];
+
+/// Tables that name a coordinator and don't go along as they are.
+#[cfg(test)]
+const NOT_AS_THEY_ARE: [(&str, &str); 6] = [
+    ("coordinator_threads", "its workers: workers.rs"),
+    ("coordinator_remote_threads", "its workers: workers.rs"),
+    ("lead_links", "a lead's workers, not a coordinator's"),
+    ("subworker_links", "a worker's own helpers stay with it"),
+    ("role_addresses", "the address stays here and passes on"),
+    ("role_handoffs", "a handoff between two chats here"),
+];
+
+/// A metadata row of its own, by its key: `{}` is the project's id, the mark between and the
+/// session's.
+struct Own {
+    before: &'static str,
+    between: char,
+    after: &'static str,
+}
+
+const fn own(before: &'static str, between: char) -> Own {
+    Own {
+        before,
+        between,
+        after: "",
+    }
+}
+
+const OWN: [Own; 10] = [
+    own("coordinatorControl/v1/", '/'),
+    Own {
+        before: "coordinatorControl/v1/",
+        between: '/',
+        after: "/changes",
+    },
+    own("coordinatorItemOutcome/v1/", '/'),
+    own("coordinatorMemoryNextId/v1/", '/'),
+    own("coordinatorStandingRules/v1/", '/'),
+    own("coordinatorWorkNumberFloor:", ':'),
+    own("heldDoneCards:", ':'),
+    own("coordinatorDigest:", ':'),
+    own("coordinatorUnlinkedPages:", ':'),
+    own("coordinatorLeftOverPoints:", ':'),
+];
+
+impl Own {
+    fn key(&self, chat: &Key) -> String {
+        format!(
+            "{}{}{}{}{}",
+            self.before, chat.0, self.between, chat.1, self.after
+        )
+    }
+
+    /// The name it has in a pack.
+    fn name(&self) -> String {
+        format!("{}{{}}{}", self.before, self.after)
+    }
+}
+
+/// A metadata row all coordinators share, with an entry per chat under `project:session`: the
+/// row's key, and the field the entries are in ("" when the row itself holds them).
+///
+/// What the coordinator read of its guide, its reminders and its turns belong to the conversation
+/// it had here. The agent there starts a new one, so it reads the whole guide.
+const SHARED: [(&str, &str); 5] = [
+    ("coordinatorV2Rollout", "versions"),
+    ("coordinatorV2Rollout", "releases"),
+    ("coordinatorV2Rollout", "silenced"),
+    ("sessionWorkTopics", ""),
+    ("coordinatorFirstReplyLines", ""),
+];
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(super) struct Records {
+    /// By table, in the order they were written.
+    pub(super) rows: BTreeMap<String, Vec<Map<String, Value>>>,
+    /// The metadata rows of its own, by [`Own::name`].
+    own: BTreeMap<String, String>,
+    /// Its entries in the shared ones, by `key/field`.
+    shared: BTreeMap<String, Value>,
+}
+
+fn json_of(value: ValueRef<'_>) -> Result<Value> {
+    Ok(match value {
+        ValueRef::Null => Value::Null,
+        ValueRef::Integer(number) => json!(number),
+        ValueRef::Real(number) => json!(number),
+        ValueRef::Text(text) => json!(std::str::from_utf8(text).map_err(internal)?),
+        ValueRef::Blob(_) => return Err(internal("a record isn't text")),
+    })
+}
+
+fn sql_of(value: &Value) -> Result<Sql> {
+    Ok(match value {
+        Value::Null => Sql::Null,
+        Value::Bool(on) => Sql::Integer(i64::from(*on)),
+        Value::Number(number) => match number.as_i64() {
+            Some(number) => Sql::Integer(number),
+            None => Sql::Real(number.as_f64().unwrap_or_default()),
+        },
+        Value::String(text) => Sql::Text(text.clone()),
+        _ => return Err(internal("a record has a shape no column takes")),
+    })
+}
+
+fn metadata(db: &Connection, key: &str) -> Result<Option<String>> {
+    use rusqlite::OptionalExtension as _;
+    db.query_row("SELECT value FROM metadata WHERE key = ?1", [key], |row| {
+        row.get(0)
+    })
+    .optional()
+    .map_err(internal)
+}
+
+fn write_metadata(db: &Connection, key: &str, value: &str) -> Result<()> {
+    db.execute(
+        "INSERT INTO metadata (key, value, updatedAt) VALUES (?1, ?2, ?3) \
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
+        params![key, value, now_iso()],
+    )
+    .map_err(internal)?;
+    Ok(())
+}
+
+fn columns(db: &Connection, table: &str) -> Result<Vec<String>> {
+    let mut statement = db
+        .prepare("SELECT name FROM pragma_table_info(?1)")
+        .map_err(internal)?;
+    let names = statement
+        .query_map([table], |row| row.get(0))
+        .map_err(internal)?;
+    names.collect::<rusqlite::Result<_>>().map_err(internal)
+}
+
+impl Records {
+    /// Everything of the coordinator in the chat `key`. The caller holds a transaction, so it is
+    /// all of one moment.
+    pub(super) fn read(db: &Connection, key: &Key) -> Result<Self> {
+        let mut records = Self::default();
+        for table in &TABLES {
+            let mut statement = db
+                .prepare(&format!(
+                    "SELECT * FROM {} WHERE {} = ?1 AND {} = ?2 ORDER BY rowid",
+                    table.name, table.owner[0], table.owner[1]
+                ))
+                .map_err(internal)?;
+            let names: Vec<String> = statement
+                .column_names()
+                .into_iter()
+                .map(str::to_string)
+                .collect();
+            let mut found = statement.query(params![key.0, key.1]).map_err(internal)?;
+            let mut rows = Vec::new();
+            while let Some(row) = found.next().map_err(internal)? {
+                let mut kept = Map::new();
+                for (at, name) in names.iter().enumerate() {
+                    if table.owner.contains(&name.as_str()) || table.left.contains(&name.as_str()) {
+                        continue;
+                    }
+                    kept.insert(name.clone(), json_of(row.get_ref(at).map_err(internal)?)?);
+                }
+                rows.push(kept);
+            }
+            if !rows.is_empty() {
+                records.rows.insert(table.name.to_string(), rows);
+            }
+        }
+        for own in &OWN {
+            if let Some(value) = metadata(db, &own.key(key))? {
+                records.own.insert(own.name(), value);
+            }
+        }
+        let entry = format!("{}:{}", key.0, key.1);
+        for (row, field) in SHARED {
+            let Some(text) = metadata(db, row)? else {
+                continue;
+            };
+            let all: Value = serde_json::from_str(&text).map_err(internal)?;
+            let entries = if field.is_empty() { &all } else { &all[field] };
+            if let Some(value) = entries.get(&entry) {
+                records
+                    .shared
+                    .insert(format!("{row}/{field}"), value.clone());
+            }
+        }
+        Ok(records)
+    }
+
+    /// Puts them into the chat `key`, in the caller's transaction. The chat is new, so whatever it
+    /// has of these already was made with its row and goes.
+    pub(super) fn write(&self, db: &Connection, key: &Key) -> Result<()> {
+        if let Some(name) = self
+            .rows
+            .keys()
+            .find(|name| !TABLES.iter().any(|table| table.name == name.as_str()))
+        {
+            return Err(newer(name));
+        }
+        for table in &TABLES {
+            db.execute(
+                &format!(
+                    "DELETE FROM {} WHERE {} = ?1 AND {} = ?2",
+                    table.name, table.owner[0], table.owner[1]
+                ),
+                params![key.0, key.1],
+            )
+            .map_err(internal)?;
+            let known = columns(db, table.name)?;
+            for row in self.rows.get(table.name).into_iter().flatten() {
+                let mut names = table.owner.map(str::to_string).to_vec();
+                let mut values = vec![Sql::Text(key.0.clone()), Sql::Text(key.1.clone())];
+                for (name, value) in row {
+                    let mine =
+                        table.owner.contains(&name.as_str()) || table.left.contains(&name.as_str());
+                    if mine {
+                        continue;
+                    }
+                    if !known.contains(name) {
+                        if value.is_null() || value.as_str().is_some_and(str::is_empty) {
+                            continue;
+                        }
+                        return Err(newer(name));
+                    }
+                    names.push(name.clone());
+                    values.push(sql_of(value)?);
+                }
+                let places = vec!["?"; names.len()].join(", ");
+                db.execute(
+                    &format!(
+                        "INSERT INTO {} ({}) VALUES ({places})",
+                        table.name,
+                        names.join(", ")
+                    ),
+                    params_from_iter(values),
+                )
+                .map_err(internal)?;
+            }
+        }
+        for name in self.own.keys() {
+            if !OWN.iter().any(|own| own.name() == *name) {
+                return Err(newer(name));
+            }
+        }
+        for own in &OWN {
+            match self.own.get(&own.name()) {
+                Some(value) => write_metadata(db, &own.key(key), value)?,
+                None => {
+                    db.execute("DELETE FROM metadata WHERE key = ?1", [own.key(key)])
+                        .map_err(internal)?;
+                }
+            }
+        }
+        let entry = format!("{}:{}", key.0, key.1);
+        for (name, value) in &self.shared {
+            let Some((row, field)) = SHARED
+                .into_iter()
+                .find(|(row, field)| format!("{row}/{field}") == *name)
+            else {
+                return Err(newer(name));
+            };
+            let mut all: Value = match metadata(db, row)? {
+                Some(text) => serde_json::from_str(&text).map_err(internal)?,
+                None => json!({}),
+            };
+            let entries = if field.is_empty() {
+                &mut all
+            } else {
+                &mut all[field]
+            };
+            if entries.is_null() {
+                *entries = json!({});
+            }
+            entries
+                .as_object_mut()
+                .ok_or_else(|| internal("a shared record isn't a list"))?
+                .insert(entry.clone(), value.clone());
+            write_metadata(db, row, &all.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Every text in them, such as the address of a page that is somewhere else now.
+    pub(super) fn each_text(&mut self, change: &dyn Fn(&mut String)) {
+        fn walk(value: &mut Value, change: &dyn Fn(&mut String)) {
+            match value {
+                Value::String(text) => change(text),
+                Value::Array(values) => values.iter_mut().for_each(|value| walk(value, change)),
+                Value::Object(fields) => {
+                    fields.values_mut().for_each(|value| walk(value, change));
+                }
+                _ => {}
+            }
+        }
+        for row in self.rows.values_mut().flatten() {
+            row.values_mut().for_each(|value| walk(value, change));
+        }
+        self.own.values_mut().for_each(change);
+        self.shared
+            .values_mut()
+            .for_each(|value| walk(value, change));
+    }
+
+    /// Names the computer of every worker they mention. Without one it means "this computer",
+    /// which is another one after the move.
+    pub(super) fn name_computers(&mut self, from: &str, to: &str) {
+        let named = |server: &str| match server {
+            "" => from.to_string(),
+            server if server == to => String::new(),
+            server => server.to_string(),
+        };
+        for row in self
+            .rows
+            .get_mut("coordinator_work_items")
+            .into_iter()
+            .flatten()
+        {
+            let Some(Value::String(text)) = row.get_mut("threadsJson") else {
+                continue;
+            };
+            let Ok(mut threads) = serde_json::from_str::<Vec<Value>>(text) else {
+                continue;
+            };
+            for thread in &mut threads {
+                thread["serverId"] = json!(named(thread["serverId"].as_str().unwrap_or_default()));
+            }
+            *text = json!(threads).to_string();
+        }
+        for (table, server, session, here) in [
+            (
+                "coordinator_board_items",
+                "threadServerId",
+                "threadSessionId",
+                json!(""),
+            ),
+            (
+                "coordinator_coming_pages",
+                "builderServerId",
+                "builderSessionId",
+                Value::Null,
+            ),
+        ] {
+            for row in self.rows.get_mut(table).into_iter().flatten() {
+                let names_one = row
+                    .get(session)
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| !id.is_empty());
+                if !names_one {
+                    continue;
+                }
+                let now = named(row.get(server).and_then(Value::as_str).unwrap_or_default());
+                let now = if now.is_empty() {
+                    here.clone()
+                } else {
+                    json!(now)
+                };
+                row.insert(server.to_string(), now);
+            }
+        }
+    }
+
+    /// The chat has another id there. Only a rule that still waits for the user's yes names it, for
+    /// the card it asked on.
+    pub(super) fn name_chat(&mut self, from: &Key, to: &Key) {
+        let Some(text) = self.own.get_mut("coordinatorStandingRules/v1/{}") else {
+            return;
+        };
+        let Ok(mut store) = serde_json::from_str::<Value>(text) else {
+            return;
+        };
+        for rule in store["rules"].as_array_mut().into_iter().flatten() {
+            if rule["confirmSessionId"].as_str() == Some(from.1.as_str()) {
+                rule["confirmSessionId"] = json!(to.1);
+            }
+        }
+        *text = store.to_string();
+    }
+
+    /// How much there is of each kind: what the new computer has to have before the old one lets
+    /// its own go.
+    pub(super) fn counts(&self) -> Value {
+        let mut counts: BTreeMap<&str, usize> = self
+            .rows
+            .iter()
+            .map(|(table, rows)| (table.as_str(), rows.len()))
+            .collect();
+        counts.insert("own", self.own.len());
+        counts.insert("shared", self.shared.len());
+        json!(counts)
+    }
+
+    /// Adds what the user would miss to `seal`, without what changes by itself.
+    pub(super) fn seal(&self, seal: &mut sha2::Sha256) {
+        let mut kept = self.clone();
+        for table in &TABLES {
+            for row in kept.rows.get_mut(table.name).into_iter().flatten() {
+                row.retain(|name, _| !table.clocks.contains(&name.as_str()));
+            }
+        }
+        sha2::Digest::update(seal, json!(kept).to_string().as_bytes());
+    }
+}
+
+fn newer(what: &str) -> crate::domain::DomainStateError {
+    refuse(format!(
+        "Update Ghostex on this computer first: it doesn't know \"{what}\"."
+    ))
+}
+
+#[cfg(test)]
+#[path = "records_tests.rs"]
+mod tests;
