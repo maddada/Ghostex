@@ -1696,6 +1696,10 @@ impl SettingsStore {
         if !self.request.leaves_no_memory() {
             REMEMBERED_TAB.with(|remembered| remembered.set(Some(tab)));
         }
+        if self.active_tab != tab {
+            // Its list of changes would be an old one by the time the page comes back.
+            self.follow_question = None;
+        }
         self.active_tab = tab;
         self.schedule_navigation_persist(cx);
         self.notify_content(cx);
