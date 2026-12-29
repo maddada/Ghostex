@@ -632,6 +632,8 @@ mod tests {
         let pages = |query: &str| pages_with_row_named(query, |_, _, _| true);
         assert_eq!(pages(" Default agent "), vec![SettingsTabId::Agents]);
         assert_eq!(pages("chat zoom"), vec![SettingsTabId::Experience]);
+        // A name the row had before its page was rebuilt.
+        assert_eq!(pages("worktree command"), vec![SettingsTabId::Projects]);
         assert!(pages("default").is_empty());
         assert!(pages("").is_empty());
         assert!(pages_with_row_named("default agent", |_, _, _| false).is_empty());
