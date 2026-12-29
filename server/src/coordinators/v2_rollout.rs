@@ -1293,7 +1293,7 @@ pub(crate) struct SuccessorSessionParams {
     pub(crate) approval_not_raised: Option<String>,
 }
 
-fn approval_level_from_terminal_command(
+pub(crate) fn approval_level_from_terminal_command(
     family: &str,
     command: &str,
 ) -> crate::acp::AcpApprovalLevel {

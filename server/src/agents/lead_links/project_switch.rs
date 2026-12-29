@@ -81,7 +81,7 @@ fn linked_git_dir(path: &Path) -> Option<PathBuf> {
 
 /// Whether git itself has `worktree` as a linked worktree of the checkout at `parent`: its git
 /// folder is one of the parent repository's, and names this worktree back.
-fn is_git_worktree_of(worktree: &Path, parent: &Path) -> bool {
+pub(crate) fn is_git_worktree_of(worktree: &Path, parent: &Path) -> bool {
     let linked = || {
         let own = linked_git_dir(worktree)?;
         let shared = std::fs::read_to_string(own.join("commondir")).ok()?;
