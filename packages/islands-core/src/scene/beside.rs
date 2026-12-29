@@ -112,6 +112,7 @@ impl Scene {
     /// Does nothing when either is not open. With `go` it gets the focus; without, the view and
     /// focus stay on what they are on.
     pub fn move_beside(&mut self, content: ContentId, by: ContentId, go: bool) {
+        self.resize_end();
         self.recall(|l| l.place(content).is_some() || l.place(by).is_some());
         let (Some(from), Some(anchor)) = (self.lanes.place(content), self.lanes.place(by)) else {
             return;
@@ -131,6 +132,11 @@ impl Scene {
             .get(anchor.lane)
             .and_then(|lane| lane.focused())
             .map(|tile| tile.id);
+        let source_focus = self
+            .lanes
+            .get(from.lane)
+            .and_then(|lane| lane.focused())
+            .map(|tile| tile.id);
         let (width, unfilled) = self
             .lanes
             .get(from.lane)
@@ -147,6 +153,14 @@ impl Scene {
         tile.share = 1.0;
         let tile_id = tile.id;
         let before = self.lanes.at();
+        if !go
+            && from.lane != anchor.lane
+            && self.lanes.current().map(|lane| lane.id) == Some(from.lane)
+            && let Some(lane) = self.lanes.get_mut(from.lane)
+            && lane.tiles().next().is_none()
+        {
+            lane.kept = true;
+        }
         self.tidy();
         self.stay(before);
         let Some(lane) = self.lanes.get_mut(anchor.lane) else {
@@ -165,6 +179,12 @@ impl Scene {
             lane.focus = focus;
         }
         if from.lane != anchor.lane {
+            if let Some(focus) =
+                source_focus.and_then(|id| self.lanes.get(from.lane).and_then(|lane| lane.find(id)))
+                && let Some(lane) = self.lanes.get_mut(from.lane)
+            {
+                lane.focus = focus;
+            }
             self.tiles.remove(&tile_id);
         }
         if go {
@@ -327,5 +347,92 @@ mod tests {
         let tile_before = scene.lanes.place(ContentId(10)).unwrap().tile;
         scene.move_beside(ContentId(10), ContentId(1), true);
         assert_eq!(scene.lanes.place(ContentId(10)).unwrap().tile, tile_before);
+    }
+
+    #[test]
+    fn move_beside_without_go_keeps_source_stack_focus() {
+        let mut lane1 = Lane::new(LaneId(1));
+        lane1.columns = vec![Column::new(
+            vec![Tile::new(&[chat(3)], 0, 1.0)],
+            Width::Auto,
+        )];
+
+        let mut lane2 = Lane::new(LaneId(2));
+        lane2.columns = vec![Column::new(
+            vec![
+                Tile::new(&[view(10)], 0, 1.0),
+                Tile::new(&[chat(1)], 0, 1.0),
+                Tile::new(&[chat(2)], 0, 1.0),
+            ],
+            Width::Auto,
+        )];
+        lane2.focus = Focus { col: 0, tile: 1 };
+
+        let mut scene = Scene::new(Lanes::new(vec![lane1, lane2], Some(LaneId(2)), 2));
+
+        scene.move_beside(ContentId(10), ContentId(3), false);
+
+        assert!(scene.is_right_of(ContentId(10), ContentId(3)));
+        assert_eq!(
+            scene
+                .lanes
+                .get(LaneId(2))
+                .unwrap()
+                .focused()
+                .map(|t| t.content().id),
+            Some(ContentId(1))
+        );
+        assert_eq!(scene.lanes.current().map(|l| l.id), Some(LaneId(2)));
+    }
+
+    #[test]
+    fn move_beside_without_go_keeps_the_current_lane_it_empties() {
+        let mut lane1 = Lane::new(LaneId(1));
+        lane1.columns = vec![Column::new(
+            vec![Tile::new(&[chat(1)], 0, 1.0)],
+            Width::Auto,
+        )];
+
+        let mut lane2 = Lane::new(LaneId(2));
+        lane2.columns = vec![Column::new(
+            vec![Tile::new(&[view(10)], 0, 1.0)],
+            Width::Auto,
+        )];
+
+        let mut scene = Scene::new(Lanes::new(vec![lane1, lane2], Some(LaneId(2)), 2));
+
+        scene.move_beside(ContentId(10), ContentId(1), false);
+
+        assert!(scene.is_right_of(ContentId(10), ContentId(1)));
+        assert_eq!(scene.lanes.current().map(|l| l.id), Some(LaneId(2)));
+        assert!(scene.lanes.get(LaneId(2)).unwrap().columns.is_empty());
+    }
+
+    #[test]
+    fn move_beside_ends_a_column_resize() {
+        let mut lane = Lane::new(LaneId(1));
+        lane.columns = vec![
+            Column::new(vec![Tile::new(&[view(10)], 0, 1.0)], Width::Auto),
+            Column::new(vec![Tile::new(&[chat(1)], 0, 1.0)], Width::Auto),
+            Column::new(vec![Tile::new(&[chat(2)], 0, 1.0)], Width::Auto),
+        ];
+        let mut scene = Scene::new(Lanes::new(vec![lane], Some(LaneId(1)), 1));
+        scene.resize = Some(Resize::Columns {
+            left: 0,
+            right: 1,
+            x: 0.0,
+            a: 100.0,
+            b: 100.0,
+            room: 200.0,
+            fits: true,
+            home: 0.0,
+            cam: 0.0,
+        });
+        scene.resized = true;
+
+        scene.move_beside(ContentId(10), ContentId(2), false);
+
+        assert!(!scene.resizing());
+        assert!(scene.is_right_of(ContentId(10), ContentId(2)));
     }
 }

@@ -137,6 +137,13 @@ impl GhostexGpuiApp {
                     let key = ghostex_gx_core::ProjectKey::parse_workspace_project_id(&project_id);
                     if switch_project {
                         if let Some(by) = by {
+                            let mut available = false;
+                            self.in_project_of_strip(project_id.clone(), cx, |this, _| {
+                                available = this.titlebar_mode_available(view);
+                            });
+                            if !available {
+                                return Err(format!("{title} could not be opened."));
+                            }
                             if let Some(key) = &key {
                                 self.islands_opened_group(&key.to_sidebar_group_id());
                             }
