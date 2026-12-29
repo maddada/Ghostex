@@ -11,7 +11,7 @@
   // The page's own row of buttons and what opens from it, none of its words (as kit/print.css leaves them out).
   const ROW = '.gx-send,.gx-float,.gx-bar-panels,.gx-bar-line,.gx-window-keys,.gx-change-drawer';
   // What a page changes to show a part or hide it.
-  const SHOWS = ['hidden', 'class', 'style'];
+  const SHOWS = ['hidden', 'class', 'style', 'open'];
   const ALL = 'gx-find', HERE = 'gx-find-here';
   const drawn = !!(window.CSS && CSS.highlights && window.Highlight && document.adoptedStyleSheets);
   // An iPhone draws no highlight in a button, such as a question's choice: those get the layer's box.

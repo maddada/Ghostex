@@ -176,8 +176,8 @@ function sendBar(root,bar,send,label,count,status,panels){
   /* CDXC:SessionChat 2026-12-24 DECISION: User, of a phone: "When I type in that thing, then it hides the bottom bar for the submit. So I need to click outside that text box in order to get it back so I can click submit. So please fix this." The phone's bar never steps aside for typing: it sits right above the keyboard, and the box being typed in scrolls clear of it. Supersedes hiding it while a box has the focus (#2150).
      A web view that shrinks for its keyboard needs nothing here. One that only shows less of the page (iPhone, a phone's browser) leaves a bar on the bottom edge behind the keyboard, so it is lifted by what the visual viewport lost. The focus is never asked: a press on Submit takes it from the box, and a bar that moved then would lose the press. An iPhone also zooms into a small box and stays zoomed when the keyboard goes, so until it zooms out the bar takes the part of the page that shows; a zoom the reader makes on their own leaves the bar alone. */
   function typing(e){return !!(e&&e.matches&&e.matches("textarea,[contenteditable]:not([contenteditable=false]),input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=range],[type=color],[type=file])"));}
-  /* Where what shows of the page begins, as places in it are measured. With its keyboard up an iPhone measures from there, whatever offsetTop says. */
-  function viewTop(){return view?view.pageTop-scrollY:0;}
+  /* Where what shows of the page begins, as places in it are measured. With its keyboard up an iPhone measures from there, whatever offsetTop says; a page zoomed in was never seen to. */
+  function viewTop(){return!view?0:view.scale>1.01?view.offsetTop:view.pageTop-scrollY;}
   function liftBar(){
     var up=0,room=0,zoomed=false,from=viewTop(),keys=false;
     if(view&&place==="bottom"&&bar.offsetHeight){

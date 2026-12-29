@@ -12,13 +12,14 @@
 //! User: "please add cmd + f search for live pages and when showing live pages in catch up". A Live page window and the page Catch up shows find in their page with the Browser's own find bar: the same look, Enter and Shift+Enter (or the arrows) for the next and previous match, the match count, and Escape to close it. In Catch up, Cmd+F finds in the page while one shows, instead of in the chat behind it.
 //! SEE-ALSO: app/render/browser_workspace_layout.rs (the Browser's bar), app/window/visual_page_modal.rs (the Live page window), app/native_chat/catch_up_page.rs (Catch up), cef/shell/lifecycle.rs (Ctrl+F while a windowed page has the keyboard on Windows and Linux, `FindRequested`).
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, Focusable as _, Hsla,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent,
-    ParentElement as _, Styled as _, Subscription, Window, div, px,
+    ParentElement as _, Styled as _, Subscription, Task, Window, div, px,
 };
 use gpui_component::Sizable as _;
 use gpui_component::Size as ComponentSize;
@@ -224,9 +225,9 @@ pub(crate) struct PageFind {
     state: GpuiBrowserFindState,
     /// Brings what a Live page found (its query, how many, which one) to the view that owns this.
     found: Option<LivePageFound>,
-    /// Lives until the bar closes, which it also does when another page comes: an answer asked for
-    /// before is dropped then.
-    opened: Rc<()>,
+    /// Waits for what the page found (`ask_live_page`). It ends with the bar, which also closes when
+    /// another page comes, so no answer from the page before arrives.
+    asking: Cell<Option<Task<()>>>,
 }
 
 type LivePageFound = Rc<dyn Fn(String, i32, i32, &mut App)>;
@@ -380,9 +381,8 @@ impl PageFind {
         let script = format!("{script}\nwindow.__gxFind?.found() ?? ''");
         // At once, so a bar that closes next still takes the marks off after it.
         let mut asked = surface.read(cx).evaluate_page_script(&script);
-        let opened = Rc::downgrade(&self.opened);
         let surface = surface.downgrade();
-        cx.spawn(async move |cx| {
+        let asking = cx.spawn(async move |cx| {
             while let Some(mut pending) = asked {
                 let answer = (&mut pending.settled).await.ok().flatten();
                 drop(pending);
@@ -392,9 +392,6 @@ impl PageFind {
                 let Ok((query, count, at)) = serde_json::from_str(&answer) else {
                     return;
                 };
-                if opened.strong_count() == 0 {
-                    return;
-                }
                 cx.update(|cx| found(query, count, at, cx));
                 let known = serde_json::Value::from(answer);
                 let script = format!("window.__gxFind?.changed({known}) ?? ''");
@@ -403,8 +400,8 @@ impl PageFind {
                     .ok()
                     .flatten();
             }
-        })
-        .detach();
+        });
+        self.asking.set(Some(asking));
     }
 
     /// What a Live page found for `query`. Answers whether the bar shows it.
