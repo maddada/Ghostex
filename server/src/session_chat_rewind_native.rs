@@ -83,6 +83,93 @@ pub(crate) fn clear_late_failure(project_id: &str, session_id: &str) {
     }
 }
 
+pub(crate) fn dismiss_late_failure(project_id: &str, session_id: &str, detected_at: &str) -> bool {
+    let Ok(mut map) = LATE_REWIND_FAILURES.lock() else {
+        return false;
+    };
+    let key = (project_id.to_string(), session_id.to_string());
+    if map.get(&key).is_some_and(|(_, _, at)| at == detected_at) {
+        map.remove(&key);
+        return true;
+    }
+    false
+}
+
+async fn pause_queued_for_late_failure(
+    paths: &crate::paths::GxserverPaths,
+    project_id: &str,
+    session_id: &str,
+) -> (usize, bool) {
+    async fn try_pause(
+        paths: &crate::paths::GxserverPaths,
+        project_id: &str,
+        session_id: &str,
+        attempts: usize,
+    ) -> Result<usize, ()> {
+        for attempt in 0..attempts {
+            let paths = paths.clone();
+            let pid = project_id.to_string();
+            let sid = session_id.to_string();
+            let res = tokio::task::spawn_blocking(move || {
+                open_gxserver_database(&paths).ok().and_then(|db| {
+                    crate::session_chat_queue::pause_queued_prompts_for_session(&db, &pid, &sid)
+                        .ok()
+                })
+            })
+            .await
+            .ok()
+            .flatten();
+            if let Some(count) = res {
+                return Ok(count);
+            }
+            if attempt + 1 < attempts {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+        Err(())
+    }
+
+    let mut total_paused = 0usize;
+    let mut pause_failed = false;
+    match try_pause(paths, project_id, session_id, 5).await {
+        Ok(n) => total_paused += n,
+        Err(()) => pause_failed = true,
+    }
+
+    // While `RewindInFlightGuard` is still held, wait for any in-flight `sending` row to settle
+    // back to `queued` (every delivery attempt sees `rewind_in_flight() == true` -> `agentBusy`,
+    // keeping `paused = 1`), then pause once more for anything enqueued during the wait.
+    let wait_started = std::time::Instant::now();
+    let mut settled = false;
+    while wait_started.elapsed() < Duration::from_secs(3) {
+        let paths = paths.clone();
+        let pid = project_id.to_string();
+        let sid = session_id.to_string();
+        let still_sending = tokio::task::spawn_blocking(move || {
+            open_gxserver_database(&paths).ok().and_then(|db| {
+                crate::session_chat_queue::has_sending_prompts_for_session(&db, &pid, &sid).ok()
+            })
+        })
+        .await
+        .ok()
+        .flatten();
+        if still_sending == Some(false) {
+            settled = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    if !settled {
+        pause_failed = true;
+    }
+
+    match try_pause(paths, project_id, session_id, 3).await {
+        Ok(n) => total_paused += n,
+        Err(()) => pause_failed = true,
+    }
+    (total_paused, pause_failed)
+}
+
 /// Non-blocking chat notice explaining a detached rewind that failed after the HTTP request
 /// already returned in-progress.
 pub(crate) fn late_failure_notice(
@@ -168,25 +255,16 @@ pub(super) async fn rewind(
         };
         if let Some(Err(error)) = undelivered {
             // The HTTP caller already returned in-progress (or disconnected): pause any messages
-            // queued during the rewind BEFORE `_guard` drops so nothing sends into the un-rewound
-            // chat, and surface the reason in the chat.
-            let paths = task_state.paths.clone();
-            let pid_pause = project_id.clone();
-            let sid_pause = session_id.clone();
-            let paused_count = tokio::task::spawn_blocking(move || {
-                open_gxserver_database(&paths)
-                    .ok()
-                    .and_then(|db| {
-                        crate::session_chat_queue::pause_queued_prompts_for_session(
-                            &db, &pid_pause, &sid_pause,
-                        )
-                        .ok()
-                    })
-                    .unwrap_or(0)
-            })
-            .await
-            .unwrap_or(0);
-            let detail = if paused_count > 0 {
+            // queued or currently being retried during the rewind BEFORE `_guard` drops so nothing
+            // sends into the un-rewound chat, and surface the reason in the chat.
+            let (paused_count, pause_failed) =
+                pause_queued_for_late_failure(&task_state.paths, &project_id, &session_id).await;
+            let detail = if pause_failed {
+                format!(
+                    "{} Queued messages could not all be paused and may go out. Check the chat before sending more.",
+                    error.message
+                )
+            } else if paused_count > 0 {
                 format!(
                     "{} Queued messages were paused so nothing was sent before you check.",
                     error.message
@@ -232,6 +310,7 @@ pub(super) async fn rewind(
                     "native": true,
                     "error": error.code,
                     "pausedQueued": paused_count,
+                    "pauseFailed": pause_failed,
                 }),
                 Some(error.message),
             );
@@ -246,9 +325,15 @@ pub(super) async fn rewind(
         Err(_) => {
             let took = responder.lock().unwrap_or_else(|e| e.into_inner()).take();
             if took.is_none() {
-                if let Ok(outcome) = rx.try_recv() {
-                    return outcome;
-                }
+                // The detached task already took the sender and is about to send (or just sent)
+                // its outcome; await it directly so a delivered outcome is never reported as
+                // in-progress.
+                return match rx.await {
+                    Ok(outcome) => outcome,
+                    Err(_) => Err(session_not_running(format!(
+                        "{label} rewind stopped before it finished. Check the chat before trying again."
+                    ))),
+                };
             }
             Ok(json!({
                 "ok": true,

@@ -2319,9 +2319,11 @@ fn set_prompt_paused(
     })
 }
 
-/// Pauses every unpaused queued prompt for `(project_id, session_id)` (used when a detached
-/// rewind fails after returning in-progress, so messages queued while the user expected an earlier
-/// point are never sent into the un-rewound conversation). Returns how many rows were paused.
+/// Pauses every unpaused queued or currently-sending prompt for `(project_id, session_id)` (used
+/// when a detached rewind fails after returning in-progress, so messages queued or being retried
+/// while the user expected an earlier point are never sent into the un-rewound conversation; when
+/// a `sending` row returns to `queued` on `agentBusy`, its `paused = 1` flag stays intact).
+/// Returns how many rows were paused.
 pub(crate) fn pause_queued_prompts_for_session(
     db: &Connection,
     project_id: &str,
@@ -2335,10 +2337,15 @@ pub(crate) fn pause_queued_prompts_for_session(
                 FROM session_chat_queued_prompts
                 WHERE projectId = ?1
                   AND sessionId = ?2
-                  AND state = ?3
+                  AND state IN (?3, ?4)
                   AND paused = 0
                 "#,
-                params![project_id, session_id, SESSION_CHAT_QUEUE_STATE_QUEUED],
+                params![
+                    project_id,
+                    session_id,
+                    SESSION_CHAT_QUEUE_STATE_QUEUED,
+                    SESSION_CHAT_QUEUE_STATE_SENDING
+                ],
                 |row| row.get(0),
             )
             .map_err(sql_error)?;
@@ -2349,16 +2356,17 @@ pub(crate) fn pause_queued_prompts_for_session(
         db.execute(
             r#"
             UPDATE session_chat_queued_prompts
-            SET paused = 1, updatedAt = ?4, version = ?5
+            SET paused = 1, updatedAt = ?5, version = ?6
             WHERE projectId = ?1
               AND sessionId = ?2
-              AND state = ?3
+              AND state IN (?3, ?4)
               AND paused = 0
             "#,
             params![
                 project_id,
                 session_id,
                 SESSION_CHAT_QUEUE_STATE_QUEUED,
+                SESSION_CHAT_QUEUE_STATE_SENDING,
                 now_iso(),
                 next_version
             ],
@@ -2367,6 +2375,30 @@ pub(crate) fn pause_queued_prompts_for_session(
         settle_paused_order(db, project_id, session_id, None)?;
         Ok(count as usize)
     })
+}
+
+/// Whether `(project_id, session_id)` currently has any prompt row in `sending` state.
+pub(crate) fn has_sending_prompts_for_session(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+) -> Result<bool, DomainStateError> {
+    let exists: i64 = db
+        .query_row(
+            r#"
+            SELECT EXISTS(
+                SELECT 1
+                FROM session_chat_queued_prompts
+                WHERE projectId = ?1
+                  AND sessionId = ?2
+                  AND state = ?3
+            )
+            "#,
+            params![project_id, session_id, SESSION_CHAT_QUEUE_STATE_SENDING],
+            |row| row.get(0),
+        )
+        .map_err(sql_error)?;
+    Ok(exists != 0)
 }
 
 /// Rewrites the session's positions so every paused row sits below every row that is not,
