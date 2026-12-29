@@ -153,6 +153,48 @@ mod platform {
     struct Sources {
         idle: IdleSource,
         login: Option<zbus::blocking::Connection>,
+        lock: LockReading,
+    }
+
+    /// What asking logind for the lock came to.
+    enum Hint {
+        Is(bool),
+        /// logind answered that it has no such reading, or there is no logind.
+        Refused,
+        /// No answer: the connection is gone.
+        Lost,
+    }
+
+    /// CDXC:Notifications 2026-12-27 WHY:
+    /// The system bus can drop a connection, so a lost one is opened again at once. Once the lock could be read, a reading that fails counts as locked. A computer that never had the reading counts as unlocked.
+    #[derive(Default)]
+    struct LockReading {
+        worked: bool,
+        given_up: bool,
+    }
+
+    impl LockReading {
+        /// `ask` gets whether to open a new connection first.
+        fn locked(&mut self, mut ask: impl FnMut(bool) -> Hint) -> bool {
+            if self.given_up {
+                return false;
+            }
+            let hint = match ask(false) {
+                Hint::Lost => ask(true),
+                answered => answered,
+            };
+            match hint {
+                Hint::Is(locked) => {
+                    self.worked = true;
+                    locked
+                }
+                Hint::Refused => {
+                    self.given_up = !self.worked;
+                    self.worked
+                }
+                Hint::Lost => self.worked,
+            }
+        }
     }
 
     static SOURCES: Mutex<Option<Sources>> = Mutex::new(None);
@@ -161,14 +203,20 @@ mod platform {
         let mut sources = SOURCES.lock().unwrap_or_else(PoisonError::into_inner);
         let sources = sources.get_or_insert_with(|| Sources {
             idle: find_idle_source(),
-            login: zbus::blocking::connection::Builder::system()
-                .and_then(|builder| builder.method_timeout(BUS_TIMEOUT).build())
-                .ok()
-                .filter(|bus| locked_hint(bus).is_some()),
+            login: None,
+            lock: LockReading::default(),
         });
+        let Sources { idle, login, lock } = sources;
         ComputerPresence {
-            away: sources.login.as_ref().and_then(locked_hint) == Some(true),
-            recent_input: recent_input(&sources.idle),
+            away: lock.locked(|again| {
+                if again || login.is_none() {
+                    *login = zbus::blocking::connection::Builder::system()
+                        .and_then(|builder| builder.method_timeout(BUS_TIMEOUT).build())
+                        .ok();
+                }
+                login.as_ref().map_or(Hint::Lost, locked_hint)
+            }),
+            recent_input: recent_input(idle),
         }
     }
 
@@ -231,18 +279,23 @@ mod platform {
         Some(u64::from(info.ms_since_user_input))
     }
 
-    fn locked_hint(bus: &zbus::blocking::Connection) -> Option<bool> {
-        let reply = bus
-            .call_method(
-                Some("org.freedesktop.login1"),
-                "/org/freedesktop/login1/session/auto",
-                Some("org.freedesktop.DBus.Properties"),
-                "Get",
-                &("org.freedesktop.login1.Session", "LockedHint"),
-            )
-            .ok()?;
-        let value: zbus::zvariant::OwnedValue = reply.body().deserialize().ok()?;
-        bool::try_from(value).ok()
+    fn locked_hint(bus: &zbus::blocking::Connection) -> Hint {
+        let reply = match bus.call_method(
+            Some("org.freedesktop.login1"),
+            "/org/freedesktop/login1/session/auto",
+            Some("org.freedesktop.DBus.Properties"),
+            "Get",
+            &("org.freedesktop.login1.Session", "LockedHint"),
+        ) {
+            Ok(reply) => reply,
+            Err(zbus::Error::MethodError(..)) => return Hint::Refused,
+            Err(_) => return Hint::Lost,
+        };
+        let value = reply.body().deserialize::<zbus::zvariant::OwnedValue>();
+        match value.map(bool::try_from) {
+            Ok(Ok(locked)) => Hint::Is(locked),
+            _ => Hint::Refused,
+        }
     }
 
     const IN_USE: u8 = 0;
@@ -314,4 +367,32 @@ mod platform {
 
     delegate_noop!(IdleWatch: ignore wl_seat::WlSeat);
     delegate_noop!(IdleWatch: ignore ext_idle_notifier_v1::ExtIdleNotifierV1);
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_lock_that_can_not_be_read_any_more_counts_as_locked() {
+            let mut lock = LockReading::default();
+            assert!(!lock.locked(|_| Hint::Is(false)));
+            // The connection is gone and none can be opened, or logind restarts.
+            assert!(lock.locked(|_| Hint::Lost));
+            assert!(lock.locked(|_| Hint::Refused));
+            // A new connection answers at once.
+            for locked in [true, false] {
+                let ask = |again| if again { Hint::Is(locked) } else { Hint::Lost };
+                assert_eq!(lock.locked(ask), locked);
+            }
+
+            // Never readable here: unlocked, and not asked again.
+            let mut never = LockReading::default();
+            assert!(!never.locked(|_| Hint::Refused));
+            assert!(!never.locked(|_| panic!("asked again")));
+            // Cut off before the first answer: asked again next time.
+            let mut early = LockReading::default();
+            assert!(!early.locked(|_| Hint::Lost));
+            assert!(early.locked(|_| Hint::Is(true)));
+        }
+    }
 }
