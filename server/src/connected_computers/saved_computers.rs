@@ -206,9 +206,9 @@ fn easy_connect_key(address: &str) -> Vec<u8> {
 }
 
 /// The lines of the user's and the system's SSH config, each with how many files deep it was
-/// included.
+/// included. `None` is where a file starts.
 #[derive(Default)]
-pub(super) struct SshConfig(Vec<(usize, String)>);
+pub(super) struct SshConfig(Vec<(usize, Option<String>)>);
 
 impl SshConfig {
     /// `Err` when a file is there and can't be read: what it says of a host isn't known then.
@@ -239,10 +239,9 @@ impl SshConfig {
             }
             Err(e) => return Err(e),
         };
-        // Starts anew after the file before it, which may end inside a `Host` block.
-        self.0.push((depth, String::new()));
+        self.0.push((depth, None));
         for line in String::from_utf8_lossy(&bytes).lines() {
-            self.0.push((depth, line.to_owned()));
+            self.0.push((depth, Some(line.to_owned())));
             let Some((key, values)) = ssh_config_line(line) else {
                 continue;
             };
@@ -250,6 +249,12 @@ impl SshConfig {
                 continue;
             }
             for value in values {
+                // What ssh would work out and this can't may name any file.
+                if value.contains(['[', '$', '%'])
+                    || value.starts_with('~') && !value.starts_with("~/")
+                {
+                    return Err(ErrorKind::InvalidInput.into());
+                }
                 for file in files_named(&folder.join(expand_home(&value)))? {
                     self.add(&file, folder, depth + 1)?;
                 }
@@ -262,22 +267,22 @@ impl SshConfig {
     /// only make more entries count as the same computer.
     fn hosts(&self, host: &str) -> BTreeSet<String> {
         let mut found = BTreeSet::new();
-        // Whether the lines at each depth apply. An included file starts as the line that names it.
-        let mut applies = vec![true];
+        // Whether the lines at each depth apply. A file starts as the line that includes it, not
+        // as the file before it ended.
+        let mut applies: Vec<bool> = vec![];
         for (depth, line) in &self.0 {
-            let around = applies[(*depth).min(applies.len() - 1)];
+            let Some(line) = line else {
+                applies.truncate(*depth);
+                applies.push(applies.last().copied().unwrap_or(true));
+                continue;
+            };
             applies.truncate(depth + 1);
-            applies.resize(depth + 1, around);
             let Some((key, values)) = ssh_config_line(line) else {
                 continue;
             };
-            let named = || values.iter().flat_map(|value| value.split(','));
             match key.as_str() {
-                "host" => {
-                    let no = |name: &str| name.strip_prefix('!').is_some_and(|n| like(n, host));
-                    applies[*depth] = named().any(|n| like(n, host)) && !named().any(no);
-                }
-                "match" => applies[*depth] = named().any(|n| n == "all" || like(n, host)),
+                "host" => applies[*depth] = fits(&values, host),
+                "match" => applies[*depth] = may_match(&values, host, &found),
                 "hostname" if applies[*depth] => {
                     let name = values.first().map(|name| name.replace("%h", host));
                     found.extend(name.map(|name| clean_host(&name)));
@@ -287,6 +292,38 @@ impl SshConfig {
         }
         found
     }
+}
+
+/// Whether a list of patterns names `host`: one does, and none with a `!`.
+fn fits<S: AsRef<str>>(patterns: &[S], host: &str) -> bool {
+    let named = |pattern: &S| like(pattern.as_ref(), host);
+    let not = |pattern: &S| {
+        pattern
+            .as_ref()
+            .strip_prefix('!')
+            .is_some_and(|p| like(p, host))
+    };
+    patterns.iter().any(named) && !patterns.iter().any(not)
+}
+
+/// Whether a `Match` line may apply to `host`, or to a name `found` for it so far. Only its plain
+/// `host` and `originalhost` can be told here; what else it asks (a user, a command) may be so.
+fn may_match(criteria: &[String], host: &str, found: &BTreeSet<String>) -> bool {
+    let mut words = criteria.iter().flat_map(|word| word.splitn(2, '='));
+    let mut plain = vec![];
+    while let Some(word) = words.next() {
+        if ["host", "originalhost"]
+            .iter()
+            .any(|key| word.eq_ignore_ascii_case(key))
+        {
+            plain.push(words.next().unwrap_or_default());
+        }
+    }
+    let named = |list: &&str| {
+        let patterns: Vec<_> = list.split(',').collect();
+        fits(&patterns, host) || found.iter().any(|name| fits(&patterns, name))
+    };
+    plain.is_empty() || plain.iter().any(named)
 }
 
 /// The keyword in lower case and its values, without quotes. Nothing for a comment.
@@ -378,6 +415,39 @@ mod tests {
         assert_eq!(hosts("desk"), ["100.70.0.2"]);
         assert_eq!(hosts("vm-1"), ["vm-1.lan"]);
         assert!(hosts("vm-2").is_empty() && hosts("nobody").is_empty());
+        // A file starts anew, wherever the one before it ended.
+        std::fs::write(at("top"), "\nHostName 100.70.0.7\n").unwrap();
+        std::fs::write(at("two"), "Include more/a.conf top\nHost other\n").unwrap();
+        let mut config = SshConfig::default();
+        config.add(&at("two"), dir.path(), 0).unwrap();
+        assert_eq!(Vec::from_iter(config.hosts("vm")), ["100.70.0.7"]);
+        std::fs::write(at("own"), "Host other\n").unwrap();
+        let mut config = SshConfig::default();
+        config.add(&at("own"), dir.path(), 0).unwrap();
+        config.add(&at("top"), dir.path(), 0).unwrap();
+        assert_eq!(Vec::from_iter(config.hosts("vm")), ["100.70.0.7"]);
+        // A `Match` counts unless its host is another one.
+        for (line, counts) in [
+            ("all", true),
+            ("user me", true),
+            ("exec \"true host\"", true),
+            ("!host other", true),
+            ("host vm,desk user me", true),
+            ("host other", false),
+            ("originalhost other user me", false),
+        ] {
+            let config = SshConfig(vec![
+                (0, None),
+                (0, Some(format!("Match {line}"))),
+                (0, Some("HostName 100.70.0.8".into())),
+            ]);
+            assert_eq!(!config.hosts("vm").is_empty(), counts, "{line}");
+        }
+        for path in ["[ab]*.conf", "${HOME}/x", "%d/x", "~me/x"] {
+            std::fs::write(at("odd"), format!("Include {path}\n")).unwrap();
+            let mut config = SshConfig::default();
+            assert!(config.add(&at("odd"), dir.path(), 0).is_err(), "{path}");
+        }
         // One that isn't there says nothing; one that can't be read may say anything.
         let mut config = SshConfig::default();
         assert!(config.add(&at("none"), dir.path(), 0).is_ok());
