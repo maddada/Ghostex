@@ -285,7 +285,7 @@ pub(crate) fn build_group(
             if session.row.is_chief {
                 let mut dots = session
                     .row
-                    .crew_working_dot(tally.working > 0, tally.needs_you)
+                    .crew_working_dot(tally.crew_working, tally.needs_you)
                     .unwrap_or_default();
                 dots.approval |= tally.needs_you && tally.approval == 0;
                 session.nesting.team_status = dots;
