@@ -117,6 +117,8 @@ impl AccountsTab {
         data: &AccountsState,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        // It saves each agent's whole rule, so it waits until this visit has read them.
+        let waits = !self.client.read(cx).answered;
         air_switch_row(
             p,
             "air-next-account",
@@ -124,7 +126,8 @@ impl AccountsTab {
                 .line("When one runs out, work does not stop"),
             goes_on(data),
             |page: &mut Self, on, _, cx| {
-                let Some(data) = page.client.read(cx).data.clone() else {
+                let client = page.client.read(cx);
+                let Some(data) = client.data.clone().filter(|_| client.answered) else {
                     return;
                 };
                 for provider in PROVIDERS {
@@ -140,6 +143,7 @@ impl AccountsTab {
             },
             cx,
         )
+        .when(waits, |row| row.opacity(0.5))
     }
 
     fn air_account(

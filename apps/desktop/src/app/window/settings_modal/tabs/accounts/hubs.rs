@@ -57,6 +57,9 @@ pub(crate) struct HubDraft {
     pub(crate) client_key: String,
     pub(crate) management_key: String,
     pub(crate) label: String,
+    /// The saved address and name `url` and `label` were filled from.
+    pub(super) saved_url: String,
+    pub(super) saved_label: String,
     /// The Remove confirmation is open.
     pub(crate) remove: bool,
     /// The inline Add account (Claude / Codex) picker is open.
@@ -69,6 +72,34 @@ impl HubDraft {
             && self.client_key.is_empty()
             && self.management_key.is_empty()
             && self.label.is_empty())
+    }
+
+    /// Takes the address and name saved now where the user typed no other.
+    fn follow(&mut self, url: String, label: String) {
+        if self.url == self.saved_url {
+            self.url = url.clone();
+        }
+        self.saved_url = url;
+        if self.label == self.saved_label {
+            self.label = label.clone();
+        }
+        self.saved_label = label;
+    }
+
+    /// What saves this draft of the hub `id`: only what the user changed.
+    fn update(&self, id: &str) -> Value {
+        let mut params = json!({ "operation": "hubUpdate", "hubId": id });
+        for (key, value, saved) in [
+            ("label", &self.label, self.saved_label.as_str()),
+            ("url", &self.url, self.saved_url.as_str()),
+            ("clientKey", &self.client_key, ""),
+            ("managementKey", &self.management_key, ""),
+        ] {
+            if value != saved {
+                params[key] = json!(value);
+            }
+        }
+        params
     }
 }
 
@@ -587,16 +618,10 @@ impl AccountsTab {
     ) -> AnyElement {
         let id = hub.id();
         let busy = self.client.read(cx).busy;
-        if !self.hub_drafts.contains_key(&id) {
-            self.hub_drafts.insert(
-                id.clone(),
-                HubDraft {
-                    url: hub.url(),
-                    label: hub.custom_label(),
-                    ..HubDraft::default()
-                },
-            );
-        }
+        self.hub_drafts
+            .entry(id.clone())
+            .or_default()
+            .follow(hub.url(), hub.custom_label());
         let draft = self.hub_draft(&id);
         let mut menu = vec![
             MenuRow::action("Refresh hub", |page, cx| {
@@ -1643,19 +1668,7 @@ impl AccountsTab {
     }
 
     fn save_hub(&mut self, id: &str, cx: &mut Context<Self>) {
-        let draft = self.hub_draft(id);
-        let mut params = json!({
-            "operation": "hubUpdate",
-            "hubId": id,
-            "label": draft.label,
-            "url": draft.url,
-        });
-        if !draft.client_key.is_empty() {
-            params["clientKey"] = json!(draft.client_key);
-        }
-        if !draft.management_key.is_empty() {
-            params["managementKey"] = json!(draft.management_key);
-        }
+        let params = self.hub_draft(id).update(id);
         let this = cx.weak_entity();
         let id = id.to_string();
         self.account_request(
@@ -2072,5 +2085,26 @@ impl AccountsTab {
             .gap(px(14.0))
             .children(blocks)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hub_form_follows_what_is_saved_and_sends_only_what_was_typed() {
+        let mut draft = HubDraft::default();
+        draft.follow("http://old:8317".into(), "Home".into());
+        draft.label = "Office".into();
+        draft.follow("http://new:8317".into(), "House".into());
+        assert_eq!(
+            (draft.url.as_str(), draft.label.as_str()),
+            ("http://new:8317", "Office")
+        );
+        assert_eq!(
+            draft.update("h"),
+            json!({ "operation": "hubUpdate", "hubId": "h", "label": "Office" })
+        );
     }
 }
