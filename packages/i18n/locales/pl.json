@@ -1009,6 +1009,8 @@
  "The model that comes first, and the one that steps in if it fails. A paid one that steps in is held to your limits, and you see what it cost.": "Model używany najpierw oraz ten, który wkracza, gdy to się nie uda. Płatny zastępca trzyma się Twoich limitów, a Ty widzisz, ile kosztował.",
  "The model that makes videos, or Ask me each time: you pick one in the chat, with the price of each.": "Model tworzący wideo albo Pytaj mnie za każdym razem: wybierasz na czacie, widząc cenę każdego.",
  "The model that makes voices, sound effects and music, and the one that steps in if it fails. When neither can make what you ask for, you pick another one that time.": "Model do głosów, efektów dźwiękowych i muzyki oraz ten, który wkracza, gdy to się nie uda. Jeśli żaden nie potrafi zrobić tego, o co prosisz, wybierasz na ten raz inny.",
+ "The settings on {computers} stay as they are, and Sync is turned off on all your computers. A few things always sync and go back to their defaults there too, such as Broadcast mode and how messages are sent.": "Ustawienia na {computers} pozostają bez zmian, a synchronizacja zostaje wyłączona na wszystkich Twoich komputerach. Kilka rzeczy synchronizuje się zawsze i tam także wraca do wartości domyślnych, na przykład tryb Broadcast i sposób wysyłania wiadomości.",
+ "The settings on {computers} stay as they are, and Sync is turned off on this computer. A few things always sync and go back to their defaults there too, such as Broadcast mode and how messages are sent.": "Ustawienia na {computers} pozostają bez zmian, a synchronizacja zostaje wyłączona na tym komputerze. Kilka rzeczy synchronizuje się zawsze i tam także wraca do wartości domyślnych, na przykład tryb Broadcast i sposób wysyłania wiadomości.",
  "The sign-in didn't start": "Logowanie się nie rozpoczęło",
  "The helpers that keep your logins apart": "Narzędzia, które trzymają Twoje logowania osobno",
  "The size of every chat, including messages and the prompt composer. Zoom In and Zoom Out in a chat change it too.": "Rozmiar każdego czatu, w tym wiadomości i edytora promptu. Powiększ i Pomniejsz w czacie też go zmieniają.",
@@ -1224,6 +1226,7 @@
  "Couldn't remove the device": "Nie udało się usunąć urządzenia",
  "Couldn't replace the copy": "Nie udało się zastąpić kopii",
  "Couldn't reset the permission": "Nie udało się zresetować uprawnienia",
+ "Couldn't reset the settings": "Nie udało się zresetować ustawień",
  "Couldn't restart sound": "Nie udało się ponownie uruchomić dźwięku",
  "Couldn't save the file": "Nie udało się zapisać pliku",
  "Couldn't save the language": "Nie udało się zapisać języka",
@@ -10916,8 +10919,5 @@
   "{made} of {count} were made.": "Utworzono {made} z {count}.",
   "{now} of {most}": "{now} z {most}",
   "{spent} of {limit}": "{spent} z {limit}",
-  "{spent} of {limit} today": "{spent} z {limit} dzisiaj",
-  "Couldn't reset the settings": "Nie udało się zresetować ustawień",
-  "The settings on {computers} stay as they are, and Sync is turned off on all your computers. A few things always sync and go back to their defaults there too, such as Broadcast mode and how messages are sent.": "Ustawienia na {computers} pozostają bez zmian, a synchronizacja zostaje wyłączona na wszystkich Twoich komputerach. Kilka rzeczy synchronizuje się zawsze i tam także wraca do wartości domyślnych, na przykład tryb Broadcast i sposób wysyłania wiadomości.",
-  "The settings on {computers} stay as they are, and Sync is turned off on this computer. A few things always sync and go back to their defaults there too, such as Broadcast mode and how messages are sent.": "Ustawienia na {computers} pozostają bez zmian, a synchronizacja zostaje wyłączona na tym komputerze. Kilka rzeczy synchronizuje się zawsze i tam także wraca do wartości domyślnych, na przykład tryb Broadcast i sposób wysyłania wiadomości."
+  "{spent} of {limit} today": "{spent} z {limit} dzisiaj"
 }

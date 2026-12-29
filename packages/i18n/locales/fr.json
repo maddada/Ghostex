@@ -1015,6 +1015,8 @@
  "The model that comes first, and the one that steps in if it fails. A paid one that steps in is held to your limits, and you see what it cost.": "Le modèle utilisé en premier, et celui qui prend le relais s'il échoue. S'il est payant, il respecte vos limites et vous voyez ce qu'il a coûté.",
  "The model that makes videos, or Ask me each time: you pick one in the chat, with the price of each.": "Le modèle qui fait les vidéos, ou Me demander à chaque fois : vous en choisissez un dans le chat, avec le prix de chacun.",
  "The model that makes voices, sound effects and music, and the one that steps in if it fails. When neither can make what you ask for, you pick another one that time.": "Le modèle pour les voix, les effets sonores et la musique, et celui qui prend le relais s'il échoue. Si aucun des deux ne peut faire ce que vous demandez, vous en choisissez un autre pour cette fois.",
+ "The settings on {computers} stay as they are, and Sync is turned off on all your computers. A few things always sync and go back to their defaults there too, such as Broadcast mode and how messages are sent.": "Les réglages sur {computers} restent tels quels, et la synchronisation est désactivée sur tous vos ordinateurs. Certains éléments se synchronisent toujours et y reviennent aussi à leurs valeurs par défaut, comme le mode Broadcast et la façon d'envoyer les messages.",
+ "The settings on {computers} stay as they are, and Sync is turned off on this computer. A few things always sync and go back to their defaults there too, such as Broadcast mode and how messages are sent.": "Les réglages sur {computers} restent tels quels, et la synchronisation est désactivée sur cet ordinateur. Certains éléments se synchronisent toujours et y reviennent aussi à leurs valeurs par défaut, comme le mode Broadcast et la façon d'envoyer les messages.",
  "The sign-in didn't start": "La connexion n'a pas démarré",
  "The helpers that keep your logins apart": "Les outils qui gardent vos connexions séparées",
  "The size of every chat, including messages and the prompt composer. Zoom In and Zoom Out in a chat change it too.": "La taille de chaque chat, messages et zone de saisie du prompt compris. Zoom avant et Zoom arrière dans un chat la modifient aussi.",
@@ -1233,6 +1235,7 @@
  "Couldn't remove the device": "Impossible de retirer l'appareil",
  "Couldn't replace the copy": "Impossible de remplacer la copie",
  "Couldn't reset the permission": "Impossible de réinitialiser l'autorisation",
+ "Couldn't reset the settings": "Impossible de réinitialiser les réglages",
  "Couldn't restart sound": "Impossible de redémarrer le son",
  "Couldn't save the file": "Impossible d'enregistrer le fichier",
  "Couldn't save the language": "Impossible d'enregistrer la langue",
@@ -10915,8 +10918,5 @@
   "{made} of {count} were made.": "{made} sur {count} créées.",
   "{now} of {most}": "{now} sur {most}",
   "{spent} of {limit}": "{spent} sur {limit}",
-  "{spent} of {limit} today": "{spent} sur {limit} aujourd'hui",
-  "Couldn't reset the settings": "Impossible de réinitialiser les réglages",
-  "The settings on {computers} stay as they are, and Sync is turned off on all your computers. A few things always sync and go back to their defaults there too, such as Broadcast mode and how messages are sent.": "Les réglages sur {computers} restent tels quels, et la synchronisation est désactivée sur tous vos ordinateurs. Certains éléments se synchronisent toujours et y reviennent aussi à leurs valeurs par défaut, comme le mode Broadcast et la façon d'envoyer les messages.",
-  "The settings on {computers} stay as they are, and Sync is turned off on this computer. A few things always sync and go back to their defaults there too, such as Broadcast mode and how messages are sent.": "Les réglages sur {computers} restent tels quels, et la synchronisation est désactivée sur cet ordinateur. Certains éléments se synchronisent toujours et y reviennent aussi à leurs valeurs par défaut, comme le mode Broadcast et la façon d'envoyer les messages."
+  "{spent} of {limit} today": "{spent} sur {limit} aujourd'hui"
 }

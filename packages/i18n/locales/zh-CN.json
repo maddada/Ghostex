@@ -997,6 +997,8 @@
  "The model that comes first, and the one that steps in if it fails. A paid one that steps in is held to your limits, and you see what it cost.": "首先使用的模型，以及它失败时接手的模型。接手的付费模型受你的限额约束，你会看到花费。",
  "The model that makes videos, or Ask me each time: you pick one in the chat, with the price of each.": "制作视频的模型；或选择“每次都询问我”，在聊天中查看各模型价格后再选。",
  "The model that makes voices, sound effects and music, and the one that steps in if it fails. When neither can make what you ask for, you pick another one that time.": "制作语音、音效和音乐的模型，以及它失败时接手的模型。如果两者都做不了你想要的内容，你可以为这一次另选一个。",
+ "The settings on {computers} stay as they are, and Sync is turned off on all your computers. A few things always sync and go back to their defaults there too, such as Broadcast mode and how messages are sent.": "{computers} 上的设置保持不变，并且会在你的所有电脑上关闭同步。少数内容始终同步，在那里也会恢复为默认值，例如直播模式和消息的发送方式。",
+ "The settings on {computers} stay as they are, and Sync is turned off on this computer. A few things always sync and go back to their defaults there too, such as Broadcast mode and how messages are sent.": "{computers} 上的设置保持不变，并且会在这台电脑上关闭同步。少数内容始终同步，在那里也会恢复为默认值，例如直播模式和消息的发送方式。",
  "The sign-in didn't start": "登录未能开始",
  "The helpers that keep your logins apart": "让你的各个登录互不干扰的辅助工具",
  "The size of every chat, including messages and the prompt composer. Zoom In and Zoom Out in a chat change it too.": "每个聊天的大小，包括消息和提示词编辑器。在聊天中放大和缩小也会更改它。",
@@ -1209,6 +1211,7 @@
  "Couldn't remove the device": "无法移除设备",
  "Couldn't replace the copy": "无法替换副本",
  "Couldn't reset the permission": "无法重置权限",
+ "Couldn't reset the settings": "无法重置设置",
  "Couldn't restart sound": "无法重启声音服务",
  "Couldn't save the file": "无法保存文件",
  "Couldn't save the language": "无法保存语言",
@@ -10921,8 +10924,5 @@
   "{made} of {count} were made.": "已生成 {made} 张，共 {count} 张。",
   "{now} of {most}": "{now} / {most}",
   "{spent} of {limit}": "{spent} / {limit}",
-  "{spent} of {limit} today": "今天 {spent} / {limit}",
-  "Couldn't reset the settings": "无法重置设置",
-  "The settings on {computers} stay as they are, and Sync is turned off on all your computers. A few things always sync and go back to their defaults there too, such as Broadcast mode and how messages are sent.": "{computers} 上的设置保持不变，并且会在你的所有电脑上关闭同步。少数内容始终同步，在那里也会恢复为默认值，例如直播模式和消息的发送方式。",
-  "The settings on {computers} stay as they are, and Sync is turned off on this computer. A few things always sync and go back to their defaults there too, such as Broadcast mode and how messages are sent.": "{computers} 上的设置保持不变，并且会在这台电脑上关闭同步。少数内容始终同步，在那里也会恢复为默认值，例如直播模式和消息的发送方式。"
+  "{spent} of {limit} today": "今天 {spent} / {limit}"
 }
