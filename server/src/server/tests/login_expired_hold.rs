@@ -556,3 +556,130 @@ async fn unbound_default_claude_chat_gets_own_login_card_and_never_marks_saved_a
         Some(SESSION_CHAT_NOTICE_ACTION_RECONNECT)
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn native_own_login_chat_with_auth_error_holds_waiting_messages_after_restart() {
+    use std::sync::Mutex as StdMutex;
+
+    let _lock = own_login_test_lock().lock().await;
+    crate::session_chat_own_login::set_claude_signed_in_for_test(None);
+    let chat = Chat::new("claude", json!({}));
+    write_registry(&chat.state, vec![], true);
+
+    // Stand-in ACP host whose `state` reports `authError` while `session_chat_option_cache` is
+    // empty (as immediately after a gxserver restart).
+    let auth_error = Arc::new(StdMutex::new(Some(
+        "Login expired · Please run /login".to_string(),
+    )));
+    let taken = Arc::new(StdMutex::new(Vec::<String>::new()));
+    let host_auth = auth_error.clone();
+    let host_taken = taken.clone();
+    let host_state = chat.state.clone();
+    let reference = json!(format!(
+        "{}:{}:{}",
+        host_state.metadata.server_id, chat.project, chat.session
+    ));
+    let host_task = tokio::spawn(async move {
+        loop {
+            let poll = json!({
+                "action": "poll",
+                "sessionRef": reference,
+                "agent": "acp:claude",
+                "pid": 1,
+                "instance": "i1",
+                "version": 1,
+                "capabilities": ["state", "send"],
+                "holdMs": 300,
+            });
+            let answer = crate::pi_chat_channel::dispatch(&host_state, poll.as_object().unwrap())
+                .await
+                .unwrap();
+            for command in answer["commands"].as_array().cloned().unwrap_or_default() {
+                let result = if command["kind"] == "state" {
+                    let err = host_auth.lock().unwrap().clone();
+                    json!({
+                        "family": "claude",
+                        "working": false,
+                        "childExited": false,
+                        "nativeSessionId": "x",
+                        "authError": err,
+                    })
+                } else {
+                    if command["kind"] == "send" {
+                        let text = command["params"]["text"].as_str().unwrap_or_default();
+                        host_taken.lock().unwrap().push(text.to_string());
+                    }
+                    json!({ "accepted": true })
+                };
+                let ack = json!({
+                    "action": "ack",
+                    "sessionRef": reference,
+                    "id": command["id"],
+                    "ok": true,
+                    "result": result,
+                });
+                let _ =
+                    crate::pi_chat_channel::dispatch(&host_state, ack.as_object().unwrap()).await;
+            }
+        }
+    });
+
+    // Wait for the host channel to register, leaving option_cache completely empty.
+    chat.until("acp host channel live", |chat| {
+        crate::acp::channel::live(&chat.project, &chat.session, "send").is_some()
+    })
+    .await;
+    chat.state.session_chat_option_cache.lock().unwrap().clear();
+
+    // Enqueue two waiting startup sends as they survive in SQLite across a gxserver restart.
+    {
+        let db = open_gxserver_database(&chat.state.paths).unwrap();
+        for text in ["after restart 1", "after restart 2"] {
+            crate::session_chat_queue::enqueue_session_chat_prompt(
+                &db,
+                &chat.project,
+                &chat.session,
+                text,
+                true,
+            )
+            .unwrap();
+        }
+    }
+
+    let _queue = chat.runs_queue();
+    first_waits_for_sign_in(&chat).await;
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert!(
+        taken.lock().unwrap().is_empty(),
+        "must not send waiting rows into a signed-out ACP host after restart: {:?}",
+        taken.lock().unwrap()
+    );
+    assert_eq!(chat.waiting().len(), 2);
+    let cached = crate::session_chat_options::cached_session_chat_terminal_notice(
+        &chat.state,
+        &chat.project,
+        &chat.session,
+    )
+    .expect("option cache should be populated with own-login sign-in card");
+    assert!(cached.sign_in.is_some(), "{cached:?}");
+
+    // Once sign-in clears authError and the cache refreshes, both rows deliver once in order.
+    *auth_error.lock().unwrap() = None;
+    crate::session_chat_options::forget_session_chat_options(
+        &chat.state,
+        &chat.project,
+        &chat.session,
+    );
+    queue::kick_session_chat_queue();
+    chat.until("both waiting rows delivered once in order", |_| {
+        taken.lock().unwrap().len() == 2
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(
+        *taken.lock().unwrap(),
+        vec!["after restart 1".to_string(), "after restart 2".to_string()]
+    );
+    assert!(chat.waiting().is_empty());
+    host_task.abort();
+}

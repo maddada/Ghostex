@@ -958,6 +958,25 @@ async fn send_message_attempt(
                 reason,
             )
         }
+        Err(error)
+            if error.code == crate::accounts::continuation::NOT_READY
+                && crate::session_chat_options::cached_session_chat_terminal_notice(
+                    state,
+                    &target.project_id,
+                    &target.session_id,
+                )
+                .is_some_and(|notice| notice.sign_in_error()) =>
+        {
+            crate::session_chat_send_wake::queue_startup_send_with_reason(
+                state,
+                endpoint_path,
+                request_id,
+                &params,
+                &target,
+                &text,
+                Some("accountRecovery"),
+            )
+        }
         Err(error) if crate::session_chat_send_wake::holds_until_agent_takes_input(&error) => {
             crate::session_chat_send_diagnostics::record_send_recovery(
                 state,
