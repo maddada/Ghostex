@@ -243,13 +243,26 @@ impl ExtensionsTab {
 
     /// `load()`: the installed registry and the catalog, together.
     pub(crate) fn load_browser(&mut self, cx: &mut Context<Self>) {
+        self.browser.error = None;
+        self.read_lists(cx);
+    }
+
+    /// Something was changed on the page. A list still on its way may be from before that and
+    /// would take the change back, so it is asked for again.
+    pub(crate) fn installed_changed(&mut self, cx: &mut Context<Self>) {
+        self.browser.keep_lists();
+        if self.browser.list_loading {
+            self.read_lists(cx);
+        }
+    }
+
+    fn read_lists(&mut self, cx: &mut Context<Self>) {
         if !self.has_transport(cx) {
             return;
         }
         self.browser.loading = true;
         self.browser.list_loading = true;
         self.browser.catalog_loading = true;
-        self.browser.error = None;
         self.browser.load_generation += 1;
         let generation = self.browser.load_generation;
         let answers = Rc::new(RefCell::new(ListAnswers::default()));
@@ -325,7 +338,7 @@ impl ExtensionsTab {
                     match result {
                         Ok(value) => {
                             apply(page, value);
-                            page.browser.keep_lists();
+                            page.installed_changed(cx);
                         }
                         Err(error) => {
                             match super::download_failure::DownloadFailure::read(
@@ -750,6 +763,44 @@ mod tests {
         answer(&host, CATALOG, Err("no network".to_string()), cx);
         assert!(is_on(&page, cx));
         assert!(!page.read_with(cx, |page, _| page.browser.locked("notes")));
+    }
+
+    #[gpui::test]
+    fn a_list_from_before_a_change_does_not_take_it_back(cx: &mut TestAppContext) {
+        let (page, host, cx) = open(cx);
+        answer(&host, LIST, list(false), cx);
+        answer(&host, CATALOG, catalog(), cx);
+
+        page.update(cx, |page, cx| {
+            page.load_browser(cx);
+            page.set_extension_state("notes".to_string(), json!({ "enabled": true }), cx);
+        });
+        let changed = Ok(json!({ "extension": extension(true) }));
+        answer(&host, "/api/updateExtensionState", changed, cx);
+        assert!(is_on(&page, cx));
+        // The read from before the switch, then the one it asked for.
+        answer(&host, LIST, list(false), cx);
+        assert!(is_on(&page, cx));
+        answer(&host, LIST, list(true), cx);
+        assert!(is_on(&page, cx));
+        assert!(page.read_with(cx, |page, _| page.browser.fresh));
+        assert!(!host.borrow().asked.iter().any(|(path, _)| path == LIST));
+    }
+
+    #[gpui::test]
+    fn an_uninstalled_one_does_not_come_back(cx: &mut TestAppContext) {
+        let (page, host, cx) = open(cx);
+        answer(&host, LIST, list(true), cx);
+        answer(&host, CATALOG, catalog(), cx);
+
+        page.update(cx, |page, cx| {
+            page.load_browser(cx);
+            page.uninstall_extension("notes".to_string(), cx);
+        });
+        answer(&host, "/api/uninstallExtension", Ok(json!({})), cx);
+        answer(&host, LIST, list(true), cx);
+        assert!(page.read_with(cx, |page, _| page.browser.installed.is_empty()));
+        assert!(BrowserState::last_known().installed.is_empty());
     }
 
     #[gpui::test]
