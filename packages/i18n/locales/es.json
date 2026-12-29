@@ -11092,5 +11092,18 @@
  "Opens your projects and serves your phone and other computers": "Abre tus proyectos y atiende a tu teléfono y a otros equipos",
  "Runs your terminals and agents, and asks for what they need": "Ejecuta tus terminales y agentes, y pide lo que necesitan",
  "Serves your phone and other computers (gxserver.exe)": "Atiende a tu teléfono y a otros equipos (gxserver.exe)",
- "Runs your terminals and agents (wmx.exe)": "Ejecuta tus terminales y agentes (wmx.exe)"
+ "Runs your terminals and agents (wmx.exe)": "Ejecuta tus terminales y agentes (wmx.exe)",
+ "Generation failed": "Error al generar",
+ "From {computer}": "De {computer}",
+ "Model: {model}": "Modelo: {model}",
+ "Cost: {cost}": "Coste: {cost}",
+ "Origin computer: {computer}": "Creado en: {computer}",
+ "The first model couldn't make it: {why}": "El primer modelo no pudo crearlo: {why}",
+ "The first model couldn't make it, so the second one did: {why}": "El primer modelo no pudo crearlo, así que lo hizo el segundo: {why}",
+ "Error: {error}": "Error: {error}",
+ "Path: {path}": "Ruta: {path}",
+ "Reuse prompt": "Reutilizar el texto",
+ "Saved in your pictures, videos and sounds.": "Guardado en tus imágenes, vídeos y sonidos.",
+ "{price} / 1,000 letters": "{price} / 1000 letras",
+ "This goes past today's limit of {limit}.": "Esto supera el límite de hoy de {limit}."
 }

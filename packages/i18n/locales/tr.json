@@ -11092,5 +11092,18 @@
  "Opens your projects and serves your phone and other computers": "Projelerinizi açar, telefonunuza ve diğer bilgisayarlara hizmet verir",
  "Runs your terminals and agents, and asks for what they need": "Terminallerinizi ve ajanlarınızı çalıştırır, gerekenleri onlar adına ister",
  "Serves your phone and other computers (gxserver.exe)": "Telefonunuza ve diğer bilgisayarlara hizmet verir (gxserver.exe)",
- "Runs your terminals and agents (wmx.exe)": "Terminallerinizi ve ajanlarınızı çalıştırır (wmx.exe)"
+ "Runs your terminals and agents (wmx.exe)": "Terminallerinizi ve ajanlarınızı çalıştırır (wmx.exe)",
+ "Generation failed": "Oluşturulamadı",
+ "From {computer}": "Kaynak: {computer}",
+ "Model: {model}": "Model: {model}",
+ "Cost: {cost}": "Maliyet: {cost}",
+ "Origin computer: {computer}": "Oluşturulduğu bilgisayar: {computer}",
+ "The first model couldn't make it: {why}": "İlk model oluşturamadı: {why}",
+ "The first model couldn't make it, so the second one did: {why}": "İlk model oluşturamadı, bu yüzden ikincisi oluşturdu: {why}",
+ "Error: {error}": "Hata: {error}",
+ "Path: {path}": "Yol: {path}",
+ "Reuse prompt": "Metni yeniden kullan",
+ "Saved in your pictures, videos and sounds.": "Resimlerinize, videolarınıza ve seslerinize kaydedildi.",
+ "{price} / 1,000 letters": "{price} / 1.000 harf",
+ "This goes past today's limit of {limit}.": "Bu, bugünün {limit} sınırını aşar."
 }

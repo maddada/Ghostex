@@ -11095,5 +11095,18 @@
  "Opens your projects and serves your phone and other computers": "プロジェクトを開き、スマートフォンや他のコンピューターとつなぎます",
  "Runs your terminals and agents, and asks for what they need": "ターミナルとエージェントを動かし、必要な許可を求めます",
  "Serves your phone and other computers (gxserver.exe)": "スマートフォンや他のコンピューターとつなぎます (gxserver.exe)",
- "Runs your terminals and agents (wmx.exe)": "ターミナルとエージェントを動かします (wmx.exe)"
+ "Runs your terminals and agents (wmx.exe)": "ターミナルとエージェントを動かします (wmx.exe)",
+ "Generation failed": "生成に失敗しました",
+ "From {computer}": "{computer} から",
+ "Model: {model}": "モデル: {model}",
+ "Cost: {cost}": "費用: {cost}",
+ "Origin computer: {computer}": "作成したコンピューター: {computer}",
+ "The first model couldn't make it: {why}": "最初のモデルでは作れませんでした: {why}",
+ "The first model couldn't make it, so the second one did: {why}": "最初のモデルでは作れなかったため、2つ目のモデルで作りました: {why}",
+ "Error: {error}": "エラー: {error}",
+ "Path: {path}": "パス: {path}",
+ "Reuse prompt": "テキストを再利用",
+ "Saved in your pictures, videos and sounds.": "画像、動画、サウンドに保存しました。",
+ "{price} / 1,000 letters": "{price} / 1,000文字",
+ "This goes past today's limit of {limit}.": "今日の上限 {limit} を超えます。"
 }

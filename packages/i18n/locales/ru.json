@@ -11094,5 +11094,18 @@
  "Opens your projects and serves your phone and other computers": "Открывает ваши проекты и обслуживает телефон и другие компьютеры",
  "Runs your terminals and agents, and asks for what they need": "Запускает ваши терминалы и агентов и запрашивает то, что им нужно",
  "Serves your phone and other computers (gxserver.exe)": "Обслуживает телефон и другие компьютеры (gxserver.exe)",
- "Runs your terminals and agents (wmx.exe)": "Запускает ваши терминалы и агентов (wmx.exe)"
+ "Runs your terminals and agents (wmx.exe)": "Запускает ваши терминалы и агентов (wmx.exe)",
+ "Generation failed": "Не удалось создать",
+ "From {computer}": "С {computer}",
+ "Model: {model}": "Модель: {model}",
+ "Cost: {cost}": "Стоимость: {cost}",
+ "Origin computer: {computer}": "Создано на: {computer}",
+ "The first model couldn't make it: {why}": "Первая модель не смогла это создать: {why}",
+ "The first model couldn't make it, so the second one did: {why}": "Первая модель не смогла это создать, поэтому это сделала вторая: {why}",
+ "Error: {error}": "Ошибка: {error}",
+ "Path: {path}": "Путь: {path}",
+ "Reuse prompt": "Использовать текст снова",
+ "Saved in your pictures, videos and sounds.": "Сохранено в ваших картинках, видео и звуках.",
+ "{price} / 1,000 letters": "{price} / 1000 знаков",
+ "This goes past today's limit of {limit}.": "Это превысит сегодняшний лимит {limit}."
 }

@@ -11097,5 +11097,18 @@
  "Opens your projects and serves your phone and other computers": "打开你的项目，并为手机和其他电脑提供服务",
  "Runs your terminals and agents, and asks for what they need": "运行你的终端和智能体，并请求它们所需的权限",
  "Serves your phone and other computers (gxserver.exe)": "为手机和其他电脑提供服务 (gxserver.exe)",
- "Runs your terminals and agents (wmx.exe)": "运行你的终端和智能体 (wmx.exe)"
+ "Runs your terminals and agents (wmx.exe)": "运行你的终端和智能体 (wmx.exe)",
+ "Generation failed": "生成失败",
+ "From {computer}": "来自 {computer}",
+ "Model: {model}": "模型：{model}",
+ "Cost: {cost}": "费用：{cost}",
+ "Origin computer: {computer}": "生成于：{computer}",
+ "The first model couldn't make it: {why}": "第一个模型无法生成：{why}",
+ "The first model couldn't make it, so the second one did: {why}": "第一个模型无法生成，因此由第二个模型生成：{why}",
+ "Error: {error}": "错误：{error}",
+ "Path: {path}": "路径：{path}",
+ "Reuse prompt": "再次使用文本",
+ "Saved in your pictures, videos and sounds.": "已保存到你的图片、视频和声音中。",
+ "{price} / 1,000 letters": "{price} / 1,000 字符",
+ "This goes past today's limit of {limit}.": "这会超过今日上限 {limit}。"
 }

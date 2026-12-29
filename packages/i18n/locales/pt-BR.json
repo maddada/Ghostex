@@ -2915,7 +2915,7 @@
  "Spend is hidden while Broadcast mode is on.": "O gasto fica oculto enquanto o modo Broadcast está ativado.",
  "Spending guardrails & gallery": "Proteções de gastos e galeria",
  "Split back into projects": "Separar de volta em projetos",
- "Square": "Square",
+ "Square": "Quadrado",
  "Standing rule": "Regra permanente",
  "Standing rules": "Regras permanentes",
  "Standing rules and memory notes stay private to this coordinator. Profiles never include standing rules or memory.": "As regras permanentes e as notas de memória ficam privadas deste coordenador. Os perfis nunca incluem regras permanentes nem memória.",
@@ -11091,5 +11091,18 @@
  "Opens your projects and serves your phone and other computers": "Abre seus projetos e atende seu celular e outros computadores",
  "Runs your terminals and agents, and asks for what they need": "Executa seus terminais e agentes e pede o que eles precisam",
  "Serves your phone and other computers (gxserver.exe)": "Atende seu celular e outros computadores (gxserver.exe)",
- "Runs your terminals and agents (wmx.exe)": "Executa seus terminais e agentes (wmx.exe)"
+ "Runs your terminals and agents (wmx.exe)": "Executa seus terminais e agentes (wmx.exe)",
+ "Generation failed": "Falha ao gerar",
+ "From {computer}": "De {computer}",
+ "Model: {model}": "Modelo: {model}",
+ "Cost: {cost}": "Custo: {cost}",
+ "Origin computer: {computer}": "Criado em: {computer}",
+ "The first model couldn't make it: {why}": "O primeiro modelo não conseguiu criar: {why}",
+ "The first model couldn't make it, so the second one did: {why}": "O primeiro modelo não conseguiu criar, então o segundo criou: {why}",
+ "Error: {error}": "Erro: {error}",
+ "Path: {path}": "Caminho: {path}",
+ "Reuse prompt": "Reutilizar o texto",
+ "Saved in your pictures, videos and sounds.": "Salvo nas suas imagens, vídeos e sons.",
+ "{price} / 1,000 letters": "{price} / 1.000 letras",
+ "This goes past today's limit of {limit}.": "Isso ultrapassa o limite de hoje de {limit}."
 }

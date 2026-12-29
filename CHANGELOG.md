@@ -11,6 +11,7 @@
 
 ### 🌊 Ghostex Flow
 
+- **Media Gen shows your pictures first.** The box where you say what to make now stays at the bottom, on the phone too. It has the model with its price, the shape and how many, or the voice, and the button shows the price before you press it. Edits and videos can start from any picture in your gallery ([#3247](https://github.com/maddada/Ghostex/pull/3247)).
 - **Empty new chats close by themselves after a restart too.** One that was open when you quit stayed under Drafts for good. Now it goes once you go to another project or close its pane, if there is still nothing in it and you never opened it on your phone, on another computer or as a terminal.
 
 ### 🎨 Themes

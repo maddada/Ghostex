@@ -2953,7 +2953,7 @@
  "Spend is hidden while Broadcast mode is on.": "Ausgaben sind ausgeblendet, solange der Broadcast-Modus an ist.",
  "Spending guardrails & gallery": "Ausgabengrenzen & Galerie",
  "Split back into projects": "Wieder in Projekte aufteilen",
- "Square": "Square",
+ "Square": "Quadrat",
  "Standing rule": "Dauerhafte Regel",
  "Standing rules": "Dauerhafte Regeln",
  "Standing rules and memory notes stay private to this coordinator. Profiles never include standing rules or memory.": "Dauerhafte Regeln und Gedächtnisnotizen bleiben privat für diesen Koordinator. Profile enthalten nie dauerhafte Regeln oder Gedächtnis.",
@@ -11089,5 +11089,18 @@
  "Opens your projects and serves your phone and other computers": "Öffnet Ihre Projekte und bedient Ihr Smartphone und andere Computer",
  "Runs your terminals and agents, and asks for what they need": "Führt Ihre Terminals und Agents aus und fragt nach dem, was sie brauchen",
  "Serves your phone and other computers (gxserver.exe)": "Bedient Ihr Smartphone und andere Computer (gxserver.exe)",
- "Runs your terminals and agents (wmx.exe)": "Führt Ihre Terminals und Agents aus (wmx.exe)"
+ "Runs your terminals and agents (wmx.exe)": "Führt Ihre Terminals und Agents aus (wmx.exe)",
+ "Generation failed": "Erstellung fehlgeschlagen",
+ "From {computer}": "Von {computer}",
+ "Model: {model}": "Modell: {model}",
+ "Cost: {cost}": "Kosten: {cost}",
+ "Origin computer: {computer}": "Erstellt auf: {computer}",
+ "The first model couldn't make it: {why}": "Das erste Modell konnte es nicht erstellen: {why}",
+ "The first model couldn't make it, so the second one did: {why}": "Das erste Modell konnte es nicht erstellen, deshalb hat es das zweite getan: {why}",
+ "Error: {error}": "Fehler: {error}",
+ "Path: {path}": "Pfad: {path}",
+ "Reuse prompt": "Text wiederverwenden",
+ "Saved in your pictures, videos and sounds.": "Bei Ihren Bildern, Videos und Tönen gespeichert.",
+ "{price} / 1,000 letters": "{price} / 1.000 Zeichen",
+ "This goes past today's limit of {limit}.": "Damit überschreiten Sie das heutige Limit von {limit}."
 }

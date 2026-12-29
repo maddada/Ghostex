@@ -11090,5 +11090,18 @@
  "Opens your projects and serves your phone and other computers": "Membuka proyek Anda dan melayani ponsel serta komputer lain",
  "Runs your terminals and agents, and asks for what they need": "Menjalankan terminal dan agen Anda, dan meminta apa yang mereka perlukan",
  "Serves your phone and other computers (gxserver.exe)": "Melayani ponsel dan komputer lain (gxserver.exe)",
- "Runs your terminals and agents (wmx.exe)": "Menjalankan terminal dan agen Anda (wmx.exe)"
+ "Runs your terminals and agents (wmx.exe)": "Menjalankan terminal dan agen Anda (wmx.exe)",
+ "Generation failed": "Gagal dibuat",
+ "From {computer}": "Dari {computer}",
+ "Model: {model}": "Model: {model}",
+ "Cost: {cost}": "Biaya: {cost}",
+ "Origin computer: {computer}": "Dibuat di: {computer}",
+ "The first model couldn't make it: {why}": "Model pertama tidak bisa membuatnya: {why}",
+ "The first model couldn't make it, so the second one did: {why}": "Model pertama tidak bisa membuatnya, jadi model kedua yang membuatnya: {why}",
+ "Error: {error}": "Kesalahan: {error}",
+ "Path: {path}": "Lokasi: {path}",
+ "Reuse prompt": "Pakai lagi teksnya",
+ "Saved in your pictures, videos and sounds.": "Disimpan di gambar, video, dan suara Anda.",
+ "{price} / 1,000 letters": "{price} / 1.000 huruf",
+ "This goes past today's limit of {limit}.": "Ini melewati batas hari ini sebesar {limit}."
 }
