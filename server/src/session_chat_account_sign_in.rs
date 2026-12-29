@@ -551,12 +551,14 @@ fn sessions_to_restart(
             continue;
         }
         // Saving the login forgot what these chats show (accounts/endpoint.rs, `register`).
-        let agent = crate::session_chat_composer::session_chat_composer_agent_id(&session);
-        detector.detect_blocking(pid, sid, agent.as_deref(), false);
-        if !crate::session_chat_options::cached_session_chat_terminal_notice(state, pid, sid)
-            .is_some_and(|notice| notice.sign_in_error())
-        {
-            continue;
+        if !crate::accounts::login_expired::holds_login_expired(&session) {
+            let agent = crate::session_chat_composer::session_chat_composer_agent_id(&session);
+            detector.detect_blocking(pid, sid, agent.as_deref(), false);
+            if !crate::session_chat_options::cached_session_chat_terminal_notice(state, pid, sid)
+                .is_some_and(|notice| notice.sign_in_error())
+            {
+                continue;
+            }
         }
         sessions.push((pid.to_string(), sid.to_string()));
     }
@@ -624,7 +626,19 @@ async fn restart(
         lifecycle(state, pid, sid, "/api/sleepSession").await;
     }
     for (pid, sid) in &sessions {
+        let owned = state.clone();
+        let (p, s) = (pid.clone(), sid.clone());
+        let cleared = tokio::task::spawn_blocking(move || {
+            crate::accounts::login_expired::clear_hold(&owned, &p, &s)
+        })
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or(false);
         let woke = lifecycle(state, pid, sid, "/api/wakeSession").await;
+        if woke && cleared {
+            crate::session_chat_queue_runtime::kick_session_chat_queue();
+        }
         crate::session_chat_send_diagnostics::record_send_recovery(
             state,
             if woke {

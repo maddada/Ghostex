@@ -1251,6 +1251,20 @@ async fn finish(
     let restarted = crate::session_chat_queue_runtime::cycle_session(state, project_id, session_id)
         .await
         .is_ok();
+    if restarted && !retried {
+        let owned = state.clone();
+        let (p, s) = (project_id.to_string(), session_id.to_string());
+        let cleared = tokio::task::spawn_blocking(move || {
+            crate::accounts::login_expired::clear_hold(&owned, &p, &s)
+        })
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or(false);
+        if cleared {
+            crate::session_chat_queue_runtime::kick_session_chat_queue();
+        }
+    }
     let resend = resend.filter(|sent| {
         restarted
             && sent.at.elapsed() < RESEND_WITHIN

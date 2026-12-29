@@ -31,6 +31,7 @@ mod limit_hold;
 mod live_page_gone;
 mod live_page_linked_rows;
 mod live_page_pings;
+mod login_expired_hold;
 mod moved_chat_asks;
 mod notification_failures;
 #[cfg(unix)]

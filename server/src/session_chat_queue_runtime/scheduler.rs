@@ -1044,6 +1044,12 @@ impl SessionChatQueueRuntime {
                 head,
                 if crate::accounts::limit_hold::waits_at_limit(&session) {
                     WaitReason::AtLimit(crate::accounts::limit_hold::RowWaitsFor::Account)
+                } else if session
+                    .pointer("/runtimeSettings/accountRecovery/trigger")
+                    .and_then(Value::as_str)
+                    == Some("loginExpired")
+                {
+                    WaitReason::MissingLogin
                 } else {
                     WaitReason::AccountRecovery
                 },
@@ -1524,9 +1530,9 @@ fn startup_notice_wait(
     }
 }
 
-/// What a row waits for while the agent's account has to be ready again, or `None`. A chat on the
-/// computer's own login has no account to recover: it waits for the sign-in (CDXC:AgentProviders
-/// 2026-12-15 in session_chat_own_login.rs).
+/// What a row waits for while the agent's account has to be ready again, or `None`. After any
+/// sign-in problem (saved account or the computer's own login) the row says "Sign in to send this."
+/// instead of "Sends when the agent's account is ready."
 fn sign_in_wait(
     repository: &DomainRepository<'_>,
     session: &Value,
@@ -1535,9 +1541,7 @@ fn sign_in_wait(
     if !crate::accounts::recovery::holds_queue(repository, session, notice) {
         return None;
     }
-    if notice.sign_in_error()
-        && crate::session_chat_own_login::uses_own_claude_login(repository, session)
-    {
+    if notice.sign_in_error() {
         Some(WaitReason::MissingLogin)
     } else if notice.kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_USAGE_LIMIT {
         Some(WaitReason::AtLimit(

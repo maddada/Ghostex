@@ -819,6 +819,153 @@ pub(crate) fn heal(state: &AppState, db: &rusqlite::Connection) -> Result<(), Do
     Ok(())
 }
 
+/// Whether `session` holds a `loginExpired` pause that a working sign-in may lift: not another
+/// trigger (usage limit, disabled account, one-year token cover), not stopped by the user, and not
+/// mid-switch.
+pub(crate) fn holds_login_expired(session: &Value) -> bool {
+    let runtime = &session["runtimeSettings"];
+    let recovery = &runtime["accountRecovery"];
+    runtime["accountRecoverySuppressed"] != true
+        && !disabled::switch_in_progress(session)
+        && recovery["trigger"].as_str() == Some("loginExpired")
+        && matches!(
+            recovery["status"].as_str(),
+            Some("needsAttention" | "waiting")
+        )
+}
+
+/// Drops a `loginExpired` hold and suppresses the repainted error from the old login so queued
+/// messages drain once the chat wakes or runs on the working login. The caller holds
+/// `accounts.mutations`.
+///
+/// CDXC:AgentProviders 2026-12-29 WHY:
+/// GitHub #3251: Reconnect only ran sleep and wake without clearing `accountRecovery`, and the
+/// recovery pass returned early on `needsAttention`, so a chat whose login expired kept queuing
+/// every later message even after a working sign-in or an update. Suppressing the old notice at
+/// the same timestamp matches `night_cover::start_chat`; if the new login fails too, its newer
+/// transcript error lifts the suppression and sets a fresh hold.
+fn clear_hold_locked(
+    state: &AppState,
+    repo: &DomainRepository<'_>,
+    row: &Value,
+) -> Result<(), DomainStateError> {
+    let (Some(pid), Some(sid)) = (row["projectId"].as_str(), row["sessionId"].as_str()) else {
+        return Ok(());
+    };
+    let mut runtime = row["runtimeSettings"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    let now = Utc::now();
+    runtime.remove("accountSuppressedUsageNotice");
+    runtime.insert(
+        "accountSuppressedUsageNoticeAt".into(),
+        json!(now.to_rfc3339()),
+    );
+    crate::session_chat_notice::suppress_account_usage_notice(pid, sid, now);
+    super::api_errors::switch_recovery(&mut runtime, None, true);
+    endpoint::update_session_members(
+        repo,
+        row,
+        &runtime,
+        &[
+            "accountSuppressedUsageNotice",
+            "accountSuppressedUsageNoticeAt",
+            "accountRecovery",
+        ],
+    )?;
+    crate::session_chat_options::forget_session_chat_options(state, pid, sid);
+    endpoint::publish(state, repo, row)
+}
+
+/// Lifts a `loginExpired` hold on `(project_id, session_id)` right before a Reconnect or sign-in
+/// restart wakes the agent. Returns `true` when a hold was cleared.
+pub(crate) fn clear_hold(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+) -> Result<bool, DomainStateError> {
+    let _gate = state.accounts.mutation_gate();
+    let db = crate::storage::open_gxserver_database(&state.paths).map_err(store::error)?;
+    let repo = DomainRepository::new(&db, &state.metadata.server_id);
+    let Some(row) = repo.get_session(project_id, session_id)? else {
+        return Ok(false);
+    };
+    if !holds_login_expired(&row) {
+        return Ok(false);
+    }
+    clear_hold_locked(state, &repo, &row)?;
+    log(
+        state,
+        "accountLoginExpiredHoldCleared",
+        json!({ "projectId": project_id, "sessionId": session_id, "source": "reconnect" }),
+    );
+    Ok(true)
+}
+
+/// Recovery-pass release for a chat stuck on a `loginExpired` hold (from before an update, or a
+/// chat `sessions_to_restart` missed because its card was gone) whose login is proven to work
+/// again since the hold was saved. Returns `true` when the hold was cleared.
+pub(crate) fn release_hold_if_proven(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repo: &DomainRepository<'_>,
+    old: &Value,
+    provider: Provider,
+) -> Result<bool, DomainStateError> {
+    let (Some(pid), Some(sid)) = (old["projectId"].as_str(), old["sessionId"].as_str()) else {
+        return Ok(false);
+    };
+    if !supports_login_expired(provider) || !holds_login_expired(old) {
+        return Ok(false);
+    }
+    let _gate = state.accounts.mutation_gate();
+    let Some(row) = repo.get_session(pid, sid)? else {
+        return Ok(false);
+    };
+    if !holds_login_expired(&row) || super::long_token::night_cover::checks_chat(pid, sid) {
+        return Ok(false);
+    }
+    let Some(hold_at) = millis(
+        row.pointer("/runtimeSettings/accountRecovery/updatedAt")
+            .and_then(Value::as_str),
+    ) else {
+        return Ok(false);
+    };
+    let proven_working = if let Some(account) =
+        crate::session_chat_account_sign_in::session_account(db, provider, &row)
+    {
+        account.login_expired_at.is_none()
+            && account.disabled.is_none()
+            && !super::long_token::night_cover::moves_chats(&account.id)
+            && proven_since(&account, hold_at)
+    } else {
+        // Never use the computer's own login to free a chat bound to a removed saved account.
+        let has_account_id = row
+            .pointer("/runtimeSettings/accountId")
+            .and_then(Value::as_str)
+            .is_some_and(|id| !id.is_empty());
+        !has_account_id
+            && provider == Provider::Claude
+            && crate::session_chat_own_login::runs_default_claude_login(repo, &row)
+            && crate::session_chat_own_login::claude_signed_in_since()
+                .is_some_and(|since| since > hold_at)
+    };
+    if !proven_working {
+        return Ok(false);
+    }
+    clear_hold_locked(state, repo, &row)?;
+    if row["lifecycleState"].as_str() == Some("running") {
+        crate::session_chat_queue_runtime::kick_session_chat_queue();
+    }
+    log(
+        state,
+        "accountLoginExpiredHoldCleared",
+        json!({ "projectId": pid, "sessionId": sid, "source": "recovery" }),
+    );
+    Ok(true)
+}
+
 /// The account in `provider`'s slot `selector` signed in again through Ghostex (setup.rs): it no
 /// longer needs signing in, the errors its sessions showed before this never mark it again, and
 /// the sessions its expired login stopped for good are started again.
@@ -850,6 +997,9 @@ pub(crate) fn signed_in(
     }
     state.accounts.invalidate();
     restart_given_up(state, db, &accounts);
+    if !accounts.is_empty() {
+        state.accounts.recovery.wake_all();
+    }
     if cleared {
         log(
             state,
