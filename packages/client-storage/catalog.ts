@@ -103,6 +103,14 @@ export const storageCatalog = Object.freeze({
     'ghostex.remoteLastContact.v1',
     objectCodec
   ),
+  inboxAnswers: define(
+    'inboxAnswers',
+    'Answers given in the Inbox on their way to their chats',
+    'apps/desktop/src/app/gx_store/inbox/on_record.rs',
+    'ghostex.inboxAnswers.v1',
+    arrayCodec,
+    { maxEntryBytes: 256 * KiB, maxBytes: 256 * KiB }
+  ),
   accountOwner: define(
     'accountOwner',
     'Account setup identity',
