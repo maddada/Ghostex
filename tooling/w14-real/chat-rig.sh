@@ -18,5 +18,5 @@ print("%d|the saved settings are the same (%d before, %d after; mine: %s)%s" % (
 P
 	IFS='|' read -r r t <"$W/r.txt"; ok "${r:-1}" "$t"
 	sleep 6; b=$(loaf); say "      the working chat: loaf $a, 6 s later $b, its agent $(cat "$W/rig/worker" 2>/dev/null) (before: $WP), agents started: $(grep -c '"start"' "$W/rig/received.log")"; kill -0 "$WP" 2>/dev/null && [ "$b" -gt "$a" ]; ok $? "the working chat worked on through the update, same agent"
-	cli focus "$B" >/dev/null 2>&1; sleep 3; front; pic 4-chat; has 4-chat "Loaf [0-9]+ is baked"; m=$(grep -oE 'Loaf [0-9]+' "$OUT/4-chat.txt" | grep -oE '[0-9]+' | sort -n | tail -1); [ "${m:-0}" -ge "$a" ]; ok $? "its new lines show in the window (loaf ${m:-none})"; }
+	cli focus "$B" >/dev/null 2>&1; sleep 3; front; pic 4-chat; has 4-chat "Loaf [0-9]+ is baked"; m=$(grep -oE 'Loaf [0-9]+' "$OUT/4-chat.txt" | grep -oE '[0-9]+' | sort -n | tail -1); [ "$a" -gt 0 ] && [ "${m:-0}" -ge "$a" ]; ok $? "its new lines show in the window (loaf ${m:-none})"; }
 chats_end() { tell "$A" "Show me the diagram of an order"; for i in $(seq 25); do reads "$A" | grep -q "Tell the customer" && break; sleep 1; done; cli focus "$A" >/dev/null 2>&1; sleep 3; front; pic 5-next-message; reads "$A" | grep -q "Tell the customer"; ok $? "the finished chat takes a new message and answers"; cp "$W/rig/received.log" "$OUT/stand-in.txt" 2>/dev/null; }

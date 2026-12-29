@@ -1,6 +1,6 @@
 #!/bin/bash
 # update.sh   (chat-rig.sh: a finished chat, a working chat and saved settings) the published FROM finds TO in the real feed, downloads and installs it with its own updater, two terminals go on; then the browser part
-HERE="$(cd "$(dirname "$0")" && pwd)"; . "$HERE/chat-rig.sh"; . "$HERE/rig.sh"; mkdir -p "$S/State"; echo seen >"$S/State/flow-hello-v1"; cp "$HERE/onb.json" "$S/State/gpui-first-run-onboarding-state.json"
+HERE="$(cd "$(dirname "$0")" && pwd)"; . "$HERE/chat-rig.sh"; . "$HERE/rig.sh"; mkdir -p "$S/State" "$S/Config"; cp "$HERE/seed.json" "$S/Config/native-sidebar-settings.json"; echo seen >"$S/State/flow-hello-v1"; cp "$HERE/onb.json" "$S/State/gpui-first-run-onboarding-state.json"
 for i in $(seq 24); do f=$(/usr/bin/curl -fsSL https://raw.githubusercontent.com/maddada/Ghostex/main/appcast.xml | grep -oE '<sparkle:shortVersionString>[^<]+' | head -1 | cut -d'>' -f2); [ "$f" = "$TO" ] && break; sleep 15; done; [ "$f" = "$TO" ]; ok $? "the real feed offers $TO (it says ${f:-nothing})"; [ "$f" = "$TO" ] || finish
 fetch "$FROM"; hdiutil attach -quiet -nobrowse -readonly -mountpoint "$W/mnt" "$W/ghostex-$FROM-arm64.dmg" </dev/null; ditto "$W/mnt/Ghostex.app" "$APP"; hdiutil detach -quiet "$W/mnt"
 open "$APP"; ready; sleep 5; cli add-project "$PROJ" >/dev/null 2>&1; P=$(cli projects | grep -oE '\bP[0-9a-z]{3,5}\b' | head -1); [ "$(ver)" = "$FROM" ]; ok $? "this is $(ver)"
