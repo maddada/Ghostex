@@ -537,7 +537,7 @@ impl GrokBotTab {
             div()
                 .text_size(px(12.5))
                 .text_color(hsla(if *bad { p.destructive } else { p.muted }))
-                .child(words.clone())
+                .child(crate::app::screenshot_mode::masked_string(words))
                 .into_any_element()
         })
     }
