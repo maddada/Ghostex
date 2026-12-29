@@ -137,12 +137,14 @@ pub(crate) fn hold_sessions_awake(
             }));
             continue;
         };
-        if repository.get_session(&project_id, &session_id)?.is_none() {
+        let session = repository.get_session(&project_id, &session_id);
+        if matches!(session, Ok(None)) {
             unknown.push(json!({ "projectId": project_id, "sessionId": session_id }));
             continue;
         }
-        // One that lets go had it open too.
+        // One that lets go had it open too, and so had one whose chat can't be read just now.
         crate::new_chat_openers::note(db, repository, &project_id, &session_id, &holder_id);
+        session?;
         if release {
             session_keep_awake::release(&project_id, &session_id, &holder_id);
             held.push(json!({

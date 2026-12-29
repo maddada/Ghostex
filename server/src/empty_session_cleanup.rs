@@ -143,7 +143,7 @@ pub(crate) fn empty_session_candidates(
             db, repository, project_id, session_id,
         )?;
         if !presentation.get("session").is_some_and(|row| {
-            presentation_is_empty(row) && row_is_whole(db, project_id, session_id, row)
+            presentation_is_empty(row) && row_misses_nothing(db, project_id, session_id, row)
         }) || holds_chat_text(db, project_id, session_id)
             || crate::session_chat_queue::session_has_pending_session_chat_queue(
                 db, project_id, session_id,
@@ -236,7 +236,7 @@ pub(crate) fn draft_is_unused(
         && row.is_ok_and(|row| {
             row.get("session").is_some_and(|session| {
                 presentation_holds_nothing(session)
-                    && row_is_whole(db, project_id, session_id, session)
+                    && row_misses_nothing(db, project_id, session_id, session)
                     && session.get("sessionTag").is_none_or(Value::is_null)
                     && !matches!(
                         session.get("titleSource").and_then(Value::as_str),
@@ -246,20 +246,28 @@ pub(crate) fn draft_is_unused(
         })
 }
 
-/// Whether the row misses nothing: a queue, stash, note, coordinator or Close After Done that can't
-/// be read is left out of it as if there was none.
-fn row_is_whole(db: &Connection, project_id: &str, session_id: &str, row: &Value) -> bool {
+/// Whether the chat surely has no queue, stash, note, coordinator or Close After Done. The row
+/// leaves out one it can't read as if there was none.
+fn row_misses_nothing(db: &Connection, project_id: &str, session_id: &str, row: &Value) -> bool {
     let agent_session_id = row.get("agentSessionId").and_then(Value::as_str);
-    crate::session_chat_queue_stored::is_readable(db, project_id, session_id)
-        && crate::presentation::stashed_prompts_are_readable(db)
-        && crate::domain::repository::session_notes::read_session_agent_note_text(
-            db,
-            agent_session_id.unwrap_or_default(),
+    let note = crate::domain::repository::session_notes::read_session_agent_note_text(
+        db,
+        agent_session_id.unwrap_or_default(),
+    );
+    let closes_after_done = crate::close_after_done::read_armed(db)
+        .map(|armed| armed.contains(&(project_id.to_string(), session_id.to_string())));
+    crate::session_chat_queue_stored::is_surely_empty(db, project_id, session_id)
+        && matches!(crate::presentation::no_prompt_is_stashed(db, row), Ok(true))
+        && matches!(note, Ok(None))
+        && matches!(closes_after_done, Ok(false))
+        && matches!(
+            crate::coordinators::read_coordinator(db, project_id, session_id),
+            Ok(None)
         )
-        .is_ok()
-        && crate::close_after_done::read_armed(db).is_ok()
-        && crate::coordinators::read_coordinator(db, project_id, session_id).is_ok()
-        && crate::coordinators::read_thread(db, project_id, session_id).is_ok()
+        && matches!(
+            crate::coordinators::read_thread(db, project_id, session_id),
+            Ok(None)
+        )
 }
 
 /// The sidebar row, with every overlay a client would show (draft dot, queue, delayed send, note,
