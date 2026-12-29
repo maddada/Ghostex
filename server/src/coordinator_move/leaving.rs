@@ -48,6 +48,12 @@ pub(super) fn not_movable(db: &Connection, session: &Value, key: &Key) -> Result
             "This coordinator is being handed over. Move it once that is done.",
         ));
     }
+    // It runs as soon as nothing works, which a stopped coordinator looks like, and wouldn't go along.
+    if coordinators::queued_v2_upgrades(db).contains(key) {
+        return Err(refuse(
+            "This coordinator waits for its upgrade to version 2. Move it once that is done.",
+        ));
+    }
     if crate::server::compaction_holds(key) {
         return Err(refuse(
             "This coordinator is compacting. Try again in a moment.",

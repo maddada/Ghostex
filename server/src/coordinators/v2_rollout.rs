@@ -1104,6 +1104,11 @@ pub(crate) fn run_ready_queued_conversions(
             let _ = cancel_v2_upgrade(db, &key);
             continue;
         }
+        // Stopped for its move to another computer it is idle too, and its successor here would be
+        // a second one beside the one there.
+        if crate::coordinator_move::refuse_away(db, &key).is_err() {
+            continue;
+        }
         if !coordinator_idle_state(db, repository, &key).idle {
             continue;
         }

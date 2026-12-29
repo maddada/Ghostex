@@ -660,6 +660,32 @@ fn what_the_other_copy_did_meanwhile_reaches_the_one_the_user_started() {
 }
 
 #[test]
+fn an_upgrade_that_waits_makes_no_second_one_on_the_way() {
+    let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
+    let here = old.with_coordinator();
+    let db = old.db();
+    let away = || refuse_away(&db, &here).is_err();
+    assert!(!away());
+    let row = "coordinatorV2Rollout";
+    let mut store = coordinators::read_metadata(&db, row).expect("read");
+    store["queued"][format!("{}:{}", here.0, here.1)] = json!("2026-12-30T00:00:00Z");
+    coordinators::write_metadata(&db, row, &store).expect("queued");
+    let (look, _) = look::about(&old.state, &db, &here).expect("look");
+    let words = look["refused"].as_str().expect("refused");
+    assert!(words.contains("upgrade to version 2"), "{words}");
+
+    // One that is on its way all the same: its agent is stopped, so nothing works any more.
+    old.pack(&here, &new);
+    assert!(away());
+    let repository = DomainRepository::new(&db, old.id());
+    let made = coordinators::run_ready_queued_conversions(&old.state, &db, &repository);
+    assert!(made.is_empty());
+    assert_eq!(coordinators::queued_v2_upgrades(&db), [here.clone()]);
+    let convert = json!({ "params": { "projectId": here.0, "sessionId": here.1 } });
+    assert!(limits::refused(&old.state, "/api/convertCoordinatorToV2", &convert).is_some());
+}
+
+#[test]
 fn a_message_the_other_copy_has_does_not_count_as_not_sent_when_this_one_closes() {
     let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
     let (here, there, parcel) = on_both(&old, &new);
@@ -898,10 +924,15 @@ fn a_short_text_is_not_taken_for_a_part_of_a_word() {
     assert_eq!(typed("look\n\nok"), "look\n\nok");
 }
 
-/// The permission level of the whole computer.
+/// The permission level of the whole computer, where Claude runs in a terminal.
 fn asks(on: &Computer, level: &str) {
+    asks_in(on, level, "agent-cli");
+}
+
+fn asks_in(on: &Computer, level: &str, mode: &str) {
     let path = crate::shared_settings_file::shared_settings_path(&on.state.paths);
     let settings = json!({
+        "agentSessionMode": { "claude": mode },
         "agentPermissionLevel": level,
         "agentPermissionLevelConfirmedAt": "2026-12-29T00:00:00Z",
         // Set together with the level; off, it takes Skip permissions back.
@@ -985,14 +1016,25 @@ fn an_agent_whose_own_command_skips_asking_is_refused_in_words() {
         let id = project["projectId"].as_str().expect("id");
         look::there(&on.state, &db, id, "Laptop", &look).expect("look")
     };
+    let skips = "/opt/team/start-claude --dangerously-skip-permissions";
+    // A terminal starts without that option, so it asks there too.
     asks(&on, "ask-everything");
+    for command in ["/opt/team/start-claude --model opus", skips] {
+        let fine = there(command, &asked);
+        assert_eq!(
+            (&fine["refused"], &fine["approval"]),
+            (&Value::Null, &asked),
+            "{command}"
+        );
+    }
+
+    // In Native the command runs as it is.
+    asks_in(&on, "ask-everything", "non-cli");
     let fine = there("/opt/team/start-claude --model opus", &asked);
     assert_eq!(
         (&fine["refused"], &fine["approval"]),
         (&Value::Null, &asked)
     );
-
-    let skips = "/opt/team/start-claude --dangerously-skip-permissions";
     let refused = there(skips, &asked);
     let words = refused["refused"].as_str().expect("refused");
     assert!(
@@ -1041,7 +1083,7 @@ fn an_agent_whose_own_command_skips_asking_is_refused_in_words() {
     };
     assert!(hand_over(lowered.clone()).is_err());
     assert!(hand_to_terminal(&lowered).is_err());
-    asks(&on, "skip-permissions");
+    asks_in(&on, "skip-permissions", "non-cli");
     let started = hand_to_terminal(&lowered).expect("it skipped asking too");
     let session = Value::Object(started.create_params);
     assert!(!crate::acp::session_is_acp(&session));

@@ -31,6 +31,7 @@ const CHANGES: &[&str] = &[
     "/api/sendCoordinatorThreadNote",
     "/api/setMainCoordinator",
     "/api/promoteCoordinator",
+    "/api/convertCoordinatorToV2",
     "/api/importCoordinatorWork",
     "/api/tellCoordinatorReread",
     "/api/sendBoardWorkToCoordinator",
@@ -201,7 +202,7 @@ mod tests {
     use super::*;
 
     /// Requests that name a coordinator and change nothing it keeps.
-    const OTHERS: [(&str, &str); 7] = [
+    const OTHERS: [(&str, &str); 8] = [
         ("/api/coordinatorMove", "the move itself"),
         ("/api/coordinatorThreadTitleReminder", "only answers a text"),
         ("/api/coordinatorWorkMenu", "the project's, which stays"),
@@ -209,6 +210,7 @@ mod tests {
         ("/api/setCoordinatorSettings", "the project's, which stays"),
         ("/api/openCoordinatorThread", "only shows it"),
         ("/api/openCoordinatorsV2NumbersPage", "only shows a page"),
+        ("/api/dismissCoordinatorsV2Notice", "only hides a notice"),
     ];
 
     #[test]
