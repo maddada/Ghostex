@@ -206,6 +206,15 @@ impl Screens {
             .into_iter()
             .map(|display| crate::app::window::popup_frame::global_display_frames(&*display).1)
             .collect();
+        Self {
+            separate_spaces: crate::app::ghostex_capture::platform::screens_have_separate_spaces(),
+            held_by_main,
+            ..Self::of(main, frames)
+        }
+    }
+
+    /// These displays, for a main window at `main`.
+    pub(super) fn of(main: Bounds<Pixels>, frames: Vec<Bounds<Pixels>>) -> Self {
         let home = frames
             .iter()
             .find(|frame| frame.contains(&main.center()))
@@ -215,9 +224,15 @@ impl Screens {
         Self {
             home,
             all: frames,
-            separate_spaces: crate::app::ghostex_capture::platform::screens_have_separate_spaces(),
-            held_by_main,
+            separate_spaces: false,
+            held_by_main: false,
         }
+    }
+
+    /// A window of `size` centred on the main window, which is at `main`.
+    #[cfg(target_os = "linux")]
+    pub(super) fn over_main(&self, main: Bounds<Pixels>, size: Size<Pixels>) -> Bounds<Pixels> {
+        centred(main, size, self.home)
     }
 
     /// The displays a window at `frame` can be shown on.
@@ -451,6 +466,9 @@ pub(crate) fn keep_moved_frame<T: 'static>(
         // other move is.
         if let Some((native, to, scale)) = back {
             crate::app::ghostex_capture::platform::set_window_frame(native, to, scale);
+            #[cfg(target_os = "linux")]
+            super::window_fit::stand_on_its_screen(native, to.map(|side| side * scale), None, cx)
+                .await;
         }
         memory.save();
     }))

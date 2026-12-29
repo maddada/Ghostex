@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Live pages and Settings open on the right screen** (Linux with Hyprland). With two or more screens, one that you had left on another screen could open outside all of them: a short flicker, then nothing. Now it opens where you left it, and over the main window if that screen is gone ([#3243](https://github.com/maddada/Ghostex/issues/3243)).
+
 ## 15.0.0 - 2026-12-29
 
 **Ghostex 15.0.0 is out.** It is a much smaller download, Ghostex Flow is easier to find your way around in, every answer you send from the Inbox has Undo, MP4 videos play in the Browser, Claude needs one sign-in a year on all your computers, and Hey Ghostex sends when you stop talking.
