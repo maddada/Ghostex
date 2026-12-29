@@ -6,7 +6,7 @@ set -euo pipefail
 # Usage: macos-installer-permission-check.sh <older published .dmg> <installer.dmg> <report folder>
 #
 # For a throwaway Mac only (the installer workflow's runner). The older release comes first, because over the same
-# version the installer would put back the very same app. Settings > System > macOS Permissions has Allow pressed for the
+# version the installer would put back the very same app. Settings > System > Permissions has Allow pressed for the
 # microphone, then Allow in macOS's own question. After the installer replaced Ghostex, the new one has to find the
 # microphone allowed without a question. Taking the permission away at the end has to show too: without that, "allowed"
 # would prove nothing.
@@ -183,15 +183,12 @@ function run(argv) {
 JS
 }
 
-# The welcome of a first start keeps the Permissions page's answers to itself while it is open. It can take a while to come.
-close_welcome() {
-	local started=$SECONDS skip=""
-	while [[ -z "$skip" ]] && ((SECONDS - started < 60)); do
-		sleep 1
-		skip="$(words 'Skip for now' 'Skip for now' || true)"
-	done
-	# shellcheck disable=SC2086
-	[[ -z "$skip" ]] || { click $skip; sleep 2; }
+# As on a Mac where Ghostex is in use: the first setup is done. It has no Skip, and while it is open it keeps the
+# Permissions page's answers to itself. Ghostex reads this file at its start (GpuiFirstRunOnboardingState).
+finish_the_setup() {
+	local state="$HOME/Library/Application Support/Ghostex/State"
+	mkdir -p "$state"
+	echo '{"firstLaunchSetupComplete":true}' >"$state/gpui-first-run-onboarding-state.json"
 }
 
 open_permissions_page() {
@@ -221,11 +218,11 @@ swiftc -O -o "$WORK/words" "$WORK/words.swift" >>"$REPORT/details.txt" 2>&1 || g
 hdiutil attach -quiet -nobrowse -readonly -mountpoint "$WORK/older" "$OLDER"
 rm -rf "$APP"
 ditto "$WORK/older/Ghostex.app" "$APP"
+finish_the_setup
 open "$APP"
 wait_for_ghostex "" || give_up "before: the older Ghostex did not open"
 OLD_VERSION="$(version)"
 "$CLI" create-session kept --no-project --start --cwd "$WORK/project" >>"$REPORT/details.txt" 2>&1
-close_welcome
 open_permissions_page
 STATE="$(microphone 'Not allowed')"
 [[ "$STATE" == 'Not allowed' ]] || give_up "before: the page says \"$STATE\" about the microphone in Ghostex $OLD_VERSION"
