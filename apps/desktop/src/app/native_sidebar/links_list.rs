@@ -236,7 +236,7 @@ fn suggestions_shown(count: usize, all_suggested: bool) -> usize {
 
 /// A button's tooltip that opens under the button (above it where there is no room) instead of at
 /// the pointer, which is on the button, so it never covers the button it names.
-trait TooltipUnder: StatefulInteractiveElement + ParentElement + Sized {
+trait TooltipUnder: gpui::StatefulInteractiveElement + gpui::ParentElement + Sized {
     fn tooltip_under(self, text: impl Into<String>) -> Self {
         let text = text.into();
         let button = Rc::new(Cell::new(Bounds::<Pixels>::default()));
