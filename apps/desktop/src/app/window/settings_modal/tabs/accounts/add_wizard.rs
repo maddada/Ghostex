@@ -501,6 +501,7 @@ impl AccountsTab {
         result: Result<Value, String>,
         cx: &mut Context<Self>,
     ) {
+        let there = self.shown_machine_name(cx).is_some();
         let Some(step) = self
             .cli_login
             .as_mut()
@@ -515,7 +516,11 @@ impl AccountsTab {
                 let state = answer["cliLogin"].clone();
                 // Grok Build opens the browser itself; Copilot's GitHub page and Antigravity's
                 // Google page open here, once, when this step started the login.
-                let own = step.started && state["startedFrom"] == "settings";
+                // A Switch Google account on another computer is that computer's: one on 15.0.0
+                // still sends its page, which never opens here.
+                let own = step.started
+                    && state["startedFrom"] == "settings"
+                    && !(there && state["switching"] == true);
                 open = state["url"]
                     .as_str()
                     .filter(|url| url.starts_with("https://"))

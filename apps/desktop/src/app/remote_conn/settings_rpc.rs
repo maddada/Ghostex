@@ -365,8 +365,10 @@ pub(crate) fn settings_remote_params(path: &str, params: &Value) -> Option<Value
     }
     let mut shaped = Map::new();
     for (key, value) in params {
-        // An account that isn't saved yet has no id: `null` crosses as a key left out.
-        if !keys.contains(&key.as_str()) || (accounts && value.is_null()) {
+        // An account that isn't saved yet has no id, and a step without a pasted code no input:
+        // their `null` crosses as a key left out.
+        let left_out = accounts && value.is_null() && matches!(key.as_str(), "accountId" | "input");
+        if left_out || !keys.contains(&key.as_str()) {
             continue;
         }
         let allowed = match value {
@@ -668,6 +670,7 @@ mod tests {
             cross(json!({ "operation": "usageSignInStart", "owner": "me", "provider": "cursor" })),
             None
         );
+        assert_eq!(cross(json!({ "operation": "update", "name": null })), None);
         for operation in [
             "switchAntigravityAccount",
             "signInAntigravity",
