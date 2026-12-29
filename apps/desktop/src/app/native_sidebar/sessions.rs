@@ -304,8 +304,10 @@ impl GhostexGpuiApp {
         // A worker's row draws no status dot but the yellow working one while its thread works
         // (`worker_working_dot`, CDXC:Coordinators 2026-12-07 in gx-core view.rs
         // `SessionRow::is_worker`): its coordinator's row shows what needs the user.
-        let hides_status = session.hides_status;
-        let worker_working_dot = hides_status && session.worker_working_dot;
+        // Ghostex AI's one row draws another computer's more urgent dot in place of its own.
+        let elsewhere_dot = session.elsewhere_dot;
+        let hides_status = session.hides_status || elsewhere_dot.is_some();
+        let worker_working_dot = session.hides_status && session.worker_working_dot;
         let optimistic_pings = super::status::OptimisticSidebarPings::get(&session.session_id, cx);
         let server_pending_questions = session
             .details
@@ -520,6 +522,7 @@ impl GhostexGpuiApp {
             && !failed
             && !quota_waiting
             && !worker_working_dot
+            && elsewhere_dot.is_none()
             && (timer.is_some()
                 || (show_time
                     && session.activity != "working"
@@ -530,6 +533,12 @@ impl GhostexGpuiApp {
         }
         if approval {
             trailing.push(super::status::approval_indicator(scale));
+        }
+        // Like the row's own: a finished one gives way to the hover buttons.
+        if let Some(status) = elsewhere_dot
+            && !(buttons_shown && status == ghostex_gx_core::TileStatus::Attention)
+        {
+            trailing.push(super::status::elsewhere_indicator(status, scale));
         }
         if question {
             trailing.push(super::status::question_indicator(
@@ -559,6 +568,7 @@ impl GhostexGpuiApp {
             },
             if approval { "waiting for approval" } else { "" },
             if question { "needs an answer" } else { "" },
+            elsewhere_dot.map_or("", super::status::elsewhere_words),
             time.as_str(),
         ]
         .into_iter()

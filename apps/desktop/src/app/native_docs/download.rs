@@ -1,7 +1,10 @@
-//! Download for a file on another computer, from Files and from a chat: the file goes to this
-//! computer's Downloads folder, with a toast that counts it in (Cancel) and then shows where it is
-//! (Show in Folder).
+//! Download, wherever the app shows a file (a chat, the picture viewers, Files, Media Gen): the
+//! file goes to this computer's Downloads folder, from another computer or from where it is on this
+//! one, with a toast that counts it in (Cancel) and then shows where it is (Show in Folder).
 //! `download_transfer.rs` moves the bytes.
+//!
+//! CDXC:Docs 2026-12-29 DECISION:
+//! User: "make sure for all videos/images/audio/pdf etc media we have button to download (to download on another machine if the chat is on another machine, or to copy the file to my downloads folder no matter where they are so i can find the files i care about". A file on this computer has Download too, beside Show in Folder: it is copied to Downloads. This supersedes the rule that only a file of another computer had Download.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -11,12 +14,13 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ghostex_gx_chat_core::composer::links::private_secret_file;
 use ghostex_i18n::{tr, tr_args};
 use gpui::{Context, WeakEntity};
 use serde_json::{Value, json};
 
 pub(crate) use super::download_transfer::{DownloadError, DownloadProgress};
-use super::download_transfer::{DownloadSource, RemoteFile, download};
+use super::download_transfer::{DownloadSource, RemoteFile, copy_here, download, save_here};
 use super::entry::is_review_path;
 use crate::app::consts::GPUI_PROJECT_CONTRACT_STRING_MAX_CHARS;
 use crate::app::helpers::agents_hub::agent_hook_status::*;
@@ -26,7 +30,10 @@ use crate::app::helpers::remote::ide_open::*;
 use crate::app::helpers::remote::types::GpuiRemoteAttachSessionKey;
 use crate::app::helpers::remote::websocket_presentation::*;
 use crate::app::native_chat::file_actions::chat_file_can_download;
-use crate::app::session_chat_context_menu::{gpui_chat_file_url_path, gpui_remote_chat_file_place};
+use crate::app::session_chat_context_menu::{
+    gpui_chat_file_url_path, gpui_remote_chat_file_place, resolve_session_chat_file,
+    session_chat_file_resolution_error_message,
+};
 use crate::app::window::toast::{
     GPUI_APP_TOAST_DEFAULT_DURATION_MS, GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel,
     GpuiChatUndoToast,
@@ -65,13 +72,32 @@ fn progress_line(progress: &DownloadProgress, computer: &str) -> String {
     }
 }
 
-/// One file to bring here.
+/// One file of another computer to bring here.
 struct FileDownload {
     /// Which download it is among the running ones.
     key: String,
     machine_id: String,
     project_id: String,
     place: DownloadPlace,
+}
+
+/// A file as Files shows it, with where it was then: Files may show another project by the time
+/// Download is pressed (the large picture view stays open over it).
+#[derive(Clone)]
+pub(crate) struct DocsDownload {
+    key: String,
+    /// As Files names it.
+    path: String,
+    place: DocsPlace,
+}
+
+#[derive(Clone)]
+enum DocsPlace {
+    Here(PathBuf),
+    There {
+        machine_id: String,
+        project_id: String,
+    },
 }
 
 pub(crate) enum DownloadPlace {
@@ -83,6 +109,13 @@ pub(crate) enum DownloadPlace {
 
 fn chat_download_key(machine_id: &str, project_id: &str, path: &str) -> String {
     format!("chat\n{machine_id}\n{project_id}\n{path}")
+}
+
+/// The Downloads folder, or the home folder without one.
+fn downloads_folder() -> PathBuf {
+    let home = gpui_home_dir();
+    let downloads = home.join("Downloads");
+    if downloads.is_dir() { downloads } else { home }
 }
 
 /// Whether a chat's file is on its way here now.
@@ -172,14 +205,23 @@ fn toast(
 }
 
 impl GhostexGpuiApp {
-    /// Whether Files offers Download for the file at `path`: one inside a project on another
-    /// computer (a file on this computer has Show in Folder instead).
+    /// Whether Files offers Download for the file at `path`: any file of this computer, and one
+    /// inside a project on another computer. A private lock-link file never has it.
     pub(crate) fn native_docs_can_download(&self, path: &str) -> bool {
         let outside_project = path.starts_with(['/', '~', '\\']) || path.get(1..2) == Some(":");
-        !outside_project
+        let private = self.native_docs.project.as_ref().is_some_and(|project| {
+            private_secret_file(&project.absolute_path(Path::new(path)).to_string_lossy())
+        });
+        !private
+            && !private_secret_file(path)
             && !is_review_path(path)
             && !super::published_page::is_page_path(path)
-            && self.native_docs_remote_target().is_some()
+            && (!outside_project || !self.native_docs_on_another_computer())
+    }
+
+    /// Whether the project Files shows is on another computer.
+    pub(crate) fn native_docs_on_another_computer(&self) -> bool {
+        self.native_docs_remote_target().is_some()
     }
 
     fn native_docs_download_key(&self, path: &str) -> String {
@@ -198,51 +240,157 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Downloads `path`, or cancels its download when one is running. Unsaved edits are saved
-    /// first, so the copy has what the editor shows.
+    /// The download of `path` as Files shows it now, when it offers one.
+    pub(crate) fn native_docs_download_of(&self, path: &str) -> Option<DocsDownload> {
+        if !self.native_docs_can_download(path) {
+            return None;
+        }
+        let place = match self.native_docs_remote_target() {
+            Some((reference, _)) => DocsPlace::There {
+                machine_id: reference.remote_machine_id,
+                project_id: reference.project_id,
+            },
+            None => {
+                let project = self.native_docs.project.as_ref()?;
+                DocsPlace::Here(project.absolute_path(Path::new(path)))
+            }
+        };
+        Some(DocsDownload {
+            key: self.native_docs_download_key(path),
+            path: path.to_string(),
+            place,
+        })
+    }
+
     pub(crate) fn native_docs_download(&mut self, path: &str, cx: &mut Context<Self>) {
-        let key = self.native_docs_download_key(path);
-        if cancel_running(&key) {
+        if let Some(file) = self.native_docs_download_of(path) {
+            self.native_docs_start_download(file, cx);
+        }
+    }
+
+    /// Downloads `file`, or cancels its download when one is running. Unsaved edits are saved
+    /// first, so the copy has what the editor shows.
+    pub(crate) fn native_docs_start_download(
+        &mut self,
+        file: DocsDownload,
+        cx: &mut Context<Self>,
+    ) {
+        if cancel_running(&file.key) {
             return;
         }
-        let dirty = self
-            .native_docs
-            .document(path)
-            .is_some_and(|document| document.dirty);
+        // Only while Files still shows that project is a document of this name the same file.
+        let dirty = self.native_docs_download_key(&file.path) == file.key
+            && self
+                .native_docs
+                .document(&file.path)
+                .is_some_and(|document| document.dirty);
         if dirty {
-            let saved = path.to_string();
-            self.native_docs_save(path, cx, move |this, cx| {
-                this.native_docs_start_download(saved, key, cx)
-            });
+            let path = file.path.clone();
+            self.native_docs_save(&path, cx, move |this, cx| this.bring_docs_file(file, cx));
         } else {
-            self.native_docs_start_download(path.to_string(), key, cx);
+            self.bring_docs_file(file, cx);
         }
     }
 
-    fn native_docs_start_download(&mut self, path: String, key: String, cx: &mut Context<Self>) {
-        let Some((reference, _)) = self.native_docs_remote_target() else {
-            return;
-        };
-        let file = FileDownload {
-            key,
-            machine_id: reference.remote_machine_id,
-            project_id: reference.project_id,
-            place: DownloadPlace::Files(path),
-        };
-        self.start_file_download(file, cx);
+    fn bring_docs_file(&mut self, file: DocsDownload, cx: &mut Context<Self>) {
+        let DocsDownload { key, path, place } = file;
+        match place {
+            DocsPlace::Here(file) => self.start_local_copy(key, file, cx),
+            DocsPlace::There {
+                machine_id,
+                project_id,
+            } => self.start_file_download(
+                FileDownload {
+                    key,
+                    machine_id,
+                    project_id,
+                    place: DownloadPlace::Files(path),
+                },
+                cx,
+            ),
+        }
     }
 
-    /// Download on a file of a chat on another computer (native_chat/file_actions.rs), or its
-    /// cancel while it runs.
+    /// Download on a file of a chat (native_chat/file_actions.rs), or its cancel while it runs.
+    /// `near` are the folders a click on it looks in too (`open_session_chat_file_near`).
     pub(crate) fn download_session_chat_file(
         &mut self,
         session_id: TerminalSessionId,
         path: &str,
+        near: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) {
         if let Some(session) = self.remote_chat_file_key(session_id) {
             self.download_chat_file(session, path, cx);
+            return;
         }
+        let context = match self.session_chat_file_resolution_context(session_id) {
+            Ok(context) => context.with_near_folders(near),
+            Err(error) => {
+                self.download_failed_toast(session_chat_file_resolution_error_message(error), cx);
+                return;
+            }
+        };
+        let key = chat_download_key("local", context.project_id(), path);
+        if cancel_running(&key) {
+            return;
+        }
+        let path = match gpui_chat_file_url_path(path.trim()) {
+            Ok(path) => path,
+            Err(reason) => {
+                self.download_failed_toast(reason, cx);
+                return;
+            }
+        };
+        let name = file_name_of(&path);
+        self.run_download(
+            key,
+            name,
+            None,
+            |_| {},
+            move |folder, progress| {
+                let file = resolve_session_chat_file(context, &path).map_err(|error| {
+                    DownloadError::from(session_chat_file_resolution_error_message(error))
+                })?;
+                copy_here(&file.file_path, folder, progress)
+            },
+            cx,
+        );
+    }
+
+    /// Copies `file`, which is on this computer, to Downloads.
+    pub(crate) fn start_local_copy(&mut self, key: String, file: PathBuf, cx: &mut Context<Self>) {
+        if cancel_running(&key) {
+            return;
+        }
+        let name = file_name_of(&file.to_string_lossy());
+        self.run_download(
+            key,
+            name,
+            None,
+            |_| {},
+            move |folder, progress| copy_here(&file, folder, progress),
+            cx,
+        );
+    }
+
+    /// Saves bytes the app holds (a picture without a file, a picture another computer made) in
+    /// Downloads as `name`.
+    pub(crate) fn save_to_downloads(
+        &mut self,
+        name: String,
+        bytes: impl AsRef<[u8]> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let key = format!("bytes\n{}", uuid::Uuid::new_v4());
+        self.run_download(
+            key,
+            name.clone(),
+            None,
+            |_| {},
+            move |folder, progress| save_here(&name, bytes.as_ref(), folder, progress),
+            cx,
+        );
     }
 
     /// A click on a video or sound of another computer that Ghostex can't play: says so, with
@@ -325,7 +473,7 @@ impl GhostexGpuiApp {
         self.start_file_download(file, cx);
     }
 
-    fn download_failed_toast(&mut self, reason: &str, cx: &mut Context<Self>) {
+    pub(crate) fn download_failed_toast(&mut self, reason: &str, cx: &mut Context<Self>) {
         self.dispatch_gpui_workspace_action_toast(
             "error",
             tr("Couldn't download the file"),
@@ -344,11 +492,7 @@ impl GhostexGpuiApp {
         let named = match &place {
             DownloadPlace::Files(path) | DownloadPlace::Chat { path, .. } => path,
         };
-        let name = named
-            .rsplit(['/', '\\'])
-            .next()
-            .unwrap_or(named)
-            .to_string();
+        let name = file_name_of(named);
         let computer = self.download_computer_name(&machine_id);
         let Some(target) = self.gpui_remote_gxserver_request_target(&machine_id) else {
             self.download_failed_toast(tr("Reconnect that computer, then try again."), cx);
@@ -358,6 +502,41 @@ impl GhostexGpuiApp {
         let target = Arc::new(Mutex::new(Some(target)));
         let additional_docs_folders =
             gpui_manage_additional_docs_folders_text(&self.sidebar_runtime_settings_snapshot);
+        let reached = target.clone();
+        self.run_download(
+            key,
+            name,
+            Some(computer),
+            move |this| {
+                let now = this.gpui_remote_gxserver_request_target(&machine_id);
+                *reached.lock().unwrap_or_else(|error| error.into_inner()) = now;
+            },
+            move |folder, progress| {
+                bring_file(
+                    &place,
+                    &project_id,
+                    &target,
+                    &additional_docs_folders,
+                    folder,
+                    progress,
+                )
+            },
+            cx,
+        );
+    }
+
+    /// Runs `save` (Downloads folder, progress) off the main thread as the download `key`, with its
+    /// toasts. `computer` is the other computer the file comes from; `each_time` runs every
+    /// [`PROGRESS_EVERY`] meanwhile.
+    fn run_download(
+        &mut self,
+        key: String,
+        name: String,
+        computer: Option<String>,
+        each_time: impl Fn(&Self) + 'static,
+        save: impl FnOnce(&Path, &DownloadProgress) -> Result<PathBuf, DownloadError> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let toast_id = format!("files-download-{}", uuid::Uuid::new_v4());
         let progress = Arc::new(DownloadProgress::default());
         RUNNING.with(|running| running.borrow_mut().insert(key.clone(), progress.clone()));
@@ -372,7 +551,7 @@ impl GhostexGpuiApp {
         let title = tr_args("Downloading {name}", &[("name", &name)]);
         let running_toast = {
             let (toast_id, progress) = (toast_id.clone(), progress.clone());
-            let computer = computer.clone();
+            let computer = computer.clone().unwrap_or_default();
             move || {
                 toast(
                     &toast_id,
@@ -383,38 +562,32 @@ impl GhostexGpuiApp {
                 )
             }
         };
-        self.upsert_gpui_app_toast(running_toast(), cx);
+        // A copy on this computer is mostly done before anyone could read this toast.
+        let mut shown = computer.is_some();
+        if shown {
+            self.upsert_gpui_app_toast(running_toast(), cx);
+        }
         self.native_docs_notify(cx);
 
         let task = {
-            let (progress, target) = (progress.clone(), target.clone());
-            cx.background_executor().spawn(async move {
-                let home = gpui_home_dir();
-                let downloads = home.join("Downloads");
-                let folder = if downloads.is_dir() { downloads } else { home };
-                bring_file(
-                    &place,
-                    &project_id,
-                    &target,
-                    &additional_docs_folders,
-                    &folder,
-                    &progress,
-                )
-            })
+            let progress = progress.clone();
+            cx.background_executor()
+                .spawn(async move { save(&downloads_folder(), &progress) })
         };
 
         // Counts the bytes in while the toast is up; one the person closed stays closed.
         let (counting_id, counting) = (toast_id.clone(), progress.clone());
         let counting_key = key.clone();
-        let counting_machine = machine_id.clone();
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(PROGRESS_EVERY).await;
                 let going = this.update(cx, |this, cx| {
                     let going = download_is_running(&counting_key, &counting);
-                    let reached = this.gpui_remote_gxserver_request_target(&counting_machine);
-                    *target.lock().unwrap_or_else(|error| error.into_inner()) = reached;
-                    if going && this.app_toasts.iter().any(|toast| toast.id == counting_id) {
+                    each_time(this);
+                    if going
+                        && (!shown || this.app_toasts.iter().any(|toast| toast.id == counting_id))
+                    {
+                        shown = true;
                         this.upsert_gpui_app_toast(running_toast(), cx);
                     }
                     going
@@ -436,10 +609,8 @@ impl GhostexGpuiApp {
                         let name = saved.file_name().unwrap_or_default().to_string_lossy();
                         let folder = saved.parent().and_then(|folder| folder.file_name());
                         let folder = folder.unwrap_or_default().to_string_lossy();
-                        let (title, saved_to) = (
-                            tr_args("Downloaded {name}", &[("name", &name)]),
-                            tr_args("Saved to {folder}", &[("folder", &folder)]),
-                        );
+                        let title = tr_args("Saved to {folder}", &[("folder", &folder)]);
+                        let name = name.into_owned();
                         let app = cx.weak_entity();
                         let show: Rc<dyn Fn(&mut gpui::App)> = Rc::new(move |cx| {
                             if let Err(error) = gpui_reveal_path_in_finder(&saved) {
@@ -457,7 +628,7 @@ impl GhostexGpuiApp {
                             &toast_id,
                             GpuiAppToastLevel::Success,
                             title,
-                            saved_to,
+                            name,
                             Some((tr("Show in Folder"), show)),
                         )
                     }
@@ -469,7 +640,12 @@ impl GhostexGpuiApp {
                         &toast_id,
                         GpuiAppToastLevel::Error,
                         tr_args("Couldn't download {name}", &[("name", &name)]),
-                        error.reason(&computer),
+                        match (&computer, &error) {
+                            (None, DownloadError::NotFound) => {
+                                tr("The file was moved or deleted.").to_string()
+                            }
+                            _ => error.reason(computer.as_deref().unwrap_or_default()),
+                        },
                         None,
                     ),
                 };
@@ -478,6 +654,12 @@ impl GhostexGpuiApp {
         })
         .detach();
     }
+}
+
+/// The last part of a path as any computer writes it.
+fn file_name_of(path: &str) -> String {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    name.to_string()
 }
 
 /// Saves the file at `place` on another computer in `folder`. Blocking. `target` is that computer
