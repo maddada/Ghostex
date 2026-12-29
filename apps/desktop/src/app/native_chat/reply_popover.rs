@@ -1313,11 +1313,19 @@ pub(super) fn answer_pill(question: &QuestionReply) -> Option<String> {
 }
 
 impl NativeChatView {
-    /// The answers ticked in the Choices menu of what `question` replies to, and not sent yet.
+    /// The answers ticked in the Choices menu of what `question` replies to, and not sent yet. One
+    /// its agent took off the question since is left out, as the menu does: gxserver would refuse it
+    /// each time, with no box to clear it.
     pub(super) fn ticked_for(&self, question: &QuestionReply) -> Vec<String> {
-        (question.work.as_ref())
-            .and_then(|(_, key)| self.board.ask_picks.get(key).cloned())
-            .unwrap_or_default()
+        let Some((_, key)) = &question.work else {
+            return Vec::new();
+        };
+        let rows = self.snapshot["workDock"]["rows"].as_array();
+        let row = (rows.into_iter().flatten()).find(|row| row["key"] == key.as_str());
+        match row.and_then(|row| row["buttons"].as_array()) {
+            Some(answers) => self.ask_ticks(answers),
+            None => self.board.ask_picks.get(key).cloned().unwrap_or_default(),
+        }
     }
 }
 
