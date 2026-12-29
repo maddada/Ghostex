@@ -12,7 +12,8 @@ use std::collections::{BTreeMap, HashSet};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 
-use super::records::{now_iso, SessionKey};
+use super::records::{now_iso, sql_error, SessionKey};
+use crate::domain::DomainStateError;
 use crate::session_chat::{SessionChatBlock, SessionChatMessage, SessionChatRole};
 use ghostex_gx_chat_core::session::appended_notes::{
     drift_reminder, DriftSlip, CONTEXT_COMPACTED_NOTE,
@@ -141,6 +142,31 @@ fn read_record(db: &Connection, key: &SessionKey) -> Option<DriftRecord> {
     .flatten()
     .and_then(|text| serde_json::from_str::<Value>(&text).ok())
     .map(|value| DriftRecord::from_value(&value))
+}
+
+/// Moves a coordinator's drift-reminder record from `from` to `to` inside the caller's write
+/// transaction, replacing any stale row at `to` and removing `from`'s row.
+pub fn carry_coordinator_drift(
+    db: &Connection,
+    from: &SessionKey,
+    to: &SessionKey,
+) -> Result<(), DomainStateError> {
+    if from == to {
+        return Ok(());
+    }
+    let from_key = metadata_key(from);
+    let to_key = metadata_key(to);
+    db.execute("DELETE FROM metadata WHERE key = ?1", [&to_key])
+        .map_err(sql_error)?;
+    db.execute(
+        "INSERT INTO metadata (key, value, updatedAt) \
+         SELECT ?2, value, ?3 FROM metadata WHERE key = ?1",
+        rusqlite::params![&from_key, &to_key, now_iso()],
+    )
+    .map_err(sql_error)?;
+    db.execute("DELETE FROM metadata WHERE key = ?1", [&from_key])
+        .map_err(sql_error)?;
+    Ok(())
 }
 
 /// Records that a Ghostex-initiated compaction just completed on `key`, ensuring the very next

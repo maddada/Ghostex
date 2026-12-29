@@ -78,7 +78,13 @@ fn status_line(member: &Listed, about: &Value, my_name: &str, added_by: &[String
         return "Online".into();
     }
     match about["agents"].as_str() {
-        Some("vetoed") => "Online · off in its connection settings".into(),
+        Some("vetoed") => match about["blockedBy"].as_str() {
+            Some(entry) => ghostex_i18n::tr_args(
+                "Online · blocked by “{entry}” in Saved computers",
+                &[("entry", entry)],
+            ),
+            None => "Online · off in its connection settings".into(),
+        },
         Some("checking") => "Checking…".into(),
         Some("unset" | "offHere") => format!("Online · turn on {my_name} too"),
         _ => "Online".into(),

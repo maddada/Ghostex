@@ -22,13 +22,12 @@ use serde_json::Value;
 
 use super::menus::{MenuItems, MenuPlace, item_menu};
 use super::page::{InboxPage, ListedRow, session_of};
-use super::parts::{
-    COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, icon_button, small_button,
-};
+use super::parts::{COMMAND_TEXT, ROW_TEXT, age, at, icon_at, icon_button, small_button};
 use crate::app::gx_store::{InboxWrite, done_words};
 use crate::app::native_chat::fonts::label_width;
 use crate::app::native_chat::{
-    AGE_WIDTH, COMMENT_ICON, DISMISS_ICON, QUEUE_ICON, mark_text, rating_mark, rest_mark,
+    AGE_WIDTH, COMMENT_ICON, DISMISS_ICON, QUEUE_ICON, mark_text, rating_mark, rating_of,
+    repeat_mark, rest_mark,
 };
 use crate::app::native_sidebar::status::{APPROVAL_COLOR, QUESTION_COLOR};
 use crate::app::screenshot_mode::{masked_command, masked_string};
@@ -114,6 +113,33 @@ pub(super) fn mark(row: &Value, p: &ModalPalette) -> (&'static str, Rgba) {
     }
 }
 
+/// A suggestion's rating, as in its chat; `place` tells the lists apart that show the row `key`.
+pub(super) fn row_rating(
+    place: &str,
+    key: &str,
+    row: &Value,
+    p: &ModalPalette,
+) -> Option<gpui::AnyElement> {
+    rating_mark(
+        format!("{place}-{key}"),
+        row,
+        at(ROW_TEXT),
+        hsla(p.foreground),
+        hsla(p.muted),
+        p.light,
+    )
+}
+
+/// How often a suggestion came up ("x3"), left of its rating.
+pub(super) fn row_repeats(
+    place: &str,
+    key: &str,
+    row: &Value,
+    p: &ModalPalette,
+) -> Option<gpui::AnyElement> {
+    repeat_mark(format!("{place}-{key}"), row, at(ROW_TEXT), hsla(p.muted))
+}
+
 /// The word in front of a suggestion's title ("Save time"), as in its chat.
 pub(super) fn suggestion_word(row: &Value, p: &ModalPalette) -> Option<gpui::Div> {
     let word = crate::app::native_chat::suggestion_word(row);
@@ -188,8 +214,6 @@ impl InboxPage {
         } else {
             row["kind"] != "savedAnswer" && row["unread"] == false
         };
-        // How often a suggestion came up, and how many belong with it.
-        let pill = text(row, "count").to_string();
         let from = masked_string(text(row, "from"));
         let detail = match text(review, "what") {
             "" => text(row, "detail"),
@@ -226,9 +250,11 @@ impl InboxPage {
         let more = menu.clone();
         let menu_name = format!("inbox-row-menu-{key}");
         let (press_name, press_menu) = (menu_name.clone(), menu.clone());
-        // At rest its time; its buttons and ⋯ take that place under the pointer or the keyboard.
+        // At rest its time; its buttons and ⋯ take that place under the pointer or the keyboard. A
+        // suggestion's time and rating stay, and its buttons come before them (`rating_mark`).
         let at_rest = self.at_rest(&key, cx);
         let busy = row["busy"] == true;
+        let time_stays = suggestion_word(row, p).is_some() || rating_of(row).is_some();
         let line = v_flex().id(SharedString::from(format!("inbox-row-{key}")));
         let line = self
             .rests(line, &key, cx)
@@ -337,19 +363,6 @@ impl InboxPage {
                             .min_h(at(ROW))
                             .gap_x(at(10.0))
                             .gap_y(at(4.0))
-                            .when(!at_rest && !pill.is_empty(), |line| {
-                                line.child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .px(at(8.0))
-                                        .rounded_full()
-                                        .bg(hsla(p.raised))
-                                        .text_size(at(PILL_TEXT))
-                                        .line_height(at(20.0))
-                                        .text_color(hsla(p.muted))
-                                        .child(pill),
-                                )
-                            })
                             .when(!at_rest && named, |line| {
                                 line.child(
                                     div()
@@ -365,22 +378,6 @@ impl InboxPage {
                                 line.children(rest_mark(row).map(|words| {
                                     mark_text(words, at(ROW_TEXT), hsla(p.foreground))
                                 }))
-                                .children(rating_mark(
-                                    row,
-                                    at(ROW_TEXT),
-                                    hsla(p.muted),
-                                    hsla(p.foreground),
-                                ))
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .min_w(at(AGE_WIDTH))
-                                        .text_right()
-                                        .whitespace_nowrap()
-                                        .text_size(at(ROW_TEXT))
-                                        .text_color(hsla(p.muted))
-                                        .child(age(row["at"].as_i64())),
-                                )
                             })
                             .when(!at_rest || busy, |line| {
                                 line.children(self.row_buttons(project, row, &key, p, cx))
@@ -393,6 +390,20 @@ impl InboxPage {
                                     p,
                                     cx,
                                 ))
+                            })
+                            .when(time_stays || (at_rest && !busy), |line| {
+                                line.children(row_repeats("inbox-repeats", &key, row, p))
+                                    .children(row_rating("inbox-rating", &key, row, p))
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .min_w(at(AGE_WIDTH))
+                                            .text_right()
+                                            .whitespace_nowrap()
+                                            .text_size(at(ROW_TEXT))
+                                            .text_color(hsla(p.muted))
+                                            .child(age(row["at"].as_i64())),
+                                    )
                             }),
                     ),
             );

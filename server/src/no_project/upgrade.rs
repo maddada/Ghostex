@@ -189,10 +189,21 @@ pub(super) fn rekey_sessions(
     to: &str,
     moves: &[(String, String)],
 ) -> Result<(), DomainStateError> {
+    let _threads_guard = crate::coordinators::CoordinatorThreadsWriteGuard::new();
+    let _remote_threads_guard = crate::coordinators::RemoteThreadsWriteGuard::new();
     let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
         .map_err(crate::domain::sql_error)?;
     rekey_rows(&tx, server_id, from, to, moves)?;
     tx.commit().map_err(crate::domain::sql_error)?;
+    drop(_threads_guard);
+    drop(_remote_threads_guard);
+    for (old_id, new_id) in moves {
+        crate::coordinators::finish_coordinator_carry(
+            &(from.to_string(), old_id.clone()),
+            &(to.to_string(), new_id.clone()),
+        );
+    }
+    crate::coordinators::note_work_items_written();
     super::moved_refs::load(db);
     Ok(())
 }
@@ -204,18 +215,22 @@ pub(super) fn rekey_rows(
     to: &str,
     moves: &[(String, String)],
 ) -> Result<(), DomainStateError> {
-    let write = || -> rusqlite::Result<()> {
+    let mut moved_coordinators: Vec<(String, String)> = Vec::new();
+    let mut write = || -> rusqlite::Result<()> {
         let pairs = session_key_columns(db)?;
         db.execute_batch("PRAGMA defer_foreign_keys = ON;")?;
         let now = crate::coordinators::now_iso();
         for (old_id, new_id) in moves {
             for (table, project_column, session_column) in &pairs {
-                db.execute(
+                let updated = db.execute(
                     &format!(
                         "UPDATE \"{table}\" SET \"{project_column}\" = ?1, \"{session_column}\" = ?2 WHERE \"{project_column}\" = ?3 AND \"{session_column}\" = ?4"
                     ),
                     params![to, new_id, from, old_id],
                 )?;
+                if updated > 0 && table == "coordinators" {
+                    moved_coordinators.push((old_id.clone(), new_id.clone()));
+                }
             }
             // The old id stays allocated in `from` too, so no later session there reuses it.
             db.execute(
@@ -226,5 +241,14 @@ pub(super) fn rekey_rows(
         crate::flow_lanes::follow_moved_chats(db, server_id, from, to, moves)?;
         super::moved_refs::record(db, server_id, from, to, moves)
     };
-    write().map_err(crate::domain::sql_error)
+    write().map_err(crate::domain::sql_error)?;
+    for (old_id, new_id) in moved_coordinators {
+        crate::coordinators::carry_coordinator_metadata(
+            db,
+            &(from.to_string(), old_id),
+            &(to.to_string(), new_id),
+            true,
+        )?;
+    }
+    Ok(())
 }

@@ -1575,6 +1575,8 @@ pub fn presentation_capabilities(sidebar_v2_selected: bool) -> Value {
         `awaitingAnswer` promises that this daemon publishes `awaitingAnswer` on a running session holding a question card, so a client may read its absence as "no card". Without the flag the client cannot tell "no card" from "too old to say".
         */
         "awaitingAnswer": true,
+        // `/api/draftWorktree` looks into a draft before it closes one that was left as unused.
+        "unusedDrafts": true,
         /*
         CDXC:Git 2026-07-29-00:00:
         `sessionGitStatus` promises the `gitStatus` FIELD exists on this
