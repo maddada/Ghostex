@@ -33,6 +33,8 @@ const TIMEOUT: Duration = Duration::from_secs(60);
 pub(super) struct RemoteIntegrations {
     /// The machine's last `status` answer.
     pub(super) status: Option<Value>,
+    /// `status` is this visit's own answer.
+    own_answer: bool,
     pub(super) error: Option<String>,
     pub(super) loading: bool,
     /// The skill whose install or uninstall is in flight, or `<skill>:<agent>` for a Fix.
@@ -54,6 +56,24 @@ impl RemoteIntegrations {
         Self {
             status: super::last_answer(super::PAGE, machine, "status"),
             ..Default::default()
+        }
+    }
+
+    /// Takes the machine's answer. What an earlier visit read makes way when this one can't.
+    fn take(&mut self, result: Result<Value, String>) {
+        self.loading = false;
+        match result {
+            Ok(status) => {
+                self.status = Some(status);
+                self.own_answer = true;
+                self.error = None;
+            }
+            Err(error) => {
+                if !self.own_answer {
+                    self.status = None;
+                }
+                self.error = Some(error);
+            }
         }
     }
 
@@ -106,20 +126,15 @@ impl IntegrationsTab {
                     if page.shown_machine != machine {
                         return;
                     }
-                    page.remote.loading = false;
-                    match result {
-                        Ok(status) => {
-                            super::keep_answer(
-                                super::PAGE,
-                                machine.as_deref(),
-                                "status",
-                                status.clone(),
-                            );
-                            page.remote.status = Some(status);
-                            page.remote.error = None;
-                        }
-                        Err(error) => page.remote.error = Some(error),
+                    if let Ok(status) = &result {
+                        super::keep_answer(
+                            super::PAGE,
+                            machine.as_deref(),
+                            "status",
+                            status.clone(),
+                        );
                     }
+                    page.remote.take(result);
                     on_done(page, cx);
                     cx.notify();
                 });
@@ -562,6 +577,23 @@ impl IntegrationsTab {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn known_integrations_make_way_when_the_first_read_fails() {
+        let known = || RemoteIntegrations {
+            status: Some(json!({ "platform": "linux" })),
+            ..Default::default()
+        };
+        let mut page = known();
+        page.take(Err("no answer".to_string()));
+        assert!(page.status.is_none() && page.error.is_some());
+
+        // A failed install later leaves what this visit read.
+        let mut page = known();
+        page.take(Ok(json!({ "platform": "macos" })));
+        page.take(Err("no answer".to_string()));
+        assert_eq!(page.platform().as_deref(), Some("macos"));
+    }
 
     #[test]
     fn a_skill_row_reads_its_own_entry() {
