@@ -172,6 +172,9 @@ impl GhostexGpuiApp {
         let presentation = self.gx_store.core.presentation();
         let empty = self.islands_open_sessions().find(|session| {
             session.project_key() == project
+                // Not one in a window of its own: that comes forward later than the next letters,
+                // and on some desktops never, so they would be typed in the chat in view here.
+                && self.popped_out_shell_session(session).is_none()
                 && !self.gx_store_did_not_start(session)
                 && presentation
                     .session(session)
