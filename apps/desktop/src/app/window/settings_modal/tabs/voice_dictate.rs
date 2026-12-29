@@ -60,6 +60,9 @@ const DICTATE_HOTKEY_ID: &str = "toggleDictation";
 pub(crate) struct DictateState {
     /// `/api/readDictateSettings`' answer, `None` until it arrived.
     answer: Option<Value>,
+    /// The first answer, while Hex is asked whether Remove Hex has a row: both show at once, so
+    /// that row pushes nothing down (CDXC:Settings 2026-12-29 in fields/steady.rs).
+    held: Option<Value>,
     /// The machine `answer` is from (`None`: this computer).
     machine: Option<String>,
     read_error: Option<String>,
@@ -79,6 +82,7 @@ impl DictateState {
     pub(crate) fn new(cx: &mut Context<VoiceAgentTab>) -> Self {
         Self {
             answer: None,
+            held: None,
             machine: None,
             read_error: None,
             action_error: None,
@@ -135,9 +139,9 @@ impl VoiceAgentTab {
         );
         // What the last answer said shows until this one comes.
         self.dictate.answer = last_answer("dictation", machine.as_deref(), "settings");
-        if self.dictate.machine != machine {
-            self.dictate.hex_removable = None;
-        }
+        self.dictate.hex_removable =
+            last_answer::<Option<u64>>("dictation", machine.as_deref(), "hexRemovable").flatten();
+        self.dictate.held = None;
         self.dictate.machine = machine;
         self.dictate.read_error = None;
         if !self.dictate.devices_requested {
@@ -155,14 +159,36 @@ impl VoiceAgentTab {
 
     fn take_dictate_answer(&mut self, answer: Value, cx: &mut Context<Self>) {
         self.dictate.read_error = None;
+        let installed = matches!(
+            answer["hex"]["state"].as_str(),
+            Some("ready" | "notRunning")
+        );
+        if installed && self.dictate.answer.is_none() {
+            self.dictate.held = Some(answer);
+        } else {
+            self.show_dictate_answer(answer);
+        }
+        self.read_hex_removable(installed, cx);
+    }
+
+    fn show_dictate_answer(&mut self, answer: Value) {
         keep_answer(
             "dictation",
             self.dictate.machine(),
             "settings",
             answer.clone(),
         );
+        self.dictate.held = None;
         self.dictate.answer = Some(answer);
-        self.read_hex_removable(cx);
+    }
+
+    /// What Remove Hex would free, or that it has no row; the answer that waited for it shows now.
+    fn take_hex_removable(&mut self, bytes: Option<u64>) {
+        keep_answer("dictation", self.dictate.machine(), "hexRemovable", bytes);
+        self.dictate.hex_removable = bytes;
+        if let Some(answer) = self.dictate.held.take() {
+            self.show_dictate_answer(answer);
+        }
     }
 
     /// Saves part of the settings (`/api/setDictateSettings`), which answers the whole object.
