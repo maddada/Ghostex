@@ -15,7 +15,7 @@
 
 use ghostex_gx_chat_core::{
     ChatContext, ChatCore, ChatFrame, ChatRpcMethod, ChatSnapshotFrame, ChatStateFrame,
-    ConnectionUpdate, Effect, Event, RpcOutcome, StorageKey, Tri, UserAction,
+    ComposerBootRead, ConnectionUpdate, Effect, Event, RpcOutcome, StorageKey, Tri, UserAction,
 };
 use serde_json::{json, Value};
 
@@ -2370,8 +2370,13 @@ fn a_reply_from_the_inbox_of_every_project_is_one_bubble() {
         let mut host = TestHost::new("local");
         host.undo_ms = Some(5_000);
         if told_first {
-            // The chat was opened right after the press: it has no item to answer yet.
+            // The chat was opened right after the press: it is told before it has read anything.
+            host.core.state_mut().core.controller_started = false;
             host.action(answered_in_the_inbox(5_000));
+            host.drive(Event::ComposerBootRead(Box::new(ComposerBootRead {
+                session_key: "local:proj-1:coord-1".into(),
+                ..ComposerBootRead::default()
+            })));
             assert!(host.user_messages().is_empty());
         }
         host.send_snapshot_frame(1, Some("agent-1"), finished_note());
