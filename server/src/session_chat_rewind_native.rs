@@ -60,6 +60,52 @@ fn response_wait(project_id: &str, session_id: &str) -> Duration {
     NATIVE_REWIND_RESPONSE_WAIT
 }
 
+static LATE_REWIND_FAILURES: std::sync::LazyLock<
+    Mutex<HashMap<(String, String), (String, String, String)>>,
+> = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn record_late_failure(project_id: &str, session_id: &str, title: String, detail: String) {
+    if let Ok(mut map) = LATE_REWIND_FAILURES.lock() {
+        map.insert(
+            (project_id.to_string(), session_id.to_string()),
+            (
+                title,
+                detail,
+                chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            ),
+        );
+    }
+}
+
+pub(crate) fn clear_late_failure(project_id: &str, session_id: &str) {
+    if let Ok(mut map) = LATE_REWIND_FAILURES.lock() {
+        map.remove(&(project_id.to_string(), session_id.to_string()));
+    }
+}
+
+/// Non-blocking chat notice explaining a detached rewind that failed after the HTTP request
+/// already returned in-progress.
+pub(crate) fn late_failure_notice(
+    project_id: &str,
+    session_id: &str,
+) -> Option<crate::session_chat_notice::SessionChatTerminalNotice> {
+    let (title, detail, detected_at) = LATE_REWIND_FAILURES
+        .lock()
+        .ok()?
+        .get(&(project_id.to_string(), session_id.to_string()))?
+        .clone();
+    let mut notice = crate::session_chat_notice::SessionChatTerminalNotice::new(
+        crate::session_chat_notice::SESSION_CHAT_NOTICE_AGENT_NOTE,
+        crate::session_chat_notice::SessionChatTerminalNoticeSeverity::Error,
+        crate::session_chat_notice::SessionChatTerminalNoticeSource::Watchdog,
+        title,
+    )
+    .with_detail(detail)
+    .with_input_blocking(false);
+    notice.detected_at = detected_at;
+    Some(notice)
+}
+
 /// CDXC:SessionChat 2026-12-29 WHY:
 /// GitHub #3118: a Native chat whose process stopped (idle auto-stop or Ghostex restart) failed
 /// `/api/rewindSessionChat` immediately with `"Claude Code isn't connected yet. Try again in a
@@ -69,7 +115,9 @@ fn response_wait(project_id: &str, session_id: &str) -> Duration {
 /// `RewindInFlightGuard`. The HTTP request waits at most 55 s before returning an in-progress
 /// answer; even if it returns early or the client disconnects, the task finishes cleanly with the
 /// full 90 s host timeout instead of rolling back a rewind the host already started or dropping
-/// identity adoption.
+/// identity adoption. If the detached task fails after the request already returned in-progress,
+/// it pauses any messages queued during the rewind BEFORE releasing `RewindInFlightGuard` and
+/// records a chat notice so nothing is sent into the un-rewound conversation.
 pub(super) async fn rewind(
     state: &AppState,
     target: SessionChatSendTarget,
@@ -85,6 +133,7 @@ pub(super) async fn rewind(
     let Some(guard) = RewindInFlightGuard::claim(&target.project_id, &target.session_id) else {
         return Err(agent_busy("A rewind is already running for this session."));
     };
+    clear_late_failure(&target.project_id, &target.session_id);
     not_working(&target.session, label)?;
     // Validate transcript-level eligibility before waking a stopped agent so messages from before
     // a compaction or unknown prompts return their exact error without starting a process.
@@ -100,14 +149,78 @@ pub(super) async fn rewind(
     let task_state = state.clone();
     let task_message_id = message_id.to_string();
     let task_agent = agent.to_string();
-    let (tx, rx) = tokio::sync::oneshot::channel();
+    let (tx, mut rx) = tokio::sync::oneshot::channel();
+    let responder = std::sync::Arc::new(Mutex::new(Some(tx)));
+    let task_responder = responder.clone();
     tokio::spawn(async move {
         let _guard = guard;
         let project_id = target.project_id.clone();
         let session_id = target.session_id.clone();
         let outcome =
             run_detached_rewind(&task_state, target, &task_message_id, &task_agent, label).await;
-        if let Err(ref error) = outcome {
+        let sender = task_responder
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        let undelivered = match sender {
+            Some(tx) => tx.send(outcome).err(),
+            None => Some(outcome),
+        };
+        if let Some(Err(error)) = undelivered {
+            // The HTTP caller already returned in-progress (or disconnected): pause any messages
+            // queued during the rewind BEFORE `_guard` drops so nothing sends into the un-rewound
+            // chat, and surface the reason in the chat.
+            let paths = task_state.paths.clone();
+            let pid_pause = project_id.clone();
+            let sid_pause = session_id.clone();
+            let paused_count = tokio::task::spawn_blocking(move || {
+                open_gxserver_database(&paths)
+                    .ok()
+                    .and_then(|db| {
+                        crate::session_chat_queue::pause_queued_prompts_for_session(
+                            &db, &pid_pause, &sid_pause,
+                        )
+                        .ok()
+                    })
+                    .unwrap_or(0)
+            })
+            .await
+            .unwrap_or(0);
+            let detail = if paused_count > 0 {
+                format!(
+                    "{} Queued messages were paused so nothing was sent before you check.",
+                    error.message
+                )
+            } else {
+                error.message.clone()
+            };
+            record_late_failure(
+                &project_id,
+                &session_id,
+                format!("{label} couldn't go back"),
+                detail,
+            );
+            crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
+                &task_state,
+                &project_id,
+                &session_id,
+            );
+            crate::session_chat_options::forget_session_chat_options(
+                &task_state,
+                &project_id,
+                &session_id,
+            );
+            crate::session_chat_options::schedule_session_chat_option_redetect(
+                &task_state,
+                &project_id,
+                &session_id,
+                Some(&task_agent),
+            );
+            crate::session_chat_follower::request_session_chat_resnapshot(
+                &task_state,
+                &project_id,
+                &session_id,
+            );
             log_session_chat_rewind(
                 LogLevel::Warn,
                 "sessionChatRewindFailed",
@@ -118,32 +231,35 @@ pub(super) async fn rewind(
                     "agent": task_agent,
                     "native": true,
                     "error": error.code,
+                    "pausedQueued": paused_count,
                 }),
-                Some(error.message.clone()),
-            );
-            crate::session_chat_follower::request_session_chat_resnapshot(
-                &task_state,
-                &project_id,
-                &session_id,
+                Some(error.message),
             );
         }
-        let _ = tx.send(outcome);
     });
 
-    match tokio::time::timeout(wait, rx).await {
+    match tokio::time::timeout(wait, &mut rx).await {
         Ok(Ok(outcome)) => outcome,
         Ok(Err(_)) => Err(session_not_running(format!(
             "{label} rewind stopped before it finished. Check the chat before trying again."
         ))),
-        Err(_) => Ok(json!({
-            "ok": true,
-            "inProgress": true,
-            "warning": format!(
-                "{label} is still going back to that message. The chat will update as soon as it finishes."
-            ),
-            "targetMessageId": message_id,
-            "leafId": null,
-        })),
+        Err(_) => {
+            let took = responder.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if took.is_none() {
+                if let Ok(outcome) = rx.try_recv() {
+                    return outcome;
+                }
+            }
+            Ok(json!({
+                "ok": true,
+                "inProgress": true,
+                "warning": format!(
+                    "{label} is still going back to that message. The chat will update as soon as it finishes."
+                ),
+                "targetMessageId": message_id,
+                "leafId": null,
+            }))
+        }
     }
 }
 
@@ -285,6 +401,17 @@ pub(crate) mod test_wake {
     }
 }
 
+fn reload_target(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+) -> Result<SessionChatSendTarget, DomainStateError> {
+    let mut reload_params = Map::new();
+    reload_params.insert("projectId".to_string(), json!(project_id));
+    reload_params.insert("sessionId".to_string(), json!(session_id));
+    resolve_session_chat_send_target(state, &reload_params, "rewindSessionChat")
+}
+
 /// Ensures the Native host for `target` is running and connected with the `"rewind"` capability,
 /// waking a stopped session or healing an exited host first when needed.
 async fn ensure_connected(
@@ -292,34 +419,40 @@ async fn ensure_connected(
     target: SessionChatSendTarget,
     label: &str,
 ) -> Result<SessionChatSendTarget, DomainStateError> {
-    let (pid, sid) = (&target.project_id, &target.session_id);
+    let (pid, sid) = (target.project_id.clone(), target.session_id.clone());
+    // Re-read the row fresh after `validate_before_wake` so a concurrent wake (a send or another
+    // device) that already brought the session to `running` with a live host is never treated as
+    // sleeping.
+    let target = reload_target(state, &pid, &sid)?;
     let running = crate::presentation::effective_lifecycle_state(&target.session) == "running";
-    if running && crate::acp::channel::live(pid, sid, "rewind").is_some() {
+    if running && crate::acp::channel::live(&pid, &sid, "rewind").is_some() {
         return Ok(target);
     }
-    if running && crate::acp::channel::live(pid, sid, "state").is_some() {
+    if running && crate::acp::channel::live(&pid, &sid, "state").is_some() {
         return Err(older_ghostex_error(label));
     }
-    if crate::acp::channel::is_switching(pid, sid) {
+    if crate::acp::channel::is_switching(&pid, &sid) {
         return Err(agent_busy(
             "This chat is switching between Terminal and Native mode. Try again in a moment.",
         ));
     }
-    // A session that just slept may still have its dying host's channel within `LIVE_GRACE` (or a
-    // final in-flight poll); close it before waking so the wait loop only accepts the new host.
+    // Forget any cached channel without banning its instance: if a fresh host just registered
+    // concurrently it will reconnect on its next poll, while a sleeping session proceeds to wake.
     if !running {
-        crate::pi_chat_channel::close_for_session(pid, sid);
+        crate::pi_chat_channel::close_for_session(&pid, &sid);
     }
     #[cfg(test)]
-    let hooked = test_wake::invoke(pid, sid);
+    let hooked = test_wake::invoke(&pid, &sid);
     #[cfg(not(test))]
     let hooked: Option<crate::session_chat_send_wake::WakeOutcome> = None;
 
     if let Some(outcome) = hooked {
-        crate::acp::startup_error::clear(pid, sid);
+        crate::acp::startup_error::clear(&pid, &sid);
         match outcome {
-            crate::session_chat_send_wake::WakeOutcome::Woke
-            | crate::session_chat_send_wake::WakeOutcome::AlreadyWaking => {}
+            crate::session_chat_send_wake::WakeOutcome::Woke => {
+                crate::pi_chat_channel::close_for_session(&pid, &sid);
+            }
+            crate::session_chat_send_wake::WakeOutcome::AlreadyWaking => {}
             crate::session_chat_send_wake::WakeOutcome::Blocked(reason) => {
                 return Err(session_not_running(format!(
                     "This chat is stopped and couldn't start ({reason})."
@@ -331,11 +464,15 @@ async fn ensure_connected(
                 )));
             }
         }
-    } else if crate::session_chat_send_wake::provider_missing(state, pid, sid).await {
-        crate::acp::startup_error::clear(pid, sid);
-        match crate::session_chat_send_wake::wake_session(state, pid, sid).await {
-            crate::session_chat_send_wake::WakeOutcome::Woke
-            | crate::session_chat_send_wake::WakeOutcome::AlreadyWaking => {}
+    } else if crate::session_chat_send_wake::provider_missing(state, &pid, &sid).await {
+        crate::acp::startup_error::clear(&pid, &sid);
+        match crate::session_chat_send_wake::wake_session(state, &pid, &sid).await {
+            crate::session_chat_send_wake::WakeOutcome::Woke => {
+                // Teardown is over once wake finishes; forget any unbanned dying channel (e.g.
+                // from an internal cycle) without banning so only a live host reconnects.
+                crate::pi_chat_channel::close_for_session(&pid, &sid);
+            }
+            crate::session_chat_send_wake::WakeOutcome::AlreadyWaking => {}
             crate::session_chat_send_wake::WakeOutcome::Blocked(reason) => {
                 return Err(session_not_running(format!(
                     "This chat is stopped and couldn't start ({reason})."
@@ -354,9 +491,9 @@ async fn ensure_connected(
                 .await
                 .unwrap_or(true);
         if !host_running {
-            crate::acp::startup_error::clear(pid, sid);
+            crate::acp::startup_error::clear(&pid, &sid);
             if let Some(reason) =
-                crate::session_chat_agent_restart::heal_failed_start(state, pid, sid).await
+                crate::session_chat_agent_restart::heal_failed_start(state, &pid, &sid).await
             {
                 return Err(session_not_running(reason));
             }
@@ -364,28 +501,19 @@ async fn ensure_connected(
     }
     let started = std::time::Instant::now();
     loop {
-        if crate::acp::channel::live(pid, sid, "rewind").is_some() {
-            let mut reload_params = Map::new();
-            reload_params.insert("projectId".to_string(), json!(pid));
-            reload_params.insert("sessionId".to_string(), json!(sid));
-            let reloaded =
-                resolve_session_chat_send_target(state, &reload_params, "rewindSessionChat")?;
+        if crate::acp::channel::live(&pid, &sid, "rewind").is_some() {
+            let reloaded = reload_target(state, &pid, &sid)?;
             if crate::presentation::effective_lifecycle_state(&reloaded.session) == "running" {
                 return Ok(reloaded);
             }
-        } else if crate::acp::channel::live(pid, sid, "state").is_some() {
-            let mut reload_params = Map::new();
-            reload_params.insert("projectId".to_string(), json!(pid));
-            reload_params.insert("sessionId".to_string(), json!(sid));
-            if resolve_session_chat_send_target(state, &reload_params, "rewindSessionChat")
-                .is_ok_and(|reloaded| {
-                    crate::presentation::effective_lifecycle_state(&reloaded.session) == "running"
-                })
-            {
+        } else if crate::acp::channel::live(&pid, &sid, "state").is_some() {
+            if reload_target(state, &pid, &sid).is_ok_and(|reloaded| {
+                crate::presentation::effective_lifecycle_state(&reloaded.session) == "running"
+            }) {
                 return Err(older_ghostex_error(label));
             }
         }
-        if let Some(err) = crate::acp::startup_error::get(pid, sid) {
+        if let Some(err) = crate::acp::startup_error::get(&pid, &sid) {
             return Err(session_not_running(err.message));
         }
         if started.elapsed() >= NATIVE_REWIND_WAKE_TIMEOUT {

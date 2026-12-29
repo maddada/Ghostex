@@ -630,6 +630,7 @@ async fn send_message_attempt(
         }
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
+    crate::session_chat_rewind::native::clear_late_failure(&target.project_id, &target.session_id);
     if (crate::acp::session_is_acp(&target.session)
         || crate::acp::channel::live(&target.project_id, &target.session_id, "send").is_some())
         && !image_paths.is_empty()

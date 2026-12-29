@@ -2312,7 +2312,60 @@ fn set_prompt_paused(
         )
         .map_err(sql_error)?;
         settle_paused_order(db, project_id, session_id, Some((prompt_id, paused)))?;
+        if !paused {
+            crate::session_chat_rewind::native::clear_late_failure(project_id, session_id);
+        }
         Ok(())
+    })
+}
+
+/// Pauses every unpaused queued prompt for `(project_id, session_id)` (used when a detached
+/// rewind fails after returning in-progress, so messages queued while the user expected an earlier
+/// point are never sent into the un-rewound conversation). Returns how many rows were paused.
+pub(crate) fn pause_queued_prompts_for_session(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+) -> Result<usize, DomainStateError> {
+    with_write_tx(db, |db| {
+        let count: i64 = db
+            .query_row(
+                r#"
+                SELECT COUNT(*)
+                FROM session_chat_queued_prompts
+                WHERE projectId = ?1
+                  AND sessionId = ?2
+                  AND state = ?3
+                  AND paused = 0
+                "#,
+                params![project_id, session_id, SESSION_CHAT_QUEUE_STATE_QUEUED],
+                |row| row.get(0),
+            )
+            .map_err(sql_error)?;
+        if count <= 0 {
+            return Ok(0);
+        }
+        let next_version = bump_queue_version(db, project_id, session_id)? as i64;
+        db.execute(
+            r#"
+            UPDATE session_chat_queued_prompts
+            SET paused = 1, updatedAt = ?4, version = ?5
+            WHERE projectId = ?1
+              AND sessionId = ?2
+              AND state = ?3
+              AND paused = 0
+            "#,
+            params![
+                project_id,
+                session_id,
+                SESSION_CHAT_QUEUE_STATE_QUEUED,
+                now_iso(),
+                next_version
+            ],
+        )
+        .map_err(sql_error)?;
+        settle_paused_order(db, project_id, session_id, None)?;
+        Ok(count as usize)
     })
 }
 
