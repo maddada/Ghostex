@@ -332,9 +332,9 @@ impl GhostexGpuiApp {
     }
 
     /// Opens the view in the strip of its project, on screen or not, while the user stays where they
-    /// are: right of `by`, else beside the first pane of the project. One that is open already is
-    /// left alone, wherever it is. Returns whether it opened now, `None` when nothing of the project
-    /// is open.
+    /// are: right of `by`, else beside the pane they are in, else beside the first one of the project.
+    /// One that is open already is left alone, wherever it is. Returns whether it opened now, `None`
+    /// when nothing of the project is open.
     pub(crate) fn islands_open_view_unshown(
         &mut self,
         mode: TitlebarMode,
@@ -361,7 +361,9 @@ impl GhostexGpuiApp {
         let mut of_project = ids.into_iter().filter(of_project).collect::<Vec<_>>();
         // One in a window of its own has no place in the strip.
         of_project.sort_by_key(|id| !in_strip(id));
-        let by = by.or_else(|| of_project.first().copied())?;
+        let here = self.view_project_id() == Some(project_id);
+        let focused = self.islands.focused.filter(|id| here && in_strip(id));
+        let by = by.or(focused).or_else(|| of_project.first().copied())?;
         self.islands_open_view(mode, Some(project_id.to_string()), Some(by), false, cx);
         Some(true)
     }

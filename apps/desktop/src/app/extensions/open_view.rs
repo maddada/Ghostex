@@ -169,7 +169,7 @@ impl GhostexGpuiApp {
                 }
                 if let Some(asked_by) = asked_by {
                     self.upsert_gpui_app_toast(
-                        extension_view_toast(id, &project_id, &title, &asked_by),
+                        extension_view_toast(id, &project_id, &title, &asked_by, false),
                         cx,
                     );
                 }
@@ -204,6 +204,10 @@ impl GhostexGpuiApp {
                 // comes on screen (now, when asked to switch; else whenever the user goes there).
                 let opened = self.add_extension_view_unshown(view, &project_id, by, true, cx)?;
                 if switch_project {
+                    // The user clicked to see it, so it isn't asleep behind Resume.
+                    if let Some(state) = self.project_view_states_by_project.get_mut(&project_id) {
+                        state.active_view_awake = true;
+                    }
                     if !self.dispatch_gpui_menu_bar_project_activation(&project_id, cx) {
                         return Err("The project could not be opened.".to_string());
                     }
@@ -251,8 +255,10 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let title = self.extension_view_title(id);
-        let mut toast = extension_view_toast(id, project_id, &title, &asked_by);
         let flow = self.wants_strip_project();
+        let view = TitlebarMode::Extension(id);
+        let in_view = flow && self.islands_view_on_screen(view, project_id, cx);
+        let mut toast = extension_view_toast(id, project_id, &title, &asked_by, !in_view);
         let here = match flow {
             true => self.view_project_id(),
             false => self.agents_workspace_project_id.as_deref(),
@@ -260,8 +266,7 @@ impl GhostexGpuiApp {
         if here != Some(project_id) {
             toast.description = self.parked_project_title(project_id).map(masked_string);
         }
-        let view = TitlebarMode::Extension(id);
-        if !(flow && self.islands_view_on_screen(view, project_id, cx)) {
+        if !in_view {
             let app = cx.weak_entity();
             let project = project_id.to_string();
             let command = json!({ "showExtensionView": id.as_str(), "projectId": project_id });
@@ -324,6 +329,9 @@ impl GhostexGpuiApp {
     }
 }
 
+/// So many characters fit on a toast's one line beside a button.
+const BESIDE_BUTTON: usize = 34;
+
 /// Says who opened the view. One per view of a project: a new one takes the old one's place, so an
 /// agent in a loop can't fill the screen.
 fn extension_view_toast(
@@ -331,11 +339,22 @@ fn extension_view_toast(
     project_id: &str,
     view: &str,
     asked_by: &ExtensionViewAskedBy,
+    has_button: bool,
 ) -> GpuiAppToast {
     let title = match asked_by {
         ExtensionViewAskedBy::Agent(Some(chat)) => {
             let chat = masked_string(chat.as_str());
-            tr_args("{chat} opened {view}", &[("view", view), ("chat", &chat)])
+            let says =
+                |chat: &str| tr_args("{chat} opened {view}", &[("view", view), ("chat", chat)]);
+            let over = says(&chat).chars().count().saturating_sub(BESIDE_BUTTON);
+            if has_button && over > 0 {
+                // The end of the line is what opened, so a long chat title gives way.
+                let keep = chat.chars().count().saturating_sub(over + 1).max(8);
+                let short: String = chat.chars().take(keep).collect();
+                says(&format!("{}…", short.trim_end()))
+            } else {
+                says(&chat)
+            }
         }
         ExtensionViewAskedBy::Agent(None) => tr_args("An agent opened {view}", &[("view", view)]),
         ExtensionViewAskedBy::Extension => tr_args("{view} opened its view", &[("view", view)]),
