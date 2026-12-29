@@ -1036,18 +1036,21 @@ impl GhostexGpuiApp {
                 cx.spawn(async move |this, cx| {
                     let answer = gx_rpc(remote, "/api/setMainCoordinator", params).await;
                     let _ = this.update(cx, |this, cx| {
-                        let problem = match &answer {
-                            Err(error) => error.message.as_str(),
+                        let (title, problem) = match &answer {
+                            Err(error) => ("Not made main coordinator", error.message.as_str()),
                             // A gxserver from before 15.1 keeps no pick time, so its pick can't
                             // lead a project that is on several computers.
                             Ok(answer) if is_joined && !answer["pickedAt"].is_string() => {
-                                "Update Ghostex on its computer first. This project is on several computers."
+                                (
+                                    "Main only on its own computer",
+                                    "This project is on several computers. Update Ghostex on that one, then make it main again.",
+                                )
                             }
                             Ok(_) => return,
                         };
                         this.dispatch_gpui_app_modal_toast(
                             "warning",
-                            "Not made main coordinator",
+                            title,
                             problem,
                             cx,
                         );
