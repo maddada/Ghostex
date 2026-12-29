@@ -2,7 +2,7 @@
 //!
 //! CDXC:Build 2026-12-29 WHY: a connector test asked a test server's CLI to sign in, and Chrome's first-start window came up on the user's real screen again and again ("i keep getting this"). Three ways led there. The server and `env.sh` kept the caller's display. Without a display `xdg-open` runs `$BROWSER`, and Omarchy's (`omarchy-launch-browser`) starts the browser through `systemd-run --user`, which needs no display variable. And gxserver looks the desktop up in the systemd user manager when it has no display (server/src/platform/linux_desktop_env.rs, which skips that for a test server). So the display variables go, and the programs that open something are stand-ins first on PATH (opener.sh), which write the address down in the server's `opened.log`.
 //! A test with a display of its own names it (`start --display :150`) and is not guessed from DISPLAY: a guess that is wrong once is a window on the user's screen.
-//! A test that needs sound runs `start` with PULSE_SERVER set to a sound server of its own. What gxserver and the app do on the desktop without a program (lock, password prompts, Keep Awake) they refuse themselves: `is_test_server` in server/src/config.rs.
+//! What a test starts itself can have sound: PULSE_SERVER set to a sound server of its own after `env.sh`. What gxserver and the app do on the desktop without a program (lock, password prompts, Keep Awake) they refuse themselves: `is_test_server` in server/src/config.rs.
 //! Not covered: a program called by its full path (`/usr/bin/open`, which the macOS app uses), macOS's own `openURL`, a plain `open` in a session on macOS (gxserver leaves its PATH out there, server/src/zmx/launch.rs, so only BROWSER helps), programs that try the socket `wayland-0` without `WAYLAND_DISPLAY`, and with `--real-home` anything sent over the real session bus.
 //! SEE-ALSO: server/src/ghostex_cli/app_restart.rs (a test copy of the app keeps its own environment).
 
@@ -11,7 +11,7 @@ use std::path::Path;
 
 use super::Server;
 use crate::bail;
-use crate::util::{env_trimmed, Res};
+use crate::util::Res;
 
 const OPENER: &str = include_str!("opener.sh");
 /// The stand-in's own name, which BROWSER points at.
@@ -105,11 +105,10 @@ impl Server {
 
     pub(super) fn screen_environment(&self) -> Vec<(&'static str, String)> {
         let browser = self.openers().join(OPENER_NAME).display().to_string();
-        let sound = env_trimmed("PULSE_SERVER").unwrap_or(format!("unix:{NO_SOUND_SERVER}"));
         // No speakers or microphone either: a test copy's sounds came out of the user's.
         let mut environment = vec![
             ("BROWSER", browser),
-            ("PULSE_SERVER", sound),
+            ("PULSE_SERVER", format!("unix:{NO_SOUND_SERVER}")),
             ("PIPEWIRE_REMOTE", NO_SOUND_SERVER.into()),
         ];
         if let Some(display) = self.display() {
