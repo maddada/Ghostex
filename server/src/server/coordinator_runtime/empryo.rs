@@ -228,6 +228,13 @@ pub(super) fn refresh_thread_screen_waits(
                 return false;
             };
             let agent = crate::session_chat_composer::session_chat_composer_agent_id(&session);
+            // Answered since it was last read (`note_card_over`): nothing else may look for a while.
+            let outdated = !crate::acp::session_is_acp(&session)
+                && crate::session_chat_options::cached_session_chat_screen_state(
+                    state, project_id, session_id,
+                )
+                .read_at
+                .is_some_and(|at| coordinators::needs_new_reading(&key, at));
             // Probe Antigravity threads (which surface permission pickers and quota banners only on
             // screen) as well as screen-only agents, bounded by the detector's own 5s cache TTL.
             if (crate::session_chat_options::session_chat_questions_only_on_screen(
@@ -236,10 +243,11 @@ pub(super) fn refresh_thread_screen_waits(
                 == "working")
                 || agent.as_deref() == Some("antigravity")
                 || watched.contains(&key)
+                || outdated
             {
                 let rev_before = crate::presentation::presentation_revision_write_generation();
                 let write_before = crate::domain::sessions_write_generation();
-                detector.detect_blocking(project_id, session_id, agent.as_deref(), false);
+                detector.detect_blocking(project_id, session_id, agent.as_deref(), outdated);
                 if crate::presentation::presentation_revision_write_generation() != rev_before
                     || crate::domain::sessions_write_generation() != write_before
                 {
@@ -261,12 +269,19 @@ pub(super) fn refresh_thread_screen_waits(
                     session_id,
                 ),
             )
-            .map(|wait| ((project_id.clone(), session_id.clone()), wait))
-            .filter(|(key, wait)| {
-                !(screen.read_at)
-                    .is_some_and(|at| coordinators::is_from_before_answer(key, wait, at))
+            .map(|wait| {
+                let key = (project_id.clone(), session_id.clone());
+                (key, wait, screen.read_at)
             })
         })
+        .collect::<Vec<_>>();
+    // Asked last, so an answer given while the screens were read counts.
+    let waits = waits
+        .into_iter()
+        .filter(|(key, wait, read_at)| {
+            !read_at.is_some_and(|at| coordinators::is_from_before_answer(key, wait, at))
+        })
+        .map(|(key, wait, _)| (key, wait))
         .collect();
     coordinators::replace_thread_screen_waits(waits);
 }

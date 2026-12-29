@@ -1168,6 +1168,13 @@ pub(super) fn note_card_over(thread: &SessionKey) {
     }
 }
 
+/// Whether the thread's last reading, at `read_at`, cannot say what it asks since its card was over,
+/// and its screen has had the time to be redrawn: a prompt that is still up must be listed again soon.
+pub fn needs_new_reading(thread: &SessionKey, read_at: Instant) -> bool {
+    let over = (cards_over().lock().ok()).and_then(|over| over.get(thread).copied());
+    over.is_some_and(|(over, _)| over.elapsed() >= REDRAWN_AFTER && read_at < over + REDRAWN_AFTER)
+}
+
 /// Whether `wait`, on a screen read at `read_at`, is what the thread asked before its card was over.
 pub fn is_from_before_answer(
     thread: &SessionKey,

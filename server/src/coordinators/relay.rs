@@ -673,13 +673,6 @@ pub(super) fn show_card(thread: &RelayKey, current: Option<&Value>) -> bool {
         .is_some_and(|relay| relay.show(current, now_ms()))
 }
 
-/// Whether `card` is another one than the thread's open card.
-pub(super) fn replaces_card(thread: &RelayKey, card: Option<&Value>) -> bool {
-    let relays = relays().lock().unwrap_or_else(PoisonError::into_inner);
-    let live = relays.get(thread).and_then(ThreadRelay::live_key);
-    live.is_some() && live != key_of(card)
-}
-
 /// The thread a row or a card of a coordinator's lists is about.
 pub(super) fn thread_key(row: &Value) -> RelayKey {
     let text = |key: &str| row[key].as_str().unwrap_or_default().to_string();

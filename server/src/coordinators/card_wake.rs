@@ -6,7 +6,7 @@
 use serde_json::Value;
 use tokio::sync::Notify;
 
-use super::relay::{local_key, relay_card, replaces_card, show_card, RelayKey};
+use super::relay::{local_key, relay_card, show_card, RelayKey};
 use crate::server::AppState;
 
 static CARD_CHANGED: Notify = Notify::const_new();
@@ -23,12 +23,12 @@ pub(crate) fn thread_card_changed() {
 pub(crate) fn session_card_changed(state: &AppState, session: &Value) {
     let text = |key: &str| session[key].as_str().unwrap_or_default().to_string();
     let thread = (text("projectId"), text("sessionId"));
-    let relayed = local_key(&thread);
-    let stored = crate::agents::session_chat_prompt_setting(session).is_some();
-    if !stored || replaces_card(&relayed, relay_card(session).as_ref()) {
+    // Not when another card takes its place: a second subagent's request is stored while the first
+    // one's prompt is still on the screen.
+    if crate::agents::session_chat_prompt_setting(session).is_none() {
         super::state::note_card_over(&thread);
     }
-    show(state, &relayed, relay_card(session).as_ref());
+    show(state, &local_key(&thread), relay_card(session).as_ref());
     thread_card_changed();
 }
 
