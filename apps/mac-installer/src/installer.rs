@@ -37,6 +37,13 @@ use std::{
 const GHOSTEX_ID: &str = "com.madda.ghostex.host";
 /// How long Ghostex gets to close before the installer asks the person to do it.
 const CLOSING_TIME: Duration = Duration::from_secs(20);
+/// Trial: how long macOS gets to take in the new Ghostex before it is opened.
+const REGISTERING_TIME: Duration = Duration::from_secs(6);
+
+#[link(name = "CoreServices", kind = "framework")]
+extern "C" {
+    fn LSRegisterURL(url: &objc2_core_foundation::CFURL, update: u8) -> i32;
+}
 
 /// What a worker or a macOS callback hands back to the main thread.
 type Answer<T> = Arc<Mutex<Option<T>>>;
@@ -64,6 +71,8 @@ enum Step {
     Unpacking(Answer<Result<(), Failure>>),
     /// Waiting for a running Ghostex to close.
     Closing(Instant),
+    /// Trial: macOS knows about the new Ghostex and is taking it in.
+    Registering(Instant),
     Opening(Answer<Result<(), String>>),
     Finished,
 }
@@ -297,6 +306,9 @@ impl Installer {
                     self.give_up()
                 }
             }
+            Step::Registering(since) if since.elapsed() > REGISTERING_TIME => {
+                Step::Opening(open(&state.folder.borrow().join(APP_NAME)))
+            }
             Step::Opening(answer) => match taken(&answer) {
                 None => Step::Opening(answer),
                 Some(Ok(())) => self.give_up(),
@@ -350,7 +362,11 @@ impl Installer {
             return self.give_up();
         }
         self.remove_staging();
-        Step::Opening(open(&folder.join(APP_NAME)))
+        if let Some(url) = objc2_core_foundation::CFURL::from_directory_path(&folder.join(APP_NAME))
+        {
+            unsafe { LSRegisterURL(&url, 1) };
+        }
+        Step::Registering(Instant::now())
     }
 
     fn failed(&self, failure: &Failure) -> Step {

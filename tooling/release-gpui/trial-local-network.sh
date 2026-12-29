@@ -5,6 +5,8 @@ set -euo pipefail
 #   same       the older one, with a terminal, closed and opened again
 #   swap       the newer one put in its place without the installer
 #   installer  the newer one through the installer; only the installer's own button is pressed
+#   early      like installer, with one that registers the new app with macOS and waits before it opens it
+#   late       like swap, with the new app registered again every second while it starts
 #   own        Ghostex's own update to the newest release (its updater, download and restart, without its window)
 [[ "${GITHUB_ACTIONS:-}" == true ]] || exit 1
 WAY="$1" OLDER="$2" NEWER="$3" INSTALLER="$4" REPORT="$5"
@@ -58,7 +60,16 @@ watch 50 before
 case "$WAY" in
 same) close; open "$APP" ;;
 swap) close; put "$NEWER"; open "$APP" ;;
-installer)
+late)
+	close
+	put "$NEWER"
+	open "$APP"
+	for _ in {1..14}; do
+		/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" || true
+		sleep 1
+	done
+	;;
+installer | early)
 	hdiutil attach -quiet -noautoopen -readonly -mountpoint "$MOUNT" "$INSTALLER"
 	open "$MOUNT/Install Ghostex.app"
 	sleep 5
