@@ -135,8 +135,13 @@ impl CefBrowser {
         })
     }
 
-    /// The rest of a swipe the page saw the beginning of goes elsewhere.
-    pub fn end_swipe(&self) {
+    /// The rest of a swipe the page saw the beginning of goes elsewhere, or of its `coasting`.
+    pub fn end_swipe(&self, coasting: bool) {
+        let (ended, none) = (OffscreenWheelPhase::Ended, OffscreenWheelPhase::None);
+        let (phase, momentum_phase) = match coasting {
+            true => (none, ended),
+            false => (ended, none),
+        };
         Page(self.browser.borrow().clone()).mouse_wheel(&OffscreenWheelEvent {
             x: 0.0,
             y: 0.0,
@@ -148,8 +153,8 @@ impl CefBrowser {
             wheel_ticks_y: 0.0,
             modifiers: 0,
             precise: true,
-            phase: OffscreenWheelPhase::Ended,
-            momentum_phase: OffscreenWheelPhase::None,
+            phase,
+            momentum_phase,
         });
     }
 }

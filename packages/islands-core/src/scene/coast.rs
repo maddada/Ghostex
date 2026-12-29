@@ -311,8 +311,9 @@ impl Scene {
         if let Some(strip) = self.strips.get_mut(&id) {
             let cam = &mut strip.cam;
             let max = strip.layout.max_cam;
-            // Past an end the strip gave way to the fingers less and less, and only comes back.
-            let past = (cam.value < 0.0 && speed < 0.0) || (cam.value > max && speed > 0.0);
+            // Past an end the strip gave way to the fingers less and less, and only comes back. One
+            // that got its swipe late is still at the end.
+            let past = (cam.value <= 0.0 && speed < 0.0) || (cam.value >= max && speed > 0.0);
             let speed = if past { 0.0 } else { speed };
             let left = (stop - cam.value).abs().max(1.0);
             let on = (speed * way).max(0.0);

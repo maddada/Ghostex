@@ -609,6 +609,8 @@ impl Scene {
                 moving |= strip.cam.step(dt);
             }
         }
+        moving |= self.waits_for_page();
+        moving |= self.catch_up_with_fingers(dt);
         // Fingers that stop fast ones let what is under them wake, which takes one more frame.
         moving |= self.fingers_fly();
         moving |= self.coast_arrives();
@@ -663,7 +665,8 @@ impl Scene {
 
     /// Something is on its way to its place by itself, so it needs frames without any input.
     pub fn gliding(&self) -> bool {
-        !self.side.settled()
+        self.waits_for_page()
+            || !self.side.settled()
             || (!self.swipe.on_lanes() && !self.lane_pos.settled())
             || (!self.pinching && !self.overview.settled())
             || !self.far_scale.settled()

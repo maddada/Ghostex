@@ -78,6 +78,7 @@ impl IslandsStage {
         if self.scene.dragging() {
             self.note_tab_spots();
         }
+        self.swipe_waits_for_page();
         self.driver.moving = self.scene.tick(self.driver.clock);
         if self.driver.moving {
             self.wake(window, cx);

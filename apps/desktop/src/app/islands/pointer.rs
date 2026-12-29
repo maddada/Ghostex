@@ -190,7 +190,7 @@ impl IslandsStage {
             sideways,
             at: self.driver.scrolled_at(),
         });
-        self.swipe_went(route);
+        self.swipe_went(route, phase);
         let taken = route == Route::Taken;
         // Fingers that lift without a swipe send the strip they held on its way too.
         if taken || self.driver.moving || self.scene.gliding() {

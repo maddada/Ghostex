@@ -19,8 +19,19 @@ pub(super) struct Asked {
     page: Rc<CefBrowser>,
     question: PageSwipe,
     at: Instant,
-    /// The page has the swipe's events so far.
-    sees_it: bool,
+    /// The last of the swipe's events, while the page has them all.
+    seen: Option<Phase>,
+}
+
+impl Asked {
+    fn says(&self) -> Sideways {
+        match self.question.uses_it() {
+            Some(true) => Sideways::Content,
+            Some(false) => Sideways::Strip,
+            None if self.at.elapsed() < PATIENCE => Sideways::Asked,
+            None => Sideways::Strip,
+        }
+    }
 }
 
 impl IslandsStage {
@@ -34,6 +45,8 @@ impl IslandsStage {
         cx: &App,
     ) -> Sideways {
         if phase == Phase::Began {
+            // The one before it gets no more time.
+            self.end_waiting_swipe(true);
             self.asked = self.ask_page_under(at, cx);
         }
         let Some(asked) = self.asked.as_ref().filter(|_| phase != Phase::Wheel) else {
@@ -45,22 +58,45 @@ impl IslandsStage {
                 None => Sideways::Strip,
             };
         };
-        match asked.question.uses_it() {
-            Some(true) => Sideways::Content,
-            Some(false) => Sideways::Strip,
-            None if asked.at.elapsed() < PATIENCE => Sideways::Asked,
-            None => Sideways::Strip,
+        asked.says()
+    }
+
+    /// A quick flick can be over before the page has said anything: once it has, or was given its
+    /// time, the swipe goes where it belongs.
+    pub(super) fn swipe_waits_for_page(&mut self) {
+        self.end_waiting_swipe(false);
+    }
+
+    fn end_waiting_swipe(&mut self, now: bool) {
+        if !self.scene.waits_for_page() {
+            return;
+        }
+        let whose = match self.asked.as_ref().map_or(Sideways::Strip, Asked::says) {
+            Sideways::Asked if !now => return,
+            Sideways::Asked => Sideways::Strip,
+            whose => whose,
+        };
+        if self.scene.page_said(whose) == Route::Taken {
+            self.swipe_went(Route::Taken, Phase::Ended);
         }
     }
 
     /// A page the strip takes the swipe from is told that it is over.
-    pub(super) fn swipe_went(&mut self, route: Route) {
-        if let Some(asked) = &mut self.asked {
-            let strips = route == Route::Taken;
-            if strips && asked.sees_it {
-                asked.page.end_swipe();
-            }
-            asked.sees_it = !strips;
+    pub(super) fn swipe_went(&mut self, route: Route, phase: Phase) {
+        let Some(asked) = &mut self.asked else {
+            return;
+        };
+        if route == Route::Content {
+            asked.seen = Some(phase);
+            return;
+        }
+        match asked.seen.take() {
+            // It knows already that the fingers left.
+            None | Some(Phase::Ended) => {}
+            // Where the system doesn't say the phases the page keeps them itself, and ends its own
+            // coasting (`PageScroll`).
+            Some(Phase::Momentum) if !cfg!(target_os = "macos") => {}
+            seen => asked.page.end_swipe(seen == Some(Phase::Momentum)),
         }
     }
 
@@ -83,7 +119,7 @@ impl IslandsStage {
             question: page.ask_about_swipe()?,
             page,
             at: Instant::now(),
-            sees_it: false,
+            seen: None,
         })
     }
 }
