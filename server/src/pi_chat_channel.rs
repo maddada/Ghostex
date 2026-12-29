@@ -65,6 +65,11 @@ static CHANNELS: LazyLock<Mutex<HashMap<ChannelKey, Channel>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static WAITERS: LazyLock<Mutex<HashMap<String, Waiter>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Instances dropped by `close_for_session` (sleep / kill), kept briefly so a dying host's final
+/// in-flight poll cannot re-register its channel after the session already transitioned to sleep.
+const CLOSED_INSTANCE_TTL: Duration = Duration::from_secs(60);
+static CLOSED_INSTANCES: LazyLock<Mutex<HashMap<(ChannelKey, String), Instant>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// What an open channel said about itself on its last poll.
 #[derive(Clone, Debug)]
@@ -146,6 +151,12 @@ pub(crate) fn close_for_session(project_id: &str, session_id: &str) {
         channels.remove(&target)
     };
     if let Some(channel) = removed {
+        if let Some(instance) = channel.instance {
+            let now = Instant::now();
+            let mut closed = lock(&CLOSED_INSTANCES);
+            closed.retain(|_, at| now.duration_since(*at) < CLOSED_INSTANCE_TTL);
+            closed.insert((target.clone(), instance), now);
+        }
         channel.wake.notify_waiters();
         log_channel(
             "piChatChannel.closedOnLifecycle",
@@ -381,6 +392,17 @@ async fn poll(
     let agent = read_string(params, "agent").unwrap_or_else(|| "pi".to_string());
     let pid = params.get("pid").and_then(Value::as_u64);
     let instance = read_string(params, "instance");
+    if let Some(ref inst) = instance {
+        let mut closed = lock(&CLOSED_INSTANCES);
+        let closed_key = (channel_key.clone(), inst.clone());
+        if closed
+            .get(&closed_key)
+            .is_some_and(|at| at.elapsed() < CLOSED_INSTANCE_TTL)
+        {
+            return Ok(json!({ "commands": [], "holdMs": 0 }));
+        }
+        closed.remove(&closed_key);
+    }
     let version = params.get("version").and_then(Value::as_u64).unwrap_or(0);
     let capabilities = params
         .get("capabilities")
