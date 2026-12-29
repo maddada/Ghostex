@@ -7,6 +7,7 @@ set -euo pipefail
 #   installer  the newer one through the installer; only the installer's own button is pressed
 #   early      like installer, with one that registers the new app with macOS and waits before it opens it
 #   late       like swap, with the new app registered again every second while it starts
+#   resolver   like installer, with the built-in browser's own DNS client off from the first start on
 #   own        Ghostex's own update to the newest release (its updater, download and restart, without its window)
 [[ "${GITHUB_ACTIONS:-}" == true ]] || exit 1
 WAY="$1" OLDER="$2" NEWER="$3" INSTALLER="$4" REPORT="$5"
@@ -48,6 +49,13 @@ watch() {
 	screencapture -x "$REPORT/$2.png" || true
 }
 echo '{"firstLaunchSetupComplete":true}' >"$HOME/Library/Application Support/Ghostex/State/gpui-first-run-onboarding-state.json"
+CEF="$HOME/Library/Caches/Ghostex/cef"
+if [[ "$WAY" == resolver ]]; then
+	[[ ! -e "$CEF/Local State" ]] || { say "Ghostex ran here before"; exit 1; }
+	mkdir -p "$CEF"
+	# Chromium's saved form of --disable-features=AsyncDns.
+	echo '{"async_dns":{"enabled":false}}' >"$CEF/Local State"
+fi
 ME="$(ipconfig getifaddr en0)"
 # Everything that leaves for the own network or for all; -k NP prints the program.
 sudo tcpdump -l -n -i pktap,all -k NP "(src host $ME or ip6) and (dst net 10.0.0.0/8 or dst net 172.16.0.0/12 or dst net 192.168.0.0/16 or dst net 169.254.0.0/16 or dst net 224.0.0.0/4 or dst host 255.255.255.255 or ip6 multicast)" >"$REPORT/network.txt" 2>"$REPORT/network-errors.txt" &
@@ -69,7 +77,7 @@ late)
 		sleep 1
 	done
 	;;
-installer | early)
+installer | early | resolver)
 	hdiutil attach -quiet -noautoopen -readonly -mountpoint "$MOUNT" "$INSTALLER"
 	open "$MOUNT/Install Ghostex.app"
 	sleep 5
@@ -88,6 +96,8 @@ own)
 esac
 for _ in {1..60}; do sleep 1; [[ "$WAY" == same || "$(version 2>/dev/null)" != "" ]] && pgrep -xq Ghostex && break; done
 watch 100 "after-$WAY"
+cp "$CEF/Local State" "$REPORT/local-state.json" 2>/dev/null || true
+say "Ghostex Helper's own queries to port 53: $(grep -a -E '\(proc Ghostex Helper' "$REPORT/network.txt" | grep -c '\.53: ' || true)"
 ps -Axo pid,ppid,lstart,command | grep -i -E 'ghostex|gxserver|zmx' | grep -v grep | cut -c1-260 >"$REPORT/programs.txt" || true
 sudo pkill tcpdump || true
 log show --last 9m --style compact --info --debug --predicate '(process == "nehelper" OR process == "nesessionmanager" OR process == "UserNotificationCenter" OR (process == "kernel" AND eventMessage CONTAINS[c] "local network"))' 2>/dev/null | cut -c1-500 >"$REPORT/log.txt" || true

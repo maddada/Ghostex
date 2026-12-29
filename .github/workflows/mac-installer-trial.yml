@@ -11,10 +11,14 @@ permissions:
   contents: read
 
 jobs:
-  # The installer of run 52604905467 with this branch's program in it, signed for this Mac only.
-  repack:
+  network:
+    strategy:
+      fail-fast: false
+      matrix:
+        way: [resolver]
+        try: [1, 2, 3, 4, 5, 6]
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
         with:
@@ -27,41 +31,8 @@ jobs:
           run-id: 52604905467
           github-token: ${{ github.token }}
       - run: |
-          (cd apps/mac-installer && cargo build --release --locked --target aarch64-apple-darwin --bin ghostex-mac-installer)
-          mkdir -p "$RUNNER_TEMP/mount" "$RUNNER_TEMP/stage"
-          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mount" "$RUNNER_TEMP/installer/ghostex-15.0.2-arm64-installer.dmg"
-          ditto "$RUNNER_TEMP/mount/Install Ghostex.app" "$RUNNER_TEMP/stage/Install Ghostex.app"
-          hdiutil detach -quiet "$RUNNER_TEMP/mount"
-          cp apps/mac-installer/target/aarch64-apple-darwin/release/ghostex-mac-installer "$RUNNER_TEMP/stage/Install Ghostex.app/Contents/MacOS/Install Ghostex"
-          codesign --force --sign - "$RUNNER_TEMP/stage/Install Ghostex.app"
-          hdiutil create -quiet -srcfolder "$RUNNER_TEMP/stage" -volname "Install Ghostex" -format UDZO "$RUNNER_TEMP/early.dmg"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: early-installer
-          path: ${{ runner.temp }}/early.dmg
-          retention-days: 7
-
-  network:
-    needs: repack
-    strategy:
-      fail-fast: false
-      matrix:
-        way: [early, late]
-        try: [1, 2, 3, 4, 5, 6]
-    runs-on: macos-26
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          submodules: false
-          persist-credentials: false
-      - uses: actions/download-artifact@v8
-        with:
-          name: early-installer
-          path: ${{ runner.temp }}/installer
-      - run: |
           for VERSION in 15.0.1 15.0.2; do curl -fsSL --retry 4 -o "$RUNNER_TEMP/$VERSION.dmg" "https://github.com/maddada/Ghostex/releases/download/v$VERSION/ghostex-$VERSION-arm64.dmg"; done
-          tooling/release-gpui/trial-local-network.sh "${{ matrix.way }}" "$RUNNER_TEMP/15.0.1.dmg" "$RUNNER_TEMP/15.0.2.dmg" "$RUNNER_TEMP/installer/early.dmg" "$RUNNER_TEMP/report"
+          tooling/release-gpui/trial-local-network.sh "${{ matrix.way }}" "$RUNNER_TEMP/15.0.1.dmg" "$RUNNER_TEMP/15.0.2.dmg" "$RUNNER_TEMP/installer/ghostex-15.0.2-arm64-installer.dmg" "$RUNNER_TEMP/report"
       - if: always()
         uses: actions/upload-artifact@v7
         with:
