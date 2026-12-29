@@ -201,7 +201,7 @@ impl CloudBoxesTab {
                 p,
                 PHONE_KEY,
                 RowSpec::new("Start boxes from your phone")
-                    .description("Your paired phones keep your provider key, agent logins for boxes, Default snapshots and picked secrets in their secure storage, so they can start a box while this computer is off.")
+                    .description("Your paired phones keep your provider key, the accounts your boxes may use, Default snapshots and picked secrets in their secure storage, so they can start a box while this computer is off.")
                     .keyed(&values, PHONE_KEY),
                 values.bool(PHONE_KEY),
                 cx,
