@@ -46,6 +46,7 @@ pub(crate) fn create_attach_session_metadata_with_observed_state(
             DomainStateError::not_found(format!("Project {} does not exist.", lifecycle.project_id))
         })?;
     let existing_session = require_session(repository, &lifecycle)?;
+    refuse_a_moving_coordinator(repository, &lifecycle)?;
     // A coordinator's thread whose worktree was cleaned up never runs in the project's folder.
     if let Some(message) = crate::work_mode::cleaned_thread_wake_refusal(&existing_session) {
         return Err(DomainStateError::bad_request(message).into());
@@ -210,6 +211,19 @@ pub(crate) fn create_attach_session_metadata_with_observed_state(
     Ok(Value::Object(attach))
 }
 
+/// Running or not: a coordinator on its way to another computer has no agent here
+/// (coordinator_move/mod.rs `start_refusal`).
+fn refuse_a_moving_coordinator(
+    repository: &DomainRepository<'_>,
+    lifecycle: &LifecycleParams,
+) -> ZmxEndpointResult<()> {
+    let key = (lifecycle.project_id.clone(), lifecycle.session_id.clone());
+    match crate::coordinator_move::start_refusal(repository.connection(), &key)? {
+        Some(message) => Err(DomainStateError::bad_request(message).into()),
+        None => Ok(()),
+    }
+}
+
 pub(crate) fn wake_requires_session_provider_start(attach: &Value) -> bool {
     attach.get("provider").and_then(Value::as_str) == Some("zmx")
         && attach
@@ -257,6 +271,7 @@ pub(crate) fn start_session_provider_with_observed_state(
     {
         return Err(DomainStateError::bad_request(message).into());
     }
+    refuse_a_moving_coordinator(repository, &lifecycle)?;
     // Never in a folder that is moving (project_folder_move/registry.rs).
     let session_cwd = require_session(repository, &lifecycle)?
         .get("cwd")

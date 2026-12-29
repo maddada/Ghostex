@@ -1150,6 +1150,7 @@ impl<'a> DomainRepository<'a> {
                 "Session {project_id}/{session_id} does not exist."
             ))
         })?;
+        crate::coordinator_move::check_removal(self.db, &project_id, Some(&session_id))?;
         self.db
             .execute(
                 "DELETE FROM sessions WHERE projectId = ?1 AND sessionId = ?2",

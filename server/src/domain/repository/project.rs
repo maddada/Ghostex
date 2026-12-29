@@ -637,6 +637,7 @@ impl<'a> DomainRepository<'a> {
         let current = self.get_project(project_id)?.ok_or_else(|| {
             DomainStateError::not_found(format!("Project {project_id} does not exist."))
         })?;
+        crate::coordinator_move::check_removal(self.db, project_id, None)?;
         self.db
             .execute("DELETE FROM projects WHERE projectId = ?1", [project_id])
             .map_err(sql_error)?;

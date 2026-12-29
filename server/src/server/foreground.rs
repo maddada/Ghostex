@@ -109,6 +109,13 @@ pub async fn run_gxserver_foreground(
     let identity = ensure_gxserver_identity(&paths)?;
     // A project folder move a crash interrupted is finished or forgotten before anything is served.
     crate::project_folder_move::recover_on_startup(&paths, &identity.server_id);
+    // Before anything starts an agent: a coordinator that was packed for another computer goes on.
+    if let Err(error) = open_gxserver_database(&paths)
+        .map_err(|error| error.to_string())
+        .and_then(|db| crate::coordinator_move::settle_at_start(&db).map_err(|error| error.message))
+    {
+        eprintln!("Could not settle the coordinator moves of the last run: {error}");
+    }
     let auth = ensure_gxserver_auth_token(&paths)?;
     // Windows: private files an older gxserver wrote with the folder's inherited access become
     // this account's only (platform/owner_only.rs).

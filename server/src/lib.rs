@@ -65,6 +65,7 @@ pub mod config;
 pub mod connected_computers;
 pub(crate) mod connectors;
 pub mod constants;
+pub(crate) mod coordinator_move;
 pub mod coordinators;
 pub(crate) mod crash_report;
 pub mod custom_session_tags;

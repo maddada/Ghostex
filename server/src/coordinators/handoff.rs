@@ -1060,6 +1060,8 @@ pub fn session_in_active_handoff(db: &Connection, key: &SessionKey) -> Option<St
     .optional()
     .ok()
     .flatten()
+    // A move to another computer holds it the same way.
+    .or_else(|| crate::coordinator_move::on_its_way(db, key))
 }
 
 #[path = "handoff/operation.rs"]
