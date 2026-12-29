@@ -432,11 +432,11 @@ impl SecurityState {
         role: SessionRole,
         api_chat: bool,
     ) -> std::io::Result<String> {
-        let (token, new) = self
-            .session_tokens
+        let earlier = self.session_tokens.held(project_id, session_id);
+        let new = earlier.is_none();
+        self.session_tokens
             .issue_session(project_id, session_id, role);
-        self.write_session_token_file(project_id, session_id, &token, api_chat)?;
-        self.save()?;
+        let token = self.keep_session_token(project_id, session_id, role, api_chat, earlier)?;
         if new {
             self.publish(SecurityEvent::SessionTokenMinted {
                 principal: Principal::Session {
@@ -458,41 +458,59 @@ impl SecurityState {
         role: SessionRole,
         api_chat: bool,
     ) -> std::io::Result<String> {
-        let Some(earlier) = self.session_tokens.held(project_id, session_id) else {
+        let earlier = self.session_tokens.held(project_id, session_id);
+        if earlier.is_none() {
             return self.issue_session_token(project_id, session_id, role, api_chat);
-        };
-        let token = self
-            .session_tokens
-            .mint_session(project_id, session_id, role);
-        let saved = self
-            .write_session_token_file(project_id, session_id, &token, api_chat)
-            .and_then(|()| self.save());
-        if saved.is_err() {
-            // Unsaved, the new one would be lost with gxserver while the session runs on.
-            let token = earlier.token.clone();
-            self.session_tokens
-                .replace_session(project_id, session_id, role, earlier);
-            self.write_session_token_file(project_id, session_id, &token, api_chat)?;
-            return Ok(token);
         }
-        Ok(token)
+        self.session_tokens
+            .mint_session(project_id, session_id, role);
+        self.keep_session_token(project_id, session_id, role, api_chat, earlier)
     }
 
-    fn write_session_token_file(
+    /// Saves the token the session was just given and then writes its file: after a crash in
+    /// between, the next start of gxserver writes it. When either fails, the session has `earlier`
+    /// again (or no token), as if nothing had happened: unsaved, the new one would be lost with
+    /// gxserver while the session runs on. That one is given back while its file still holds it.
+    fn keep_session_token(
         &self,
         project_id: &str,
         session_id: &str,
-        token: &str,
+        role: SessionRole,
         api_chat: bool,
-    ) -> std::io::Result<()> {
-        let Some(files) = &self.token_files else {
-            return Ok(());
-        };
-        let name = || session_token_files::SessionTokenFiles::new_file(api_chat);
-        match self.session_tokens.file_or(project_id, session_id, name) {
-            Some(file) => files.write(&file, token),
+        earlier: Option<session_tokens::SessionToken>,
+    ) -> std::io::Result<String> {
+        let tokens = &self.session_tokens;
+        let files = self.token_files.as_ref();
+        let file = files.and_then(|_| {
+            tokens.file_or(project_id, session_id, || {
+                session_token_files::SessionTokenFiles::new_file(api_chat)
+            })
+        });
+        let token = tokens
+            .held(project_id, session_id)
+            .map(|held| held.token)
+            .unwrap_or_default();
+        let kept = self.save().and_then(|()| match files.zip(file.as_ref()) {
+            Some((files, file)) => files.write(file, &token),
             None => Ok(()),
-        }
+        });
+        let Err(error) = kept else {
+            return Ok(token);
+        };
+        let in_its_file = match earlier {
+            Some(earlier) => {
+                let token = earlier.token.clone();
+                let has_file = files.is_none() || earlier.file.is_some();
+                tokens.replace_session(project_id, session_id, role, earlier);
+                has_file.then_some(token)
+            }
+            None => {
+                tokens.revoke_session(project_id, session_id);
+                None
+            }
+        };
+        let _ = self.save();
+        in_its_file.ok_or(error)
     }
 
     /// The file session `session_id` reads its token from, while it has one.

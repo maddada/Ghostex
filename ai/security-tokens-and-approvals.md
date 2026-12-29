@@ -79,16 +79,19 @@ only.** Any program of the same user can still open a 0600 file: the same-user l
   `GHOSTEX_SESSION_TOKEN_FILE`. The path stays the same as long as the session exists; a renewed token
   replaces the content, and the file goes when the session is deleted. Files are in
   `auth/session-keys/` (0700). Those of GBot API chats are in `session-keys-api/` beside the auth
-  folder, which can be passed through but not listed (0300): their sandbox closes the auth folder.
+  folder, which can be passed through but not listed (0300): their sandbox closes the auth folder. A
+  fork keeps the sandbox but no mark of it, so the start also looks at the command. On Windows theirs
+  are with the others.
 - **Read it only through `ghostex_agent_tools::session_token`.** A named file that can't be read means
-  the session has ended (`Held::Ended`): refuse, never fall back to `auth/token`, or what an ended
-  session left running would act as the user.
+  the session has ended (`Held::Ended`): refuse, never fall back to `auth/token` and never take it for
+  "no session" (`Held::None`), or what an ended session left running would act as the user.
 - **The channel secret** is in a one-shot 0600 file in `auth/acp-secrets/`, named by
   `GHOSTEX_ACP_CHANNEL_SECRET_FILE` when a terminal starts and by `--channel-secret-file` when a host
   is typed into a running shell. The host deletes it as it reads it. The secret is made from the
   session's token, so it is renewed with it.
 - **Renewing both** for one session: close or sleep it until nothing of it runs, then start it again.
-  gxserver never renews the keys of a running session, because a running host keeps its own in memory.
+  gxserver never renews the keys of a running session, because a running host keeps its own in memory;
+  when it can't tell whether something still runs, it doesn't renew either (`zmx/launch.rs` `nothing_runs`).
 - **Sessions an older gxserver started** have the values themselves in `GHOSTEX_SESSION_TOKEN` and
   `GHOSTEX_ACP_CHANNEL_SECRET`, and outlive the update. Both are still read, and the older channel
   secret (made from ids only) still counts, until the session's terminal starts again. That code can go

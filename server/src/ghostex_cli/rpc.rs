@@ -541,7 +541,7 @@ pub fn caller_session_from_env() -> Option<String> {
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
     });
-    if session_token::held().is_token() {
+    if session_token::held().is_of_a_session() {
         return env_session;
     }
     // CDXC:SessionIdentity 2026-12-07 WHY (GitHub #1356):
@@ -1154,7 +1154,7 @@ pub fn read_local_gxserver_auth_token() -> CliResult<String> {
     match session_token::held() {
         Held::Token { token, .. } => return Ok(present_session_token(&token).unwrap_or(token)),
         // Never the token file: a command an ended session left running would act as the user.
-        Held::Ended => return Err(CliError::Other(ENDED_SESSION.into())),
+        Held::Ended => return Err(ended_session()),
         Held::None => {}
     }
     let token = std::fs::read_to_string(gxserver_auth_token_path())
@@ -1170,7 +1170,10 @@ pub fn read_local_gxserver_auth_token() -> CliResult<String> {
     Ok(token)
 }
 
-const ENDED_SESSION: &str = "The Ghostex session this command belongs to has ended (GHOSTEX_SESSION_TOKEN_FILE names no key any more), so it can't speak for it. Run it from an open session, or from your own terminal outside Ghostex.";
+/// Why a command whose session's key file is gone stops.
+pub fn ended_session() -> CliError {
+    CliError::Other("The Ghostex session this command belongs to has ended (GHOSTEX_SESSION_TOKEN_FILE names no key any more), so it can't speak for it. Run it from an open session, or from your own terminal outside Ghostex.".into())
+}
 
 /// The token this process's session holds now, when `held` is no longer any session's: a script a
 /// chat started before its terminal was started again keeps the ended one in its environment, when

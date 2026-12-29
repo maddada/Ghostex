@@ -918,5 +918,13 @@ pub(crate) fn with_api_chat_sandbox(
     }
 }
 
+/// Whether `command` starts an agent the way a GBot API chat's runs (`with_api_chat_sandbox`, or a
+/// Native host told so). A fork of such a chat keeps that sandbox and has no mark of its own.
+pub(crate) fn starts_in_api_chat_sandbox(command: &str) -> bool {
+    [CODEX_API_PROFILE, crate::acp::GBOT_API_CHAT_FLAG]
+        .iter()
+        .any(|mark| command.contains(mark))
+}
+
 /// The Codex permission profile a GBot API chat runs in.
 const CODEX_API_PROFILE: &str = "ghostex-gbot-api";

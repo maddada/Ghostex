@@ -40,6 +40,12 @@ impl Held {
     pub fn is_token(&self) -> bool {
         matches!(self, Held::Token { .. })
     }
+
+    /// Whether this process says it is a session's, also one that has ended: gxserver refuses that
+    /// one, so it must never be taken for a process outside every session, which is the user's.
+    pub fn is_of_a_session(&self) -> bool {
+        !matches!(self, Held::None)
+    }
 }
 
 /// The token this process holds.

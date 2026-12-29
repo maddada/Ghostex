@@ -906,23 +906,20 @@ pub(crate) fn sleeping_row_still_runs(session: &Value) -> bool {
     {
         return true;
     }
-    crate::acp::session_is_acp(session) && native_host_process_found(&zmx_name)
+    crate::acp::session_is_acp(session) && matches!(native_host_process(&zmx_name), Ok(Some(_)))
 }
 
-/// A live `ghostex acp-host` for `zmx_name` found in its lock or the process table (an unreadable
-/// table finds nothing).
-pub(super) fn native_host_process_found(zmx_name: &str) -> bool {
+/// The live `ghostex acp-host` for `zmx_name`, from its lock or the process table; `Err` when that
+/// can't be read, so that nobody takes "can't tell" for "gone".
+pub(super) fn native_host_process(zmx_name: &str) -> Result<Option<u32>, ()> {
     let mut parts = zmx_name.split('-');
     let (Some(server_id), Some(project_id), Some(session_id), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
     else {
-        return false;
+        return Ok(None);
     };
     let paths = get_gxserver_paths(None);
-    matches!(
-        crate::acp::find_running_host_pid(&paths, server_id, project_id, session_id, zmx_name),
-        Ok(Some(_))
-    )
+    crate::acp::find_running_host_pid(&paths, server_id, project_id, session_id, zmx_name)
 }
 
 /// Whether the session named by `params` is a closed one.

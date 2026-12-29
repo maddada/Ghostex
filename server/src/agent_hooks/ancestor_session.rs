@@ -203,8 +203,9 @@ fn adopt_claude_daemon_session_for_cli_with(
 
 /// Whether this process already holds a session token the CLI would use: the same test as
 /// ghostex_cli/rpc.rs `read_local_gxserver_auth_token`, so an empty or malformed one counts as none.
+/// One that has ended is still its own: it takes no other session's.
 fn has_session_token() -> bool {
-    session_token::held().is_token()
+    session_token::held().is_of_a_session()
 }
 
 /// Makes this process speak with `token`, by its file where it has one, so that the value is in the

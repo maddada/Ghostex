@@ -127,7 +127,9 @@ pub fn write_file_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
     let temp = path.with_extension(format!("json.tmp-{}", std::process::id()));
     write_private(&temp, bytes)?;
-    fs::rename(&temp, path)
+    fs::rename(&temp, path).inspect_err(|_| {
+        let _ = fs::remove_file(&temp);
+    })
 }
 
 fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {

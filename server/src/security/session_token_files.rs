@@ -32,9 +32,14 @@ impl SessionTokenFiles {
     ///
     /// CDXC:Security 2026-12-29 WHY:
     /// A GBot API chat takes text from outside, and its Codex runs in a sandbox that may read everything except Ghostex's private folders, the auth folder among them (agents/home_secret_folders.rs `gxserver_private_paths`). Codex's sandbox can't open one file inside a folder it closes (measured with codex-cli 0.180.0), and in an open folder such a chat could read every other session's token, which it can't today. So these chats' files are beside the auth folder, under names that can't be guessed, in a folder that can be passed through but not listed; inside the sandbox its mode can't be changed either.
+    /// Not on Windows: there the folder could be listed, and no sandbox there closes the auth folder to `ghostex` (Codex GBots are refused, Claude's rules bind only its file tools).
     /// Only their files are there, because a folder that can't be listed can't be deleted with `rm -rf` either: it goes with its last file.
     pub(super) fn new_file(api_chat: bool) -> String {
-        let folder = if api_chat { API_CHAT_FOLDER } else { FOLDER };
+        let folder = if api_chat && cfg!(unix) {
+            API_CHAT_FOLDER
+        } else {
+            FOLDER
+        };
         format!("{folder}/{}.key", uuid::Uuid::new_v4().simple())
     }
 
@@ -60,7 +65,7 @@ impl SessionTokenFiles {
     }
 
     /// At gxserver's start: every session's file holds the session's token again (one may have
-    /// been lost, or be ahead of a save that failed), and files of sessions that are gone go.
+    /// been lost, or be behind the save of a renewed one), and files of sessions that are gone go.
     pub(super) fn bring_up_to_date(&self, sessions: &[(String, Option<String>)]) {
         for (token, file) in sessions {
             let Some(file) = file else { continue };
@@ -74,7 +79,9 @@ impl SessionTokenFiles {
         // a running session.
         for entry in fs::read_dir(self.path(FOLDER)).into_iter().flatten() {
             let Ok(entry) = entry else { continue };
-            let held = read_file(&entry.path());
+            // A write that was cut off leaves its temporary file, with a token in it.
+            let held = read_file(&entry.path())
+                .filter(|_| entry.path().extension().is_some_and(|kind| kind == "key"));
             if !sessions
                 .iter()
                 .any(|(token, _)| Some(token) == held.as_ref())
@@ -224,12 +231,14 @@ mod tests {
         let (file, lost) = (keys.file("G1"), keys.file("G2"));
         let left_over = file.with_file_name("left-over.key");
         fs::write(&left_over, "gxs_of_no_session").unwrap();
+        let cut_off = file.with_extension("json.tmp-1");
+        fs::write(&cut_off, &token).unwrap();
         fs::remove_file(&lost).unwrap();
         keys.restart();
         assert!(read_file(&file).is_some_and(|held| held == token));
         assert!(keys.is_session(&token, "G1"));
         assert!(read_file(&lost).is_some_and(|held| held == other));
-        assert!(!left_over.exists());
+        assert!(!left_over.exists() && !cut_off.exists());
     }
 
     /// A session an older gxserver started has no file; it must go on with the token it holds.
@@ -244,6 +253,56 @@ mod tests {
         let renewed = keys.start("G1");
         assert!(keys.state.session_tokens.resolve("gxs_older").is_none());
         assert!(read_file(&keys.file("G1")).is_some_and(|held| held == renewed));
+    }
+
+    /// Makes every write of `path` fail, whoever runs the test.
+    fn block(path: &Path) {
+        let _ = fs::remove_file(path);
+        fs::create_dir(path).unwrap();
+    }
+
+    #[test]
+    fn a_new_token_that_cannot_be_saved_leaves_the_session_its_earlier_one() {
+        let keys = Keys::new();
+        let token = keys.start("G1");
+        block(&super::super::persist::security_file(&keys.auth_dir));
+        assert!(keys.start("G1") == token);
+        assert!(keys.is_session(&token, "G1"));
+        assert!(read_file(&keys.file("G1")).is_some_and(|held| held == token));
+    }
+
+    #[test]
+    fn a_new_token_whose_file_cannot_be_written_is_taken_back_and_not_saved() {
+        let mut keys = Keys::new();
+        let token = keys.start("G1");
+        block(&keys.file("G1"));
+        assert!(keys.start("G1") == token);
+        assert_eq!(fs::read_dir(keys.auth_dir.join(FOLDER)).unwrap().count(), 1);
+        fs::remove_dir(keys.file("G1")).unwrap();
+        keys.restart();
+        assert!(keys.is_session(&token, "G1"));
+        assert!(read_file(&keys.file("G1")).is_some_and(|held| held == token));
+    }
+
+    /// Without a file there is nothing to start such a session with, so the start is told.
+    #[test]
+    fn a_failed_start_gives_no_session_a_token_nobody_saved() {
+        let mut keys = Keys::new();
+        let saved = super::super::persist::security_file(&keys.auth_dir);
+        let older = r#"{"version":1,"sessionTokens":[{"token":"gxs_older","projectId":"P1","sessionId":"G1","role":"agent"}]}"#;
+        fs::write(&saved, older).unwrap();
+        keys.restart();
+        block(&saved);
+        for session in ["G1", "G2"] {
+            let start = keys
+                .state
+                .renew_session_token("P1", session, SessionRole::Agent, false);
+            assert!(start.is_err());
+            assert!(keys.state.session_token_file("P1", session).is_none());
+        }
+        assert!(keys.is_session("gxs_older", "G1"));
+        assert!(keys.state.session_tokens.held("P1", "G2").is_none());
+        assert!(!keys.auth_dir.join(FOLDER).exists());
     }
 
     /// Going back a version drops the names from `security.json`, not the sessions.
@@ -277,6 +336,18 @@ mod tests {
         assert!(!file.starts_with(&keys.auth_dir));
         assert_eq!((mode(&file), mode(folder)), (0o600, 0o300));
         assert!(read_file(&file).is_some_and(|held| held == token));
+        // A second chat, and a renewal inside the folder that can't be listed.
+        let renewed = keys
+            .state
+            .renew_session_token("P1", "G1", SessionRole::Agent, true)
+            .unwrap();
+        assert!(renewed != token && read_file(&file).is_some_and(|held| held == renewed));
+        keys.state
+            .renew_session_token("P1", "G2", SessionRole::Agent, true)
+            .unwrap();
+        assert_eq!(keys.file("G2").parent(), Some(folder));
+        keys.state.revoke_session_token("P1", "G2");
+        assert!(read_file(&file).is_some());
         // SAFETY: only reads this process's user id.
         if unsafe { libc::geteuid() } != 0 {
             assert!(fs::read_dir(folder).is_err());

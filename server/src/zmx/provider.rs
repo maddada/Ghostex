@@ -376,7 +376,9 @@ pub(crate) fn start_session_provider_with_observed_state(
         probed_session
             .get("runtimeSettings")
             .and_then(Value::as_object),
-    );
+    ) || startup_text
+        .as_deref()
+        .is_some_and(crate::agents::starts_in_api_chat_sandbox);
     let session_token_file = |launch_env: &[(&'static str, String)], nothing_runs| {
         crate::security::session_token_file_for_launch(
             &lifecycle.project_id,
@@ -387,11 +389,12 @@ pub(crate) fn start_session_provider_with_observed_state(
         )
     };
     // Asked after the token, which it is made from.
-    let channel_secret_file = || {
+    let channel_secret_file = |nothing_runs| {
         crate::acp::channel::secret_file_for_launch(
             &context.auth_token_file,
             &lifecycle.project_id,
             &lifecycle.session_id,
+            nothing_runs,
         )
     };
     let command: Box<dyn FnOnce(bool) -> String> = if should_start_with_startup_text {
@@ -527,7 +530,10 @@ pub(crate) fn start_session_provider_with_observed_state(
         Box::new(move |nothing_runs| {
             input.session_token_file =
                 session_token_file(&input.coordinator_environment, nothing_runs);
-            if let Some(file) = has_host.then(channel_secret_file).flatten() {
+            if let Some(file) = has_host
+                .then(|| channel_secret_file(nothing_runs))
+                .flatten()
+            {
                 input.coordinator_environment.push((
                     crate::acp::channel::ACP_CHANNEL_SECRET_FILE_ENV,
                     file.to_string_lossy().into_owned(),

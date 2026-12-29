@@ -4,7 +4,7 @@ use crate::ghostex_cli::{
     rpc::{self, CliError, CliResult},
     sessions,
 };
-use ghostex_agent_tools::session_token;
+use ghostex_agent_tools::session_token::{self, Held};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
@@ -189,13 +189,6 @@ enum CallerLookup {
     Agent(Value),
 }
 
-/// Whether this process holds a `gxs_` session token (`ghostex_agent_tools::session_token`: its
-/// session's own, or adopted from its owning pane's agent/acp-host by
-/// `adopt_ancestor_session_for_cli`).
-pub fn has_session_token() -> bool {
-    session_token::held().is_token()
-}
-
 fn lookup_caller() -> CliResult<CallerLookup> {
     // CDXC:SessionIdentity 2026-12-07 WHY (GitHub #1356):
     // A process started from an agent pane with `open` or `launchctl` keeps inherited session
@@ -206,8 +199,11 @@ fn lookup_caller() -> CliResult<CallerLookup> {
     // `adopt_ancestor_session_for_cli`). Without a session token, the CLI has no proof it is any
     // session and returns `NoSession` (outbound.rs still refuses under a session pane so an agent
     // that dropped its token cannot speak as the user).
-    if !has_session_token() {
-        return Ok(CallerLookup::NoSession);
+    match session_token::held() {
+        Held::Token { .. } => {}
+        Held::None => return Ok(CallerLookup::NoSession),
+        // "No session" may be the user, whose message to another computer never meets gxserver here.
+        Held::Ended => return Err(rpc::ended_session()),
     }
     let from_environment = || {
         SESSION_VARIABLES.into_iter().find_map(|key| {

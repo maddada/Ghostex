@@ -164,18 +164,39 @@ pub(crate) fn write_one_shot_channel_secret_file(
     Ok(Some(path))
 }
 
+/// Removes the files an earlier start of this session wrote and no host read. Only once nothing of
+/// the session runs: its token has been renewed then, so what is in them opens nothing any more.
+fn remove_unread_channel_secret_files(
+    auth_dir: &std::path::Path,
+    project_id: &str,
+    session_id: &str,
+) {
+    let ours = format!("{project_id}-{session_id}-");
+    let files = std::fs::read_dir(auth_dir.join(ACP_SECRETS_DIR_NAME));
+    for entry in files.into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with(&ours) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// The one-shot secret file for the host of a session whose terminal starts now, once
 /// `security::session_token_file_for_launch` gave the session its token.
 pub(crate) fn secret_file_for_launch(
     auth_token_file: &str,
     project_id: &str,
     session_id: &str,
+    nothing_runs: bool,
 ) -> Option<std::path::PathBuf> {
     let token = crate::security::token_of_session(project_id, session_id)?;
     let auth_token_file = std::path::Path::new(auth_token_file);
+    let auth_dir = auth_token_file.parent()?;
+    if nothing_runs {
+        remove_unread_channel_secret_files(auth_dir, project_id, session_id);
+    }
     let written = std::fs::read_to_string(auth_token_file).and_then(|auth_token| {
         write_one_shot_channel_secret_file(
-            auth_token_file.parent().unwrap_or(auth_token_file),
+            auth_dir,
             &auth_token,
             Some(&token),
             project_id,

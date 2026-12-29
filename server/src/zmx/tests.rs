@@ -817,3 +817,38 @@ fn a_started_session_shows_neither_of_its_keys() {
             || shown.contains(&format!("Remove-Item -LiteralPath 'Env:{named}'"))
     );
 }
+
+/// A fork of a GBot API chat runs in that chat's sandbox without its mark in the settings, so the
+/// start reads it from the command; the key would else be in the folder the sandbox closes.
+#[test]
+fn a_start_in_an_api_chats_sandbox_is_known_by_its_command() {
+    use crate::agents::starts_in_api_chat_sandbox;
+    let profile = crate::acp::spec::AcpLaunchProfile {
+        gbot_api_chat: true,
+        ..Default::default()
+    };
+    for family in ["claude", "codex"] {
+        let host = |profile: &crate::acp::spec::AcpLaunchProfile| {
+            crate::acp::spec::build_acp_host_launch_command_with_profile(
+                family,
+                None,
+                None,
+                None,
+                &[],
+                None,
+                None,
+                false,
+                false,
+                profile,
+            )
+        };
+        assert!(starts_in_api_chat_sandbox(&host(&profile)));
+        assert!(!starts_in_api_chat_sandbox(&host(&Default::default())));
+    }
+    assert!(starts_in_api_chat_sandbox(
+        "codex -c 'default_permissions=\"ghostex-gbot-api-0123\"'"
+    ));
+    assert!(!starts_in_api_chat_sandbox(
+        "codex -c 'default_permissions=\"ghostex-home-0123\"'"
+    ));
+}
