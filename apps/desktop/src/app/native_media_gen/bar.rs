@@ -773,17 +773,16 @@ impl MediaGenPage {
                                     .text_size(px(12.5))
                                     .text_color(hsla(tone))
                                     .whitespace_nowrap()
-                                    .child(tr_args(
+                                    .child({
+                                        let spent = format!("${:.2}", self.today_spend_usd);
+                                        let limit = format!("${:.2}", self.daily_cap_usd);
+                                        let spent = [("spent", &*spent), ("limit", &*limit)];
                                         if narrow {
-                                            "{spent} of {limit}"
+                                            tr_args("{spent} of {limit}", &spent)
                                         } else {
-                                            "{spent} of {limit} today"
-                                        },
-                                        &[
-                                            ("spent", &format!("${:.2}", self.today_spend_usd)),
-                                            ("limit", &format!("${:.2}", self.daily_cap_usd)),
-                                        ],
-                                    )),
+                                            tr_args("{spent} of {limit} today", &spent)
+                                        }
+                                    }),
                             ),
                     )
                     .child(self.icon_button(
