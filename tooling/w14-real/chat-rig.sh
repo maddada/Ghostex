@@ -13,7 +13,7 @@ chats_after() { local a b r; a=$(loaf); refs >"$OUT/sessions-after.txt"; r=$(com
 	reads "$A" >"$OUT/chat-orders-after.txt"; grep -q "shows the newest order first" "$OUT/chat-orders-after.txt"; ok $? "the finished chat still has its answer"
 	cp "$(saved)" "$OUT/settings-after.json"; /usr/bin/python3 -I - "$OUT/settings-before.json" "$OUT/settings-after.json" >"$W/r.txt" <<'P'
 import json, sys
-a, b = (json.load(open(f)) for f in sys.argv[1:]); d = [k for k in a if b.get(k) != a[k]]; mine = {k: b.get(k) for k in ("completionSound", "promptEditorBackend", "terminalFontSize")}
+a, b = (json.load(open(f)) for f in sys.argv[1:]); d = [k for k in a if b.get(k) != a[k] and k != "settingsSchemaVersion"]; mine = {k: b.get(k) for k in ("completionSound", "promptEditorBackend", "terminalFontSize")}
 print("%d|the saved settings are the same (%d before, %d after; mine: %s)%s" % (1 if d else 0, len(a), len(b), mine, "; different: " + ", ".join("%s %s -> %s" % (k, str(a[k])[:60], str(b.get(k))[:60]) for k in d) if d else ""))
 P
 	IFS='|' read -r r t <"$W/r.txt"; ok "${r:-1}" "$t"

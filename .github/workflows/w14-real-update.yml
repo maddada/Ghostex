@@ -9,10 +9,11 @@ jobs:
   try:
     strategy:
       fail-fast: false
-      max-parallel: 1
       matrix:
         include:
-          - { part: update, os: macos-26, from: 14.2.0, to: 14.3.0 }
+          - { part: update, os: macos-15, from: 14.3.0, to: 15.0.1 }
+          - { part: update, os: macos-26, from: 15.0.0, to: 15.0.1 }
+          - { part: fresh, os: macos-26, from: 14.3.0, to: 15.0.1 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
