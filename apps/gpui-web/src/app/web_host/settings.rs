@@ -294,8 +294,9 @@ impl GhostexGpuiApp {
                 level,
                 title,
                 description,
+                undo,
             } => {
-                self.dispatch_gpui_workspace_action_toast(&level, &title, &description, cx);
+                self.show_settings_toast(&level, title, description, undo, cx);
             }
             SettingsModalCommand::PreviewAppearance(_) => {}
             SettingsModalCommand::GxserverRpc {

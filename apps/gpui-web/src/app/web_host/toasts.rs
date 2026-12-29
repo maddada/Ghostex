@@ -349,12 +349,13 @@ impl GhostexGpuiApp {
         }
         let state = &mut self.web_host.toasts;
         GpuiAppToastWindow::sync_view(&mut state.view, state.toasts.clone(), cx);
+        self.hand_toasts_to_settings(self.web_host.toasts.view.clone(), cx);
     }
 
     /// The page's toasts above the controls of the chat they came from or the open chat, or at
     /// the bottom centre with no chat drawn (window/toast/placement.rs, as the desktop places them).
     pub(crate) fn render_web_toasts(&self) -> Option<AnyElement> {
-        let view = self.web_host.toasts.view.clone()?;
+        let view = self.toasts_for_main_window(&self.web_host.toasts.view)?;
         let mut chats = Vec::new();
         if let Some(open) = self.web_visible_session()
             && let Some((_, chat)) = self.native_chats.get(open)

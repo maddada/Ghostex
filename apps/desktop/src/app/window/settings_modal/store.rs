@@ -887,6 +887,27 @@ impl SettingsStore {
                 level: level.to_string(),
                 title: title.to_string(),
                 description: description.to_string(),
+                undo: None,
+            },
+            cx,
+        );
+    }
+
+    /// Says what was done, with an Undo button. The notice outlasts a Settings window that closes,
+    /// so `undo` must work without its page. A newer one takes its place.
+    pub(crate) fn toast_with_undo(
+        &self,
+        title: &str,
+        description: &str,
+        undo: impl Fn(&mut App) + 'static,
+        cx: &mut App,
+    ) {
+        (self.host)(
+            SettingsModalCommand::Toast {
+                level: "success".to_string(),
+                title: title.to_string(),
+                description: description.to_string(),
+                undo: Some(std::rc::Rc::new(undo)),
             },
             cx,
         );

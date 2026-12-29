@@ -30,6 +30,7 @@ use gpui::{AvailableSpace, EntityId, WindowId};
 
 use super::*;
 use crate::app::native_chat::state::NativeChatView;
+use crate::app::window::settings_modal::{GpuiSettingsModalWindow, shell::SettingsNotices};
 
 /// How far a notice sits from the sidebar's outer edge. On macOS its × hangs over the card's left
 /// corner by `GPUI_APP_TOAST_CLOSE_OUTSET`, which this has to hold.
@@ -769,6 +770,92 @@ fn title_width(view: &gpui::Entity<GpuiAppToastWindow>, window: &Window, cx: &Ap
     let around = GPUI_APP_TOAST_HORIZONTAL_PADDING * 2.0 + 2.0;
     let around = around + GPUI_APP_TOAST_DOT_SIZE + 10.0 + 10.0 + 19.0;
     titles.fold(px(0.0), Pixels::max) + px(around) + text("Undo", 12.0) + px(1.0)
+}
+
+/// CDXC:AppModal 2026-12-29 WHY:
+/// The Settings window covers the lower middle of the main window, where the toasts are, so what a
+/// click in Settings answered was never seen. While Settings is open it draws the main stack itself,
+/// at its own bottom centre; the main window has it again when Settings closes, for the rest of its
+/// time. Undo beside a sidebar row stays there: it belongs to a row of the main window.
+impl GhostexGpuiApp {
+    fn settings_over_toasts(&self) -> Option<gpui::Entity<GpuiSettingsModalWindow>> {
+        let view = self.settings_window.as_ref()?.view.clone();
+        view.downcast().ok()
+    }
+
+    /// The main `stack`, unless the open Settings window draws it.
+    pub(crate) fn toasts_for_main_window(
+        &self,
+        stack: &Option<gpui::Entity<GpuiAppToastWindow>>,
+    ) -> Option<gpui::Entity<GpuiAppToastWindow>> {
+        stack
+            .clone()
+            .filter(|_| self.settings_over_toasts().is_none())
+    }
+
+    /// The main `stack` changed, or a window over the app opened or closed.
+    pub(crate) fn hand_toasts_to_settings(
+        &self,
+        stack: Option<gpui::Entity<GpuiAppToastWindow>>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if stack.is_some() {
+            cx.notify();
+        }
+        let Some(settings) = self.settings_over_toasts() else {
+            return;
+        };
+        let notices = stack.map(|stack| -> SettingsNotices {
+            Rc::new(move || {
+                let stack = ToastPlacement {
+                    main: Some(stack.clone()),
+                    beside: None,
+                    chats: Vec::new(),
+                };
+                // The cards inherit the font; Settings has its own on macOS and Windows.
+                let place = div().absolute().top_0().left_0().size_full();
+                let place = place.font_family(super::super::native_modal_kit::MODAL_UI_FONT);
+                Some(place.children(stack.into_overlay()).into_any_element())
+            })
+        });
+        // A toast can be raised from inside an update of Settings itself.
+        cx.defer(move |cx| settings.update(cx, |settings, cx| settings.show_notices(notices, cx)));
+    }
+
+    /// A toast a Settings page asked for, with Undo when `undo` is given.
+    pub(crate) fn show_settings_toast(
+        &mut self,
+        level: &str,
+        title: String,
+        description: String,
+        undo: Option<Rc<dyn Fn(&mut App)>>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if undo.is_none() {
+            self.dispatch_gpui_workspace_action_toast(level, &title, &description, cx);
+            return;
+        }
+        self.upsert_gpui_app_toast(
+            GpuiAppToast {
+                id: "settings-undo".to_string(),
+                level: GpuiAppToastLevel::from_raw(Some(level)),
+                title,
+                description: (!description.is_empty()).then_some(description),
+                copy_text: None,
+                action: Some(GpuiAppToastAction::ChatUndo(Box::new(GpuiChatUndoToast {
+                    chat: gpui::WeakEntity::new_invalid(),
+                    command: serde_json::json!({ "settingsUndo": true }),
+                    label: None,
+                    run: undo,
+                }))),
+                loading: false,
+                persistent: false,
+                duration_ms: GPUI_APP_TOAST_DEFAULT_DURATION_MS,
+                epoch: 0,
+            },
+            cx,
+        );
+    }
 }
 
 impl GpuiAppToastWindow {
