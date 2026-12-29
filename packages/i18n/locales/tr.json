@@ -10806,5 +10806,8 @@
  "Ask the agent for the file's full path, then download that.": "Ajandan dosyanın tam yolunu isteyin, sonra onu indirin.",
  "Ghostex can't play this kind of file": "Ghostex bu tür dosyayı oynatamıyor",
  "Download it to play it on this computer.": "Bu bilgisayarda oynatmak için indirin.",
- "Open it on {computer}.": "{computer} üzerinde açın."
+ "Open it on {computer}.": "{computer} üzerinde açın.",
+ "Showing main coordinator": "Ana koordinatörü gösterir",
+ "Showing coordinator": "Koordinatörü gösterir",
+ "Only the coordinator is in here": "Burada yalnızca koordinatör var"
 }

@@ -10804,5 +10804,8 @@
  "Ask the agent for the file's full path, then download that.": "Minta jalur lengkap file kepada agen, lalu unduh dari situ.",
  "Ghostex can't play this kind of file": "Ghostex tidak dapat memutar jenis file ini",
  "Download it to play it on this computer.": "Unduh untuk memutarnya di komputer ini.",
- "Open it on {computer}.": "Buka di {computer}."
+ "Open it on {computer}.": "Buka di {computer}.",
+ "Showing main coordinator": "Menampilkan koordinator utama",
+ "Showing coordinator": "Menampilkan koordinator",
+ "Only the coordinator is in here": "Hanya ada koordinator di sini"
 }

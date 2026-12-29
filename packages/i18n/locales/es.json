@@ -10806,5 +10806,8 @@
  "Ask the agent for the file's full path, then download that.": "Pide al agente la ruta completa del archivo y descárgalo desde ahí.",
  "Ghostex can't play this kind of file": "Ghostex no puede reproducir este tipo de archivo",
  "Download it to play it on this computer.": "Descárgalo para reproducirlo en este ordenador.",
- "Open it on {computer}.": "Ábrelo en {computer}."
+ "Open it on {computer}.": "Ábrelo en {computer}.",
+ "Showing main coordinator": "Muestra el coordinador principal",
+ "Showing coordinator": "Muestra el coordinador",
+ "Only the coordinator is in here": "Aquí solo está el coordinador"
 }
