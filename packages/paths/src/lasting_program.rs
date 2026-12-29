@@ -22,7 +22,7 @@ pub enum Stream {
 
 /// How a program that keeps running is started. What `command` says about streams, creation flags
 /// or a cleared environment doesn't count. On Windows its program must be the full path of an
-/// `.exe`, ending included: a script (`.cmd`, `.bat`) or a bare name is refused or not found.
+/// `.exe`, whose ending may be left out: a script (`.cmd`, `.bat`) or a bare name doesn't start.
 pub struct LastingProgram {
     pub stdin: Stream,
     pub stdout: Stream,
@@ -157,19 +157,19 @@ mod windows {
 
     impl LastingProgram {
         pub fn spawn(self, command: &mut Command) -> io::Result<LastingChild> {
-            let program = Path::new(command.get_program());
-            if !program.is_absolute() {
+            let program = with_exe(command.get_program());
+            if !Path::new(&program).is_absolute() {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
                     "a program that keeps running is started by its full path",
                 ));
             }
-            let application = wide(program.as_os_str())?;
-            let mut command_line = command_line(command)?;
+            let application = wide(&program)?;
+            let mut command_line = command_line(&program, command)?;
             let environment = environment(command)?;
             let folder = command
                 .get_current_dir()
-                .map(|folder| wide(folder.as_os_str()))
+                .map(|folder| wide(&start_folder(folder)))
                 .transpose()?;
 
             let (stdin, our_stdin) = child_end(self.stdin, true)?;
@@ -335,12 +335,38 @@ mod windows {
         Ok(wide)
     }
 
+    /// `program`, or the `.exe` of that name when its ending was left out, as `std::process::Command`
+    /// finds it: the code editor looks for Node by a path without one.
+    fn with_exe(program: &OsStr) -> OsString {
+        let named = program.to_string_lossy().to_lowercase().ends_with(".exe");
+        let mut full = program.to_owned();
+        full.push(".exe");
+        if !named && Path::new(&full).is_file() {
+            full
+        } else {
+            program.to_owned()
+        }
+    }
+
+    /// `folder` the way Windows takes it to start a program in: without a leading `\\?\`.
+    fn start_folder(folder: &Path) -> OsString {
+        let units: Vec<u16> = folder.as_os_str().encode_wide().collect();
+        let after = |prefix: &str| units.strip_prefix(&*prefix.encode_utf16().collect::<Vec<_>>());
+        if let Some(share) = after(r"\\?\UNC\") {
+            let mut path = OsString::from(r"\\");
+            path.push(OsString::from_wide(share));
+            path
+        } else {
+            OsString::from_wide(after(r"\\?\").unwrap_or(&units))
+        }
+    }
+
     /// The program and its arguments as one line, quoted the way `std::process::Command` does it.
-    fn command_line(command: &Command) -> io::Result<Vec<u16>> {
+    fn command_line(program: &OsStr, command: &Command) -> io::Result<Vec<u16>> {
         const QUOTE: u16 = b'"' as u16;
         const BACKSLASH: u16 = b'\\' as u16;
         let mut line = vec![QUOTE];
-        line.extend(command.get_program().encode_wide());
+        line.extend(program.encode_wide());
         line.push(QUOTE);
         for argument in command.get_args() {
             line.push(b' ' as u16);
@@ -479,6 +505,29 @@ mod tests {
         let first = |stream| BufReader::new(stream).lines().next().unwrap().unwrap();
         assert_eq!(first(child.stdout.take().unwrap()), "out one");
         assert_eq!(first(child.stderr.take().unwrap()), "err one");
+        assert_eq!(child.wait().unwrap().code(), Some(0));
+    }
+
+    /// The code editor names Node without `.exe` and starts in the project's folder, which can be
+    /// saved with a leading `\\?\`.
+    #[test]
+    fn it_starts_without_the_ending_and_in_a_verbatim_folder() {
+        let system = std::env::var("SystemRoot").unwrap();
+        let mut command = Command::new(format!(r"{system}\System32\cmd"));
+        command
+            .args(["/d", "/c", "cd"])
+            .current_dir(format!(r"\\?\{system}"));
+        let mut child = LastingProgram {
+            stdin: Stream::Nowhere,
+            stdout: Stream::Piped,
+            stderr: Stream::Nowhere,
+            own_ctrl_c_group: false,
+        }
+        .spawn(&mut command)
+        .unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let folder = stdout.lines().next().unwrap().unwrap();
+        assert!(folder.eq_ignore_ascii_case(&system), "{folder}");
         assert_eq!(child.wait().unwrap().code(), Some(0));
     }
 }
