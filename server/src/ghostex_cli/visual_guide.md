@@ -884,6 +884,12 @@ works.
    block. In your final report, cite the clickable `[Title](url)` `/visual/<id>`
    link printed on stderr, never a raw local `.html` file path.
 
+   **Workers of a lead:** by default `ghostex show` delivers your page to your
+   lead's chat. Pass `--keep-local` when you are talking directly to the user
+   (for example, as a sub-lead) and want the page to stay in this chat instead
+   (then paste the ```visual block as usual). Coordinator threads cannot use
+   `--keep-local`; their pages always go to their coordinator's Inbox.
+
 Publishing a newer version of the same file with `ghostex show` replaces its
 older cards by itself. To replace an older page from a different file, pass
 `--replaces <id|url|file.html>` to `ghostex show` (the reader's draft picks

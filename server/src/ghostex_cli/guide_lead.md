@@ -17,7 +17,9 @@ unless the user asked in this chat.
   helps.
 - **Keep the user in this chat**: worker approval cards, secret/password cards,
   and Live pages surface straight in your chat so the user can answer without
-  hunting through the sidebar.
+  hunting through the sidebar. A sub-lead or worker talking directly to the
+  user can pass `--keep-local` to `ghostex show` to keep a Live page in its own
+  chat instead.
 - **No polling loops**: never sleep or poll waiting for workers. Each worker's
   final result arrives automatically as a message when its turn ends. Short
   mid-task progress notes ("starting build...") are held quietly and folded into

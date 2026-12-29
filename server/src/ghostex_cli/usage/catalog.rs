@@ -56,9 +56,31 @@ pub fn command_usage(command_name: &str) -> String {
     if command_name == "page" {
         text.push_str(PAGE_HELP);
     }
+    if command_name == "show" {
+        text.push_str(SHOW_HELP);
+    }
     text.push_str("\nEveryday commands: ghostex --help  (all commands: ghostex --help --all)");
     text
 }
+
+const SHOW_HELP: &str = "
+Checks a self-contained HTML Live page (including <gx-questions>) across six screen sizes and
+publishes it as a chat card.
+
+Options:
+  --title <text>             Override the page's <title>.
+  --replaces <page>          Retire an older Live page (id, /visual/<id> URL, or HTML path) and
+                             carry its draft picks over (repeatable).
+  --purpose <word>           Label a Finished card's button: request, approved-design, preview,
+                             or report. Leave out for other pages.
+  --keep-local               For a worker of a lead (such as a sub-lead): keep the page in this
+                             chat instead of forwarding it to the lead. Refused for threads of a
+                             coordinator, whose pages always go to their coordinator's Inbox.
+  --browser                  Legacy hint for older Ghostex apps to open in a browser.
+  --allow-broken --reason \"<why>\"
+                             Rare emergency escape hatch when the layout check fails.
+  --json                     Print the result as JSON.
+";
 
 const PAGE_HELP: &str = "
 Examples:
@@ -552,7 +574,7 @@ pub fn usage() -> String {
     // User: keep `ghostex web` working, but hide it from the main --help listing while the web app is not shipped.
     let visuals_and_browser = [
         format_help_command(
-            "show <file.html> [--title text] [--replaces page] [--purpose ...]",
+            "show <file.html> [--title text] [--replaces page] [--purpose ...] [--keep-local]",
             "Check and publish a Live page as a chat card (ghostex show --help)",
         ),
         format_help_command(
