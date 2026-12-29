@@ -9,13 +9,15 @@ use super::super::super::fields::{
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_gxserver_rpc;
 use super::super::accounts::token_paste::{TOKEN_PASTE_TIMEOUT, TokenPaste};
-use super::rows::{Line, Row, RowIcon, failed_row, plain_title, row_info, stale_note};
+use super::rows::{
+    Line, Row, RowIcon, failed_row, plain_title, row_info, stale_note, try_again_words,
+};
 use super::{CloudBoxesTab, info_row};
 use ghostex_gx_protocol::cloud_box::{AgentLoginsResult, CloudAgentLogin, CloudAgentLoginState};
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window,
+    AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window, px,
 };
-use gpui_component::v_flex;
+use gpui_component::{h_flex, v_flex};
 use serde_json::json;
 use std::time::Duration;
 
@@ -155,7 +157,14 @@ impl CloudBoxesTab {
                 Vec::new(),
             )),
             (Some(logins), failed) => {
-                stale = failed.map(|why| stale_note(p, "cloud-logins-stale", why));
+                stale = failed.map(|why| {
+                    h_flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(stale_note(p, "cloud-logins-stale", why))
+                        .child(try_again_words(p, "cloud-logins-again", cx))
+                        .into_any_element()
+                });
                 let logins: Vec<CloudAgentLogin> = logins
                     .into_iter()
                     .filter(|login| match login.agent.as_str() {
@@ -192,7 +201,8 @@ impl CloudBoxesTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let busy = self.cloud.busy.contains(&login.account_id);
+        let held = self.cloud.held("agentLogins");
+        let busy = self.cloud.busy.contains(&login.account_id) || held.is_some();
         let agent = if login.agent == "codex" {
             "Codex"
         } else {
@@ -318,7 +328,7 @@ impl CloudBoxesTab {
                         ButtonVariant::Ghost
                     },
                     busy,
-                    None,
+                    held.map(Into::into),
                     move |page: &mut Self, _window, cx| {
                         if ask {
                             page.cloud.removing_login = Some(id.clone());
@@ -363,7 +373,7 @@ impl CloudBoxesTab {
                     None,
                     ButtonVariant::Outline,
                     busy || !self.rpc_available(cx),
-                    Some("Working…".into()),
+                    Some(held.unwrap_or("Working…").into()),
                     move |page: &mut Self, _window, cx| page.set_agent_login(id.clone(), true, cx),
                     cx,
                 ));

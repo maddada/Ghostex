@@ -48,10 +48,12 @@ impl CloudBoxesTab {
             "runs",
             // Its list of past commands isn't shown here.
             json!({ "limit": 1 }),
-            |cloud, result| {
-                if let Ok(answer) = result {
+            |cloud, result| match result {
+                Ok(answer) => {
                     cloud.run_boxes = Some(answer.boxes);
+                    cloud.runs_error = None;
                 }
+                Err(error) => cloud.runs_error = Some(error),
             },
             cx,
         );
@@ -91,7 +93,8 @@ impl CloudBoxesTab {
         row: &CloudRunBox,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let busy = self.cloud.busy.contains(&row.id);
+        let held = self.cloud.held("runs");
+        let busy = self.cloud.busy.contains(&row.id) || held.is_some();
         let hidden = screenshot_mode_on();
         let state = state(row);
         let words = match (&state, row.sleeps_at_ms) {
@@ -134,7 +137,7 @@ impl CloudBoxesTab {
                 None,
                 ButtonVariant::Outline,
                 busy,
-                Some("Working…".into()),
+                Some(held.unwrap_or("Working…").into()),
                 move |page: &mut Self, _window, cx| {
                     page.change_run_box(
                         id.clone(),

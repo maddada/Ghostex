@@ -61,6 +61,7 @@ mod run_boxes;
 mod service_groups;
 
 pub(crate) use cloud_logins::CLAUDE_TOKENS_URL;
+use cloud_state::{AGENTBOX_BOXES, AGENTBOX_STATUS};
 use last_answers::waiting_words;
 use model::{BoxRow, ProviderKind, StatusSummary, provider_rows, status_summary};
 use rows::{Line, Row, RowIcon, price_block};
@@ -222,6 +223,7 @@ impl CloudBoxesTab {
                     page.status_loading = false;
                     match result {
                         Ok(status) => {
+                            page.cloud.note_answer(AGENTBOX_STATUS, true);
                             page.status = Some(status);
                             page.status_error = None;
                             // Something the user started or asked for may have changed it.
@@ -229,6 +231,7 @@ impl CloudBoxesTab {
                             page.remember_answers();
                         }
                         Err(error) => {
+                            page.cloud.note_answer(AGENTBOX_STATUS, false);
                             page.status_error = Some(if error.trim().is_empty() {
                                 "gxserver did not answer.".to_string()
                             } else {
@@ -265,11 +268,13 @@ impl CloudBoxesTab {
                     }
                     match result {
                         Ok(list) => {
+                            page.cloud.note_answer(AGENTBOX_BOXES, true);
                             page.boxes = Some(model::box_rows(&list));
                             page.boxes_error = None;
                             page.remember_answers();
                         }
                         Err(error) => {
+                            page.cloud.note_answer(AGENTBOX_BOXES, false);
                             page.boxes_error = Some(if error.trim().is_empty() {
                                 "gxserver did not answer.".to_string()
                             } else {
@@ -599,14 +604,15 @@ impl CloudBoxesTab {
             .collect();
         let missing = summary.installed == Some(false) || summary.too_old.is_some();
         if connected && (missing || (checking && !was_on)) && summary.supported {
+            let held = self.cloud.held(AGENTBOX_STATUS);
             let button = settings_button(
                 p,
                 "cloud-boxes-install",
                 if installed { "Update…" } else { "Install…" },
                 None,
                 ButtonVariant::Outline,
-                false,
-                None,
+                held.is_some(),
+                held.map(Into::into),
                 |page: &mut Self, _window, cx| page.run_terminal_command("install", &[], cx),
                 cx,
             );

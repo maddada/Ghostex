@@ -272,7 +272,8 @@ impl CloudBoxesTab {
             cx,
         );
         let mut rows: Vec<AnyElement> = Vec::new();
-        let failed = self.cloud.boxes_error.as_ref().map(|error| {
+        let failed = (self.cloud.boxes_error.as_ref()).or(self.cloud.runs_error.as_ref());
+        let failed = failed.map(|error| {
             ghostex_i18n::tr_args(
                 "Ghostex could not read your boxes: {error}",
                 &[("error", error)],
@@ -362,7 +363,8 @@ impl CloudBoxesTab {
         row: &CloudBox,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let busy = self.cloud.busy.contains(&row.box_id);
+        let held = self.cloud.held("list");
+        let busy = self.cloud.busy.contains(&row.box_id) || held.is_some();
         let hidden = screenshot_mode_on();
         let chat = main_chat(row);
         let title = (chat.map(|chat| chat.title.trim()))
@@ -418,8 +420,8 @@ impl CloudBoxesTab {
                 "Open Chat",
                 None,
                 ButtonVariant::Outline,
-                false,
-                None,
+                held.is_some(),
+                held.map(Into::into),
                 move |page: &mut Self, _window, cx| {
                     post_store_message(
                         &page.store,
@@ -439,7 +441,7 @@ impl CloudBoxesTab {
                 None,
                 ButtonVariant::Outline,
                 busy,
-                Some("Working…".into()),
+                Some(held.unwrap_or("Working…").into()),
                 move |page: &mut Self, _window, cx| {
                     page.change_cloud_box(id.clone(), "stop", false, cx)
                 },

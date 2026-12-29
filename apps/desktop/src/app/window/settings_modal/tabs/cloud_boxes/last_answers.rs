@@ -2,7 +2,8 @@
 //! Everything of `/api/cloudBoxes` that the page starts with comes from gxserver's own database, so
 //! the page is drawn once, when all of it is there: a notice, a longer list or another set of
 //! services would push what stands below it. `agentbox doctor` can take many seconds; its row and
-//! the Advanced part keep their own room. Opened again, the page starts with what it knew.
+//! the Advanced part keep their own room. Opened again, the page starts with what it knew, which is
+//! only drawn: its buttons wait for this visit's own answer (`CloudState::held`).
 use super::super::super::fields::{keep_answer, last_answer};
 use super::super::super::palette::SettingsPalette;
 use super::CloudBoxesTab;

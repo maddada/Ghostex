@@ -17,6 +17,9 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 pub(super) const CLOUD_BOXES_ROUTE: &str = ghostex_gx_protocol::cloud_box::CLOUD_BOXES_ROUTE;
+/// The names of `/api/agentbox`'s two reads in [`CloudState::held`].
+pub(super) const AGENTBOX_STATUS: &str = "agentbox status";
+pub(super) const AGENTBOX_BOXES: &str = "agentbox list";
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// While a sign-in waits for the browser or a box is on its way, the page re-reads this often.
 const MOVING_INTERVAL: Duration = Duration::from_secs(3);
@@ -49,6 +52,7 @@ pub(super) struct CloudState {
     pub(super) boxes_error: Option<String>,
     /// The boxes agents run commands on.
     pub(super) run_boxes: Option<Vec<CloudRunBox>>,
+    pub(super) runs_error: Option<String>,
     /// The boxes that are asleep show under their fold.
     pub(super) asleep_open: bool,
     pub(super) logins: Option<Vec<CloudAgentLogin>>,
@@ -78,6 +82,8 @@ pub(super) struct CloudState {
     /// Those of them that a change made here has overtaken: their answer can be from before it, so
     /// it isn't used and another read follows.
     pub(super) overtaken: HashSet<&'static str>,
+    /// The reads that answered on this visit, by name, and whether one of each worked.
+    pub(super) heard: HashMap<&'static str, bool>,
     /// The first reads that haven't answered: until then the page isn't drawn (last_answers.rs).
     pub(super) unanswered: HashSet<&'static str>,
     /// A deep link's section, kept until the page is drawn.
@@ -138,6 +144,21 @@ impl CloudState {
             Some(MOVING_INTERVAL)
         } else {
             awake().then_some(AWAKE_INTERVAL)
+        }
+    }
+
+    /// Notes that this visit's own `read` answered.
+    pub(super) fn note_answer(&mut self, read: &'static str, worked: bool) {
+        *self.heard.entry(read).or_default() |= worked;
+    }
+
+    /// Why what the page shows of `read` can't be used yet: an earlier visit knew it, and this
+    /// one's own read is still out or failed. A button says it as the reason it is off.
+    pub(super) fn held(&self, read: &'static str) -> Option<&'static str> {
+        match self.heard.get(read) {
+            Some(true) => None,
+            Some(false) => Some("Last check failed"),
+            None => Some("Checking…"),
         }
     }
 
@@ -253,7 +274,9 @@ impl CloudBoxesTab {
                     return;
                 }
                 page.cloud.unanswered.remove(action);
-                apply(&mut page.cloud, parse(result));
+                let result = parse(result);
+                page.cloud.note_answer(action, result.is_ok());
+                apply(&mut page.cloud, result);
             },
             cx,
         );

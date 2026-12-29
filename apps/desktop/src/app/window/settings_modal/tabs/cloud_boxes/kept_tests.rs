@@ -2,6 +2,7 @@
 //! here isn't taken back by a read from before it.
 use super::super::super::model::GxserverRpcReply;
 use super::super::sync::tests::{Host, settings};
+use super::cloud_limit::LimitBox;
 use super::*;
 use gpui::{TestAppContext, VisualTestContext};
 use std::cell::RefCell;
@@ -135,4 +136,46 @@ fn a_read_from_before_a_change_is_not_used(cx: &mut TestAppContext) {
     page.update(cx, |page, cx| page.read_after_change("list", cx));
     requests.answer(read, Ok(json!({ "boxes": [] })), cx);
     assert_eq!(requests.count(read), 0);
+}
+
+#[gpui::test]
+fn what_an_earlier_visit_knew_waits_for_a_read_that_works(cx: &mut TestAppContext) {
+    let (store, host) = settings(cx);
+    let cx = cx.add_empty_window();
+    let mut requests = Requests::of(host);
+    let limit = |usd: f64| Ok(json!({ "limitUsd": usd, "keptUsd": usd, "todayUsd": 0.0 }));
+    let read = "cloudBoxes runLimit";
+    let _first = open(&store, cx);
+    requests.answer(read, limit(20.0), cx);
+    requests.collect();
+    requests.open.clear();
+
+    let page = open(&store, cx);
+    let type_40 = |cx: &mut VisualTestContext| {
+        page.update(cx, |page, cx| page.limit_typed(LimitBox::Day, "40", cx));
+    };
+    let held = |cx: &mut VisualTestContext| {
+        page.read_with(cx, |page, _| {
+            let usd = page.cloud.limit.as_ref().map(|limit| limit.kept_usd);
+            (usd, page.cloud.held("runLimit"))
+        })
+    };
+    assert_eq!(held(cx), (Some(20.0), Some("Checking…")));
+    type_40(cx);
+    assert_eq!(requests.count(read), 1);
+
+    requests.answer(read, Err("no answer".to_string()), cx);
+    assert_eq!(held(cx), (Some(20.0), Some("Last check failed")));
+    type_40(cx);
+    assert_eq!(requests.count(read), 0);
+
+    page.update(cx, |page, cx| page.load_cloud_all(cx));
+    requests.answer(read, limit(50.0), cx);
+    assert_eq!(held(cx), (Some(50.0), None));
+    type_40(cx);
+    // The save. A later read that fails doesn't put the page back to waiting.
+    requests.answer(read, limit(40.0), cx);
+    page.update(cx, |page, cx| page.load_cloud_limit(cx));
+    requests.answer(read, Err("no answer".to_string()), cx);
+    assert_eq!(held(cx), (Some(40.0), None));
 }

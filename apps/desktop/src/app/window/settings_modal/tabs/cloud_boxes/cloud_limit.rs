@@ -10,7 +10,7 @@ use super::super::super::palette::SettingsPalette;
 use super::CloudBoxesTab;
 use super::cloud_spend::{CAP_KEY, usd, whole};
 use super::notices::DAY_REACHED;
-use super::rows::{in_room_of, plain_title, row_info};
+use super::rows::{in_room_of, only_shown, plain_title, row_info};
 use crate::app::window::hsla;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
@@ -173,12 +173,17 @@ impl CloudBoxesTab {
         }
     }
 
-    fn limit_typed(&mut self, which: LimitBox, typed: &str, cx: &mut Context<Self>) {
+    pub(super) fn limit_typed(&mut self, which: LimitBox, typed: &str, cx: &mut Context<Self>) {
         let typed = typed.trim().trim_start_matches('$').trim();
         let (kept, most) = match which {
             LimitBox::Day => match &self.cloud.limit {
-                Some(limit) => (limit.kept_usd, 1000.0),
-                None => return,
+                Some(limit) if self.cloud.held("runLimit").is_none() => (limit.kept_usd, 1000.0),
+                // Whether it is a higher one can't be said from what an earlier visit knew.
+                _ => {
+                    self.show_kept_limit(which);
+                    cx.notify();
+                    return;
+                }
             },
             LimitBox::Month => (self.store.read(cx).f64(CAP_KEY).max(0.0), 10_000.0),
         };
@@ -273,6 +278,7 @@ impl CloudBoxesTab {
             .justify_end()
             .items_center()
             .gap(px(8.0));
+        let held = self.cloud.held("runLimit");
         if let Some(limit) = self.cloud.limit.clone() {
             if limit.limit_usd != limit.kept_usd {
                 let today = amount(limit.limit_usd);
@@ -289,8 +295,8 @@ impl CloudBoxesTab {
                     ghostex_i18n::tr_args("Back to ${limit}", &[("limit", &amount(kept))]),
                     None,
                     ButtonVariant::Ghost,
-                    self.cloud.busy.contains(BUSY),
-                    None,
+                    self.cloud.busy.contains(BUSY) || held.is_some(),
+                    held.map(Into::into),
                     move |page: &mut Self, _window, cx| page.save_cloud_limit(kept, cx),
                     cx,
                 ));
@@ -313,12 +319,10 @@ impl CloudBoxesTab {
                 window,
                 cx,
             ));
-        } else if let Some(error) = &self.cloud.limit_error {
-            line = ghostex_i18n::tr_args(
-                "Ghostex could not read today's costs: {error}",
-                &[("error", error)],
-            );
-        } else {
+            if held.is_some() {
+                controls = only_shown(controls);
+            }
+        } else if self.cloud.limit_error.is_none() {
             controls = controls.child(
                 div()
                     .text_size(px(13.0))
@@ -327,10 +331,17 @@ impl CloudBoxesTab {
             );
         }
         let reached = self.cloud.limit.as_ref().is_some_and(DailyLimit::reached);
-        let before = (reached && self.came_late(DAY_REACHED)).then(|| {
+        let mut before = (reached && self.came_late(DAY_REACHED)).then(|| {
             let reached = ghostex_i18n::tr("Today's limit is reached").to_string();
             std::mem::replace(&mut line, reached)
         });
+        if let Some(error) = &self.cloud.limit_error {
+            let failed = ghostex_i18n::tr_args(
+                "Ghostex could not read today's costs: {error}",
+                &[("error", error)],
+            );
+            before.get_or_insert(std::mem::replace(&mut line, failed));
+        }
         if let Some(failed) = self.failure_of(BUSY) {
             line = failed.to_string();
         }
