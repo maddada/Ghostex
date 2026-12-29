@@ -59,7 +59,8 @@ fn page_id_param(body: &Value) -> Result<String, DomainStateError> {
 }
 
 /// The chat that sent a page: the worker a coordinator's chat got it from (`fromThread`), with what
-/// opens its chat, else the chat that published it.
+/// opens its chat, else the chat that published it. `None` when that chat is gone from this computer;
+/// one on another computer goes by the name it had when it sent the page.
 fn page_sender(state: &AppState, record: &Value, project: &str, session: &str) -> Option<Value> {
     let said = |session: &Value| {
         (
@@ -80,13 +81,15 @@ fn page_sender(state: &AppState, record: &Value, project: &str, session: &str) -
         .next()
         .unwrap_or_default();
     let elsewhere = !server.is_empty() && server != state.metadata.server_id.as_str();
-    let (title, agent) = (!elsewhere)
-        .then(|| crate::switch_requests::lookup_session(state, from_project, from_session))
-        .flatten()
-        .map_or_else(
-            || (text(from, "title").to_string(), String::new()),
-            |found| said(&found),
-        );
+    let (title, agent) = if elsewhere {
+        (text(from, "title").to_string(), String::new())
+    } else {
+        said(&crate::switch_requests::lookup_session(
+            state,
+            from_project,
+            from_session,
+        )?)
+    };
     Some(json!({
         "title": title,
         "agent": agent,
