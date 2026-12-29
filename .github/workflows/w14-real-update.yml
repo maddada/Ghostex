@@ -11,11 +11,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: swap, os: macos-26, from: 15.0.0, to: 15.0.1, n: 1 }
-          - { part: swap, os: macos-26, from: 15.0.0, to: 15.0.1, n: 2 }
-          - { part: swap, os: macos-26, from: 15.0.0, to: 15.0.1, n: 3 }
-          - { part: swap, os: macos-26, from: 15.0.1, to: 15.0.2, n: 1 }
-          - { part: swap, os: macos-26, from: 15.0.1, to: 15.0.2, n: 2 }
+          - { part: lan, os: macos-26, from: route, to: 15.0.2, n: 1 }
+          - { part: lan, os: macos-26, from: standing, to: 15.0.2, n: 1 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
