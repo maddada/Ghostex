@@ -248,6 +248,20 @@ pub(super) struct ClaudeFlags {
     pub(super) plugin_folders: Vec<PathBuf>,
 }
 
+/// Why Ghostex leaves an account's connectors to Claude.
+enum Unjudged {
+    /// A file that has a say can't be read.
+    Unreadable,
+    /// `allowedMcpServers` or `deniedMcpServers` is set.
+    Lists,
+}
+
+impl From<()> for Unjudged {
+    fn from(_: ()) -> Self {
+        Unjudged::Unreadable
+    }
+}
+
 impl ClaudeHome {
     pub(super) fn new(json: PathBuf, folder: PathBuf) -> ClaudeHome {
         ClaudeHome { json, folder }
@@ -275,8 +289,16 @@ impl ClaudeHome {
         self.judged(cwd, flags).unwrap_or_default()
     }
 
-    /// `Err` when a file that has a say can't be read.
-    fn judged(&self, cwd: &Path, flags: &ClaudeFlags) -> Result<Vec<ClaudeConnector>, ()> {
+    /// Whether the settings that count in `cwd` allow or deny connectors by a list, which is
+    /// Claude's own to apply.
+    pub(super) fn has_lists(&self, cwd: &Path) -> bool {
+        matches!(
+            self.judged(cwd, &ClaudeFlags::default()),
+            Err(Unjudged::Lists)
+        )
+    }
+
+    fn judged(&self, cwd: &Path, flags: &ClaudeFlags) -> Result<Vec<ClaudeConnector>, Unjudged> {
         let Some(own) = settings_file(&self.json)? else {
             return Ok(Vec::new());
         };
@@ -321,7 +343,7 @@ impl ClaudeHome {
                 .iter()
                 .any(|key| settings.get(*key).is_some())
         }) {
-            return Ok(Vec::new());
+            return Err(Unjudged::Lists);
         }
         let all = |settings: &[Value], answer: bool| {
             settings
@@ -630,9 +652,11 @@ mod tests {
                 let place = Place::new();
                 place.project_says(file, json!({ key: [{ "serverCommand": ["own"] }] }));
                 assert_eq!(place.names(), "", "{file} {key}");
+                assert!(place.home.has_lists(&place.project), "{file} {key}");
             }
         }
         let place = Place::new();
+        assert!(!place.home.has_lists(&place.project));
         std::fs::create_dir_all(&place.home.folder).unwrap();
         std::fs::write(place.home.folder.join("settings.json"), "{ not json").unwrap();
         assert_eq!(place.names(), "");

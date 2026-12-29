@@ -653,7 +653,13 @@ impl Relay {
         self.programs += 1;
         self.waits_told = 0;
         let number = self.programs;
-        let (real, stdout) = match RealProgram::start(&self.options.command, &self.options.args) {
+        let events = self.events.clone();
+        // A program that no longer listens is of no use, whatever its output does.
+        let deaf = move || {
+            let _ = events.send(Event::ProgramClosed(number));
+        };
+        let (command, args) = (&self.options.command, &self.options.args);
+        let (real, stdout) = match RealProgram::start(command, args, deaf) {
             Ok(started) => started,
             Err(error) => return self.start_failed(&error.to_string()),
         };

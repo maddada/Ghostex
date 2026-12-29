@@ -20624,7 +20624,7 @@
     {
       "id": "findInFocusedView",
       "title": "Find",
-      "description": "Find text in the focused terminal, browser page, chat or file. On Windows and Linux, Ctrl+F also finds anywhere but in a terminal.",
+      "description": "Find text in the focused terminal, browser page, chat or file, or find in page on a Live page. On Windows and Linux, Ctrl+F also finds anywhere but in a terminal.",
       "defaultKey": "cmd+f",
       "terminalDefaultKey": "cmd+f",
       "windowsLinuxTerminalDefaultKey": "cmd+shift+f"

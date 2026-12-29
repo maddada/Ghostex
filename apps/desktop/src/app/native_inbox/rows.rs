@@ -211,7 +211,17 @@ impl InboxPage {
         let open_key = key.clone();
         let menu: MenuItems = Rc::new({
             let (listed, session, key) = (listed.clone(), session, key.clone());
-            move || item_menu(&session, listed.get(), &key, MenuPlace::Row, false, false)
+            move || {
+                item_menu(
+                    &session,
+                    listed.get(),
+                    &key,
+                    MenuPlace::Row,
+                    false,
+                    false,
+                    false,
+                )
+            }
         });
         let more = menu.clone();
         let menu_name = format!("inbox-row-menu-{key}");

@@ -65,6 +65,20 @@ struct Book {
     stopped_records: HashSet<Key>,
 }
 
+impl Book {
+    /// What stays while the guard is off. Linux ends agents then too, and how often one is asked
+    /// to carry on is limited all the same ([`may_carry_on`]).
+    fn with_guard_off(self) -> Book {
+        Book {
+            restarted: self.restarted,
+            carried_on: self.carried_on,
+            stopped_records_seeded: self.stopped_records_seeded,
+            stopped_records: self.stopped_records,
+            ..Book::default()
+        }
+    }
+}
+
 static BOOK: std::sync::LazyLock<Mutex<Book>> = std::sync::LazyLock::new(Default::default);
 
 fn book() -> std::sync::MutexGuard<'static, Book> {
@@ -264,13 +278,7 @@ fn plan(state: &AppState) -> Option<Plan> {
     let settings = crate::shared_settings_file::read_shared_settings(&state.paths);
     if !guard::setting_on(settings.as_ref(), guard::ENABLED_SETTING) {
         let mut book = book();
-        let stopped_records_seeded = book.stopped_records_seeded;
-        let stopped_records = std::mem::take(&mut book.stopped_records);
-        *book = Book {
-            stopped_records_seeded,
-            stopped_records,
-            ..Book::default()
-        };
+        *book = std::mem::take(&mut *book).with_guard_off();
         return None;
     }
     let level = guard::read_pressure_level()?;
@@ -573,7 +581,10 @@ async fn restart_agent(state: &Arc<AppState>, candidate: Candidate) {
 ///
 /// CDXC:MemoryGuard 2026-12-29 WHY: work that needs more memory than the computer has fills it again each time, and every round costs the user tokens. So it is asked once in [`RESTART_WINDOW`], the guard's own limit for restarts, which count too; after that the chat waits for the user. In a shared Codex this is asked for each of its chats.
 fn may_carry_on(key: &Key) -> bool {
-    let mut book = book();
+    carries_on(&mut book(), key)
+}
+
+fn carries_on(book: &mut Book, key: &Key) -> bool {
     let now = Instant::now();
     book.carried_on
         .retain(|_, at| now.duration_since(*at) < RESTART_WINDOW);
@@ -1038,4 +1049,20 @@ fn log(state: &AppState, event: &str, level: LogLevel, details: Value) {
         error: None,
         details: Some(details),
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each round costs the user tokens, and the guard's tick comes every five seconds.
+    #[test]
+    fn an_agent_is_asked_to_carry_on_once_also_with_the_guard_off() {
+        let key = ("P1".to_string(), "S1".to_string());
+        let mut book = Book::default();
+        assert!(carries_on(&mut book, &key));
+        let mut book = book.with_guard_off();
+        assert!(!carries_on(&mut book, &key));
+        assert!(carries_on(&mut book, &("P1".to_string(), "S2".to_string())));
+    }
 }

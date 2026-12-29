@@ -280,6 +280,62 @@ pub(crate) enum WakeOutcome {
 /// queued command never start the same session's daemon twice at once.
 static WAKING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 
+/// One wake in [`WAKING`], until it is dropped: a request that is cut off drops the wake it runs,
+/// and a mark left behind would keep the chat from changing its agent ([`wake_is_over`]).
+struct UnderWay(String);
+
+impl UnderWay {
+    /// None while another wake of the chat is under way.
+    fn begin(project_id: &str, session_id: &str) -> Option<UnderWay> {
+        let key = format!("{project_id}\u{1f}{session_id}");
+        let is_first = WAKING
+            .lock()
+            .is_ok_and(|mut waking| waking.insert(key.clone()));
+        is_first.then(|| UnderWay(key))
+    }
+}
+
+impl Drop for UnderWay {
+    fn drop(&mut self) {
+        if let Ok(mut waking) = WAKING.lock() {
+            waking.remove(&self.0);
+        }
+    }
+}
+
+/// How long a chat that is about to be put to sleep or moved waits for a wake to end.
+const WAKE_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Waits until no wake of the chat is under way. For a change that holds the chat's send lock,
+/// before it reads the chat.
+///
+/// CDXC:SessionSleep 2026-12-29 WHY: a wake outlasts the lock of whoever began it (a draft lets go after 4 seconds, a send after 8). On a slow computer a change of agent then found the chat asleep, wrote the new agent, and the wake started the old one beside it.
+pub(crate) async fn wake_is_over(
+    project_id: &str,
+    session_id: &str,
+) -> Result<(), DomainStateError> {
+    wake_is_over_within(project_id, session_id, WAKE_WAIT).await
+}
+
+async fn wake_is_over_within(
+    project_id: &str,
+    session_id: &str,
+    limit: std::time::Duration,
+) -> Result<(), DomainStateError> {
+    let key = format!("{project_id}\u{1f}{session_id}");
+    let began = std::time::Instant::now();
+    while WAKING.lock().is_ok_and(|waking| waking.contains(&key)) {
+        if began.elapsed() >= limit {
+            return Err(DomainStateError {
+                code: "dependencyUnavailable",
+                message: "The chat is still starting. Try again in a moment.".to_string(),
+            });
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    Ok(())
+}
+
 /// Whether the host of a Native session that has no channel yet runs or is still to come: a wake is
 /// under way, or its terminal was told to run it moments ago and no start error came back.
 ///
@@ -331,14 +387,9 @@ async fn wake(
     session_id: &str,
     unless_closed: bool,
 ) -> WakeOutcome {
-    let key = format!("{project_id}\u{1f}{session_id}");
-    if !WAKING
-        .lock()
-        .map(|mut waking| waking.insert(key.clone()))
-        .unwrap_or(false)
-    {
+    let Some(under_way) = UnderWay::begin(project_id, session_id) else {
         return WakeOutcome::AlreadyWaking;
-    }
+    };
     let mut body = json!({ "params": { "projectId": project_id, "sessionId": session_id } });
     if unless_closed {
         body["params"]["unlessClosed"] = json!(true);
@@ -354,9 +405,7 @@ async fn wake(
     let bytes = axum::body::to_bytes(routed.response.into_body(), 1024 * 1024)
         .await
         .unwrap_or_default();
-    if let Ok(mut waking) = WAKING.lock() {
-        waking.remove(&key);
-    }
+    drop(under_way);
     let reply: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     if !success {
         let message = reply
@@ -1201,4 +1250,41 @@ fn held_startup_send_with_text(
             && prompt.text == text
     })
     .map(|prompt| prompt.id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    const LIMIT: Duration = Duration::from_millis(120);
+
+    #[tokio::test]
+    async fn a_change_waits_for_a_wake_that_is_under_way() {
+        assert!(wake_is_over("Pwait", "S1").await.is_ok());
+        let under_way = UnderWay::begin("Pwait", "S1").unwrap();
+        // A second wake leaves the mark of the first alone.
+        assert!(UnderWay::begin("Pwait", "S1").is_none());
+        assert!(wake_is_over_within("Pwait", "S1", LIMIT).await.is_err());
+        assert!(wake_is_over_within("Pwait", "S2", LIMIT).await.is_ok());
+
+        let waits = tokio::spawn(async { wake_is_over("Pwait", "S1").await.is_ok() });
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(!waits.is_finished());
+        drop(under_way);
+        assert!(waits.await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_wake_that_is_cut_off_leaves_no_mark() {
+        let request = tokio::spawn(async {
+            let _under_way = UnderWay::begin("Pcut", "S1").unwrap();
+            std::future::pending::<()>().await;
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(wake_is_over_within("Pcut", "S1", LIMIT).await.is_err());
+        request.abort();
+        let _ = request.await;
+        assert!(wake_is_over_within("Pcut", "S1", LIMIT).await.is_ok());
+    }
 }

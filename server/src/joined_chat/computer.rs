@@ -296,6 +296,7 @@ async fn pack(
     let sends_wait = crate::acp::channel::session_switch_lock(&key.0, &key.1)
         .lock_owned()
         .await;
+    crate::session_chat_send_wake::wake_is_over(&key.0, &key.1).await?;
     let guard = crate::agents::DraftAgentSwitch::begin(&key.0, &key.1)?;
     let (worker, wanted) = (state.clone(), key.clone());
     let session = blocking(move || {

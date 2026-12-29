@@ -1,11 +1,11 @@
 //! Claude hooks fired inside Claude Code's background daemon, routed to the Ghostex terminal
 //! attached to their conversation.
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{env, fs, path::PathBuf};
 
+use ghostex_agent_tools::claude_daemon::{
+    detect_hosted_context, resolve_job_session_for_hook, HostedContext,
+};
 use serde_json::Value;
 
 use super::event_mapping::env_string;
@@ -34,21 +34,22 @@ pub(crate) fn route_claude_daemon_hook(agent_key: &str) -> ClaudeDaemonHook {
     {
         return ClaudeDaemonHook::NotDaemonHosted;
     }
-    let Some(job) = env_string("CLAUDE_JOB_DIR").and_then(|dir| {
-        Path::new(&dir)
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-    }) else {
+    let HostedContext::DaemonJob { config_dir, job } = detect_hosted_context() else {
         return ClaudeDaemonHook::NotDaemonHosted;
     };
-    let attached = parked_client(&claude_config_dir().join("sessions"), &job)
-        .and_then(super::ancestor_session::zmx_session_owning_agent)
-        .is_some_and(|zmx_name| super::ancestor_session::adopt_zmx_session_routing(&zmx_name));
-    if attached {
-        ClaudeDaemonHook::Attached
-    } else {
-        ClaudeDaemonHook::Unattached
+    let Some(attached) = resolve_job_session_for_hook(&config_dir, &job) else {
+        return ClaudeDaemonHook::Unattached;
+    };
+    if !super::ancestor_session::adopt_zmx_session_routing(&attached.zmx_name()) {
+        return ClaudeDaemonHook::Unattached;
     }
+    if let Some(base_url) = attached.base_url {
+        env::set_var("GHOSTEX_GXSERVER_BASE_URL", base_url);
+    }
+    if let Some(auth_file) = attached.auth_token_file {
+        env::set_var("GHOSTEX_GXSERVER_AUTH_TOKEN_FILE", auth_file);
+    }
+    ClaudeDaemonHook::Attached
 }
 
 /// CDXC:SessionIdentity 2026-10-16 WHY:
@@ -82,54 +83,13 @@ fn claude_config_dir() -> PathBuf {
         })
 }
 
-/// The live interactive `claude` whose session record says it shows daemon job `job`, newest
-/// first when (briefly, during a hand-over) two do.
-fn parked_client(sessions_dir: &Path, job: &str) -> Option<u32> {
-    fs::read_dir(sessions_dir)
-        .ok()?
-        .flatten()
-        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
-        .filter_map(|entry| {
-            let record: Value =
-                serde_json::from_str(&fs::read_to_string(entry.path()).ok()?).ok()?;
-            parked_on(&record, job)
-                .filter(|(pid, _)| process_alive(*pid, record["procStart"].as_str()))
-        })
-        .max_by_key(|(_, updated_at)| *updated_at)
-        .map(|(pid, _)| pid)
-}
-
 /// `(pid, updatedAt)` of a Claude session record that is a terminal parked on `job`.
+#[cfg(test)]
 fn parked_on(record: &Value, job: &str) -> Option<(u32, i64)> {
     (record["kind"] == "interactive" && record["parkedJobId"].as_str() == Some(job))
         .then_some(())?;
     let pid = u32::try_from(record["pid"].as_u64()?).ok()?;
     Some((pid, record["updatedAt"].as_i64().unwrap_or_default()))
-}
-
-#[cfg(unix)]
-fn process_alive(pid: u32, _proc_start: Option<&str>) -> bool {
-    pid > 1 && unsafe { libc::kill(pid as libc::pid_t, 0) } == 0
-}
-
-/// CDXC:SessionIdentity 2026-12-01 WHY:
-/// Claude's daemon runs on Windows too (`claude daemon`, jobs under `<config>/jobs/<job>`), and this check answered `false` there for every pid, so every hook from a daemon conversation was dropped as unattached and the session never showed working or done. A parked terminal counts while its process runs and, when its record carries `procStart` (a FILETIME on Windows), was created at that time, since Windows hands a dead pid to new processes. A process Windows refuses to open (another user's or a protected one) counts as running: its start cannot be read, and the pane walk still has to find it below a wmx host.
-#[cfg(windows)]
-fn process_alive(pid: u32, proc_start: Option<&str>) -> bool {
-    use windows_sys::Win32::Foundation::{GetLastError, ERROR_ACCESS_DENIED};
-    match super::wmx_pane::Process::open(pid) {
-        Some(process) => {
-            process.running()
-                && super::wmx_pane::record_start_matches(process.created(), proc_start)
-        }
-        // SAFETY: reads this thread's last error, set by the OpenProcess call above.
-        None => pid != 0 && unsafe { GetLastError() } == ERROR_ACCESS_DENIED,
-    }
-}
-
-#[cfg(not(any(unix, windows)))]
-fn process_alive(_pid: u32, _proc_start: Option<&str>) -> bool {
-    false
 }
 
 #[cfg(test)]

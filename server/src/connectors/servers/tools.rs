@@ -373,6 +373,22 @@ fn result_text(result: &Value) -> (String, bool) {
     (clip(&text, OUTPUT_LIMIT), is_error)
 }
 
+/// Why a call has no answer.
+pub(crate) struct CallFailure {
+    pub(crate) text: String,
+    /// It surely never went out. Any other failure may have come after the tool ran.
+    pub(crate) did_not_run: bool,
+}
+
+impl From<RpcFailure> for CallFailure {
+    fn from(failure: RpcFailure) -> Self {
+        Self {
+            text: failure.message().to_string(),
+            did_not_run: matches!(failure, RpcFailure::NotRun(_)),
+        }
+    }
+}
+
 /// Runs a planned call (5 minute limit). Retried once only when the request never reached the
 /// server, so a write is never sent twice.
 pub(crate) fn call(
@@ -380,7 +396,7 @@ pub(crate) fn call(
     workspace: &str,
     planned: &PlannedCall,
     arguments: &Value,
-) -> Result<(String, bool), String> {
+) -> Result<(String, bool), CallFailure> {
     let id = &planned.connection.id;
     let run = || {
         signin::rpc(
@@ -395,7 +411,31 @@ pub(crate) fn call(
     };
     match run() {
         Ok(answer) => Ok(answer),
-        Err(RpcFailure::Unreached(_)) => run().map_err(|failure| failure.message().to_string()),
-        Err(failure) => Err(failure.message().to_string()),
+        Err(RpcFailure::Unreached(_)) => run().map_err(CallFailure::from),
+        Err(failure) => Err(failure.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The agent repeats a call it is told did not run, and a write would then happen twice.
+    #[test]
+    fn only_a_call_that_never_went_out_is_said_not_to_have_run() {
+        let failure = |failure: RpcFailure| {
+            let failure = CallFailure::from(failure);
+            (failure.text, failure.did_not_run)
+        };
+        let text = "Shop's connection broke.".to_string();
+        assert_eq!(
+            failure(RpcFailure::NotRun(text.clone())),
+            (text.clone(), true)
+        );
+        assert_eq!(
+            failure(RpcFailure::Failed(text.clone())),
+            (text.clone(), false)
+        );
+        assert_eq!(failure(RpcFailure::Unreached(text.clone())), (text, false));
     }
 }

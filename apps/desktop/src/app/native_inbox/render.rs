@@ -1123,6 +1123,16 @@ impl Render for InboxPage {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))
             .on_prepaint(bounds);
+        // The app's own Find is bound everywhere and comes before any key listener, so an open Live page
+        // answers it here, below the root (as Files does, native_docs/render.rs).
+        #[cfg(not(ghostex_web))]
+        let page = page.on_action(cx.listener(
+            |inbox, _: &crate::app::actions::FindInFocusedTerminal, _, cx| {
+                if !inbox.find_in_live_page(cx) {
+                    cx.propagate();
+                }
+            },
+        ));
         let run = self.run(cx);
         let floating = run.clone().filter(|_| self.run_floats(cx));
         let run = run.filter(|_| floating.is_none());
