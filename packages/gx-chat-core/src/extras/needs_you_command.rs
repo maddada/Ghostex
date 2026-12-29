@@ -26,19 +26,19 @@ pub fn display_command(raw: &str) -> String {
     trimmed.to_string()
 }
 
-/// Puts a command of several lines on `row` as the opened card draws it: `commandPreview` (its first
-/// rows) and `commandMore` (how many rows "Show N more lines" holds back). A one-line command gets
-/// neither and keeps its chip.
+/// The one line an Inbox row shows of a command of several lines (its first, with "…"), or `None`
+/// for a command of one line.
 ///
 /// CDXC:SessionChat 2026-12-29 DECISION:
-/// Issue #3212 (a sudo script on a to-do showed as one cut line). The user picked "Repair it" (Q3570): a command of several lines opens up on the card, so all of it can be read before it is run, and Copy copies all of it. Inbox rows stay exactly one line, so the row never gets `commandLines`, which would draw the block there too.
-pub(crate) fn add_command_block(row: &mut Value, command: &str) {
-    if command.trim().lines().nth(1).is_none() {
-        return;
-    }
-    let (preview, more) = super::dock_approvals::block_preview(command.trim());
-    row["commandPreview"] = json!(preview);
-    row["commandMore"] = json!(more);
+/// Issue #3212: the user picked "Repair it" (Q3570). A command of several lines opens up on the opened card, so all of it can be read before it is run, and Copy copies all of it; Inbox rows stay exactly one line. Before, the row drew every line of the script and pushed the other rows out of sight, while the card cut each wide line.
+pub fn first_line(command: &str) -> Option<String> {
+    let mut lines = command
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
+    let first = lines.next()?;
+    lines.next()?;
+    Some(format!("{first} \u{2026}"))
 }
 
 /// Whether `raw` is a Ghostex command allowed to run via the Needs you "Run it" button.

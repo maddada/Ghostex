@@ -158,11 +158,12 @@ pub(super) fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_h
         body_unscaled +=
             (wrapped_lines(&shown, 7.4, body_col) + extra_lines) * PROSE_LINE_HEIGHT + 16.0;
     }
-    // A to-do's command of several lines: its first rows and "Show N more lines".
-    if row["commandLines"] != true && row["commandPreview"].is_string() {
-        let toggle = row["commandMore"].as_u64().unwrap_or(0) > 0;
-        let lines = wrapped_lines(&text(row, "commandPreview"), 7.4, body_col);
-        body_unscaled += (lines + f32::from(u8::from(toggle))) * PROSE_LINE_HEIGHT + 16.0;
+    // A to-do's command of several lines, all of it.
+    let command = text(row, "command");
+    if row["commandLines"] != true
+        && ghostex_gx_chat_core::extras::needs_you_command::first_line(&command).is_some()
+    {
+        body_unscaled += wrapped_lines(&command, 7.4, body_col) * PROSE_LINE_HEIGHT + 16.0;
     }
     let detail_body = text(row, "body");
     if !detail_body.is_empty() {

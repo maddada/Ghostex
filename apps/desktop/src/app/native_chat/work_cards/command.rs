@@ -278,15 +278,17 @@ impl NativeChatView {
         let can_run = run_action.is_object();
         let s = p.scale;
 
-        // Non-allowlisted commands stay as the quiet Copy-only chip; on the opened card one of
-        // several lines is a block that shows all of it (gx-chat-core `add_command_block`).
+        // Non-allowlisted commands stay as the quiet Copy-only chip. One of several lines is one
+        // line on a row, and a block with all of it on the opened card.
         if !can_run && run_state.is_empty() {
-            if !compact && row["commandPreview"].is_string() {
+            let first = ghostex_gx_chat_core::extras::needs_you_command::first_line(trimmed);
+            if first.is_some() && !compact {
                 return self
                     .approval_command_column(key, row, animate, p, cx)
                     .map(IntoElement::into_any_element);
             }
-            return self.dock_command_chip(key, trimmed, &command_to_copy(row), p, cx);
+            let shown = first.as_deref().unwrap_or(trimmed);
+            return self.dock_command_chip(key, shown, &command_to_copy(row), p, cx);
         }
 
         let display_cmd = ghostex_gx_chat_core::extras::needs_you_command::display_command(trimmed);

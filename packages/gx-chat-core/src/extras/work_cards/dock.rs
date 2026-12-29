@@ -269,7 +269,6 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 // every project (`inbox_catch_up/items.rs`).
                 "holds": ask["holds"] == true,
             });
-            super::needs_you_command::add_command_block(&mut row, text(ask, "command"));
             row["showInChat"] = show_in_chat(&turns, asked_in, &key);
             row["asker"] = ask["fromThread"].clone();
             row["askedAt"] = json!(at);
