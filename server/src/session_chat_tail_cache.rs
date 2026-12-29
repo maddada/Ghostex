@@ -71,6 +71,10 @@ struct Key {
     path: PathBuf,
     before_offset: Option<u64>,
     codex_limit: Option<usize>,
+    /// Separates picture-skipping (`false`) from picture-resolving (`true`: `ExistingOnly`/`Save`)
+    /// entries so a small `ExistingOnly`/`Save` reader and a wider `Skip` reader coexist on an
+    /// idle transcript without evicting each other (GitHub #668).
+    pictures_resolved: bool,
 }
 
 struct Kept {
@@ -343,16 +347,33 @@ pub(crate) fn tail_page(
         path: path.to_path_buf(),
         before_offset,
         codex_limit: (agent == SessionChatTranscriptAgent::Codex).then_some(limit),
+        pictures_resolved: pictures != DecodePictures::Skip,
     };
-    if let Ok(mut kept) = kept().lock() {
-        let hit_key = if kept.get(&key).is_some_and(|entry| {
+    let find_hit = |kept: &HashMap<Key, Kept>, base: &Key| -> Option<Key> {
+        let matches = |entry: &Kept| {
             entry.version == version
                 && entry.rewinds == rewinds
                 && entry.omp_sidecar_len == omp_sidecar_len
                 && can_satisfy_limit(agent, entry, limit)
                 && entry_satisfies_pictures(entry, pictures, picture_gen)
-        }) {
-            Some((key.clone(), false))
+        };
+        if kept.get(base).is_some_and(matches) {
+            return Some(base.clone());
+        }
+        if pictures == DecodePictures::Skip {
+            let resolved = Key {
+                pictures_resolved: true,
+                ..base.clone()
+            };
+            if kept.get(&resolved).is_some_and(matches) {
+                return Some(resolved);
+            }
+        }
+        None
+    };
+    if let Ok(mut kept) = kept().lock() {
+        let hit_key = if let Some(hit) = find_hit(&kept, &key) {
+            Some((hit, false))
         } else if before_offset == Some(version.size)
             && agent != SessionChatTranscriptAgent::Codex
             && !(agent == SessionChatTranscriptAgent::Pi && omp_sidecar_len > 0)
@@ -364,15 +385,7 @@ pub(crate) fn tail_page(
                 before_offset: None,
                 ..key.clone()
             };
-            kept.get(&live_key)
-                .is_some_and(|entry| {
-                    entry.version == version
-                        && entry.rewinds == rewinds
-                        && entry.omp_sidecar_len == omp_sidecar_len
-                        && can_satisfy_limit(agent, entry, limit)
-                        && entry_satisfies_pictures(entry, pictures, picture_gen)
-                })
-                .then_some((live_key, true))
+            find_hit(&kept, &live_key).map(|hit| (hit, true))
         } else {
             None
         };
@@ -517,12 +530,23 @@ fn grow(
 ) -> Option<std::sync::Arc<SessionChatTailPage>> {
     let (page, growth, from, kept_limit) = {
         let kept = kept().lock().ok()?;
-        let entry = kept.get(key).filter(|entry| {
+        let can_grow = |entry: &&Kept| {
             entry.version.identity == version.identity
                 && entry.version.size < version.size
                 && entry.rewinds == rewinds
                 && can_satisfy_limit(agent, entry, limit)
                 && entry_satisfies_pictures(entry, pictures, picture_gen)
+        };
+        let entry = kept.get(key).filter(can_grow).or_else(|| {
+            (pictures == DecodePictures::Skip)
+                .then(|| {
+                    let resolved = Key {
+                        pictures_resolved: true,
+                        ..key.clone()
+                    };
+                    kept.get(&resolved).filter(can_grow)
+                })
+                .flatten()
         })?;
         let growth = entry.growth.clone()?;
         let kept_limit = entry.grown_limit(limit);
@@ -598,6 +622,14 @@ fn retain_compatible_historical_entries(
             && existing.rewinds == rewinds
         {
             existing.version = version.clone();
+            return true;
+        }
+        if existing_key.agent == key.agent
+            && existing_key.before_offset == key.before_offset
+            && existing_key.pictures_resolved != key.pictures_resolved
+            && existing.version == *version
+            && existing.rewinds == rewinds
+        {
             return true;
         }
         false
@@ -857,24 +889,28 @@ mod tests {
             path: path.clone(),
             before_offset: None,
             codex_limit: None,
+            pictures_resolved: false,
         };
         let hist_ok = Key {
             agent,
             path: path.clone(),
             before_offset: Some(500),
             codex_limit: None,
+            pictures_resolved: false,
         };
         let hist_stale_rewinds = Key {
             agent,
             path: path.clone(),
             before_offset: Some(600),
             codex_limit: None,
+            pictures_resolved: false,
         };
         let hist_wrong_inode = Key {
             agent,
             path: path.clone(),
             before_offset: Some(700),
             codex_limit: None,
+            pictures_resolved: false,
         };
         let mut map = HashMap::new();
         map.insert(live_key.clone(), make_kept(v1.clone(), 3));
@@ -1043,6 +1079,86 @@ mod tests {
         assert!(
             std::sync::Arc::ptr_eq(&skip_after_append_1, &skip_after_append_2),
             "second Skip read must return cached Arc directly without re-growing"
+        );
+    }
+
+    #[test]
+    fn alternating_small_existing_only_and_wider_skip_stay_cached_without_rereading() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("alternating-45.jsonl");
+        let mut lines = Vec::new();
+        for idx in 1..=45 {
+            let parent = if idx == 1 {
+                Value::Null
+            } else {
+                json!(format!("u-{}", idx - 1))
+            };
+            lines.push(
+                json!({
+                    "type": "user",
+                    "uuid": format!("u-{idx}"),
+                    "parentUuid": parent,
+                    "timestamp": format!("2026-12-29T10:00:{:02}.000Z", idx % 60),
+                    "message": {"role": "user", "content": format!("msg {idx}")}
+                })
+                .to_string(),
+            );
+        }
+        std::fs::write(&path, format!("{}\n", lines.join("\n"))).unwrap();
+
+        let reads = AtomicUsize::new(0);
+        for _ in 0..20 {
+            let _ = tail_page(
+                SessionChatTranscriptAgent::Claude,
+                &path,
+                20,
+                None,
+                DecodePictures::ExistingOnly,
+                Location::caller(),
+                || {
+                    reads.fetch_add(1, Ordering::SeqCst);
+                    Ok((
+                        SessionChatTailPage::Page {
+                            codex_stats: None,
+                            messages: Vec::new(),
+                            lifecycle: None,
+                            has_more: true,
+                            before_offset: 100,
+                        },
+                        None,
+                    ))
+                },
+            )
+            .unwrap();
+            let _ = tail_page(
+                SessionChatTranscriptAgent::Claude,
+                &path,
+                400,
+                None,
+                DecodePictures::Skip,
+                Location::caller(),
+                || {
+                    reads.fetch_add(1, Ordering::SeqCst);
+                    Ok((
+                        SessionChatTailPage::Page {
+                            codex_stats: None,
+                            messages: Vec::new(),
+                            lifecycle: None,
+                            has_more: false,
+                            before_offset: 0,
+                        },
+                        None,
+                    ))
+                },
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            2,
+            "20 rounds of alternating small ExistingOnly (limit=20) and wider Skip (limit=400) must read disk only twice"
         );
     }
 }
