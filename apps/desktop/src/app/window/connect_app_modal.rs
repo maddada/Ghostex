@@ -513,7 +513,7 @@ impl GpuiConnectAppWindow {
                 self.set_code(code);
                 cx.notify();
             }
-            "v" if event.keystroke.modifiers.secondary() => {
+            "v" if event.keystroke.modifiers.secondary(cx) => {
                 let pasted = cx.read_from_clipboard().and_then(|item| item.text());
                 self.type_code(&pasted.unwrap_or_default(), window, cx);
             }
