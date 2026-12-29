@@ -739,7 +739,7 @@ pub fn build_unified_sidebar_folded(
                 }
             }
             let led = |session: &SessionView| {
-                !session.row.is_borrowed_thread() && session.row.key.as_ref().is_some_and(&led_here)
+                !session.row.is_borrowed_thread() && session.row.key.as_ref().is_some_and(led_here)
             };
             if only_threads && !group.core.sessions.iter().any(led) {
                 continue;
