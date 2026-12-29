@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 
 use crate::catalog;
 use crate::link::{Link, ResolvedTarget};
+use crate::session_token;
 use crate::stdio::McpStdio;
 
 /// Longer than the 30 minutes a card may wait.
@@ -200,8 +201,15 @@ impl Server {
                     .env_remove("GHOSTEX_HOME")
                     .env_remove("GHOSTEX_GXSERVER_DEV_PORT")
                     .env("GHOSTEX_DAEMON_TARGET_BOUND", "1")
-                    .env("GHOSTEX_SESSION_TOKEN", &target.token)
                     .env("GHOSTEX_GXSERVER_BASE_URL", &target.base_url);
+                for (name, value) in
+                    session_token::variables(&target.token, target.token_file.as_deref())
+                {
+                    match value {
+                        Some(value) => command.env(name, value),
+                        None => command.env_remove(name),
+                    };
+                }
                 if let Some(global_ref) = &target.caller_session {
                     command.env("GHOSTEX_GLOBAL_SESSION_REF", global_ref);
                 }

@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use ghostex_agent_tools::session_token::{self, Held};
 use serde_json::{json, Map, Value};
 
 use crate::ghostex_cli::{
@@ -540,19 +541,14 @@ pub fn caller_session_from_env() -> Option<String> {
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
     });
-    let has_token = std::env::var(crate::security::SESSION_TOKEN_ENV).is_ok_and(|token| {
-        token
-            .trim()
-            .starts_with(crate::security::SESSION_TOKEN_PREFIX)
-    });
-    if has_token {
+    if session_token::held().is_token() {
         return env_session;
     }
     // CDXC:SessionIdentity 2026-12-07 WHY (GitHub #1356):
     // Without the session's `gxs_` token, an inherited `ZMX_SESSION` (or `GHOSTEX_*` id) outside a
     // Ghostex session pane is not proof of being that session (e.g. a menu-bar app opened from an
     // agent pane). Inside a session pane (`in_session_pane`), keep naming the session so
-    // `env -u GHOSTEX_SESSION_TOKEN` inside a pane still sets `x-ghostex-caller-session` and
+    // `env -u GHOSTEX_SESSION_TOKEN_FILE` inside a pane still sets `x-ghostex-caller-session` and
     // cannot bypass gxserver's token-file gates (`token_file_names_session`).
     if env_session.is_some() && crate::agent_hooks::caller_ancestry().in_session_pane {
         return env_session;
@@ -1151,16 +1147,15 @@ pub fn resolve_local_gxserver_target() -> CliResult<Target> {
 
 /*
 CDXC:Security 2026-11-08 WHY:
-Inside a Ghostex session the CLI speaks as that session, with the `gxs_` token gxserver gave it at start (`GHOSTEX_SESSION_TOKEN`, crate::security), so gxserver knows which session asked, a coordinator manages only its own threads, and the token dies with the session. Outside a session it falls back to the token file, which now carries agent-level powers only (plus thread management, user decision 3A of #495).
-CDXC:Secrets 2026-11-18: a Codex whose environment policy hides `GHOSTEX_SESSION_TOKEN` from its commands still speaks as its session: the CLI reads the token, as it starts, from the `codex` process of the pane that owns its process tree, before this function runs (agent_hooks/ancestor_session.rs `adopt_ancestor_session_for_cli`).
+Inside a Ghostex session the CLI speaks as that session, with the `gxs_` token gxserver gave it at start (in the file `GHOSTEX_SESSION_TOKEN_FILE` names, crate::security), so gxserver knows which session asked, a coordinator manages only its own threads, and the token dies with the session. Outside a session it falls back to the token file, which now carries agent-level powers only (plus thread management, user decision 3A of #495).
+CDXC:Secrets 2026-11-18: a Codex whose environment policy hides `GHOSTEX_SESSION_TOKEN_FILE` from its commands still speaks as its session: the CLI takes it, as it starts, from the `codex` process of the pane that owns its process tree, before this function runs (agent_hooks/ancestor_session.rs `adopt_ancestor_session_for_cli`).
 */
 pub fn read_local_gxserver_auth_token() -> CliResult<String> {
-    if let Some(token) = std::env::var(crate::security::SESSION_TOKEN_ENV)
-        .ok()
-        .map(|token| token.trim().to_string())
-        .filter(|token| token.starts_with(crate::security::SESSION_TOKEN_PREFIX))
-    {
-        return Ok(present_session_token(&token).unwrap_or(token));
+    match session_token::held() {
+        Held::Token { token, .. } => return Ok(present_session_token(&token).unwrap_or(token)),
+        // Never the token file: a command an ended session left running would act as the user.
+        Held::Ended => return Err(CliError::Other(ENDED_SESSION.into())),
+        Held::None => {}
     }
     let token = std::fs::read_to_string(gxserver_auth_token_path())
         .unwrap_or_default()
@@ -1175,8 +1170,11 @@ pub fn read_local_gxserver_auth_token() -> CliResult<String> {
     Ok(token)
 }
 
+const ENDED_SESSION: &str = "The Ghostex session this command belongs to has ended (GHOSTEX_SESSION_TOKEN_FILE names no key any more), so it can't speak for it. Run it from an open session, or from your own terminal outside Ghostex.";
+
 /// The token this process's session holds now, when `held` is no longer any session's: a script a
-/// chat started before its terminal was started again keeps the ended one in its environment
+/// chat started before its terminal was started again keeps the ended one in its environment, when
+/// an older gxserver started that chat; later ones read it from a file
 /// (CDXC:Security 2026-12-26 in security/session_tokens.rs). Never the token file, which may do
 /// more than the session may.
 fn present_session_token(held: &str) -> Option<String> {

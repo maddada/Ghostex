@@ -1,6 +1,7 @@
 //! `ghostex autopilot`: turn Autopilot on and off, read what it did, and take a project or a
 //! session out of it (`/api/autopilot`, server/src/server/autopilot_http.rs).
 
+use ghostex_agent_tools::session_token;
 use serde_json::{json, Value};
 
 use super::args::Flags;
@@ -112,13 +113,12 @@ pub(crate) fn autopilot_command(args: &[String]) -> CliResult<()> {
         };
         // Turning the check-up on is the user's, like every verb that lets Autopilot do more
         // (the refusal below, for an agent in a session pane that dropped its token).
-        let holds_session_token = std::env::var(crate::security::SESSION_TOKEN_ENV)
-            .is_ok_and(|token| token.starts_with(crate::security::SESSION_TOKEN_PREFIX));
+        let holds_session_token = session_token::held().is_token();
         if minutes > 0
             && !holds_session_token
             && crate::agent_hooks::caller_ancestry().in_session_pane
         {
-            return Err(CliError::Other("This runs inside a Ghostex session but without its session token (GHOSTEX_SESSION_TOKEN), so it would run as the user. Only the user turns this on: in Settings > Autopilot, on their phone, or in their own terminal outside Ghostex.".into()));
+            return Err(CliError::Other("This runs inside a Ghostex session but without its session token (GHOSTEX_SESSION_TOKEN_FILE), so it would run as the user. Only the user turns this on: in Settings > Autopilot, on their phone, or in their own terminal outside Ghostex.".into()));
         }
         let answer = call(json!({
             "op": "set",
@@ -162,10 +162,9 @@ pub(crate) fn autopilot_command(args: &[String]) -> CliResult<()> {
             | (Some("allowed-folders"), Some("add"))
     ) || (word(0) == Some("project") && word(2) == Some("on"))
         || (word(0) == Some("session") && word(3) == Some("on"));
-    let holds_session_token = std::env::var(crate::security::SESSION_TOKEN_ENV)
-        .is_ok_and(|token| token.starts_with(crate::security::SESSION_TOKEN_PREFIX));
+    let holds_session_token = session_token::held().is_token();
     if turns_on && !holds_session_token && crate::agent_hooks::caller_ancestry().in_session_pane {
-        return Err(CliError::Other("This runs inside a Ghostex session but without its session token (GHOSTEX_SESSION_TOKEN), so it would run as the user. Only the user turns this on: in Settings > Autopilot, on their phone, or in their own terminal outside Ghostex.".into()));
+        return Err(CliError::Other("This runs inside a Ghostex session but without its session token (GHOSTEX_SESSION_TOKEN_FILE), so it would run as the user. Only the user turns this on: in Settings > Autopilot, on their phone, or in their own terminal outside Ghostex.".into()));
     }
     let answer = match words.first().map(|word| word.as_str()) {
         None | Some("status") => call(json!({ "op": "read", "limit": 5 }))?,

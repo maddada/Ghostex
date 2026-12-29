@@ -18,6 +18,8 @@ use std::time::SystemTime;
 
 use serde_json::Value;
 
+use crate::session_token::{self, Held};
+
 #[path = "claude_daemon_os.rs"]
 mod os;
 
@@ -49,6 +51,8 @@ pub struct AttachedSession {
     pub ghostex_home: Option<PathBuf>,
     pub dev_port: Option<String>,
     pub session_token: Option<String>,
+    /// The file `session_token` is in; `None` in a session an older Ghostex started.
+    pub session_token_file: Option<PathBuf>,
 }
 
 impl AttachedSession {
@@ -254,16 +258,30 @@ pub fn read_session_token_from_security_json(
     project_id: &str,
     session_id: &str,
 ) -> Option<String> {
+    read_saved_session_token(auth_token_file, project_id, session_id).map(|(token, _)| token)
+}
+
+/// [`read_session_token_from_security_json`] with the file the session reads its token from.
+pub fn read_saved_session_token(
+    auth_token_file: &Path,
+    project_id: &str,
+    session_id: &str,
+) -> Option<(String, Option<PathBuf>)> {
     let text = fs::read_to_string(auth_token_file.with_file_name("security.json")).ok()?;
     let saved: Value = serde_json::from_str(&text).ok()?;
-    saved["sessionTokens"]
+    let entry = saved["sessionTokens"]
         .as_array()?
         .iter()
-        .find(|entry| entry["projectId"] == project_id && entry["sessionId"] == session_id)
-        .and_then(|entry| entry["token"].as_str())
+        .find(|entry| entry["projectId"] == project_id && entry["sessionId"] == session_id)?;
+    let token = entry["token"]
+        .as_str()
         .map(str::trim)
-        .filter(|token| token.starts_with("gxs_"))
-        .map(str::to_string)
+        .filter(|token| token.starts_with("gxs_"))?;
+    let file = entry["file"]
+        .as_str()
+        .zip(auth_token_file.parent())
+        .map(|(file, auth_dir)| session_token::saved_file_path(auth_dir, file));
+    Some((token.to_string(), file))
 }
 
 pub fn detect_hosted_context_in(
@@ -495,7 +513,7 @@ pub fn resolve_job_session_in(
     }
 
     let ((server_id, project_id, session_id), viewer_pid) = sessions.into_iter().next().unwrap();
-    let (base_url, auth_token_file, ghostex_home, dev_port, session_token) =
+    let (base_url, auth_token_file, ghostex_home, dev_port, held) =
         read_viewer_session_env(inspector, viewer_pid, &server_id, &project_id, &session_id);
 
     DaemonResolution::Attached(AttachedSession {
@@ -507,7 +525,8 @@ pub fn resolve_job_session_in(
         auth_token_file,
         ghostex_home,
         dev_port,
-        session_token,
+        session_token_file: held.as_ref().and_then(|(_, file)| file.clone()),
+        session_token: held.map(|(token, _)| token),
     })
 }
 
@@ -551,7 +570,7 @@ pub fn resolve_job_session_for_hook_in(
     }
 
     let (_, viewer_pid, server_id, project_id, session_id) = best?;
-    let (base_url, auth_token_file, ghostex_home, dev_port, session_token) =
+    let (base_url, auth_token_file, ghostex_home, dev_port, held) =
         read_viewer_session_env(inspector, viewer_pid, &server_id, &project_id, &session_id);
 
     Some(AttachedSession {
@@ -563,7 +582,8 @@ pub fn resolve_job_session_for_hook_in(
         auth_token_file,
         ghostex_home,
         dev_port,
-        session_token,
+        session_token_file: held.as_ref().and_then(|(_, file)| file.clone()),
+        session_token: held.map(|(token, _)| token),
     })
 }
 
@@ -578,7 +598,7 @@ fn read_viewer_session_env(
     Option<PathBuf>,
     Option<PathBuf>,
     Option<String>,
-    Option<String>,
+    Option<(String, Option<PathBuf>)>,
 ) {
     let Some(env) = inspector.environment(viewer_pid) else {
         return (None, None, None, None, None);
@@ -603,15 +623,11 @@ fn read_viewer_session_env(
     let auth_token_file = env_value(&env, "GHOSTEX_GXSERVER_AUTH_TOKEN_FILE").map(PathBuf::from);
     let ghostex_home = env_value(&env, "GHOSTEX_HOME").map(PathBuf::from);
     let dev_port = env_value(&env, "GHOSTEX_GXSERVER_DEV_PORT");
-    let session_token =
-        env_value(&env, "GHOSTEX_SESSION_TOKEN").filter(|token| token.starts_with("gxs_"));
-    (
-        base_url,
-        auth_token_file,
-        ghostex_home,
-        dev_port,
-        session_token,
-    )
+    let held = match session_token::held_in(|key| env_value(&env, key)) {
+        Held::Token { token, file } => Some((token, file)),
+        Held::None | Held::Ended => None,
+    };
+    (base_url, auth_token_file, ghostex_home, dev_port, held)
 }
 
 fn is_safe_job_id(job: &str) -> bool {

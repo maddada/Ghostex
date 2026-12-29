@@ -1,9 +1,10 @@
 //! The Ghostex session a hook belongs to, read from the hook's process tree.
 
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ghostex_agent_tools::claude_daemon::{self, DaemonResolution};
+use ghostex_agent_tools::session_token::{self, Held};
 
 /// CDXC:AgentHooks 2026-10-06 WHY:
 /// Empryo 3.9.0-beta runs every hook with a filtered environment (its `*_PROJECT_DIR` variables plus a fixed safe list), so no GHOSTEX_* routing variable reaches a hook in `~/.empryo/hooks.json`. Instead, an Empryo hook finds its session by walking up its process tree to the `zmx run S60-<project>-<session>` daemon that owns the pane, and reaches gxserver at the machine-wide local address and token file the `ghostex` CLI uses. Routing variables already in the environment win, so this retires on its own once Empryo passes host variables through (the upstream ask). Native Windows (wmx) has no lookup yet: an Empryo hook there reports nothing.
@@ -139,16 +140,18 @@ fn adopt_claude_daemon_session_for_cli_with(
                     })
                     .flatten()
             });
-            let token = attached.session_token.clone().or_else(|| {
-                auth_file.as_deref().and_then(|file| {
-                    claude_daemon::read_session_token_from_security_json(
-                        file,
+            let held = attached
+                .session_token
+                .clone()
+                .map(|token| (token, attached.session_token_file.clone()))
+                .or_else(|| {
+                    claude_daemon::read_saved_session_token(
+                        auth_file.as_deref()?,
                         &attached.project_id,
                         &attached.session_id,
                     )
-                })
-            });
-            let Some(token) = token else {
+                });
+            let Some((token, token_file)) = held else {
                 // Keep existing env untouched rather than stripping a session token or refusing.
                 return true;
             };
@@ -185,7 +188,7 @@ fn adopt_claude_daemon_session_for_cli_with(
             } else if !same_server {
                 env::remove_var("GHOSTEX_GXSERVER_AUTH_TOKEN_FILE");
             }
-            env::set_var(crate::security::SESSION_TOKEN_ENV, token);
+            hold_session_token(&token, token_file.as_deref());
             true
         }
         DaemonResolution::Unattached { .. }
@@ -199,14 +202,20 @@ fn adopt_claude_daemon_session_for_cli_with(
 }
 
 /// Whether this process already holds a session token the CLI would use: the same test as
-/// ghostex_cli/rpc.rs `read_local_gxserver_auth_token` (trimmed, starts with `gxs_`), so an empty
-/// or malformed `GHOSTEX_SESSION_TOKEN` counts as none.
+/// ghostex_cli/rpc.rs `read_local_gxserver_auth_token`, so an empty or malformed one counts as none.
 fn has_session_token() -> bool {
-    env::var(crate::security::SESSION_TOKEN_ENV).is_ok_and(|token| {
-        token
-            .trim()
-            .starts_with(crate::security::SESSION_TOKEN_PREFIX)
-    })
+    session_token::held().is_token()
+}
+
+/// Makes this process speak with `token`, by its file where it has one, so that the value is in the
+/// environment of nothing this process starts.
+fn hold_session_token(token: &str, file: Option<&Path>) {
+    for (name, value) in session_token::variables(token, file) {
+        match value {
+            Some(value) => env::set_var(name, value),
+            None => env::remove_var(name),
+        }
+    }
 }
 
 /// Whether the zmx pane `zmx_name` (`S90-P3lv0-G4sp7`) is the session `value` of variable `key`
@@ -248,6 +257,9 @@ the token file, another pane or any process outside this tree. WHY it adds no re
 was started with the token in its environment and only drops it from its tool's shells, and any
 process of the same user could already read it there (`ps eww`); the lookup only ever finds the
 token of the session whose agent ran the command.
+Since 2026-12-29 that environment names the token's file instead of holding the token (ghostex_agent_tools
+`session_token`). The rule is the same: the file is taken only from that process, and "the token file"
+above is gxserver's own `auth/token`.
 */
 fn adopt_agent_session_token(agent: u32, zmx_name: &str) {
     if has_session_token() {
@@ -266,10 +278,10 @@ fn adopt_agent_session_token(agent: u32, zmx_name: &str) {
     if value("ZMX_SESSION") != Some(zmx_name) {
         return;
     }
-    if let Some(token) = value(crate::security::SESSION_TOKEN_ENV)
-        .filter(|token| token.starts_with(crate::security::SESSION_TOKEN_PREFIX))
+    if let Held::Token { token, file } =
+        session_token::held_in(|key| value(key).map(str::to_string))
     {
-        env::set_var(crate::security::SESSION_TOKEN_ENV, token);
+        hold_session_token(&token, file.as_deref());
     }
 }
 
@@ -639,7 +651,6 @@ mod tests {
     use std::collections::HashMap;
     use std::ffi::OsString;
     use std::fs;
-    use std::path::Path;
 
     use ghostex_agent_tools::claude_daemon::{
         detect_hosted_context_with_inspector, resolve_current_daemon_session_with_inspector,
@@ -700,6 +711,7 @@ mod tests {
         "GHOSTEX_GXSERVER_BASE_URL",
         "GHOSTEX_GXSERVER_AUTH_TOKEN_FILE",
         "GHOSTEX_SESSION_TOKEN",
+        "GHOSTEX_SESSION_TOKEN_FILE",
         crate::constants::GXSERVER_DEV_LOCAL_API_PORT_ENV,
     ];
 
@@ -893,6 +905,41 @@ mod tests {
                 err,
                 CallError::Refused("These tools only work inside a Ghostex chat.".to_string())
             );
+        }
+    }
+
+    /// The open chat's key takes the place of the starting chat's whole, by file or by value: with
+    /// both left the command would speak as one chat and be named after the other.
+    #[test]
+    fn the_open_chats_key_file_replaces_the_starting_chats() {
+        let _lock = crate::agent_hooks::claude_daemon::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let temp = tempfile::tempdir().unwrap();
+        let config_dir = temp.path();
+        write_parked_chat_b(config_dir, "job1");
+        let (file_a, file_b) = (config_dir.join("a.key"), config_dir.join("b.key"));
+        fs::write(&file_a, "gxs_file_a").unwrap();
+        fs::write(&file_b, "gxs_file_b").unwrap();
+        let mut inspector = daemon_inspector_with_chat_b(config_dir);
+        for by_file in [true, false] {
+            let _guard = EnvGuard::clear_all();
+            env::set_var("CLAUDE_JOB_DIR", config_dir.join("jobs").join("job1"));
+            env::set_var("GHOSTEX_GLOBAL_SESSION_REF", "S1:P1:Ga");
+            env::set_var("GHOSTEX_SESSION_TOKEN_FILE", &file_a);
+            if by_file {
+                let chat_b = &mut inspector.procs.get_mut(&201).unwrap().env;
+                chat_b.push((
+                    "GHOSTEX_SESSION_TOKEN_FILE".to_string(),
+                    file_b.to_string_lossy().into_owned(),
+                ));
+            } else {
+                inspector = daemon_inspector_with_chat_b(config_dir);
+            }
+            assert!(run_cli_daemon_adoption(&["agents", "whoami"], &inspector));
+            let expected = if by_file { "gxs_file_b" } else { "gxs_token_b" };
+            assert_eq!(session_token::held().token().as_deref(), Some(expected));
+            assert_eq!(env::var_os("GHOSTEX_SESSION_TOKEN").is_some(), !by_file);
         }
     }
 

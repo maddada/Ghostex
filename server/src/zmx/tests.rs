@@ -85,7 +85,7 @@ fn zmx_run_command_uses_initial_command_and_ghostex_identity() {
         startup_text: "codex --yolo\r".to_string(),
         zmx_executable_path: "/repo/zmx/zig-out/bin/zmx".to_string(),
         coordinator_environment: Vec::new(),
-        session_token: None,
+        session_token_file: None,
     });
     // The script shell is this computer's own: `/bin/zsh` on macOS, the first bash, zsh or sh
     // found elsewhere (`command_shell`).
@@ -122,7 +122,7 @@ fn zmx_run_command_exports_coordinator_markers_only_for_coordinators_and_threads
             startup_text: "claude".to_string(),
             zmx_executable_path: "/repo/zmx/zig-out/bin/zmx".to_string(),
             coordinator_environment,
-            session_token: None,
+            session_token_file: None,
         })
     };
     let thread = run(vec![
@@ -709,4 +709,111 @@ fn startup_text_disposition_never_replays_live_provider_text() {
         "queueAfterTerminalReady"
     );
     assert_eq!(decide_startup_text_disposition("missing", None), "none");
+}
+
+/// Every text a session's start shows to a process listing: the script or arguments it runs, and
+/// the variables it sets (on Windows the start text is in variables too, in base64).
+fn shown_by_start(command: &str) -> String {
+    #[cfg(windows)]
+    {
+        use base64::Engine as _;
+        let start: Value = serde_json::from_str(&command[command.find('{').unwrap()..]).unwrap();
+        let decoded = |text: &str| {
+            base64::engine::general_purpose::STANDARD
+                .decode(text)
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                .unwrap_or_default()
+        };
+        let environment = start["environment"].as_object().unwrap();
+        let startup: String = (0..)
+            .map_while(|index| environment.get(&format!("GHOSTEX_NATIVE_STARTUP_{index}")))
+            .filter_map(Value::as_str)
+            .collect();
+        let arguments: String = start["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .map(decoded)
+            .collect();
+        format!("{command}{}{arguments}", decoded(&startup))
+    }
+    #[cfg(not(windows))]
+    command.to_string()
+}
+
+/// A process listing with environments puts what it shows into chats and logs, so neither key of a
+/// session may be in what starts it. Failures here must not print one.
+#[test]
+fn a_started_session_shows_neither_of_its_keys() {
+    let temp = tempfile::tempdir().unwrap();
+    let auth_dir = temp.path().join("gxserver/auth");
+    fs::create_dir_all(&auth_dir).unwrap();
+    let security = crate::security::SecurityState::load(&auth_dir, "S7k").unwrap();
+    let token = security
+        .issue_session_token("P100", "G100", crate::security::SessionRole::Agent, false)
+        .unwrap();
+    let token_file = security.session_token_file("P100", "G100").unwrap();
+    let secret = crate::acp::channel::channel_secret_for_token("main-token", &token).unwrap();
+    let secret_file = crate::acp::channel::write_one_shot_channel_secret_file(
+        &auth_dir,
+        "main-token",
+        Some(&token),
+        "P100",
+        "G100",
+    )
+    .unwrap()
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            (mode(&secret_file), mode(secret_file.parent().unwrap())),
+            (0o600, 0o700)
+        );
+    }
+
+    let agent = build_zmx_run_command(ZmxRunCommandInput {
+        cwd: "/tmp/project".to_string(),
+        global_session_ref: Some("S7k:P100:G100".to_string()),
+        gxserver_auth_token_file: None,
+        gxserver_base_url: None,
+        gxserver_protocol_version: Some(1),
+        prompt_editor: None,
+        session_name: "S7k-P100-G100".to_string(),
+        startup_text: "ghostex acp-host --agent claude".to_string(),
+        zmx_executable_path: "/repo/zmx".to_string(),
+        coordinator_environment: vec![(
+            crate::acp::channel::ACP_CHANNEL_SECRET_FILE_ENV,
+            secret_file.to_string_lossy().into_owned(),
+        )],
+        session_token_file: Some(token_file.clone()),
+    });
+    let terminal = build_zmx_shell_provider_command(ZmxShellProviderCommandInput {
+        cwd: "/tmp/project".to_string(),
+        global_session_ref: Some("S7k:P100:G100".to_string()),
+        gxserver_auth_token_file: None,
+        gxserver_base_url: None,
+        gxserver_protocol_version: Some(1),
+        prompt_editor: None,
+        session_name: "S7k-P100-G100".to_string(),
+        zmx_executable_path: "/repo/zmx".to_string(),
+        session_token_file: Some(token_file.clone()),
+    });
+    let file_name = |path: &Path| path.file_name().unwrap().to_string_lossy().into_owned();
+    for start in [&agent, &terminal] {
+        let shown = shown_by_start(start);
+        assert!(shown.contains(&file_name(&token_file)));
+        assert!(!shown.contains(&token) && !shown.contains(&secret));
+        assert!(!shown.contains("gxs_") && !shown.contains("gxacp_"));
+    }
+    // The host's file is named to the host's start only, and taken away after it.
+    let shown = shown_by_start(&agent);
+    let named = crate::acp::channel::ACP_CHANNEL_SECRET_FILE_ENV;
+    assert!(shown.contains(&file_name(&secret_file)));
+    assert!(
+        shown.contains(&format!("\nunset {named}"))
+            || shown.contains(&format!("Remove-Item -LiteralPath 'Env:{named}'"))
+    );
 }

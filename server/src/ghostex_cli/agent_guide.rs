@@ -46,6 +46,7 @@ Other agents
 
 Secrets & steps only the user can do
 - Passwords, API keys, tokens: `ghostex secret request --label <what> --reason <why>`, never in chat. Saved ones: `ghostex secret list`.
+- List processes without their environment (never `ps e`, `/proc/*/environ`): it can hold keys.
 - Never bounce a `ghostex` command you can run (setup, connect, sign-in, `settings open`): run it, ask only for their hands (Touch ID, Approve, browser sign-in, QR). Never approve prompts, Keychain, pairing or sign-ins, or type passwords/2FA.
 - User-only steps (owner-only command, phone tap, eye check): unasked, run `ghostex needs-you add \"<what>\" --detail \"<why>\" [--command \"…\"]` (over 2,000 characters: put it in a script) and list under Needs you. Decisions: `--answer \"<label>\"` per choice, `--recommended <label>`, no choices in `--detail`. Close: `needs-you done|drop Q<n>`. On macOS, add `--window <app|id>` for another window. Link local files in `--detail` as `[Report](</abs/path/report.html>)` (bare absolute paths link too).
 
@@ -110,8 +111,8 @@ mod tests {
 
     #[test]
     fn the_guide_stays_compact() {
-        // About 1,100 tokens (characters / 4) against about 8,000 for `ghostex --help`; raised from 3,750 once reminders, short statuses and screenshot sizes joined the guide, from 4,500 for `--window`, from 4,700 for the cloud box guide and the list of saved secrets, and from 4,800 for the numbers of Live page headings.
+        // About 1,100 tokens (characters / 4) against about 8,000 for `ghostex --help`; raised from 3,750 once reminders, short statuses and screenshot sizes joined the guide, from 4,500 for `--window`, from 4,700 for the cloud box guide and the list of saved secrets, from 4,800 for the numbers of Live page headings, and from 4,900 for listing processes.
         let length = agent_guide_text(PreviewBrowser::Ask).len();
-        assert!(length < 4_900, "{length}");
+        assert!(length < 5_000, "{length}");
     }
 }

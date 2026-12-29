@@ -1,5 +1,7 @@
 //! The host's calls to gxserver.
 
+use ghostex_agent_tools::session_token::{self, Held};
+
 use super::*;
 
 #[derive(Clone)]
@@ -47,16 +49,15 @@ impl GxserverEndpoint {
             })
             .trim_end_matches('/')
             .to_string();
-        let token = env::var("GHOSTEX_SESSION_TOKEN")
-            .ok()
-            .filter(|v| !v.trim().is_empty())
-            .or_else(|| {
-                fs::read_to_string(&paths.auth_token_file)
-                    .ok()
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-            })
-            .unwrap_or_default();
+        let token = match session_token::held() {
+            Held::Token { token, .. } => token,
+            // Never the token file for a session that ended.
+            Held::Ended => String::new(),
+            Held::None => fs::read_to_string(&paths.auth_token_file)
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default(),
+        };
+        // The value itself only in a terminal an older gxserver started.
         let channel_secret = file_secret.or_else(|| {
             env::var(super::channel::ACP_CHANNEL_SECRET_ENV)
                 .ok()

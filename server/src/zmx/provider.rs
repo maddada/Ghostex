@@ -372,12 +372,26 @@ pub(crate) fn start_session_provider_with_observed_state(
     let mut launched_acp: Option<(String, Option<crate::acp::AcpApprovalLevel>)> = None;
     // The start calls this once it is this request's turn: only then is it known whether the session
     // gets a new token (security/session_tokens.rs).
-    let session_token = |launch_env: &[(&'static str, String)], nothing_runs| {
-        crate::security::session_token_for_launch(
+    let api_chat = crate::agents::is_gbot_api_chat(
+        probed_session
+            .get("runtimeSettings")
+            .and_then(Value::as_object),
+    );
+    let session_token_file = |launch_env: &[(&'static str, String)], nothing_runs| {
+        crate::security::session_token_file_for_launch(
             &lifecycle.project_id,
             &lifecycle.session_id,
             launch_env,
             nothing_runs,
+            api_chat,
+        )
+    };
+    // Asked after the token, which it is made from.
+    let channel_secret_file = || {
+        crate::acp::channel::secret_file_for_launch(
+            &context.auth_token_file,
+            &lifecycle.project_id,
+            &lifecycle.session_id,
         )
     };
     let command: Box<dyn FnOnce(bool) -> String> = if should_start_with_startup_text {
@@ -496,17 +510,7 @@ pub(crate) fn start_session_provider_with_observed_state(
                 }
             }
         }
-        if crate::acp::session_is_acp(&probed_session) || launched_acp.is_some() {
-            if let Ok(auth_token) = std::fs::read_to_string(&context.auth_token_file) {
-                if let Some(secret) = crate::acp::channel::channel_secret_for_session(
-                    &auth_token,
-                    &lifecycle.project_id,
-                    &lifecycle.session_id,
-                ) {
-                    launch_env.push((crate::acp::channel::ACP_CHANNEL_SECRET_ENV, secret));
-                }
-            }
-        }
+        let has_host = crate::acp::session_is_acp(&probed_session) || launched_acp.is_some();
         let mut input = ZmxRunCommandInput {
             cwd,
             global_session_ref: string_field(&probed_session, "globalRef"),
@@ -518,10 +522,17 @@ pub(crate) fn start_session_provider_with_observed_state(
             startup_text,
             zmx_executable_path: zmx.executable_path.clone(),
             coordinator_environment: launch_env,
-            session_token: None,
+            session_token_file: None,
         };
         Box::new(move |nothing_runs| {
-            input.session_token = session_token(&input.coordinator_environment, nothing_runs);
+            input.session_token_file =
+                session_token_file(&input.coordinator_environment, nothing_runs);
+            if let Some(file) = has_host.then(channel_secret_file).flatten() {
+                input.coordinator_environment.push((
+                    crate::acp::channel::ACP_CHANNEL_SECRET_FILE_ENV,
+                    file.to_string_lossy().into_owned(),
+                ));
+            }
             build_zmx_run_command(input)
         })
     } else {
@@ -534,10 +545,10 @@ pub(crate) fn start_session_provider_with_observed_state(
             prompt_editor: prompt_editor_mode_from_params(params)?,
             session_name: zmx_name.clone(),
             zmx_executable_path: zmx.executable_path.clone(),
-            session_token: None,
+            session_token_file: None,
         };
         Box::new(move |nothing_runs| {
-            input.session_token = session_token(&[], nothing_runs);
+            input.session_token_file = session_token_file(&[], nothing_runs);
             build_zmx_shell_provider_command(input)
         })
     };
