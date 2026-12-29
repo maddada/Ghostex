@@ -288,20 +288,57 @@ fn finish_summary_locked_offers_pre_extracted_summary_and_defers_copy_deletion()
     );
     let to_delete = to_delete.expect("in-place hand-over schedules copy deletion");
 
-    // If someone else wrote to the copy (e.g. resumed it), deferred deletion leaves it alone.
+    // If someone else wrote to the copy (e.g. resumed it), deletion leaves it alone.
     let resumed = format!(
         "{original}{}\n",
         json!({ "type": "user", "uuid": "u-new", "message": { "content": "keep going" } })
     );
     fs::write(&path, resumed).unwrap();
-    to_delete.clone().delete();
+    delete_copy(&path, "r1");
     assert!(
         path.exists(),
         "a copy someone else wrote to is never deleted"
     );
 
-    // An untouched copy is removed once the lock is released.
+    // An untouched copy is removed once the lock is released, clearing the pending-delete count.
     fs::write(&path, original).unwrap();
+    assert_eq!(s.background.pending_deletes.load(Ordering::Acquire), 1);
     to_delete.delete();
     assert!(!path.exists(), "untouched copy is deleted outside the lock");
+    assert_eq!(s.background.pending_deletes.load(Ordering::Acquire), 0);
+}
+
+#[test]
+fn shut_down_waits_for_deferred_copy_deletion_after_finish_summary() {
+    let root = tempfile::tempdir().unwrap();
+    let state = Arc::new(Mutex::new(job(root.path(), 70_000)));
+    let start = look(&mut lock(&state)).expect("a summary is due");
+    let done = copy(root.path(), &start);
+    let path = done.path.clone();
+
+    let (line, to_delete) =
+        finish_summary_locked(&mut lock(&state), &start, Ok(Some(done)), Duration::ZERO);
+    assert!(line.is_some());
+    assert!(!lock(&state).background.preparing);
+    let to_delete = to_delete.expect("in-place hand-over schedules copy deletion");
+
+    let finished = Arc::new(AtomicBool::new(false));
+    let state_bg = state.clone();
+    let finished_bg = finished.clone();
+    let shutdown_thread = thread::spawn(move || {
+        shut_down(&state_bg);
+        finished_bg.store(true, Ordering::Release);
+    });
+
+    // While deferred copy deletion is still under way, shut_down must wait instead of exiting.
+    thread::sleep(Duration::from_millis(150));
+    assert!(
+        !finished.load(Ordering::Acquire),
+        "shut_down must wait for deferred copy deletion to complete"
+    );
+
+    to_delete.delete();
+    shutdown_thread.join().unwrap();
+    assert!(finished.load(Ordering::Acquire));
+    assert!(!path.exists(), "copy is deleted before shut_down returns");
 }

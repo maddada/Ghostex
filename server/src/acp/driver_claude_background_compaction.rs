@@ -27,6 +27,7 @@
 //! Code, MIT), server/src/acp/driver_codex/ (Codex's own background compaction), packages/settings-catalog/src/data/official_extensions.rs (the switch).
 
 use std::fs;
+use std::sync::atomic::AtomicUsize;
 
 use super::*;
 use crate::acp::claude_in_place_compaction::{
@@ -88,6 +89,9 @@ pub(super) struct BackgroundCompaction {
     pub(super) running_tasks: usize,
     /// The host is ending: the copy being prepared stops and is deleted.
     cancelled: Arc<AtomicBool>,
+    /// Deferred copy deletions still running outside the session lock, so [`shut_down`] waits for
+    /// them before exiting.
+    pending_deletes: Arc<AtomicUsize>,
 }
 
 #[derive(Clone, Debug)]
@@ -107,11 +111,13 @@ pub(super) struct PreparedCopy {
 }
 
 /// A prepared copy file whose deletion was deferred until after the session state lock is dropped.
+/// Holds an in-flight delete count so [`shut_down`] waits for removal before the host exits.
 #[must_use]
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub(super) struct CopyToDelete {
     path: PathBuf,
     cut: String,
+    pending: Arc<AtomicUsize>,
 }
 
 impl CopyToDelete {
@@ -120,7 +126,21 @@ impl CopyToDelete {
     }
 }
 
+impl Drop for CopyToDelete {
+    fn drop(&mut self) {
+        self.pending.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 impl BackgroundCompaction {
+    fn schedule_delete(&self, path: PathBuf, cut: String) -> CopyToDelete {
+        self.pending_deletes.fetch_add(1, Ordering::AcqRel);
+        CopyToDelete {
+            path,
+            cut,
+            pending: self.pending_deletes.clone(),
+        }
+    }
     /// Whether the running Claude takes a prepared summary over by itself.
     fn in_place_loaded(&self) -> bool {
         self.in_place.as_ref().is_some_and(InPlace::loaded)
@@ -237,12 +257,18 @@ fn delete_copy(path: &Path, cut: &str) {
 /// Before the host exits or becomes the terminal app: stops a copy still being prepared and
 /// deletes the copies it made.
 pub(super) fn shut_down(state: &Mutex<ClaudeState>) {
-    lock(state)
-        .background
-        .cancelled
-        .store(true, Ordering::Release);
+    let (cancelled, pending_deletes) = {
+        let background = &lock(state).background;
+        (
+            background.cancelled.clone(),
+            background.pending_deletes.clone(),
+        )
+    };
+    cancelled.store(true, Ordering::Release);
     let deadline = Instant::now() + Duration::from_secs(3);
-    while lock(state).background.preparing && Instant::now() < deadline {
+    while (lock(state).background.preparing || pending_deletes.load(Ordering::Acquire) > 0)
+        && Instant::now() < deadline
+    {
         thread::sleep(Duration::from_millis(50));
     }
     let (stale, in_place) = {
@@ -264,10 +290,7 @@ fn drop_ready(background: &mut BackgroundCompaction) -> Option<CopyToDelete> {
         in_place.withdraw();
         None
     } else {
-        Some(CopyToDelete {
-            path: ready.path,
-            cut: ready.cut,
-        })
+        Some(background.schedule_delete(ready.path, ready.cut))
     }
 }
 
@@ -598,22 +621,15 @@ fn finish_summary_locked(
     if !still_current {
         return (
             None,
-            Some(CopyToDelete {
-                path: ready.path,
-                cut: ready.cut,
-            }),
+            Some(s.background.schedule_delete(ready.path, ready.cut)),
         );
     }
     let to_delete = hand_over(&s.background, &mut ready);
     // The copy says background work was lost, which is only true of a chat that restarts.
     if !ready.in_place && s.background.running_tasks > 0 {
-        return (
-            None,
-            Some(CopyToDelete {
-                path: ready.path,
-                cut: ready.cut,
-            }),
-        );
+        let to_delete =
+            to_delete.unwrap_or_else(|| s.background.schedule_delete(ready.path, ready.cut));
+        return (None, Some(to_delete));
     }
     let line = format!(
         "Prepared a summary in the background ({:.1}s, {} to {} tokens).",
@@ -644,10 +660,7 @@ fn hand_over(background: &BackgroundCompaction, ready: &mut PreparedCopy) -> Opt
     };
     if in_place.offer(&offer).is_ok() {
         ready.in_place = true;
-        return Some(CopyToDelete {
-            path: ready.path.clone(),
-            cut: ready.cut.clone(),
-        });
+        return Some(background.schedule_delete(ready.path.clone(), ready.cut.clone()));
     }
     None
 }
@@ -687,7 +700,7 @@ fn prepare(
         DISK_RESERVE_BYTES,
         None,
     ) {
-        Ok(lease) => lease,
+        Ok(lease) => Some(lease),
         Err(LeaseError::AlreadyPreparing) => {
             return Err("another Quick Compact is already preparing this chat".to_string());
         }
@@ -702,7 +715,22 @@ fn prepare(
             ));
         }
         Err(LeaseError::Io(err)) => {
-            return Err(format!("could not lock Quick Compact: {err}"));
+            // Some network filesystems do not support file locking; keep the disk-space guard and
+            // continue without the cross-host lock rather than disabling Quick Compact.
+            let required = source_bytes.saturating_add(DISK_RESERVE_BYTES);
+            if let Some(available) = crate::platform::disk_space::available_bytes(&source_path) {
+                if available < required {
+                    return Err(format!(
+                        "not enough free disk space ({} MiB available, {} MiB needed)",
+                        available / (1024 * 1024),
+                        required.div_ceil(1024 * 1024),
+                    ));
+                }
+            }
+            eprintln!(
+                "[Claude Native] Quick Compact lock unavailable ({err}); continuing without cross-host lock."
+            );
+            None
         }
     };
     let source_text = fs::read_to_string(&source_path).map_err(|err| err.to_string())?;
@@ -735,7 +763,10 @@ fn prepare(
     {
         return Ok(None);
     }
-    fs::write(&copy_path, rows).map_err(|err| err.to_string())?;
+    if let Err(err) = fs::write(&copy_path, rows) {
+        let _ = fs::remove_file(&copy_path);
+        return Err(err.to_string());
+    }
     let compacted = compact_copy(&watcher.cwd, launch, &copy, &cancelled);
     let (after_tokens, tokens_at_cut) = match compacted {
         Ok(tokens) => tokens,
@@ -1080,7 +1111,9 @@ pub(super) fn apply_before_send(
             && s.resume_session_at.is_none()
             && s.fresh_session_id.is_none()
             && s.background.running_tasks == 0
-            && !s.compacting;
+            && !s.compacting
+            && !s.working
+            && s.pending_requests.is_empty();
         if !still_ready || !current || !enabled() {
             return Applied::No;
         }
