@@ -313,26 +313,27 @@ pub(crate) enum AgentRoom {
     /// just now (its login is being renewed, its usage page did not answer) and was not full when
     /// last read.
     Unread,
-    /// Every account it may use is at its limit, signed out or gone.
+    /// No account it may use has room, but one that was not full when last read shows as signed out
+    /// or is missing: a login that is just being renewed looks like that for a moment.
+    SignedOut,
+    /// Every account it may use was at its limit when last read.
     Full,
 }
 
-/// Whether `account` is signed in and its last reading, however old, has no window that is still
-/// full: a full one whose reset has passed since counts as free again.
-fn unread_but_not_full(account: &DiscoveredAccount, model: Option<&str>, now_ms: i64) -> bool {
-    account.status == "ready"
-        && account.usage_error.is_some()
-        && account
-            .limits()
-            .filter(|window| window_applies_to_model(window, model))
-            .all(|window| {
-                window.used_percent < 100.0
-                    || window
-                        .resets_at
-                        .as_deref()
-                        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
-                        .is_some_and(|at| at.timestamp_millis() <= now_ms)
-            })
+/// Whether `account`'s last reading, however old, has no window that is still full: a full one whose
+/// reset has passed since counts as free again.
+fn was_not_full(account: &DiscoveredAccount, model: Option<&str>, now_ms: i64) -> bool {
+    account
+        .limits()
+        .filter(|window| window_applies_to_model(window, model))
+        .all(|window| {
+            window.used_percent < 100.0
+                || window
+                    .resets_at
+                    .as_deref()
+                    .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                    .is_some_and(|at| at.timestamp_millis() <= now_ms)
+        })
 }
 
 fn provider_room_for_model(
@@ -345,11 +346,17 @@ fn provider_room_for_model(
     if provider_has_eligible_room_for_model(registry, snapshot, provider, model) {
         return AgentRoom::Room;
     }
-    if eligible_accounts(registry, snapshot, provider)
+    let accounts = eligible_accounts(registry, snapshot, provider);
+    let mut not_full = accounts
         .iter()
-        .any(|account| unread_but_not_full(account, model, now_ms))
+        .filter(|account| account.status != "disabled" && was_not_full(account, model, now_ms));
+    if not_full
+        .clone()
+        .any(|account| account.status == "ready" && account.usage_error.is_some())
     {
         AgentRoom::Unread
+    } else if accounts.is_empty() || not_full.next().is_some() {
+        AgentRoom::SignedOut
     } else {
         AgentRoom::Full
     }
@@ -409,7 +416,7 @@ fn provider_has_room_to_come_back(
 /// What Ghostex knows about `agent`'s room on `model`.
 ///
 /// CDXC:Autopilot 2026-12-30 WHY:
-/// The supervisor left Claude for Codex while two Claude accounts had most of their week left: an account whose usage could not be read for a moment counted like one at its limit. A supervisor that runs leaves its agent only when that agent is really out of room ([`AgentRoom::Full`]).
+/// The supervisor left Claude for Codex while two Claude accounts had most of their week left: an account whose usage could not be read for a moment counted like one at its limit. A supervisor leaves its agent only when that agent was at its limit when last read ([`AgentRoom::Full`]), or stayed signed out for a while ([`AgentRoom::SignedOut`], server/src/server/autopilot_judge.rs `stays_on`).
 pub(crate) fn agent_room(
     paths: &crate::paths::GxserverPaths,
     agent: &str,
@@ -464,4 +471,67 @@ thread_local! {
 /// User (Q513 A, Q524 A): the usage-limit switch card names Autopilot while it switches and after ("Autopilot is switching to Work", then "Autopilot switched to Work"). Autopilot's switch was filed as one the user made, so its card also said "Send your next message" although Autopilot already sent one. An older chat core reads the new source as a switch made by hand, as before.
 pub(crate) fn switching() -> bool {
     SWITCHING.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+mod room_tests {
+    use super::*;
+
+    /// One Claude account, as a reading leaves it.
+    fn room(status: &str, used: &[f64], error: bool) -> AgentRoom {
+        let account = DiscoveredAccount {
+            provider: Provider::Claude,
+            selector: "1".into(),
+            identity: "a".into(),
+            name: "A".into(),
+            email: String::new(),
+            status: status.into(),
+            shared_history: true,
+            usage: used
+                .iter()
+                .map(|used_percent| UsageWindow {
+                    id: "sevenDay".into(),
+                    label: "7d".into(),
+                    used_percent: *used_percent,
+                    limit_window_seconds: None,
+                    resets_at: None,
+                    model: None,
+                })
+                .collect(),
+            reset_credits: None,
+            reset_credit_details: None,
+            reset_credits_error: None,
+            usage_updated_at: None,
+            usage_error: error.then(|| "Usage could not be read.".into()),
+            usage_stale: error,
+            plan: None,
+            login_ends_at: None,
+            long_token: false,
+        };
+        let snapshot = Snapshot {
+            accounts: vec![account],
+            errors: Default::default(),
+            fetched_at: Some(std::time::Instant::now()),
+        };
+        provider_room_for_model(
+            &Registry::default(),
+            &snapshot,
+            Provider::Claude,
+            Some("opus[1m]"),
+            0,
+        )
+    }
+
+    #[test]
+    fn usage_that_cannot_be_read_is_not_a_full_account() {
+        assert_eq!(room("ready", &[40.0], false), AgentRoom::Room);
+        assert_eq!(room("ready", &[100.0], false), AgentRoom::Full);
+        // The last known reading decides; without any, nothing says it is full.
+        assert_eq!(room("ready", &[40.0], true), AgentRoom::Unread);
+        assert_eq!(room("ready", &[], true), AgentRoom::Unread);
+        assert_eq!(room("ready", &[100.0], true), AgentRoom::Full);
+        // A login being renewed.
+        assert_eq!(room("loginRequired", &[40.0], true), AgentRoom::SignedOut);
+        assert_eq!(room("loginRequired", &[100.0], true), AgentRoom::Full);
+    }
 }

@@ -152,6 +152,8 @@ struct Judge {
     start_fresh: bool,
     /// Already logged once that every supervisor account pool is at its usage limit.
     parked_no_usage: bool,
+    /// Since when the agent it runs on shows as signed out (`stays_on`).
+    signed_out_since: Option<i64>,
 }
 
 fn judge() -> &'static Mutex<Judge> {
@@ -614,6 +616,33 @@ fn runs_on(record: &SupervisorRecord, pick: &SupervisorPick) -> bool {
     record.agent == pick.agent && record.model == pick.model
 }
 
+/// How long the agent a supervisor runs on may show as signed out before the supervisor leaves it:
+/// the accounts are read several times in it, and a login that is only being renewed is back.
+const SIGNED_OUT_WAIT_MS: i64 = 10 * 60_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stays {
+    Yes,
+    /// Not known yet: this wake waits for another reading.
+    ReadAgain,
+    No,
+}
+
+/// Whether a running supervisor stays on its agent. Usage that can't be read is no reason to leave
+/// unless its own session says it is at its limit.
+fn stays_on(room: AgentRoom, session_at_limit: bool, signed_out_for: i64) -> Stays {
+    match room {
+        AgentRoom::Room => Stays::Yes,
+        AgentRoom::Unread if !session_at_limit => Stays::Yes,
+        AgentRoom::SignedOut
+            if signed_out_for < crate::coordinators::test_scaled(SIGNED_OUT_WAIT_MS) =>
+        {
+            Stays::ReadAgain
+        }
+        _ => Stays::No,
+    }
+}
+
 /// The first of the user's choices the supervisor should come back to: one above what it runs on
 /// (any of them, when it runs on none), with real room, and not too soon after its last move.
 ///
@@ -874,10 +903,18 @@ async fn wake(
                     record.model(),
                 ),
             };
-            // Accounts that can't be read just now are no reason to leave, unless its own session
-            // says it is at its limit.
-            let provider_has_room =
-                room == AgentRoom::Room || room == AgentRoom::Unread && !session_at_limit;
+            let signed_out_for = judge()
+                .lock()
+                .map(|mut judge| match room {
+                    AgentRoom::SignedOut => now - *judge.signed_out_since.get_or_insert(now),
+                    _ => {
+                        judge.signed_out_since = None;
+                        0
+                    }
+                })
+                .unwrap_or(0);
+            let stays = stays_on(room, session_at_limit, signed_out_for);
+            let provider_has_room = stays == Stays::Yes;
             if let Some(pick) = back {
                 let name = supervisor_name(&pick.agent, pick.model());
                 let returns = record
@@ -896,6 +933,8 @@ async fn wake(
                     )
                 };
                 move_supervisor(state, &record, working, pick, None, now, words).await?
+            } else if stays == Stays::ReadAgain {
+                return Err(BUSY.to_string());
             } else if session_at_limit && provider_has_room {
                 // Another eligible account of this provider still has room: wait for account
                 // recovery to switch the live supervisor rather than abandoning its agent or
@@ -951,10 +990,13 @@ async fn wake(
                         .to_string(),
                 );
             }
-            let Some(pick) = candidates
-                .iter()
-                .find(|candidate| pick_has_room(&state.paths, candidate))
-            else {
+            // Usage that can't be read just now doesn't pass over the user's pick.
+            let Some(pick) = candidates.iter().find(|pick| {
+                matches!(
+                    crate::accounts::autopilot::agent_room(&state.paths, &pick.agent, pick.model()),
+                    AgentRoom::Room | AgentRoom::Unread
+                )
+            }) else {
                 return Err(PARKED_NO_USAGE.to_string());
             };
             start_supervisor_for(state, pick)
@@ -1225,7 +1267,7 @@ pub(super) fn stand_in_line(
     let choice = supervisor_name(&first.agent, first.model());
     Some(match room {
         AgentRoom::Full => format!("Using {now} for now: {choice} is at its usage limit."),
-        AgentRoom::Unread => {
+        AgentRoom::Unread | AgentRoom::SignedOut => {
             format!("Using {now} for now: {choice}'s usage can't be read right now.")
         }
         AgentRoom::Room => format!("Using {now} for now. It goes back to {choice} soon."),
@@ -1432,6 +1474,16 @@ mod come_back_tests {
             SupervisorPick::new("claude", "opus[1m]", "medium"),
             SupervisorPick::new("codex", "gpt-6.2-sol", "high"),
         ]
+    }
+
+    #[test]
+    fn only_a_real_limit_makes_the_supervisor_leave() {
+        assert_eq!(stays_on(AgentRoom::Unread, false, 0), Stays::Yes);
+        assert_eq!(stays_on(AgentRoom::Unread, true, 0), Stays::No);
+        assert_eq!(stays_on(AgentRoom::Full, false, 0), Stays::No);
+        assert_eq!(stays_on(AgentRoom::SignedOut, false, 0), Stays::ReadAgain);
+        let waited = SIGNED_OUT_WAIT_MS;
+        assert_eq!(stays_on(AgentRoom::SignedOut, false, waited), Stays::No);
     }
 
     #[test]
