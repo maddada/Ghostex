@@ -26,6 +26,9 @@ extern "C" fn isolate_ghostex_home() {
     if std::fs::create_dir_all(home).is_ok() {
         // Runs before main, while the process has one thread.
         std::env::set_var("GHOSTEX_HOME", home);
+        // The two chat stores whose conversations a session is matched to by folder and time.
+        std::env::set_var("DSH_HOME", home.join("dsh"));
+        std::env::set_var("FREEBUFF_CONFIG_DIR", home.join("manicode"));
         // CDXC:Tests 2026-11-26 WHY: the home was never removed, and a runner that starts one process per test left one folder per test (4,328 of them, 36 MB, in the user's temp folder; leak audit row 13). A static never drops, so the folder goes when the process exits instead, whether its tests passed or failed.
         // SAFETY: `remove_home` is a plain `extern "C" fn` with no arguments, as `atexit` requires.
         unsafe {

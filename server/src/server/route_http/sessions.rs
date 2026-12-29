@@ -599,6 +599,9 @@ pub(super) async fn route_sessions_http(
                 response. The passes can mutate rows, so re-read only when one
                 of them reports an actual change.
                 */
+                if only_sessions.is_some() {
+                    repair_all_sometimes(&state, db, repository, "list-named-sessions");
+                }
                 let sessions = list_sessions(project_id.as_deref())?;
                 // The three repair passes run on this list's rows that are due, at most every 5
                 // seconds per session (server/session_repair_gate.rs). Every write gxserver makes

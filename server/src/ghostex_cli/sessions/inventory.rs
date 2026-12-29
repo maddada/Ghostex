@@ -107,7 +107,7 @@ pub fn fetch_live_gxserver_session_list_with_caller(
         }
         _ => None,
     }
-    .filter(|_| parts == ListParts::Sessions);
+    .filter(|_| parts == ListParts::Sessions && !flags.truthy("chosenIconRefs"));
     let projects_params = if let Some(project_id) = only_project {
         one_project_params(project_id)
     } else if flags.truthy("chosenIconRefs") {
@@ -187,9 +187,10 @@ pub fn fetch_live_gxserver_session_list_with_caller(
     Ok((list, caller_session))
 }
 
-/// `/api/listProjects` for one project's row, without its session history.
+/// `/api/listProjects` for one project's row; a gxserver from before `onlyProjectId` answers with
+/// every project, slim as before.
 fn one_project_params(project_id: &str) -> Value {
-    json!({ "omitHistory": true, "onlyProjectId": project_id })
+    json!({ "slim": true, "onlyProjectId": project_id })
 }
 
 /// The CLI rows of only the sessions `selector` can name by an id (`/api/findSessions`), built and

@@ -165,7 +165,12 @@ pub(super) async fn route_projects_http(
                 let list = if slim_payloads::wants(params, "checkOnly") {
                     Ok(ListProjectsResult::Read(Vec::new()))
                 } else if slim_payloads::wants(params, "slim") {
-                    if slim_payloads::wants(params, "chosenIconRefs") {
+                    if let Some(only) = params
+                        .get("onlyProjectId")
+                        .and_then(serde_json::Value::as_str)
+                    {
+                        repository.project_slim_result(only)
+                    } else if slim_payloads::wants(params, "chosenIconRefs") {
                         repository.list_projects_slim_chosen_icon_refs_result()
                     } else {
                         repository.list_projects_slim_result()
