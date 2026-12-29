@@ -1033,10 +1033,10 @@ impl GhostexGpuiApp {
             .as_ref()
             .and_then(|machine| machine["id"].as_str())
             .map(str::to_owned);
-        if let Some(id) = id {
+        if let Some(id) = &id {
             let mut list = saved();
             // Gone already is as good as forgotten.
-            if let Some(idx) = unique(&list, &id) {
+            if let Some(idx) = unique(&list, id) {
                 list.remove(idx);
                 self.handle_gpui_app_modal_update_settings_patch_message(
                     &json!({"type":"updateSettingsPatch","source":"settings:remoteMachines","patch":{"remoteMachines":list}}),
@@ -1047,10 +1047,11 @@ impl GhostexGpuiApp {
                     return;
                 }
             }
+            let gone = id.clone();
             cx.background_executor()
                 .spawn(async move {
                     let _ = crate::app::owner_security::mesh_sign::change_mesh_note(|note| {
-                        note.wanted.retain(|w| w.machine.as_ref() != Some(&id));
+                        note.wanted.retain(|w| w.machine.as_ref() != Some(&gone));
                     });
                 })
                 .detach();
@@ -1072,8 +1073,10 @@ impl GhostexGpuiApp {
         if checks.busy || checks.running.is_some() {
             checks.pending_refresh = true
         } else {
-            checks.reports.clear();
-            checks.sources.clear();
+            // The others stay on the page until the new reports arrive.
+            if let Some(id) = &id {
+                super::drop_saved(checks, id);
+            }
             self.request_device_checks(false, cx)
         }
         cx.notify()
