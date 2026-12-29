@@ -24,6 +24,7 @@ use super::persistence;
 use super::placement::{self, Screen};
 use super::platform;
 use crate::GhostexGpuiApp;
+use crate::app::window::screen_points;
 
 /// How long the pointer may be off a slid-out docked button before it tucks back.
 const DOCK_CLOSE_DELAY: Duration = Duration::from_millis(350);
@@ -101,7 +102,7 @@ impl GhostexGpuiApp {
         let spot = saved
             .placements
             .get(&screen.key)
-            .copied()
+            .map(|spot| spot.times(screen_points::kept_on(Some(&screen.key)).kept()))
             .unwrap_or_else(|| placement::default_placement(&screen));
         Some((screen, spot))
     }
@@ -161,6 +162,9 @@ impl GhostexGpuiApp {
                     // Without this macOS rounds the window's own corners, which turned the narrow
                     // docked tab into a pointed lens.
                     crate::app::window::popup_frame::strip_gpui_popup_window_frame(window);
+                    // Hyprland is told which window it is by this (usable_areas.rs `OwnWindow`).
+                    #[cfg(target_os = "linux")]
+                    window.set_window_title("Ghostex Capture");
                     cx.new(|cx| CaptureIconView {
                         _observe: match observed.upgrade() {
                             Some(app) => cx.observe(&app, |_, _, cx| cx.notify()),
@@ -229,6 +233,18 @@ impl GhostexGpuiApp {
         if let Some(icon) = self.ghostex_capture.icon.as_mut() {
             icon.scale *= by;
             // The same numbers are another place now.
+            icon.frame = gpui::Bounds::default();
+            self.sync_ghostex_capture_icon(cx);
+        }
+    }
+
+    /// Puts the button where it belongs after a monitor came or went. Hyprland moves a window off a
+    /// monitor that goes away without a word to the app, and this one ended up past the edge of the
+    /// monitor that was left, until the next start.
+    #[cfg(target_os = "linux")]
+    pub(super) fn replace_ghostex_capture_icon(&mut self, cx: &mut Context<Self>) {
+        if let Some(icon) = self.ghostex_capture.icon.as_mut() {
+            // It isn't there any more.
             icon.frame = gpui::Bounds::default();
             self.sync_ghostex_capture_icon(cx);
         }
@@ -351,7 +367,8 @@ impl GhostexGpuiApp {
         let spot = placement::placement_for(&screen, icon_now, dock);
         let saved = &mut self.ghostex_capture.saved;
         saved.display = Some(screen.key.clone());
-        saved.placements.insert(screen.key.clone(), spot);
+        let own = screen_points::kept_on(Some(&screen.key)).to_keep();
+        saved.placements.insert(screen.key.clone(), spot.times(own));
         persistence::save(saved);
         self.ghostex_capture.hovered = dock.is_some();
         self.sync_ghostex_capture_icon(cx);

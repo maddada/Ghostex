@@ -75,6 +75,7 @@ pub(crate) mod rename_session_modal;
 pub(crate) mod rename_worktree_modal;
 pub(crate) mod resources_style;
 pub(crate) mod round_close_button;
+pub(crate) mod screen_points;
 pub(crate) mod security_upgrade_modal;
 pub(crate) mod session_links_card;
 pub(crate) mod session_note_modal;

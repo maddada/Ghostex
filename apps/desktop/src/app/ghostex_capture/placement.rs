@@ -17,6 +17,21 @@ pub(crate) struct Screen {
 }
 
 pub(crate) fn screens(cx: &App) -> Vec<Screen> {
+    #[cfg(target_os = "linux")]
+    if let Some(whole) = cx.primary_display() {
+        let monitors = crate::app::window::screen_points::monitors();
+        if !monitors.is_empty() {
+            return monitors
+                .into_iter()
+                .map(|(key, bounds)| Screen {
+                    key,
+                    id: whole.id(),
+                    bounds,
+                    visible: bounds,
+                })
+                .collect();
+        }
+    }
     cx.displays()
         .into_iter()
         .map(|display| {
@@ -33,6 +48,68 @@ pub(crate) fn screens(cx: &App) -> Vec<Screen> {
             }
         })
         .collect()
+}
+
+/// How far `at` is from `screen`: a button docked to an edge is partly past it.
+#[cfg(target_os = "linux")]
+fn away(at: Point<Pixels>, screen: Bounds<Pixels>) -> f32 {
+    let near = at.max(&screen.origin).min(&screen.bottom_right());
+    f32::from((near.x - at.x).abs() + (near.y - at.y).abs())
+}
+
+/// Gives what older versions kept on Linux to the monitors it is on: they knew one screen there, all
+/// monitors together.
+#[cfg(target_os = "linux")]
+pub(crate) fn name_kept_screens(saved: &mut super::persistence::SavedCaptureState, cx: &App) {
+    const ALL_TOGETHER: &str = "00000000-0000-0000-0000-000000000000";
+    let all = screens(cx);
+    let ours = |length: f32| px(crate::app::app_zoom::from_system_points(length.into()));
+    let kept = |length: Pixels| crate::app::app_zoom::system_points(length.into()) as f32;
+    let on = |x: f32, y: f32| {
+        let at = point(ours(x), ours(y));
+        let screen = all
+            .iter()
+            .min_by(|a, b| away(at, a.bounds).total_cmp(&away(at, b.bounds)))?;
+        let corner = screen.bounds.origin;
+        Some((screen.key.clone(), kept(corner.x), kept(corner.y)))
+    };
+    if saved.display.as_deref() == Some(ALL_TOGETHER) {
+        saved.display = None;
+    }
+    if let Some(spot) = saved.placements.remove(ALL_TOGETHER)
+        && let Some((screen, left, top)) = on(spot.x, spot.y)
+    {
+        let spot = SavedPlacement {
+            x: spot.x - left,
+            y: spot.y - top,
+            ..spot
+        };
+        saved.placements.entry(screen.clone()).or_insert(spot);
+        saved.display.get_or_insert(screen);
+    }
+    for frame in [
+        &mut saved.prompt_position,
+        &mut saved.panel_position,
+        &mut saved.editor_frame,
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|frame| frame.display == ALL_TOGETHER)
+    {
+        if let Some((screen, left, top)) = on(frame.x, frame.y) {
+            (frame.display, frame.x, frame.y) = (screen, frame.x - left, frame.y - top);
+        }
+    }
+    if let Some(area) = saved
+        .last_area
+        .as_mut()
+        .filter(|area| area.display == ALL_TOGETHER)
+        && let Some((screen, left, top)) = on(area.left, area.top)
+    {
+        area.display = screen;
+        (area.left, area.right) = (area.left - left, area.right - left);
+        (area.top, area.bottom) = (area.top - top, area.bottom - top);
+    }
 }
 
 pub(crate) fn screen_at(point: Point<Pixels>, cx: &App) -> Option<Screen> {

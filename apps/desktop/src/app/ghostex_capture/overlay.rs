@@ -78,7 +78,8 @@ impl GhostexGpuiApp {
             self.finish_ghostex_capture(cx);
             return;
         }
-        let pointer = platform::pointer(self.ghostex_capture_scale());
+        let scale = self.ghostex_capture_scale();
+        let pointer = platform::pointer(scale);
         let frames: Vec<(usize, Screen)> = screens
             .iter()
             .enumerate()
@@ -136,6 +137,9 @@ impl GhostexGpuiApp {
                         ..Default::default()
                     },
                     move |window, cx| {
+                        // Hyprland is told which window it is by this (usable_areas.rs `OwnWindow`).
+                        #[cfg(target_os = "linux")]
+                        window.set_window_title(&format!("Ghostex Capture, screen {}", index + 1));
                         let view = cx.new(|cx| AreaOverlayView {
                             app: owner.clone(),
                             index,
@@ -169,6 +173,9 @@ impl GhostexGpuiApp {
                 if let Some(native) = native {
                     platform::prepare_floating_window(*native, true);
                     platform::cover_screen(*native, *bounds);
+                    // Hyprland opens each on the monitor in use.
+                    #[cfg(target_os = "linux")]
+                    platform::set_window_frame(*native, *bounds, scale);
                 }
             }
             let Some(app) = app.upgrade() else {

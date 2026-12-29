@@ -127,10 +127,25 @@ pub(crate) fn open_saved_workspace_windows(cx: &mut App) {
             Some((window_bounds, display_id)) => (window_bounds, Some(display_id)),
             None => (default_workspace_window_bounds(cx), None),
         };
+        // Asked before the window opens and changes the answer.
+        #[cfg(target_os = "linux")]
+        let in_use = (display_id.is_some() && matches!(window_bounds, WindowBounds::Windowed(_)))
+            .then(crate::linux_hyprland::usable_areas::workspace_in_use)
+            .flatten();
         let mut options = workspace_window_options(window_bounds, display_id, cx);
         options.focus = lead;
         let opened =
             open_workspace_window(options, WorkspaceWindowStart::Restore { slot, lead }, cx);
+        #[cfg(target_os = "linux")]
+        if let (Some(in_use), Ok(window)) = (in_use, &opened) {
+            let _ = window.update(cx, |_, window, _| {
+                crate::app::window::screen_points::return_to(
+                    window,
+                    window_bounds.get_bounds(),
+                    in_use,
+                )
+            });
+        }
         if lead {
             lead_window = Some(opened.expect("failed to open GPUI window"));
         }
@@ -248,6 +263,8 @@ pub(crate) fn open_workspace_window(
     CEF startup must run after GPUI completes the first frame because initializing native Chromium children during root construction can stall the GPUI launch path without producing helper processes. The first frame only installs the listener that starts CEF when a web view is shown, then explicitly refreshes the window so the sidebar and browser elements enter the normal GPUI layout pass.
     */
     cx.open_window(options, move |window, cx| {
+        // Capture places its button before the first frame.
+        crate::app::app_zoom::set_display_scale(window);
         if activate {
             window.activate_window();
         }

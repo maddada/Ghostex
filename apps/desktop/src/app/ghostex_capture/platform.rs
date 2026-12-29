@@ -126,6 +126,18 @@ pub(crate) fn set_window_frame(native: NativeWindow, frame: Bounds<Pixels>, scal
     #[cfg(target_os = "windows")]
     windows::set_frame(native, frame, scale);
     #[cfg(target_os = "linux")]
+    {
+        place_x11_window(native, frame, scale);
+        crate::linux_hyprland::usable_areas::see_window_at(
+            native as u32,
+            frame.map(|side| px((f32::from(side) * scale).round())),
+        );
+    }
+}
+
+/// `set_window_frame` as the X server alone takes it, whatever the desktop makes of it.
+#[cfg(target_os = "linux")]
+pub(crate) fn place_x11_window(native: NativeWindow, frame: Bounds<Pixels>, scale: f32) {
     x11::set_frame(native, frame, scale);
 }
 
@@ -1012,6 +1024,11 @@ mod x11 {
     }
 
     pub(super) fn pointer(scale: f32) -> Option<Point<Pixels>> {
+        if crate::linux_hyprland::running_on_hyprland()
+            && let Some((x, y)) = crate::linux_hyprland::usable_areas::pointer()
+        {
+            return Some(point(px(x / scale), px(y / scale)));
+        }
         let (connection, root) = connection()?;
         let reply = connection.query_pointer(*root).ok()?.reply().ok()?;
         Some(point(

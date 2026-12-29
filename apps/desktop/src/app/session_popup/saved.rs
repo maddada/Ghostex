@@ -15,7 +15,7 @@ use crate::app::helpers::ghostex_state_root;
 const MAX_SAVED_SESSIONS: usize = 200;
 
 /// In the display's points, so the window stays put when the app's zoom changes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Frame {
     x: f32,
     y: f32,
@@ -24,26 +24,39 @@ struct Frame {
     /// The display the frame is on; macOS reads a window's frame against its own display.
     #[serde(default)]
     display: Option<u64>,
+    /// The screen the numbers are in the points of, and count from (app/window/screen_points.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    screen: Option<String>,
 }
 
 impl Frame {
     fn from_saved(frame: SavedFrame) -> Self {
+        let on = crate::app::window::screen_points::stands_on(frame.bounds);
+        let kept = |length: Pixels| {
+            crate::app::app_zoom::system_points(length.into()) as f32 * on.to_keep()
+        };
         Self {
-            x: crate::app::app_zoom::system_points(f32::from(frame.bounds.origin.x)) as f32,
-            y: crate::app::app_zoom::system_points(f32::from(frame.bounds.origin.y)) as f32,
-            width: crate::app::app_zoom::system_points(f32::from(frame.bounds.size.width)) as f32,
-            height: crate::app::app_zoom::system_points(f32::from(frame.bounds.size.height)) as f32,
+            x: kept(frame.bounds.origin.x - on.corner.x),
+            y: kept(frame.bounds.origin.y - on.corner.y),
+            width: kept(frame.bounds.size.width),
+            height: kept(frame.bounds.size.height),
             display: frame.display,
+            screen: on.name,
         }
     }
 
     fn saved(self) -> Option<SavedFrame> {
         let usable =
             self.width >= 1.0 && self.height >= 1.0 && self.x.is_finite() && self.y.is_finite();
-        let ours = |length: f32| px(crate::app::app_zoom::from_system_points(length.into()));
+        let on = crate::app::window::screen_points::kept_on(self.screen.as_deref());
+        let ours = |length: f32| {
+            px(crate::app::app_zoom::from_system_points(
+                (length * on.kept()).into(),
+            ))
+        };
         usable.then(|| SavedFrame {
             bounds: Bounds::new(
-                point(ours(self.x), ours(self.y)),
+                on.corner + point(ours(self.x), ours(self.y)),
                 size(ours(self.width), ours(self.height)),
             ),
             display: self.display,
@@ -122,8 +135,8 @@ pub(super) fn session(row_id: &str) -> Option<SavedSession> {
     let state = read();
     let record = state.sessions.get(row_id)?;
     Some(SavedSession {
-        small: record.small.and_then(Frame::saved),
-        full: record.full.and_then(Frame::saved),
+        small: record.small.clone().and_then(Frame::saved),
+        full: record.full.clone().and_then(Frame::saved),
         expanded: record.expanded,
         pinned: record.pinned,
     })
@@ -134,8 +147,8 @@ pub(super) fn update_session(row_id: &str, change: impl FnOnce(&mut SavedSession
     let mut state = read();
     let record = state.sessions.entry(row_id.to_string()).or_default();
     let mut session = SavedSession {
-        small: record.small.and_then(Frame::saved),
-        full: record.full.and_then(Frame::saved),
+        small: record.small.clone().and_then(Frame::saved),
+        full: record.full.clone().and_then(Frame::saved),
         expanded: record.expanded,
         pinned: record.pinned,
     };
