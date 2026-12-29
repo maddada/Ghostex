@@ -12,6 +12,7 @@ use super::AgentsTab;
 use super::cli::{CliSlot, cli_definition, update_button_width};
 use super::icons;
 use super::model::{AgentButton, HookStatus, hook_agent_id};
+use super::roster::RowLayout;
 use ghostex_settings_catalog::agents_in_terminal;
 use gpui::{
     AnyElement, Context, Div, FontWeight, IntoElement, ParentElement as _, SharedString,
@@ -66,11 +67,13 @@ const PROBLEM_ROW_AROUND: f32 = 2.0 + 24.0 + 64.0 + 48.0;
 /// What a row's hook button holds beside its words: borders, sides, icon and gap.
 const HOOK_BUTTON_AROUND: f32 = 2.0 + 8.0 + 16.0 + 4.0 + 12.0;
 
-fn hook_button_label(update: bool) -> &'static str {
-    if update {
-        "Update hook"
-    } else {
-        "Install hook"
+/// The button that installs a hook; without `long`, the words beside it say that it is the hook.
+fn hook_button_label(update: bool, long: bool) -> &'static str {
+    match (update, long) {
+        (true, true) => "Update hook",
+        (false, true) => "Install hook",
+        (true, false) => "Update",
+        (false, false) => "Install",
     }
 }
 
@@ -174,26 +177,38 @@ impl AgentsTab {
         }
     }
 
-    /// The room the widest button on these agents' rows takes: Update, or where a hook is off the
-    /// longer one that installs it.
+    /// The room the widest button on these agents' rows takes, Update or where a hook is off the
+    /// longer one that installs it, and whether that one has its long words: not where they leave
+    /// too little room to say beside them that the hook is off.
     pub(super) fn row_button_width(
         &self,
         agents: &[AgentButton],
         status: Option<&HookStatus>,
         loading: bool,
+        permission: f32,
         window: &Window,
-    ) -> f32 {
-        agents
+    ) -> (f32, bool) {
+        let hooks: Vec<(bool, &'static str)> = agents
             .iter()
             .filter_map(|agent| match self.row_problem(agent, status, loading) {
-                Some(RowProblem::HookOff { update }) => Some(hook_button_label(update)),
+                Some(problem @ RowProblem::HookOff { update }) => Some((update, problem.label())),
                 _ => None,
             })
-            .map(|label| {
-                let word = ghostex_i18n::tr(label);
-                HOOK_BUTTON_AROUND + settings_text_width(word, 14.0, FontWeight::NORMAL, window)
-            })
-            .fold(update_button_width(window), f32::max)
+            .collect();
+        let text = |word: &'static str, size: f32| {
+            settings_text_width(ghostex_i18n::tr(word), size, FontWeight::NORMAL, window)
+        };
+        let width = |long: bool| {
+            hooks
+                .iter()
+                .map(|(update, _)| {
+                    HOOK_BUTTON_AROUND + text(hook_button_label(*update, long), 14.0)
+                })
+                .fold(update_button_width(window), f32::max)
+        };
+        let room = RowLayout::least_words(self.list_width.get(), width(true), permission);
+        let long = !hooks.is_empty() && hooks.iter().all(|(_, off)| text(off, 13.0) <= room);
+        (width(long), long)
     }
 
     /// The button at the right of a row that helps its agent: nothing when all is well.
@@ -231,12 +246,7 @@ impl AgentsTab {
             }
             Some(RowProblem::HookOff { update }) => {
                 if let Some(hook) = hook_agent_id(agent) {
-                    // Found off only after the row was drawn: its second line says it is the hook.
-                    let label = match (self.hook_button_fits(window), update) {
-                        (true, update) => hook_button_label(update),
-                        (false, true) => "Update",
-                        (false, false) => "Install",
-                    };
+                    let label = hook_button_label(update, self.long_hook_button());
                     items.push(settings_button_sized(
                         p,
                         SharedString::from(format!("agent-inline-install-{}", agent.agent_id)),
@@ -477,7 +487,7 @@ impl AgentsTab {
         // The rows' lines count from this first drawing on.
         if !self.roster_pending(cx) {
             let listed = self.listed_agents(cx);
-            self.held_button_room(&listed, status.as_ref(), loading, window);
+            self.held_button_room(&listed, status.as_ref(), loading, window, cx);
         }
         let agents = self.ordered_agents(cx);
         let mut broken = 0;
@@ -558,7 +568,7 @@ impl AgentsTab {
                 settings_button_sized(
                     p,
                     SharedString::from(format!("agent-inline-install-{}", agent.agent_id)),
-                    hook_button_label(update),
+                    hook_button_label(update, true),
                     Some(icons::DOWNLOAD),
                     ButtonVariant::Outline,
                     ButtonSize::Sm,
