@@ -541,3 +541,17 @@ fn a_short_text_is_not_taken_for_a_part_of_a_word() {
     assert_eq!(typed("look"), "look\n\nok");
     assert_eq!(typed("look\n\nok"), "look\n\nok");
 }
+
+#[test]
+fn it_never_does_more_without_asking_than_it_did() {
+    let on = Computer::new("S1a");
+    let key = on.with_coordinator();
+    let db = on.db();
+    let (look, _) = look::about(&on.state, &db, &key).expect("look");
+    let chat = serde_json::from_value(look["chat"].clone()).expect("chat");
+    for level in crate::acp::AcpApprovalLevel::ALL {
+        let starts = arriving::can_start(&on.state, &db, &on.project, &chat, level.as_str());
+        let starts = starts.expect("it starts");
+        assert_eq!(look::lower(starts, level), starts, "{}", level.as_str());
+    }
+}

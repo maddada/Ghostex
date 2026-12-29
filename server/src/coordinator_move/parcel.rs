@@ -302,7 +302,8 @@ pub(super) fn seal(
     Ok(hex::encode(seal.finalize()))
 }
 
-/// What an agent started from `session`, a row or what one is made of, does without asking.
+/// What the agent of the chat `session` does without asking: as it runs now, else as its settings
+/// would start it.
 pub(super) fn approval(
     db: &Connection,
     project: &Value,
@@ -310,6 +311,9 @@ pub(super) fn approval(
 ) -> Result<AcpApprovalLevel> {
     let with_agents = crate::agents::project_with_global_agent_list(db, project);
     let project = with_agents.as_ref().unwrap_or(project);
+    if let Some(level) = crate::coordinators::source_saved_approval_level(project, session) {
+        return Ok(level);
+    }
     let agent_id = read_session_text(session, "agentId").unwrap_or_default();
     let launch = object_field(session, "launchSettings");
     let config = crate::agents::resolve_project_agent_config(project, &agent_id, Some(&launch));
@@ -324,6 +328,16 @@ pub(super) fn approval(
         Some(project),
     )
     .unwrap_or_default())
+}
+
+/// What an agent that starts with `params` does without asking.
+pub(super) fn starts_at(
+    db: &Connection,
+    project: &Value,
+    params: &Map<String, Value>,
+) -> AcpApprovalLevel {
+    let with_agents = crate::agents::project_with_global_agent_list(db, project);
+    crate::coordinators::resolved_approval_level(with_agents.as_ref().unwrap_or(project), params)
 }
 
 /// The other computer as `moved_away` names it.

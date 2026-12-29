@@ -28,4 +28,4 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_coordinator_moves_one_open
   ON coordinator_moves(projectId, sessionId)
   WHERE state IN ('packed', 'released', 'received');
 
-PRAGMA user_version = 120;
+PRAGMA user_version = 121;

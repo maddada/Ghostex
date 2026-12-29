@@ -94,7 +94,7 @@ fn plan(
         json!(coordinators::COORDINATOR_ROLE_SKILL),
     );
     let mut failed = None;
-    let mut asks_nobody = None;
+    let mut asks_less = None;
     for (agent, model, effort) in chat.launches() {
         let mut asked = Map::new();
         for (name, value) in [
@@ -117,23 +117,27 @@ fn plan(
         }
         let family =
             agents::requested_agent_family_id(db, &project, &asked).unwrap_or_else(|| agent.into());
+        let grows = |params: &Map<String, Value>| {
+            let level = parcel::starts_at(db, &project, params);
+            look::lower(level, allowed) != level
+        };
         let planned = agents::retired::refuse_new_session(Some(&family)).and_then(|()| {
             let params = agents::create_agent_session_params_for_project(db, &project, &asked)?;
-            let level = parcel::approval(db, &project, &Value::Object(params.clone()))?;
-            if look::lower(level, allowed) == level {
+            if !grows(&params) {
                 return Ok(params);
             }
-            asked.insert(
-                "launchSettings".into(),
-                json!({ "acceptAllMode": "disabled" }),
-            );
+            let mode = match allowed {
+                AcpApprovalLevel::Auto => "auto",
+                _ => "disabled",
+            };
+            asked.insert("launchSettings".into(), json!({ "acceptAllMode": mode }));
             agents::create_agent_session_params_for_project(db, &project, &asked)
         });
         match planned {
             // A switch in the agent's own command, which Ghostex can't take off.
-            Ok(params) if allowed != AcpApprovalLevel::FullAccess && skips_asking(&params) => {
-                asks_nobody = Some(refuse(format!(
-                    "On {} the command of {agent} in Settings > Agents runs without asking, and this coordinator asks first. Take that option out of the command there.",
+            Ok(params) if grows(&params) => {
+                asks_less = Some(refuse(format!(
+                    "On {} the command of {agent} in Settings > Agents asks less than this coordinator does. Take that option out of the command there.",
                     chat.to_name
                 )));
             }
@@ -154,15 +158,7 @@ fn plan(
             error.message
         );
     }
-    Err(asks_nobody.unwrap_or_else(|| chat.cannot_start()))
-}
-
-/// Whether the command its agent starts with here never asks.
-fn skips_asking(params: &Map<String, Value>) -> bool {
-    params
-        .get("launchSettings")
-        .and_then(|settings| settings["agentLaunchPlan"]["command"].as_str())
-        .is_some_and(agents::command_skips_asking)
+    Err(asks_less.unwrap_or_else(|| chat.cannot_start()))
 }
 
 /// Before anything stops: whether the agent of `chat` can start in that project here, and what it
@@ -178,7 +174,7 @@ pub(super) fn can_start(
     let plan = plan(db, server_id, project_id, chat, &Map::new(), approval)?;
     // Its folder is looked for too.
     DomainRepository::new(db, server_id).kept_session_row(&plan.project, &plan.params, "G0000")?;
-    parcel::approval(db, &plan.project, &Value::Object(plan.params))
+    Ok(parcel::starts_at(db, &plan.project, &plan.params))
 }
 
 /// The code of a message whose coordinator can't take it now: it isn't open, or on its way again.

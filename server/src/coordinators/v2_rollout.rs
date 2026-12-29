@@ -1330,7 +1330,8 @@ fn approval_level_from_terminal_command(
     AcpApprovalLevel::Ask
 }
 
-fn source_saved_approval_level(
+/// The level a chat runs at, when its row says so.
+pub(crate) fn source_saved_approval_level(
     project: &Value,
     source_session: &Value,
 ) -> Option<crate::acp::AcpApprovalLevel> {
@@ -1395,7 +1396,8 @@ fn source_saved_approval_level(
     None
 }
 
-fn resolved_approval_level(
+/// The level a chat made from `create_params` starts at.
+pub(crate) fn resolved_approval_level(
     project: &Value,
     create_params: &Map<String, Value>,
 ) -> crate::acp::AcpApprovalLevel {
