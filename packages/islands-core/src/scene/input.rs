@@ -607,16 +607,16 @@ impl Scene {
             Track::Lanes { from, raw } => {
                 // From where it was going: a swipe that catches the lanes on their way counts from
                 // there.
-                let start = from.round();
-                let to = (raw + speed * COAST).clamp(start - 1.0, start + 1.0);
-                let to = if (to - from).abs() > 0.28 {
-                    from + (to - from).signum()
+                let start = self.lanes.at() as i32;
+                let by = raw + speed * COAST - from;
+                let to = if by.abs() > 0.28 {
+                    start + by.signum() as i32
                 } else {
-                    from
+                    start
                 };
                 self.lane_pos.velocity = speed.clamp(-6.0, 6.0);
-                let last = self.lanes.list().len() as f32 - 1.0;
-                self.swipe_to_lane(to.round().clamp(0.0, last) as i32);
+                let last = self.lanes.list().len() as i32 - 1;
+                self.swipe_to_lane(to.min(last).max(0));
             }
             Track::None | Track::Deciding | Track::Steps { .. } | Track::Content => {}
         }
