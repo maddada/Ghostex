@@ -8,7 +8,9 @@ use super::super::super::palette::SettingsPalette;
 use super::MediaGenTab;
 use super::services::KEY_SERVICES;
 use super::snapshot::Snapshot;
-use gpui::{AnyElement, Context, Div, IntoElement as _, Window};
+use gpui::{
+    AnyElement, Context, Div, IntoElement as _, ParentElement as _, Styled as _, Window, div,
+};
 use serde_json::json;
 
 const DAY_FIELD: &str = "mediaGenDailyCap";
@@ -69,14 +71,16 @@ impl MediaGenTab {
             window,
             cx,
         );
+        // Wrapped, so a long line goes on below instead of under the bar.
+        let line = |text: String| div().w_full().min_w_0().child(text).into_any_element();
         let rows = vec![
             settings_list_item_wrapped(
                 p,
                 ghostex_i18n::tr("Today").to_string(),
                 room_for(
                     RoomSide::Start,
-                    Some(today_line(media, hidden, limit_said).into_any_element()),
-                    vec![longest_today(media, hidden).into_any_element()],
+                    Some(line(today_line(media, hidden, limit_said))),
+                    vec![line(longest_today(media, hidden))],
                 )
                 .into_any_element(),
                 Some(today),
