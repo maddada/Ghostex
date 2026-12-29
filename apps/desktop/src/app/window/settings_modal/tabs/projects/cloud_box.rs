@@ -297,39 +297,48 @@ impl ProjectsTab {
         change(shown);
         self.cloud_box.busy.insert("settings".to_string());
         let project_id = self.cloud_box.project_id.clone();
-        self.cloud_rpc(
-            "projectSettings",
-            json!({ "projectId": project_id }),
+        let store = self.store.clone();
+        let this = cx.weak_entity();
+        let read = json!({ "action": "projectSettings", "projectId": project_id });
+        // Not through `cloud_rpc`: the change is written also when Settings closed meanwhile.
+        store_gxserver_rpc(
+            &self.store.clone(),
+            CLOUD_BOXES_ROUTE,
+            read.clone(),
             READ_TIMEOUT,
-            move |page, result, cx| match parse::<ProjectSettingsResult>(result) {
-                Ok(mut newest) => {
-                    change(&mut newest.settings);
-                    page.write_cloud_box_settings(project_id, newest.settings, before, cx);
-                }
-                Err(error) => page.cloud_box_save_failed(&project_id, before, &error, cx),
-            },
-            cx,
-        );
-    }
-
-    fn write_cloud_box_settings(
-        &mut self,
-        project_id: String,
-        settings: ProjectCloudBoxSettings,
-        before: ProjectCloudBoxSettings,
-        cx: &mut Context<Self>,
-    ) {
-        self.cloud_rpc(
-            "projectSettings",
-            json!({ "projectId": project_id, "settings": settings }),
-            READ_TIMEOUT,
-            move |page, result, cx| match parse::<ProjectSettingsResult>(result) {
-                Ok(saved) if page.cloud_box.project_id == project_id => {
-                    page.cloud_box.busy.remove("settings");
-                    page.cloud_box.settings = Some(saved.settings);
-                }
-                Ok(_) => {}
-                Err(error) => page.cloud_box_save_failed(&project_id, before, &error, cx),
+            move |result, cx: &mut App| {
+                let answered = move |result: Result<ProjectSettingsResult, String>,
+                                     cx: &mut App| {
+                    let _ = this.update(cx, |page, cx| {
+                        match result {
+                            Ok(saved) if page.cloud_box.project_id == project_id => {
+                                page.cloud_box.busy.remove("settings");
+                                page.cloud_box.settings = Some(saved.settings);
+                            }
+                            Ok(_) => {}
+                            Err(error) => {
+                                page.cloud_box_save_failed(&project_id, before, &error, cx)
+                            }
+                        }
+                        page.cloud_box.keep();
+                        cx.notify();
+                    });
+                };
+                let mut newest = match parse::<ProjectSettingsResult>(result) {
+                    Ok(newest) => newest,
+                    Err(error) => return answered(Err(error), cx),
+                };
+                change(&mut newest.settings);
+                let mut write = read;
+                write["settings"] = json!(newest.settings);
+                store_gxserver_rpc(
+                    &store,
+                    CLOUD_BOXES_ROUTE,
+                    write,
+                    READ_TIMEOUT,
+                    move |result, cx: &mut App| answered(parse(result), cx),
+                    cx,
+                );
             },
             cx,
         );
@@ -1147,6 +1156,19 @@ mod tests {
                 "secrets": { "files": [".env"], "vars": ["KEY"] },
             })
         );
+    }
+
+    #[gpui::test]
+    fn a_change_is_written_also_when_settings_closed_meanwhile(cx: &mut TestAppContext) {
+        let (store, host) = settings(cx);
+        let page = open(&store, cx);
+        answer(&host, 0, Ok(json!({ "size": "small" })), cx);
+        pick_size(&page, "large", cx);
+        drop(page);
+        cx.run_until_parked();
+        let last = host.borrow().asked.len() - 1;
+        answer(&host, last, Ok(json!({ "size": "small" })), cx);
+        assert_eq!(sent(&host)["settings"]["size"], "large");
     }
 
     #[gpui::test]

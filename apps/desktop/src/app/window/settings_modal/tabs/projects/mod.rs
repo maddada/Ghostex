@@ -80,6 +80,8 @@ pub(crate) struct ProjectsTab {
     setup_files: HashMap<String, Option<SetupFile>>,
     /// The projects whose setup file was asked for since the page opened.
     setup_files_asked: HashSet<String>,
+    /// The projects whose setup file this visit read itself; Change starts from its command.
+    setup_files_read: HashSet<String>,
     linear: linear_key::LinearKeys,
     leads: leads::ProjectLeads,
     cloud_box: cloud_box::ProjectCloudBoxState,
@@ -107,6 +109,7 @@ impl ProjectsTab {
             save_number: 0,
             setup_files: HashMap::new(),
             setup_files_asked: HashSet::new(),
+            setup_files_read: HashSet::new(),
             linear: linear_key::LinearKeys::last_known(),
             leads: leads::ProjectLeads::last_known(),
             cloud_box: Default::default(),

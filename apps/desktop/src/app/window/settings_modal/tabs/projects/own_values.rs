@@ -322,6 +322,7 @@ impl ProjectsTab {
             FILE_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |tab, cx| {
+                    tab.setup_files_read.insert(id.clone());
                     match result {
                         Ok(answer) => {
                             let file = setup_file(&answer);
@@ -329,7 +330,7 @@ impl ProjectsTab {
                             tab.setup_files.insert(id, file);
                         }
                         Err(_) => {
-                            tab.setup_files.entry(id).or_insert(None);
+                            tab.setup_files.insert(id, None);
                         }
                     }
                     cx.notify();
@@ -414,6 +415,8 @@ impl ProjectsTab {
                 cx,
             ));
         }
+        // An earlier visit's file is only shown.
+        let waiting = from_file.is_some() && !self.setup_files_read.contains(&project.project_id);
         controls.push({
             let (key, seed) = (key.clone(), shown.clone());
             row_button(
@@ -424,7 +427,7 @@ impl ProjectsTab {
                 } else {
                     "Change"
                 },
-                false,
+                waiting,
                 move |tab, _window, cx| tab.open_text(&key, seed.clone(), cx),
                 cx,
             )
