@@ -360,15 +360,8 @@ pub(crate) fn dispatch_agent_http_blocking(
             // of at its next sweep (CDXC:Autopilot 2026-12-05 in autopilot_answers.rs).
             let card_stored = flag("sessionChatPromptChanged");
             if card_stored {
-                let session = params
-                    .get("projectId")
-                    .and_then(Value::as_str)
-                    .zip(params.get("sessionId").and_then(Value::as_str))
-                    .and_then(|(project, session)| {
-                        repository.get_session(project, session).ok()?
-                    });
-                match session {
-                    Some(session) => crate::coordinators::session_card_changed(state, &session),
+                match result.get("session").filter(|row| row.is_object()) {
+                    Some(session) => crate::coordinators::session_card_changed(state, session),
                     None => crate::coordinators::thread_card_changed(),
                 }
             }
