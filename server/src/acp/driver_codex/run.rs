@@ -192,6 +192,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         .map(super::child_lifetime::ChildRecordTarget::from_endpoint);
     let share = share_of_chat(
         &codex_share::ChatFacts {
+            turned_on: codex_share::turned_on(),
             prog: &prog,
             argv: &shared_argv,
             envs: &acp_envs,

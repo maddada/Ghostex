@@ -106,7 +106,7 @@ pub(super) struct CodexState {
     /// The shared Codex this chat runs in; `child_pid` is 0 then, because nothing may stop or
     /// measure the shared program as this chat's own.
     pub(super) shared_agent: Option<Value>,
-    /// Codex ended while it worked on this chat.
+    /// The shared Codex ended while it worked on this chat.
     pub(super) cut_off: bool,
     /// Why the shared Codex is ended on purpose, once it said so (`codex_share::EndReason`).
     pub(super) goodbye: Option<String>,
@@ -414,7 +414,7 @@ impl Drop for CodexExitGuard {
         }
         let mut s = self.state.lock().unwrap_or_else(|p| p.into_inner());
         s.child_exited = true;
-        s.cut_off = s.working;
+        s.cut_off = s.working && s.shared_agent.is_some();
         s.working = false;
     }
 }

@@ -49,6 +49,7 @@ pub const STAYS_ON_EACH_COMPUTER: &[&str] = &[
     "autoSleepGitEditorIdleMinutes",
     "autoSleepProjectEditorIdleMinutes",
     "autoSleepRequireAgentResumeCommand",
+    "codexSharedByNativeChats",
     "coordinatorContinueWorkersAfterRestart",
     "hideKeepAwakeTitlebarControl",
     "keepAwakeActivateOnExternalDisplay",

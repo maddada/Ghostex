@@ -121,9 +121,11 @@ pub(super) fn spawn_codex_stdout_reader(
                 let has_method = msg.get("method").and_then(Value::as_str).is_some();
                 let has_id = msg.get("id").is_some();
                 // CDXC:AgentProviders 2026-12-28 WHY: what a shared Codex says about the account reaches every chat in it, so while one worked none of the others ever counted as idle (they were not released, session_native_release.rs) or as stuck. Only an answer to this chat, or word of a conversation, is a sign of this chat.
-                if !has_method || is_about_a_conversation(&msg) {
+                {
                     let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
-                    s.last_event_at_ms = now_ms();
+                    if s.shared_agent.is_none() || !has_method || is_about_a_conversation(&msg) {
+                        s.last_event_at_ms = now_ms();
+                    }
                 }
 
                 // RPC response to our call.

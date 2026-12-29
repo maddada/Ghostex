@@ -568,9 +568,12 @@ impl Render for AgentsTab {
             .extend(memory::search_opens(&search));
         let agent_list_search = search.section("agentList");
         if agent_list_search.is_searching
-            && agent_list_search
-                .visible_keys
-                .contains(panel::CODEX_SHOW_GHOSTEX_CHATS)
+            && [
+                panel::CODEX_SHOW_GHOSTEX_CHATS,
+                panel::CODEX_SHARED_BY_NATIVE_CHATS,
+            ]
+            .iter()
+            .any(|key| agent_list_search.visible_keys.contains(*key))
         {
             self.search_opens_idle_compaction.push("codex");
         }

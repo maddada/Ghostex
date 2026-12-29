@@ -6,7 +6,9 @@ pub(super) const CODEX_RPC_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(super) struct CodexTransport {
     pub(super) stdin: Mutex<Option<Box<dyn Write + Send>>>,
-    /// Codex, or this chat's connection to a shared one, ended without being asked to.
+    /// The Codex on the other side is one several chats share.
+    shared: bool,
+    /// This chat's connection to a shared Codex ended without being asked to.
     ended: AtomicBool,
     next_id: AtomicU64,
     pub(super) pending: Mutex<HashMap<u64, mpsc::Sender<Value>>>,
@@ -16,8 +18,9 @@ pub(super) struct CodexTransport {
 }
 
 impl CodexTransport {
-    pub(super) fn new(stdin: Box<dyn Write + Send>, session_id: &str) -> Self {
+    pub(super) fn new(stdin: Box<dyn Write + Send>, session_id: &str, shared: bool) -> Self {
         Self {
+            shared,
             stdin: Mutex::new(Some(stdin)),
             ended: AtomicBool::new(false),
             next_id: AtomicU64::new(1),
@@ -47,9 +50,9 @@ impl CodexTransport {
             })
     }
 
-    /// From here on nothing answers any more.
+    /// From here on nothing answers any more. Only a shared Codex is followed this way.
     pub(super) fn set_ended(&self) {
-        self.ended.store(true, Ordering::Release);
+        self.ended.store(self.shared, Ordering::Release);
     }
 
     pub(super) fn has_ended(&self) -> bool {
