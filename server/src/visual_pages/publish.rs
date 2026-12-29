@@ -399,7 +399,9 @@ fn publish_page_detailed(
     } else {
         (html.to_string(), Vec::new())
     };
-    let tags = super::questions::page_tags(&final_html);
+    let parsed_questions = super::questions::parse_questions(&final_html);
+    let tags = super::questions::tags_of(&parsed_questions);
+    let asks = !parsed_questions.is_empty() || final_html.contains("ghostex.submit(");
     if let (Some(key), false) = (&publisher, tags.is_empty()) {
         if let Some(refusal) = taken_tag_refusal(state, key, &tags, source, replaces) {
             return Err(PublishError::Refused(refusal));
@@ -431,7 +433,7 @@ fn publish_page_detailed(
             "globalRef": origin.worker_ref,
             "title": origin.thread_title,
         });
-        let reply_ref = (!awaits_seen && !tags.is_empty()).then_some(origin.worker_ref.as_str());
+        let reply_ref = (!awaits_seen && asks).then_some(origin.worker_ref.as_str());
         let _ = note_thread_origin(&state.paths.root_dir, &id, from_thread, reply_ref);
         if !origin.is_lead {
             crate::coordinators::note_thread_page_published(
@@ -439,6 +441,7 @@ fn publish_page_detailed(
                 &id,
                 title,
                 awaits_seen,
+                asks,
                 &tags,
             );
         }
@@ -598,8 +601,10 @@ fn publish_page_detailed(
                 }
             }
             if let Some(origin) = worker_origin.as_ref().filter(|origin| !origin.is_lead) {
-                let bucket = if awaits_seen || tags.is_empty() {
+                let bucket = if awaits_seen || !asks {
                     "Statuses".to_string()
+                } else if tags.is_empty() {
+                    "Pings".to_string()
                 } else {
                     let tag_summary = match tags.as_slice() {
                         [only] => only.clone(),

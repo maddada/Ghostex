@@ -1043,7 +1043,11 @@ pub(super) async fn deliver(
                             {
                                 let mut parts = Vec::new();
                                 for (_, title, tags) in &action.question_pages {
-                                    parts.push(format!("page \"{title}\" ({})", tags.join(",")));
+                                    if tags.is_empty() {
+                                        parts.push(format!("page \"{title}\""));
+                                    } else {
+                                        parts.push(format!("page \"{title}\" ({})", tags.join(",")));
+                                    }
                                 }
                                 for (item_ref, tag, _, holds) in &action.asks {
                                     let kind = if *holds { "blocked" } else { "ping" };
