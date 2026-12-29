@@ -801,11 +801,15 @@ pub(crate) async fn handle_renderer_command_http(
             .get("patch")
             .and_then(Value::as_object)
             .map(|patch| {
-                crate::settings_agent_writable::refused_keys_for_caller(
+                let mut refused = crate::settings_agent_writable::refused_keys_for_caller(
                     patch,
                     is_user,
                     matches!(caller, crate::security::Principal::Device { .. }),
-                )
+                );
+                refused.extend(crate::settings_agent_writable::sync_switches_refused(
+                    state, patch, is_user,
+                ));
+                refused
             })
             .unwrap_or_default();
         if !refused.is_empty() {

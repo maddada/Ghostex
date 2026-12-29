@@ -317,7 +317,7 @@ async fn stands(state: &Arc<AppState>, change: &Change, own: bool) -> Result<Tar
             "It was changed again since, so undoing would lose the newer choice.",
         ));
     }
-    if let Some(message) = target.write_refusal(&change.before, own) {
+    if let Some(message) = target.write_refusal(state, &change.before, own) {
         return Err(bad(message));
     }
     Ok(target)

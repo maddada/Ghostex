@@ -4,7 +4,7 @@
 use axum::http::StatusCode;
 use ghostex_gx_core::settings_sync::{
     followed_settings, group_deleted_edit, is_phone_member, member_key, primary_value, removed_key,
-    PRIMARY_KEY, SYNC_CATEGORIES,
+    shared_switch_key, PRIMARY_KEY, SYNC_CATEGORIES,
 };
 use serde_json::{json, Value};
 
@@ -29,8 +29,10 @@ pub(crate) const SETTINGS_SYNC_ENDPOINTS: &[&str] = &[
     "/api/stopSettingsSync",
 ];
 
+/// `caller_is_user`: `Principal::is_users_own_caller`. What only the user does is in for_the_user.rs.
 pub(crate) fn handle_settings_sync_http(
     state: &AppState,
+    caller_is_user: bool,
     endpoint_path: String,
     request_id: String,
     body: &Value,
@@ -53,6 +55,24 @@ pub(crate) fn handle_settings_sync_http(
             .filter(|value| !value.is_empty())
             .map(str::to_string)
     };
+    let may_write = |engine: &Engine<'_>, key: &str, value: Option<&Value>| {
+        if caller_is_user {
+            return Ok(());
+        }
+        engine.refuse_to_start_following(key, value)
+    };
+    let may_turn_on = |engine: &Engine<'_>, keys: &[String]| {
+        SYNC_CATEGORIES
+            .iter()
+            .filter(|category| keys.iter().any(|key| key == category.setting_key))
+            .try_for_each(|category| {
+                may_write(
+                    engine,
+                    &shared_switch_key(category),
+                    Some(&Value::Bool(true)),
+                )
+            })
+    };
     let result = with_engine(state, |engine| match endpoint_path.as_str() {
         "/api/undoSettingsSyncChange" => {
             let id = text("id").ok_or_else(|| DomainStateError::bad_request("id is required."))?;
@@ -63,6 +83,8 @@ pub(crate) fn handle_settings_sync_http(
                 .find(|note| note.conflict.id == id)
                 .cloned()
                 .ok_or_else(|| DomainStateError::bad_request("That change is no longer listed."))?;
+            let lost = &note.conflict.lost;
+            may_write(engine, &lost.key, lost.value.as_ref())?;
             engine.export()?;
             engine.edit(&note.conflict.lost.key, note.conflict.lost.value.clone());
             if let Some(listed) = engine
@@ -90,11 +112,15 @@ pub(crate) fn handle_settings_sync_http(
                 })?;
             let value = (endpoint_path == "/api/removeSettingsSyncComputer")
                 .then(|| json!({ "by": engine.name }));
+            may_write(engine, &removed_key(&server_id), value.as_ref())?;
             engine.edit(&removed_key(&server_id), value);
             Ok(status(engine))
         }
         "/api/setSettingsSyncPrimary" => {
-            set_primary(engine, text("serverId"))?;
+            let server_id = text("serverId");
+            let pick = server_id.as_deref().map(|id| primary_value(id, ""));
+            may_write(engine, PRIMARY_KEY, pick.as_ref())?;
+            set_primary(engine, server_id)?;
             Ok(status(engine))
         }
         "/api/answerSettingsSyncOffer" => {
@@ -107,6 +133,13 @@ pub(crate) fn handle_settings_sync_http(
             if text("offer").as_deref() == Some("everythingElse") {
                 engine.store.everything_else_decided = true;
             } else {
+                if accept {
+                    let all: Vec<String> = SYNC_CATEGORIES
+                        .iter()
+                        .map(|category| category.setting_key.to_string())
+                        .collect();
+                    may_turn_on(engine, &all)?;
+                }
                 engine.answer_all_on_offer(accept)?;
             }
             Ok(status(engine))
@@ -125,7 +158,9 @@ pub(crate) fn handle_settings_sync_http(
             Ok(engine.preview(&switches(&params), text("mainServerId")))
         }
         "/api/turnOnSettingsSync" => {
-            engine.turn_on(&switches(&params))?;
+            let switches = switches(&params);
+            may_turn_on(engine, &switches)?;
+            engine.turn_on(&switches)?;
             Ok(status(engine))
         }
         "/api/stopSettingsSync" => Ok(json!({ "stopped": engine.stop_sharing()? })),
@@ -149,10 +184,10 @@ pub(crate) fn handle_settings_sync_http(
         ),
         Err(error) => routed_json(
             Some(endpoint_path),
-            if error.code == "badRequest" {
-                StatusCode::BAD_REQUEST
-            } else {
-                StatusCode::INTERNAL_SERVER_ERROR
+            match error.code {
+                "badRequest" => StatusCode::BAD_REQUEST,
+                "forbidden" => StatusCode::FORBIDDEN,
+                _ => StatusCode::INTERNAL_SERVER_ERROR,
             },
             rpc_error(error.code, error.message, Some(request_id)),
         ),
