@@ -525,6 +525,9 @@ pub(super) async fn call(target: Target, name: &str, mut params: Value) -> Resul
         .map_err(|e| {
             if too_old(e.code.as_deref(), &e.message) {
                 too_old_there(name)
+            } else if e.message == crate::app::owner_security::NOT_OWNER_IN_BACKGROUND {
+                // Nobody was asked, so this says nothing about that computer (mesh_join.rs).
+                e.message
             } else if let Some(approve) = crate::app::link_computers::approval_first(&e.message) {
                 waiting(there.as_ref(), name).unwrap_or(approve)
             } else if elsewhere && e.message.starts_with(ASK_WAITS) {
