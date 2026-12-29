@@ -307,17 +307,20 @@ fn over_already(
         .then_some("This was already dismissed.")
 }
 
-/// Takes `dropped` off the session's For later list as it is now, not as the caller read it.
+/// Takes `dropped` off the session's For later list as it is now, not as the caller read it. Unless
+/// `snoozed_too`, one whose snooze runs now stays: it was put off again since the caller read it.
 pub(super) fn forget_later(
     state: &AppState,
     db: &rusqlite::Connection,
     project_id: &str,
     session_id: &str,
     dropped: &HashSet<String>,
+    snoozed_too: bool,
 ) -> anyhow::Result<()> {
     let _guard = lock_later();
+    let running = snoozes_running(Some(&read_until(db, project_id, session_id)));
     let mut ids = read_id_list(db, project_id, session_id, LATER_KEY);
-    ids.retain(|id| !dropped.contains(id));
+    ids.retain(|id| !dropped.contains(id) || (!snoozed_too && running.contains(id)));
     write_later(state, db, project_id, session_id, &ids)
 }
 
