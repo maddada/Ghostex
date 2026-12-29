@@ -162,17 +162,58 @@ pub fn read(r: &HttpResponse) -> Answer<Value> {
         .unwrap_or_default();
     let message = match (r.status, code) {
         (401 | 403, _) => "Agent 37 rejected this API key. Check the key and connect again.".into(),
-        (_, "instance_limit_reached") => "Agent 37 has no room for this box. Before the first top-up, running boxes share 32 GB of memory. Stop another box or choose a smaller size.".into(),
+        (_, "instance_limit_reached") => "Agent 37 rejected the box because this account hit its running-memory or box limit (instance_limit_reached). Stop another running box or choose a smaller size.".into(),
         (402, _) => "There isn't enough credit on this Agent 37 account.".into(),
         (_, "no_capacity" | "capacity_unavailable") => "Agent 37 has no machines available for this size. Try again later.".into(),
         _ => format!("Agent 37 couldn't complete the request (HTTP {}).", r.status),
     };
     Err(ProviderError {
         status: r.status,
-        code: None,
+        code: (!code.is_empty()).then(|| code.to_string()),
         message,
         retryable: r.status >= 500 || r.status == 429,
     })
+}
+
+/// Summary of any instance on the Agent 37 account (including non-Ghostex / `box-build` /
+/// `ghostex-run` instances, SAF-2) used for accurate quota diagnostics.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccountInstance {
+    pub id: String,
+    pub name: String,
+    pub status: String,
+    pub memory_gb: u64,
+    pub is_ghostex_chat: bool,
+}
+
+/// Parses every instance returned by `GET /v1/instances` without filtering out `box-build` or
+/// external instances so `instance_limit_reached` diagnostics report real running RAM usage
+/// (CDXC:CloudBoxes 2026-12-27 SAF-2).
+pub fn parse_account_inventory(r: &HttpResponse) -> Answer<Vec<AccountInstance>> {
+    let items = read(r)?["data"]
+        .as_array()
+        .ok_or_else(invalid)?
+        .iter()
+        .filter_map(|v| {
+            let id = v["id"].as_str()?.trim();
+            if id.is_empty() {
+                return None;
+            }
+            let memory_gb = v["resources"]["memory"]
+                .as_u64()
+                .or_else(|| v["memory_gb"].as_u64())
+                .or_else(|| v["memory"].as_u64())
+                .unwrap_or(0);
+            Some(AccountInstance {
+                id: id.to_string(),
+                name: v["name"].as_str().unwrap_or_default().to_string(),
+                status: v["status"].as_str().unwrap_or_default().to_string(),
+                memory_gb,
+                is_ghostex_chat: v["metadata"]["ghostex"] == "1",
+            })
+        })
+        .collect();
+    Ok(items)
 }
 
 fn invalid() -> ProviderError {
@@ -376,7 +417,7 @@ mod tests {
     fn refusals_never_echo_remote_text() {
         for (status, code, expected) in [
             (401, "invalid_key", "API key"),
-            (409, "instance_limit_reached", "32 GB"),
+            (409, "instance_limit_reached", "instance_limit_reached"),
             (502, "other", "502"),
         ] {
             let error = read(&reply(

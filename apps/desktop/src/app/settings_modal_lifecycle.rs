@@ -191,7 +191,7 @@ impl GhostexGpuiApp {
         {
             request.bind_account_chat(&view, row);
         }
-        // Settings > Projects opens on this window's project unless the opener named one.
+        // Settings > Projects lists this window's project first, unless the opener named one.
         if request.initial_project_id.is_none() {
             request.initial_project_id = self.active_project_id_for_view_scope();
         }

@@ -1,0 +1,33 @@
+(function(){
+/* First in the head of a page that runs inside sharing/online/loader.html, with frame.html in between. The frame has no storage and no server of its own, so what the page keeps and the answers it sends go through the page around it. */
+var given=/*gx-kept*/null||{},kept=given.all||{},asked={},count=0,around=window.parent;
+function tell(message){message.token=given.token;around.postMessage(message,"*");}
+tell({gx:'here'});
+function storage(all,session){
+  var box={getItem:function(k){k=String(k);return Object.prototype.hasOwnProperty.call(all,k)?all[k]:null;},
+    setItem:function(k,v){k=String(k);all[k]=String(v);tell({gx:"keep",session:session,key:k,value:all[k]});},
+    removeItem:function(k){k=String(k);delete all[k];tell({gx:"keep",session:session,key:k});},
+    clear:function(){Object.keys(all).forEach(box.removeItem);},key:function(n){return Object.keys(all)[n]||null;}};
+  Object.defineProperty(box,"length",{get:function(){return Object.keys(all).length;}});
+  return box;
+}
+Object.defineProperty(window,"localStorage",{value:storage(kept,false),configurable:true});
+Object.defineProperty(window,"sessionStorage",{value:storage(given.session||{},true),configurable:true});
+var fetched=window.fetch;
+window.fetch=function(address,options){
+  if(address!=="/__gx_share/answers")return fetched.apply(this,arguments);
+  return new Promise(function(done){var n=++count;asked[n]=done;tell({gx:"answers",n:n,body:options.body});});
+};
+addEventListener("message",function(event){
+  var m=event.data;if(event.source!==around.parent||!m)return;
+  if(m.gx==="reply"&&asked[m.n]){asked[m.n](new Response(m.body,{status:m.status,headers:{"Content-Type":"application/json"}}));delete asked[m.n];}
+  if(m.gx==="arrived"&&window.ghostex)window.ghostex.__arrived(m.why,m.left);
+});
+/* The frame's own address is not the page's, so a link to a part of the page would load the page around it here. */
+document.addEventListener("click",function(event){
+  var link=event.target&&event.target.closest?event.target.closest('a[href^="#"]'):null;if(!link||event.defaultPrevented)return;
+  event.preventDefault();var name=link.getAttribute("href").slice(1),part=null;
+  try{part=document.getElementById(decodeURIComponent(name));}catch(e){}
+  if(part)part.scrollIntoView({behavior:"smooth"});else if(!name||name==="top")scrollTo({top:0,behavior:"smooth"});
+});
+})();

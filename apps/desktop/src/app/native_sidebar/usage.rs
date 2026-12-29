@@ -514,10 +514,17 @@ impl GhostexGpuiApp {
                 }
                 self.render_native_sidebar_star_request(appearance, cx)
             });
+        // Someone answered a shared page, until that is clicked, closed or seen
+        // (page_answers_notice.rs). The web page has no notification feed to read it from.
+        #[cfg(not(ghostex_web))]
+        let page_answers = self.render_native_sidebar_page_answers(appearance, window, cx);
+        #[cfg(ghostex_web)]
+        let page_answers: Option<AnyElement> = None;
         v_flex()
             .relative()
             .w_full()
             .flex_shrink_0()
+            .children(page_answers)
             // A new badge, for a few seconds (achievement_notice.rs).
             .children(self.render_native_sidebar_achievement_notice(appearance, cx))
             // The steps, Connect phone and Feedback or Bug (getting_started/).

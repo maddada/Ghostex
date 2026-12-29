@@ -50,7 +50,9 @@ impl GhostexGpuiApp {
         let (group, bounds) = snapshot
             .groups
             .iter()
-            .filter(|group| !group.collapsed && visible.contains(group.group_id.as_str()))
+            .filter(|group| {
+                !group.is_home && !group.collapsed && visible.contains(group.group_id.as_str())
+            })
             .filter_map(|group| {
                 self.native_sidebar
                     .group_bounds

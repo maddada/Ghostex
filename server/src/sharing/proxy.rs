@@ -20,7 +20,7 @@ use std::{
     net::SocketAddr,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
     },
     time::{Duration, Instant},
 };
@@ -50,7 +50,7 @@ const SHARE_COOKIE_NAME: &str = "__gx_share_auth";
 /// How often a waiting visitor's page looks again.
 const BACK_SOON_RETRY_SECS: &str = "10";
 const UNLOCK_PATH: &str = "/__gx_share/unlock";
-const ANSWERS_PATH: &str = "/__gx_share/answers";
+pub(super) const ANSWERS_PATH: &str = "/__gx_share/answers";
 /// The body of a shared page's answers: the same 1 MiB as the user's own page, so long notes are
 /// limited by the exact check against what a send can type into the agent
 /// (`submit_outside_answers`), not by this read.
@@ -81,6 +81,18 @@ pub(crate) enum ShareProxyTarget {
     },
 }
 
+/// Lets a page's copy on GitHub Pages send its answers here (online/mod.rs): a visitor who opened the
+/// copy has this key from inside the locked page, passcode and all. A link with a copy takes such answers
+/// and serves nothing else.
+#[derive(Clone)]
+pub(super) struct AnswerKey {
+    pub(super) key: String,
+    /// The copy's site, the only one a browser may send from.
+    pub(super) origin: String,
+}
+
+const ANSWER_KEY_HEADER: &str = "x-ghostex-answer-key";
+
 struct PasscodeState {
     passcode: String,
     cookie_token: String,
@@ -94,6 +106,7 @@ struct ProxyState {
     expires_at_ms: Option<i64>,
     stopped: Arc<AtomicBool>,
     passcode: Option<Mutex<PasscodeState>>,
+    answer_key: Option<Arc<OnceLock<AnswerKey>>>,
     answer_timestamps: Mutex<VecDeque<Instant>>,
 }
 
@@ -120,6 +133,7 @@ pub(crate) async fn spawn_share_proxy(
     target: ShareProxyTarget,
     expires_at_ms: Option<i64>,
     passcode: Option<String>,
+    answer_key: Option<Arc<OnceLock<AnswerKey>>>,
 ) -> Result<RunningShareProxy, String> {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -151,6 +165,7 @@ pub(crate) async fn spawn_share_proxy(
         expires_at_ms,
         stopped: stopped.clone(),
         passcode: passcode_state,
+        answer_key,
         answer_timestamps: Mutex::new(VecDeque::new()),
     });
 
@@ -189,6 +204,71 @@ fn is_expired_or_stopped(state: &ProxyState) -> bool {
 }
 
 async fn handle_request(state: Arc<ProxyState>, req: Request) -> Response<Body> {
+    let Some(copy) = state.answer_key.as_ref() else {
+        return handle_own_request(state, req).await;
+    };
+    // The relay and DNS see this address, and a locked page must not lie open behind it. The key is
+    // set once the page is locked, a moment after the address is known.
+    let Some(copy) = copy.get().cloned().filter(|copy| {
+        req.uri().path() == ANSWERS_PATH
+            && (req.headers().get(header::ORIGIN))
+                .is_some_and(|origin| origin.as_bytes() == copy.origin.as_bytes())
+    }) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let mut response = answers_from_copy(&state, &copy, req).await;
+    let headers = response.headers_mut();
+    if let Ok(origin) = HeaderValue::from_str(&copy.origin) {
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+    }
+    headers.insert(header::VARY, HeaderValue::from_static("Origin"));
+    response
+}
+
+/// A request from the page's copy on GitHub Pages, which may only send answers.
+async fn answers_from_copy(
+    state: &Arc<ProxyState>,
+    copy: &AnswerKey,
+    req: Request,
+) -> Response<Body> {
+    if req.method() == Method::OPTIONS {
+        let mut response = StatusCode::NO_CONTENT.into_response();
+        for (name, value) in [
+            (header::ACCESS_CONTROL_ALLOW_METHODS, "POST"),
+            (
+                header::ACCESS_CONTROL_ALLOW_HEADERS,
+                "content-type, x-ghostex-answer-key",
+            ),
+            (header::ACCESS_CONTROL_MAX_AGE, "600"),
+        ] {
+            (response.headers_mut()).insert(name, HeaderValue::from_static(value));
+        }
+        return response;
+    }
+    if is_expired_or_stopped(state) {
+        return json_response(
+            StatusCode::GONE,
+            json!({ "ok": false, "error": "This page is no longer shared." }),
+        );
+    }
+    let fits = (req.headers().get(ANSWER_KEY_HEADER))
+        .is_some_and(|sent| bool::from(sent.as_bytes().ct_eq(copy.key.as_bytes())));
+    match &state.target {
+        ShareProxyTarget::Page {
+            page_id,
+            answerable: true,
+            ..
+        } if fits && req.method() == Method::POST => {
+            handle_shared_answers(state, page_id, req).await
+        }
+        _ => json_response(
+            StatusCode::FORBIDDEN,
+            json!({ "ok": false, "error": "This page takes no answers." }),
+        ),
+    }
+}
+
+async fn handle_own_request(state: Arc<ProxyState>, req: Request) -> Response<Body> {
     if is_expired_or_stopped(&state) {
         return plain_or_json(
             req.headers(),
@@ -289,18 +369,24 @@ fn check_answers_rate_limit(state: &ProxyState) -> bool {
         .answer_timestamps
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    answer_may_come(&mut guard)
+}
+
+/// Whether one more answer may come in now after the ones `before`. What waited on the relay keeps to
+/// it as well (`answer_box.rs`).
+pub(super) fn answer_may_come(before: &mut VecDeque<Instant>) -> bool {
     let now = Instant::now();
     let window = Duration::from_secs(ANSWERS_RATE_LIMIT_WINDOW_SECS);
-    while guard
+    while before
         .front()
         .is_some_and(|ts| now.duration_since(*ts) > window)
     {
-        guard.pop_front();
+        before.pop_front();
     }
-    if guard.len() >= ANSWERS_RATE_LIMIT_MAX {
+    if before.len() >= ANSWERS_RATE_LIMIT_MAX {
         return false;
     }
-    guard.push_back(now);
+    before.push_back(now);
     true
 }
 
@@ -865,4 +951,100 @@ fn html_escape(input: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&#39;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::visual_pages::{answer_notices, publish_page, shared_page};
+
+    /// Whoever has the link answers and reads the page as it was published: never what another
+    /// visitor wrote, nor that the owner's app tells about it.
+    #[tokio::test]
+    async fn a_visitor_gets_nothing_of_the_others_answers() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
+        let app = crate::server::tests::helpers::test_app_state(paths);
+        let db = crate::storage::open_gxserver_database(&app.paths).unwrap();
+        let server_id = app.metadata.server_id.clone();
+        let repository = crate::domain::DomainRepository::new(&db, server_id.as_str());
+        let project = json!({ "name": "Pages", "path": temp.path() });
+        let project = (repository.create_project(project.as_object().unwrap())).unwrap();
+        let project_id = project["projectId"].as_str().unwrap();
+        let session = json!({
+            "projectId": project_id, "kind": "agent", "agentId": "claude", "title": "Shop sign",
+            "lifecycleState": "running", "runtimeSettings": { "agentName": "claude" },
+        });
+        let session = (repository.create_session(session.as_object().unwrap(), false)).unwrap();
+        let session_id = session["sessionId"].as_str().unwrap();
+        let chat = crate::ids::create_global_session_ref(&server_id, project_id, session_id);
+        let html = "<!doctype html><title>Pick a logo</title><gx-questions>\
+            <gx-question name=\"logo\" title=\"Which logo?\"><gx-choice value=\"loaf\">Loaf</gx-choice></gx-question>\
+            </gx-questions>";
+        let id = publish_page(&app, "Pick a logo", html, Some(&chat), None, false).unwrap();
+        let link = || {
+            let page = shared_page(&app.paths.root_dir, &id).unwrap();
+            assert!(page.answerable);
+            Arc::new(ProxyState {
+                app_state: app.clone(),
+                target: ShareProxyTarget::Page {
+                    page_id: id.clone(),
+                    title: page.title,
+                    html: Arc::new(page.html),
+                    videos: page.videos,
+                    answerable: page.answerable,
+                },
+                expires_at_ms: None,
+                stopped: Arc::new(AtomicBool::new(false)),
+                passcode: None,
+                answer_key: None,
+                answer_timestamps: Mutex::new(VecDeque::new()),
+            })
+        };
+        let ask = |state: Arc<ProxyState>, method: Method, path: String, body: Value| async move {
+            let request = axum::http::Request::builder()
+                .method(method)
+                .uri(path)
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let response = handle_request(state, request).await;
+            let status = response.status();
+            let body = to_bytes(response.into_body(), 32 << 20).await.unwrap();
+            (status, String::from_utf8_lossy(&body).into_owned())
+        };
+        let before = link();
+        let sent = json!({
+            "name": "Samantha", "answers": { "logo": "loaf" },
+            "submissionId": uuid::Uuid::from_u128(7).to_string(),
+        });
+        let (status, reply) = ask(before.clone(), Method::POST, ANSWERS_PATH.into(), sent).await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+        let told = answer_notices(&app.paths.root_dir);
+        assert_eq!(told.len(), 1, "the owner hears of it");
+        assert_eq!(told[0]["who"], "Samantha");
+        // A link made before and one made after that answer.
+        for state in [before, link()] {
+            let (status, page) = ask(state.clone(), Method::GET, "/".into(), json!({})).await;
+            assert_eq!(status, StatusCode::OK);
+            assert!(!page.contains("Samantha"));
+            for path in [
+                "/people".to_string(),
+                format!("/visual/{id}/people"),
+                format!("/visual/{id}/people?after=x"),
+                "/api/readNotificationFeed".to_string(),
+            ] {
+                for method in [Method::GET, Method::POST] {
+                    let (status, _) = ask(
+                        state.clone(),
+                        method,
+                        path.clone(),
+                        json!({ "seenAsOf": 1 }),
+                    )
+                    .await;
+                    assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+                }
+            }
+        }
+        assert_eq!(answer_notices(&app.paths.root_dir).len(), 1);
+    }
 }

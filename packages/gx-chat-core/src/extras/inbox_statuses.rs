@@ -36,7 +36,7 @@
 //! apps/mobile/app/src/chat/native/cards/InboxStatuses.tsx (the phone),
 //! server/src/session_chat_open_questions/ (statuses leave the pink dot and never notify).
 
-use ghostex_gx_protocol::suggestion_types;
+use ghostex_gx_protocol::{card_words, suggestion_types};
 use serde_json::{json, Value};
 
 use crate::state::{ChatContext, ChatState};
@@ -147,31 +147,18 @@ fn is_requested_page(state: &ChatState, id: &str) -> bool {
         .is_requested_page_ignore_ascii_case(id)
 }
 
-/// When a status was sent, as its row says it: the clock time today ("2:14 PM"), the
-/// hours since up to 48 ("26h", `age_label`), the weekday within a week ("Mon"), else the date ("04/12", in the user's date order).
+/// How long ago a status was sent, as its row says it: "30m", "26h", "3d".
+///
+/// CDXC:Inbox 2026-12-29 DECISION:
+/// User, of the "12:01 AM" on a suggestion above the chat box: "please never show the time here like you show 12:01 AM, always say 30m 1h etc". Supersedes the clock time today, the weekday and the date.
 pub fn sent_label(at: i64, context: &ChatContext) -> String {
-    use crate::transcript::message_time::{civil, clock_label};
-    let now_ms = context.now_millis();
-    let sent = civil(at, context.utc_offset_minutes);
-    let today = civil(context.now_millis(), context.utc_offset_minutes);
-    match today.local_day - sent.local_day {
-        days if days <= 0 => clock_label(at, context),
-        _ if now_ms - at < 48 * 3_600_000 => crate::transcript::message_time::age_label(now_ms, at),
-        days if days < 7 => {
-            // 1970-01-01 was a Thursday.
-            const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
-            DAYS[sent.local_day.rem_euclid(7) as usize].to_string()
-        }
-        _ => context.clock_format.short_date(sent.month, sent.day),
-    }
+    crate::transcript::message_time::age_label(context.now_millis(), at)
 }
 
-/// "Sent 2:14 PM", "Sent 26h ago", "Sent Mon", of a [`sent_label`].
+/// "Sent 26h ago", "Sent now", of a [`sent_label`].
 pub(super) fn sent_words(sent: &str) -> String {
-    let elapsed = sent
-        .strip_suffix(['h', 'm'])
-        .is_some_and(|count| count.parse::<u32>().is_ok());
-    format!("Sent {sent}{}", if elapsed { " ago" } else { "" })
+    let ago = if sent == "now" { "" } else { " ago" };
+    format!("Sent {sent}{ago}")
 }
 
 /// A status's row: the dock's own row for the page, with the thread that sent it, when, and its
@@ -303,7 +290,7 @@ fn settle_note(
             .insert(id_lower.clone());
     }
     state.core.request_publish();
-    let waits = note_call_runs(state, &id_lower);
+    let waits = note_call_runs(state, &id_lower, false, None);
     let params = json!({
         "projectId": state.identity.project_id,
         "sessionId": state.identity.session_id,
@@ -334,14 +321,23 @@ fn settle_note(
     (!waits).then(|| note_call(request_id, params))
 }
 
-/// Whether a call for the status `id_lower` is still on its way: the next one waits for it, so
-/// Queue it and Take back arrive in the order they were pressed.
-fn note_call_runs(state: &ChatState, id_lower: &str) -> bool {
+/// Whether a call for the status `id_lower` waits for one before it, so Queue it and Take back
+/// arrive in the order they were pressed, and (`queues`) several queued ones in the order they stand
+/// in. `at` is its place among the calls that wait, `None` for a new one.
+fn note_call_runs(state: &ChatState, id_lower: &str, queues: bool, at: Option<usize>) -> bool {
+    let panels = &state.extras.panels;
     let answering = note_key(id_lower);
-    (state.extras.panels.board_change_requests.values()).any(|request| match request {
+    let calls = &panels.status_note_calls;
+    let behind = &calls[at.unwrap_or(calls.len())..];
+    let running = (panels.board_change_requests.iter())
+        .filter(|(request_id, _)| !behind.iter().any(|(_, behind, _)| behind == *request_id))
+        .map(|(_, request)| request);
+    // One without an answer goes again (`coordinator_board::answers`), and still counts as before.
+    let again = (panels.board_changes_waiting.iter()).map(|(request, ..)| request);
+    running.chain(again).any(|request| match request {
         crate::state::PendingBoardChange::MarkNoteSeen { id_lower: own, .. } => own == id_lower,
-        crate::state::PendingBoardChange::AnswerSuggestion { key, .. } => {
-            key.eq_ignore_ascii_case(&answering)
+        crate::state::PendingBoardChange::AnswerSuggestion { key, queued, .. } => {
+            (queues && *queued) || key.eq_ignore_ascii_case(&answering)
         }
         _ => false,
     })
@@ -355,12 +351,19 @@ fn note_call(request_id: u64, params: Value) -> crate::effect::Effect {
     }
 }
 
-/// The next call for the status `id_lower`, now that the one before it was answered.
-pub fn next_note_call(state: &mut ChatState, id_lower: &str) -> Option<crate::effect::Effect> {
-    let waiting = &mut state.extras.panels.status_note_calls;
-    let at = waiting.iter().position(|(id, ..)| id == id_lower)?;
-    let (_, request_id, params) = waiting.remove(at);
-    Some(note_call(request_id, params))
+/// The calls that waited for the one that was just answered.
+pub fn next_note_calls(state: &mut ChatState) -> Vec<crate::effect::Effect> {
+    let mut calls = Vec::new();
+    let mut at = 0;
+    while let Some((id, _, params)) = state.extras.panels.status_note_calls.get(at) {
+        if note_call_runs(state, id, text(params, "op") == "do", Some(at)) {
+            at += 1;
+            continue;
+        }
+        let (_, request_id, params) = state.extras.panels.status_note_calls.remove(at);
+        calls.push(note_call(request_id, params));
+    }
+    calls
 }
 
 /// The session's to-do style statuses as gxserver's frame carries them (`needsYou.statuses`).
@@ -643,7 +646,7 @@ pub fn note_rows(
         // does not, and its card keeps Seen.
         let answerable = takes(state, &note, "answerable");
         let suggestion = if answerable {
-            suggestion_actions(state, id, &key, title, &seen_command)
+            suggestion_actions(state, &note, &key, title, &seen_command)
         } else {
             Value::Null
         };
@@ -724,6 +727,9 @@ pub fn note_rows(
             "reference": reference,
         });
         super::inbox_review::mark(state, &mut row, Some(&note));
+        if note_kind == "suggestion" {
+            super::suggestion_rating::mark(state, &mut row, &note);
+        }
         unread.push((sent_at, row));
     }
     (unread, seen)
@@ -775,11 +781,12 @@ fn found_by(note: &Value) -> String {
 /// everywhere not this new one!!". Supersedes the 2026-12-07 box inside the card.
 fn suggestion_actions(
     state: &ChatState,
-    id: &str,
+    note: &Value,
     key: &str,
     title: &str,
     seen_command: &Value,
 ) -> Value {
+    let id = text(note, "id");
     let answer = |answer: &str| json!({ "type": "inboxStatuses", "op": "answer", "id": id, "answer": answer });
     json!({
         "notNow": { "label": suggestion_types::DISMISS, "command": seen_command },
@@ -795,6 +802,8 @@ fn suggestion_actions(
             // It waits with the others, so the card shows the next one.
             "queues": super::suggestion_queue::queues(state),
         },
+        // Queue it with the user's words, beside it (`suggestion_queue::comment`).
+        "comment": super::suggestion_queue::comment(state, note, key, title),
     })
 }
 
@@ -812,12 +821,13 @@ fn reply_of(id: &str, key: &str, title: &str) -> Value {
     })
 }
 
-/// A suggestion's Queue it (`answer: "do"`) or Reply (`answer: "reply"` with its `text`): the card goes
+/// A suggestion's Queue it (`answer: "do"`, with the user's comment as its `text`) or Reply (`answer: "reply"` with its `text`): the card goes
 /// at once, as a Seen does, and gxserver queues it or sends the agent the words
 /// (`/api/coordinatorBoard {op: "do" | "reply", item: "S3", text}`, server/src/session_needs_you/
 /// suggestion_answers.rs), retrying on its own; a refusal comes back as a toast.
 pub(super) fn answer_suggestion(
     state: &mut ChatState,
+    context: &ChatContext,
     params: &serde_json::Map<String, Value>,
     request_id: u64,
 ) -> Option<crate::effect::Effect> {
@@ -875,29 +885,59 @@ pub(super) fn answer_suggestion(
             .board_answer_versions
             .insert(key.clone(), sent_at);
     }
+    let bubble = (op == "reply")
+        .then(|| {
+            let message = reply_message(&note, &id, &words);
+            crate::session::sends::begin_card_reply(state, context, &message)
+        })
+        .flatten();
     state.core.request_publish();
-    let params = json!({
+    let mut call = json!({
         "projectId": state.identity.project_id,
         "sessionId": state.identity.session_id,
         "op": op,
         "item": id,
         "text": words,
     });
+    if let Some(undo_ms) = params.get("undoMs").filter(|_| op == "do") {
+        call["undoMs"] = undo_ms.clone();
+    }
+    let params = call;
     let id_lower = id.to_ascii_lowercase();
-    let waits = note_call_runs(state, &id_lower);
+    let waits = note_call_runs(state, &id_lower, op == "do", None);
+    if op == "do" {
+        state.extras.panels.placed_suggestions.remove(&id_lower);
+    }
     if waits {
         (state.extras.panels.status_note_calls).push((id_lower, request_id, params.clone()));
     }
+    // Kept so that a call gxserver never answered goes again as it was.
+    let calls = &mut state.extras.panels.board_answer_calls;
+    calls.insert(request_id, params.clone());
     state.extras.panels.board_change_requests.insert(
         request_id,
         crate::state::PendingBoardChange::AnswerSuggestion {
             key,
             previous_answer,
             previous_version,
-            reply_text: (op != "do").then(|| words.clone()),
+            bubble,
+            // A comment goes back in the box it was written in.
+            reply_text: (op != "do" || !words.is_empty()).then(|| words.clone()),
+            queued: op == "do",
         },
     );
     (!waits).then(|| note_call(request_id, params))
+}
+
+/// What a Reply on `note` sends (server/src/session_needs_you/suggestion_answers.rs `answer`).
+fn reply_message(note: &Value, id: &str, words: &str) -> String {
+    let (kind, thread) = (text(note, "suggestionType"), text(note, "thread"));
+    let title = suggestion_types::plain_title(text(note, "title"), kind);
+    if kind_of_note(note) == "suggestion" {
+        return card_words::suggestion(title, kind, thread, words);
+    }
+    let id = id.to_ascii_uppercase();
+    card_words::status(title, &id, text(note, "item"), thread, words)
 }
 
 /// An opened or read status as a Recent row, as an answered page's row reads
@@ -1260,12 +1300,18 @@ pub fn split(
         row["section"] = json!(kind_of(row));
     }
     opened.extend(notes_seen);
+    // What waits for a yes to merge comes first (row_asks.rs, CDXC:Inbox 2026-12-28).
     // Requested `--page` status pages stay ahead of unrequested proof/done rows before "N more",
-    // ordered newest first within each group (W151 Q1059).
+    // ordered newest first within each group (W151 Q1059). Suggestions stand by their rating.
     unread.sort_by(|left, right| {
-        let left_req = left.1["requested"] == true;
-        let right_req = right.1["requested"] == true;
-        right_req.cmp(&left_req).then_with(|| right.0.cmp(&left.0))
+        let place = |row: &Value| (row["asksMerge"] == true, row["requested"] == true);
+        place(&right.1)
+            .cmp(&place(&left.1))
+            .then_with(|| {
+                let rank = |row: &Value| super::suggestion_rating::rank(row);
+                rank(&left.1).cmp(&rank(&right.1))
+            })
+            .then_with(|| right.0.cmp(&left.0))
     });
     (asks, unread, opened)
 }
@@ -1419,12 +1465,18 @@ pub fn section_toggle(id: &str, folded: bool) -> Value {
 /// (`suggestion_reports`).
 pub fn handle(
     state: &mut ChatState,
+    context: &ChatContext,
     params: &serde_json::Map<String, Value>,
     next_request_id: &mut impl FnMut() -> u64,
 ) -> Vec<crate::effect::Effect> {
     let op = params.get("op").and_then(Value::as_str).unwrap_or_default();
     if op == "answer" {
-        return answer_suggestion(state, params, next_request_id())
+        return answer_suggestion(state, context, params, next_request_id())
+            .into_iter()
+            .collect();
+    }
+    if op == "rate" {
+        return super::suggestion_rating::handle(state, params, next_request_id())
             .into_iter()
             .collect();
     }

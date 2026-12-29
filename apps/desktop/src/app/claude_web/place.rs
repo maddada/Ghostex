@@ -126,6 +126,8 @@ pub(crate) enum TakeoverPage {
     MediaGen,
     /// Achievements (app/native_achievements/), from the rail's ⋯ menu.
     Achievements,
+    /// Live pages (app/native_live_pages/), from the rail's Live pages button.
+    LivePages,
     /// The Inbox of every project (app/native_inbox/), from the sidebar's Inbox row.
     Inbox,
 }
@@ -140,6 +142,7 @@ impl TakeoverPage {
             | Self::Storage
             | Self::MediaGen
             | Self::Achievements
+            | Self::LivePages
             | Self::Inbox => None,
         }
     }
@@ -154,6 +157,7 @@ impl TakeoverPage {
             Self::Storage => "storage",
             Self::MediaGen => "mediaGen",
             Self::Achievements => "achievements",
+            Self::LivePages => "livePages",
             Self::Inbox => "inbox",
         }
     }
@@ -167,7 +171,7 @@ impl TakeoverPage {
     /// CDXC:Sidebar 2026-12-28 DECISION:
     /// User: "in the agents hub, keep the sidebar shown so i can switch between stuff", then picked the layout that keeps it (Q3325): Agents Hub opened from the rail keeps the sidebar like Usage. For the Hub this supersedes "the sidebar steps aside" of the 2026-11-20 decision above.
     ///
-    /// Storage, Media Gen, Achievements and the Inbox are hub pages like Usage, so they keep the sidebar the same
+    /// Storage, Media Gen, Achievements, Live pages and the Inbox are hub pages like Usage, so they keep the sidebar the same
     /// way (the Inbox's own row is in it).
     pub(crate) fn keeps_sidebar(self) -> bool {
         matches!(
@@ -177,6 +181,7 @@ impl TakeoverPage {
                 | Self::Storage
                 | Self::MediaGen
                 | Self::Achievements
+                | Self::LivePages
                 | Self::Inbox
         )
     }
@@ -189,6 +194,7 @@ impl TakeoverPage {
             "storage" => Some(Self::Storage),
             "mediaGen" => Some(Self::MediaGen),
             "achievements" => Some(Self::Achievements),
+            "livePages" => Some(Self::LivePages),
             "inbox" => Some(Self::Inbox),
             _ => WebPlace::from_slug(slug).map(Self::Web),
         }

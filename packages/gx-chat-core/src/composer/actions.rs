@@ -40,7 +40,7 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         .filter_map(Value::as_str)
         .any(|id| id.starts_with(crate::composer::document::QUEUEING_PROMPT_ID_PREFIX))
     {
-        return Vec::new();
+        return crate::extras::suggestion_queue::press(state, action, context);
     }
     match action.kind {
         ActionKind::CompleteComposerCommand => complete_command(state),
@@ -210,13 +210,15 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         }
         ActionKind::RetryQueue => {
             crate::composer::delivery_card::note_retry(state, string_param(action, "promptId"));
-            queue_rpc(
+            let prompt_id = string_param(action, "promptId");
+            let effects = queue_rpc(
                 state,
                 ChatRpcMethod::UpdateSessionChatQueuedPrompt,
-                json!({ "promptId": string_param(action, "promptId"), "retry": true }),
+                json!({ "promptId": prompt_id, "retry": true }),
                 state.composer.transport.update_queued_prompt,
                 None,
-            )
+            );
+            show_press(state, effects, |_| queue_press::retry(prompt_id))
         }
         ActionKind::PauseQueue => {
             let prompt_id = string_param(action, "promptId");
@@ -356,6 +358,7 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
             context,
             string_param(action, "messageId"),
             action.param("timestamp").and_then(Value::as_i64),
+            action.param("mark") == Some(&Value::Bool(true)),
         ),
         ActionKind::SendKey => {
             crate::composer::send::send_key(
@@ -1305,7 +1308,7 @@ fn remove_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
         // Edit's row leaves with the answer that brings its words.
         (Some(original), Some(request_id)) => {
             crate::composer::queue_edit::begin(state, request_id, original);
-            effects
+            show_press(state, effects, |_| queue_press::take_back(&prompt_id))
         }
         _ => show_press(state, effects, |state| {
             queue_press::delete(state, &prompt_id)
@@ -1384,6 +1387,7 @@ fn move_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
     let order: Vec<String> = move_queue_row(&prompts, from as isize, to as isize)
         .into_iter()
         .map(|prompt| prompt.id)
+        .filter(|id| !id.starts_with(crate::composer::document::QUEUEING_PROMPT_ID_PREFIX))
         .collect();
     reorder_queue(state, order)
 }

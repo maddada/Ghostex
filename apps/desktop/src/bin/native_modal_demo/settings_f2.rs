@@ -1,10 +1,11 @@
-//! Preview fixtures for the Remote, Projects, Agents and Actions Settings pages: the hydrate
+//! Preview fixtures for the Remote, Agents and Actions Settings pages: the hydrate
 //! fields those pages read (`hud.agents`, `hud.commands`, `hud.globalCommands`,
 //! `hud.projectSettingsProjects`), the scripted gxserver of the Remote story, the agent CLI
 //! endpoint, and the answers to the messages the pages post (`requestAgentHookStatus`,
 //! `probeRemoteGxserverInstall`, ...). The fixtures of each page live in their own file.
 //!
-//! States: see each fixture file (`remote*`, `projects*`, `agents*`, `actions*`).
+//! States: see each fixture file (`remote*`, `agents*`, `actions*`; `projects*` are in
+//! settings_projects.rs).
 use serde_json::{Map, Value, json};
 
 #[path = "settings_f2_actions.rs"]
@@ -18,7 +19,7 @@ mod remote;
 pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
     remote::story_settings(state, settings);
     agents::story_settings(state, settings);
-    actions::story_settings(state, settings);
+    actions::story_settings(state);
 }
 
 /// Adds the hud fields these pages read to a `sidebarState` hydrate.

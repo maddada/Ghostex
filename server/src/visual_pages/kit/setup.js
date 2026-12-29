@@ -221,7 +221,9 @@ function setup(root){
   function say(long,short,full,error){row.say(long,short,full,error);}
   var dictStop=null;
   function lock(){place.keep(lockAll,{anywhere:true});}
-  function lockAll(){if(dictStop)dictStop();hideChangeDrawer();questions.forEach(function(q){q.lock();});var replied=hasReply();if(notes){notes.readOnly=true;notesCard.hidden=!notes.value.trim();}syncOptions();allPills();button.disabled=true;if(folk){folk.hide();folk.paint();}askChanges.remove();changeDrawer.remove();barText(label,seen?"Seen":"Answered");button.removeAttribute("data-gx-tip");button.removeAttribute("data-gx-tip-keys");if(seen)say(replied?"Sent to the agent and marked seen":"Marked seen",replied?"Sent":"Seen");else say(one&&one.left()!=null?"All "+questions.length+" sent":"The agent has your answers","");if(row)row.close();if(one)one.close();}
+  /* A page's copy online keeps the answers itself while the computer they go to is off (theme.rs `arrived`). */
+  function sayWhere(){say(ghostex.kept||(one&&one.left()!=null?"All "+questions.length+" sent":"The agent has your answers"),"");}
+  function lockAll(){if(dictStop)dictStop();hideChangeDrawer();questions.forEach(function(q){q.lock();});var replied=hasReply();if(notes){notes.readOnly=true;notesCard.hidden=!notes.value.trim();}syncOptions();allPills();button.disabled=true;if(folk){folk.hide();folk.paint();}askChanges.remove();changeDrawer.remove();barText(label,seen?"Seen":"Answered");button.removeAttribute("data-gx-tip");button.removeAttribute("data-gx-tip-keys");if(seen)say(replied?"Sent to the agent and marked seen":"Marked seen",replied?"Sent":"Seen");else sayWhere();if(row)row.close();if(one)one.close();}
   function reviewOnly(){
     hideChangeDrawer();
     questions.forEach(function(q){q.lock(true);});
@@ -281,12 +283,9 @@ function setup(root){
   function allPills(){boxes().forEach(pills);}
   var previewState=null,outsideBar=null,outsideBanner=null;
   var BACK_ICON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>';
-  function setupOutsideAnswers(){
-    if(!window.ghostex||ghostex.shared||ghostex.exported||outsideBar)return;
-    var raw=Array.isArray(ghostex.outsideAnswers)?ghostex.outsideAnswers:[];
-    if(!raw.length)return;
-    /* Keep the latest submission per outside answerer, newest first. */
-    var byName={},list=[],every=raw.filter(function(item){return item&&typeof item==="object";}).map(function(item){return{by:String(item.by||"Visitor").trim()||"Visitor"};});
+  /* Who answered the share link: `every` answer's name, and in `list` the latest of each person, the newest first. */
+  function answerers(){
+    var raw=ghostex.outsideAnswers,byName={},list=[],every=raw.filter(function(item){return item&&typeof item==="object";}).map(function(item){return{by:String(item.by||"Visitor").trim()||"Visitor"};});
     for(var i=raw.length-1;i>=0;i--){
       var item=raw[i];if(!item||typeof item!=="object")continue;
       var who=String(item.by||"Visitor").trim()||"Visitor";
@@ -295,6 +294,12 @@ function setup(root){
       byName[key]=true;
       list.push({masked:item.masked===true,by:who,deliveryId:item.deliveryId,answeredAt:item.answeredAt||"",answers:item.answers&&typeof item.answers==="object"?item.answers:{}});
     }
+    return{every:every,list:list};
+  }
+  var peopleCame=null;
+  function setupOutsideAnswers(){
+    if(!window.ghostex||ghostex.shared||ghostex.exported||outsideBar)return;
+    var here=answerers(),every=here.every,list=here.list,chips=[];
     if(!list.length)return;
     outsideBar=el("div","gx-outside-bar");
     /* "Anything else?" takes someone's words like a question that is only a note. */
@@ -328,17 +333,64 @@ function setup(root){
         back.addEventListener("click",exitPreview);
         outsideBar.append(viewing,back);
       }else{
-        list.forEach(function(entry){
-          var chip=el("button","gx-outside-chip");
-          chip.type="button";
-          chip.setAttribute("aria-label",entry.by+"'s answers");
-          if(!closed()&&!entry.masked){chip.setAttribute("aria-haspopup","menu");chip.setAttribute("aria-expanded","false");}
-          folk.tint(chip,entry.by);chip.append(folk.face(entry.by),el("span",null,entry.by));
-          chip.addEventListener("click",function(){folk.choose(chip,entry);});
-          outsideBar.append(chip);
-        });
+        chips=[];list.forEach(addChip);
       }
+      markNew();
     }
+    function addChip(entry){
+      var chip=el("button","gx-outside-chip");
+      chip.type="button";
+      chip.setAttribute("aria-label",entry.by+"'s answers");
+      if(!closed()&&!entry.masked){chip.setAttribute("aria-haspopup","menu");chip.setAttribute("aria-expanded","false");}
+      folk.tint(chip,entry.by);chip.append(folk.face(entry.by),el("span",null,entry.by));
+      chip.addEventListener("click",function(){folk.choose(chip,entry);});
+      outsideBar.append(chip);chips.push({entry:entry,node:chip});
+    }
+    /* Answers the user has not seen are marked where they stand, until a moment after they were (theme.rs `seePeople`). */
+    var fresh=[],calmed=0;
+    function markNew(){
+      chips.concat(folk.dots(function(){return true;}).map(function(d){return{entry:d.p,node:d.node};})).forEach(function(c){c.node.toggleAttribute("data-gx-new",fresh.indexOf(c.entry)>=0);});
+      if(outsideBanner)outsideBanner.toggleAttribute("data-gx-new",!!previewState&&fresh.indexOf(previewState.entry)>=0);
+    }
+    function noteNew(since,came){
+      list.forEach(function(entry){
+        var at=Date.parse(entry.answeredAt);
+        if((came.indexOf(entry)>=0||since&&at>=since)&&fresh.indexOf(entry)<0)fresh.push(entry);
+      });
+      clearTimeout(calmed);markNew();
+    }
+    document.addEventListener("gx-people-seen",function(){clearTimeout(calmed);calmed=setTimeout(function(){fresh=[];markNew();},8000);});
+    /* The notice in the app was clicked: one person's answers open whole, of several the first question they answered comes into view. */
+    function showNew(){
+      if(!ghostex.__showsNew||!fresh.length)return;
+      ghostex.__shownNew();
+      if(fresh.length===1){enterPreview(fresh[0]);var bn=outsideBanner&&outsideBanner.getBoundingClientRect();if(bn&&(bn.top<0||bn.bottom>innerHeight))outsideBanner.scrollIntoView({block:"start"});return;}
+      if(previewState)exitPreview();
+      var first=folk.dots(function(p){return fresh.indexOf(p)>=0;}).sort(function(a,b){return a.node.compareDocumentPosition(b.node)&4?-1:1;})[0];
+      if(first)first.q.el.scrollIntoView({block:"center"});else scrollTo(0,0);
+    }
+    /* Someone answered, or changed their answer, while the page is open. The entries stay the same objects, so what hangs on them (a letter under the pointer, an open menu, the answers in view) stays too. */
+    peopleCame=function(since){
+      var now=answerers(),came=[],seenOne=previewState&&previewState.entry,again=false;
+      function find(all,by){return all.filter(function(e){return e.by.toLowerCase()===by.toLowerCase();})[0];}
+      var gone=list.filter(function(entry){return entry!==seenOne&&!find(now.list,entry.by);});
+      now.list.slice().reverse().forEach(function(next){
+        var own=find(list,next.by);
+        if(!own){list.push(next);came.push(next);return;}
+        if(own.answeredAt===next.answeredAt&&own.deliveryId===next.deliveryId&&own.masked===next.masked)return;
+        Object.assign(own,next);came.push(own);again=again||own===seenOne;
+      });
+      if(came.length||gone.length){
+        list=list.filter(function(entry){return gone.indexOf(entry)<0;});fresh=fresh.filter(function(entry){return gone.indexOf(entry)<0;});
+        place.keep(function(){
+          folk.update(now.every,list);
+          if(previewState){if(again)showPreview(seenOne);return;}
+          chips=chips.filter(function(c){if(gone.indexOf(c.entry)<0)return true;c.node.remove();return false;});
+          list.forEach(function(entry){if(!chips.some(function(c){return c.entry===entry;}))addChip(entry);});
+        },{anywhere:true,still:true});
+      }
+      noteNew(since,came);showNew();
+    };
     function setPreviewHidden(node,hide){
       if(!node)return;
       if(hide)node.setAttribute("data-gx-preview-hidden","1");
@@ -437,6 +489,14 @@ function setup(root){
     };
   }
   if(!window.ghostex){button.disabled=true;askChanges.remove();changeDrawer.remove();if(row)row.close();say("Can't send here",null,"This Ghostex can't send answers from a page; type them in the chat.");return;}
+  document.addEventListener("gx-people",function(e){
+    var since=e.detail&&e.detail.since||0;
+    if(outsideBar){peopleCame(since);return;}
+    var first=answerers().list;if(!first.length)return;
+    place.keep(setupOutsideAnswers,{anywhere:true,still:true});
+    /* The first ones to answer: all of them just came. */
+    if(peopleCame)peopleCame(since||Math.min.apply(null,first.map(function(entry){return Date.parse(entry.answeredAt)||0;})));
+  });
   one=sendOne(questions,{
     busy:function(){return pendingImages?"Wait for the image to finish saving.":"";},
     redraw:function(){syncOptions();allPills();syncAnswerButton();if(folk)folk.paint();if(typeof tallied==="function")tallied();},
@@ -449,10 +509,11 @@ function setup(root){
   if(!one)questions.forEach(function(q){place.add({node:q.el,line:null,look:"open"});});
   if(ghostex.answered){restore(ghostex.answers||{});lock();showDelivery();setupOutsideAnswers();return;}
   if(ghostex.withdrawn){reviewOnly();say("You withdrew this page. No answer is needed.","Withdrawn");setupOutsideAnswers();return;}
+  document.addEventListener("gx-answers-arrived",sayWhere);
   document.addEventListener("gx-answers-restored",function(){restore(ghostex.answers||{});lock();showDelivery();});
   /* An exported page has no Ghostex to send to: Send becomes Export answers, which shows the answers to copy or download, and the page stays open for more (exported.rs). */
   exported=!!ghostex.exported;
-  if(exported){askChanges.remove();changeDrawer.remove();barText(label,"Export answers","Export");button.setAttribute("data-gx-tip",sendTip("Export answers"));}
+  if(exported){askChanges.remove();changeDrawer.remove();if(notes)notes.placeholder=notes.placeholder.replace(", or paste images","");barText(label,"Export answers","Export");button.setAttribute("data-gx-tip",sendTip("Export answers"));}
   prefill();questions.forEach(function(q){q.suggested=answerOf(q);});
   var saved=ghostex.__draft&&ghostex.__draft("kit");if(saved&&typeof saved==="object")restore(saved,true);opened();syncOptions();
   syncAnswerButton();

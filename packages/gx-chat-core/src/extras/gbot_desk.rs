@@ -298,6 +298,9 @@ pub fn build(state: &ChatState) -> Option<GbotDesk> {
         return None;
     }
     let mut counts = Vec::new();
+    if desk["askModeSafety"].as_bool() == Some(true) {
+        counts.push("Ask mode · GBot safety".to_string());
+    }
     let open_work = count(desk, "openWorkTotal");
     if open_work > 0 {
         counts.push(format!("{open_work} open"));

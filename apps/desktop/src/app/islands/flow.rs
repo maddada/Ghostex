@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use ghostex_gx_core::flow_lanes::FlowList;
-use ghostex_gx_core::{ProjectKey, SessionKey};
+use ghostex_gx_core::{OpenedLast, ProjectKey, SessionKey};
 use ghostex_islands_core::{Action, ContentId, LaneId, Lanes, Row};
 use gpui::{App, Context, Entity};
 
@@ -203,6 +203,26 @@ impl GhostexGpuiApp {
         contents.ids().into_iter().filter_map(|id| contents.key(id))
     }
 
+    /// Whether `draft` is a pane of the project in view, on screen or not, a tab behind another there,
+    /// or in a popup. The pane that waits for it counts too, and so does every project while the
+    /// overview shows them all.
+    pub(crate) fn islands_show_draft(&self, draft: &SessionKey, cx: &App) -> bool {
+        let pane = self.island_waiting_for(draft);
+        let Some(pane) = pane.or_else(|| self.islands.contents.id_of(draft)) else {
+            return false;
+        };
+        if self.is_popped_out(pane) {
+            return true;
+        }
+        let Some(stage) = &self.islands.stage else {
+            return false;
+        };
+        let scene = &stage.read(cx).scene;
+        let in_view = scene.lanes.current().map(|lane| lane.id);
+        let of = scene.lanes.place(pane).map(|place| place.lane);
+        of.is_some() && (of == in_view || scene.in_overview())
+    }
+
     /// Goes to the strip of the project `group` is in the sidebar, as it was left. Returns whether
     /// there was anything to do: something of it is open, and another strip is in view.
     ///
@@ -237,6 +257,45 @@ impl GhostexGpuiApp {
     pub(crate) fn islands_focused_session(&self) -> Option<&SessionKey> {
         let focused = self.islands.focused.filter(|_| self.islands_on())?;
         self.islands.contents.key(focused)
+    }
+
+    /// What the sidebar's list keeps for the user being there.
+    pub(crate) fn islands_opened_last(&self) -> OpenedLast {
+        match self.islands_on() {
+            true => OpenedLast::Flow {
+                session: self.islands.opened.clone(),
+                group: self.islands.opened_group.clone(),
+            },
+            false => OpenedLast::OnScreen,
+        }
+    }
+
+    /// The user opens `session` or starts it.
+    pub(super) fn islands_user_opened(&mut self, session: &SessionKey) {
+        let row = self.gx_store_main_chat_of(session);
+        self.islands.opened = Some(row.unwrap_or_else(|| session.clone()));
+        self.islands.opened_group = None;
+    }
+
+    /// The user unfolds or goes to a project in the sidebar: it is not only swiped past any more.
+    pub(crate) fn islands_opened_group(&mut self, group: &str) {
+        if self.islands_on() {
+            self.islands.opened_group = Some(group.to_string());
+        }
+    }
+
+    /// The same for the project of the strip in view, whose header the user clicked.
+    pub(crate) fn islands_open_project_in_view(&mut self, cx: &mut Context<Self>) {
+        if let Some(project) = self.islands_project_in_view(cx) {
+            self.islands_opened_group(&project.to_sidebar_group_id());
+            self.gx_store_update_sidebar_list(cx);
+        }
+    }
+
+    /// Whether a swipe, the wheel or a key along the strips brought the focus to `session`, and not
+    /// the user opening it.
+    pub(crate) fn islands_only_went_to(&self, session: &SessionKey) -> bool {
+        self.islands_on() && self.islands.opened.as_ref() != Some(session)
     }
 
     /// The lane a session opens in, when it is not open yet, and the lanes' order with that one.
@@ -443,7 +502,7 @@ impl GhostexGpuiApp {
             let scope = self.gx_store_flow_scope();
             let list = self.gx_store_flow_list();
             if scope.has_home() || list.is_some_and(|list| !scope.is_empty(&list)) {
-                self.gx_store_start_flow_chat(cx);
+                self.gx_store_start_flow_chat_for(false, cx);
             }
         }
     }

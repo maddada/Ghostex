@@ -1,6 +1,7 @@
 //! Shared types for Ghostex Media Gen: providers, model references, defaults, catalog rows,
 //! generation records, and spend guardrails.
 
+use ghostex_gx_protocol::media_sound::{SoundFacts, SoundType};
 use serde::{Deserialize, Serialize};
 
 /// What kind of media is being generated.
@@ -10,16 +11,18 @@ pub enum MediaKind {
     Image,
     Edit,
     Video,
+    Audio,
 }
 
 impl MediaKind {
-    pub const ALL: [Self; 3] = [Self::Image, Self::Edit, Self::Video];
+    pub const ALL: [Self; 4] = [Self::Image, Self::Edit, Self::Video, Self::Audio];
 
     pub fn id(self) -> &'static str {
         match self {
             Self::Image => "image",
             Self::Edit => "edit",
             Self::Video => "video",
+            Self::Audio => "audio",
         }
     }
 
@@ -28,6 +31,16 @@ impl MediaKind {
             Self::Image => "Image",
             Self::Edit => "Image edit",
             Self::Video => "Video",
+            Self::Audio => "Audio",
+        }
+    }
+
+    /// "Make this picture?" and "Picture made".
+    pub fn noun(self) -> &'static str {
+        match self {
+            Self::Image | Self::Edit => "picture",
+            Self::Video => "video",
+            Self::Audio => "sound",
         }
     }
 
@@ -36,6 +49,7 @@ impl MediaKind {
             "image" | "images" | "img" | "photo" => Some(Self::Image),
             "edit" | "edits" | "image-edit" | "imageedit" => Some(Self::Edit),
             "video" | "videos" | "vid" => Some(Self::Video),
+            "audio" | "sound" | "sounds" => Some(Self::Audio),
             _ => None,
         }
     }
@@ -108,7 +122,8 @@ impl MediaProviderId {
     pub fn supports(self, kind: MediaKind) -> bool {
         match self {
             Self::Openrouter | Self::Gemini | Self::Fal => true,
-            Self::Antigravity | Self::Codex => matches!(kind, MediaKind::Image | MediaKind::Edit),
+            Self::Codex => kind != MediaKind::Video,
+            Self::Antigravity => matches!(kind, MediaKind::Image | MediaKind::Edit),
         }
     }
 
@@ -133,19 +148,19 @@ impl MediaProviderId {
     pub fn summary(self) -> &'static str {
         match self {
             Self::Openrouter => {
-                "50+ image models and async video (Veo, Kling, Wan, FLUX, Nano Banana, GPT Image) under one API key."
+                "50+ image models and async video (Veo, Kling, Wan, FLUX, Nano Banana, GPT Image) and voices (ElevenLabs, Gemini) under one API key."
             }
             Self::Gemini => {
-                "Nano Banana 3 images/edits and Veo 3.1 video. Paid personal Google AI Pro/Ultra plans include monthly Cloud credits usable in AI Studio."
+                "Nano Banana 3 images/edits, Veo 3.1 video, Gemini voices and Lyria music. Paid personal Google AI Pro/Ultra plans include monthly Cloud credits usable in AI Studio."
             }
             Self::Fal => {
-                "Fast FLUX images, FLUX Kontext edits, and Kling / Wan / Veo 3 video via queue API."
+                "Fast FLUX images, FLUX Kontext edits, and Kling / Wan / Veo 3 video, plus ElevenLabs voices, sound effects and music."
             }
             Self::Antigravity => {
                 "Runs the official agy CLI headless using its built-in Nano Banana image generator. Uses plan quota, never reads OAuth tokens."
             }
             Self::Codex => {
-                "Runs the official codex CLI headless using its built-in GPT Image tool. Uses your ChatGPT Plus/Pro quota, never reads OAuth tokens."
+                "Runs the official codex CLI headless using its built-in GPT Image tool and its Sound plugin. Uses your ChatGPT Plus/Pro quota, never reads OAuth tokens."
             }
         }
     }
@@ -193,13 +208,17 @@ impl ModelRef {
             return Some(Self::new(provider, trimmed));
         }
         // Infer provider from well-known prefixes when caller omitted `provider:`.
-        if trimmed.starts_with("fal-ai/") {
+        // ElevenLabs' newest voice is the one fal.ai model here without fal's own prefix.
+        if trimmed.starts_with("fal-ai/") || trimmed.starts_with("elevenlabs/tts/") {
             return Some(Self::new(MediaProviderId::Fal, trimmed));
         }
         if trimmed.contains('/') {
             return Some(Self::new(MediaProviderId::Openrouter, trimmed));
         }
-        if trimmed.starts_with("gemini-") || trimmed.starts_with("veo-") {
+        if ["gemini-", "veo-", "lyria-"]
+            .iter()
+            .any(|prefix| trimmed.starts_with(prefix))
+        {
             return Some(Self::new(MediaProviderId::Gemini, trimmed));
         }
         None
@@ -236,6 +255,9 @@ pub struct MediaConfig {
     pub edit: KindModelChoice,
     #[serde(default)]
     pub video: KindModelChoice,
+    /// Always written, also when empty: another computer reads from it that this one makes sound.
+    #[serde(default)]
+    pub audio: KindModelChoice,
     /// When true (default), `ghostex media video` without an explicit `--model` asks the user to
     /// choose from available OpenRouter / fal.ai / Google AI Studio video models with prices.
     #[serde(default = "default_true")]
@@ -244,10 +266,10 @@ pub struct MediaConfig {
     pub antigravity_enabled: bool,
     #[serde(default = "default_true")]
     pub codex_enabled: bool,
-    /// Confirm paid single calls above this USD amount (default $0.25).
+    /// Agents ask before one that costs more than this (default $0.25).
     #[serde(default = "default_confirm_above_usd")]
     pub confirm_above_usd: f64,
-    /// Hard daily paid spend cap in USD (default $5.00).
+    /// Once this is spent in a day, agents ask before each paid one (default $5).
     #[serde(default = "default_daily_cap_usd")]
     pub daily_cap_usd: f64,
     /// Optional custom save directory on the main computer (defaults to `<root>/media/files`).
@@ -273,6 +295,7 @@ impl Default for MediaConfig {
             image: KindModelChoice::default(),
             edit: KindModelChoice::default(),
             video: KindModelChoice::default(),
+            audio: KindModelChoice::default(),
             video_ask_before_pick: true,
             antigravity_enabled: true,
             codex_enabled: true,
@@ -289,6 +312,7 @@ impl MediaConfig {
             MediaKind::Image => &self.image,
             MediaKind::Edit => &self.edit,
             MediaKind::Video => &self.video,
+            MediaKind::Audio => &self.audio,
         }
     }
 
@@ -297,6 +321,7 @@ impl MediaConfig {
             MediaKind::Image => &mut self.image,
             MediaKind::Edit => &mut self.edit,
             MediaKind::Video => &mut self.video,
+            MediaKind::Audio => &mut self.audio,
         }
     }
 
@@ -327,14 +352,39 @@ pub struct CatalogModel {
     /// Estimated cost per second of video (for `Video` models).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub est_cost_per_sec_usd: Option<f64>,
+    /// What it offers and costs, for `Audio` models.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<SoundFacts>,
     pub notes: String,
     #[serde(default)]
     pub recommended: bool,
     #[serde(default)]
     pub live: bool,
+    /// Nobody told Ghostex what it costs: the price here is a guess.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub price_is_a_guess: bool,
 }
 
 impl CatalogModel {
+    /// The model's own name: "Nano Banana 3" of the label "Nano Banana 3 (OpenRouter)".
+    pub fn name(&self) -> &str {
+        let label = self.label.trim();
+        match label.rsplit_once(" (") {
+            Some((name, service)) if service.starts_with(self.provider.label()) => name,
+            _ => label,
+        }
+    }
+
+    /// Who makes it, as the user is told: a plan by its own name, else "Nano Banana 3 on
+    /// OpenRouter".
+    pub fn maker(&self) -> String {
+        if self.included_in_plan {
+            self.provider.label().to_string()
+        } else {
+            format!("{} on {}", self.name(), self.provider.label())
+        }
+    }
+
     /// Estimates cost in USD for a call of `kind` with optional video `duration_secs` and `resolution`.
     pub fn estimate_cost_usd(
         &self,
@@ -357,6 +407,8 @@ impl CatalogModel {
                 ((base_per_sec * secs * res_mult) * 100.0).round() / 100.0
             }
             MediaKind::Image | MediaKind::Edit => self.est_cost_usd.unwrap_or(0.04),
+            // Its price hangs on the text and what is made of it: `SoundFacts::estimate_usd`.
+            MediaKind::Audio => 0.0,
         }
     }
 }
@@ -394,6 +446,10 @@ pub struct MediaGeneration {
     pub duration_secs: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolution: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound_type: Option<SoundType>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<String>,
     pub est_cost_usd: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actual_cost_usd: Option<f64>,
@@ -427,12 +483,21 @@ pub struct GenerateInput {
     /// Optional video aspect ratio (`16:9`, `9:16`, `1:1`).
     #[serde(default)]
     pub aspect: Option<String>,
-    /// Optional video duration in seconds (default 5).
+    /// Optional length in seconds of a video (default 5), a sound effect or music.
     #[serde(default)]
     pub duration_secs: Option<u32>,
     /// Optional video resolution (`480p`, `720p`, `1080p`; default `720p`).
     #[serde(default)]
     pub resolution: Option<String>,
+    /// What to make for `Audio`: `voice` (the default), `effect` or `music`.
+    #[serde(default)]
+    pub sound_type: Option<String>,
+    /// One of the model's own voices, by name.
+    #[serde(default)]
+    pub voice: Option<String>,
+    /// The language to speak, where the model lets one be chosen (`en`, `de`, ...).
+    #[serde(default)]
+    pub language: Option<String>,
     /// Optional input image file paths (for `Edit` or image-to-video).
     #[serde(default)]
     pub input_images: Vec<String>,
@@ -458,6 +523,28 @@ pub struct GenerateInput {
     pub origin_computer: Option<String>,
     #[serde(default)]
     pub origin_server_id: Option<String>,
+}
+
+/// "$0.04", "$5", or "under $0.01".
+pub fn dollars(usd: f64) -> String {
+    let cents = (usd * 100.0).round();
+    if usd > 0.0 && cents < 1.0 {
+        "under $0.01".to_string()
+    } else if cents % 100.0 == 0.0 {
+        format!("${:.0}", cents / 100.0)
+    } else {
+        format!("${:.2}", cents / 100.0)
+    }
+}
+
+/// "about $0.04", or "under $0.01".
+pub fn about_dollars(usd: f64) -> String {
+    let words = dollars(usd);
+    if words.starts_with("under") {
+        words
+    } else {
+        format!("about {words}")
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

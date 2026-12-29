@@ -19,6 +19,7 @@ mod host_messages;
 pub(crate) mod hotkeys;
 mod inbox;
 pub(crate) mod kanban;
+mod live_pages;
 mod main_hub_card;
 mod media_gen;
 mod menu_panels;

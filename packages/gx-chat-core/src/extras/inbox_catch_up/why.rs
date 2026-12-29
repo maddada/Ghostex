@@ -55,7 +55,23 @@ pub(super) fn from(state: &ChatState, row: &Value, named: &str, item: Item) -> S
     } else {
         named.to_string()
     };
-    let (kind, by) = if item == Item::Finished {
+    from_thread(row, &thread, item)
+}
+
+/// `from` for a card, which names a sender of its own on the next line (`inbox_sender`): only what
+/// the item is.
+pub(super) fn on_card(state: &ChatState, row: &Value, named: &str, item: Item) -> String {
+    if row["sender"]["own"] == false {
+        from_thread(row, "", item)
+    } else {
+        from(state, row, named, item)
+    }
+}
+
+fn from_thread(row: &Value, thread: &str, item: Item) -> String {
+    let (kind, by) = if item == Item::Finished && row["asksMerge"] == true {
+        ("Waits for your yes", "from")
+    } else if item == Item::Finished {
         ("Finished", "by")
     } else if item == Item::Suggestion {
         (suggestion_kind(row), "from")
@@ -74,10 +90,17 @@ pub(super) fn from(state: &ChatState, row: &Value, named: &str, item: Item) -> S
             _ => ("Question", "from"),
         }
     };
-    if thread.is_empty() {
+    let words = if thread.is_empty() {
         kind.to_string()
     } else {
         format!("{kind} {by} {thread}")
+    };
+    match text(row, "priorityWord") {
+        // "P1 · Risk suggestion from Fix the sidebar"
+        rating if item == Item::Suggestion && !rating.is_empty() => {
+            format!("{rating} \u{b7} {words}")
+        }
+        _ => words,
     }
 }
 

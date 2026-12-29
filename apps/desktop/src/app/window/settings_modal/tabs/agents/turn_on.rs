@@ -117,7 +117,6 @@ impl AgentsTab {
         &mut self,
         p: &SettingsPalette,
         agent: &AgentButton,
-        expanded: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -181,9 +180,7 @@ impl AgentsTab {
                     .child(note(
                         "Ghostex can run the CLI's own installer. You can also install it yourself; the row updates once Ghostex finds it.",
                     ));
-                if expanded {
-                    body = body.child(note("Its CLI controls are in the open row below."));
-                } else if let Some(controls) = self.render_cli_controls(p, &cli_agent, window, cx) {
+                if let Some(controls) = self.render_cli_controls(p, &cli_agent, window, cx) {
                     body = body.child(controls);
                 }
                 if hook_matters {

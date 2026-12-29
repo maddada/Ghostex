@@ -1141,6 +1141,7 @@ impl GpuiCreateWorktreeModalWindow {
                 &self.prompt,
                 self.field_skin(),
                 TEXTAREA_MIN_HEIGHT,
+                12.0,
                 false,
                 Some({
                     let modal = cx.entity().downgrade();

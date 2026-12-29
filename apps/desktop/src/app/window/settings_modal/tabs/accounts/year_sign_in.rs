@@ -10,8 +10,8 @@
 //! SEE-ALSO: long_token.rs (one account's token), server/src/accounts/long_token/wizard.rs.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    ComputerDropdownLook, ComputerOption, ListItemStatus, SizedButtonSize, SizedButtonVariant,
-    computer_dropdown, settings_checkbox, settings_icon, settings_list_item,
+    ComputerDropdownLook, ComputerOption, ListItemStatus, ROW_PADDING_X, SizedButtonSize,
+    SizedButtonVariant, computer_dropdown, settings_checkbox, settings_icon, settings_list_item,
     settings_list_item_wrapped, settings_list_item_wrapped_with_status, settings_section,
     settings_sized_button, settings_square_button,
 };
@@ -320,7 +320,7 @@ impl AccountsTab {
         let row = h_flex()
             .id("accounts-year-row")
             .w_full()
-            .px(px(16.0))
+            .px(px(ROW_PADDING_X))
             .py(px(13.0))
             .gap(px(14.0))
             .items_center()

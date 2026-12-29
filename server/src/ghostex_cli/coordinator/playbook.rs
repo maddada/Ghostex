@@ -23,6 +23,17 @@ fn target_project(
     if let Some(project_id) = flag_text(&parsed.flags, "projectId") {
         return Ok((Some(project_id), base, None));
     }
+    if flag_text(&parsed.flags, "coordinator").is_some()
+        || flag_text(&parsed.flags, "orchestrator").is_some()
+    {
+        let (row, flags) = super::command::target_coordinator(parsed)?;
+        let project_id = agents::text(&row, "projectId").to_string();
+        return Ok((
+            Some(project_id).filter(|id| !id.is_empty()),
+            flags,
+            Some(row),
+        ));
+    }
     let wants_own = parsed.flags.truthy("thisProject");
     if !wants_own && !implicit {
         return Ok((None, base, None));
@@ -92,6 +103,10 @@ pub(super) fn guide(parsed: &ParsedArgs) -> CliResult<()> {
     }
     let result = call_gxserver_rpc("/api/readCoordinatorGuide", &params, &flags)?;
     print!("{}", agents::text(&result, "guide"));
+    let shared_ctx = agents::text(&result, "sharedProjectContext");
+    if !shared_ctx.is_empty() {
+        println!("\n{shared_ctx}");
+    }
     Ok(())
 }
 

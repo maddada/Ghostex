@@ -107,13 +107,7 @@ impl GhostexGpuiApp {
         if !folds {
             return slot.into_any_element();
         }
-        slot.cursor_pointer()
-            .hover(|slot| slot.bg(button_hover(appearance)))
-            .role(gpui::Role::Button)
-            .aria_label(match group.collapsed {
-                true => "Show chats",
-                false => "Hide chats",
-            })
+        as_fold_button(slot, group.collapsed, appearance)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |app, _, _, cx| {
                 cx.stop_propagation();
@@ -121,6 +115,33 @@ impl GhostexGpuiApp {
             }))
             .into_any_element()
     }
+}
+
+/// The fold's button in the place of a project's chevron, on a header whose click opens a chat.
+pub(super) fn fold_slot(
+    group_id: &str,
+    collapsed: bool,
+    appearance: &SidebarAppearance,
+) -> gpui::Stateful<gpui::Div> {
+    as_fold_button(
+        lane_mark_slot(group_id, appearance.scale),
+        collapsed,
+        appearance,
+    )
+}
+
+fn as_fold_button(
+    slot: gpui::Stateful<gpui::Div>,
+    collapsed: bool,
+    appearance: &SidebarAppearance,
+) -> gpui::Stateful<gpui::Div> {
+    slot.cursor_pointer()
+        .hover(|slot| slot.bg(button_hover(appearance)))
+        .role(gpui::Role::Button)
+        .aria_label(match collapsed {
+            true => "Show chats",
+            false => "Hide chats",
+        })
 }
 
 fn lane_mark_slot(group_id: &str, scale: f32) -> gpui::Stateful<gpui::Div> {

@@ -1,9 +1,10 @@
-//! Settings > Agents' Agent roles card at the top of the page (Default agent in default_agent.rs,
-//! the agent for Ghostex's own prompts, Quick tasks
-//! model with the exact command in its info tooltip, Custom Title Command, Remember the agent you
-//! pick; CDXC:Settings 2026-12-09 in packages/settings-catalog/src/pages/agents.rs) and the
-//! Defaults card below the agents (Lean Codex workers, Compact chats above). Agent approvals, Never stop for approvals
-//! and Trust project folders automatically moved to Settings > Permissions on 2026-12-06
+//! Settings > Agents' first card (New chats start with, in default_agent.rs), the For every agent
+//! card below the agents (Follow new model versions, Compact chats above, Offer to compact before
+//! sending) and the page's Power User Flags about the agents Ghostex starts: the agent for its own
+//! prompts, the Quick tasks model with the exact command in its info tooltip, Custom Title Command
+//! and Remember the agent you pick (CDXC:Settings 2026-12-09 in
+//! packages/settings-catalog/src/pages/agents.rs). Agent approvals, Never stop for approvals and
+//! Trust project folders automatically moved to Settings > Permissions on 2026-12-06
 //! (CDXC:Permissions in packages/settings-catalog/src/permission_level.rs).
 use super::super::super::super::native_modal_kit::tr_text;
 use super::super::super::catalog::{SettingOption, module, settings_catalog};
@@ -13,7 +14,7 @@ use super::super::super::fields::{
     static_note, toggle_field, toggle_field_with,
 };
 use super::super::super::palette::SettingsPalette;
-use super::super::super::search::{TabSearch, should_show_setting};
+use super::super::super::search::{RowTier, TabSearch, should_show_setting};
 use super::AgentsTab;
 use super::default_agent::PROMPT_AGENT_LABEL;
 use super::icons;
@@ -119,7 +120,7 @@ impl AgentsTab {
                 NEW_SESSION_AGENT_SCOPE,
                 RowSpec::new("Remember the agent you pick")
                     .description(
-                        "Which agent a project's new-session button (and New Agent Session) starts: the one you last picked in that project, in its Space, or one choice for every project. A project with no pick yet starts your Default agent.",
+                        "Which agent a project's new-session button (and New Agent Session) starts: the one you last picked in that project, in its Space, or one choice for every project. A project with no pick yet starts your default agent.",
                     )
                     .modified(scope != default_text(NEW_SESSION_AGENT_SCOPE)),
                 Some(reset_to(NEW_SESSION_AGENT_SCOPE)),
@@ -137,7 +138,7 @@ impl AgentsTab {
             rows.extend(self.render_default_agent(p, &values, &agents, window, cx));
         }
         if should_show_setting(&section, "defaultPromptAgent", self.row_tier) {
-            let description = "The agent that runs the prompts Ghostex writes for you: Git help, the board's Start Work, a new worktree's first prompt, Ask Ghostex AI and bug reports. It changes with Default agent until you pick another one here.";
+            let description = "The agent that runs the prompts Ghostex writes for you: Git help, the board's Start Work, a new worktree's first prompt, Ask Ghostex AI and bug reports. It changes with the agent new chats start with, until you pick another one here.";
             let default_agent = values.string(super::default_agent::DEFAULT_AGENT);
             let prompt_options: Vec<DropdownOption> = agents
                 .iter()
@@ -262,10 +263,16 @@ impl AgentsTab {
         if rows.is_empty() {
             return None;
         }
-        settings_section(p, "Agent roles", None, None, rows)
+        // On the page the card is one row that names itself (CDXC:Settings 2026-12-28 in
+        // roster.rs); the rows left for the fold need a heading.
+        let title = match self.row_tier {
+            Some(RowTier::PowerUserFlags) => "Agents Ghostex starts",
+            _ => "",
+        };
+        settings_section(p, title, None, None, rows)
     }
 
-    /// The Defaults card below the agent list.
+    /// For every agent, the card below Add an agent.
     pub(super) fn render_config(
         &mut self,
         p: &SettingsPalette,
@@ -395,7 +402,7 @@ impl AgentsTab {
         if rows.is_empty() {
             return None;
         }
-        settings_section(p, "Defaults", None, None, rows)
+        settings_section(p, "For every agent", None, None, rows)
     }
 
     /// Saves the row's pick: Never turns the offer off and keeps the size; the rest turn it on.

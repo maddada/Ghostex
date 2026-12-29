@@ -1,5 +1,5 @@
 //! The names the search looks through that the sidebar's store does not hold: closed chats, Live
-//! pages, automations and GBots, one set per computer. They are kept between opens; gxserver sends
+//! pages, automations, GBots, work items and answered questions, one set per computer. They are kept between opens; gxserver sends
 //! a list again only when it changed (`known`).
 //!
 //! SEE-ALSO: server/src/search_names.rs (writes the rows read here by position).
@@ -73,6 +73,30 @@ pub(crate) struct BotName {
     pub(crate) color: String,
 }
 
+/// A coordinator's work item. gxserver names the chat that opens: the last one that worked on it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct WorkName {
+    pub(crate) coordinator: (String, String),
+    pub(crate) number: i64,
+    /// Its number and title: `W12 Fix the login`.
+    pub(crate) title: Name,
+    pub(crate) status: String,
+    pub(crate) at: i64,
+    pub(crate) project: Name,
+    pub(crate) opens: (String, String),
+}
+
+/// A question the user answered.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct AnsweredName {
+    pub(crate) opens: (String, String),
+    pub(crate) tag: String,
+    pub(crate) question: Name,
+    pub(crate) answer: Name,
+    pub(crate) at: i64,
+    pub(crate) project: String,
+}
+
 /// One computer's names.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ComputerNames {
@@ -82,11 +106,13 @@ pub(crate) struct ComputerNames {
     pub(crate) pages: Vec<PageName>,
     pub(crate) automations: Vec<AutomationName>,
     pub(crate) bots: Vec<BotName>,
+    pub(crate) work: Vec<WorkName>,
+    pub(crate) answered: Vec<AnsweredName>,
     /// Where this computer serves its Live pages (`http://127.0.0.1:<port>/visual/`).
     pub(crate) visual_base: String,
 }
 
-const LISTS: [&str; 4] = ["chats", "pages", "automations", "bots"];
+const LISTS: [&str; 6] = ["chats", "pages", "automations", "bots", "work", "answered"];
 
 impl ComputerNames {
     /// The revisions held, for the next request.
@@ -118,6 +144,8 @@ impl ComputerNames {
                 "chats" => self.set_chats(rows),
                 "pages" => self.pages = rows.iter().map(page).collect(),
                 "automations" => self.automations = rows.iter().map(automation).collect(),
+                "work" => self.work = rows.iter().map(work).collect(),
+                "answered" => self.answered = rows.iter().map(answered).collect(),
                 _ => self.bots = rows.iter().map(bot).collect(),
             }
         }
@@ -226,5 +254,33 @@ fn bot(row: &Value) -> BotName {
         name: Name::new(text(row, 1).trim()),
         title: Name::new(text(row, 2).trim()),
         color: text(row, 4).to_string(),
+    }
+}
+
+fn pair(row: &Value, at: usize) -> (String, String) {
+    (text(row, at).to_string(), text(row, at + 1).to_string())
+}
+
+fn work(row: &Value) -> WorkName {
+    let number = row[2].as_i64().unwrap_or(0);
+    WorkName {
+        coordinator: pair(row, 0),
+        number,
+        title: Name::new(&format!("W{number} {}", text(row, 3))),
+        status: text(row, 4).to_string(),
+        at: parse_timestamp(row[5].as_str()).unwrap_or(0),
+        project: Name::new(text(row, 6)),
+        opens: pair(row, 7),
+    }
+}
+
+fn answered(row: &Value) -> AnsweredName {
+    AnsweredName {
+        opens: pair(row, 0),
+        tag: text(row, 2).to_string(),
+        question: Name::new(text(row, 3)),
+        answer: Name::new(text(row, 4)),
+        at: parse_timestamp(row[5].as_str()).unwrap_or(0),
+        project: text(row, 6).to_string(),
     }
 }

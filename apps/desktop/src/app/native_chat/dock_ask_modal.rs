@@ -125,8 +125,8 @@ pub(super) fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_h
     // The title and the text share the panel's full width.
     let body_col = unscaled_width - 2.0 * CARD_PAD_X;
     let title_lines = wrapped_lines(&text(row, "title"), 7.8, body_col).max(1.0);
-    // An answered one names its sender under the title.
-    let from = if row["readOnly"].is_object() && row["sender"].is_object() {
+    // It names its sender under the title.
+    let from = if row["sender"].is_object() {
         PROSE_LINE_HEIGHT + 4.0
     } else {
         0.0
@@ -598,7 +598,11 @@ impl Render for DockAskPanel {
 impl NativeChatView {
     /// The row the panel shows, as the dock has it now, or `None` when it has left the dock.
     pub(super) fn dock_ask_row(&self) -> Option<Value> {
-        let key = self.board.dock_modal.as_deref()?;
+        self.dock_row_of(self.board.dock_modal.as_deref()?)
+    }
+
+    /// The Inbox's row `key`, whichever of its lists it stands in.
+    pub(super) fn dock_row_of(&self, key: &str) -> Option<Value> {
         // Snoozed and Recent drawer rows open it too (with legacy "done" fallback), and the
         // Statuses section's to-do style statuses (inbox_statuses.rs).
         let dock = &self.snapshot["workDock"];
@@ -1076,14 +1080,13 @@ impl NativeChatView {
                 });
             }
         }
-        // An answered one has Reply, Show in chat and its sender's chat on the card.
+        // An answered one has Reply and Show in chat on the card.
         if row["readOnly"].is_object() {
             if let Some(entries) = row["menu"].as_array_mut() {
                 entries.retain(|entry| {
                     entry["heading"] != true
                         && entry["action"] != "replyTo"
                         && entry["action"] != "showInChat"
-                        && entry["action"] != "openThread"
                 });
             }
         }
@@ -1303,6 +1306,7 @@ impl NativeChatView {
             buttons,
         } = self.dock_row_card_parts(&row, super::dock_row_card::RowCardLook::PANEL, p, cx);
         let band = self.panel_band(mark, age, Some(more), p, cx);
+        let head = self.head_with_sender(head, &row, p, cx);
         // Seen, a divider and Reply, or a couple of answers: never wrapped.
         let wraps = buttons.len() > 4;
         let mut frame = CardFrame::new("dock-ask-content", title, band, head)

@@ -441,6 +441,32 @@ impl Scene {
         true
     }
 
+    /// The island with `content` stays as wide as it is, whatever takes its place there. With `kind`
+    /// it is one that just opened, and as wide as one with that. When a column comes or goes the lane
+    /// is laid out as usual again.
+    ///
+    /// CDXC:Islands 2026-12-29 DECISION:
+    /// User: "when I click on New Chat in the empty pane, it animates very weirdly. Please fix it". The empty pane turns into the chat where it is, at its size, and nothing beside it moves. An empty pane gets more of the view than a chat, so without this the panes changed their widths when the chat was there.
+    pub fn as_wide_as(&mut self, content: ContentId, kind: Option<ContentKind>) {
+        let Some(place) = self.lanes.place(content) else {
+            return;
+        };
+        let Some(lane) = self.lanes.get_mut(place.lane) else {
+            return;
+        };
+        let (at, columns) = (lane.find(place.tile), lane.columns.len());
+        let Some(column) = at.and_then(|at| lane.columns.get_mut(at.col)) else {
+            return;
+        };
+        let weights = column.tiles.iter().map(|tile| {
+            let like = kind.filter(|_| tile.id == place.tile);
+            weight(like.unwrap_or(tile.content().kind))
+        });
+        let now = weights.fold(1.0, f32::max);
+        column.held.get_or_insert((now, columns));
+        self.relayout(true);
+    }
+
     /// Drops empty columns and lanes with nothing open, and keeps each lane's focus where it was.
     ///
     /// CDXC:Islands 2026-12-23 WHY: every project is a lane, about 40 of them, so a window has only those something is open in and the sidebar has all. Since 2026-12-28 also those the user emptied (`Lane::kept`).

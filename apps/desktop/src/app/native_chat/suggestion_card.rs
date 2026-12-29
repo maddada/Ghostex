@@ -1,5 +1,5 @@
 //! A suggestion's floating card foot (dock_ask_modal.rs): Dismiss and Later as plain text at the
-//! left, Reply and Queue it (an icon) at the right in the card's neutral button look. Queue it shows the next
+//! left, Reply, Comment + queue and Queue it (both icons) at the right in the card's neutral button look. Queue it shows the next
 //! suggestion in the same card (suggestion_queue.rs). Reply is every ping's
 //! Reply button (work_actions.rs `reply_answer`): it opens the floating reply box
 //! (reply_popover.rs), which sends the words through the suggestion's own `send`. The buttons and
@@ -11,8 +11,11 @@
 //! (apps/mobile/app/src/chat/native/cards/InboxStatuses.tsx).
 
 use super::{
-    appearance::ChatAppearance, state::NativeChatView, suggestion_queue::QUEUE_ICON,
-    tone_card::ToneButton, transcript::text,
+    appearance::ChatAppearance,
+    state::NativeChatView,
+    suggestion_queue::{COMMENT_ICON, QUEUE_ICON},
+    tone_card::ToneButton,
+    transcript::text,
 };
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::{
@@ -68,6 +71,19 @@ impl NativeChatView {
             p,
             cx,
         );
+        // Its box opens over the card too.
+        let comment = &actions["comment"];
+        if comment.is_object() {
+            let id = gpui::SharedString::from(format!("suggestion-comment:{key}"));
+            let label = text(comment, "label");
+            let label = ghostex_i18n::tr(&label);
+            let button = self.tone_square_icon_button(id, label, COMMENT_ICON, busy, p);
+            let button = match busy {
+                true => button,
+                false => button.on_click(cx.listener(Self::opens_comment(comment))),
+            };
+            right.push(button.into_any_element());
+        }
         // An older gxserver has no queue: there it sends the answer at once and the card closes.
         let queues = actions["doIt"]["queues"] == true;
         let queue_it = actions["doIt"]["command"].clone();

@@ -155,3 +155,23 @@ fn a_copy_that_could_not_be_made_leaves_no_row() {
     host.intent(Intent::RemovePendingSession { session: copy });
     assert_eq!(host.rows(), [("Search box".to_string(), None)]);
 }
+
+/// Waking says so until the row is awake, and a Full Reload until it is over: the row sleeps and
+/// wakes in between.
+#[test]
+fn a_row_says_that_it_wakes_or_reloads() {
+    let mut host = Host::new();
+    let chat = SessionKey::local("P1", "G1");
+    host.publish("sleeping");
+    host.say(&chat, Some(RowWork::WakingUp));
+    assert_eq!(host.rows()[0].1, Some("Waking up…"));
+    host.publish("running");
+    assert_eq!(host.rows()[0].1, None, "awake before the call answered");
+    host.say(&chat, Some(RowWork::Reloading));
+    for lifecycle in ["sleeping", "running"] {
+        host.publish(lifecycle);
+        assert_eq!(host.rows()[0].1, Some("Reloading…"), "{lifecycle}");
+    }
+    host.say(&chat, None);
+    assert_eq!(host.rows()[0].1, None);
+}

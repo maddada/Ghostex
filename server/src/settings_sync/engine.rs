@@ -105,6 +105,7 @@ pub(super) fn with_engine<T>(
     if engine.store.saved_text().ok() != loaded_text {
         engine.store.save(&db)?;
     }
+    super::main_computer::note_main_computer(state, &db, &engine.store.entries);
     send_settings_patch(
         state,
         std::mem::take(&mut engine.settings_patch),

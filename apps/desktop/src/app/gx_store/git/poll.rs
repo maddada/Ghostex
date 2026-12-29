@@ -136,16 +136,20 @@ impl GhostexGpuiApp {
             .iter()
             .filter_map(|group| {
                 let context = group.core.project_context.as_ref()?;
-                if group.core.is_stale {
-                    return None;
-                }
                 let key = match &group.core.remote_machine {
                     Some(machine) => {
                         ProjectKey::remote(machine.machine_id.clone(), machine.project_id.clone()?)
                     }
                     None => ProjectKey::local(context.project_id.clone()),
                 };
-                if !key.machine.is_local() && presentation.loaded_live(&key.machine).is_none() {
+                // The computer these numbers come from: a project on several computers is not stale
+                // while another one of them can be reached (gx-core `sidebar_view/merged.rs`).
+                let is_live = presentation.machine(&key.machine).is_some_and(|machine| {
+                    machine.connection().phase == ghostex_gx_core::ConnectionPhase::Live
+                });
+                if !key.machine.is_local()
+                    && (!is_live || presentation.loaded_live(&key.machine).is_none())
+                {
                     return None;
                 }
                 let path = context.path.trim().trim_end_matches('/');

@@ -343,7 +343,7 @@ pub(super) async fn route_sidebar_http(
                 endpoint.path,
                 request_id,
                 body_json,
-                move |_, db, _, _| read_notification_feed_endpoint(db),
+                move |_, db, _, _| read_notification_feed_endpoint(&state, db),
             )
             .await
         }

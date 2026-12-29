@@ -325,14 +325,33 @@ pub(crate) fn thread_ask_of(
     })
 }
 
-/// Sends `message` to the chat of `key`, which it wakes. Returns whether it opened a closed thread
-/// again.
+/// A message [`tell`] put in line.
+pub(super) struct Told {
+    /// It opened a closed thread again.
+    pub reopened: bool,
+    /// Its queue row.
+    pub prompt_id: String,
+}
+
+/// Sends `message` to the chat of `key`, which it wakes.
 pub(super) fn tell(
     db: &Connection,
     repository: &DomainRepository<'_>,
     key: &SessionKey,
     message: &str,
-) -> Result<bool, DomainStateError> {
+) -> Result<Told, DomainStateError> {
+    tell_noting(db, repository, key, message, |_, _| Ok(()))
+}
+
+/// [`tell`], with `note` run in the same transaction as the queue row (its id), so both are there
+/// after a restart or neither is.
+pub(super) fn tell_noting(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    key: &SessionKey,
+    message: &str,
+    note: impl FnOnce(&Connection, &str) -> Result<(), DomainStateError>,
+) -> Result<Told, DomainStateError> {
     let now_ms = chrono::Utc::now().timestamp_millis();
     let reopen_plan = crate::coordinators::prepare_reopen(db, repository, key, now_ms, |_| true)
         .ok()
@@ -345,11 +364,21 @@ pub(super) fn tell(
         .is_some_and(|session| {
             crate::presentation::effective_lifecycle_state(&session) != "running"
         });
-    crate::session_chat_queue::enqueue_session_chat_prompt(db, &key.0, &key.1, message, wakes)?;
-    Ok(reopen_plan.is_some_and(|plan| {
+    let row = crate::session_chat_queue::with_write_tx(db, |db| {
+        let row = crate::session_chat_queue::enqueue_session_chat_prompt(
+            db, &key.0, &key.1, message, wakes,
+        )?;
+        note(db, &row.id)?;
+        Ok(row)
+    })?;
+    let reopened = reopen_plan.is_some_and(|plan| {
         crate::coordinators::apply_reopen(db, repository, &plan, Some((message, None, now_ms)))
             .unwrap_or(false)
-    }))
+    });
+    Ok(Told {
+        reopened,
+        prompt_id: row.id,
+    })
 }
 
 /// After the answer request went through: routes the user's answer directly to the worker thread
@@ -394,7 +423,7 @@ pub(crate) fn forward_answer(
         return None;
     }
     let message = format!("{}: {answer}", ask.tag);
-    let reopened = tell(db, repository, &ask.thread, &message).ok()?;
+    let reopened = tell(db, repository, &ask.thread, &message).ok()?.reopened;
     crate::coordinators::record_forwarded_ask_echo(
         &ask.coordinator,
         &ask.item_ref,

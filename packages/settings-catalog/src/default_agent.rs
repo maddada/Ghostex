@@ -1,4 +1,4 @@
-//! Settings > Agents > Default agent (`defaultAgentId`): the agent new chats start with in every
+//! Settings > Agents > New chats start with, the Default agent (`defaultAgentId`): the agent new chats start with in every
 //! project without its own pick, and how the agent of Ghostex's own prompts
 //! (`defaultPromptAgentId`) goes along with it.
 //!

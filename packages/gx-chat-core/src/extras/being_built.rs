@@ -11,6 +11,7 @@
 //! (the GPUI web build too) and apps/mobile/app/src/chat/native/cards/BeingBuilt.tsx, which only
 //! lay out what this gives.
 
+use crate::session::sends;
 use serde_json::{json, Value};
 
 use crate::state::{ChatContext, ChatState};
@@ -529,6 +530,7 @@ pub fn handle(
                 .being_built
                 .mention_sends
                 .insert(request_id);
+            sends::begin_press_message(state, context, request_id, &message);
             state.core.request_publish();
             vec![crate::effect::Effect::SendRpc {
                 request_id,
@@ -605,6 +607,7 @@ pub fn handle(
                 .being_built
                 .restart_sends
                 .insert(request_id, id.clone());
+            sends::begin_press_message(state, context, request_id, &message);
             state.core.request_publish();
             vec![crate::effect::Effect::SendRpc {
                 request_id,

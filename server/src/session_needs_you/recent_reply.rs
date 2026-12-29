@@ -5,42 +5,26 @@
 //! User: "i answered this card in my inbox but now i can't see which worker sent this or reply about it or anything please give me 3 dots on those "Recent" ones with a menu of actions". A Reply goes to the thread that sent the card, and opens it again when it was closed. When that thread is gone, or runs on another computer, it goes to the coordinator, and the menu said so before (gx-chat-core extras/recent_menu.rs).
 //! SEE-ALSO: packages/gx-chat-core/src/transcript/card_reply.rs reads the words this writes.
 
-use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
 
+use ghostex_gx_protocol::card_words;
 use serde_json::{json, Map, Value};
 
 use crate::coordinators::SessionKey;
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::server::AppState;
+use crate::session_chat_send_requests::{
+    self as send_ledger, Attempt, Begin, Outcome, SendRequestKey,
+};
 
 use super::api::{bad, session_of};
 
 /// The `item` such a call names on `/api/coordinatorBoard`.
 pub(crate) const RECENT_ITEM: &str = "recent";
 const MAX_WORDS: usize = 20_000;
-const MAX_ABOUT: usize = 300;
-/// How many sends are remembered, so one that is sent again after a lost answer goes out once.
-const KEPT_SENDS: usize = 200;
 
 fn text(params: &Value, key: &str) -> String {
     params[key].as_str().unwrap_or_default().trim().to_string()
-}
-
-/// On one line and without the quotes that would end it in the message.
-fn quoted(words: &str) -> String {
-    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
-    let words = words.replace('"', "'");
-    if words.chars().count() <= MAX_ABOUT {
-        return words;
-    }
-    let cut: String = words.chars().take(MAX_ABOUT - 1).collect();
-    format!("{}\u{2026}", cut.trim_end())
-}
-
-fn sent() -> &'static Mutex<VecDeque<(String, Value)>> {
-    static SENT: OnceLock<Mutex<VecDeque<(String, Value)>>> = OnceLock::new();
-    SENT.get_or_init(Default::default)
 }
 
 /// Where it goes: the thread that asked while it can take a message, else the chat itself.
@@ -80,12 +64,20 @@ fn target_of(
 
 /// `op: "reply"` (`text`, `about: {title, reference, answer}`, `thread`) and `op: "change"` (`text`
 /// is the new answer, `ask: {item, tag}`).
+///
+/// CDXC:Inbox 2026-12-28 WHY: a chat sends a reply again by itself when no answer came back, so it
+/// goes through the send ledger (session_chat_send_requests.rs), which still knows it after a
+/// gxserver restart.
 pub(super) fn handle(
     state: &AppState,
     db: &rusqlite::Connection,
     repository: &DomainRepository<'_>,
     params: &Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
+    // One at a time: a repeat waits for the one it repeats, and then finds its result.
+    static SENDING: OnceLock<Mutex<()>> = OnceLock::new();
+    let _sending = (SENDING.get_or_init(Default::default).lock())
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let params = Value::Object(params.clone());
     let chat = (text(&params, "projectId"), text(&params, "sessionId"));
     let words = text(&params, "text");
@@ -96,85 +88,100 @@ pub(super) fn handle(
         return Err(bad("This reply is too long to send."));
     }
     let request = text(&params, "sendRequestId");
-    let mut kept = sent()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some((_, answer)) = kept
-        .iter()
-        .find(|(id, _)| !request.is_empty() && *id == request)
-    {
-        return Ok(answer.clone());
+    if request.is_empty() {
+        return send(state, db, repository, &params, &chat, &words, None);
     }
-    let about = &params["about"];
-    let title = quoted(&text(about, "title"));
-    let target = target_of(db, repository, &chat, &params["thread"])?;
-    let from = quoted(&text(&params["thread"], "title"));
-    let from = (!target.thread && !from.is_empty()).then(|| format!("from thread \"{from}\""));
-    let message = match text(&params, "op").as_str() {
-        "reply" => {
-            let answer = quoted(&text(about, "answer"));
-            let named = [
-                Some(quoted(&text(about, "reference"))).filter(|name| !name.is_empty()),
-                from,
-                (!answer.is_empty()).then(|| format!("their answer was \"{answer}\"")),
-            ]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(", ");
-            let named = match named.as_str() {
-                "" => String::new(),
-                named => format!(" ({named})"),
-            };
-            format!("The user replied about \"{title}\"{named}: {words}")
+    let key = SendRequestKey::new(&chat.0, &chat.1, &request);
+    let needles = [words.clone()];
+    match send_ledger::begin(&state.paths, &key, "/api/coordinatorBoard", &needles)? {
+        Begin::Sent(answer) => Ok(answer),
+        Begin::Send(attempt) => {
+            let sent = send(
+                state,
+                db,
+                repository,
+                &params,
+                &chat,
+                &words,
+                Some(&attempt),
+            );
+            attempt.settle(match &sent {
+                Ok(answer) => Outcome::Sent(answer.clone()),
+                Err(_) => Outcome::Refused,
+            });
+            sent
         }
+        // Ghostex stopped in the middle of it, so it may be in the chat already.
+        Begin::Interrupted { .. } | Begin::InFlight(_) => Err(bad(
+            "Ghostex restarted while sending it. Check the chat before you send it again.",
+        )),
+    }
+}
+
+fn send(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    params: &Value,
+    chat: &SessionKey,
+    words: &str,
+    attempt: Option<&Attempt>,
+) -> Result<Value, DomainStateError> {
+    let about = &params["about"];
+    let title = text(about, "title");
+    let target = target_of(db, repository, chat, &params["thread"])?;
+    let from = if target.thread {
+        String::new()
+    } else {
+        text(&params["thread"], "title")
+    };
+    let message = match text(params, "op").as_str() {
+        "reply" => card_words::recent(
+            &title,
+            &text(about, "reference"),
+            &from,
+            &text(about, "answer"),
+            words,
+        ),
         "change" => {
             let ask = &params["ask"];
-            let changed = crate::coordinators::change_ask_answer(
-                db,
-                &chat,
-                &text(ask, "item"),
-                &text(ask, "tag"),
-                &words,
-            )?;
-            let named = [
-                Some(changed.tag),
-                from,
-                Some(format!("it was \"{}\"", quoted(&changed.was))),
-            ]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(", ");
-            format!("The user changed their answer to \"{title}\" ({named}): {words}")
+            let (item, tag) = (text(ask, "item"), text(ask, "tag"));
+            let changed = crate::coordinators::change_ask_answer(db, chat, &item, &tag, words)?;
+            card_words::recent_change(&title, &changed.tag, &from, &changed.was, words)
         }
         other => return Err(bad(format!("Recent takes no {other}."))),
     };
-    let reopened = super::thread::tell(db, repository, &target.key, &message)?;
+    let answer = |prompt_id: &str, reopened: bool| {
+        json!({
+            "sentTo": target.title,
+            "toThread": target.thread,
+            "reopened": reopened,
+            "message": message,
+            "queuedPromptId": prompt_id,
+        })
+    };
+    let told =
+        super::thread::tell_noting(db, repository, &target.key, &message, |db, prompt_id| {
+            attempt.map_or(Ok(()), |attempt| {
+                attempt.sent_with(db, &answer(prompt_id, false))
+            })
+        })?;
     if target.thread {
         let line: String = message.chars().take(400).collect();
         crate::coordinators::record_coordinator_digest(
             db,
-            &chat,
+            chat,
             &format!(
                 "Sent straight to thread \"{}\"{}: {line}",
                 target.title,
-                if reopened { ", which it reopened" } else { "" }
+                if told.reopened {
+                    ", which it reopened"
+                } else {
+                    ""
+                }
             ),
         );
     }
-    let answer = json!({
-        "sentTo": target.title,
-        "toThread": target.thread,
-        "reopened": reopened,
-    });
-    if !request.is_empty() {
-        kept.push_back((request, answer.clone()));
-        while kept.len() > KEPT_SENDS {
-            kept.pop_front();
-        }
-    }
-    drop(kept);
     let (project_id, session_id) = &target.key;
     crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
         state, project_id, session_id,
@@ -182,8 +189,8 @@ pub(super) fn handle(
     let _ = crate::server::schedule_presentation_session_delta(
         state, db, repository, project_id, session_id,
     );
-    for (project_id, session_id) in [&target.key, &chat] {
+    for (project_id, session_id) in [&target.key, chat] {
         crate::server::republish_session_chat(state, project_id, session_id);
     }
-    Ok(answer)
+    Ok(answer(&told.prompt_id, told.reopened))
 }

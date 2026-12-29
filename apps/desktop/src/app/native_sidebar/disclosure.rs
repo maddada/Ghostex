@@ -171,7 +171,10 @@ impl GhostexGpuiApp {
         let groups: Vec<(String, bool)> = unified
             .groups
             .iter()
-            .map(|group| (group.repo_key.clone(), folded.contains(&group.repo_key)))
+            .map(|group| {
+                let folded = group.passing || folded.contains(&group.repo_key);
+                (group.repo_key.clone(), folded)
+            })
             .collect();
         self.native_sidebar
             .disclosures

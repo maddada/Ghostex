@@ -109,7 +109,7 @@ impl NativeChatView {
     /// shows beside the rows (`minimap_row`): only when the column the rows are capped at
     /// (transcript.rs `transcript_column_cap`) still fits between them, so the rail eats margin only.
     pub(super) fn minimap_gutter(&self, p: &ChatAppearance) -> Option<Pixels> {
-        self.minimap_gutter_in(self.bounds.get().size.width, p)
+        self.minimap_gutter_in(px(self.pane_width()), p)
     }
 
     /// The same in a pane as wide as `pane`.
@@ -506,8 +506,20 @@ impl NativeChatView {
             &self.snapshot,
             crate::app::helpers::window_glass_active_for(self.main_window),
         );
+        // Rows on their way may reach into the margins, and in Flow over the pane (glide.rs).
+        let reach = self.glide.reach().unwrap_or_default();
         let Some(width) = self.minimap_gutter(&p) else {
-            return transcript;
+            if reach == px(0.0) {
+                return transcript;
+            }
+            return div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .mx(-reach)
+                .child(transcript)
+                .into_any_element();
         };
         div()
             .flex()
@@ -521,6 +533,7 @@ impl NativeChatView {
                     .flex()
                     .flex_col()
                     .flex_1()
+                    .when(self.glide.running(), |rows| rows.mx(-width - reach))
                     .min_w_0()
                     .min_h_0()
                     .child(transcript),

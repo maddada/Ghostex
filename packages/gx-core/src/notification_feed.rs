@@ -238,6 +238,9 @@ pub fn notification_feed_state_message(result: &Value) -> Value {
     );
     message.insert("unreadCount".into(), Value::from(unread_count));
     message.insert("unseenCount".into(), Value::from(unseen_count));
+    if let Some(notices) = crate::page_answer_notices::of_feed(result) {
+        message.insert("pageAnswers".into(), notices);
+    }
     Value::Object(message)
 }
 
