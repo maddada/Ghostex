@@ -143,7 +143,10 @@ impl PageFace {
             site: crate::app::screenshot_mode::masked_string(short(&address)).into(),
             address: address.into(),
             web: is_web(&tab.url),
-            live_page: crate::app::window::visual_page_modal::page_id(&tab.url).is_some(),
+            live_page: runs
+                && !covered
+                && tab.runtime_crash.is_none()
+                && crate::app::window::visual_page_modal::page_id(&tab.url).is_some(),
             empty: tab.has_no_page(),
             covered,
             back: tab.runtime_can_go_back,

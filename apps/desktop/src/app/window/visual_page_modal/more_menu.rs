@@ -100,6 +100,7 @@ impl GpuiVisualPageModalWindow {
             copy_reference: self.page_id.is_some(),
             starred: self.star_state(),
             light: self.page_theme.map(|theme| theme == "light"),
+            find: self.surface.is_some(),
             reload: true,
         }
     }

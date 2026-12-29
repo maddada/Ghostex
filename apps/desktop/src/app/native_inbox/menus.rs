@@ -94,6 +94,8 @@ pub(super) enum MenuPlace {
 /// What an item's ⋯ has at `place`. `key` names the item; `gone` when it was answered somewhere else; `agents_shown` when its
 /// card shows its links and numbers.
 ///
+/// `finds`: its page is there to see, so Find in page can look through it.
+///
 /// Which rows and in what order is the item's own `menu` (gx-chat-core `extras/inbox_menu.rs`), the
 /// same one its row has in the chat.
 pub(super) fn item_menu(
@@ -103,6 +105,7 @@ pub(super) fn item_menu(
     place: MenuPlace,
     gone: bool,
     agents_shown: bool,
+    finds: bool,
 ) -> Vec<Value> {
     let on_screen = place != MenuPlace::Row;
     let command = |op: &str| {
@@ -125,7 +128,7 @@ pub(super) fn item_menu(
     let done = |rows: Vec<Value>| {
         let rows = headed(rows);
         if page_on_screen && on_this_client(PageAction::Reload) {
-            add_page_on_screen_rows(rows)
+            add_page_on_screen_rows(rows, finds)
         } else {
             rows
         }
@@ -326,7 +329,15 @@ pub(super) fn done_menu(
         })
     });
     (restore.into_iter())
-        .chain(item_menu(session, row, "", MenuPlace::Row, true, false))
+        .chain(item_menu(
+            session,
+            row,
+            "",
+            MenuPlace::Row,
+            true,
+            false,
+            false,
+        ))
         .collect()
 }
 
@@ -370,7 +381,7 @@ fn page_rows(entries: &[Value], session: &SessionKey, row: &Value) -> Vec<Value>
 
 /// Puts Find in page, Export as PDF and Reload under More where the open page's own menu has them
 /// (`page_menu::more`).
-fn add_page_on_screen_rows(mut rows: Vec<Value>) -> Vec<Value> {
+fn add_page_on_screen_rows(mut rows: Vec<Value>, finds: bool) -> Vec<Value> {
     let entry = |action: PageAction, op: &str| {
         json!({
             "label": action.label(),
@@ -382,8 +393,12 @@ fn add_page_on_screen_rows(mut rows: Vec<Value>) -> Vec<Value> {
     let more = (rows.iter_mut()).find(|row| row["label"] == PageAction::More.label());
     if let Some(more) = more.and_then(|more| more["children"].as_array_mut()) {
         let mut find = entry(PageAction::Find, "findInPage");
-        find["hotkey"] = json!(page_menu::FIND_HOTKEY);
-        more.insert(0, find);
+        find["keyLabel"] = json!(crate::app::hotkeys::gpui_configured_hotkey_label(
+            page_menu::FIND_HOTKEY
+        ));
+        if finds {
+            more.insert(0, find);
+        }
         let export = (more.iter()).position(|row| row["label"] == PageAction::Export.label());
         let at = export.map_or(more.len(), |at| at + 1);
         more.insert(at, entry(PageAction::ExportPdf, "exportPagePdf"));

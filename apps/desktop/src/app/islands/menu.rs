@@ -193,7 +193,9 @@ impl IslandsStage {
                 let find = PageAction::Find;
                 let does = json!({ "do": find.name(), "content": page.id.0 });
                 let mut find = row(find.label(), "search", does);
-                find["hotkey"] = json!(FIND_HOTKEY);
+                find["keyLabel"] = json!(crate::app::hotkeys::gpui_configured_hotkey_label(
+                    FIND_HOTKEY
+                ));
                 rows.insert(0, find);
             }
             groups.push(rows);

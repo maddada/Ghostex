@@ -123,6 +123,7 @@ impl Render for PageWindowMenuDemo {
             copy_reference: true,
             starred: Some(false),
             light: Some(light),
+            find: true,
             reload: true,
             ..PageOffers::default()
         };

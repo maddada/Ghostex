@@ -647,6 +647,11 @@ impl InboxPage {
         live.view.surface.clone().filter(|_| !live.hidden)
     }
 
+    /// Whether Find in page has a page to look through.
+    pub(super) fn live_page_finds(&self) -> bool {
+        self.live_page_on_screen().is_some()
+    }
+
     /// Reload in the open item's ⋯ menu, under More.
     pub(in crate::app::native_inbox) fn reload_live_page(&mut self, cx: &mut Context<Self>) {
         if let Some(surface) = self.live_page_on_screen() {

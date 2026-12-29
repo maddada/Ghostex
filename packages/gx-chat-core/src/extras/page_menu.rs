@@ -176,7 +176,9 @@ pub struct PageOffers {
     pub starred: Option<bool>,
     /// Whether the open page is light; `None` where its theme can't be switched.
     pub light: Option<bool>,
-    /// The page is on screen, so it can be searched, loaded again and printed as a PDF.
+    /// The page can be searched: it is there to see.
+    pub find: bool,
+    /// The page is on screen, so it can be loaded again and printed as a PDF.
     pub reload: bool,
 }
 
@@ -263,7 +265,7 @@ pub fn more(offers: &PageOffers) -> Vec<PageAction> {
     // The page's theme is switched here, not on the page (CDXC:SessionChat 2026-12-06 DECISION in
     // server/src/visual_pages/kit.rs), and named by what a press does.
     let theme = offers.light.map(theme_action);
-    (offers.reload.then_some(PageAction::Find).into_iter())
+    (offers.find.then_some(PageAction::Find).into_iter())
         .chain(star)
         .chain([PageAction::Export])
         .chain(offers.reload.then_some(PageAction::ExportPdf))
