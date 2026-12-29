@@ -193,6 +193,7 @@ impl GhostexGpuiApp {
         };
         panel.ask = Some(ask);
         panel.notice.clear();
+        panel.told.clear();
         let focus = panel.focus.get_or_insert_with(|| cx.focus_handle());
         window.focus(focus, cx);
         self.native_sidebar.checks.notice = None;

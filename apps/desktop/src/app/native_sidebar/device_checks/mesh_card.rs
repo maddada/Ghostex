@@ -22,6 +22,7 @@ use crate::app::window::native_modal_kit::{
     RowSwitchA11y, RowToggle, SwitchOff, SwitchRowExt as _, SwitchShape, bind_press, draw_switch,
     own_ask_is_pin, switch_row_wash,
 };
+use crate::app::window::settings_modal::fields::steady::waiting_card;
 use crate::app::window::settings_modal::palette::SettingsPalette;
 use crate::app::window::settings_modal::tabs::remote::YOUR_COMPUTERS;
 use crate::app::window::settings_modal::tabs::remote::your_devices::{
@@ -856,14 +857,9 @@ impl GhostexGpuiApp {
             .map(|m| m.member.end.name.clone())
             .collect();
 
-        let about = shown.map(|_| self.info_note("about-mesh", "About your computers", ABOUT, cx));
         // The first row's line lies on the card's edge.
         let mut list = v_flex().w_full().px(px(20.)).mt(px(-1.));
-        // While a dialog is open, what it has to say shows there.
-        let asking = self.mesh_question().is_some() || c.removal.is_some();
-        if !c.mesh.notice.is_empty() && !asking {
-            list = list.child(warning(c.mesh.notice.clone(), "", None));
-        }
+        let mut late = vec![];
         let mut drawn: Vec<Row> = vec![];
         // The other computers with a row whose Remove ends their pairing too: the saved entry that
         // certainly is it, and its server.
@@ -874,7 +870,15 @@ impl GhostexGpuiApp {
         // The saved entries that open from the row of a computer in the mesh.
         let mut used: Vec<&str> = vec![];
         if let Some(shown) = shown {
-            list = list.children(self.mesh_warnings(shown, &members, pc.len() > 1, cx));
+            let warnings = self.mesh_warnings(shown, &members, pc.len() > 1, cx);
+            // One that comes while the page is open stands at the list's end: no row moves.
+            let on_top = c.warned.get().unwrap_or(!warnings.is_empty());
+            c.warned.set(Some(on_top));
+            if on_top {
+                list = list.children(warnings);
+            } else {
+                late = warnings;
+            }
             for (index, member) in members.iter().enumerate() {
                 let server = member.member.end.server_id.as_str();
                 let its: Vec<&str> = machines
@@ -1095,6 +1099,10 @@ impl GhostexGpuiApp {
         }
         // Each kind in the order it came: this computer first, then by name.
         drawn.sort_by_key(|row| row.place);
+        let who = |row: &Row| row.opens.clone().or_else(|| row.server.clone());
+        drawn.sort_by_cached_key(|row| {
+            place_in(&c.row_order, &who(row).unwrap_or_else(|| row.key.clone()))
+        });
         for row in drawn {
             list = list.child(self.draw_row(c, row, cx));
         }
@@ -1137,6 +1145,7 @@ impl GhostexGpuiApp {
                 list = list.child(gone(server, text(block, "name"), line, row, cx));
             }
         }
+        list = list.children(late);
         let (flashed, count) = c.search_flash;
         // The same card as the ones under it (settings_modal/tabs/remote/your_devices.rs).
         let palette = SettingsPalette::resolve(&self.gpui_native_panel_palette());
@@ -1154,6 +1163,15 @@ impl GhostexGpuiApp {
         if c.air {
             return card.into_any_element();
         }
+        self.under_its_heading(&palette, card, cx)
+    }
+
+    fn under_its_heading(
+        &self,
+        palette: &SettingsPalette,
+        card: impl IntoElement,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         v_flex()
             .w_full()
             .flex_none()
@@ -1170,10 +1188,24 @@ impl GhostexGpuiApp {
                             .text_color(palette.foreground)
                             .child(ghostex_i18n::tr("Your computers")),
                     )
-                    .children(about),
+                    .child(self.info_note("about-mesh", "About your computers", ABOUT, cx)),
             )
             .child(card)
             .into_any_element()
+    }
+
+    /// The list of `rows` computers while it is still to come.
+    pub(super) fn waiting_list(&self, rows: usize, cx: &mut Context<Self>) -> AnyElement {
+        let palette = SettingsPalette::resolve(&self.gpui_native_panel_palette());
+        let row =
+            |index: usize| row_frame().child(row_body(("waiting-computer", index)).h(px(52.)));
+        let list = v_flex()
+            .w_full()
+            .px(px(20.))
+            .mt(px(-1.))
+            .children((0..rows).map(row));
+        let card = v_flex().w_full().border_1().child(list);
+        self.under_its_heading(&palette, waiting_card(&palette, card), cx)
     }
 }
 

@@ -6,6 +6,7 @@
 //!
 //! CDXC:Settings 2026-12-28 DECISION: User (Q1-Q5 on the Devices layout page): one list of your devices instead of seven pages; the headings are "Your computers" and "Your phones" (this replaces "Phones and computers that can reach this machine" of 2026-11-10); the map stays on top of the list; whether agents may use a computer is a switch in that computer's window, and its row says "Agents off" when it is off; and one Remove ends everything between the two and lists what stops (it replaces removing a pairing, a saved connection and an agent connection each on its own).
 use super::super::super::super::native_modal_kit::*;
+use super::super::super::fields::steady::{keep_answer, last_answer};
 use super::super::super::fields::{
     ButtonSize, ButtonVariant, card_inset, settings_button_sized, settings_dialog_surface,
 };
@@ -21,6 +22,9 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+
+/// This page's name for the answers it remembers.
+const PAGE: &str = "devices";
 
 /// Whether agents may use a computer, as the user's group of computers has it.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -174,10 +178,17 @@ impl RemoteTab {
             ..windows
         };
         let rpc = self.rpc_available(cx);
-        let mut parts = YourDevices {
-            above: self.waiting_parts(&t, rpc, cx),
-            ..Default::default()
-        };
+        let mut parts = YourDevices::default();
+        // What comes while the page is open stands at its end: at the top it would push the page.
+        let needed = self.waiting_parts(&t, rpc, cx);
+        if self.on_top.is_none() && self.knows_its_devices(cx) {
+            self.on_top = Some(needed.iter().map(|(what, _)| *what).collect());
+        }
+        let on_top = self.on_top.clone().unwrap_or_default();
+        let (above, late): (Vec<_>, Vec<_>) = needed
+            .into_iter()
+            .partition(|(what, _)| on_top.contains(what));
+        parts.above = above.into_iter().map(|(_, part)| part).collect();
         // The browser has no list of its own, and changes no saved computer.
         if cfg!(ghostex_web) {
             parts.below.push(machines::machines_section(self, &t, cx));
@@ -194,6 +205,7 @@ impl RemoteTab {
             );
         }
         parts.below.extend(self.parts_below(&t, rpc, cx));
+        parts.below.extend(late.into_iter().map(|(_, part)| part));
         parts.dialogs.extend(self.dialogs(&windows, window, cx));
         parts
     }
@@ -227,7 +239,11 @@ impl RemoteTab {
             .w_full()
             .min_w_0()
             .gap(px(SECTION_GAP))
-            .children(self.waiting_parts(t, rpc, cx))
+            .children(
+                self.waiting_parts(t, rpc, cx)
+                    .into_iter()
+                    .map(|(_, part)| part),
+            )
             .child(machines::machines_section(self, t, cx))
             .children(self.computers_let_in_section(t, rpc, cx))
             .children(self.parts_below(t, rpc, cx))
@@ -242,9 +258,53 @@ impl RemoteTab {
     ) -> Vec<AnyElement> {
         let mut parts = Vec::new();
         parts.extend(self.phones_section(t, rpc, cx));
-        parts.extend(super::server_links::server_links_section(self, t, cx));
-        parts.extend(self.screen_section(t, cx));
+        // How long the lists are is known only then, and what stands under one would move.
+        let failed = self.request_error.is_some();
+        if self.knows_its_devices(cx) || failed {
+            parts.extend(super::server_links::server_links_section(self, t, cx));
+            parts.extend(self.screen_section(t, cx));
+        }
         parts
+    }
+
+    /// Whether this computer said which phones and computers it is linked with.
+    pub(crate) fn knows_its_devices(&self, cx: &gpui::App) -> bool {
+        let links = self.server_links.get("").is_some_and(|links| links.loaded);
+        !self.rpc_available(cx) || (self.paired_devices.is_some() && links)
+    }
+
+    /// The page opens with what it knew the last time, and reads it again.
+    pub(super) fn start_with_the_last_answers(&mut self) {
+        self.paired_devices = last_answer(PAGE, None, "paired");
+        self.pending_devices = last_answer(PAGE, None, "waiting").unwrap_or_default();
+        self.still_open = last_answer(PAGE, None, "still open").unwrap_or_default();
+        self.pair_again_waiting = last_answer(PAGE, None, "pair again").unwrap_or_default();
+        self.access = last_answer(PAGE, None, "access");
+        if let Some(rows) = last_answer(PAGE, None, "links") {
+            let links = self.server_links.entry(String::new()).or_default();
+            (links.rows, links.loaded) = (rows, true);
+        }
+    }
+
+    pub(super) fn keep_the_last_answers(&self) {
+        if let Some(devices) = &self.paired_devices {
+            keep_answer(PAGE, None, "paired", devices.clone());
+            keep_answer(PAGE, None, "waiting", self.pending_devices.clone());
+            keep_answer(PAGE, None, "still open", self.still_open.clone());
+            keep_answer(PAGE, None, "pair again", self.pair_again_waiting);
+        }
+        if let Some(access) = &self.access {
+            keep_answer(PAGE, None, "access", access.clone());
+        }
+        if let Some(links) = self.server_links.get("").filter(|links| links.loaded) {
+            keep_answer(PAGE, None, "links", links.rows.clone());
+        }
+    }
+
+    /// Says over the window that a press didn't work.
+    pub(super) fn say_it_failed(&self, error: &str, cx: &mut Context<Self>) {
+        self.store
+            .update(cx, |store, cx| store.toast("error", error, "", cx));
     }
 
     /// The pairings to do again, then every phone or computer that waits, with its code.
@@ -253,10 +313,11 @@ impl RemoteTab {
         t: &RemoteTokens,
         rpc: bool,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    ) -> Vec<(&'static str, AnyElement)> {
         let mut parts = Vec::new();
         if self.pair_again_waiting > 0 {
-            parts.push(pair_again::pair_again_line(t, self.pair_again_waiting, cx));
+            let line = pair_again::pair_again_line(t, self.pair_again_waiting, cx);
+            parts.push(("pair again", line));
         }
         // Without it, no phone or computer that is let in here can sign in.
         if self
@@ -265,16 +326,12 @@ impl RemoteTab {
             .is_some_and(|all| !all.is_empty())
         {
             let off = super::reach::ssh_off_line(self, t, rpc, cx).map(card_inset);
-            parts.extend(devices_section(
-                t,
-                "",
-                None,
-                None,
-                off.into_iter().collect(),
-            ));
+            let off = devices_section(t, "", None, None, off.into_iter().collect());
+            parts.extend(off.map(|off| ("ssh", off)));
         }
         let waiting = paired_devices::waiting_rows(self, t, rpc, cx);
-        parts.extend(devices_section(t, "Waiting for you", None, None, waiting));
+        let waiting = devices_section(t, "Waiting for you", None, None, waiting);
+        parts.extend(waiting.map(|waiting| ("waiting", waiting)));
         parts
     }
 

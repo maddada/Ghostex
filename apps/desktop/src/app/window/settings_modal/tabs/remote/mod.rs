@@ -226,6 +226,8 @@ pub(crate) struct RemoteTab {
     /// The window of the computer you're on is open (your_devices.rs).
     this_computer_open: bool,
     from_app: your_devices::FromApp,
+    /// What needed the user when the page was first drawn: only that stands on top.
+    on_top: Option<Vec<&'static str>>,
     /// The section and computer of a link followed since the page opened.
     followed: Option<(Option<String>, Option<String>)>,
     /// When a setup step's link last brought you to the SSH access row,
@@ -433,6 +435,7 @@ impl RemoteTab {
             kept_machine_form: None,
             this_computer_open: false,
             from_app: Default::default(),
+            on_top: None,
             followed: None,
             ssh_highlight: None,
             ssh_highlight_task: None,
@@ -452,6 +455,8 @@ impl RemoteTab {
             preview_applied: false,
             pair_again_waiting: 0,
         };
+        tab.start_with_the_last_answers();
+        cx.on_release(|tab, _| tab.keep_the_last_answers()).detach();
         tab.sync_activity(cx);
         tab.restore_open_form(window, cx);
         tab
@@ -658,7 +663,7 @@ impl RemoteTab {
                 let _ = weak.update(cx, |this, cx| {
                     this.approving_device = None;
                     if let Err(error) = outcome {
-                        this.request_error = Some(error);
+                        this.say_it_failed(&error, cx);
                     }
                     this.refresh_pending_devices(cx);
                     cx.notify();
@@ -688,7 +693,7 @@ impl RemoteTab {
             |this, result, cx| {
                 this.removing_device = None;
                 if let Err(error) = result {
-                    this.request_error = Some(error);
+                    this.say_it_failed(&error, cx);
                 }
                 this.refresh_pending_devices(cx);
                 cx.notify();
@@ -945,7 +950,7 @@ impl RemoteTab {
                         this.pending_devices = pending.unwrap_or_default();
                         this.request_error = None;
                     }
-                    Err(error) => this.request_error = Some(error),
+                    Err(error) => this.say_it_failed(&error, cx),
                 }
                 cx.notify();
             },
