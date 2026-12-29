@@ -141,7 +141,7 @@
 - **Session links in the sidebar has a new choice, Badge while open.** The number goes away once everything is merged or closed.
 - **Cmd and + makes all of Ghostex bigger** (Ctrl on Windows and Linux): menus, dialogs, Settings and every title too. Cmd and - makes it smaller, Cmd and 0 is the normal size.
 - **Spaces are tabs at the top of the sidebar.** The open one has a line under it, and the others are quieter.
-- **Many Spaces are easier to handle.** The row keeps the ones you used last, in your own order. The three dots open a list of all of them: type to find one, press Enter to open the first match, or drag one to another place.
+- **Many Spaces are easier to handle.** The row keeps the ones you used last, in your own order. The three dots open a list of all of them: type to find one, press Enter to open the first match, or drag one to another place. On the phone too.
 - **Active projects leaves out old projects.** A chat that waits for you keeps its project there for 24 hours. After that the project comes back when a chat works in it or you use it. What waits is still in the Inbox and on the project itself.
 - **A click on a project opens its coordinator** when that is its only chat, in Ghostex Flow and Classic. The arrow still folds the project, and with the keyboard Left and Right do.
 - **A small blue dot instead of a number in a circle.** It is on a chat's icon while the agent doesn't have your message yet, like the dot of an unsent draft. Point at the row to see how many messages wait. The numbers of folders, links and extensions are plain too. In the light look the dot is darker, so you can see it. On the phone too.
@@ -189,6 +189,7 @@
 - **Windows: Remote screen works where the graphics card can't be read,** such as in many virtual machines.
 - **Windows: checking a Live page no longer counts as a failed Windows sign-in.** Many checks in a row could lock your account for ten minutes.
 - **Windows: a crash report no longer opens terminal windows.**
+- **Linux: Ghostex is ready right after it opens.** With many projects and chats, or few processor cores, it could say that it was busy for up to a few minutes, because its own server started late.
 - **Linux: copy and paste no longer freeze Ghostex** while another app is slow to answer.
 - **Linux: one Codex for all Native chats, as an early try.** A new switch in Settings > Agents > Codex, off at first. With it on, open Codex chats share one program and take much less memory; when that program stops, all of them stop and come back together.
 - **Linux: closing or resizing a small window no longer freezes Ghostex** on NVIDIA cards.
