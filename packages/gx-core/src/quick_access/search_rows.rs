@@ -326,8 +326,8 @@ impl QuickAccessController {
         )
     }
 
-    /// CDXC:QuickAccess 2026-12-29 DECISION:
-    /// A previous ID hit must still match when acted on, even for Delete. Matching again by name counts.
+    /// CDXC:CommandPalette 2026-12-29 WHY:
+    /// An open menu can outlive an ID match, but the same chat may still qualify by name.
     pub(crate) fn current_hit(&self, key: &str, context: &QuickAccessContext<'_>) -> bool {
         if !self.search.id_hits.contains(key) {
             return true;
@@ -465,6 +465,8 @@ impl QuickAccessController {
                 || matches_tag_filters(tag.as_deref(), &state.tag_filters))
     }
 
+    /// CDXC:CommandPalette 2026-12-29 WHY:
+    /// Scoring an ID as a name could displace a better match or hide a result that jumps to a specific message.
     fn chat_blocks<'a>(
         &'a self,
         matcher: &Matcher<'_>,
@@ -590,9 +592,6 @@ impl QuickAccessController {
             }
             row
         };
-        // CDXC:QuickAccess 2026-12-29 DECISION:
-        // Keep the original name scores for Best match and message suppression. Exact IDs
-        // lead only inside Chats, including titles normally omitted by the name index.
         let best = named.first().map_or(0.0, |hit| hit.score);
         let mut promoted = Vec::new();
         let words = if data.settings()["showShortSessionIds"].as_bool() == Some(true) {

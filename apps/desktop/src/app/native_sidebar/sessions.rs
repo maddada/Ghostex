@@ -29,9 +29,8 @@ pub(crate) enum SessionRowPlace {
 }
 
 impl GhostexGpuiApp {
-    /// CDXC:Sessions 2026-12-29 DECISION:
-    /// The optional short ID belongs to the chat, not a function header. It precedes the whole time and status group and gives way only to visible actions.
-    /// Mask before spelling: separating the letters first would defeat Broadcast mode.
+    /// CDXC:Sessions 2026-12-29 WHY:
+    /// Spelling the ID first would break up the value that Broadcast mode needs to mask.
     pub(crate) fn sidebar_short_id(
         &self,
         row_id: &str,

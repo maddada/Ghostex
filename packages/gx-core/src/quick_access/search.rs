@@ -74,9 +74,8 @@ pub(crate) struct SearchState {
     pub(crate) exact: Vec<String>,
     /// An outstanding command can outlive the hit, even across a settings change.
     pub(crate) id_hits: Arc<BTreeSet<String>>,
-    /// CDXC:QuickAccess 2026-12-29 DECISION:
-    /// A preview issued for an ID hit keeps that chat alongside the visible rows even
-    /// when it now matches only by name, below the display or preparation limit.
+    /// CDXC:CommandPalette 2026-12-29 WHY:
+    /// A chat can still match by name below the visible results. Dropping its row could redirect the preview to the first result.
     pub(crate) previewed: BTreeSet<String>,
     /// Losing a chosen result is not the deliberate advance after Cmd+Enter.
     pub(crate) lost_choice: bool,
@@ -141,14 +140,14 @@ impl SearchState {
 
     /// `groups` in the held order, at most `cap` rows each. Rows that arrived since are added
     /// under a heading of their own at the end.
+    ///
+    /// CDXC:CommandPalette 2026-12-29 WHY:
+    /// A late ID match can extend a group past its usual limit. Separate counts for repeated headings would double-count hidden chats.
     pub(crate) fn arrange(
         &mut self,
         groups: Vec<(QuickAccessGroup, usize)>,
         had_ids: bool,
     ) -> Vec<QuickAccessGroup> {
-        // CDXC:QuickAccess 2026-12-29 DECISION:
-        // After a choice a late exact ID leads the names without evicting any of them.
-        // A repeated Chats heading still has just one count of hidden chats.
         let chats = groups.iter().find(|(g, _)| g.key == "chats");
         let total = chats.map_or(0, |(g, cap)| g.rows.len().min(*cap) + g.more as usize);
         if let (Some(held), Some((names, _))) = (&mut self.held, chats) {

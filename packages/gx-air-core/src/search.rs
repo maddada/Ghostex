@@ -92,8 +92,8 @@ impl AirSearch {
         }
     }
 
-    /// CDXC:GxAir 2026-12-29 DECISION:
-    /// A project and its chat may share a title. The ID still finds that chat, but never adds a worker.
+    /// CDXC:GxAir 2026-12-29 WHY:
+    /// A chat can share its project's title. Only the original sidebar rows identify the user's own chats.
     pub fn set_short_id_targets(&mut self, targets: HashSet<String>) -> bool {
         if self.short_id_targets == targets {
             return false;

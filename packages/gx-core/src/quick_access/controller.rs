@@ -619,8 +619,8 @@ impl QuickAccessController {
         self.command_from_window(command, None, context)
     }
 
-    /// CDXC:QuickAccess 2026-12-29 DECISION:
-    /// A later selection or menu must not redirect or cancel a valid action already issued for an ID hit.
+    /// CDXC:CommandPalette 2026-12-29 WHY:
+    /// While results are held during a gesture, the row on screen can differ from the controller's selection.
     pub fn command_from_window(
         &mut self,
         command: &Value,
