@@ -1373,6 +1373,7 @@ impl GhostexGpuiApp {
         panel.notice.clear();
         let confirmed = matches!(op, Operation::UseThisMesh(_));
         let removing = matches!(op, Operation::Remove(_));
+        let adding = matches!(op, Operation::Add(..));
         if matches!(op, Operation::Easy(_)) {
             self.main_card.easy.said_elsewhere();
         }
@@ -1406,6 +1407,7 @@ impl GhostexGpuiApp {
                 let panel = &mut app.native_sidebar.checks.mesh;
                 panel.busy = false;
                 let went = result.as_ref().map(|_| ()).map_err(String::clone);
+                let came = adding && matches!(result, Ok(Done::Said(_)));
                 match result {
                     Ok(Done::Said(done)) => {
                         panel.notice = done;
@@ -1427,6 +1429,10 @@ impl GhostexGpuiApp {
                 }
                 if removing {
                     app.left_the_group(went, cx);
+                }
+                if came {
+                    // The map shows its connection as checked too.
+                    app.recheck_remote_after_pairing(cx);
                 }
                 if confirmed {
                     let targets = app.collect_pair_remote_targets();
