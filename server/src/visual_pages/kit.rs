@@ -946,11 +946,12 @@ function inVariantOrder(els,key,tag){
     if(asked===key||(tag&&asked===tag)){var c=(node.getAttribute("data-choice")||"").trim();wanted.push([c]);if(c&&cards.indexOf(c)<0)cards.push(c);}
   });
   if(!wanted.length||(!rows&&cards.length<2))return els;
-  var ranked=els.map(function(ce,i){
+  var matched=0,ranked=els.map(function(ce,i){
     var label=labelText(ce),value=(ce.getAttribute("value")||"").trim()||label,rank=Infinity;
-    for(var w=0;w<wanted.length;w++)if(wanted[w].indexOf(value)>=0||wanted[w].indexOf(label)>=0){rank=w;break;}
+    for(var w=0;w<wanted.length;w++)if(wanted[w].indexOf(value)>=0||wanted[w].indexOf(label)>=0){rank=w;matched++;break;}
     return{ce:ce,i:i,rank:rank};
   });
+  if(!rows&&matched<2)return els;
   ranked.sort(function(a,b){return a.rank===b.rank?a.i-b.i:a.rank<b.rank?-1:1;});
   return ranked.map(function(r){return r.ce;});
 }
