@@ -56,7 +56,7 @@ use serde_json::{json, Map, Value};
 
 use crate::domain::DomainRepository;
 use crate::server::AppState;
-use presence::{now_ms, Input, Look, Use};
+use presence::{now_ms, Input, Look};
 use rules::ComputerRules;
 
 pub(crate) use peers::{answers, list_computer_states};
