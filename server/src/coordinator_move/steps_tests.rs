@@ -628,7 +628,7 @@ fn what_the_other_copy_did_meanwhile_reaches_the_one_the_user_started() {
     assert_eq!(queued[2], "The hinges are blue");
     let led = coordinators::list_remote_threads(&old.db()).expect("workers");
     for helper in [first, second, third] {
-        let times = led.iter().filter(|worker| worker.key.2 == helper.1);
+        let times = led.iter().filter(|worker| worker.key().2 == helper.1);
         assert_eq!(times.count(), 1, "{}", helper.1);
     }
 
