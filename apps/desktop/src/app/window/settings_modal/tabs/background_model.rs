@@ -95,6 +95,8 @@ pub(crate) struct BackgroundModelTab {
     picker_error: Option<String>,
     /// Daily activity counter from gxserver (`runsToday`, `errorsToday`, `lastError`, ...).
     activity: Option<Value>,
+    /// This visit's read of it came back without one.
+    activity_failed: bool,
     status_asked: bool,
     /// In-flight and most recent Test button result.
     testing: bool,
@@ -125,6 +127,15 @@ fn default_text(key: &str) -> String {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string()
+}
+
+/// The Mode row's line about today's runs.
+fn activity_hint(activity: Option<&Value>, failed: bool) -> String {
+    match activity {
+        Some(activity) => format_activity_line(activity),
+        None if failed => "Can't be read right now".to_string(),
+        None => "Reading…".to_string(),
+    }
 }
 
 fn format_activity_line(activity: &Value) -> String {
@@ -292,6 +303,7 @@ impl BackgroundModelTab {
             label_tried: None,
             picker_error: None,
             activity: last_answer("backgroundModel", None, "activity"),
+            activity_failed: false,
             status_asked: false,
             testing: false,
             test_result: None,
@@ -387,6 +399,7 @@ impl BackgroundModelTab {
             return;
         }
         self.status_asked = true;
+        self.activity_failed = false;
         let this = cx.weak_entity();
         store_gxserver_rpc(
             &self.store.clone(),
@@ -395,12 +408,17 @@ impl BackgroundModelTab {
             CALL_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
+                    // What the last visit knew makes way too: it may be another day's.
+                    page.activity = result
+                        .as_ref()
+                        .ok()
+                        .map(|answer| answer["activity"].clone())
+                        .filter(Value::is_object);
+                    page.activity_failed = page.activity.is_none();
+                    cx.notify();
                     if let Ok(answer) = result
                         && answer.is_object()
                     {
-                        if answer["activity"].is_object() {
-                            page.activity = Some(answer["activity"].clone());
-                        }
                         let agent = answer["agent"].as_str().unwrap_or_default();
                         let model = answer["model"].as_str().unwrap_or_default();
                         let effort = answer["effort"].as_str().unwrap_or_default();
@@ -408,7 +426,6 @@ impl BackgroundModelTab {
                             page.label =
                                 Some((pick_key(agent, model, effort), answer["label"].clone()));
                         }
-                        cx.notify();
                     }
                 });
             },
@@ -586,10 +603,7 @@ impl BackgroundModelTab {
             if let Some(activity) = self.activity.as_ref() {
                 keep_answer("backgroundModel", None, "activity", activity.clone());
             }
-            mode_spec = mode_spec.hint(match self.activity.as_ref() {
-                Some(activity) => format_activity_line(activity),
-                None => "Reading…".to_string(),
-            });
+            mode_spec = mode_spec.hint(activity_hint(self.activity.as_ref(), self.activity_failed));
 
             let reset: PageAction<Self> = Rc::new(|page: &mut Self, _window, cx| {
                 page.test_result = None;
@@ -988,5 +1002,22 @@ impl Render for BackgroundModelTab {
         div()
             .size_full()
             .child(settings_page(&self.store, tab, &p, blocks, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::activity_hint;
+    use serde_json::json;
+
+    #[test]
+    fn the_mode_row_reads_only_until_the_answer() {
+        assert_eq!(activity_hint(None, false), "Reading…");
+        assert_eq!(activity_hint(None, true), "Can't be read right now");
+        let activity = json!({ "runsToday": 2 });
+        assert_eq!(
+            activity_hint(Some(&activity), false),
+            "2 runs today · No errors"
+        );
     }
 }

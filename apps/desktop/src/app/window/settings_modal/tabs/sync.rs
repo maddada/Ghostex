@@ -827,6 +827,8 @@ pub(crate) mod tests {
     #[derive(Default)]
     pub(crate) struct Host {
         pub(crate) asked: Vec<(String, GxserverRpcReply)>,
+        /// What every question was asked with, the answered ones too.
+        pub(crate) sent: Vec<Value>,
         pub(crate) saved: Vec<Value>,
         pub(crate) told: Vec<String>,
     }
@@ -836,7 +838,13 @@ pub(crate) mod tests {
         let host = Rc::new(RefCell::new(Host::default()));
         let seen = host.clone();
         let commands: SettingsModalHost = Rc::new(move |command, _| match command {
-            SettingsModalCommand::GxserverRpc { path, reply, .. } => {
+            SettingsModalCommand::GxserverRpc {
+                path,
+                params,
+                reply,
+                ..
+            } => {
+                seen.borrow_mut().sent.push(params);
                 seen.borrow_mut().asked.push((path, reply));
             }
             SettingsModalCommand::SavePatch { patch, .. } => {

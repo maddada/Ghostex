@@ -10,11 +10,14 @@ use super::super::super::fields::steady::{keep_answer, last_answer};
 use super::super::super::fields::{
     ButtonSize, ButtonVariant, card_inset, settings_button_sized, settings_dialog_surface,
 };
+use super::super::super::model::SettingsTabId;
 use super::machine_dialog_list::{dialog_header, list_group, list_row, list_switch_row};
-use super::model::is_phone_platform;
+use super::model::{PairedDevice, is_phone_platform};
+use super::server_links::{LinkRow, rows_to_keep};
 use super::style::*;
 use super::{RemoteTab, SECTION_GAP, machines, pair_again, paired_devices, remote_screen};
 use crate::app::helpers::titlebar_active_text_color;
+use ghostex_gx_protocol::remote_screen::RemoteScreenStatus;
 use gpui::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
@@ -43,6 +46,15 @@ pub(crate) struct EasyFallback {
     pub(crate) locked: bool,
     /// What went wrong with the last change.
     pub(crate) error: String,
+}
+
+/// What the page asks this computer for, and draws from the last time until it answers.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Answer {
+    Paired,
+    Access,
+    Screen,
+    Links,
 }
 
 type SetAgents = Rc<dyn Fn(String, bool, &mut App)>;
@@ -100,6 +112,50 @@ impl RemoteTab {
         self.from_app = from_app;
     }
 
+    /// Whether this computer answered it since the page opened. Until then nothing that is drawn of
+    /// it can be pressed.
+    pub(super) fn is_fresh(&self, answer: Answer) -> bool {
+        self.fresh.contains(&answer)
+    }
+
+    pub(super) fn answered(&mut self, answer: Answer) {
+        self.fresh.insert(answer);
+    }
+
+    pub(super) fn set_paired_devices(&mut self, devices: Vec<PairedDevice>) {
+        self.paired_devices = Some(devices);
+        self.answered(Answer::Paired);
+    }
+
+    /// A read failed while the page draws `answer` from the last time: says so once, over the
+    /// window. Without anything to draw, or under Ways to connect, the page says it in its place.
+    pub(super) fn say_it_is_old(&mut self, answer: Answer, error: &str, cx: &mut Context<Self>) {
+        let drawn = match answer {
+            Answer::Paired => self.paired_devices.is_some(),
+            Answer::Screen => {
+                self.page == SettingsTabId::DevicesScreen && self.remote_screen.status.is_some()
+            }
+            _ => false,
+        };
+        if !drawn
+            || self.is_fresh(answer)
+            || self.page == SettingsTabId::DevicesPairing
+            || std::mem::replace(&mut self.said_old, true)
+        {
+            return;
+        }
+        let title = ghostex_i18n::tr("Can’t check right now");
+        self.store
+            .update(cx, |store, cx| store.toast("error", title, error, cx));
+    }
+
+    /// [`Self::computers_let_in`] as this computer said it since the page opened, for a question
+    /// about what stops.
+    pub(crate) fn computers_let_in_now(&self) -> Option<Vec<LetIn>> {
+        self.computers_let_in()
+            .filter(|_| self.is_fresh(Answer::Paired))
+    }
+
     /// The computers that can open this one, for the app's list. `None` until they are known.
     pub(crate) fn computers_let_in(&self) -> Option<Vec<LetIn>> {
         let devices = self.paired_devices.as_ref()?;
@@ -131,7 +187,7 @@ impl RemoteTab {
         cx: &mut Context<Self>,
     ) {
         if let Ok(devices) = super::model::read_paired_devices_result(answer) {
-            self.paired_devices = Some(devices);
+            self.set_paired_devices(devices);
             cx.notify();
         }
     }
@@ -308,37 +364,51 @@ impl RemoteTab {
 
     /// The page opens with what it knew the last time, and reads it again.
     pub(super) fn start_with_the_last_answers(&mut self) {
-        self.paired_devices = last_answer(PAGE, None, "paired");
-        self.pending_devices = last_answer(PAGE, None, "waiting").unwrap_or_default();
+        let paired: Option<Option<Vec<PairedDevice>>> = last_answer(PAGE, None, "paired");
+        self.paired_devices = paired.flatten();
         self.still_open = last_answer(PAGE, None, "still open").unwrap_or_default();
         self.pair_again_waiting = last_answer(PAGE, None, "pair again").unwrap_or_default();
         self.access = last_answer(PAGE, None, "access");
         self.easy_before = last_answer(PAGE, None, "easy connect");
-        self.remote_screen.status = last_answer(PAGE, None, "screen");
-        if let Some(rows) = last_answer(PAGE, None, "links") {
+        let screen: Option<Option<RemoteScreenStatus>> = last_answer(PAGE, None, "screen");
+        self.remote_screen.status = screen.flatten();
+        let links: Option<Option<Vec<LinkRow>>> = last_answer(PAGE, None, "links");
+        if let Some(rows) = links.flatten() {
             let links = self.server_links.entry(String::new()).or_default();
             (links.rows, links.loaded) = (rows, true);
         }
     }
 
+    /// Only what this computer said since the page opened, nothing secret, and nothing that waits
+    /// for an answer: it may have had one by the next time, and would take its place away with it.
+    /// The page then waits for what is true now.
     pub(super) fn keep_the_last_answers(&self) {
-        if let Some(devices) = &self.paired_devices {
-            keep_answer(PAGE, None, "paired", devices.clone());
-            keep_answer(PAGE, None, "waiting", self.pending_devices.clone());
+        let fresh = |answer| self.is_fresh(answer);
+        if let Some(devices) = self
+            .paired_devices
+            .as_ref()
+            .filter(|_| fresh(Answer::Paired))
+        {
+            let none_waits = self.pending_devices.is_empty();
+            let devices = none_waits.then(|| devices.clone());
+            keep_answer(PAGE, None, "paired", devices);
             keep_answer(PAGE, None, "still open", self.still_open.clone());
             keep_answer(PAGE, None, "pair again", self.pair_again_waiting);
         }
-        if let Some(access) = &self.access {
+        if let Some(access) = self.access.as_ref().filter(|_| fresh(Answer::Access)) {
             keep_answer(PAGE, None, "access", access.clone());
         }
         if let Some(status) = &self.easy_connect {
             keep_answer(PAGE, None, "easy connect", status.without_secrets());
         }
-        if let Some(status) = &self.remote_screen.status {
-            keep_answer(PAGE, None, "screen", status.clone());
+        let screen = self.remote_screen.status.as_ref();
+        if let Some(status) = screen.filter(|_| fresh(Answer::Screen)) {
+            keep_answer(PAGE, None, "screen", remote_screen::status_to_keep(status));
         }
-        if let Some(links) = self.server_links.get("").filter(|links| links.loaded) {
-            keep_answer(PAGE, None, "links", links.rows.clone());
+        // One that failed counts as loaded, too.
+        let links = self.server_links.get("");
+        if let Some(links) = links.filter(|_| fresh(Answer::Links)) {
+            keep_answer(PAGE, None, "links", rows_to_keep(&links.rows));
         }
     }
 

@@ -58,7 +58,12 @@ pub(crate) struct BrowserState {
     /// A folder's extension waiting for install consent (Install from folder…).
     pub(crate) folder_install: Option<super::folder_install::FolderInstall>,
     pub(crate) pending: HashSet<String>,
+    /// One of the two lists is on its way.
     pub(crate) loading: bool,
+    list_loading: bool,
+    catalog_loading: bool,
+    /// `installed` is this visit's own answer: a form may be filled from it.
+    pub(crate) fresh: bool,
     pub(crate) error: Option<String>,
     /// An install whose payload download failed, shown as a card with why and Try again
     /// (download_failure.rs).
@@ -78,6 +83,13 @@ pub(crate) struct BrowserState {
 /// The lists an earlier visit read, for the first frame of the next one (fields/steady.rs).
 type KnownLists = (Vec<InstalledExtension>, Option<CatalogSnapshot>);
 
+/// The two answers of one read, which come in any order.
+#[derive(Default)]
+struct ListAnswers {
+    list: Option<Result<Value, String>>,
+    catalog: Option<Result<Value, String>>,
+}
+
 impl BrowserState {
     /// What an earlier visit read, until this one's read answers.
     pub(crate) fn last_known() -> Self {
@@ -91,8 +103,75 @@ impl BrowserState {
     }
 
     fn keep_lists(&self) {
-        let lists: KnownLists = (self.installed.clone(), self.catalog.clone());
+        let installed = self.installed.iter();
+        let installed = installed.map(InstalledExtension::without_private).collect();
+        let lists: KnownLists = (installed, self.catalog.clone());
         keep_answer("extensions", None, "lists", lists);
+    }
+
+    /// Takes over what came of a read. The first time both lists show together; after that the
+    /// installed one doesn't wait for the catalog, which comes over the network.
+    fn receive(&mut self, answers: &mut ListAnswers) {
+        let first = self.catalog.is_none();
+        if first && (answers.list.is_none() || answers.catalog.is_none()) {
+            return;
+        }
+        let failed = |error: String| {
+            if error.trim().is_empty() {
+                "Extensions could not be loaded.".to_string()
+            } else {
+                error
+            }
+        };
+        if let Some(list) = answers.list.take() {
+            self.list_loading = false;
+            match list {
+                Ok(list) => {
+                    self.installed = (list["extensions"].as_array().into_iter().flatten())
+                        .map(|raw| InstalledExtension { raw: raw.clone() })
+                        .collect();
+                    sort_installed(&mut self.installed);
+                    self.fresh = true;
+                }
+                Err(error) => {
+                    self.error = Some(failed(error));
+                    if first {
+                        // On its own the catalog would offer what is installed.
+                        answers.catalog = None;
+                        self.catalog_loading = false;
+                    }
+                }
+            }
+        }
+        if let Some(catalog) = answers.catalog.take() {
+            self.catalog_loading = false;
+            match catalog {
+                Ok(catalog) => {
+                    let entries = catalog["catalog"]["extensions"].as_array();
+                    self.catalog = Some(CatalogSnapshot {
+                        entries: (entries.into_iter().flatten())
+                            .map(|raw| CatalogEntry { raw: raw.clone() })
+                            .collect(),
+                        url: catalog["url"].as_str().unwrap_or_default().to_string(),
+                    });
+                }
+                Err(error) => {
+                    self.error.get_or_insert_with(|| failed(error));
+                }
+            }
+        }
+        self.loading = self.list_loading || self.catalog_loading;
+        self.keep_lists();
+    }
+
+    /// gxserver didn't answer, so what the page shows is from an earlier visit.
+    pub(crate) fn outdated(&self) -> bool {
+        !self.fresh && !self.list_loading
+    }
+
+    /// Nothing can be changed on `id` now.
+    pub(crate) fn locked(&self, id: &str) -> bool {
+        self.pending.contains(id) || self.outdated()
     }
 
     /// Neither list was ever read: they are on their way, or they can't be read.
@@ -164,74 +243,45 @@ impl ExtensionsTab {
 
     /// `load()`: the installed registry and the catalog, together.
     pub(crate) fn load_browser(&mut self, cx: &mut Context<Self>) {
+        self.browser.error = None;
+        self.read_lists(cx);
+    }
+
+    /// Something was changed on the page. A list still on its way may be from before that and
+    /// would take the change back, so it is asked for again.
+    pub(crate) fn installed_changed(&mut self, cx: &mut Context<Self>) {
+        self.browser.keep_lists();
+        if self.browser.list_loading {
+            self.read_lists(cx);
+        }
+    }
+
+    fn read_lists(&mut self, cx: &mut Context<Self>) {
         if !self.has_transport(cx) {
             return;
         }
         self.browser.loading = true;
-        self.browser.error = None;
+        self.browser.list_loading = true;
+        self.browser.catalog_loading = true;
         self.browser.load_generation += 1;
         let generation = self.browser.load_generation;
-        let results: Rc<RefCell<(Option<Result<Value, String>>, Option<Result<Value, String>>)>> =
-            Rc::new(RefCell::new((None, None)));
+        let answers = Rc::new(RefCell::new(ListAnswers::default()));
         let this = cx.weak_entity();
         let finish = {
-            let results = results.clone();
+            let answers = answers.clone();
             move |cx: &mut gpui::App| {
-                let (list, catalog) = {
-                    let results = results.borrow();
-                    match (&results.0, &results.1) {
-                        (Some(list), Some(catalog)) => (list.clone(), catalog.clone()),
-                        _ => return,
-                    }
-                };
                 let _ = this.update(cx, |page, cx| {
-                    if page.browser.load_generation != generation {
-                        return;
+                    if page.browser.load_generation == generation {
+                        page.browser.receive(&mut answers.borrow_mut());
+                        cx.notify();
                     }
-                    page.browser.loading = false;
-                    match (list, catalog) {
-                        (Ok(list), Ok(catalog)) => {
-                            let mut installed: Vec<InstalledExtension> = list["extensions"]
-                                .as_array()
-                                .map(|items| {
-                                    items
-                                        .iter()
-                                        .map(|raw| InstalledExtension { raw: raw.clone() })
-                                        .collect()
-                                })
-                                .unwrap_or_default();
-                            sort_installed(&mut installed);
-                            page.browser.installed = installed;
-                            page.browser.catalog = Some(CatalogSnapshot {
-                                entries: catalog["catalog"]["extensions"]
-                                    .as_array()
-                                    .map(|items| {
-                                        items
-                                            .iter()
-                                            .map(|raw| CatalogEntry { raw: raw.clone() })
-                                            .collect()
-                                    })
-                                    .unwrap_or_default(),
-                                url: catalog["url"].as_str().unwrap_or_default().to_string(),
-                            });
-                            page.browser.keep_lists();
-                        }
-                        (Err(error), _) | (_, Err(error)) => {
-                            page.browser.error = Some(if error.trim().is_empty() {
-                                "Extensions could not be loaded.".to_string()
-                            } else {
-                                error
-                            });
-                        }
-                    }
-                    cx.notify();
                 });
             }
         };
         let store = self.store.clone();
         let finish = Rc::new(finish);
         {
-            let results = results.clone();
+            let answers = answers.clone();
             let finish = finish.clone();
             store_gxserver_rpc(
                 &store,
@@ -239,7 +289,7 @@ impl ExtensionsTab {
                 json!({}),
                 LIST_TIMEOUT,
                 move |result, cx| {
-                    results.borrow_mut().0 = Some(result);
+                    answers.borrow_mut().list = Some(result);
                     finish(cx);
                 },
                 cx,
@@ -251,7 +301,7 @@ impl ExtensionsTab {
             json!({}),
             LIST_TIMEOUT,
             move |result, cx| {
-                results.borrow_mut().1 = Some(result);
+                answers.borrow_mut().catalog = Some(result);
                 finish(cx);
             },
             cx,
@@ -288,7 +338,7 @@ impl ExtensionsTab {
                     match result {
                         Ok(value) => {
                             apply(page, value);
-                            page.browser.keep_lists();
+                            page.installed_changed(cx);
                         }
                         Err(error) => {
                             match super::download_failure::DownloadFailure::read(
@@ -611,4 +661,162 @@ pub(crate) fn screenshot_urls(browser: &BrowserState, entry: &CatalogEntry) -> V
         .iter()
         .filter_map(|path| catalog_asset_url(&catalog.url, path))
         .collect()
+}
+
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+mod tests {
+    use super::super::super::sync::tests::{Host, settings};
+    use super::*;
+    use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
+
+    const LIST: &str = "/api/listExtensions";
+    const CATALOG: &str = "/api/extensionsCatalog";
+
+    fn open<'a>(
+        cx: &'a mut TestAppContext,
+    ) -> (
+        Entity<ExtensionsTab>,
+        Rc<RefCell<Host>>,
+        &'a mut VisualTestContext,
+    ) {
+        let (store, host) = settings(cx);
+        let cx = cx.add_empty_window();
+        let page = cx.update(|window, cx| cx.new(|cx| ExtensionsTab::new(store, window, cx)));
+        host.borrow_mut().asked.clear();
+        page.update(cx, |page, cx| page.load_browser(cx));
+        (page, host, cx)
+    }
+
+    /// Answers the oldest open request for `path`.
+    fn answer(
+        host: &Rc<RefCell<Host>>,
+        path: &str,
+        result: Result<Value, String>,
+        cx: &mut VisualTestContext,
+    ) {
+        let at = (host.borrow().asked.iter()).position(|(asked, _)| asked == path);
+        let (_, reply) = (host.borrow_mut().asked).remove(at.expect("the request was sent"));
+        cx.update(|_, cx| reply(result, cx));
+        cx.run_until_parked();
+    }
+
+    fn extension(on: bool) -> Value {
+        json!({
+            "id": "notes",
+            "manifest": {
+                "name": "notes",
+                "title": "Notes",
+                "preferences": [
+                    { "name": "token", "title": "Token", "description": "", "type": "password", "required": true },
+                    { "name": "team", "title": "Team", "description": "", "type": "textfield", "required": true },
+                ],
+            },
+            "state": {
+                "enabled": on,
+                "preferences": { "token": "s3cret-token" },
+                "storage": { "session": "s3cret-session" },
+            },
+            "runtime": { "state": "ready", "url": "http://127.0.0.1:1/s3cret-path" },
+        })
+    }
+
+    fn list(on: bool) -> Result<Value, String> {
+        Ok(json!({ "extensions": [extension(on)] }))
+    }
+
+    fn catalog() -> Result<Value, String> {
+        Ok(json!({ "catalog": { "extensions": [] }, "url": "" }))
+    }
+
+    fn is_on(page: &Entity<ExtensionsTab>, cx: &mut VisualTestContext) -> bool {
+        page.read_with(cx, |page, _| {
+            let notes = page.browser.installed_extension("notes");
+            notes.is_some_and(|notes| notes.enabled())
+        })
+    }
+
+    #[gpui::test]
+    fn nothing_private_is_remembered(cx: &mut TestAppContext) {
+        let (page, host, cx) = open(cx);
+        answer(&host, LIST, list(true), cx);
+        answer(&host, CATALOG, catalog(), cx);
+        assert!(page.read_with(cx, |page, _| page.browser.fresh));
+
+        let kept = BrowserState::last_known();
+        assert!(!kept.fresh);
+        let notes = kept.installed_extension("notes").expect("it is remembered");
+        assert!(notes.enabled());
+        assert!(!notes.raw.to_string().contains("s3cret"));
+        assert_eq!(notes.missing_preferences(), ["team"]);
+    }
+
+    #[gpui::test]
+    fn the_installed_ones_do_not_wait_for_the_catalog_again(cx: &mut TestAppContext) {
+        let (page, host, cx) = open(cx);
+        answer(&host, LIST, list(false), cx);
+        assert!(!page.read_with(cx, |page, _| page.browser.fresh));
+        answer(&host, CATALOG, catalog(), cx);
+
+        page.update(cx, |page, cx| page.load_browser(cx));
+        answer(&host, LIST, list(true), cx);
+        assert!(is_on(&page, cx));
+        answer(&host, CATALOG, Err("no network".to_string()), cx);
+        assert!(is_on(&page, cx));
+        assert!(!page.read_with(cx, |page, _| page.browser.locked("notes")));
+    }
+
+    #[gpui::test]
+    fn a_list_from_before_a_change_does_not_take_it_back(cx: &mut TestAppContext) {
+        let (page, host, cx) = open(cx);
+        answer(&host, LIST, list(false), cx);
+        answer(&host, CATALOG, catalog(), cx);
+
+        page.update(cx, |page, cx| {
+            page.load_browser(cx);
+            page.set_extension_state("notes".to_string(), json!({ "enabled": true }), cx);
+        });
+        let changed = Ok(json!({ "extension": extension(true) }));
+        answer(&host, "/api/updateExtensionState", changed, cx);
+        assert!(is_on(&page, cx));
+        // The read from before the switch, then the one it asked for.
+        answer(&host, LIST, list(false), cx);
+        assert!(is_on(&page, cx));
+        answer(&host, LIST, list(true), cx);
+        assert!(is_on(&page, cx));
+        assert!(page.read_with(cx, |page, _| page.browser.fresh));
+        assert!(!host.borrow().asked.iter().any(|(path, _)| path == LIST));
+    }
+
+    #[gpui::test]
+    fn an_uninstalled_one_does_not_come_back(cx: &mut TestAppContext) {
+        let (page, host, cx) = open(cx);
+        answer(&host, LIST, list(true), cx);
+        answer(&host, CATALOG, catalog(), cx);
+
+        page.update(cx, |page, cx| {
+            page.load_browser(cx);
+            page.uninstall_extension("notes".to_string(), cx);
+        });
+        answer(&host, "/api/uninstallExtension", Ok(json!({})), cx);
+        answer(&host, LIST, list(true), cx);
+        assert!(page.read_with(cx, |page, _| page.browser.installed.is_empty()));
+        assert!(BrowserState::last_known().installed.is_empty());
+    }
+
+    #[gpui::test]
+    fn what_an_earlier_visit_knew_cannot_be_changed_when_the_read_fails(cx: &mut TestAppContext) {
+        let (page, host, cx) = open(cx);
+        answer(&host, LIST, list(true), cx);
+        answer(&host, CATALOG, catalog(), cx);
+
+        page.update(cx, |page, cx| {
+            page.browser = BrowserState::last_known();
+            page.load_browser(cx);
+        });
+        assert!(is_on(&page, cx));
+        assert!(!page.read_with(cx, |page, _| page.browser.locked("notes")));
+        answer(&host, LIST, Err(String::new()), cx);
+        assert!(page.read_with(cx, |page, _| page.browser.locked("notes")));
+        assert!(page.read_with(cx, |page, _| page.browser.error.is_some()));
+    }
 }

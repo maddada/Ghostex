@@ -209,7 +209,9 @@ impl AccountsTab {
                 })
                 .max();
             let failed = client.data.is_some() && !client.error.is_empty();
-            (client.busy, client.refreshing, failed, updated)
+            // After a failed read this is the way to try again.
+            let busy = client.busy && (client.answered || !failed);
+            (busy, client.refreshing, failed, updated)
         };
         const REFRESHING: &str = "Refreshing…";
         // Where the reading's age stands; the reason is at the end of the page.

@@ -24,6 +24,7 @@ use super::super::super::search::{SectionSearch, should_show_setting};
 use super::super::mac_permissions::{mac_permissions_listed, open_mac_permission};
 use super::RemoteTab;
 use super::style::*;
+use super::your_devices::Answer;
 use ghostex_gx_protocol::mac_permissions::MacPermissionId;
 use ghostex_gx_protocol::remote_screen::RemoteScreenStatus;
 use gpui::prelude::FluentBuilder as _;
@@ -141,11 +142,15 @@ impl RemoteTab {
             cx,
             |this, answer, cx| {
                 this.remote_screen.answered = true;
+                let status: Result<RemoteScreenStatus, String> = answer
+                    .and_then(|value| serde_json::from_value(value).map_err(|e| e.to_string()));
+                if let Err(error) = &status {
+                    this.say_it_is_old(Answer::Screen, error, cx);
+                }
                 // An older gxserver has no Remote screen: the row then shows its switch only.
-                if let Ok(status) = answer
-                    .and_then(|value| serde_json::from_value(value).map_err(|e| e.to_string()))
-                {
+                if let Ok(status) = status {
                     this.remote_screen.status = Some(status);
+                    this.answered(Answer::Screen);
                     this.refresh_remote_screen_mic_if_shown(cx);
                     // The preview binary's Remote screen states scroll to the row once its rows
                     // are laid out (mod.rs `apply_preview_state`).
@@ -231,6 +236,22 @@ impl RemoteTab {
             },
         );
     }
+}
+
+/// What the page may remember of `status`: the fields it draws and no others. `None` while somebody
+/// uses the screen, which may be over the next time. The page then waits for the answer.
+pub(super) fn status_to_keep(status: &RemoteScreenStatus) -> Option<RemoteScreenStatus> {
+    let in_use = status.running || status.agent_active;
+    (!in_use).then(|| RemoteScreenStatus {
+        enabled: status.enabled,
+        helper_installed: status.helper_installed,
+        helper_download: status.helper_download.clone(),
+        platform: status.platform.clone(),
+        portal_token_saved: status.portal_token_saved,
+        permissions: status.permissions,
+        approved_devices: status.approved_devices.clone(),
+        ..Default::default()
+    })
 }
 
 /// Who sees or uses the screen right now, under its switch; `None` while nobody does.
@@ -637,7 +658,7 @@ fn capture_row(
                 "remote-screen-reset-permission",
                 "Reset permission",
                 tab.remote_screen.resetting,
-                false,
+                !tab.is_fresh(Answer::Screen),
                 None,
                 |tab: &mut RemoteTab, _window, cx| tab.reset_remote_screen_permission(cx),
                 cx,
@@ -790,7 +811,7 @@ fn approved_device_rows(
                 format!("remote-screen-remove-{}", device.device_id),
                 "Remove",
                 removing,
-                false,
+                !tab.is_fresh(Answer::Screen),
                 None,
                 move |tab: &mut RemoteTab, _window, cx| {
                     tab.remove_remote_screen_device(device_id.clone(), cx)
@@ -933,4 +954,26 @@ fn turn_on_panel(
             ))
             .into_any_element(),
     )
+}
+
+#[cfg(test)]
+mod remembered_tests {
+    use super::*;
+
+    #[test]
+    fn only_what_the_page_draws_is_remembered_and_nothing_of_a_running_view() {
+        let mut status: RemoteScreenStatus = serde_json::from_value(json!({
+            "enabled":true,"helperInstalled":true,"platform":"macos","viewerDeviceId":"device-1",
+            "viewers":[{"leaseId":"lease-1","deviceName":"Phone","startedAtMs":1,"expiresAtMs":2}],
+            "approvedDevices":[{"deviceId":"device-2","deviceName":"Tablet","approvedAtMs":1}],
+        }))
+        .unwrap();
+        let kept = status_to_keep(&status).unwrap();
+        assert_eq!(kept.approved_devices[0].device_name, "Tablet");
+        assert_eq!(kept.platform, "macos");
+        let all = serde_json::to_string(&kept).unwrap();
+        assert!(!all.contains("lease-1") && !all.contains("device-1"));
+        status.running = true;
+        assert!(status_to_keep(&status).is_none());
+    }
 }

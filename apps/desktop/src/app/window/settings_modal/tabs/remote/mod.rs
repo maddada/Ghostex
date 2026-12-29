@@ -83,6 +83,7 @@ use std::rc::Rc;
 use std::time::Duration;
 use style::RemoteTokens;
 pub(crate) use tailscale::{TAILSCALE_OFF_NOTE, TailscaleCheck, tailscale_checklist_of_status};
+use your_devices::Answer;
 
 /// A request timeout for the polls and quick actions.
 const RPC_TIMEOUT: Duration = Duration::from_secs(15);
@@ -233,6 +234,10 @@ pub(crate) struct RemoteTab {
     under_the_phones: Option<Vec<&'static str>>,
     /// The parts whose height is known since the page opened ([`Self::stands`]).
     stood: std::collections::HashSet<&'static str>,
+    /// What this computer answered since the page opened.
+    fresh: std::collections::HashSet<Answer>,
+    /// It was said that what the page draws is from the last time.
+    said_old: bool,
     /// Easy Connect as the last opening knew it, only to draw it until it answers: without its
     /// token and keys.
     easy_before: Option<TailcatStatus>,
@@ -446,6 +451,8 @@ impl RemoteTab {
             on_top: None,
             under_the_phones: None,
             stood: Default::default(),
+            fresh: Default::default(),
+            said_old: false,
             easy_before: None,
             followed: None,
             ssh_highlight: None,
@@ -724,7 +731,7 @@ impl RemoteTab {
                     this.pending_devices = read_pending_devices(&value);
                     this.still_open = model::read_still_open(&value);
                     if let Ok(devices) = read_paired_devices_result(&value) {
-                        this.paired_devices = Some(devices);
+                        this.set_paired_devices(devices);
                     }
                     cx.notify();
                 }
@@ -746,9 +753,10 @@ impl RemoteTab {
             RPC_TIMEOUT,
             cx,
             |this, answer, cx| {
-                let waiting = answer
-                    .map(|answer| pair_again::waiting_of(&answer))
-                    .unwrap_or(0);
+                // A read that failed says nothing about them.
+                let Ok(waiting) = answer.map(|answer| pair_again::waiting_of(&answer)) else {
+                    return;
+                };
                 if this.pair_again_waiting != waiting {
                     this.pair_again_waiting = waiting;
                     cx.notify();
@@ -765,6 +773,7 @@ impl RemoteTab {
             {
                 Err(error) => {
                     this.slow_in_flight = false;
+                    this.say_it_is_old(Answer::Paired, &error, cx);
                     this.request_error = Some(error);
                     cx.notify();
                 }
@@ -784,11 +793,15 @@ impl RemoteTab {
                                 }
                                 tailscale::contribute_known_values(&access);
                                 this.access = Some(access);
-                                this.paired_devices = Some(devices);
+                                this.answered(Answer::Access);
+                                this.set_paired_devices(devices);
                                 this.pending_devices = pending.unwrap_or_default();
                                 this.still_open = still_open.unwrap_or_default();
                             }
-                            Err(error) => this.request_error = Some(error),
+                            Err(error) => {
+                                this.say_it_is_old(Answer::Paired, &error, cx);
+                                this.request_error = Some(error);
+                            }
                         }
                         cx.notify();
                     },
@@ -956,7 +969,7 @@ impl RemoteTab {
                 let still_open = result.as_ref().ok().map(model::read_still_open);
                 match result.and_then(|value| read_paired_devices_result(&value)) {
                     Ok(devices) => {
-                        this.paired_devices = Some(devices);
+                        this.set_paired_devices(devices);
                         this.still_open = still_open.unwrap_or_default();
                         this.pending_devices = pending.unwrap_or_default();
                         this.request_error = None;

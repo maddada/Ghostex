@@ -42,6 +42,8 @@ pub(crate) struct YearSignIn {
     pub(super) answer: Option<YearSignInResult>,
     /// gxserver answered, or said why it can't.
     answered: bool,
+    /// This visit has read it itself: what an earlier one read is only drawn.
+    read: bool,
     read_at: Option<Instant>,
     /// Computers are asked in the background, so what they said is only in the second answer.
     reads: u32,
@@ -72,6 +74,26 @@ impl YearSignIn {
             answered: last_answer(PAGE, None, YEAR_ANSWERED).unwrap_or_default(),
             ..Self::default()
         }
+    }
+
+    /// The page opened again. An answer that isn't read again so soon still counts.
+    pub(super) fn visit(&mut self) {
+        self.read &= self.just_read();
+    }
+
+    fn just_read(&self) -> bool {
+        self.read_at
+            .is_some_and(|at| at.elapsed() < READ_AGAIN_AFTER)
+    }
+
+    /// Nothing can be pressed: a change is being saved, or this visit hasn't read it yet.
+    pub(super) fn held(&self) -> bool {
+        self.changing || !self.read
+    }
+
+    /// Why this visit could not read it, for the places that still show an earlier answer.
+    pub(super) fn unread_reason(&self) -> Option<String> {
+        self.failed.clone().filter(|_| !self.read)
     }
 
     /// Forgets the ticks of the screen that was open.
@@ -186,11 +208,7 @@ impl AccountsTab {
     /// Reads how it stands unless that was just done. Only this computer's accounts can be set up
     /// here: Claude's page opens in the browser of the computer whose accounts these are.
     pub(super) fn read_year(&mut self, cx: &mut Context<Self>) {
-        let fresh = self
-            .year
-            .read_at
-            .is_some_and(|at| at.elapsed() < READ_AGAIN_AFTER);
-        if fresh || self.year.changing || self.client.read(cx).machine().is_some() {
+        if self.year.just_read() || self.year.changing || self.client.read(cx).machine().is_some() {
             return;
         }
         self.ask_year(json!({ "operation": "longTokenWizard" }), cx);
@@ -245,8 +263,8 @@ impl AccountsTab {
                 Err(_) => return,
             },
             Err(error) => {
-                // The next read says why a read failed.
-                if operation != "longTokenWizard" {
+                // Once this visit has read it, the next read says why one failed.
+                if operation != "longTokenWizard" || !self.year.read {
                     self.year.failed = Some(error);
                 }
                 return;
@@ -272,6 +290,10 @@ impl AccountsTab {
         }
         keep_answer(PAGE, None, YEAR, kept);
         self.year.answer = Some(answer);
+        if !self.year.read {
+            self.year.read = true;
+            self.year.failed = None;
+        }
         match operation {
             "longTokenWizardStart" | "longTokenWizardAgain" => {
                 self.year

@@ -170,6 +170,19 @@ fn note_proven_keys(asked: &[Option<String>], reports: &[(String, Result<Value, 
     }
 }
 
+/// The reports as the page may remember them: a computer's proof of its key is noted when it comes
+/// in ([`note_proven_keys`]), and nothing draws it.
+fn without_proofs(
+    mut reports: Vec<(String, Result<Value, String>)>,
+) -> Vec<(String, Result<Value, String>)> {
+    for (_, report) in &mut reports {
+        if let Ok(Value::Object(report)) = report {
+            report.remove("computerKey");
+        }
+    }
+    reports
+}
+
 impl Checks {
     /// After a check: the evidence folds away once nothing fails (W593, Q1833).
     fn note_failures(&mut self) {
@@ -252,7 +265,7 @@ impl GhostexGpuiApp {
             #[cfg(not(ghostex_web))]
             uses: last.uses.known(),
             sources: last.sources,
-            reports: last.reports,
+            reports: without_proofs(last.reports),
             trouble: last.trouble,
             ..Default::default()
         };

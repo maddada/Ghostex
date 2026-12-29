@@ -187,6 +187,10 @@ impl GhostexGpuiApp {
         if panel.busy {
             return;
         }
+        if panel.old {
+            self.native_sidebar.checks.notice = Some("Can’t check right now".into());
+            return cx.notify();
+        }
         let leaves = match &ask {
             Ask::Add(new, _, None, _) if new.target.is_some() => Some(new.clone()),
             _ => None,

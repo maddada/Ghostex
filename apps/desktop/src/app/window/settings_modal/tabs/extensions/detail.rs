@@ -8,8 +8,8 @@ use super::super::super::catalog::SettingOption;
 use super::super::super::fields::RowControl;
 use super::super::super::fields::{
     FieldStates, SizedButtonSize, SizedButtonVariant, settings_icon, settings_select,
-    settings_sized_button, settings_square_button, settings_text_input, small_switch_control,
-    stock_segmented, switch_control,
+    settings_sized_button, settings_square_button, settings_text_input_with_disabled,
+    small_switch_control, stock_segmented, switch_control,
 };
 use super::super::super::palette::SettingsPalette;
 use super::ExtensionsTab;
@@ -21,6 +21,7 @@ use super::data::{
     preference_values,
 };
 use super::place::{INSTALLED_PLACE_LINE, open_button};
+use super::preferences_draft::PreferencesDraft;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -307,7 +308,8 @@ impl ExtensionsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = extension.id();
-        let pending = self.browser.pending.contains(&id);
+        let pending = self.browser.locked(&id);
+        let outdated = self.browser.outdated();
         let icon_bytes = self.extension_icon(&id, &extension.icon(), cx);
         let has_source = self.has_transport(cx) && !extension.icon().is_empty();
         let header = self.detail_header(
@@ -326,15 +328,18 @@ impl ExtensionsTab {
             cx,
         );
         let definitions = extension.preferences();
-        // `useState(() => preferenceValues(definitions, stored))`, reset when the stored values change.
-        let stored = preference_values(&definitions, &extension.stored_preferences());
-        let draft = match &self.preferences_draft {
-            Some((draft_id, draft)) if *draft_id == id => draft.clone(),
-            _ => {
-                self.preferences_draft = Some((id.clone(), stored.clone()));
-                stored.clone()
+        // What the app remembers of an earlier visit has no values: they come with this one's list.
+        let waits = !self.browser.fresh;
+        self.preferences_draft.take_if(|draft| draft.id != id);
+        if !waits {
+            let read = preference_values(&definitions, &extension.stored_preferences());
+            match &mut self.preferences_draft {
+                Some(draft) => draft.follow(read),
+                None => self.preferences_draft = Some(PreferencesDraft::new(id.clone(), read)),
             }
-        };
+        }
+        let draft = self.preferences_draft.as_ref();
+        let draft = draft.map_or_else(Map::new, |draft| draft.values().clone());
         let mut main: Vec<AnyElement> = Vec::new();
         if extension.is_terminal_pane() {
             let control = {
@@ -347,7 +352,7 @@ impl ExtensionsTab {
                         ("tab".to_string(), "New tab".to_string()),
                     ],
                     Some(extension.terminal_placement().as_str()),
-                    false,
+                    outdated,
                     false,
                     move |page: &mut Self, value, _window, cx| {
                         page.set_extension_state(
@@ -394,7 +399,7 @@ impl ExtensionsTab {
                     "extension-placement",
                     &options,
                     Some(extension.placement().as_str()),
-                    false,
+                    outdated,
                     false,
                     move |page: &mut Self, value, _window, cx| {
                         page.set_extension_state(id.clone(), json!({ "placement": value }), cx)
@@ -421,8 +426,21 @@ impl ExtensionsTab {
             );
         }
         if !definitions.is_empty() {
-            let missing = missing_required_preferences(&definitions, &draft);
-            let form = self.render_preferences_form(p, &id, &definitions, &draft, window, cx);
+            let missing = if waits {
+                extension.missing_preferences()
+            } else {
+                missing_required_preferences(&definitions, &draft)
+            };
+            let form = self.render_preferences_form(
+                p,
+                &id,
+                &definitions,
+                &draft,
+                &missing,
+                waits,
+                window,
+                cx,
+            );
             let save = {
                 let id = id.clone();
                 settings_sized_button(
@@ -433,15 +451,15 @@ impl ExtensionsTab {
                     None,
                     SizedButtonVariant::Outline,
                     SizedButtonSize::Sm,
-                    pending || !missing.is_empty(),
+                    pending || waits || !missing.is_empty(),
                     None,
                     move |page: &mut Self, _window, cx| {
-                        let values = page
-                            .preferences_draft
-                            .as_ref()
-                            .filter(|(draft_id, _)| *draft_id == id)
-                            .map(|(_, values)| values.clone())
-                            .unwrap_or_default();
+                        let draft = page.preferences_draft.as_ref();
+                        let draft = draft.filter(|draft| draft.id == id);
+                        let values = draft.map_or_else(Map::new, |draft| draft.changed());
+                        if values.is_empty() {
+                            return;
+                        }
                         page.set_extension_state(
                             id.clone(),
                             json!({ "preferences": Value::Object(values) }),
@@ -693,17 +711,19 @@ impl ExtensionsTab {
             .into_any_element()
     }
 
-    /// `PreferencesForm`.
+    /// `PreferencesForm`. While it `waits` for its values it is dimmed and takes no input.
+    #[allow(clippy::too_many_arguments)]
     fn render_preferences_form(
         &mut self,
         p: &SettingsPalette,
         extension_id: &str,
         definitions: &[Preference],
         values: &Map<String, Value>,
+        missing: &[String],
+        waits: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let missing = missing_required_preferences(definitions, values);
         let mut fields: Vec<AnyElement> = Vec::new();
         for definition in definitions {
             let invalid = missing.contains(&definition.name);
@@ -727,7 +747,7 @@ impl ExtensionsTab {
                         SharedString::from(format!("preference-{extension_id}-{name}")),
                         definition.title.clone(),
                         value.as_bool() == Some(true),
-                        false,
+                        waits,
                         None,
                         move |page: &mut Self, next, _window, cx| {
                             page.set_preference(&name, json!(next), cx)
@@ -756,7 +776,7 @@ impl ExtensionsTab {
                         &options,
                         &preference_string(Some(&value)),
                         None,
-                        false,
+                        waits,
                         None,
                         move |page: &mut Self, next, _window, cx| {
                             page.set_preference(&name, json!(next), cx)
@@ -798,7 +818,15 @@ impl ExtensionsTab {
                         window,
                         cx,
                     );
-                    settings_text_input(p, &input, None, false, window, cx)
+                    let input = settings_text_input_with_disabled(
+                        p, &input, None, false, waits, window, cx,
+                    );
+                    div()
+                        .w_full()
+                        .flex()
+                        .when(waits, |this| this.opacity(0.5))
+                        .child(input)
+                        .into_any_element()
                 }
             };
             let label = h_flex()
@@ -843,8 +871,12 @@ impl ExtensionsTab {
     }
 
     fn set_preference(&mut self, name: &str, value: Value, cx: &mut Context<Self>) {
-        if let Some((_, draft)) = self.preferences_draft.as_mut() {
-            draft.insert(name.to_string(), value);
+        // A field that is only filled anew says so too.
+        if !self.browser.fresh {
+            return;
+        }
+        if let Some(draft) = self.preferences_draft.as_mut() {
+            draft.set(name, value);
             cx.notify();
         }
     }
