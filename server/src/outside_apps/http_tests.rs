@@ -1,7 +1,9 @@
 //! Who may open the door and connect an app, and that closing always works. The service here uses
 //! an own address on a free port, so nothing reaches a tunnel.
 
-use super::super::sign_in::PageAnswer;
+use super::super::door;
+use super::super::oauth::SignIn;
+use super::super::sign_in::{PageAnswer, Picked, Redeemed, SignIns};
 use super::super::store::Store;
 use super::*;
 
@@ -89,6 +91,12 @@ impl Rig {
 
     /// The characters and the page's secret of an app that began to sign in.
     fn begun(&self) -> (String, String) {
+        let (_, code, secret) = self.begun_by();
+        (code, secret)
+    }
+
+    /// As [`Self::begun`], with the app's own id first.
+    fn begun_by(&self) -> (String, String, String) {
         let key = self
             .service
             .runtime
@@ -112,7 +120,7 @@ impl Rig {
         let sign_in = sign_in.ok().unwrap();
         let begun = (self.service.runtime).sign_ins(|all| all.begin(sign_in, now_ms()));
         let begun = begun.unwrap();
-        (begun.code, begun.page_secret)
+        (client.id, begun.code, begun.page_secret)
     }
 
     fn app(&self) -> Value {
@@ -277,6 +285,60 @@ async fn a_window_without_a_new_app_leaves_nothing_open() {
     rig.ask(&owner(), close).await.unwrap();
     rig.service.look_after().await;
     assert_eq!(rig.service.read()["on"], json!(true));
+}
+
+/// An app whose code was used this moment and that isn't stored yet.
+async fn between_code_and_list(rig: &Rig) -> (String, SignIn, Picked) {
+    let window = rig.window().await;
+    let pick = json!({ "op": "pick", "windowId": window, "level": "look", "projects": "all" });
+    rig.ask(&owner(), pick).await.unwrap();
+    let (client, typed, secret) = rig.begun_by();
+    let yes = json!({ "op": "decide", "windowId": window, "code": typed, "yes": true });
+    rig.ask(&owner(), yes).await.unwrap();
+    let runtime = &rig.service.runtime;
+    let PageAnswer::Go(location) = runtime.sign_ins(|all| all.page(&secret, now_ms())) else {
+        panic!("the page doesn't go on");
+    };
+    let location = url::Url::parse(&location).unwrap();
+    let code = location.query_pairs().find(|(name, _)| name == "code");
+    let code = code.unwrap().1.into_owned();
+    let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+    let used = |all: &mut SignIns| all.redeem(&code, &client, None, verifier, "app-1", now_ms());
+    let Redeemed::Good { sign_in, picked } = runtime.sign_ins(used) else {
+        panic!("the code is good");
+    };
+    (code, sign_in, picked)
+}
+
+#[tokio::test]
+async fn the_door_stays_open_while_the_first_app_is_stored() {
+    let rig = rig();
+    let (code, sign_in, picked) = between_code_and_list(&rig).await;
+    rig.service.look_after().await;
+    assert_eq!(rig.service.read()["on"], json!(true));
+    let runtime = &rig.service.runtime;
+    let tokens = door::let_in(runtime, &code, "app-1".into(), sign_in, picked, now_ms());
+    assert!(tokens.is_ok());
+    rig.service.look_after().await;
+    let after = rig.service.read();
+    assert_eq!(
+        (&after["on"], &after["apps"][0]["id"]),
+        (&json!(true), &json!("app-1"))
+    );
+}
+
+#[tokio::test]
+async fn off_keeps_out_an_app_that_is_just_being_stored() {
+    let rig = rig();
+    let (code, sign_in, picked) = between_code_and_list(&rig).await;
+    rig.ask(&owner(), json!({ "op": "off" })).await.unwrap();
+    let runtime = &rig.service.runtime;
+    let tokens = door::let_in(runtime, &code, "app-1".into(), sign_in, picked, now_ms());
+    assert_eq!(tokens.err().map(|no| no.error), Some("invalid_grant"));
+    assert_eq!(rig.service.read()["apps"], json!([]));
+    // Nor is it on the disk, to come back with a restart.
+    let store = Store::load(rig.folder.path());
+    assert_eq!(store.read(|apps| apps.apps().count()), 0);
 }
 
 #[tokio::test]

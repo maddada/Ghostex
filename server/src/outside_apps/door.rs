@@ -22,10 +22,10 @@ use tokio::net::TcpListener;
 use tokio::sync::{watch, Semaphore};
 use tokio::time::timeout;
 
-use super::oauth::{self, Params, Refusal, SignInError};
+use super::oauth::{self, Params, Refusal, SignIn, SignInError};
 use super::page::{self, Page};
 use super::service::now_ms;
-use super::sign_in::{NotBegun, PageAnswer, Redeemed, SignIns};
+use super::sign_in::{NotBegun, PageAnswer, Picked, Redeemed, SignIns};
 use crate::server::AppState;
 
 use super::store::{Closing, NewTokens, OutsideApp, Refreshed, Store, Tokens, ACCESS_MS};
@@ -585,8 +585,6 @@ fn trade(runtime: &Runtime, origin: &str, asked: &Asked, now: i64) -> Result<New
             "Not this computer's address.",
         ));
     }
-    let no_good = || oauth::refusal("invalid_grant", "Sign in again.");
-    let later = || oauth::refusal(LATER, "Try again in a moment.");
     match get("grant_type") {
         "authorization_code" => {
             let (code, client_id) = (get("code"), get("client_id"));
@@ -594,40 +592,16 @@ fn trade(runtime: &Runtime, origin: &str, asked: &Asked, now: i64) -> Result<New
             let id: String = oauth::random_token().chars().take(12).collect();
             let redeemed =
                 runtime.sign_ins(|all| all.redeem(code, client_id, redirect, verifier, &id, now));
-            let (sign_in, picked) = match redeemed {
-                Redeemed::Good { sign_in, picked } => (sign_in, picked),
+            match redeemed {
+                Redeemed::Good { sign_in, picked } => {
+                    let_in(runtime, code, id, sign_in, picked, now)
+                }
                 Redeemed::Again { app_id } => {
                     copy_used(runtime, app_id, None);
-                    return Err(no_good());
+                    Err(no_good())
                 }
-                Redeemed::Invalid => return Err(no_good()),
-            };
-            let app = OutsideApp {
-                id: id.clone(),
-                name: sign_in.client.name.clone(),
-                kind: picked.kind,
-                return_host: oauth::return_host(&sign_in.redirect),
-                client_id: sign_in.client.id,
-                level: picked.level,
-                projects: picked.projects,
-                enabled: true,
-                connected_at_ms: now,
-                last_used_at_ms: None,
-                tokens: Tokens::default(),
-                later: serde_json::Map::new(),
-            };
-            let name = app.name.clone();
-            let Ok(added) = runtime.store.change(|apps| apps.add(app, now)) else {
-                runtime.sign_ins(|all| all.give_back(code));
-                return Err(later());
-            };
-            let tokens = added.ok_or_else(no_good)?;
-            if runtime.sign_ins(|all| all.was_copied(code)) {
-                copy_used(runtime, id, Some(name));
-                return Err(no_good());
+                Redeemed::Invalid => Err(no_good()),
             }
-            (runtime.tell)(Note::Connected { app_id: id, name });
-            Ok(tokens)
         }
         "refresh_token" => {
             let (refresh, client_id) = (get("refresh_token"), get("client_id"));
@@ -652,6 +626,61 @@ fn trade(runtime: &Runtime, origin: &str, asked: &Asked, now: i64) -> Result<New
             "Use authorization_code or refresh_token.",
         )),
     }
+}
+
+fn no_good() -> Refusal {
+    oauth::refusal("invalid_grant", "Sign in again.")
+}
+
+fn later() -> Refusal {
+    oauth::refusal(LATER, "Try again in a moment.")
+}
+
+/// Stores the app whose code was just used, and gives it its first tokens.
+pub(super) fn let_in(
+    runtime: &Runtime,
+    code: &str,
+    id: String,
+    sign_in: SignIn,
+    picked: Picked,
+    now: i64,
+) -> Result<NewTokens, Refusal> {
+    let app = OutsideApp {
+        id: id.clone(),
+        name: sign_in.client.name.clone(),
+        kind: picked.kind,
+        return_host: oauth::return_host(&sign_in.redirect),
+        client_id: sign_in.client.id,
+        level: picked.level,
+        projects: picked.projects,
+        enabled: true,
+        connected_at_ms: now,
+        last_used_at_ms: None,
+        tokens: Tokens::default(),
+        later: serde_json::Map::new(),
+    };
+    let name = app.name.clone();
+    let is_on = || runtime.store.read(|apps| apps.on);
+    let Ok(added) = runtime.store.change(|apps| apps.add(app, now)) else {
+        if !is_on() {
+            return Err(no_good());
+        }
+        runtime.sign_ins(|all| all.give_back(code));
+        return Err(later());
+    };
+    let tokens = added.ok_or_else(no_good)?;
+    // Switched off meanwhile: it doesn't come in with the next On. Looked at only now, since an Off
+    // that comes while the app is written counts at the end of that.
+    if !is_on() {
+        let _ = runtime.store.close(Closing::Remove(id));
+        return Err(no_good());
+    }
+    if runtime.sign_ins(|all| all.was_copied(code)) {
+        copy_used(runtime, id, Some(name));
+        return Err(no_good());
+    }
+    (runtime.tell)(Note::Connected { app_id: id, name });
+    Ok(tokens)
 }
 
 /// Signs the app out (again, if the store already did) and tells the user.
