@@ -1,0 +1,48 @@
+#!/bin/bash
+# cef-try.sh   on GitHub's throwaway Mac: the signed app of a build-only run downloads its Browser part (CEF) by itself, unpacks it, shows a page, and shows it again after a restart.
+# The part isn't published yet, so this Mac serves it to itself over https, with a certificate made here that only curl is told about. No signing key, no keychain, nothing published.
+set -uo pipefail
+[ "${GITHUB_ACTIONS:-}" = true ] || { echo "only on GitHub's Mac: it uses the normal Applications and data folders"; exit 2; }
+HERE="$(cd "$(dirname "$0")" && pwd)"; W="$RUNNER_TEMP/w14"; OUT="$W/out"; APP=/Applications/Ghostex.app; S="$HOME/Library/Application Support/Ghostex"; LG="$HOME/Library/Logs/Ghostex"; TEAM=KTKP595G3B
+cli() { "$APP/Contents/Resources/Web/gxserver/bin/ghostex" "$@"; }; mkdir -p "$OUT" "$W/www" "$W/tls" "$S/State"; bad=0
+say() { echo "$*" | tee -a "$OUT/report.txt"; }; ok() { if [ "$1" = 0 ]; then say "PASS  $2"; else say "FAIL  $2"; bad=1; fi; }
+[ ! -e "$APP" ] || { say "STOP: there is a Ghostex on this Mac already"; exit 1; }
+cat "$W/commit.txt" >>"$OUT/report.txt"; say "macOS $(sw_vers -productVersion) $(uname -m)"
+dmg="$(find "$W/got" -name '*.dmg' | head -1)"; hdiutil attach -quiet -nobrowse -readonly -mountpoint "$W/mnt" "$dmg" </dev/null; ditto "$W"/mnt/*.app "$APP"; hdiutil detach -quiet "$W/mnt"
+# 1. the app: signed for release, no CEF inside, no CEF in its data folders
+codesign -d --verbose=4 "$APP" >"$OUT/app-signature.txt" 2>&1; grep -q "^Authority=Developer ID Application" "$OUT/app-signature.txt" && grep -q "^TeamIdentifier=$TEAM$" "$OUT/app-signature.txt" && grep -q "^CodeDirectory .*(.*runtime" "$OUT/app-signature.txt"; ok $? "1a the app is signed with our Developer ID, team $TEAM, hardened runtime"
+codesign --verify --deep --strict "$APP"; ok $? "1b the app is unchanged"
+[ -z "$(find "$APP" -name 'Chromium Embedded Framework*')" ]; ok $? "1c no CEF inside the app"
+part() { find "$S" "$HOME/Library/Caches/Ghostex" "$HOME/.local/share/ghostex" -type d -path '*components/cef/*' -name 'Chromium Embedded Framework.framework' -not -path '*staging*' 2>/dev/null | head -1; }
+[ -z "$(part)" ]; ok $? "1d no CEF in the data folders before the first start"
+# 2. the part's own address, for curl only
+( cd "$W/tls"; openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=W14 test" -keyout ca.key -out ca.crt; openssl req -newkey rsa:2048 -nodes -subj /CN=localhost -keyout s.key -out s.csr; printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' >ext; openssl x509 -req -in s.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -extfile ext -out s.crt; cat s.crt s.key >both.pem ) >/dev/null 2>&1
+cat /etc/ssl/cert.pem "$W/tls/ca.crt" >"$W/tls/all.crt"; echo "cacert = \"$W/tls/all.crt\"" >>"$HOME/.curlrc"; echo ok >"$W/mode"; : >"$OUT/asked-for.txt"
+nohup /usr/bin/python3 -I "$HERE/parts-tls.py" 58991 "$W/got" "$W/mode" "$OUT/asked-for.txt" "$W/tls/both.pem" >"$W/parts.log" 2>&1 </dev/null &
+for x in GHOSTEX_TELEMETRY_DISABLED=1 GHOSTEX_AGENT_SKILLS_REMOTE=off GHOSTEX_CRASH_REPORT_DRY_RUN=1 GHOSTEX_ON_DEMAND_BASE_URL=https://localhost:58991; do export "$x"; launchctl setenv "${x%%=*}" "${x#*=}"; done
+asked() { grep -c ' here /cef-' "$OUT/asked-for.txt"; }
+# the page calls back when it has really run in the browser
+printf '<!doctype html><title>Signed try</title><body style="background:#0b6;color:#fff;font:48px sans-serif"><h1>Shown by the downloaded Browser part</h1><p id=u></p><script>u.textContent=navigator.userAgent;fetch("/shown-"+location.search.slice(1)+"?"+encodeURIComponent(navigator.userAgent))</script>' >"$W/www/index.html"
+nohup /usr/bin/python3 -m http.server 58993 --bind 127.0.0.1 --directory "$W/www" >"$OUT/page-requests.txt" 2>&1 </dev/null &
+echo seen >"$S/State/flow-hello-v1"; cp "$HERE/onb.json" "$S/State/gpui-first-run-onboarding-state.json"; mkdir -p "$W/Bakery"
+apid() { pgrep -f "^$APP/Contents/MacOS/" | head -1; }
+down() { local p i; p=$(apid); [ -z "$p" ] || { kill "$p"; for i in $(seq 40); do kill -0 "$p" 2>/dev/null || break; sleep .25; done; }; }
+up() { open "$APP"; for i in $(seq 60); do cli projects >/dev/null 2>&1 && break; sleep .5; done; sleep 5; }
+show() { local i; for i in $(seq 30); do cli browser open "http://127.0.0.1:58993/?$1" --reuse none --project-path "$W/Bakery" >"$OUT/open-$1.txt" 2>&1; grep -q '"accepted": true' "$OUT/open-$1.txt" && break; sleep 3; done; for i in $(seq 20); do grep -q "GET /shown-$1?" "$OUT/page-requests.txt" && break; sleep 1; done; sleep 3; screencapture -x "$OUT/$1.png"; grep -q "GET /shown-$1?.*Chrome" "$OUT/page-requests.txt"; }
+loaded() { lsof -p "$(apid)" 2>/dev/null | grep -F "$(part)/" >"$OUT/loaded-$1.txt"; [ -n "$(part)" ] && [ -s "$OUT/loaded-$1.txt" ]; }
+# 3. first start: downloads, unpacks, shows
+up; cli add-project "$W/Bakery" >/dev/null 2>&1; show first; ok $? "3a the page ran in the Browser on the first start (first.png)"
+[ "$(asked)" = 1 ]; ok $? "3b the app asked for the CEF archive once (asked-for.txt: $(asked))"
+f="$(part)"; say "      unpacked to: $f"; codesign --verify --deep --strict "$f"; ok $? "3c the unpacked CEF passes macOS's check"
+codesign -d --verbose=4 "$f" >"$OUT/cef-signature.txt" 2>&1; [ "$(grep -c '^TeamIdentifier=' "$OUT/cef-signature.txt")" = 1 ] && grep -q "^TeamIdentifier=$TEAM$" "$OUT/cef-signature.txt"; ok $? "3d the CEF is signed by the same team"
+loaded first; ok $? "3e the running app uses exactly that copy (loaded-first.txt)"
+# 4. restart: the same copy, no new download
+p1=$(apid); down; [ -z "$(apid)" ]; ok $? "4a the app ended"; up; [ "$(apid)" != "$p1" ] && show second; ok $? "4b the page ran again after the restart (second.png)"
+[ "$(asked)" = 1 ]; ok $? "4c nothing was downloaded again (asked-for.txt: $(asked))"; loaded second; ok $? "4d the same copy is in use (loaded-second.txt)"
+# 5. one changed byte: that copy must not be loaded
+down; n="$f/Chromium Embedded Framework"; chmod u+w "$n"; before=$(shasum "$n" | cut -c1-40); printf '\x5a' | dd of="$n" bs=1 seek=100000000 conv=notrunc 2>/dev/null; after=$(shasum "$n" | cut -c1-40); [ "$before" != "$after" ]; ok $? "5a one byte of the CEF is changed"
+echo gone >"$W/mode"; up; cli browser open "http://127.0.0.1:58993/?changed" --reuse none --project-path "$W/Bakery" >"$OUT/open-changed.txt" 2>&1; sleep 15; screencapture -x "$OUT/changed.png"
+! grep -q 'GET /shown-changed?' "$OUT/page-requests.txt"; ok $? "5b no page runs with the changed CEF (changed.png shows what people see)"
+[ -z "$(lsof -p "$(apid)" 2>/dev/null | grep -F 'Chromium Embedded Framework')" ]; ok $? "5c the changed CEF isn't loaded"
+down; launchctl unsetenv GHOSTEX_ON_DEMAND_BASE_URL; cp "$LG"/*host-lifecycle*.log* "$OUT/" 2>/dev/null; say "crash reports: $(ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -ci ghostex)"
+[ "$bad" = 0 ] && say "ALL PASSED" || say "NOT PASSED"; exit "$bad"
