@@ -1,8 +1,6 @@
 //! What an island shows: its session's chat or terminal, or a web page, each a view of its own.
 
-#[cfg(target_os = "macos")]
-use gpui::AnyElement;
-use gpui::{AnyView, App, Context, Entity, EntityId, FocusHandle, Subscription};
+use gpui::{AnyElement, AnyView, App, Context, Entity, EntityId, FocusHandle, Subscription};
 
 use super::page_pane::PagePane;
 use super::stage::IslandsStage;
