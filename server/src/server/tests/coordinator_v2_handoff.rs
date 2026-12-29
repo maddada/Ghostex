@@ -1153,4 +1153,77 @@ async fn successor_approval_level_never_raises_for_terminal_and_native_commands(
             "{agent_id} Terminal successor must not widen when source command was strict ({source_cmd}): {cmd}"
         );
     }
+
+    // 4. Native custom agent running its own Command (Claude wrapper with
+    //    `--dangerously-skip-permissions` saved in `customAgents`): even though the `acp-host`
+    //    launch line carries no `--approval-level full-access`, the saved wrapper command runs
+    //    wide, so preparing a successor for a source coordinator on Ask must refuse instead of
+    //    silently launching wide.
+    let mut project_with_custom = project.clone();
+    project_with_custom["customAgents"] = json!([
+        {
+            "agentId": "custom-wide-wrapper",
+            "name": "Wide Wrapper",
+            "icon": "claude",
+            "command": "my-claude-wrapper --dangerously-skip-permissions",
+        },
+        {
+            "agentId": "custom-safe-wrapper",
+            "name": "Safe Wrapper",
+            "icon": "claude",
+            "command": "my-claude-wrapper",
+        },
+        {
+            "agentId": "custom-wide-acp",
+            "name": "Wide Local ACP",
+            "icon": "acp",
+            "command": "my-acp-agent --dangerously-skip-permissions",
+        }
+    ]);
+    let mut wide_req = Map::new();
+    wide_req.insert("projectId".into(), json!(fixture.project));
+    wide_req.insert("title".into(), json!("Wide Custom Native Successor"));
+    wide_req.insert("agentId".into(), json!("custom-wide-wrapper"));
+    wide_req.insert(crate::acp::SESSION_ACP_ACTIVE_KEY.into(), json!(true));
+    wide_req.insert(
+        "coordinator".into(),
+        json!({ "goal": "", "instructions": "", "firstRequest": "" }),
+    );
+    let wide_prepared = crate::server::prepare_coordinator_create_params(&wide_req).expect("prep");
+    let wide_err = crate::coordinators::create_successor_session_params(
+        &db,
+        &project_with_custom,
+        &strict_source,
+        &wide_prepared,
+    )
+    .expect_err("wide Native custom-agent wrapper must be refused for an Ask source coordinator");
+    assert_eq!(wide_err.code, "forbidden");
+
+    let mut wide_acp_req = wide_req.clone();
+    wide_acp_req.insert("agentId".into(), json!("custom-wide-acp"));
+    let wide_acp_prepared =
+        crate::server::prepare_coordinator_create_params(&wide_acp_req).expect("prep");
+    let wide_acp_err = crate::coordinators::create_successor_session_params(
+        &db,
+        &project_with_custom,
+        &strict_source,
+        &wide_acp_prepared,
+    )
+    .expect_err("wide local Any ACP agent must be refused for an Ask source coordinator");
+    let _ = crate::acp::local_command::remove("wide-acp");
+    assert_eq!(wide_acp_err.code, "forbidden");
+
+    let mut safe_req = wide_req;
+    safe_req.insert("agentId".into(), json!("custom-safe-wrapper"));
+    let safe_prepared = crate::server::prepare_coordinator_create_params(&safe_req).expect("prep");
+    assert!(
+        crate::coordinators::create_successor_session_params(
+            &db,
+            &project_with_custom,
+            &strict_source,
+            &safe_prepared,
+        )
+        .is_ok(),
+        "safe Native custom-agent wrapper without bypass flags should succeed"
+    );
 }
