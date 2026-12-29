@@ -474,6 +474,16 @@ pub(super) fn parse_bold_bullet(line: &str) -> Option<(String, String)> {
     Some((head.to_string(), tail.to_string()))
 }
 
+pub(super) fn clamp_attributed_text(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let keep = max_chars.saturating_sub(3);
+    let mut out: String = text.chars().take(keep).collect();
+    out.push_str("...");
+    out
+}
+
 pub(super) struct SkippedPolicyContext<'a> {
     pub(super) source: &'a CoordinatorRecord,
     pub(super) source_key: &'a SessionKey,
@@ -871,6 +881,7 @@ pub(super) fn render_import_summary_html(
     left_resolved_or_closed: usize,
     skipped_policy: &Value,
     v2_state_moved: Option<&Value>,
+    merged_from_v2: Option<&Value>,
     warnings: &[String],
 ) -> String {
     let mut chips = Vec::new();
@@ -904,6 +915,8 @@ pub(super) fn render_import_summary_html(
     }
     if v2_state_moved.is_some() {
         chips.push("v2 settings moved".to_string());
+    } else if merged_from_v2.is_some() {
+        chips.push("merged into main".to_string());
     } else {
         chips.push("0 rules copied".to_string());
     }
@@ -956,6 +969,49 @@ pub(super) fn render_import_summary_html(
             sections.push_str(
                 "  <section class=\"imp-sec\">\n    <h2>Coordinator state moved</h2>\n    <ul class=\"imp-list\">\n",
             );
+            for line in &items {
+                sections.push_str(&format!("      <li>{}</li>\n", esc_html(line)));
+            }
+            sections.push_str("    </ul>\n  </section>\n");
+        }
+    }
+
+    if let Some(merged) = merged_from_v2 {
+        let mut items = Vec::new();
+        if merged["goalAdded"] == true {
+            items.push(format!("Goal from {source_title} (added with attribution)"));
+        }
+        if merged["instructionsAdded"] == true {
+            items.push(format!(
+                "Standing instructions from {source_title} (added with attribution)"
+            ));
+        }
+        let notes = merged["memoryNotesAdded"].as_u64().unwrap_or(0) as usize;
+        if notes > 0 {
+            items.push(format!(
+                "Memory notes from {source_title} ({}, each attributed)",
+                plural(notes, "note")
+            ));
+        }
+        let rules = merged["standingRulesAdded"].as_u64().unwrap_or(0) as usize;
+        if rules > 0 {
+            items.push(format!(
+                "Standing rules from {source_title} ({}, unconfirmed stay unconfirmed)",
+                plural(rules, "rule")
+            ));
+        }
+        let outcomes = merged["itemOutcomesMoved"].as_u64().unwrap_or(0) as usize;
+        if outcomes > 0 {
+            items.push(format!(
+                "Item targets and \"done when\" criteria ({})",
+                plural(outcomes, "item")
+            ));
+        }
+        if !items.is_empty() {
+            sections.push_str(&format!(
+                "  <section class=\"imp-sec\">\n    <h2>Merged from {}</h2>\n    <ul class=\"imp-list\">\n",
+                esc_html(source_title)
+            ));
             for line in &items {
                 sections.push_str(&format!("      <li>{}</li>\n", esc_html(line)));
             }
@@ -1275,6 +1331,10 @@ pub(super) fn render_import_summary_html(
     let lede = if v2_state_moved.is_some() {
         format!(
             "Moved coordinator settings and open work from {source_title} ({source_ref}, Coordinator {source_version}). Finished work stays in the old chat."
+        )
+    } else if merged_from_v2.is_some() {
+        format!(
+            "Merged open work, goal, instructions, memory notes, and standing rules from {source_title} ({source_ref}, Coordinator {source_version}) into the main coordinator (which kept its own goal and Control panel settings)."
         )
     } else {
         format!(

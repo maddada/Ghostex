@@ -388,6 +388,81 @@ pub fn copy_standing_rules_for_handoff(
     Ok((copied, fp))
 }
 
+/// Strips a leading `[From "..."] ` attribution prefix so deduplication compares the underlying
+/// text regardless of whether it was already attributed.
+pub(super) fn strip_from_attribution(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix("[From \"") {
+        if let Some(end) = rest.find("] ") {
+            return rest[end + 2..].trim();
+        }
+    }
+    trimmed
+}
+
+/// Merges standing rules from `from` into a project's main coordinator `to`, prefixing each rule
+/// with `[{attribution}] ` (clamped to `MAX_STANDING_RULE_CHARS`), deduplicating by `(when, text)`,
+/// and keeping unconfirmed rules unconfirmed with cleared `confirm_tag`. Respects
+/// `MAX_STANDING_RULES` and returns `(copied_count, skipped_at_cap_count, fingerprint)`.
+pub fn merge_standing_rules_with_source(
+    db: &Connection,
+    from: &SessionKey,
+    to: &SessionKey,
+    attribution: &str,
+    dry_run: bool,
+) -> Result<(usize, usize, String), Error> {
+    let source = read_store(db, from);
+    if source.rules.is_empty() {
+        return Ok((0, 0, String::new()));
+    }
+    let serialized = serde_json::to_string(&source.rules).unwrap_or_default();
+    let fp = super::handoff::handoff_item_fingerprint(&["main_merge_standing_rules", &serialized]);
+    let mut target = read_store(db, to);
+    let prefix = format!("[{attribution}] ");
+    let mut copied = 0usize;
+    let mut skipped_at_cap = 0usize;
+    for mut rule in source.rules {
+        let base_body = strip_from_attribution(rule.text.trim());
+        let already = target.rules.iter().any(|r| {
+            r.when == rule.when && strip_from_attribution(&r.text).eq_ignore_ascii_case(base_body)
+        });
+        if already {
+            continue;
+        }
+        if target.rules.len() >= MAX_STANDING_RULES {
+            skipped_at_cap += 1;
+            continue;
+        }
+        let attributed = if rule.text.trim().starts_with(&prefix) {
+            rule.text.trim().to_string()
+        } else {
+            format!("{prefix}{}", rule.text.trim())
+        };
+        let char_count = attributed.chars().count();
+        rule.text = if char_count > MAX_STANDING_RULE_CHARS {
+            let keep = MAX_STANDING_RULE_CHARS.saturating_sub(3);
+            let mut s: String = attributed.chars().take(keep).collect();
+            s.push_str("...");
+            s
+        } else {
+            attributed
+        };
+        rule.confirm_tag.clear();
+        rule.confirm_session_id.clear();
+        if !rule.confirmed {
+            rule.confirmed_at.clear();
+        }
+        target.next_id += 1;
+        rule.id = format!("SR{}", target.next_id);
+        target.rules.push(rule);
+        copied += 1;
+    }
+    if copied > 0 && !dry_run && from != to {
+        write_store(db, to, &target)?;
+    }
+    Ok((copied, skipped_at_cap, fp))
+}
+
 /// Moves standing rules onto a restored or handed-over coordinator session (`restore.rs`,
 /// `chief/session.rs`), replacing any stale row at `to` and removing `from`'s row.
 /// Never promotes pending rules to confirmed, and clears stale confirmation card tags on any

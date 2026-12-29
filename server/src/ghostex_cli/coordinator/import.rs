@@ -254,6 +254,43 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
         }
     }
 
+    if let Some(merged) = result.get("mergedFromV2").filter(|v| v.is_object()) {
+        let mut parts = Vec::new();
+        if merged["goalAdded"] == true {
+            parts.push("goal".to_string());
+        }
+        if merged["instructionsAdded"] == true {
+            parts.push("instructions".to_string());
+        }
+        let notes = merged["memoryNotesAdded"].as_u64().unwrap_or(0);
+        if notes > 0 {
+            parts.push(format!(
+                "{notes} memory note{}",
+                if notes == 1 { "" } else { "s" }
+            ));
+        }
+        let rules = merged["standingRulesAdded"].as_u64().unwrap_or(0);
+        if rules > 0 {
+            parts.push(format!(
+                "{rules} standing rule{}",
+                if rules == 1 { "" } else { "s" }
+            ));
+        }
+        let outcomes = merged["itemOutcomesMoved"].as_u64().unwrap_or(0);
+        if outcomes > 0 {
+            parts.push(format!(
+                "{outcomes} item target{}",
+                if outcomes == 1 { "" } else { "s" }
+            ));
+        }
+        if !parts.is_empty() {
+            println!(
+                "Merged into main coordinator (kept own goal and Control panel settings): {} (each attributed to \"{from_title}\").",
+                parts.join(", ")
+            );
+        }
+    }
+
     let policy = &result["skippedPolicy"];
     if let Some(lines) = policy["lines"].as_array().filter(|arr| !arr.is_empty()) {
         println!("Left behind:");
