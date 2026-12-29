@@ -53,8 +53,16 @@ fn custom_tag_color(p: &SettingsPalette) -> gpui::Rgba {
 /// Below this width of the list the two dropdowns take a line of their own: beside them and Update
 /// a version needs what is left.
 const WIDE_LIST: f32 = 820.0;
+/// What a longer dropdown may take from the version, which then stands on two lines; the name
+/// ("Antigravity") needs the rest.
+const VERSION_GIVES: f32 = 30.0;
 /// The logo tile of a row and what is left of it, which the second line starts under.
 const NARROW_INDENT: f32 = 94.0;
+
+/// [`WIDE_LIST`] with What it may do as wide as the app's language needs it.
+fn wide_list(permission_width: f32) -> f32 {
+    WIDE_LIST + (permission_width - ROW_PERMISSION_WIDTH - VERSION_GIVES).max(0.0)
+}
 
 /// A row's second line, and what its tooltip says.
 pub(super) struct RowNote {
@@ -183,10 +191,17 @@ impl AgentsTab {
         let searching = self.store.read(cx).is_searching();
         let notice = (!any_listed && !searching)
             .then(|| self.render_no_agents_notice(p, !unlisted.is_empty(), cx));
+        let permission_width = self.permission_width(
+            agents.iter().filter(|agent| agent.enabled),
+            ROW_PERMISSION_WIDTH,
+            window,
+            cx,
+        );
+        let wide_list = wide_list(permission_width);
         let narrow = self
             .list_width
             .get()
-            .is_some_and(|width| f32::from(width) < WIDE_LIST);
+            .is_some_and(|width| f32::from(width) < wide_list);
         if !agents.is_empty() {
             let handle = self
                 .store
@@ -203,6 +218,7 @@ impl AgentsTab {
                     status.as_ref(),
                     loading,
                     narrow,
+                    permission_width,
                     window,
                     cx,
                 );
@@ -242,7 +258,7 @@ impl AgentsTab {
                 .gap(px(ROW_CONTROL_GAP))
                 .pr(px(COLUMNS_END))
                 .child(column("Model", ROW_MODEL_WIDTH))
-                .child(column("What it may do", ROW_PERMISSION_WIDTH))
+                .child(column("What it may do", permission_width))
                 .into_any_element()
         });
         let section = settings_section(p, "Your agents", None, columns, rows);
@@ -259,7 +275,7 @@ impl AgentsTab {
                     let Some(now) = bounds.first().map(|bounds| bounds.size.width) else {
                         return;
                     };
-                    let is_narrow = |width: gpui::Pixels| f32::from(width) < WIDE_LIST;
+                    let is_narrow = |width: gpui::Pixels| f32::from(width) < wide_list;
                     let before = width.replace(Some(now));
                     if before.is_some_and(is_narrow) != is_narrow(now) {
                         let page = page.clone();
@@ -484,6 +500,7 @@ impl AgentsTab {
         status: Option<&HookStatus>,
         loading: bool,
         narrow: bool,
+        permission_width: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -540,7 +557,7 @@ impl AgentsTab {
             };
             let permission = (agent.icon.as_deref() != Some("acp")
                 && supports_accept_all(&agent.agent_id, agent.icon.as_deref()))
-            .then(|| self.permission_control(p, agent, ROW_PERMISSION_WIDTH, window, cx));
+            .then(|| self.permission_control(p, agent, permission_width, window, cx));
             let empty = model.is_none() && permission.is_none();
             // Without a model the version line gets its room; What it may do keeps its own, so a
             // model stays under its column's name. With neither, the line gets both.
@@ -553,7 +570,7 @@ impl AgentsTab {
                     .when(!narrow, |this| this.flex_shrink_0())
                     .children(model.map(|model| slot(ROW_MODEL_WIDTH, Some(model))))
                     .when(!narrow || permission.is_some(), |this| {
-                        this.child(slot(ROW_PERMISSION_WIDTH, permission))
+                        this.child(slot(permission_width, permission))
                     })
             })
         });

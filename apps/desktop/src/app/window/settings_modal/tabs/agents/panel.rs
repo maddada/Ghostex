@@ -419,7 +419,8 @@ impl AgentsTab {
             if !acp_agent {
                 let accept_supported = supports_accept_all(&agent.agent_id, agent.icon.as_deref());
                 let inherits = super::row_controls::follows_every_agent(agent);
-                let control = self.permission_control(p, agent, SELECT_WIDTH, window, cx);
+                let width = self.permission_width([agent], SELECT_WIDTH, window, cx);
+                let control = self.permission_control(p, agent, width, window, cx);
                 let spec = RowSpec::new("What it may do")
                     .description("What the agent does without asking you when Ghostex starts it.");
                 let row = setting_row(
