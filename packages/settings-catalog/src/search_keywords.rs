@@ -236,6 +236,21 @@ const MACOS_CONTROL: &[&str] = &[
 /// Settings > Updates > Release notes on GitHub (CDXC:Updates 2026-12-04).
 const RELEASE_NOTES: &[&str] = &["changelog", "release notes", "releases", "what's new"];
 
+/// The names a Settings row had before, which still open its page when typed whole (Settings
+/// search's `pages_with_row_named`): the user looked for "default agent" and could not find it
+/// (CDXC:AgentLauncher 2026-12-20 in packages/gx-core/src/sidebar_menu/agent_choice.rs).
+pub fn earlier_names(key: &str) -> &'static [&'static str] {
+    match key {
+        "defaultAgentId" => &["default agent"],
+        "agentPermissionModes" => &["permission mode"],
+        "preferredAgentInterface" => &["default view for compatible agents"],
+        "agentSessionMode" => &["session mode"],
+        "preferredAgentInterfaceOverrides" => &["default view per agent", "default interface"],
+        "agentResumeHooks" => &["session resume hooks"],
+        _ => &[],
+    }
+}
+
 /// The extra search words of a row key or hotkey id; empty for most.
 pub fn search_keywords(key: &str) -> &'static [&'static str] {
     match key {
@@ -246,6 +261,11 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "codeServerNewWindowsAsTabs"
         | "switchSourceView" => CODE_EDITOR,
         "agentSignIns" => SIGN_INS,
+        "agentPermissionModes" => &["permission mode", "full permissions", "auto mode"],
+        "preferredAgentInterface" => &["default view for compatible agents", "default agent view"],
+        "agentSessionMode" => &["session mode", "native", "terminal-based"],
+        "preferredAgentInterfaceOverrides" => &["default interface", "default view"],
+        "agentResumeHooks" => &["session resume hooks", "resume hook"],
         "computerUsePermissions" | "macPermissionNotifications" | "macPermissionsAskedLater" => {
             MACOS_PERMISSIONS
         }
@@ -375,6 +395,8 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "cef",
         ],
         "agentboxBoxes" => &["your boxes"],
+        // Its row's title until 2026-12-28.
+        "autopilotHardLimits" => &["hard limits", "guardrails"],
         // The log was the security log until 2026-12-08 (CDXC:Security in pages/security.rs).
         "securityLog" | "securityLogCheck" => &["security", "security log", "audit log"],
         // CDXC:HelperNames 2026-11-21: what people see in a macOS or Windows prompt and search for.
@@ -412,6 +434,7 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         // until the user renamed them (Q4207, Q4208); a search for the old names still finds them.
         // CDXC:AgentLauncher 2026-12-20 in default_agent.rs: the user searched for it and found nothing.
         "defaultAgentId" => &[
+            "default agent",
             "default",
             "new chat agent",
             "new session agent",
@@ -429,6 +452,8 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "connectorsHidden"
         | "connectorsMap"
         | "connectorsConnectService"
+        | "connectorsStartWhenUsed"
+        | "connectorsStartWithEveryChat"
         | "connectorsFoundInAgents" => CONNECTORS,
         "kanban" | "kanbanViewTabHidden" | "beadsViewLayout" | "switchKanbanView" => BEADS,
         "quickActions" | "actionsHidden" | "actionShortcuts" | "terminalAction" => ACTIONS,
@@ -445,7 +470,40 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         "closeAfterDone" | "closeAfterDoneEnabled" => CLOSE_AFTER_DONE,
         "sessionTags" | "sessionTagsEnabled" | "sidebarSessionTagListItems" => SESSION_TAGS,
         "sessionNotes" | "sessionNotesHidden" | "sessionNote" => SESSION_NOTES,
-        "worktreeCommand" | "globalWorktreeCommand" | "worktreeSessionsInProject" => WORKTREES,
+        "worktreeSessionsInProject" => WORKTREES,
+        // Settings > Projects until 2026-12-28 (CDXC:Projects in tabs/projects/mod.rs): the names
+        // its rows and groups had.
+        "worktreeCommand" | "globalWorktreeCommand" => &[
+            "git",
+            "branch",
+            "git worktree",
+            "checkout",
+            "setup script",
+            "worktree command",
+            "global worktree command",
+            "global defaults",
+            "project settings",
+            "install dependencies",
+        ],
+        "globalWorktreesFolder" => &["worktrees folder", "worktree location", "global defaults"],
+        "docsDirectory" | "globalDocsDirectory" => &[
+            "docs directory",
+            "global docs directory",
+            "global defaults",
+            "notes",
+        ],
+        "docsFolders" => &["docs folders", "scan folders"],
+        "defaultProjectsFolder" => &["default projects folder", "projects folder"],
+        "noProjectChatsFolder" => &["no project chats start in", "no project"],
+        "projectLinearApiKey" => &[
+            "project linear api key",
+            "linear api key",
+            "issues workflow",
+        ],
+        "beadsDirectory" => &["beads directory"],
+        "projectCloudBoxDefaults" => &["cloud box provider and size", "box size"],
+        "projectCloudBoxSnapshots" => &["cloud box snapshots", "default snapshot"],
+        "projectCloudBoxSecrets" => &["send to the box", ".env", "secrets"],
         "voiceAgent" | "voiceAgentHidden" | "voiceAgentProvider" | "toggleVoiceAgent" => &[
             "voice call",
             "voice mode",
@@ -524,6 +582,26 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         "hermesWeb" | "hermesWebHidden" => &["hermes", "hermes desktop", "hermes gateway"],
         "grokWeb" | "grokWebHidden" | "grokWebStartPage" => &["grok.com", "grok web", "xai"],
         "grokBot" | "grokBotHidden" => &["grok bot", "xai", "phone bot", "webhook"],
+        "mediaGenDailyCap" => &["daily spending cap", "spending limit", "budget", "money"],
+        "mediaGenConfirmAbove" => &["confirm paid calls", "spending limit", "budget", "money"],
+        "mediaGenImageModels" => &["image generation", "main model", "secondary", "fallback"],
+        "mediaGenEditModels" => &["image editing", "main model", "secondary", "fallback"],
+        "mediaGenVideoModels" => &["video generation", "ask which video model", "fallback"],
+        "mediaGenAudioModels" => &[
+            "audio generation",
+            "voice",
+            "text to speech",
+            "elevenlabs",
+            "main model",
+            "fallback",
+        ],
+        "mediaGenAntigravityWorker" => &["antigravity worker", "agy", "nano banana"],
+        "mediaGenCodexWorker" => &["codex worker", "gpt image"],
+        "mediaGenOpenrouterKey" => &["openrouter api key"],
+        "mediaGenFalKey" => &["fal.ai api key"],
+        "mediaGenGeminiKey" => &["google ai studio api key", "gemini api key"],
+        "mediaGenMainComputer" => &["main computer for media gen"],
+        "mediaGenOutputDir" => &["gallery save folder"],
         "debugging" | "debuggingHidden" | "debuggingMode" => &[
             "debug",
             "logs",

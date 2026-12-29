@@ -46,6 +46,7 @@ markdown = { workspace = true }
 md-5 = { workspace = true }
 percent-encoding = { workspace = true }
 portable-pty = { workspace = true }
+p256 = { workspace = true }
 rand = { workspace = true }
 regex = { workspace = true }
 ring = { workspace = true }

@@ -53,6 +53,8 @@ mod menu_tile_fit;
 mod move_to_project;
 mod muted;
 mod own_line;
+#[cfg(not(ghostex_web))]
+pub(crate) mod page_answers_notice;
 /// The sidebar menu's row metrics, which the coordinator board's card menu takes too.
 pub(crate) use menu_state::{
     MENU_MAX_WIDTH, MENU_MIN_WIDTH, SIDEBAR_MENU_ROW_HEIGHT, SIDEBAR_MENU_SEPARATOR_HEIGHT,

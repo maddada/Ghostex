@@ -117,6 +117,7 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> Option<Content> {
         let asked = self.take_row_open(&session);
+        self.islands_user_opened(&session);
         if is_pending_session_id(&session.session_id) && self.failed_start(&session).is_none() {
             self.islands_wait_for_row(&session, asked, cx);
             return None;
@@ -180,6 +181,8 @@ impl GhostexGpuiApp {
         if self.islands.focused == Some(content.id) {
             self.islands_focus_moved(cx);
         }
+        // Also when a swipe had been here before, so that the focus did not move.
+        self.gx_store_update_sidebar_list(cx);
         Some(content)
     }
 
@@ -560,6 +563,10 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) {
         let stage = self.islands_stage(cx);
+        let was = self.islands.contents.key(island);
+        if was.is_some() && self.islands.opened.as_ref() == was {
+            self.islands.opened = Some(session.clone());
+        }
         if let Some(popped) = self.islands.popped.remove(&island) {
             if let Some(draft) = self.islands.contents.key(island).cloned() {
                 self.session_popup_goes_on_as(&draft, session, cx);

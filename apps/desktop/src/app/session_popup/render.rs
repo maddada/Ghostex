@@ -247,7 +247,10 @@ impl SessionPopupRoot {
                 cx.defer(move |cx| {
                     let _ = main.update(cx, |_, window, cx| {
                         let _ = app.update(cx, |app, cx| {
-                            app.run_configured_ghostex_hotkey(&action_id, window, cx)
+                            app.run_configured_ghostex_hotkey(&action_id, window, cx);
+                            if action_id == "createAgentSession" {
+                                app.islands_leave_popup(popup, window, cx);
+                            }
                         });
                     });
                 });
@@ -300,6 +303,21 @@ impl Render for SessionPopupRoot {
             .children(art)
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::run_hotkey))
+            .capture_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, window, cx| {
+                let popup = root.id;
+                let app = root.app.upgrade();
+                if app.is_some_and(|app| {
+                    app.update(cx, |app, cx| app.islands_popup_key_down(popup, event, cx))
+                }) {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_any_mouse_down(cx.listener(|root, _, _, cx| {
+                if let Some(app) = root.app.upgrade() {
+                    app.update(cx, |app, _| app.islands_popup_pressed());
+                }
+            }))
             // The Dictate shortcut's key coming up (voice_agent/dictate_hotkey.rs), as in the main
             // window (render/root.rs).
             .capture_key_up(cx.listener(|root, event: &gpui::KeyUpEvent, window, cx| {

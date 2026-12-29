@@ -3,7 +3,7 @@
 //! one request at a time) never waits on one that failed. The GPUI web build compiles this file too.
 //!
 //! SEE-ALSO: packages/gx-core/src/quick_access/search.rs and preview.rs (the requests),
-//! server/src/search_names.rs, server/src/chat_search/ (the answers).
+//! server/src/search_names.rs, server/src/chat_search/, server/src/page_search/ (the answers).
 
 use std::time::Duration;
 
@@ -16,10 +16,11 @@ use crate::app::gx_store::{GxRpcError, gx_rpc_with_timeout};
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// The `sidebarCommand` types this file answers.
-pub(crate) const QUICK_ACCESS_SEARCH_TYPES: [&str; 3] = [
+pub(crate) const QUICK_ACCESS_SEARCH_TYPES: [&str; 4] = [
     "requestSearchNames",
     "requestChatSearch",
     "requestChatPreview",
+    "requestPageSearch",
 ];
 
 impl GhostexGpuiApp {
@@ -32,8 +33,17 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let (path, answer_type, fields): (_, _, &[&str]) = match command_type {
-            "requestSearchNames" => ("/api/readSearchNames", "searchNamesResult", &["known"]),
+            "requestSearchNames" => (
+                "/api/readSearchNames",
+                "searchNamesResult",
+                &["known", "work"],
+            ),
             "requestChatSearch" => ("/api/searchChats", "chatSearchResult", &["query", "limit"]),
+            "requestPageSearch" => (
+                "/api/searchLivePages",
+                "pageSearchResult",
+                &["query", "limit"],
+            ),
             _ => (
                 "/api/readChatPreview",
                 "chatPreviewResult",
@@ -63,7 +73,7 @@ impl GhostexGpuiApp {
                     SEARCH_TIMEOUT,
                 )
                 .await
-                .map_err(|error| why(&error)),
+                .map_err(|error| why_unanswered(&error)),
             };
             let mut payload = match result {
                 Ok(answer) if answer.is_object() => answer,
@@ -82,7 +92,7 @@ impl GhostexGpuiApp {
 }
 
 /// `old` is a gxserver from before the search, which does not know the call.
-fn why(error: &GxRpcError) -> &'static str {
+pub(crate) fn why_unanswered(error: &GxRpcError) -> &'static str {
     match error.code.as_deref() {
         Some("notFound" | "unknownEndpoint" | "methodNotAllowed") => "old",
         _ if error.unanswered => "offline",

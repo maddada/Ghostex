@@ -149,10 +149,12 @@ pub fn prompt_turns(
 
 pub fn is_visible_assistant_artifact(message: &ChatMessage) -> bool {
     message.role == ChatRole::Assistant
-        && message
-            .blocks
-            .iter()
-            .any(|block| matches!(block, ChatBlock::ImageRef { .. }))
+        && message.blocks.iter().any(|block| {
+            matches!(
+                block,
+                ChatBlock::ImageRef { .. } | ChatBlock::SoundRef { .. }
+            )
+        })
 }
 
 /// Splits a completed turn's work into the rows that stay visible and the rows that collapse.

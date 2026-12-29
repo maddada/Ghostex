@@ -1168,18 +1168,22 @@ fn extract_and_post_suggestions(
     session_id: &str,
     reply: &str,
 ) {
-    for (title, detail) in suggestion_cards(reply).into_iter().take(5) {
-        let _ = crate::session_needs_you::add_auto_status_note(
+    for card in suggestion_cards(reply).into_iter().take(5) {
+        let _ = crate::session_needs_you::add_auto_status_note_with_extras(
             state,
             db,
             repository,
             project_id,
             session_id,
-            &title,
-            &detail,
+            &card.title,
+            &card.detail,
             "",
             "suggestion",
             "",
+            crate::session_needs_you::StatusNoteExtras {
+                rating: card.rating.to_string(),
+                ..Default::default()
+            },
         );
     }
 }

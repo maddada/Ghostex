@@ -441,6 +441,22 @@ impl AccountsTab {
         self.cli_login_call("cliLoginStatus", true, cx);
     }
 
+    /// Media Gen's Sign In: that agent's second step, whose CLI login the page starts by itself.
+    pub(crate) fn show_asked_sign_in(&mut self, cx: &mut Context<Self>) {
+        let asked = self
+            .store
+            .update(cx, |store, _| store.request_mut().accounts_sign_in.take());
+        let Some(provider) = asked.and_then(|asked| {
+            super::data::USAGE_PROVIDERS
+                .into_iter()
+                .find(|known| *known == asked)
+        }) else {
+            return;
+        };
+        self.select_pane(Pane::AddUsage(provider), cx);
+        self.start_cli_login_step(provider, cx);
+    }
+
     /// Leaving the second step: its state goes; a login it started keeps running in gxserver
     /// until it ends, and shows again when the step is opened again.
     pub(crate) fn leave_cli_login_step(&mut self, _cx: &mut Context<Self>) {

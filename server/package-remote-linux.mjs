@@ -340,6 +340,21 @@ function localStartCargoArgs(config) {
   return args;
 }
 
+/*
+ * CDXC:Memory 2026-12-29 DECISION:
+ * User picked "Fixed addresses" (Q3505, W1374) over a second small program for carrying Native chats.
+ * Every Native chat keeps one or more copies of gxserver running (`ghostex acp-host`). Linked the usual way (PIE), each copy rewrites its address tables when it starts, so those pages are its own: 3.9 MB per chat in a release build and 10.5 MB in a local start, against 1.1 and 2.5 MB with fixed addresses. The package gets smaller too.
+ * The price: gxserver's own code addresses are no longer random (libraries, stack and heap still are). ghostex-mcp comes from the same cargo command, so it is linked the same way.
+ * SEE-ALSO: apps/desktop/scripts/build-windows-app-wsl.sh sets the same flag for the WSL runtime.
+ */
+const FIXED_ADDRESS_FLAGS = '-C relocation-model=static';
+
+function fixedAddressEnv(config) {
+  const name = `CARGO_TARGET_${config.rustTarget.toUpperCase().replaceAll('-', '_')}_RUSTFLAGS`;
+  // Added to what the caller set: build-remote-gxserver-linux-release.sh names its linker there.
+  return { [name]: [process.env[name], FIXED_ADDRESS_FLAGS].filter(Boolean).join(' ') };
+}
+
 async function buildGxserver(config) {
   await run(
     'cargo',
@@ -356,7 +371,7 @@ async function buildGxserver(config) {
     ],
     {
       cwd: gxserverRoot,
-      env: { GHOSTEX_GPUI_MARKETING_VERSION: await resolveMarketingVersion() },
+      env: { ...fixedAddressEnv(config), GHOSTEX_GPUI_MARKETING_VERSION: await resolveMarketingVersion() },
     }
   );
   const releaseDir = path.join(cargoTargetRoot(gxserverRoot), config.rustTarget, 'release');

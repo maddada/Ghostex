@@ -79,12 +79,12 @@ pub fn shown_command_command(args: &[String]) -> CliResult<()> {
                 print_json(&result);
             } else if result["running"] == true {
                 println!(
-                    "Opened \"{}\" in No project, where it is running.",
+                    "Opened \"{}\" in Chats, where it is running.",
                     result["title"].as_str().unwrap_or("Terminal")
                 );
             } else {
                 println!(
-                    "Opened \"{}\" in No project with the command typed in; press Enter there to run it.",
+                    "Opened \"{}\" in Chats with the command typed in; press Enter there to run it.",
                     result["title"].as_str().unwrap_or("Terminal")
                 );
             }

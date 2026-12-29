@@ -24,7 +24,7 @@ pub const BROWSER_LINK_ACTION: &str = "browserLink";
 const BROWSER_EXTENSIONS: &[&str] = &[
     "html", "htm", "svg", "pdf", "md", "markdown", "mdx", "txt", "log", "csv", "json", "xml",
     "png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico", "mp4", "m4v", "webm", "ogv", "mp3",
-    "m4a", "wav", "ogg", "oga", "opus", "flac",
+    "m4a", "wav", "ogg", "oga", "opus", "flac", "aac",
 ];
 
 /// Why an outside file the chat does not name gets no link.

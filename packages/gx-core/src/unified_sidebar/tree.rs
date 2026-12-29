@@ -10,8 +10,8 @@ use std::collections::{BTreeSet, HashMap};
 use crate::keys::SessionKey;
 use crate::sidebar_view::{
     is_finished_thread, is_recent_thread, offer_in_banner, recent_thread_deadline_ms,
-    session_is_snoozed, CoordinatorBadge, FoldedStatus, KeptTally, RowNesting, SessionRow,
-    ThreadTally,
+    session_is_snoozed, CoordinatorBadge, FoldedStatus, KeptTally, OpenedLast, RowNesting,
+    SessionRow, ThreadTally,
 };
 
 use super::build::{came_back_ms, machine_key, UnifiedFilter, UnifiedRow, UnifiedSettings};
@@ -27,6 +27,8 @@ pub struct UnifiedFolds {
     /// with the threads above it, while its siblings' older threads stay tucked. Held by the client
     /// for the reveal, never saved.
     pub reveal: Option<String>,
+    /// Its thread is listed like a busy one too.
+    pub opened_last: OpenedLast,
 }
 
 /// The name a coordinator's fold and older-threads state are saved under: its computer, project
@@ -237,7 +239,7 @@ pub(super) fn nest_unified_rows(
     }
     let narrowing = !filter.query.trim().is_empty();
     for top in &mut tops {
-        let facts = gather(top, filter, folds.reveal.as_deref(), now_ms);
+        let facts = gather(top, filter, folds, now_ms);
         // A card kept only for what is under it shows the way to the match.
         let narrowed = narrowing || !top.matched;
         lay_out(top, folds, narrowing, narrowed, facts.matched);
@@ -269,7 +271,7 @@ fn assemble(
 fn gather(
     row: &mut UnifiedRow,
     filter: &UnifiedFilter,
-    reveal: Option<&str>,
+    folds: &UnifiedFolds,
     now_ms: u64,
 ) -> Subtree {
     row.matched = filter.keeps(row);
@@ -279,14 +281,13 @@ fn gather(
         listed: (session.row.lead_linked && !session.row.is_subworker)
             || is_recent_thread(&session.row, now_ms)
             || needs_you(&session.row)
-            || session.is_focused
-            || session.is_visible
-            || reveal == Some(session.row.sidebar_session_id.as_str()),
+            || folds.opened_last.lists(session)
+            || folds.reveal.as_deref() == Some(session.row.sidebar_session_id.as_str()),
         rank: busy_rank(&session.row),
     };
     let mut ranked: Vec<(Subtree, UnifiedRow)> = std::mem::take(&mut row.threads)
         .into_iter()
-        .map(|mut child| (gather(&mut child, filter, reveal, now_ms), child))
+        .map(|mut child| (gather(&mut child, filter, folds, now_ms), child))
         .collect();
     ranked.sort_by(|(left_facts, left), (right_facts, right)| {
         left_facts

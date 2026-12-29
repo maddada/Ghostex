@@ -67,6 +67,8 @@ pub(super) struct CodexNotices {
     rerouted: Option<(Reroute, String)>,
     /// Why the chat started read-only, and when (`set_read_only_start`).
     read_only_start: Option<(ReadOnlyStart, String)>,
+    /// Since when the chat can't go on, because Codex does not stop its last reply.
+    not_stopped: Option<String>,
     /// The notices the person closed, by the time each was first seen (`close`).
     closed: Vec<String>,
 }
@@ -92,6 +94,7 @@ impl CodexNotices {
                 self.denials_at.as_deref(),
                 self.rerouted.as_ref().map(|(_, at)| at.as_str()),
                 self.read_only_start.as_ref().map(|(_, at)| at.as_str()),
+                self.not_stopped.as_deref(),
             ]
             .contains(&Some(time))
                 || self.hook_warnings.iter().any(|(_, at)| at == time)
@@ -103,8 +106,8 @@ impl CodexNotices {
         let Ok(mut at) = chrono::DateTime::parse_from_rfc3339(now) else {
             return now.to_string();
         };
-        // Four fixed notices, hook warnings and closed times can be taken, so one step more finds a free one.
-        for _ in 0..=(4 + MAX_HOOK_WARNINGS + MAX_CLOSED) {
+        // Five fixed notices, hook warnings and closed times can be taken, so one step more finds a free one.
+        for _ in 0..=(5 + MAX_HOOK_WARNINGS + MAX_CLOSED) {
             at += chrono::Duration::milliseconds(1);
             let time = at
                 .with_timezone(&chrono::Utc)
@@ -252,6 +255,13 @@ impl CodexNotices {
         };
     }
 
+    /// The chat's last reply still runs in the shared Codex, so the chat could not go on at `now`
+    /// (`codex_share::NOT_STOPPED`); `None` once it tries again.
+    pub(super) fn set_not_stopped(&mut self, now: Option<&str>) {
+        self.not_stopped = None;
+        self.not_stopped = now.map(|now| self.own_time(now));
+    }
+
     /// A new reply starts: the last one's hook reason and denials are no longer about it.
     pub(super) fn start_turn(&mut self) {
         self.hook_stop = None;
@@ -297,6 +307,14 @@ impl CodexNotices {
 
     fn all_notices(&self) -> Vec<Value> {
         let mut notices: Vec<Value> = Vec::new();
+        if let Some(at) = &self.not_stopped {
+            notices.push(json!({
+                "severity": "warning",
+                "title": "Codex did not stop",
+                "detail": super::codex_share::NOT_STOPPED,
+                "detectedAt": at,
+            }));
+        }
         if let Some((_, rationale)) = self.denials.last() {
             let count = self.denials.len();
             let title = if count == 1 {

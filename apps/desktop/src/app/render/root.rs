@@ -149,6 +149,18 @@ impl Render for GhostexGpuiApp {
         self.sync_session_chat_pane_focus(window, cx);
         self.refresh_zmx_persistence_focused_terminal_if_changed(cx);
         let sidebar_chrome_visible = gpui_sidebar_chrome_visible(self.sidebar_layout_collapsed());
+        // Collapsing or expanding, the sidebar and its divider slide at their full width inside a
+        // clip that tweens (panel_motion.rs).
+        // Where the lights are, before the rail, the card's step and the header lay out from it.
+        #[cfg(target_os = "macos")]
+        self.refresh_window_lights_span();
+        let mut sidebar_frame = self.panel_motion.sidebar.frame();
+        // A Live page of the Inbox can have the whole window (native_inbox/in_window.rs).
+        self.main_window_fullscreen = window.is_fullscreen();
+        let in_window = self.render_inbox_in_window(window, cx);
+        let alone = in_window.is_some();
+        sidebar_frame.animating &= !alone;
+        let sidebar_chrome_visible = sidebar_chrome_visible && !alone;
         // The sidebar's peeking usage strip draws in a frosted window of its own, which outlives a
         // docked sidebar that is no longer drawn unless it is taken down here.
         if !sidebar_chrome_visible {
@@ -158,21 +170,15 @@ impl Render for GhostexGpuiApp {
                 cx,
             );
         }
-        // Collapsing or expanding, the sidebar and its divider slide at their full width inside a
-        // clip that tweens (panel_motion.rs).
-        // Where the lights are, before the rail, the card's step and the header lay out from it.
-        #[cfg(target_os = "macos")]
-        self.refresh_window_lights_span();
-        let sidebar_frame = self.panel_motion.sidebar.frame();
         self.note_sidebar_leaves_column(cx);
-        let sidebar_in_column =
-            self.sidebar_closes_to_column() && (sidebar_frame.animating || !sidebar_chrome_visible);
-        let rail = (!self.gx_air_on()).then(|| self.render_sidebar_rail(window, cx));
+        let sidebar_in_column = !alone
+            && self.sidebar_closes_to_column()
+            && (sidebar_frame.animating || !sidebar_chrome_visible);
+        let rail = (!alone && !self.gx_air_on()).then(|| self.render_sidebar_rail(window, cx));
         let card_left_gutter = self.work_area_gutter_now();
         // The card steps around the macOS lights while its edge is left of theirs.
         let card_notch = self.work_area_card_notch();
         // Read before the header and the floating sidebar lay out from `window_controls_shown`.
-        self.main_window_fullscreen = window.is_fullscreen();
         #[cfg(target_os = "macos")]
         self.sync_window_controls_visibility();
         let titlebar_popup_dismissal_active =
@@ -522,7 +528,7 @@ impl Render for GhostexGpuiApp {
                     })
                     // The work area frame's gutter runs above the sidebar too, so the sidebar's
                     // top row stays level with the card's header (helpers/work_area_frame.rs).
-                    .pt(px(WORK_AREA_FRAME_MARGIN))
+                    .pt(px(if alone { 0.0 } else { WORK_AREA_FRAME_MARGIN }))
                     /*
                     CDXC:FocusRouting 2026-09-28 WHY:
                     GPUI focuses a `track_focus` element on every mouse-down no child claims, so tracking the context menus' fallback handle on the whole body row took keyboard focus from a terminal on any click beside or around it (its margins, the agent bar). Keys then went through the root fallback, which forwards only committed text: Backspace did nothing and Pinyin never composed (reported on 10.5.0). The handle only has to be drawn inside the root that owns the app's `on_action` listeners, so it sits on a zero-size child that can never be hovered or clicked.
@@ -613,13 +619,19 @@ impl Render for GhostexGpuiApp {
                         this.child(self.render_sidebar_resize_divider(cx))
                     })
                     // Under glass the frame's gutter is a ring the card sits in, painted before it.
-                    .when(window_glass_active() && !self.islands_on(), |this| {
-                        this.child(crate::app::element::work_area_frame_glass_gutter(
-                            card_left_gutter == 0.0,
-                            card_notch,
-                        ))
-                    })
+                    .when(
+                        window_glass_active() && !self.islands_on() && !alone,
+                        |this| {
+                            this.child(crate::app::element::work_area_frame_glass_gutter(
+                                card_left_gutter == 0.0,
+                                card_notch,
+                            ))
+                        },
+                    )
                     .map(|row| {
+                        if let Some(page) = in_window {
+                            return row.child(page);
+                        }
                         // Islands has no card and no header (app/islands/): the strip has the
                         // whole of the card's place, and starts past the macOS lights.
                         if self.islands_on() {
@@ -760,6 +772,9 @@ impl Render for GhostexGpuiApp {
             .children(self.render_outside_notice(window, cx))
             // Toasts beside a sidebar row or above the chat's controls (window/toast/placement.rs).
             .children(self.render_in_window_app_toasts(cx))
+            // With the sidebar hidden, the notice that someone answered a shared page comes out
+            // beside the rail and then waits as a button there.
+            .children(self.render_page_answers_beside_rail(window, cx))
             // Freefall's panel while it is on (freefall/panel.rs), under the work area header.
             .children(self.render_freefall_panel(window, cx))
             // Last child, so a resize drag in progress sees each mouse move

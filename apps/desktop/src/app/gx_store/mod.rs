@@ -234,7 +234,7 @@ pub(crate) use inbox::{
 pub(crate) use primary_launcher::{
     read_agent_choices, read_primary_agent_launcher_id, try_read_agent_choices, write_agent_choices,
 };
-pub(crate) use quick_access_search::QUICK_ACCESS_SEARCH_TYPES;
+pub(crate) use quick_access_search::{QUICK_ACCESS_SEARCH_TYPES, why_unanswered};
 pub(crate) use remote_clients::enabled_remote_machines;
 pub(crate) use remote_last_contact::remote_last_contact_ms;
 pub(crate) use remote_last_seen::remote_last_connected_ms;

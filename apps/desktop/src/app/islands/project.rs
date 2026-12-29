@@ -86,6 +86,7 @@ impl GhostexGpuiApp {
         let Some(stage) = self.islands.stage.clone().filter(|_| self.islands_on()) else {
             return false;
         };
+        self.islands_opened_group(&project.to_sidebar_group_id());
         let strip = self.gx_store_flow_lane_of_project(project);
         let lane = strip.and_then(|strip| self.islands.lanes.lane(&strip));
         let of_project = |id: ContentId| {

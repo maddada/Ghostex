@@ -121,7 +121,7 @@ pub(crate) struct GroupPlan {
     pub(crate) project: Option<Arc<ProjectContextInput>>,
     /// The remote machine this group belongs to, with the raw project id in that machine's daemon.
     pub(crate) remote_machine: Option<RemoteMachineView>,
-    /// The machine's stream is down while its rows are still held.
+    /// [`GroupCore::is_stale`](super::view::GroupCore::is_stale).
     pub(crate) is_stale: bool,
     /// [`GroupCore::machine_names`]: set by the one-list merge (`merged.rs`).
     pub(crate) machine_names: Vec<super::view::MachineChip>,
@@ -270,17 +270,28 @@ pub(crate) fn build_group(
             .row
             .key
             .as_ref()
-            .filter(|_| session.row.folds_threads())
+            .filter(|_| session.row.folds_threads() || session.row.is_chief)
             .and_then(|key| thread_tallies.get(key))
         {
             session.nesting.threads = *tally;
+            // Ghostex AI's workers stand in other groups and hide their own dots, so its row says
+            // what they need, as `nest_threads` does for a coordinator with its threads under it.
+            if session.row.is_chief {
+                let mut dots = session
+                    .row
+                    .crew_working_dot(tally.working > 0, tally.needs_you)
+                    .unwrap_or_default();
+                dots.approval |= tally.needs_you && tally.approval == 0;
+                session.nesting.team_status = dots;
+            }
         }
         session.thread_of = thread_drawn_apart(&session.row, &session.nesting, coordinator_titles);
     }
     let summary = group_summary(&sessions);
     let collapsed = match &plan.lane {
         Some((_, open)) => !open,
-        None => ui.collapse.collapsed_groups.contains(&plan.group_id),
+        // Ghostex AI is one row, with nothing to fold.
+        None => !is_home && ui.collapse.collapsed_groups.contains(&plan.group_id),
     };
     let core =
         GroupCore {
@@ -488,6 +499,7 @@ pub(crate) fn lay_out_group_rows(
         &held,
         &folded_coordinators,
         &ui.collapse.expanded_coordinator_older_threads,
+        &ui.opened_last,
         now_ms,
     );
     super::chief::order_home_machine_rows(&mut sessions, &mut section_by_session, is_home);

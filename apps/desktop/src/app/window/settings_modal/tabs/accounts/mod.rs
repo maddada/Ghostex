@@ -1,8 +1,8 @@
-//! The Accounts page, its own entry on the Settings rail: the Overview / Rules / Privacy / Tools /
-//! Hubs tabs and the focused pane every task opens in (`overview.rs`), an account's details
-//! (`editor.rs`), the rules (`rules.rs`), Add account's wizard (`add_wizard.rs`, `manager.rs`),
-//! the sign-in flows (`connect.rs`), Claude Swap / Codex Swap (`helper_tools.rs`), and the Connect
-//! your accounts guide.
+//! The Accounts page, its own entry on the Settings rail: its frame, the pages behind More and the
+//! focused pane every task opens in (`overview.rs`), the account lists (`rows.rs`), the More rows
+//! (`more.rs`), an account's page (`editor.rs`, `sign_ins.rs`), the rules (`rules.rs`), Add
+//! account's wizard (`add_wizard.rs`, `manager.rs`), the sign-in flows (`connect.rs`), Claude Swap /
+//! Codex Swap (`helper_tools.rs`), and the Connect your accounts guide.
 //!
 //! CDXC:Settings 2026-09-28 WHY:
 //! The page reads and changes accounts through the Settings host's gxserver call
@@ -32,12 +32,15 @@ mod list;
 mod long_token;
 mod manager;
 mod menus;
+mod more;
 mod overview;
 mod preview;
 mod remembered_form;
+mod rows;
 mod rules;
 pub(crate) mod sign_in_code_box;
 mod sign_in_watch;
+mod sign_ins;
 pub(crate) mod token_paste;
 mod usage_flow;
 mod views;
@@ -45,7 +48,9 @@ pub(crate) mod widgets;
 mod year_sign_in;
 mod year_state;
 
-use super::super::fields::{FieldStates, SettingsPage, SizedButtonSize, SizedButtonVariant};
+use super::super::fields::{
+    FieldStates, OpenMenu, SettingsPage, SizedButtonSize, SizedButtonVariant,
+};
 use super::super::fields::{settings_list_item, settings_section, settings_sized_button};
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -89,7 +94,7 @@ pub(crate) struct AccountsTab {
     /// The provider whose Connection guide is open.
     pub(crate) guide: Option<String>,
     pub(crate) guide_focus: FocusHandle,
-    /// The focused task, or None for the selected Accounts tab.
+    /// The focused task, or None for the page itself (`view`).
     pub(crate) pane: Option<Pane>,
     /// The account whose sign-in just finished: its pane says Connected for a few seconds.
     pub(crate) connected: Option<(String, Task<()>)>,
@@ -114,8 +119,8 @@ pub(crate) struct AccountsTab {
     claude_ai_polling: bool,
     /// The account a Reconnect outside the page asked to sign in, until the accounts are read.
     pending_reconnect: Option<String>,
-    /// The ⋯ menu that is open (`menus.rs`), by its key.
-    pub(crate) open_menu: Option<String>,
+    /// The ⋯ menu that is open (`menus.rs`).
+    pub(crate) open_menu: Option<OpenMenu>,
     /// The Cursor, Antigravity or Copilot sign-in under way (`usage_flow.rs`).
     pub(crate) usage_sign_in: Option<usage_flow::UsageSignIn>,
     /// The Antigravity entry's sign-in with its code box (`antigravity_sign_in.rs`).
@@ -160,9 +165,9 @@ pub(crate) struct AccountsTab {
     /// The sign-ins row's Details are open (What Ghostex reads).
     pub(crate) sign_ins_details: bool,
     change_access: bool,
-    /// The tab shown while no focused pane is open (`overview.rs`).
+    /// The page shown while no focused pane is open (`overview.rs`).
     pub(crate) view: AccountsView,
-    /// The agent the Rules tab shows.
+    /// The agent whose rules More rules shows.
     pub(crate) rules_provider: &'static str,
     /// The agents whose Install & sign in waits for its install to open the browser.
     pub(crate) install_then_sign_in: HashSet<&'static str>,
@@ -183,12 +188,14 @@ enum MachineShown {
     Unreachable(String),
 }
 
-/// The focused pane the page shows over its tabs (`overview.rs`); `None` shows the tab.
+/// The focused pane the page shows instead of itself (`overview.rs`); `None` shows the page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Pane {
     /// A saved account (its id).
     Account(String),
-    /// A provider's rules for new sessions and limits.
+    /// A Claude account's one-year sign-in (its id, `long_token.rs`).
+    Token(String),
+    /// A provider's rules for new chats and limits.
     Rules(&'static str),
     /// Add account's second step for Claude or Codex: another saved account's sign-in.
     Add(&'static str),
@@ -516,6 +523,7 @@ impl AccountsTab {
         if !self.client.read(cx).connected(cx) {
             return;
         }
+        self.show_asked_sign_in(cx);
         self.poll_setup_jobs(cx);
         self.setup_poll = Some(cx.spawn(async move |this, cx| {
             loop {
@@ -675,6 +683,7 @@ impl AccountsTab {
         if self.pane.as_ref() == Some(&pane) {
             return;
         }
+        self.leave_token_pane();
         if let Some(Pane::Account(id)) = self.pane.clone() {
             // A sign-in that ended stays on its pane only; one that runs keeps going.
             self.antigravity_looked = None;
@@ -790,14 +799,14 @@ impl AccountsTab {
         cx.notify();
     }
 
-    /// The focused pane shown: the chosen one while it still exists; `None` shows the tab.
+    /// The focused pane shown: the chosen one while it still exists; `None` shows the page.
     pub(crate) fn effective_pane(
         &self,
         data: &data::AccountsState,
         providers: &[&str],
     ) -> Option<Pane> {
         let exists = |pane: &Pane| match pane {
-            Pane::Account(id) => data.accounts().iter().any(|account| {
+            Pane::Account(id) | Pane::Token(id) => data.accounts().iter().any(|account| {
                 account.id() == *id
                     && account.registered()
                     && (account.usage_only() || providers.contains(&account.provider().as_str()))
@@ -816,7 +825,7 @@ impl AccountsTab {
         self.pane.clone().filter(exists)
     }
 
-    /// The quiet line on Privacy that opens the Broadcast Mode page, where Hide emails and Broadcast
+    /// The quiet line on What Ghostex reads that opens the Broadcast Mode page, where Hide emails and Broadcast
     /// mode moved (CDXC:ScreenshotMode 2026-12-23 in app/screenshot_mode.rs).
     fn render_broadcast_mode_line(
         &self,
@@ -953,7 +962,6 @@ impl AccountsTab {
                 None,
             ));
         }
-        // The page's ⋯ menu and Refresh sit in the toolbar and under the accounts (overview.rs).
         settings_section(&p, "Setup", None, None, rows).map(IntoElement::into_any_element)
     }
 }
@@ -979,7 +987,7 @@ impl Render for AccountsTab {
         };
         let mut blocks: Vec<PageBlock> = Vec::new();
         // CDXC:Settings 2026-12-12 DECISION: “the top part ... is supposed to be in privacy”.
-        // Search routes to a single tab too. Never attach consent controls to the chooser.
+        // Search routes to a single page too. Never attach consent controls to the chooser.
         let matches_accounts = should_show_section(&search.section("accounts"), None);
         let reads = should_show_section(&search.section(agent_reads::SECTION), None);
         if searching && !matches_accounts && !reads {

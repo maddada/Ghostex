@@ -142,11 +142,30 @@ const ROW_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 impl GhostexGpuiApp {
     /// Scrolls the chat of `session`, which was just opened, to what was going on at `at` (epoch
-    /// ms). The chat's core waits for its messages and loads older ones by itself.
+    /// ms) and marks it for a moment, and gives it the way back to the Inbox item it was opened from.
+    /// The chat's core waits for its messages and loads older ones by itself.
     pub(crate) fn show_moment_once_open(
         &mut self,
         session: ghostex_gx_core::SessionKey,
-        at: i64,
+        at: Option<i64>,
+        back: Option<crate::app::native_chat::item_sender::WayBack>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if at.is_none() && back.is_none() {
+            return;
+        }
+        // In the window that takes the chat, which can be another one.
+        let row_id = session.to_sidebar_session_id();
+        self.run_in_session_window(&row_id, cx, move |app, cx| {
+            app.wait_to_show_moment(session, at, back, cx);
+        });
+    }
+
+    fn wait_to_show_moment(
+        &mut self,
+        session: ghostex_gx_core::SessionKey,
+        at: Option<i64>,
+        back: Option<crate::app::native_chat::item_sender::WayBack>,
         cx: &mut gpui::Context<Self>,
     ) {
         cx.spawn(async move |this, cx| {
@@ -160,14 +179,20 @@ impl GhostexGpuiApp {
                         return false;
                     };
                     chat.update(cx, |chat, cx| {
-                        chat.invoke(
-                            serde_json::json!({
-                                "type": "sentHistoryJump",
-                                "messageId": "",
-                                "timestamp": at,
-                            }),
-                            cx,
-                        );
+                        if back.is_some() {
+                            chat.set_way_back(back.clone(), cx);
+                        }
+                        if let Some(at) = at {
+                            chat.invoke(
+                                serde_json::json!({
+                                    "type": "sentHistoryJump",
+                                    "messageId": "",
+                                    "timestamp": at,
+                                    "mark": true,
+                                }),
+                                cx,
+                            );
+                        }
                     });
                     true
                 });
@@ -199,9 +224,31 @@ impl GhostexGpuiApp {
             project_id,
             session_id,
         };
+        self.open_inbox_sender(session, open, None, beside, cx);
+    }
+
+    /// The chat that sent an item of the Inbox of every project, where it was sent, without waking
+    /// it. `session` lists the item; `open` is the item's `openThread`, or only its time when that
+    /// chat sent it itself. `key` is the item to come back to.
+    pub(crate) fn open_inbox_sender(
+        &mut self,
+        session: SessionKey,
+        open: serde_json::Value,
+        key: Option<String>,
+        beside: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let field = |name: &str| open[name].as_str().unwrap_or_default().to_string();
         let (server_id, thread) = (field("serverId"), field("sessionId"));
         let at = open["at"].as_i64();
+        let back = key.map(|key| crate::app::native_chat::item_sender::WayBack {
+            chat: String::new(),
+            key,
+            title: open["back"]["title"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+        });
         // `None` inside is this computer.
         let target = match session.machine.remote_id() {
             None => Some(None),
@@ -256,9 +303,13 @@ impl GhostexGpuiApp {
             let _ = this.update(cx, |this, cx| match answer {
                 Ok(_) => {
                     let row_id = opened.to_sidebar_session_id();
-                    if let Some(at) = at {
-                        this.show_moment_once_open(opened, at, cx);
+                    this.show_moment_once_open(opened.clone(), at, back, cx);
+                    #[cfg(ghostex_web)]
+                    {
+                        this.note_row_click(&row_id, beside);
+                        this.web_open_session_in_work_area(opened, false, cx);
                     }
+                    #[cfg(not(ghostex_web))]
                     this.open_chat_to_read(row_id, beside, cx);
                 }
                 Err(_) => this.gx_store_create_toast(
@@ -275,7 +326,12 @@ impl GhostexGpuiApp {
     /// Opens a chat to be read, as a click on its row would, once its row is here: one that was
     /// closed was only just listed again.
     #[cfg(not(ghostex_web))]
-    fn open_chat_to_read(&mut self, row_id: String, beside: bool, cx: &mut gpui::Context<Self>) {
+    pub(crate) fn open_chat_to_read(
+        &mut self,
+        row_id: String,
+        beside: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let session = SessionKey::parse_sidebar_session_id(&row_id);
         cx.spawn(async move |this, cx| {
             let started = web_time::Instant::now();
@@ -306,6 +362,60 @@ impl GhostexGpuiApp {
                     true
                 });
                 if !matches!(opened, Ok(false)) {
+                    return;
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(100))
+                    .await;
+            }
+        })
+        .detach();
+    }
+
+    /// The way back from a chat opened from an Inbox item: the chat that lists the item, with the
+    /// item's card open again, or its row marked when it has none (`backToInboxItem`,
+    /// native_chat/item_sender.rs).
+    pub(crate) fn back_to_inbox_item(
+        &mut self,
+        message: &serde_json::Value,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let field = |name: &str| message[name].as_str().unwrap_or_default().to_string();
+        let (chat, key) = (field("chat"), field("key"));
+        // An item of the Inbox of every project is on that page.
+        if chat.is_empty() {
+            self.show_inbox_page(cx);
+            return self.open_in_inbox_run(ghostex_gx_core::InboxStepId(key), cx);
+        }
+        let Some(session) = SessionKey::parse_sidebar_session_id(&chat) else {
+            return;
+        };
+        self.note_row_click(&chat, false);
+        #[cfg(ghostex_web)]
+        self.web_open_session_in_work_area(session.clone(), false, cx);
+        #[cfg(not(ghostex_web))]
+        self.focus_session_to_read(&chat, cx);
+        self.run_in_session_window(&chat, cx, move |app, cx| {
+            app.wait_to_return_to_inbox_item(session, key, cx);
+        });
+    }
+
+    fn wait_to_return_to_inbox_item(
+        &mut self,
+        session: SessionKey,
+        key: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            let started = web_time::Instant::now();
+            loop {
+                let shown = this.update(cx, |this, cx| {
+                    let Some(chat) = this.open_chat_of(&session) else {
+                        return false;
+                    };
+                    chat.update(cx, |chat, cx| chat.return_to_inbox_item(&key, cx))
+                });
+                if !matches!(shown, Ok(false)) || started.elapsed() >= MOMENT_WAIT {
                     return;
                 }
                 cx.background_executor()

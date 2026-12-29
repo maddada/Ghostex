@@ -75,7 +75,7 @@ impl Engine {
                 let Some((_, ssh)) = servers.iter().find(|(name, _)| name == wanted) else {
                     let names: Vec<&str> = servers.iter().map(|(name, _)| name.as_str()).collect();
                     return Err(format!(
-                        "AgentBox has no server called {wanted}{}. The user adds one in Settings › Cloud Boxes › Advanced › Your own server (SSH).",
+                        "AgentBox has no server called {wanted}{}. The user adds one in Settings › Cloud Boxes › Advanced: your own server and more clouds.",
                         if names.is_empty() { String::new() } else { format!(" (it has {})", names.join(", ")) }
                     ));
                 };

@@ -8,7 +8,7 @@
 //! Remote delayed sends are owned by the gxserver hosting the target session. The client submits only the canonical trigger and ids; the daemon stores, projects, and eventually fires the send even if this app disappears.
 //!
 //! CDXC:SessionNotes 2026-08-24:
-//! Save (or, with an empty note, clear) a session's note. No optimistic patch: gxserver schedules a presentation delta after a successful save, and a daemon that predates notes or a session without a conversation refuses it, which is a toast rather than a silently lost note.
+//! Save (or, with an empty note, clear) a session's note. No optimistic patch: gxserver schedules a presentation delta after a successful save, and a daemon that predates notes or a session without a conversation refuses it: a toast says so and the editor opens again with what was written.
 //!
 //! CDXC:SessionTitles 2026-09-15 WHY:
 //! Chat view can have no mounted terminal to receive a native rename, so a local rename uses gxserver's queued command submission just like a remote one.
@@ -249,6 +249,12 @@ impl GhostexGpuiApp {
             return;
         };
         let route = route_of(&session);
+        let editor = json!({
+            "initialNote": note,
+            "modal": "sessionNote",
+            "sessionId": sidebar_session_id,
+            "type": "open",
+        });
         let params = json!({
             "note": note,
             "projectId": session.project_id,
@@ -263,11 +269,12 @@ impl GhostexGpuiApp {
                     ghostex_i18n::tr("The chat has no messages yet. Send one, then add the note.")
                 } else {
                     log_failed_call("/api/saveSessionAgentNote", &error);
-                    ghostex_i18n::tr(
-                        "Write the note again. If it keeps happening, restart Ghostex.",
-                    )
+                    ghostex_i18n::tr("Save it again. If it keeps happening, restart Ghostex.")
                 };
                 let _ = this.update(cx, |this, cx| {
+                    if !this.has_open_app_modal() {
+                        this.open_app_modal_from_bridge(editor, cx);
+                    }
                     this.dispatch_gpui_app_modal_toast(
                         "warning",
                         ghostex_i18n::tr("Couldn't save the note"),
@@ -365,24 +372,8 @@ impl GhostexGpuiApp {
             Value::Object(params),
             cx,
         );
-        cx.spawn(async move |this, cx| {
-            let result = call.await;
-            let _ = this.update(cx, |this, cx| match result {
-                Ok(_) => this.dispatch_gpui_app_modal_toast(
-                    "info",
-                    "Delayed Send scheduled",
-                    &description,
-                    cx,
-                ),
-                Err(error) => this.dispatch_gpui_app_modal_toast(
-                    "error",
-                    "Delayed Send unavailable",
-                    &error,
-                    cx,
-                ),
-            });
-        })
-        .detach();
+        self.dispatch_gpui_app_modal_toast("info", "Delayed Send scheduled", &description, cx);
+        self.gx_store_say_failed_edit(call, "Delayed Send unavailable", cx);
         true
     }
 
@@ -412,25 +403,27 @@ impl GhostexGpuiApp {
             params,
             cx,
         );
+        let added = format!(
+            "Added {} to the scheduled send time.",
+            format_delay(delay_ms)
+        );
+        self.dispatch_gpui_app_modal_toast("info", "Delayed Send postponed", &added, cx);
+        self.gx_store_say_failed_edit(call, "Delayed Send could not be postponed", cx);
+    }
+
+    /// The toast that said the edit was made, at the press, is followed by why it was not.
+    fn gx_store_say_failed_edit(
+        &mut self,
+        call: gpui::Task<Result<Value, String>>,
+        title: &'static str,
+        cx: &mut gpui::Context<Self>,
+    ) {
         cx.spawn(async move |this, cx| {
-            let result = call.await;
-            let _ = this.update(cx, |this, cx| match result {
-                Ok(_) => this.dispatch_gpui_app_modal_toast(
-                    "info",
-                    "Delayed Send postponed",
-                    &format!(
-                        "Added {} to the scheduled send time.",
-                        format_delay(delay_ms)
-                    ),
-                    cx,
-                ),
-                Err(error) => this.dispatch_gpui_app_modal_toast(
-                    "error",
-                    "Delayed Send could not be postponed",
-                    &error,
-                    cx,
-                ),
-            });
+            if let Err(error) = call.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.dispatch_gpui_app_modal_toast("error", title, &error, cx);
+                });
+            }
         })
         .detach();
     }

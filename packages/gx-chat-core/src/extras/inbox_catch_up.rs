@@ -291,6 +291,7 @@ pub fn suggestion_asks(statuses: &[Value]) -> Vec<Value> {
                 ask["dismiss"] = own["notNow"]["command"].clone();
                 ask["dismissLabel"] = own["notNow"]["label"].clone();
                 ask["reply"] = own["reply"].clone();
+                ask["comment"] = own["comment"].clone();
             }
             ask
         })
@@ -903,14 +904,7 @@ fn drawn(
     for kept in &mut kept_rows {
         // The age as it reads now.
         if let Some(at) = kept["at"].as_i64() {
-            kept["age"] = if kept["kind"] == "status" {
-                json!(super::inbox_statuses::sent_label(at, context))
-            } else {
-                json!(crate::transcript::message_time::age_label(
-                    context.now_millis(),
-                    at
-                ))
-            };
+            kept["age"] = json!(super::inbox_statuses::sent_label(at, context));
         }
     }
     out["phase"] = json!("end");

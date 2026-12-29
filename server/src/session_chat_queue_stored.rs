@@ -24,7 +24,6 @@ use crate::{
     session_chat_queue::{
         split_restart_mark, sql_error, SessionChatDraft, SessionChatQueuedPrompt,
     },
-    session_chat_queue_suggestions::Entry,
     storage::kept_rows::{self, FollowedTable, Mark, View, RECHECK_EVERY},
 };
 
@@ -169,7 +168,6 @@ fn read_from_database(
                 let state: String = row.get(2)?;
                 let version: i64 = row.get(8)?;
                 let (error_message, after_restart) = split_restart_mark(&state, row.get(3)?);
-                let (last_suggestion_at, suggestions) = Entry::decode_parts(row.get(11)?);
                 Ok(SessionChatQueuedPrompt {
                     send_now: false,
                     slow_start: None,
@@ -187,9 +185,11 @@ fn read_from_database(
                     version: u64::try_from(version).ok(),
                     paused: row.get(9)?,
                     compact_reason: row.get(10)?,
-                    suggestions,
-                    last_suggestion_at,
-                })
+                    suggestions: Vec::new(),
+                    suggestion_edited: false,
+                    hold_until: String::new(),
+                }
+                .with_entry(row.get(11)?))
             })?;
             rows.collect::<rusqlite::Result<Vec<_>>>()
         })

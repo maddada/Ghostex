@@ -170,27 +170,33 @@ pub fn change(
 /// CDXC:SessionChat 2026-12-08 WHY: a refused board change (a status's Seen, a row's Done) showed twice, as this toast and as the chat box's Failed card, because the action awaited the call and its refusal also landed on the chat box's error. The toast owns it, so the refusal is claimed (AGENTS.md "Show each thing once").
 pub fn settle_change(
     state: &mut ChatState,
+    context: &ChatContext,
     request_id: u64,
     answer: Result<&Value, String>,
 ) -> Option<Vec<crate::effect::Effect>> {
-    let status = match state.extras.panels.board_change_requests.get(&request_id)? {
-        crate::state::PendingBoardChange::MarkNoteSeen { id_lower, .. } => Some(id_lower.clone()),
-        crate::state::PendingBoardChange::AnswerSuggestion { key, .. } => {
-            (key.strip_prefix("status-note:")).map(str::to_ascii_lowercase)
+    let (status, queued) = match state.extras.panels.board_change_requests.get(&request_id)? {
+        crate::state::PendingBoardChange::MarkNoteSeen { id_lower, .. } => {
+            (Some(id_lower.clone()), false)
         }
-        _ => None,
+        crate::state::PendingBoardChange::AnswerSuggestion { key, queued, .. } => (
+            (key.strip_prefix("status-note:")).map(str::to_ascii_lowercase),
+            *queued,
+        ),
+        _ => (None, false),
     };
-    let mut effects = settle_one(state, request_id, answer)?;
+    let mut effects = settle_one(state, context, request_id, answer.clone())?;
     if let Some(status) = status {
-        effects.extend(crate::extras::inbox_statuses::next_note_call(
-            state, &status,
-        ));
+        if let Ok(result) = answer {
+            crate::extras::suggestion_queue::take_queue(state, &status, queued, result);
+        }
+        effects.extend(crate::extras::inbox_statuses::next_note_calls(state));
     }
     Some(effects)
 }
 
 fn settle_one(
     state: &mut ChatState,
+    context: &ChatContext,
     request_id: u64,
     answer: Result<&Value, String>,
 ) -> Option<Vec<crate::effect::Effect>> {
@@ -270,8 +276,14 @@ fn settle_one(
                     }
                 }
             }
-            crate::state::PendingBoardChange::RecentReply { thread, .. } => {
-                return Some(super::super::recent_menu::sent(result, &thread));
+            crate::state::PendingBoardChange::AnswerSuggestion {
+                bubble: Some(bubble),
+                ..
+            } => crate::session::sends::settle_card_reply(state, &bubble, Ok(result)),
+            crate::state::PendingBoardChange::RecentReply { thread, bubble, .. } => {
+                return Some(super::super::recent_menu::sent(
+                    state, context, result, &thread, bubble,
+                ));
             }
             crate::state::PendingBoardChange::TakeBack { id, undo } => {
                 let panels = &mut state.extras.panels;
@@ -307,13 +319,25 @@ fn settle_one(
             }
         }
         crate::state::PendingBoardChange::RecentReply {
-            key, words, change, ..
+            key,
+            words,
+            change,
+            bubble,
+            ..
         } => {
-            return Some(super::super::recent_menu::refused(
-                &key, &words, change, &err_msg,
+            return Some(super::super::recent_menu::not_sent(
+                state,
+                bubble.as_deref(),
+                (&key, &words, change),
+                &err_msg,
             ));
         }
         crate::state::PendingBoardChange::Generic => "Board not changed",
+        crate::state::PendingBoardChange::RateSuggestion { id_lower, previous } => {
+            crate::extras::suggestion_rating::failed(state, &id_lower, previous);
+            state.core.request_publish();
+            "Rating not saved"
+        }
         crate::state::PendingBoardChange::Approve => "The agent was not told",
         crate::state::PendingBoardChange::UndoApprove => "Approval not undone",
         // Only the row's dimming, which holds here anyway.
@@ -360,7 +384,12 @@ fn settle_one(
             previous_answer,
             previous_version,
             reply_text,
+            bubble,
+            queued,
         } => {
+            if let Some(bubble) = bubble {
+                crate::session::sends::settle_card_reply(state, &bubble, Err(()));
+            }
             let panels = &mut state.extras.panels;
             match previous_answer {
                 Some(prev) => {
@@ -379,10 +408,10 @@ fn settle_one(
                 }
             }
             state.core.request_publish();
-            let what = if reply_text.is_some() {
-                "Reply not sent"
-            } else {
+            let what = if queued {
                 "Not queued"
+            } else {
+                "Reply not sent"
             };
             let toast_msg = crate::session::error_card::failure_toast_message(what, &err_msg);
             effects.push(crate::effect::Effect::Toast {
@@ -390,6 +419,10 @@ fn settle_one(
                 message: toast_msg.clone(),
             });
             if let Some(words) = reply_text {
+                let key = match queued {
+                    true => crate::extras::suggestion_queue::comment_key(&key),
+                    false => key,
+                };
                 effects.push(reply_failed(&key, &words, &toast_msg));
             }
             return Some(effects);

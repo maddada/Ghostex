@@ -1,4 +1,4 @@
-//! The Name and Command inputs of an expanded row. Unlike Settings text fields, which save every
+//! The Name and Command inputs of an agent's own page. Unlike Settings text fields, which save every
 //! keystroke, these save once, on Enter or when focus leaves, because each save rewrites the
 //! agent roster in every project.
 use super::super::super::fields::settings_text_input_with_trailing;
@@ -39,7 +39,7 @@ impl AgentsTab {
     }
 
     /// [`Self::inline_input`] with `trailing`, which maps the text in the box (typed or saved) to a
-    /// mark drawn inside the field at its right end. The panel redraws as the user types, so the
+    /// mark drawn inside the field at its right end. The page redraws as the user types, so the
     /// mark follows the text before it is saved.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn inline_input_with_trailing(

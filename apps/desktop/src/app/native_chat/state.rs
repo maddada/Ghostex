@@ -441,6 +441,8 @@ pub(crate) struct NativeChatView {
     /// keep this frame while one slides (`render.rs` `hold_text_width_while_sliding`).
     pub(super) settled_text_width: Option<f32>,
     pub(super) held_text_width: Option<f32>,
+    /// The rows gliding to their new place while the sidebar slides.
+    pub(crate) glide: super::glide::Glide,
     /// What the pane was yet to get in width after the last frame drawn, or `None` where nobody
     /// says (`set_shared_width_to_come`).
     pub(super) width_to_come: Option<f32>,
@@ -589,6 +591,10 @@ pub(crate) struct NativeChatView {
     /// highlight on the question it landed on (open_questions.rs).
     pub(super) open_question_jump_revision: Option<u64>,
     pub(super) question_flash: Option<super::open_questions::QuestionFlash>,
+    /// The row a jump from the Inbox landed on, and when (`landed_row_mark`).
+    pub(super) landed_row: Option<(usize, web_time::Instant)>,
+    /// The Inbox item this chat was opened from (item_sender.rs).
+    pub(super) way_back: Option<super::item_sender::WayBack>,
     /// The form question (and answer) the question keys have in focus (question_steps.rs).
     pub(super) question_step: Option<super::question_steps::FormStep>,
     /// The form card's scroll area, and whether a question key has moved the focus since the
@@ -678,6 +684,8 @@ pub(crate) struct NativeChatView {
     /// The message the send gate holds, as it was when the hold began (send_watch.rs).
     pub(super) held_log: Option<super::send_watch::HeldLog>,
     pub(crate) composer_ready: bool,
+    /// What the box opened with from the store.
+    stored_draft: ghostex_gx_chat_core::composer::view_drafts::StoredDraft,
     pub(crate) expanded: FoldKeys,
     /// Pending page-answers disclosure cards waiting to move onto their settled transcript row.
     pub(super) retired_answer_cards: std::collections::VecDeque<RetiredAnswerCard>,
@@ -780,6 +788,8 @@ pub(crate) struct NativeChatView {
     /// The whole chat view's own focus (`render.rs`), taken by a click on the transcript's empty space.
     pub(super) surface_focus: gpui::FocusHandle,
     pub(crate) pane_focused: bool,
+    /// Another pane of Flow's strip is in front, and the keyboard is its (`island_is_behind`).
+    pub(crate) pane_behind: bool,
     /// Last `snapshot["announcement"]["seq"]` seen by this view, so each new announcement fires
     /// once and stale announcements from a retained core never re-fire on attach.
     pub(super) last_announced_seq: Option<u64>,
@@ -920,7 +930,10 @@ impl NativeChatView {
         });
         indicator_overlay.set_host(indicator_overlay_host.downgrade());
         let scrollbar_host_id = scrollbar_host.entity_id();
+        let glide = super::glide::Glide::default();
+        let gliding = glide.clone();
         list.set_scroll_handler(move |event, _, cx| {
+            gliding.stop();
             // `List::scroll` already schedules a redraw on `TranscriptHost` (or advances GPUI
             // Fast's scroll layer directly); recording the timestamp synchronously avoids
             // notifying `NativeChatView` on every wheel tick.
@@ -1125,6 +1138,7 @@ impl NativeChatView {
             bounds: Default::default(),
             settled_text_width: None,
             held_text_width: None,
+            glide,
             // Flow lays its islands out for the size they come to rest at.
             width_to_come: in_flow.then_some(0.0),
             shared_width_to_come: (0.0, 0.0),
@@ -1208,6 +1222,8 @@ impl NativeChatView {
             sent_history_card_menu_dismissed: None,
             open_question_jump_revision: None,
             question_flash: None,
+            landed_row: None,
+            way_back: None,
             question_step: None,
             modal_form_scroll: Default::default(),
             step_scroll_pending: Default::default(),
@@ -1232,6 +1248,7 @@ impl NativeChatView {
             last_send_at: None,
             held_log: None,
             composer_ready: false,
+            stored_draft: Default::default(),
             expanded: FoldKeys::default(),
             retired_answer_cards: Default::default(),
             recent_real_answer_rows: Default::default(),
@@ -1278,6 +1295,7 @@ impl NativeChatView {
             subagent_focused: false,
             surface_focus: cx.focus_handle(),
             pane_focused: false,
+            pane_behind: false,
             last_announced_seq: None,
             active_announcement: None,
             composer_focused: false,
@@ -1528,8 +1546,10 @@ impl NativeChatView {
                 self.surface_focus.clone().focus(window, cx);
             }
         }
-        // Catch up covers the chat box, which gets the keyboard once it closes.
-        if self.focus_requested && !self.inbox_catch_up().is_object() {
+        // Catch up covers the chat box, which gets the keyboard once it closes. A chat behind
+        // another pane waits too: a worktree that can't be set up puts the message back in its box
+        // while the user already types the next one elsewhere.
+        if self.focus_requested && !self.pane_behind && !self.inbox_catch_up().is_object() {
             self.focus_requested = false;
             if let Some(input) = &self.input {
                 let composer = input.read(cx).focus_handle(cx);
@@ -1738,6 +1758,15 @@ impl NativeChatView {
                 .is_none_or(Vec::is_empty)
     }
 
+    /// Whether nothing of the user's is in this draft or on its way into it: no picture that is still
+    /// read from the clipboard, and no dictation that records or is written out.
+    ///
+    /// CDXC:Drafts 2026-12-29 WHY:
+    /// The box is empty until those are there, and nothing else says that the user began something. What is being uploaded counts as a change from its first moment (`action_marks_draft_changed`).
+    pub(crate) fn is_unused_draft(&self, cx: &gpui::App) -> bool {
+        self.is_untouched_draft() && !self.has_work_on_its_way() && !self.dictation_on_its_way(cx)
+    }
+
     /// Rebinds this live `NativeChatView` in place after its draft committed to a pending target
     /// project on Send (Q4849 `"follow"` + Q4850 `"keep-space"`), preserving the 0ms optimistic
     /// user message row, composer focus, and transcript state with zero remount flash.
@@ -1835,7 +1864,8 @@ impl NativeChatView {
         if action["type"] == "inboxCatchUp"
             && let Some(words) = action["typed"].as_str()
         {
-            self.reopen_undone_reply(action["row"].as_str().unwrap_or_default(), words, cx);
+            let row = action["row"].as_str().unwrap_or_default();
+            self.reopen_undone_reply(row, action["draft"].as_str(), words, cx);
         }
         // Sent from an answered card or the history window (recent_panel.rs): it closes, or the
         // notice with Undo would show behind it.
@@ -1927,11 +1957,26 @@ impl NativeChatView {
         self.focus_requested = focus_requested;
     }
 
-    /// Puts what was typed for this chat before it had a box in front of what was typed since. It
-    /// is one text: the box took the keys in the middle of it.
-    pub(crate) fn put_typed_ahead(&mut self, typed: &str, focus: bool, cx: &mut Context<Self>) {
+    /// What this chat starts with, and what was typed for it before it had a box, join what the box
+    /// has by now.
+    pub(crate) fn open_with(
+        &mut self,
+        starts: &str,
+        typed: &str,
+        focus: bool,
+        cx: &mut Context<Self>,
+    ) {
         let focus_requested = self.focus_requested || focus;
-        let next = format!("{typed}{}", self.draft);
+        let starts = ghostex_gx_chat_core::composer::references::renumber_image_references(
+            &self.draft,
+            starts,
+        );
+        let next = ghostex_gx_chat_core::composer::view_drafts::opening_text(
+            &starts,
+            &self.stored_draft,
+            typed,
+            &self.draft,
+        );
         self.replace_draft(&next, false, false, cx);
         self.focus_requested = focus_requested;
     }
@@ -2374,6 +2419,11 @@ impl NativeChatView {
                     self.draft_id = entry["version"]["draftId"].as_str().unwrap_or_default().to_string();
                     self.draft_revision = entry["version"]["revision"].as_u64().unwrap_or(1);
                     let restored = if entry["parked"] == true || entry["submitted"] == true { String::new() } else { entry["text"].as_str().unwrap_or_default().to_string() };
+                    self.stored_draft = ghostex_gx_chat_core::composer::view_drafts::StoredDraft::new(
+                        &restored,
+                        entry["updatedAt"].as_f64(),
+                        crate::app::gx_chat::now_millis() as f64,
+                    );
                     // Text that went in before the chat box was ready (typed keys or a review
                     // comment pill) joins the restored draft.
                     let draft = match &local_draft {
