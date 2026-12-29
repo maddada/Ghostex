@@ -963,6 +963,10 @@ impl CefSurface {
         &self.browser
     }
 
+    pub(crate) fn frame(&self) -> &SharedPageFrame {
+        &self.frame
+    }
+
     pub(crate) fn browser_identifier(&self) -> i32 {
         self.browser.identifier()
     }
