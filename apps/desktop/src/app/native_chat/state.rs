@@ -2670,7 +2670,8 @@ impl NativeChatView {
         // the send log (send_watch.rs).
         let delivery_call = matches!(method, "sendSessionChatMessage" | "queueSessionChatPrompt")
             .then(|| (self.since_last_send_ms(), web_time::Instant::now()));
-        let task = cx.background_executor().spawn(async move {
+        let started_as = endpoint.clone();
+        let call = async move {
             let remote_unconnected = config.machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID
                 && config.remote.is_none();
             if import_attachments {
@@ -2717,7 +2718,8 @@ impl NativeChatView {
                 }
             };
             super::rpc::request(remote, &endpoint, &params).await
-        });
+        };
+        let task = super::rpc::start(&started_as, cx.background_executor(), call);
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {

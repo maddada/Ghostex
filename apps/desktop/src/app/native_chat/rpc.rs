@@ -1,10 +1,11 @@
 use crate::app::{helpers::*, model::*};
+use futures::{FutureExt as _, channel::oneshot, future::LocalBoxFuture};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::time::Duration;
 
-/// Async so the browser build (apps/gpui-web), which has no blocking sockets, can share both call sites; here the body still blocks, on the background thread every caller already runs it on.
+/// Async so the browser build (apps/gpui-web), which has no blocking sockets, can share both call sites; here the body still blocks, on the background thread every caller already runs it on. The chat's own calls come through [`start`], which gives the ones people wait for a thread of their own.
 pub(crate) async fn request(
     remote: Option<GpuiRemoteGxserverRequestTarget>,
     endpoint: &str,
@@ -39,6 +40,81 @@ pub(crate) async fn request(
         .await
         .is_ok();
     request_once(remote, endpoint, &trust::marked(params, trusted)).await
+}
+
+/// What a person waits for: a chat's messages, what they send into it, and Stop.
+fn has_a_thread_of_its_own(endpoint: &str) -> bool {
+    matches!(
+        endpoint,
+        "/api/readSessionChat"
+            | "/api/sendSessionChatMessage"
+            | "/api/queueSessionChatPrompt"
+            | "/api/sendSessionChatQueuedPrompt"
+            | "/api/answerSessionChatPrompt"
+            | "/api/interruptSessionChat"
+            | "/api/rewindSessionChat"
+    )
+}
+
+/// Starts `call`, a chat's request to `endpoint`, and gives its answer to whoever awaits the result.
+///
+/// CDXC:SessionChat 2026-12-30 WHY:
+/// A call here blocks its thread until it is answered: up to 60 s when a computer is silent, and up
+/// to 16 minutes for a message to an agent in the middle of its turn. The background executor has
+/// as many threads as the computer has cores on Linux, so a few such calls held them all, and every
+/// other chat waited behind them: with 3 threads, 28 chats open and a computer that answered no
+/// read, 3 reads went out in a minute. Now those a person waits for hold up nothing and wait for
+/// nothing.
+pub(super) fn start(
+    endpoint: &str,
+    background: &gpui::BackgroundExecutor,
+    call: impl Future<Output = Result<Value, Value>> + Send + 'static,
+) -> LocalBoxFuture<'static, Result<Value, Value>> {
+    if !has_a_thread_of_its_own(endpoint) {
+        return background.spawn(call).boxed_local();
+    }
+    match on_its_own_thread(call) {
+        Ok(answer) => {
+            let endpoint = endpoint.to_string();
+            async move {
+                answer.await.unwrap_or_else(|_| {
+                    Err(json!({"message":"The gxserver request was dropped.","endpoint":endpoint}))
+                })
+            }
+            .boxed_local()
+        }
+        Err(call) => background.spawn(call).boxed_local(),
+    }
+}
+
+/// Runs `call` on a new thread, once, and to its end even when nobody waits for the answer any
+/// more: a message on its way must not depend on its chat staying open. There is no queue it could
+/// be left in. `Err` gives the call back, not begun, when the computer has no thread to give.
+fn on_its_own_thread<F>(call: F) -> Result<oneshot::Receiver<F::Output>, F>
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    fn take<F>(call: &Mutex<Option<F>>) -> Option<F> {
+        call.lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take()
+    }
+    let (sender, answer) = oneshot::channel();
+    // Taken once: by the thread, or by the caller when the thread did not start.
+    let call = Arc::new(Mutex::new(Some(call)));
+    let given = Arc::clone(&call);
+    let started = std::thread::Builder::new()
+        .name("ghostex-chat-call".into())
+        .spawn(move || {
+            if let Some(call) = take(&given) {
+                let _ = sender.send(futures::executor::block_on(call));
+            }
+        });
+    match started {
+        Ok(_) => Ok(answer),
+        Err(_) => take(&call).map_or(Ok(answer), Err),
+    }
 }
 
 async fn request_once(
@@ -251,6 +327,50 @@ mod tests {
         });
         assert_eq!(later, Ok((200, "fresh".to_string())));
         assert_eq!(runs.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_call_goes_out_once_whatever_else_waits_and_whoever_still_listens() {
+        let (open, gate) = std::sync::mpsc::channel::<()>();
+        let gate = Arc::new(Mutex::new(gate));
+        let made = Arc::new(AtomicUsize::new(0));
+        let call = || {
+            let (gate, made) = (gate.clone(), made.clone());
+            on_its_own_thread(async move {
+                made.fetch_add(1, Ordering::SeqCst);
+                let _ = gate.lock().unwrap().recv();
+            })
+            .ok()
+            .expect("a thread")
+        };
+        // More than a computer has cores, and none is answered yet.
+        let waiting: Vec<_> = (0..40).map(|_| call()).collect();
+        // The chat of this one is closed: its message goes out all the same.
+        drop(call());
+        // Another message is sent and answered while all of those wait.
+        let another = on_its_own_thread(async { "sent" }).ok().expect("a thread");
+        assert_eq!(futures::executor::block_on(another), Ok("sent"));
+
+        drop(open);
+        for call in waiting {
+            assert_eq!(futures::executor::block_on(call), Ok(()));
+        }
+        for _ in 0..200 {
+            if made.load(Ordering::SeqCst) == 41 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(made.load(Ordering::SeqCst), 41);
+    }
+
+    #[test]
+    fn what_may_take_longer_than_a_minute_has_a_thread_of_its_own() {
+        for endpoint in ["/api/sendSessionChatMessage", "/api/rewindSessionChat"] {
+            assert!(request_timeout(endpoint) > Duration::from_secs(60));
+            assert!(has_a_thread_of_its_own(endpoint));
+        }
+        assert!(!has_a_thread_of_its_own("/api/setSessionChatDraft"));
     }
 
     #[test]
