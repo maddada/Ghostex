@@ -284,6 +284,7 @@ pub(crate) fn set_connector_app_rule(
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::list_retry::Retries;
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
     use std::sync::mpsc;
@@ -387,5 +388,46 @@ mod tests {
         }
         assert_eq!(READS.load(SeqCst), 1);
         drop(open);
+    }
+
+    #[tokio::test]
+    async fn a_change_announced_during_a_lookup_costs_no_second_full_wait() {
+        const FULL: Duration = Duration::from_millis(600);
+        static REVISION: AtomicU64 = AtomicU64::new(1);
+        static READS: AtomicU64 = AtomicU64::new(0);
+        static RETRIES: Retries = Retries::new(Duration::from_secs(60), Duration::from_secs(60));
+        let lists = lists();
+        let (_silent, executor) = mpsc::channel::<()>();
+        let executor = Arc::new(Mutex::new(executor));
+        let ask = || {
+            let executor = Arc::clone(&executor);
+            lists.get(
+                "home",
+                || REVISION.load(SeqCst),
+                move || {
+                    if READS.fetch_add(1, SeqCst) == 0 {
+                        // Executor's first state is announced while its tools are awaited.
+                        REVISION.fetch_add(1, SeqCst);
+                    }
+                    let within = RETRIES.patience("executor", FULL);
+                    assert!(executor.lock().unwrap().recv_timeout(within).is_err());
+                    RETRIES.ask_again("executor", || true);
+                    named("others")
+                },
+            )
+        };
+        let started = Instant::now();
+        let first = tokio::spawn(ask());
+        while REVISION.load(SeqCst) == 1 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let later: Vec<_> = (0..20).map(|_| tokio::spawn(ask())).collect();
+        assert_eq!(first.await.unwrap(), Some(named("others")));
+        for one in later {
+            assert_eq!(one.await.unwrap(), Some(named("others")));
+        }
+        assert_eq!(READS.load(SeqCst), 2, "the change is looked up once more");
+        assert!(started.elapsed() < FULL * 2 - FULL / 4);
+        RETRIES.stop();
     }
 }

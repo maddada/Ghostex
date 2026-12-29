@@ -31,6 +31,8 @@ const QUICK: Duration = Duration::from_secs(60);
 const LIST: Duration = Duration::from_secs(20);
 /// This computer's services for a tool list, within `LIST`. A first start of Executor takes about 12.
 const SERVICES_WITHIN: Duration = Duration::from_secs(15);
+/// Executor in [`RETRIES`].
+const EXECUTOR_SOURCE: &str = "executor";
 /// Settings' read: the page waits 15 seconds for its whole answer.
 const READ: Duration = Duration::from_secs(8);
 /// A tool call: Executor ends a program after 5 minutes, and Composio's slowest tools take a few.
@@ -41,7 +43,10 @@ const LONG: Duration = Duration::from_secs(7 * 60);
 /// CDXC:Connectors 2026-12-30 WHY:
 /// One answer carries every connector's tools, so a silent service must not hold back the others'. Codex gives a server 30 seconds to start and list its tools and by default takes no later ones (codex-cli 0.180.0), and another computer waits [`LIST`]: both services are asked at once and share one limit. The retries announce what comes later.
 pub(crate) fn local_workspace_tools(paths: &GxserverPaths, workspace: &str) -> Vec<Value> {
-    let until = Instant::now() + SERVICES_WITHIN;
+    let asked = Instant::now();
+    let composio_source = format!("composio {workspace}");
+    let composio_within = RETRIES.patience(&composio_source, SERVICES_WITHIN);
+    let executor_within = RETRIES.patience(EXECUTOR_SOURCE, SERVICES_WITHIN);
     let from_composio = {
         let (paths, workspace) = (paths.clone(), workspace.to_string());
         in_background(move || composio::mcp_tools(&paths, &workspace))
@@ -50,19 +55,21 @@ pub(crate) fn local_workspace_tools(paths: &GxserverPaths, workspace: &str) -> V
         true => executor::agent_tools(),
         false => Ok(Vec::new()),
     });
-    let left = || until.saturating_duration_since(Instant::now());
-    let mut tools = from_composio.recv_timeout(left()).unwrap_or_default();
+    let left = |within: Duration| within.saturating_sub(asked.elapsed());
+    let mut tools = from_composio
+        .recv_timeout(left(composio_within))
+        .unwrap_or_default();
     if composio::list_missing(paths, workspace) {
         let (paths, workspace) = (paths.clone(), workspace.to_string());
-        RETRIES.ask_again(&format!("composio {workspace}"), move || {
+        RETRIES.ask_again(&composio_source, move || {
             !connectors_enabled(&paths) || composio::retry_list(&paths, &workspace)
         });
     }
-    match from_executor.recv_timeout(left()) {
+    match from_executor.recv_timeout(left(executor_within)) {
         Ok(Ok(executor_tools)) => tools.extend(executor_tools),
         _ => {
             let paths = paths.clone();
-            RETRIES.ask_again("executor", move || {
+            RETRIES.ask_again(EXECUTOR_SOURCE, move || {
                 !connectors_enabled(&paths) || executor::retry_list()
             });
         }

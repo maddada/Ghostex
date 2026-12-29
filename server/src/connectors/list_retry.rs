@@ -9,6 +9,9 @@ use std::time::Duration;
 
 use crate::managed_tools::probe_cache::backoff_pause;
 
+/// How long a tool list waits for a connector that is being asked again already.
+const KNOWN_SILENT: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 1_000 });
+
 /// The connectors being asked again, one thread each.
 pub(super) struct Retries {
     state: Mutex<State>,
@@ -41,7 +44,7 @@ pub(super) static RETRIES: Retries =
     Retries::new(Duration::from_secs(30), Duration::from_secs(10 * 60));
 
 impl Retries {
-    const fn new(first_pause: Duration, longest_pause: Duration) -> Self {
+    pub(super) const fn new(first_pause: Duration, longest_pause: Duration) -> Self {
         Self {
             state: Mutex::new(State {
                 asking: None,
@@ -55,6 +58,22 @@ impl Retries {
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// How long a tool list waits for `source`: `at_most`, but only shortly while it is asked again
+    /// anyway. A change announced during a lookup makes the next chats look up once more, and they
+    /// would wait for the same silent connector a second time.
+    pub(super) fn patience(&self, source: &str, at_most: Duration) -> Duration {
+        let asking = self
+            .state()
+            .asking
+            .as_ref()
+            .is_some_and(|asking| asking.contains(source));
+        if asking {
+            at_most.min(KNOWN_SILENT)
+        } else {
+            at_most
+        }
     }
 
     /// Runs `attempt` after growing pauses until it says it is over, unless `source` is asked
