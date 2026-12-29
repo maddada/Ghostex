@@ -766,7 +766,7 @@ impl ExtensionsTab {
     ) -> AnyElement {
         let id = extension.id();
         let title = extension.title();
-        let pending = self.browser.pending.contains(&id);
+        let pending = self.browser.locked(&id);
         let key = extension_view_scope_key(&id);
         let icon_bytes = self.extension_icon(&id, &extension.icon(), cx);
         let has_source = self.has_transport(cx) && !extension.icon().is_empty();
