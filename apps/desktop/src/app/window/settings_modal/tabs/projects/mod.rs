@@ -1,6 +1,7 @@
 //! The Projects page: a list of projects (project_list.rs), each opening its own page
 //! (project_page.rs), and the settings they all share in a fold at the bottom
-//! (shared_settings.rs). With a single project the page is that project's.
+//! (shared_settings.rs). With a single project the page is that project's. Its Power User Flags come
+//! last of all (leads.rs).
 //!
 //! CDXC:Projects 2026-06-19-12:11 SEE-ALSO: the page edits project metadata only and never offers project deletion.
 mod cloud_box;
@@ -17,7 +18,9 @@ mod views;
 
 use super::super::super::native_modal_kit::*;
 use super::super::fields::notice::settings_notice_colors;
-use super::super::fields::{FieldStates, HasMoreMenu, OpenMenu, SettingsPage};
+use super::super::fields::{
+    FieldStates, HasMoreMenu, OpenMenu, SettingsPage, push_power_user_flags,
+};
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page, settings_sub_page};
 use super::super::palette::SettingsPalette;
@@ -105,7 +108,7 @@ impl ProjectsTab {
             setup_files: HashMap::new(),
             setup_files_asked: HashSet::new(),
             linear: linear_key::LinearKeys::last_known(),
-            leads: Default::default(),
+            leads: leads::ProjectLeads::last_known(),
             cloud_box: Default::default(),
             more_menu: None,
             preview_applied: false,
@@ -128,9 +131,11 @@ impl ProjectsTab {
                     || self
                         .changes(&projects, project, custom_views, beads_on)
                         .iter()
-                        // A key read after the page was drawn doesn't add a row to it.
-                        .any(|change| {
-                            *change != project_page::Change::LinearKey || !self.linear.came_late
+                        // What was read after the page was drawn doesn't add a row to it.
+                        .any(|change| match change {
+                            project_page::Change::LinearKey => !self.linear.came_late,
+                            project_page::Change::Leads => !self.leads.came_late,
+                            _ => true,
                         })
             })
             .collect();
@@ -149,6 +154,7 @@ impl ProjectsTab {
         }
         scroll.set_offset(point(px(0.0), px(0.0)));
         self.linear.came_late = self.linear.unread();
+        self.leads.came_late = self.leads.unread();
         self.open_project = Some(project_id.to_string());
         self.more_menu = None;
         cx.notify();
@@ -158,6 +164,7 @@ impl ProjectsTab {
     fn show_list(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.open_project = None;
         self.linear.came_late = self.linear.unread();
+        self.leads.came_late = self.leads.unread();
         self.more_menu = None;
         let offset = self.list_offset;
         self.store.update(cx, |store, cx| {
@@ -296,7 +303,7 @@ impl Render for ProjectsTab {
         if projects.is_empty() && !searching {
             blocks.push(PageBlock::section("noProjects", no_projects(&p, cx)));
         }
-        let (mut project_blocks, more_to_come) = shown
+        let (mut project_blocks, more_to_come, flags) = shown
             .as_ref()
             .map(|project| {
                 self.project_blocks(
@@ -312,7 +319,13 @@ impl Render for ProjectsTab {
                 )
             })
             .unwrap_or_default();
-        if searching && project_blocks.len() == 1 && !more_to_come {
+        let flag_may_come = search.row_visible(leads::SECTION, leads::ROW) && self.leads.may_come();
+        if searching
+            && project_blocks.len() == 1
+            && !more_to_come
+            && flags.is_empty()
+            && !flag_may_come
+        {
             // Its name alone: nothing of this project matches.
             project_blocks.clear();
         }
@@ -332,6 +345,13 @@ impl Render for ProjectsTab {
         // On a project's own page the shared values are in its rows.
         if (searching || alone || shown.is_none()) && !more_to_come {
             blocks.extend(self.shared_blocks(&p, &search, projects.is_empty(), window, cx));
+        }
+        if searching {
+            // A search lists the flags it finds in place; the fold is for browsing.
+            blocks.extend(flags);
+        } else {
+            let store = self.store.clone();
+            push_power_user_flags::<Self>(&store, &p, TAB, &mut blocks, flags, cx);
         }
         let page = if sub_page {
             settings_sub_page(&self.store, TAB, &p, blocks, cx)

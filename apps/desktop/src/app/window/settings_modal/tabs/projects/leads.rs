@@ -1,12 +1,14 @@
 //! "Enable leads for this project", under Power User Flags on a project's page
 //! (CDXC:LeadLinks 2026-12-29 DECISION in server/src/agents/lead_links/project_switch.rs). The page
 //! asks gxserver itself, never through a command of the app: agents can send those too.
-use super::super::super::fields::{RowSpec, settings_section, toggle_field_with};
+use super::super::super::fields::{
+    RowSpec, keep_answer, last_answer, settings_section, toggle_field_with,
+};
 use super::super::super::page::PageBlock;
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_gxserver_rpc;
-use super::ProjectsTab;
 use super::items::ProjectItem;
+use super::{PAGE, ProjectsTab};
 use gpui::{AnyElement, Context};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -22,10 +24,34 @@ const LABEL: &str = "Enable leads for this project";
 #[derive(Default)]
 pub(super) struct ProjectLeads {
     requested: bool,
-    /// The projects with the switch on; `None` until read, and then there is no row.
+    /// The projects with the switch on, at first as an earlier visit read them; `None` until read,
+    /// and then there is no row.
     on: Option<HashSet<String>>,
+    /// They weren't known when what is on screen was opened (the list, or a project).
+    pub(super) came_late: bool,
     /// The newest click: an answer to an older one doesn't move the switch.
     click: u64,
+}
+
+impl ProjectLeads {
+    /// What an earlier visit read, until this one's read answers.
+    pub(super) fn last_known() -> Self {
+        let on: Option<HashSet<String>> = last_answer(PAGE, None, "leads");
+        Self {
+            came_late: on.is_none(),
+            on,
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn unread(&self) -> bool {
+        self.on.is_none()
+    }
+
+    /// Nothing is known yet and the answer is on its way.
+    pub(super) fn may_come(&self) -> bool {
+        self.requested && self.on.is_none()
+    }
 }
 
 fn project_ids(answer: &Value) -> Option<HashSet<String>> {
@@ -47,6 +73,7 @@ impl ProjectsTab {
             return;
         }
         self.leads.requested = true;
+        let click = self.leads.click;
         let this = cx.weak_entity();
         store_gxserver_rpc(
             &self.store.clone(),
@@ -55,14 +82,17 @@ impl ProjectsTab {
             RPC_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |tab, cx| {
-                    if tab.leads.on.is_none() {
-                        tab.leads.on = result.ok().as_ref().and_then(project_ids);
-                        // Unread: the page asks again the next time it is drawn.
-                        tab.leads.requested = tab.leads.on.is_some();
-                        if tab.leads.requested {
-                            cx.notify();
-                        }
+                    if tab.leads.click != click {
+                        // A switch was pressed since: its own answer says how things are.
+                        return;
                     }
+                    if let Some(on) = result.ok().as_ref().and_then(project_ids) {
+                        keep_answer(PAGE, None, "leads", on.clone());
+                        tab.leads.on = Some(on);
+                        cx.notify();
+                    }
+                    // Unread: the page asks again the next time it is drawn.
+                    tab.leads.requested = tab.leads.on.is_some();
                 });
             },
             cx,
@@ -102,6 +132,7 @@ impl ProjectsTab {
                     match result {
                         Ok(answer) if tab.leads.click == click => {
                             if let Some(projects) = project_ids(&answer) {
+                                keep_answer(PAGE, None, "leads", projects.clone());
                                 tab.leads.on = Some(projects);
                             }
                         }
@@ -152,7 +183,8 @@ impl ProjectsTab {
         ))
     }
 
-    /// The Power User Flags of `project`'s page.
+    /// The Power User Flags of `project`'s page. They come with an answer, so they stand at its very
+    /// end, also below what every project shares (CDXC:Settings 2026-12-29 in fields/steady.rs).
     pub(super) fn flag_blocks(
         &mut self,
         p: &SettingsPalette,
@@ -168,5 +200,56 @@ impl ProjectsTab {
             .map(|section| PageBlock::section(SECTION, section))
             .into_iter()
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::sync::tests::{Host, settings};
+    use super::*;
+    use gpui::{AppContext as _, Entity, TestAppContext};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    fn open(
+        store: &Entity<super::super::super::super::store::SettingsStore>,
+        cx: &mut TestAppContext,
+    ) -> Entity<ProjectsTab> {
+        let page = cx.update(|cx| cx.new(|cx| ProjectsTab::new(store.clone(), cx)));
+        page.update(cx, |page, cx| page.ensure_project_leads(cx));
+        page
+    }
+
+    fn answer(host: &Rc<RefCell<Host>>, projects: &[&str], cx: &mut TestAppContext) {
+        let (path, reply) = host.borrow_mut().asked.remove(0);
+        assert_eq!(path, ENDPOINT);
+        cx.update(|cx| reply(Ok(json!({ "projectIds": projects })), cx));
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn the_page_opens_again_with_what_it_knew_and_reads_anew(cx: &mut TestAppContext) {
+        let (store, host) = settings(cx);
+        let first = open(&store, cx);
+        assert!(first.read_with(cx, |page, _| page.leads.unread() && page.leads.came_late));
+        answer(&host, &["P1"], cx);
+
+        let again = open(&store, cx);
+        assert!(again.read_with(cx, |page, _| page.leads_on("P1") && !page.leads.came_late));
+        answer(&host, &["P2"], cx);
+        assert!(again.read_with(cx, |page, _| !page.leads_on("P1") && page.leads_on("P2")));
+    }
+
+    #[gpui::test]
+    fn an_answer_from_before_a_click_does_not_move_the_switch(cx: &mut TestAppContext) {
+        let (store, host) = settings(cx);
+        open(&store, cx);
+        answer(&host, &[], cx);
+        let page = open(&store, cx);
+        page.update(cx, |page, cx| page.set_leads("P1".to_string(), true, cx));
+        answer(&host, &[], cx);
+        assert!(page.read_with(cx, |page, _| page.leads_on("P1")));
+        answer(&host, &["P1"], cx);
+        assert!(page.read_with(cx, |page, _| page.leads_on("P1")));
     }
 }
