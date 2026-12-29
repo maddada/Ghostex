@@ -379,7 +379,8 @@ impl GhostexGpuiApp {
 
     /// Tells every chat whether an app modal is open over the main window, so their floating
     /// controls (which sit at a higher window level than the modal) step down while it is.
-    pub(crate) fn sync_app_modal_over_chat(&self, cx: &mut gpui::App) {
+    pub(crate) fn sync_app_modal_over_chat(&self, cx: &mut gpui::Context<Self>) {
+        self.hand_toasts_to_settings(self.app_toast_view.clone(), cx);
         crate::app::native_chat::frosted_overlay_window::set_app_modal_over_chat(
             self.native_app_modal.is_some()
                 || self.settings_window.is_some()

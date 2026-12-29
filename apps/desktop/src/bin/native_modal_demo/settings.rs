@@ -647,6 +647,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 level,
                 title,
                 description,
+                ..
             } => {
                 eprintln!("toast {level}: {title} - {description}")
             }
