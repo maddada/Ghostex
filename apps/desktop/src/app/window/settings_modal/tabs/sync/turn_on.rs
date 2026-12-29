@@ -40,6 +40,8 @@ struct Pending {
     /// The switches left on in the confirm.
     chosen: BTreeSet<String>,
     show_list: bool,
+    /// Not drawn yet: it opens after an answer, with the keys still on the page behind it.
+    opening: bool,
 }
 
 pub(crate) struct TurnOnState {
@@ -204,6 +206,7 @@ pub(crate) trait AsksFirst: Sized + 'static {
                                 answer,
                                 chosen,
                                 show_list: false,
+                                opening: true,
                             });
                             if page
                                 .question()
@@ -254,6 +257,9 @@ pub(crate) trait AsksFirst: Sized + 'static {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let focus = self.question().focus.clone();
+        if std::mem::take(&mut self.question().pending.as_mut()?.opening) {
+            focus.focus(window, cx);
+        }
         let pending = self.question().pending.as_ref()?;
         let p = &p.nested_dialog();
         let main = super::short_id(&text(&pending.answer["main"], "name"));
