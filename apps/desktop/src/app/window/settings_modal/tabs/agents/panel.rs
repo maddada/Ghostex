@@ -178,8 +178,9 @@ impl AgentsTab {
         cx.notify();
     }
 
-    /// Deletes one of the user's own agents. `restore` is what the notice's Undo saves again: its
-    /// row, off if it is off now, and its place in the list (app/delayed_send/deleted_agent.rs).
+    /// Deletes one of the user's own agents. `restore` is what the notice's Undo saves again, its
+    /// row and off if it is off now; `order` says beside whom it stood
+    /// (app/delayed_send/deleted_agent.rs).
     fn delete_agent(&mut self, agent: &AgentButton, cx: &mut Context<Self>) {
         let mut row = json!({
             "acceptAllMode": agent.accept_all_mode.as_deref().unwrap_or("inherit"),
@@ -199,14 +200,12 @@ impl AgentsTab {
                 "type": "setSidebarAgentsEnabled",
             }));
         }
-        if let Some(roster) = &self.roster {
-            let order: Vec<&str> = roster.iter().map(|agent| agent.agent_id.as_str()).collect();
-            restore.push(json!({ "agentIds": order, "type": "syncSidebarAgentOrder" }));
-        }
+        let order = self.order_now(cx);
         self.post(
             json!({
                 "agentId": agent.agent_id,
                 "name": agent.name,
+                "order": order,
                 "restore": restore,
                 "type": "deleteSidebarAgent",
             }),
