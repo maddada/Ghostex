@@ -75,12 +75,16 @@ pub(super) async fn call(
     match blocking(move || servers::call_tool(&paths, &workspace, &planned, &tool_arguments)).await
     {
         Some(Ok((text, is_error))) => text_result(text, is_error),
-        Some(Err(error)) => failed(state, session, connection, error).await,
+        Some(Err(failure)) if failure.did_not_run => {
+            failed(state, session, connection, failure.text).await
+        }
+        // It may have run: the agent has to find out before it repeats anything.
+        Some(Err(failure)) => text_result(failure.text, true),
         None => text_result("The call stopped unexpectedly.", true),
     }
 }
 
-/// A call that didn't run: with a Sign in row above the chat when its connection isn't signed in
+/// A call that surely didn't run: with a Sign in row above the chat when its connection isn't signed in
 /// (sign_in_row.rs), else `error` as it is.
 async fn failed(
     state: &Arc<AppState>,
