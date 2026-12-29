@@ -85,7 +85,9 @@ pub use armed_actions::{
     armed_actions_by_session, has_armed_actions, ArmedAction, ARMED_ACTION_CLOSE_AFTER_DONE,
     ARMED_ACTION_DELAYED_SEND,
 };
-pub use assemble::{collection_groups, owner_project_group_id, toggle_all_project_ids};
+pub use assemble::{
+    collection_groups, foldable_project_ids, owner_project_group_id, toggle_all_project_ids,
+};
 pub use chief::{ChiefRowView, HomeHeaderView};
 pub use close_successor::{
     close_project_group_is_active, close_project_successor_candidates,
